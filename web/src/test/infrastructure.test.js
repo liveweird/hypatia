@@ -715,6 +715,13 @@ describe("Dependabot Gradle fix-up", () => {
     expect(gradle["rebase-strategy"]).toBe("disabled");
   });
 
+  it("proposes the OpenTelemetry SDK and its Ktor instrumentation together, apart from the other updates", () => {
+    const { groups } = parse(dependabotSource).updates.find((update) => update["package-ecosystem"] === "gradle");
+    const pair = ["io.opentelemetry:*", "io.opentelemetry.instrumentation:*"];
+    expect(groups.opentelemetry.patterns).toEqual(pair);
+    expect(groups["minor-and-patch"]["exclude-patterns"]).toEqual(expect.arrayContaining(pair));
+  });
+
   it("ships a maintainer CLI that parses and documents itself without touching the network", () => {
     execFileSync("bash", ["-n", fixupCliPath]);
     const help = execFileSync("bash", [fixupCliPath, "--help"], { encoding: "utf8" });

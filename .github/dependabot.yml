@@ -53,6 +53,9 @@ updates:
   # `.claude/docs/dependency-reproducibility.md` ("the Dependabot fix-up is computed without
   # privilege and applied by a person"). The Netty and Reactor families move together
   # (`checkDependencyAlignment`), so they are excluded from the grouped PR and reviewed on their own.
+  # The OpenTelemetry SDK and its Ktor instrumentation are a pair too (gradle/libs.versions.toml): they
+  # have a group of their own, whose PR stays red until the instrumentation for a new SDK is out.
+  # `io.opentelemetry.semconv` is versioned apart from both and stays in the grouped PR.
   - package-ecosystem: "gradle"
     directory: "/"
     schedule:
@@ -71,6 +74,12 @@ updates:
           - "io.projectreactor:*"
           - "io.projectreactor.netty:*"
           - "io.projectreactor.addons:*"
+          - "io.opentelemetry:*"
+          - "io.opentelemetry.instrumentation:*"
+      opentelemetry:
+        patterns:
+          - "io.opentelemetry:*"
+          - "io.opentelemetry.instrumentation:*"
 
   - package-ecosystem: "github-actions"
     directory: "/"
