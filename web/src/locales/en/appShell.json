@@ -17,7 +17,7 @@
     "featureFlags": "Feature flags",
     "integrationClients": "Integration clients",
     "changelog": "Changelog",
-    "waiting": "{{label}}, {{n}} waiting for a decision"
+    "waiting": "{{label}} {{n}} waiting for a decision"
   },
   "section": {
     "catalog": "Catalog",

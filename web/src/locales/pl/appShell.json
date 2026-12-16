@@ -17,7 +17,7 @@
     "featureFlags": "Flagi funkcji",
     "integrationClients": "Klienci integracyjni",
     "changelog": "Historia zmian",
-    "waiting": "{{label}}, do decyzji: {{n}}"
+    "waiting": "{{label}} {{n}}, do decyzji"
   },
   "section": {
     "catalog": "Katalog",

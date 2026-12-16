@@ -79,6 +79,8 @@ function Shell() {
     const active = leaf.to === activeTo;
     const Icon = leaf.icon;
     const count = countOf(leaf);
+    // What the badge says: a hundred and more read 99+. The name of the link says the same, so that what is seen is in what is heard.
+    const shown = count > 99 ? "99+" : String(count);
     return (
       <NavLink
         key={leaf.to}
@@ -86,13 +88,15 @@ function Shell() {
         to={leaf.to}
         active={active}
         aria-current={active ? "page" : undefined}
-        // A link whose visible text is the label keeps it at the start of its name (WCAG 2.5.3) and adds the count.
-        aria-label={count > 0 ? t("appShell.nav.waiting", { label: t(leaf.label), n: count }) : undefined}
-        label={t(leaf.label)}
+        // WCAG 2.5.3 (axe: label-content-name-mismatch): the words of the visible text, "Suggestions 12", are in the name in that order,
+        // so the name is the label, the number the badge shows, and what the number counts. The space after the label is there because
+        // the label and the badge are two boxes: without it the visible text reads "Suggestions12", one word that no name contains.
+        aria-label={count > 0 ? t("appShell.nav.waiting", { label: t(leaf.label), n: shown }) : undefined}
+        label={count > 0 ? `${t(leaf.label)} ` : t(leaf.label)}
         rightSection={
           count > 0 ? (
             <Badge size="sm" color="orange" c={BADGE_TEXT.orange} circle={count < 10} aria-hidden>
-              {count > 99 ? "99+" : count}
+              {shown}
             </Badge>
           ) : undefined
         }

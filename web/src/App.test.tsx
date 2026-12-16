@@ -120,15 +120,18 @@ describe("App shell", () => {
       test("the Suggestions leaf carries the count, and its name says what it is", async () => {
         serveCount({ status: 200, body: { items: [], page: 1, pageSize: 1, total: 12 } });
         renderApp("/");
-        const link = await screen.findByRole("link", { name: "Suggestions, 12 waiting for a decision" });
+        const link = await screen.findByRole("link", { name: "Suggestions 12 waiting for a decision" });
         expect(link).toHaveAttribute("href", "/suggestions");
         expect(within(link).getByText("12")).toBeInTheDocument();
+        // WCAG 2.5.3: what is seen ("Suggestions 12": two words, not "Suggestions12") is in the name, in that order.
+        expect(link.textContent).toBe("Suggestions 12");
+        expect(link.getAttribute("aria-label")).toContain(link.textContent);
       });
 
       test("the count is one request for the page of one waiting suggestion", async () => {
         serveCount({ status: 200, body: { items: [], page: 1, pageSize: 1, total: 3 } });
         renderApp("/");
-        await screen.findByRole("link", { name: /^Suggestions, 3 waiting/ });
+        await screen.findByRole("link", { name: /^Suggestions 3 waiting/ });
         const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/suggestions"));
         expect(urls).toEqual(["/api/v1/suggestions?status=PENDING&page=1&pageSize=1&sort=id"]);
       });
@@ -136,19 +139,21 @@ describe("App shell", () => {
       test("the badge is a circle for one digit and a pill from two, so that two digits are not cut", async () => {
         serveCount({ status: 200, body: { items: [], page: 1, pageSize: 1, total: 9 } });
         const { unmount } = renderApp("/");
-        const one = (await screen.findByRole("link", { name: "Suggestions, 9 waiting for a decision" })).querySelector(".mantine-Badge-root");
+        const one = (await screen.findByRole("link", { name: "Suggestions 9 waiting for a decision" })).querySelector(".mantine-Badge-root");
         expect(one).toHaveAttribute("data-circle");
         unmount();
         serveCount({ status: 200, body: { items: [], page: 1, pageSize: 1, total: 12 } });
         renderApp("/");
-        const two = (await screen.findByRole("link", { name: "Suggestions, 12 waiting for a decision" })).querySelector(".mantine-Badge-root");
+        const two = (await screen.findByRole("link", { name: "Suggestions 12 waiting for a decision" })).querySelector(".mantine-Badge-root");
         expect(two).not.toHaveAttribute("data-circle");
       });
 
       test("a hundred and more read 99+", async () => {
         serveCount({ status: 200, body: { items: [], page: 1, pageSize: 1, total: 140 } });
         renderApp("/");
-        expect(await screen.findByText("99+")).toBeInTheDocument();
+        const link = (await screen.findByText("99+")).closest("a");
+        expect(link).toHaveAccessibleName("Suggestions 99+ waiting for a decision");
+        expect(link?.textContent).toBe("Suggestions 99+");
       });
 
       test("no badge at zero", async () => {
