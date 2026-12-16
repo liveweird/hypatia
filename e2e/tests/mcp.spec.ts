@@ -137,9 +137,12 @@ test("an agent with a write key only suggests: nothing is confirmed until a pers
     expect(written.isError, JSON.stringify(written.data)).toBe(false);
     expect(written.data).toMatchObject({ mode: "suggested", suggested: 2, pending: 2 });
 
-    // Nothing is confirmed: not for the agent that asks, not in the catalog, not on the page.
+    // Nothing is confirmed: not for the agent that asks (it reads its own waiting suggestions apart, under `suggestions`, and never as the
+    // description or the classifications of the asset), not in the catalog, not on the page.
     const seen = await mcpCall(request, writer.apiKey, "get_asset", { path: column });
-    expect(JSON.stringify(seen.data)).not.toContain(suggestion);
+    expect(seen.data.description ?? null).toBeNull();
+    expect(seen.data.classifications ?? []).toHaveLength(0);
+    expect(seen.data.suggestions).toHaveLength(2);
     const asset = await request.get(`/api/v1/assets/${email.id}`, { headers: bearer(shop.token) });
     const body = (await asset.json()) as { asset: { description: string | null; classifications: unknown[] } };
     expect(body.asset.description).toBeNull();

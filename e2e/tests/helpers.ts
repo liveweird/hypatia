@@ -242,3 +242,20 @@ export function cardOf(page: Page, heading: string) {
 export function badgeIn(scope: Locator, text: string) {
   return scope.locator(".mantine-Badge-root").filter({ hasText: new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) });
 }
+
+/** The Suggestions page narrowed to one database; resolves once the list of that database (not the one before it) is on screen. */
+export async function openSuggestionsOf(page: Page, database: { databaseId: number; name: string }): Promise<Locator> {
+  await page.goto("/suggestions");
+  await expect(page.getByRole("heading", { name: "Suggestions", exact: true })).toBeVisible();
+  await openFilters(page);
+  const narrowed = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/suggestions" && url.searchParams.get("databaseId") === String(database.databaseId);
+  });
+  await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), database.name, { type: true });
+  expect((await narrowed).status()).toBe(200);
+  const table = page.getByRole("table", { name: "Suggestions", exact: true });
+  // While the list of the other filter is kept on screen as a picture, the table says it is busy.
+  await expect(table).toHaveAttribute("aria-busy", "false");
+  return table;
+}

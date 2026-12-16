@@ -30,6 +30,18 @@ generated from a list, so a single scenario section stands in for all of them.
    the Graph focused on that column.
    - *Expected*: every page passes the same axe scan.
 
+## Scenario: the Suggestions page, empty and with suggestions waiting, its dialogs and the card on an asset page have no WCAG A/AA violations
+
+1. A database is seeded and imported; the admin opens Suggestions narrowed to it.
+   - *Expected*: "No suggestions match these filters." and an axe scan with zero violations.
+2. A write key suggests descriptions, a classification and a link (one of the columns is described by a person afterwards, so that
+   one row is not ready); the page is reloaded, then everything is ticked.
+   - *Expected*: the group of five rows scans clean, and so does the page with the bar and the note of what a decision would leave out.
+3. The admin opens, one after another, the reject dialog, "Approve anyway" for the changed row and the keyboard shortcuts.
+   - *Expected*: each dialog passes the scan (scoped to the dialog).
+4. The admin opens the column that something waits for.
+   - *Expected*: its page, with the "Suggestions" card, passes the scan.
+
 ## Scenario: reset confirmation and missing-link states have no WCAG A/AA violations
 
 1. An anonymous visitor opens the confirmation page with a syntactically valid, unissued token.
@@ -41,5 +53,6 @@ generated from a list, so a single scenario section stands in for all of them.
 
 ## Not covered here (and why)
 
+- **A dark colour scheme**: no journey of this file switches it; the contrast rule is waived for every page anyway.
 - **Interactive journeys** (modals mid-flight, drag interactions): a deliberate, separate pass.
 - **color-contrast** — a conscious theme-wide waiver (dimmed text by design), not a backlog.

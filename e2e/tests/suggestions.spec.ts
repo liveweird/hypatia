@@ -1,0 +1,519 @@
+import type { APIRequestContext, Locator } from "@playwright/test";
+import {
+  annotate,
+  apiLogin,
+  bearer,
+  columnOf,
+  createClassification,
+  createClient,
+  mcpCall,
+  revokeClient,
+  seedShop,
+  withOwnApi,
+} from "./catalog";
+import { badgeIn, cardOf, expect, login, openFilters, openSuggestionsOf, pickOption, readyDialog, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
+
+// Owns: one throwaway database per journey (e2e-suggest-…, e2e-suggest-no-…, e2e-suggest-edit-…, e2e-suggest-user-…,
+// e2e-suggest-trusted-…, and e2e-suggest-doc-… for the import) with its own source schema, the keys (revoked in `finally`), in the
+// first journey one classification of its own and in the fourth one throwaway regular user. Every journey narrows the Suggestions page to
+// its own database: the list and the badge of the navigation are workspace-wide and other journeys keep suggestions of their own.
+
+/** One row of the list by what it does, where, and (when two keys suggest the same) whose it is. */
+function rowOf(table: Locator, what: string, where: string, key = ""): Locator {
+  return table.getByRole("row", { name: `${what}: ${where}, key ${key}` });
+}
+
+/** A label and its value as the page puts them together: no space between the two elements in the text of the row. */
+function said(label: string, value: string): RegExp {
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`${escape(label)}\\s*${escape(value)}`);
+}
+
+/** The path of the request that approves the one waiting suggestion the key made about an asset (its own id, as the agent reads it). */
+async function approvePath(request: APIRequestContext, apiKey: string, assetPath: string): Promise<string> {
+  const listed = await mcpCall(request, apiKey, "list_suggestions", { within: assetPath });
+  const own = (listed.data.items as Array<{ id: number; path: string }>).filter((item) => item.path === assetPath);
+  expect(own, `one suggestion about ${assetPath}`).toHaveLength(1);
+  return `/api/v1/suggestions/${own[0].id}/approve`;
+}
+
+/** A regular user, made through the API as an administrator would (the password is the caller's own). */
+async function createRegularUser(request: APIRequestContext, token: string): Promise<{ id: number; name: string; email: string; password: string }> {
+  const name = uniqueText("E2E Reviewer");
+  const email = `${name.toLowerCase().replace(/[^a-z0-9-]/g, "-")}@hypatia.local`;
+  const password = uniqueText("reviewer-pw");
+  const created = await request.post("/api/v1/users", { headers: bearer(token), data: { name, email, password } });
+  expect(created.status(), "create the user").toBe(201);
+  return { id: ((await created.json()) as { id: number }).id, name, email, password };
+}
+
+test("an agent with a write key proposes, nothing looks confirmed, and a person approves a whole table at once", async ({ page, request }) => {
+  const shop = await seedShop(request, "suggest");
+  const stamp = Date.now().toString(36);
+  const classification = await createClassification(request, shop.token, { key: `e2e-sug-${stamp}`, name: `E2E suggested ${stamp}` });
+  const agent = uniqueText("e2e-suggest-agent");
+  const writer = await createClient(request, shop.token, agent, "write");
+  const tableText = "Orders as customers placed them, described by the profiling agent";
+  const totalText = "What the customer owes for the order, the lines summed";
+  const statusText = "Where the order is in its life";
+  const nameText = "What the shop calls the product";
+  try {
+    const where = `${shop.name}.${shop.schema}`;
+    const total = await columnOf(request, shop, "orders", "total");
+
+    // The agent proposes, for one table: descriptions of it and of two columns, a classification of one, and a link from that column.
+    // A description of a column of another table goes with it, so that the choice of the group matters.
+    const annotated = await mcpCall(request, writer.apiKey, "annotate_assets", {
+      items: [
+        { path: `${where}.orders`, description: tableText },
+        { path: `${where}.orders.total`, description: totalText, addClassifications: [classification.key] },
+        { path: `${where}.orders.status`, description: statusText },
+        { path: `${where}.products.name`, description: nameText },
+      ],
+    });
+    expect(annotated.isError, JSON.stringify(annotated.data)).toBe(false);
+    expect(annotated.data).toMatchObject({ mode: "suggested", suggested: 5, pending: 5 });
+    const linked = await mcpCall(request, writer.apiKey, "add_links", {
+      links: [{ kind: "DERIVED_FROM", source: `${where}.orders.total`, target: `${where}.order_items.unit_price`, transformation: "AGGREGATED", note: "the lines, summed" }],
+    });
+    expect(linked.isError, JSON.stringify(linked.data)).toBe(false);
+    expect(linked.data).toMatchObject({ mode: "suggested", suggested: 1, pending: 6 });
+
+    // Nothing looks confirmed: not to the agent, not in the API, not on the page, not in the list of columns of that classification.
+    const seen = await mcpCall(request, writer.apiKey, "get_asset", { path: `${where}.orders.total` });
+    expect(seen.isError).toBe(false);
+    expect(seen.data.description ?? null).toBeNull();
+    expect(seen.data.classifications ?? []).toHaveLength(0);
+    expect(seen.data.suggestions).toHaveLength(3);
+    const asset = await request.get(`/api/v1/assets/${total.id}`, { headers: bearer(shop.token) });
+    const body = (await asset.json()) as { asset: { description: string | null; classifications: unknown[] } };
+    expect(body.asset.description).toBeNull();
+    expect(body.asset.classifications).toHaveLength(0);
+
+    await login(page);
+    await page.goto(`/assets/${total.id}`);
+    await expect(page.getByRole("heading", { name: "total", exact: true })).toBeVisible();
+    const waiting = cardOf(page, "Suggestions");
+    await expect(waiting).toContainText("3 waiting for a decision");
+    await expect(waiting).toContainText(totalText);
+    await expect(waiting).toContainText(classification.name);
+    const metadata = cardOf(page, "Metadata");
+    await expect(metadata.getByText("No description yet.")).toBeVisible();
+    await expect(metadata).not.toContainText(totalText);
+    await expect(metadata).not.toContainText(classification.name);
+    await expect(cardOf(page, "History")).toContainText("Nothing recorded yet.");
+
+    await page.goto("/columns");
+    await expect(page.getByRole("heading", { name: "Columns", exact: true })).toBeVisible();
+    await openFilters(page);
+    await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), shop.name, { type: true });
+    await pickOption(page, page.getByRole("combobox", { name: "Classification", exact: true }), classification.name);
+    await page.keyboard.press("Escape");
+    await expect(page.getByText("No columns match.")).toBeVisible();
+
+    // A person looks at what waits for the one database, selects the table's group and approves it.
+    const table = await openSuggestionsOf(page, shop);
+    await expect(table.getByRole("checkbox", { name: "Select all 5 for orders", exact: true })).toBeVisible();
+    await expect(table.getByRole("checkbox", { name: "Select all 1 for products", exact: true })).toBeVisible();
+    await table.getByRole("checkbox", { name: "Select all 5 for orders", exact: true }).check();
+    const bar = page.getByRole("region", { name: "Decide on the selected suggestions" });
+    await expect(bar).toContainText("5 suggestions selected");
+    const [approved] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/suggestions/approve" }),
+      bar.getByRole("button", { name: "Approve 5", exact: true }).click(),
+    ]);
+    expect(approved.status()).toBe(200);
+    const report = page.getByRole("group", { name: "What the decision did" });
+    await expect(report).toContainText("5 suggestions approved.");
+    // The table and its two columns got a description, and the column the link leads to got the other end of it: four assets.
+    await expect(report).toContainText("The catalog changed on 4 assets.");
+    // What was not selected still waits.
+    await expect(rowOf(table, "Set the description", "products.name", agent)).toBeVisible();
+    await expect(table.getByRole("checkbox", { name: "Select all 5 for orders", exact: true })).toHaveCount(0);
+
+    // Now the column shows it all, and its history names the person who approved it and the key that suggested it.
+    await page.goto(`/assets/${total.id}`);
+    await expect(metadata.getByText(totalText)).toBeVisible();
+    await expect(badgeIn(metadata, classification.name)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Suggestions", exact: true })).toHaveCount(0);
+    const history = cardOf(page, "History");
+    await expect(history).toContainText("Metadata changed:");
+    await expect(history).toContainText(`From a suggestion by ${agent}`);
+    await expect(history).toContainText("Admin");
+    await expect(history).not.toContainText("via an agent");
+    const links = cardOf(page, "Relationships");
+    await expect(links.getByRole("link", { name: /order_items\.unit_price$/ })).toBeVisible();
+    await expect(links.getByText("Entered by a person", { exact: true })).toBeVisible();
+
+    // The Columns list of that classification finds it, and the agent reads it as the catalog's own.
+    await page.goto("/columns");
+    await expect(page.getByRole("table", { name: "Columns" }).getByRole("row", { name: /\btotal\b/ })).toContainText(classification.name);
+    const confirmed = await mcpCall(request, writer.apiKey, "get_asset", { path: `${where}.orders.total` });
+    expect(confirmed.data.description).toBe(totalText);
+    expect(JSON.stringify(confirmed.data.classifications)).toContain(classification.key);
+  } finally {
+    await withOwnApi(async (api, token) => {
+      await revokeClient(api, token, writer.id);
+    });
+    await shop.cleanup();
+    await withOwnApi(async (api, token) => {
+      await api.delete(`/api/v1/classifications/${classification.id}`, { headers: bearer(token) });
+    });
+  }
+});
+
+test("a rejection with a reason from the keyboard is read by the agent, refused when it asks again and shown on another key's row", async ({
+  page,
+  request,
+}) => {
+  const shop = await seedShop(request, "suggest-no");
+  const first = uniqueText("e2e-suggest-first");
+  const second = uniqueText("e2e-suggest-second");
+  const keyA = await createClient(request, shop.token, first, "write");
+  const keyB = await createClient(request, shop.token, second, "write");
+  const text = "The name of the product, as the shop prints it on the invoice";
+  const reason = "Invoices print the SKU, not the name";
+  try {
+    const path = `${shop.name}.${shop.schema}.products.name`;
+    const name = await columnOf(request, shop, "products", "name");
+    // Two keys propose the same description, one after the other.
+    for (const key of [keyA, keyB]) {
+      const proposed = await mcpCall(request, key.apiKey, "annotate_assets", { items: [{ path, description: text }] });
+      expect(proposed.data).toMatchObject({ mode: "suggested", suggested: 1, pending: 1 });
+    }
+
+    await login(page);
+    const table = await openSuggestionsOf(page, shop);
+    const firstRow = rowOf(table, "Set the description", "products.name", first);
+    const secondRow = rowOf(table, "Set the description", "products.name", second);
+    await expect(firstRow).toBeVisible();
+    await expect(secondRow).toBeVisible();
+    await expect(secondRow).toContainText("Ready");
+
+    // From the keyboard: the row has the focus, `r` opens the reason, Enter sends it. Only the focused row is rejected.
+    await firstRow.focus();
+    await expect(firstRow).toBeFocused();
+    await page.keyboard.press("r");
+    const dialog = await readyFormDialog(page, "Reject 1 suggestion");
+    await expect(dialog).toContainText(first);
+    await expect(dialog).not.toContainText(second);
+    await dialog.getByRole("textbox", { name: "Reason (optional)" }).fill(reason);
+    const [rejected] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/suggestions/reject" }),
+      page.keyboard.press("Enter"),
+    ]);
+    expect(rejected.status()).toBe(200);
+    await expect(page.getByRole("group", { name: "What the decision did" })).toContainText("1 suggestion rejected.");
+    await expect(firstRow).toHaveCount(0);
+
+    // The agent reads the reason, and the same proposal is refused with it.
+    const read = await mcpCall(request, keyA.apiKey, "list_suggestions", { status: "REJECTED" });
+    expect(read.data.items).toHaveLength(1);
+    expect(read.data.items[0]).toMatchObject({ status: "REJECTED", fact: "description", action: "SET", reason });
+    const again = await mcpCall(request, keyA.apiKey, "annotate_assets", { items: [{ path, description: text }] });
+    expect(again.isError, JSON.stringify(again.data)).toBe(false);
+    expect(again.data).toMatchObject({ mode: "suggested", suggested: 0, pending: 0 });
+    expect(again.data.refused).toHaveLength(1);
+    expect(again.data.refused[0]).toMatchObject({ path, fact: "description", action: "SET", reason });
+
+    // The other key's identical row says it was rejected before, and what bulk approval does with it.
+    await expect(secondRow).toContainText("Rejected before");
+    await expect(secondRow).toContainText("Rejected before: Admin,");
+    await expect(secondRow).toContainText(said("Reason:", reason));
+    await table.getByRole("checkbox", { name: "Select: Set the description, products.name", exact: true }).check();
+    const bar = page.getByRole("region", { name: "Decide on the selected suggestions" });
+    await expect(bar).toContainText("1 suggestion selected");
+    await expect(page.getByRole("group", { name: "What the decision would leave out" })).toContainText("1 of them needs a closer look and will be skipped.");
+    await expect(page.getByRole("group", { name: "What the decision would leave out" })).toContainText("Nothing selected is ready to approve.");
+    await expect(bar.getByRole("button", { name: "Approve 0", exact: true })).toBeDisabled();
+
+    // Its detail tells who rejected it and why, and that it is still not part of the catalog.
+    await secondRow.getByRole("button", { name: "Approve anyway: Set the description, products.name", exact: true }).click();
+    const detail = await readyDialog(page, "Approve anyway");
+    const notice = detail.getByText("Rejected before: Admin,");
+    await expect(notice).toBeVisible();
+    await expect(detail).toContainText(reason);
+    await expect(detail.getByText("Nothing entered")).toBeVisible();
+    await detail.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(detail).toHaveCount(0);
+    const stillEmpty = await request.get(`/api/v1/assets/${name.id}`, { headers: bearer(shop.token) });
+    expect(((await stillEmpty.json()) as { asset: { description: string | null } }).asset.description).toBeNull();
+
+    // The decided row, under Rejected: who, and why.
+    await page.getByRole("combobox", { name: "Show", exact: true }).click();
+    await page.getByRole("option", { name: "Rejected", exact: true }).click();
+    const decided = table.getByRole("row", { name: /Set the description/ }).filter({ hasText: first });
+    await expect(decided).toContainText("Rejected");
+    await expect(decided).toContainText("Admin,");
+    await expect(decided).toContainText(said("Reason:", reason));
+  } finally {
+    await withOwnApi(async (api, token) => {
+      await revokeClient(api, token, keyA.id);
+      await revokeClient(api, token, keyB.id);
+    });
+    await shop.cleanup();
+  }
+});
+
+test("a description somebody changed meanwhile is left out of bulk approval, approved over by hand, and an edit is told in the history", async ({
+  page,
+  request,
+}) => {
+  const shop = await seedShop(request, "suggest-edit");
+  const agent = uniqueText("e2e-suggest-editor");
+  const writer = await createClient(request, shop.token, agent, "write");
+  const lastFour = "The last four digits of the card, as the agent read them off the code";
+  const amount = "What the payment moved, in the currency of the order";
+  const typed = "Typed by a person: the last four digits of the card number";
+  const sku = "Stock keeping unit, as the agent wrote it";
+  const edited = "Stock keeping unit; the code a warehouse labels the shelf with";
+  try {
+    const where = `${shop.name}.${shop.schema}`;
+    const cardLast4 = await columnOf(request, shop, "payments", "card_last4");
+    const skuColumn = await columnOf(request, shop, "products", "sku");
+    const proposed = await mcpCall(request, writer.apiKey, "annotate_assets", {
+      items: [
+        { path: `${where}.payments.card_last4`, description: lastFour },
+        { path: `${where}.payments.amount`, description: amount },
+        { path: `${where}.products.sku`, description: sku },
+      ],
+    });
+    expect(proposed.data).toMatchObject({ mode: "suggested", suggested: 3, pending: 3 });
+    // A person writes the description of the first meanwhile: what the agent judged is not what is there.
+    await annotate(request, shop.token, cardLast4, { description: typed });
+
+    await login(page);
+    const table = await openSuggestionsOf(page, shop);
+    await expect(rowOf(table, "Set the description", "payments.card_last4", agent)).toContainText("Changed since");
+    await expect(rowOf(table, "Set the description", "payments.card_last4", agent)).toContainText(said("Now:", typed));
+    await expect(rowOf(table, "Set the description", "payments.amount", agent)).toContainText("Ready");
+
+    // Bulk approval of the table says what it leaves out, and does only the rest.
+    await table.getByRole("checkbox", { name: "Select all 2 for payments", exact: true }).check();
+    const bar = page.getByRole("region", { name: "Decide on the selected suggestions" });
+    await expect(bar).toContainText("2 suggestions selected");
+    await expect(page.getByRole("group", { name: "What the decision would leave out" })).toContainText("1 of them needs a closer look and will be skipped.");
+    const [bulk] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/suggestions/approve" }),
+      bar.getByRole("button", { name: "Approve 1", exact: true }).click(),
+    ]);
+    expect(bulk.status()).toBe(200);
+    const report = page.getByRole("group", { name: "What the decision did" });
+    await expect(report).toContainText("1 suggestion approved.");
+    await expect(report).toContainText("1 suggestion was left as it was:");
+    await expect(report.getByRole("link", { name: "payments.card_last4", exact: true })).toBeVisible();
+    await expect(report).toContainText("It needs a closer look, so it was not sent. Approve it on its own.");
+    const unchanged = await request.get(`/api/v1/assets/${cardLast4.id}`, { headers: bearer(shop.token) });
+    expect(((await unchanged.json()) as { asset: { description: string } }).asset.description).toBe(typed);
+
+    // By hand, over what is there: the dialog shows both, and the approval takes the agent's words.
+    await rowOf(table, "Set the description", "payments.card_last4", agent)
+      .getByRole("button", { name: "Approve anyway: Set the description, payments.card_last4", exact: true })
+      .click();
+    const anyway = page.getByRole("dialog", { name: "Approve anyway", exact: true });
+    await expect(anyway.getByText("What is there now (read just now)")).toBeVisible();
+    await expect(anyway).toContainText(typed);
+    await expect(anyway).toContainText("What would replace it");
+    await expect(anyway).toContainText(lastFour);
+    const [forced] = await Promise.all([
+      waitForApi(page, { method: "POST", path: await approvePath(request, writer.apiKey, `${where}.payments.card_last4`) }),
+      anyway.getByRole("button", { name: "Approve anyway", exact: true }).click(),
+    ]);
+    expect(forced.status()).toBe(204);
+    await expect(page.getByText("Suggestion approved", { exact: true })).toBeVisible();
+    await expect(anyway).toHaveCount(0);
+    const replaced = await request.get(`/api/v1/assets/${cardLast4.id}`, { headers: bearer(shop.token) });
+    expect(((await replaced.json()) as { asset: { description: string } }).asset.description).toBe(lastFour);
+
+    // Edit and approve, with other words than the agent's.
+    const skuRow = rowOf(table, "Set the description", "products.sku", agent);
+    await skuRow.getByRole("button", { name: "More for: Set the description, products.sku", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Edit and approve…", exact: true }).click();
+    const edit = page.getByRole("dialog", { name: "Edit and approve", exact: true });
+    const replacement = edit.getByRole("textbox", { name: "What would replace it" });
+    await expect(replacement).toHaveValue(sku);
+    await replacement.fill(edited);
+    const [changed] = await Promise.all([
+      waitForApi(page, { method: "POST", path: await approvePath(request, writer.apiKey, `${where}.products.sku`) }),
+      edit.getByRole("button", { name: "Approve", exact: true }).click(),
+    ]);
+    expect(changed.status()).toBe(204);
+    await expect(edit).toHaveCount(0);
+
+    // The history of both says who approved it and from whose suggestion; the second says that its words were changed.
+    await page.goto(`/assets/${cardLast4.id}`);
+    const forcedHistory = cardOf(page, "History");
+    await expect(forcedHistory).toContainText(`From a suggestion by ${agent}`);
+    await expect(forcedHistory).not.toContainText("The approver changed the suggestion before approving it.");
+    await expect(forcedHistory).not.toContainText("via an agent");
+    await page.goto(`/assets/${skuColumn.id}`);
+    await expect(cardOf(page, "Metadata").getByText(edited)).toBeVisible();
+    const editedHistory = cardOf(page, "History");
+    await expect(editedHistory).toContainText(`From a suggestion by ${agent}`);
+    await expect(editedHistory).toContainText("The approver changed the suggestion before approving it.");
+    await expect(editedHistory).toContainText("Admin");
+  } finally {
+    await withOwnApi(async (api, token) => {
+      await revokeClient(api, token, writer.id);
+    });
+    await shop.cleanup();
+  }
+});
+
+test("a person who is not an administrator approves and rejects suggestions too", async ({ page, request }) => {
+  const shop = await seedShop(request, "suggest-user");
+  const agent = uniqueText("e2e-suggest-reviewed");
+  const writer = await createClient(request, shop.token, agent, "write");
+  const reviewer = await createRegularUser(request, shop.token);
+  const country = "The ISO code of the country the customer lives in";
+  const external = "The id the customer has in the billing system";
+  const reason = "Not ours: the billing system owns this";
+  try {
+    const where = `${shop.name}.${shop.schema}`;
+    const countryColumn = await columnOf(request, shop, "customers", "country");
+    const proposed = await mcpCall(request, writer.apiKey, "annotate_assets", {
+      items: [
+        { path: `${where}.customers.country`, description: country },
+        { path: `${where}.customers.external_id`, description: external },
+      ],
+    });
+    expect(proposed.data).toMatchObject({ mode: "suggested", suggested: 2, pending: 2 });
+
+    // The person has no administration, and the Suggestions page is theirs as much as anybody's.
+    await login(page, reviewer.email, reviewer.password);
+    await expect(page.getByRole("link", { name: "Users", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /^Suggestions/ })).toBeVisible();
+    const table = await openSuggestionsOf(page, shop);
+    await rowOf(table, "Set the description", "customers.country", agent)
+      .getByRole("button", { name: "Approve: Set the description, customers.country", exact: true })
+      .click();
+    await expect(page.getByRole("group", { name: "What the decision did" })).toContainText("1 suggestion approved.");
+
+    await rowOf(table, "Set the description", "customers.external_id", agent)
+      .getByRole("button", { name: "Reject: Set the description, customers.external_id", exact: true })
+      .click();
+    const dialog = await readyFormDialog(page, "Reject 1 suggestion");
+    await dialog.getByRole("textbox", { name: "Reason (optional)" }).fill(reason);
+    const [rejected] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/suggestions/reject" }),
+      dialog.getByRole("button", { name: "Reject 1", exact: true }).click(),
+    ]);
+    expect(rejected.status()).toBe(200);
+    await expect(page.getByRole("group", { name: "What the decision did" })).toContainText("1 suggestion rejected.");
+
+    // The approval is theirs in the history, the rejection is the agent's to read.
+    await page.goto(`/assets/${countryColumn.id}`);
+    await expect(cardOf(page, "Metadata").getByText(country)).toBeVisible();
+    const history = cardOf(page, "History");
+    await expect(history).toContainText(`From a suggestion by ${agent}`);
+    await expect(history).toContainText(reviewer.name);
+    await expect(history).not.toContainText("via an agent");
+    const approved = await mcpCall(request, writer.apiKey, "list_suggestions", { status: "APPROVED" });
+    expect(approved.data.items).toHaveLength(1);
+    expect(approved.data.items[0]).toMatchObject({ status: "APPROVED", fact: "description" });
+    const refused = await mcpCall(request, writer.apiKey, "list_suggestions", { status: "REJECTED" });
+    expect(refused.data.items).toHaveLength(1);
+    expect(refused.data.items[0]).toMatchObject({ status: "REJECTED", reason });
+  } finally {
+    await withOwnApi(async (api, token) => {
+      await revokeClient(api, token, writer.id);
+      await api.delete(`/api/v1/users/${reviewer.id}`, { headers: bearer(token) });
+    });
+    await shop.cleanup();
+  }
+});
+
+test("a trusted key applies at once and nothing of it waits for a person", async ({ page, request }) => {
+  const shop = await seedShop(request, "suggest-trusted");
+  const agent = uniqueText("e2e-suggest-trusted");
+  const trusted = await createClient(request, shop.token, agent, "trusted");
+  const text = "The first name and the surname, as the customer typed them";
+  try {
+    const where = `${shop.name}.${shop.schema}`;
+    const fullName = await columnOf(request, shop, "customers", "full_name");
+    const written = await mcpCall(request, trusted.apiKey, "annotate_assets", {
+      items: [{ path: `${where}.customers.full_name`, description: text, addClassifications: ["gdpr-personal"] }],
+    });
+    expect(written.isError, JSON.stringify(written.data)).toBe(false);
+    expect(written.data).toMatchObject({ mode: "applied", changed: 1 });
+
+    // It is the catalog's at once: the page shows it as the agent's work, and no suggestion exists.
+    await login(page);
+    await page.goto(`/assets/${fullName.id}`);
+    const metadata = cardOf(page, "Metadata");
+    await expect(metadata.getByText(text)).toBeVisible();
+    await expect(badgeIn(metadata, "GDPR: personal data")).toBeVisible();
+    await expect(cardOf(page, "History")).toContainText(`${agent} via an agent`);
+    const table = await openSuggestionsOf(page, shop);
+    await expect(table.getByText("No suggestions match these filters.")).toBeVisible();
+    const waiting = await request.get(`/api/v1/suggestions?databaseId=${shop.databaseId}&status=PENDING`, { headers: bearer(shop.token) });
+    expect(((await waiting.json()) as { total: number }).total).toBe(0);
+    for (const status of ["PENDING", "APPROVED", "REJECTED"]) {
+      const own = await mcpCall(request, trusted.apiKey, "list_suggestions", { status });
+      expect(own.data.items).toHaveLength(0);
+    }
+  } finally {
+    await withOwnApi(async (api, token) => {
+      await revokeClient(api, token, trusted.id);
+    });
+    await shop.cleanup();
+  }
+});
+
+test("an import with a write key brings the structure and leaves the comments for a person to approve", async ({ page, request }) => {
+  const token = await apiLogin(request);
+  const agent = uniqueText("e2e-suggest-importer");
+  const writer = await createClient(request, token, agent, "write");
+  const database = uniqueText("e2e-suggest-doc");
+  const comments = ["Where the sessions live", "One session of a signed-in person", "Who the session belongs to"];
+  let databaseId: number | undefined;
+  try {
+    const imported = await mcpCall(request, writer.apiKey, "import_schema", {
+      database,
+      engine: "REDIS",
+      schemas: [
+        {
+          name: "db0",
+          comment: comments[0],
+          tables: [{ name: "session:{id}", type: "KEY_PATTERN", comment: comments[1], columns: [{ name: "owner", dataType: "string", comment: comments[2] }] }],
+        },
+      ],
+    });
+    expect(imported.isError, JSON.stringify(imported.data)).toBe(false);
+    expect(imported.data).toMatchObject({ status: "SUCCEEDED", leftOut: { comments: 3, derivedFrom: 0 } });
+    expect(imported.data.message).toContain("what a write key enters needs a person's approval");
+
+    const found = await request.get(`/api/v1/databases?q=${encodeURIComponent(database)}`, { headers: bearer(token) });
+    databaseId = ((await found.json()) as { items: Array<{ id: number }> }).items[0].id;
+    type Read = { id: number; description: string | null; comment: string | null };
+    for (const kind of ["SCHEMA", "TABLE", "COLUMN"]) {
+      const assets = await request.get(`/api/v1/assets?kind=${kind}&databaseId=${databaseId}`, { headers: bearer(token) });
+      const items = ((await assets.json()) as { items: Read[] }).items;
+      expect(items, `the ${kind.toLowerCase()} of the document`).toHaveLength(1);
+      expect(items[0].description).toBeNull();
+      expect(items[0].comment).toBeNull();
+    }
+    const columns = await request.get(`/api/v1/assets?kind=COLUMN&databaseId=${databaseId}`, { headers: bearer(token) });
+    const owner = ((await columns.json()) as { items: Array<{ id: number }> }).items[0];
+
+    // The structure is there; the comments are not, neither as a description nor as the database's own comment.
+    await login(page);
+    await page.goto(`/assets/${owner.id}`);
+    await expect(page.getByRole("heading", { name: "owner", exact: true })).toBeVisible();
+    await expect(cardOf(page, "Structure")).toContainText("string");
+    const metadata = cardOf(page, "Metadata");
+    await expect(metadata.getByText("No description yet.")).toBeVisible();
+    for (const comment of comments) await expect(page.locator("main")).not.toContainText(comment);
+
+    // They were left out, not suggested: a person has nothing to decide.
+    const table = await openSuggestionsOf(page, { databaseId, name: database });
+    await expect(table.getByText("No suggestions match these filters.")).toBeVisible();
+    const own = await mcpCall(request, writer.apiKey, "list_suggestions", {});
+    expect(own.data.items).toHaveLength(0);
+  } finally {
+    await withOwnApi(async (api, ownToken) => {
+      await revokeClient(api, ownToken, writer.id);
+      if (databaseId !== undefined) await api.delete(`/api/v1/databases/${databaseId}`, { headers: bearer(ownToken) });
+    });
+  }
+});

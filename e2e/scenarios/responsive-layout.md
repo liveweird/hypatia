@@ -2,8 +2,8 @@
 
 - **Spec**: [tests/responsive-layout.spec.ts](../tests/responsive-layout.spec.ts)
 - **Actors**: seeded administrator, with unchanged account preferences
-- **Owns** (exclusive server-side state): one uniquely named `e2e-layout-*` database (read from a source
-  schema of its own) imported through the API and deleted in `finally`. All other screens are read-only;
+- **Owns** (exclusive server-side state): uniquely named `e2e-layout-*` and `e2e-layout-suggest-*` databases (each read from a source
+  schema of its own) imported through the API and deleted in `finally`, and the write key of the last journey (revoked in `finally`). All other screens are read-only;
   filter state belongs only to this browser context.
 
 ## Scenario: data lists fill the desktop canvas and contain scrolling on narrow screens
@@ -26,6 +26,16 @@
    - Expected: the match list renders and neither page overflows.
 4. Open **Query** and enter a valid draft.
    - Expected: the editor is wider than 240px, **Run** is enabled and in view, and the page stays within the viewport.
+
+## Scenario: the suggestions can be read and decided on a phone without scrolling sideways
+
+1. Seed a database, let a write key suggest a long description, a classification, a second description and a link for the
+   `customers` table, and open **Suggestions** at 390px narrowed to the database.
+   - *Expected*: the group of four rows is listed and the document does not scroll horizontally.
+2. Scroll each of three rows' first-cell buttons ("Approve", "Reject") into view.
+   - *Expected*: each is in the viewport, still without sideways scrolling.
+3. Tick the table's group and approve it from the bar.
+   - *Expected*: the bar is in the viewport; the report ("4 suggestions approved.") is in the viewport and the page stays within it.
 
 ## Not covered here (and why)
 

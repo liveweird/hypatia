@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
-import { seedShop } from "./catalog";
-import { expect, login, openFilters, test, waitForApi } from "./helpers";
+import { createClient, mcpCall, revokeClient, seedShop, withOwnApi } from "./catalog";
+import { expect, login, openFilters, openSuggestionsOf, test, uniqueText, waitForApi } from "./helpers";
 
 async function expectContainedPage(page: Page) {
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
@@ -111,6 +111,71 @@ test("populated catalog lists, the explorer tree, the graph and the query editor
     await expect(run).toBeInViewport();
     await expectContainedPage(page);
   } finally {
+    // Reserve cleanup time even when a browser assertion has exhausted the journey budget.
+    test.setTimeout(test.info().timeout + 15_000);
+    await shop.cleanup();
+  }
+});
+
+test("the suggestions can be read and decided on a phone without scrolling sideways", async ({ page, request }) => {
+  const shop = await seedShop(request, "layout-suggest");
+  const agent = uniqueText("e2e-layout-agent");
+  const writer = await createClient(request, shop.token, agent, "write");
+  try {
+    const where = `${shop.name}.${shop.schema}.customers`;
+    // A long text with long words in it, a classification, and a link: the three shapes a row can have.
+    const proposed = await mcpCall(request, writer.apiKey, "annotate_assets", {
+      items: [
+        {
+          path: `${where}.full_name`,
+          description: `The whole name of the person, as typed in the registration form (${"unbroken".repeat(12)}), kept for the invoice and never shown to other customers.`,
+          addClassifications: ["gdpr-personal"],
+        },
+        { path: `${where}.country`, description: "The country the customer lives in" },
+      ],
+    });
+    expect(proposed.data).toMatchObject({ mode: "suggested", suggested: 3 });
+    const linked = await mcpCall(request, writer.apiKey, "add_links", {
+      links: [{ kind: "DERIVED_FROM", source: `${where}.country`, target: `${where}.external_id`, transformation: "COPY", note: "the same code, renamed" }],
+    });
+    expect(linked.data).toMatchObject({ mode: "suggested", suggested: 1 });
+
+    await login(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const table = await openSuggestionsOf(page, shop);
+    await expect(table.getByRole("checkbox", { name: "Select all 4 for customers", exact: true })).toBeVisible();
+    await expectContainedPage(page);
+
+    // Every row's decisions are in its first cell: in reach without moving the table.
+    for (const name of [
+      "Approve: Set the description, customers.full_name",
+      "Reject: Add the classification, customers.full_name",
+      "Approve: Add a link, customers.country",
+    ]) {
+      const button = table.getByRole("button", { name, exact: true });
+      await button.scrollIntoViewIfNeeded();
+      await expect(button).toBeInViewport();
+    }
+    await expectContainedPage(page);
+
+    // Ticking the table brings the bar, which stays in view; approving all of it tells what was done, still inside the screen.
+    await table.getByRole("checkbox", { name: "Select all 4 for customers", exact: true }).check();
+    const bar = page.getByRole("region", { name: "Decide on the selected suggestions" });
+    await expect(bar).toBeInViewport();
+    await expectContainedPage(page);
+    const [approved] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/suggestions/approve" }),
+      bar.getByRole("button", { name: "Approve 4", exact: true }).click(),
+    ]);
+    expect(approved.status()).toBe(200);
+    const report = page.getByRole("group", { name: "What the decision did" });
+    await expect(report).toContainText("4 suggestions approved.");
+    await expect(report).toBeInViewport();
+    await expectContainedPage(page);
+  } finally {
+    await withOwnApi(async (api, token) => {
+      await revokeClient(api, token, writer.id);
+    });
     // Reserve cleanup time even when a browser assertion has exhausted the journey budget.
     test.setTimeout(test.info().timeout + 15_000);
     await shop.cleanup();

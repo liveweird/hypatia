@@ -30,8 +30,9 @@
    "gdpr-personal".
    - *Expected*: the answer is not an error, has `mode: "suggested"`, and counts two suggested and two pending.
 2. The agent reads the column back, and the administrator reads it through the API and opens its page.
-   - *Expected*: the description the agent suggested is nowhere (not in the agent's answer, not in the API's description,
-     not in the Metadata card), the column has no classification, and the History, once it has loaded, says "Nothing recorded yet." and nothing about an agent.
+   - *Expected*: the description the agent suggested is not a description anywhere (the agent's own read lists it apart, under
+     its two waiting `suggestions`, and has no description or classification; the API has none; the Metadata card does not show it),
+     the column has no classification, and the History, once it has loaded, says "Nothing recorded yet." and nothing about an agent.
 3. The administrator lists the suggestions of the database through `GET /api/v1/suggestions`.
    - *Expected*: `200` and two waiting suggestions.
 4. The write key calls `POST /api/v1/suggestions/approve`.
