@@ -116,6 +116,26 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   stay and are flagged (`client.revoked`).
 - `suggest()` (`SuggestionService`) refuses an asset that is not ACTIVE with `404`, and locks like every other writer to the catalog:
   the databases first (`FOR SHARE`), then the key's own rows (`persistence.md` "Locks and cooperating writers").
+- **Rejecting** (`POST /api/v1/suggestions/reject`, `SuggestionService.reject`; any signed-in person): up to 500 ids with one optional reason,
+  one trimmed line of at most 500 characters (a line break or control character is a `400`, a blank one is none). It changes nothing in the
+  catalog: no metadata, no revision, no history. Locks: the databases of every asset the rows name (`FOR SHARE`), then the rows
+  (`FOR UPDATE`, in id order); the steps (`SuggestionDecisions.kt`: refuse a service account, lock, mark) are the ones an approval takes
+  too. A partial outcome is a `200` with `skipped`: an id that is not pending (decided, taken back, replaced, closed, unknown, or about an
+  asset that is DELETED) is `NOT_PENDING`, all alike, so a decider cannot tell which. The reason and the suggested text are in no audit
+  event and no log (`suggestion.rejected` has counts only).
+- **A service account never decides**: `requireHumanDecider` runs first in the service, for whoever calls and before anything is read or the
+  request is judged, so a service account calling the service gets `403` even for a request that is a `400` for a person. Over HTTP only
+  people arrive (no route a key can reach calls it), so the route's `400`s are the ones for a request body.
+- **What was rejected stays refused.** `suggest()` compares each fact with the REJECTED rows of the same asset and fact (`subject`), of
+  any key, with the same action and value. The same content is not stored and comes back in `SuggestOutcome.refused` with the newest
+  reason (null when the person gave none) and when it was rejected; other content of that fact is a new suggestion. Order, per fact: what the
+  catalog already says wins (nothing stored, the key's pending row withdrawn), then a refusal, then an identical repeat of the key's own
+  pending row, then a new row or a replacement. A refusal never touches the key's pending row for that fact: it stays, to be decided in
+  its turn. The rejected rows are read after the key's pending rows are locked, so a repeat that waited for a rejection of its own row
+  is refused, not taken for unchanged.
+- **A database that is deleted closes its pending suggestions**, those whose asset or other end is in it (`closeSuggestionsOfDatabase`,
+  inside `DatabaseService.delete`): status OBSOLETE, decided at that moment and by the one who deleted, no reason. Decided rows stay as
+  they are. They leave the key's count of waiting suggestions. The rows about the database's own assets are listed no more; a link from another database is listed, closed, with a null `target` and the path it remembers.
 
 ## Imports
 

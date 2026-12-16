@@ -15,6 +15,7 @@ import ch.nokillswit.infra.db.quantizedForInList
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.toPage
+import ch.nokillswit.suggestions.closeSuggestionsOfDatabase
 import ch.nokillswit.sync.latestRuns
 import ch.nokillswit.sync.requireNoRunningSync
 import io.ktor.server.plugins.BadRequestException
@@ -187,6 +188,8 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         lock(id) ?: return@suspendTransaction 0
         requireNoRunningSync(id)
         removeLinksOfDatabase(id, actingUserId)
+        // After removeLinksOfDatabase: its advisory lock is what serialises two deletes that name one cross-database suggestion row.
+        closeSuggestionsOfDatabase(id, actingUserId)
         SqlText("UPDATE assets SET state = 'DELETED', state_changed_at = ").bind(System.currentTimeMillis())
             .sql(" WHERE database_id = ").bind(id).execute()
         Databases.update({ Databases.id eq id }) {

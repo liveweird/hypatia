@@ -628,6 +628,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/suggestions/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject suggestions
+         * @description Any signed-in person; an integration key cannot call this endpoint. Rejects up to 500 pending suggestions in one
+         *     transaction with one optional reason. Rejecting changes nothing in the catalog: no metadata, no revision, no
+         *     history. The agent that suggested the same thing again is refused with this reason (the same asset, the same fact
+         *     and the same content, whichever key suggests it).
+         *
+         *     A partial outcome is a `200` that lists what was skipped, never an error: a suggestion that is no longer pending
+         *     must not fail the rest of a batch. `NOT_PENDING` covers a suggestion that was decided, taken back, replaced or
+         *     closed, one whose asset left the catalog with its database, and an id that never existed; the answer does not say
+         *     which. The reason is one line; it is trimmed and a blank one is none.
+         */
+        post: operations["rejectSuggestions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integration-clients": {
         parameters: {
             query?: never;
@@ -2022,6 +2050,28 @@ export interface components {
             pageSize: number;
             /** Format: int64 */
             total: number;
+        };
+        SuggestionRejectRequest: {
+            ids: number[];
+            /** @description Why, in one line (no line breaks); trimmed, and a blank one is none. The agent that suggests the same again is shown it. */
+            reason?: string | null;
+        };
+        /**
+         * @description Why a suggestion of a decision was left as it was. `NOT_PENDING`: it is not waiting (decided, taken back, replaced or
+         *     closed, its asset left the catalog with its database, or there is no such suggestion).
+         * @enum {string}
+         */
+        SuggestionSkipReason: "NOT_PENDING";
+        SuggestionSkip: {
+            /** Format: int32 */
+            id: number;
+            why: components["schemas"]["SuggestionSkipReason"];
+        };
+        SuggestionDecisionResponse: {
+            /** @description How many suggestions were decided. */
+            decided: number;
+            /** @description The ids left as they were, in the order they were sent, each once. */
+            skipped: components["schemas"]["SuggestionSkip"][];
         };
         ClassificationUsage: {
             classification: components["schemas"]["ClassificationRef"];
@@ -3574,6 +3624,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuggestionPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    rejectSuggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestionRejectRequest"];
+            };
+        };
+        responses: {
+            /** @description Decided, with what was skipped */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionDecisionResponse"];
                 };
             };
             400: components["responses"]["BadRequest"];

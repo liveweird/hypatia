@@ -239,7 +239,7 @@ class SuggestionListTest {
     }
 
     @Test
-    fun `a link whose other end is gone keeps the path it remembers, and is unapprovable`() = testApplication {
+    fun `a link whose other end is gone keeps the path it remembers, and is closed with that database`() = testApplication {
         shop { shop ->
             key { key ->
                 val elsewhere = shop.admin.shopDatabase()
@@ -252,13 +252,16 @@ class SuggestionListTest {
                 assertEquals(target.id, shop.list().items.single().target?.id)
                 assertEquals(HttpStatusCode.NoContent, shop.admin.delete("/api/v1/databases/${elsewhere.id}").status)
 
-                val item = shop.list().items.single()
+                // Closed without a decision (the database it names is deleted): not waiting any more, so no condition either.
+                assertEquals(0L, shop.list().total)
+                val item = shop.list("&status=OBSOLETE").items.single()
+                assertEquals(SuggestionStatus.OBSOLETE, item.status)
                 assertEquals(source.id, item.asset.id)
                 assertNull(item.target)
                 assertEquals(target.path, item.suggestedTargetPath)
-                assertEquals(SuggestionCondition.ASSET_REMOVED, item.condition)
+                assertNull(item.condition)
                 // Found by its source, which is still there.
-                assertEquals(listOf(item.id), shop.list("&assetId=${source.id}").items.map { it.id })
+                assertEquals(listOf(item.id), shop.list("&status=OBSOLETE&assetId=${source.id}").items.map { it.id })
             }
         }
     }

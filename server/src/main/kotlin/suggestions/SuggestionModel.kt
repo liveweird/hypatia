@@ -45,9 +45,30 @@ data class SuggestedClassification(override val assetId: UInt, val classificatio
 /**
  * What one call did, in facts: [suggested] stored (a correction counts, and replaces the key's row), [unchanged] needed nothing
  * (the same as the key's own pending row, or as what the catalog already says), [withdrawn] took back a pending row because the
- * catalog now says the same. [pending] is what the key has waiting afterwards, out of [limit].
+ * catalog now says the same, [refused] were not stored because a person rejected the same content before. [pending] is what the key
+ * has waiting afterwards, out of [limit].
  */
-data class SuggestOutcome(val suggested: Int, val unchanged: Int, val withdrawn: Int, val pending: Int, val limit: Int)
+data class SuggestOutcome(
+    val suggested: Int,
+    val unchanged: Int,
+    val withdrawn: Int,
+    val pending: Int,
+    val limit: Int,
+    val refused: List<SuggestionRefusal> = emptyList(),
+)
+
+/**
+ * A fact an agent suggested that a person had rejected already, with the newest such rejection: the same asset, the same fact
+ * ([subject], as stored) and the same content, by any key. [reason] is what the person said, or null when they said nothing, and
+ * [rejectedAt] is when (epoch milliseconds). The key's own pending row for the fact, if it has one, is left as it is.
+ */
+data class SuggestionRefusal(
+    val assetId: UInt,
+    val kind: SuggestionKind,
+    val subject: String,
+    val reason: String?,
+    val rejectedAt: Long,
+)
 
 /**
  * Whether a PENDING suggestion could be approved now, computed from the catalog every time and never stored (the one definition is
@@ -105,3 +126,17 @@ data class SuggestionResponse(
 )
 
 typealias SuggestionPage = PageResponse<SuggestionResponse>
+
+/** What a person says to reject suggestions: which, and optionally why in one line (`requireReason` judges it). */
+@Serializable
+data class SuggestionRejectRequest(val ids: List<UInt>, val reason: String? = null)
+
+/** Why a suggestion of a decision was left as it was; a person never learns which of the ways it stopped waiting. */
+enum class SuggestionSkipReason { NOT_PENDING }
+
+@Serializable
+data class SuggestionSkip(val id: UInt, val why: SuggestionSkipReason)
+
+/** What a decision did: how many suggestions it [decided] and the ids it [skipped], each once. A partial outcome is a `200`. */
+@Serializable
+data class SuggestionDecisionResponse(val decided: Int, val skipped: List<SuggestionSkip>)

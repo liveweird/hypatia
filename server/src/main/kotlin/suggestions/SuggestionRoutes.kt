@@ -1,27 +1,51 @@
 package ch.nokillswit.suggestions
 
+import ch.nokillswit.audit.audit
+import ch.nokillswit.authz.caller
 import ch.nokillswit.infra.paging.parsePaging
 import io.ktor.resources.Resource
 import io.ktor.server.application.Application
 import io.ktor.server.auth.authenticate
+import io.ktor.server.request.receive
 import io.ktor.server.resources.get
+import io.ktor.server.resources.post
 import io.ktor.server.response.respond
 import io.ktor.server.routing.routing
 import kotlinx.serialization.Serializable
 
 @Serializable
 @Resource("/api/v1/suggestions")
-class SuggestionsResource
+class SuggestionsResource {
+    @Serializable
+    @Resource("reject")
+    class Reject(val parent: SuggestionsResource = SuggestionsResource())
+}
 
 /**
- * Reading what agents suggested is open to every signed-in person, like reading the catalog (`.claude/docs/authorization.md`). An
- * integration key never reaches this route: `authenticate` takes login tokens only.
+ * Reading what agents suggested, and deciding it, is open to every signed-in person, like reading and editing the catalog
+ * (`.claude/docs/authorization.md`). An integration key never reaches these routes: `authenticate` takes login tokens only, and the
+ * service refuses a service account besides.
  */
 fun Application.configureSuggestionRoutes() {
     val suggestions = attributes[SuggestionServiceKey]
 
     routing {
         authenticate {
+            post<SuggestionsResource.Reject> {
+                val caller = call.caller()
+                val request = call.receive<SuggestionRejectRequest>()
+                val response = suggestions.reject(request.ids, request.reason, caller.userId)
+                // Counts only: neither the reason nor what was suggested is ever in an event. A call that decided nothing changed nothing.
+                if (response.decided > 0) {
+                    audit(
+                        "suggestion.rejected",
+                        "byUserId" to caller.userId.toLong(),
+                        "suggestions" to response.decided,
+                        "skipped" to response.skipped.size,
+                    )
+                }
+                call.respond(response)
+            }
             get<SuggestionsResource> {
                 val paging = call.parsePaging(SUGGESTION_SORT_FIELDS, SUGGESTION_DEFAULT_SORT)
                 call.respond(suggestions.list(call.request.queryParameters.suggestionFilter(), paging))

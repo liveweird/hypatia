@@ -24,6 +24,7 @@
 - `link.created` / `link.updated` / `link.deleted` (byUserId/linkId, plus clientId for an agent's) — links the database itself declares are written by an import and audit as that,
 - `classification.created` / `classification.updated` (byUserId/classificationId/key) / `classification.deleted` (byUserId/classificationId),
 - `saved_query.created` / `saved_query.updated` / `saved_query.deleted` (byUserId/savedQueryId; the first two with visibility) — never the query's text,
+- `suggestion.rejected` (byUserId/suggestions/skipped: counts only, and only when something was decided) — never the reason, nor what was suggested; the suggestions' own rows say who decided what. A database deleted closes its pending suggestions without a decision (status `OBSOLETE`, the deleter as who closed them) under `database.deleted`, with no event of its own,
 - `authz.denied` (every 403, from the `ForbiddenException` handler in `plugins/ErrorHandling.kt`, with method/path/byUserId/detail — the path without its query string, see "A logged request location is its path" below),
 - `integration_client.created` (byUserId/clientId/name/scope/serviceUserId) / `integration_client.revoked` (byUserId/clientId/serviceUserId — the paired service account soft-deleted with it),
 - `integration.auth_failed` (reason: missing_or_malformed/unknown_or_revoked; no credential text),

@@ -39,7 +39,6 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
@@ -111,32 +110,6 @@ class SuggestionQueueTest {
             )
         }
     }
-
-    /** A second connection holding row locks from [lockSql] until it is released, so a test can order a writer behind them. */
-    private class Holder(val connection: java.sql.Connection, val pid: Int) {
-        private var closed = false
-
-        /** Rolls back and closes; a second call does nothing. */
-        fun close() {
-            if (closed) return
-            closed = true
-            try { connection.rollback() } finally { connection.close() }
-        }
-    }
-
-    private suspend fun hold(lockSql: String): Holder = withContext(Dispatchers.IO) {
-        val connection = java.sql.DriverManager.getConnection(
-            PostgresTestSupport.jdbcUrl, PostgresTestSupport.user, PostgresTestSupport.password,
-        )
-        connection.autoCommit = false
-        val pid = connection.createStatement().use { statement ->
-            statement.execute(lockSql)
-            statement.executeQuery("SELECT pg_backend_pid()").use { it.next(); it.getInt(1) }
-        }
-        Holder(connection, pid)
-    }
-
-    private suspend fun Holder.release() = withContext(NonCancellable + Dispatchers.IO) { close() }
 
     private fun md5(text: String) = MessageDigest.getInstance("MD5").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
@@ -640,7 +613,7 @@ class SuggestionQueueTest {
             key { key ->
                 val email = shop.column("customers.email")
                 TestSuggestions.service.suggest(key, SuggestedDescription(email, "Old"), SuggestedOriginNote(email, "Old note"))
-                val holder = hold(
+                val holder = holdLocks(
                     "SELECT id FROM suggestions WHERE client_id = ${key.clientId} AND subject = 'originNote' FOR UPDATE",
                 )
                 try {
@@ -679,7 +652,7 @@ class SuggestionQueueTest {
         shop { shop ->
             key { key ->
                 val email = shop.column("customers.email")
-                val holder = hold("SELECT id FROM databases WHERE id = ${shop.database.id} FOR UPDATE")
+                val holder = holdLocks("SELECT id FROM databases WHERE id = ${shop.database.id} FOR UPDATE")
                 try {
                     coroutineScope {
                         val attempt = async(Dispatchers.IO) {

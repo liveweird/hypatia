@@ -19,6 +19,13 @@ class SuggestionService(private val database: R2dbcDatabase, private val maxPend
     suspend fun suggest(clientId: UInt, suggestedBy: UInt, facts: List<SuggestedFact>): SuggestOutcome =
         suspendTransaction(database) { storeSuggestions(clientId, suggestedBy, facts, maxPending) }
 
+    /**
+     * Rejects the pending suggestions among [ids] as the person [actingUserId], with one optional [reason] (one line). A service
+     * account is refused first, whatever the call says; the others are `NOT_PENDING` in the answer and never an error.
+     */
+    suspend fun reject(ids: List<UInt>, reason: String?, actingUserId: UInt): SuggestionDecisionResponse =
+        suspendTransaction(database) { rejectSuggestions(ids, reason, actingUserId) }
+
     /** One page of the suggestions matching [filter]; the count and the rows are read together, on one predicate. */
     suspend fun list(filter: SuggestionFilter, paging: PageRequest): SuggestionPage = suspendTransaction(database) {
         val (items, total) = suggestionPage(filter, paging)

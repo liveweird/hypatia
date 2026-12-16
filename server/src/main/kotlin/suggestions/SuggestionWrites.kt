@@ -14,6 +14,7 @@ import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.int
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.insertRows
+import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.textOrNull
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.json.JsonArray
@@ -85,14 +86,34 @@ private class PendingRow(val id: UInt, val action: SuggestionAction, val text: S
 
 private fun PendingRow.sameAs(proposal: Proposal) = action == proposal.action && text == proposal.text && origin == proposal.origin
 
+/**
+ * The newest rejection of one content: [reason] is what the person said (or nothing), [rejectedAt] when. The content is what makes
+ * two suggestions the same: the fact (asset and subject), the action and the value; never who suggested it.
+ */
+private class Rejection(val reason: String?, val rejectedAt: Long)
+
+private data class Content(val assetId: UInt, val subject: String, val action: SuggestionAction, val text: String?, val origin: DataOrigin?)
+
+private fun Proposal.refusedBy(rejection: Rejection) =
+    SuggestionRefusal(assetId, kind, subject, rejection.reason, rejection.rejectedAt)
+
+private fun Proposal.content() = Content(assetId, subject, action, text, origin)
+
 /** What one call will do, worked out before anything is written, so the cap can refuse the whole call. */
-private class Plan(val inserts: List<Pair<Proposal, String?>>, val deletes: List<UInt>, val unchanged: Int, val withdrawn: Int)
+private class Plan(
+    val inserts: List<Pair<Proposal, String?>>,
+    val deletes: List<UInt>,
+    val unchanged: Int,
+    val withdrawn: Int,
+    val refused: List<SuggestionRefusal>,
+)
 
 /**
  * Stores [facts] as suggestions of the key [clientId] (its service account is [suggestedBy]), or refuses the whole call: `404` names
  * an asset that is not active, `400` an unknown classification or a text that would be refused when typed by hand, `409` a call that
  * would leave the key with more than [maxPending] suggestions waiting (a call that does not add to what is waiting is never
- * refused, even over the cap). Two facts about the same thing in one call count as one: the
+ * refused, even over the cap). A fact that a person rejected before, with the same content, is not stored and comes back in
+ * [SuggestOutcome.refused] item by item, never as an error. Two facts about the same thing in one call count as one: the
  * later wins. Locks, in this order: the databases of the assets `FOR SHARE`, the key's advisory lock, the key's pending rows of
  * the facts in the call `FOR UPDATE` in id order (`.claude/docs/persistence.md`).
  */
@@ -104,14 +125,15 @@ internal suspend fun storeSuggestions(clientId: UInt, suggestedBy: UInt, facts: 
     requireKnownClassifications(wanted)
     lockKey(clientId)
     val pending = lockPending(clientId, wanted)
-    val plan = plan(wanted, readConfirmed(assetIds), pending)
+    // After the lock, in a later statement: a person rejecting this very row just now is seen, and the repeat is refused.
+    val plan = plan(wanted, readConfirmed(assetIds), pending, readRejections(wanted))
     val pendingNow = pendingCount(clientId)
     val pendingAfter = pendingNow + plan.inserts.size - plan.deletes.size
     if (plan.inserts.size > plan.deletes.size && pendingAfter > maxPending) {
         throw ConflictException("A key may have at most $maxPending suggestions waiting; this call would leave $pendingAfter")
     }
     write(clientId, suggestedBy, plan, paths)
-    return SuggestOutcome(plan.inserts.size, plan.unchanged, plan.withdrawn, pendingAfter, maxPending)
+    return SuggestOutcome(plan.inserts.size, plan.unchanged, plan.withdrawn, pendingAfter, maxPending, plan.refused)
 }
 
 /** The paths of [assetIds], read after their databases are locked; an asset that is not active, or unknown, is a `404`. */
@@ -139,9 +161,8 @@ private suspend fun lockKey(clientId: UInt) {
  * another fact may name databases this call has not shared, and a description must not wait on the key's note.
  */
 private suspend fun lockPending(clientId: UInt, wanted: List<Proposal>): Map<Pair<UInt, String>, PendingRow> {
-    val facts = JsonArray(wanted.map { buildJsonObject { put("asset_id", it.assetId.toLong()); put("subject", it.subject) } })
     return SqlText("SELECT s.id, s.asset_id, s.subject, s.action, s.text_value, s.origin FROM suggestions s JOIN ")
-        .sql("jsonb_to_recordset(CAST(").bind(facts.toString()).sql(" AS jsonb)) AS f(asset_id bigint, subject text) ")
+        .sql("jsonb_to_recordset(CAST(").bind(factsJson(wanted)).sql(" AS jsonb)) AS f(asset_id bigint, subject text) ")
         .sql("ON f.asset_id = s.asset_id AND f.subject = s.subject WHERE s.status = 'PENDING' AND s.client_id = ").bind(clientId)
         .sql(" ORDER BY s.id FOR UPDATE OF s").rows { row ->
             (row.id("asset_id") to row.text("subject")) to PendingRow(
@@ -152,6 +173,45 @@ private suspend fun lockPending(clientId: UInt, wanted: List<Proposal>): Map<Pai
             )
         }.toMap()
 }
+
+private fun factsJson(wanted: List<Proposal>): String =
+    JsonArray(wanted.map { buildJsonObject { put("asset_id", it.assetId.toLong()); put("subject", it.subject) } }).toString()
+
+/** The facts and contents of [wanted] as the rows `jsonb_to_recordset` reads back; a null text or origin stays a JSON null. */
+private fun contentsJson(wanted: List<Proposal>): String = JsonArray(
+    wanted.map {
+        buildJsonObject {
+            put("asset_id", it.assetId.toLong())
+            put("subject", it.subject)
+            put("action", it.action.name)
+            put("text_value", it.text)
+            put("origin", it.origin?.name)
+        }
+    },
+).toString()
+
+/**
+ * The newest rejection of each content [wanted] asks about, by any key: what a person said no to stays refused, whoever asks again.
+ * Only those contents are read (the join compares action, text and origin, with a null equal to a null). Rejected rows never
+ * change, so nothing is locked; one row per content is read however often it was rejected.
+ */
+private suspend fun readRejections(wanted: List<Proposal>): Map<Content, Rejection> =
+    SqlText("SELECT DISTINCT ON (s.asset_id, s.subject, s.action, s.text_value, s.origin) ")
+        .sql("s.asset_id, s.subject, s.action, s.text_value, s.origin, s.reason, s.decided_at FROM suggestions s JOIN ")
+        .sql("jsonb_to_recordset(CAST(").bind(contentsJson(wanted)).sql(" AS jsonb)) ")
+        .sql("AS f(asset_id bigint, subject text, action text, text_value text, origin text) ")
+        .sql("ON f.asset_id = s.asset_id AND f.subject = s.subject AND f.action = s.action ")
+        .sql("AND f.text_value IS NOT DISTINCT FROM s.text_value AND f.origin IS NOT DISTINCT FROM s.origin ")
+        .sql("WHERE s.status = 'REJECTED' ")
+        .sql("ORDER BY s.asset_id, s.subject, s.action, s.text_value, s.origin, s.decided_at DESC, s.id DESC").rows { row ->
+            Content(
+                assetId = row.id("asset_id"),
+                subject = row.text("subject"),
+                action = SuggestionAction.valueOf(row.text("action")),
+                text = row.textOrNull("text_value"),
+                origin = row.textOrNull("origin")?.let(DataOrigin::valueOf),
+            ) to Rejection(row.textOrNull("reason"), row.long("decided_at"))
+        }.toMap()
 
 private suspend fun pendingCount(clientId: UInt): Int =
     SqlText("SELECT count(*) FROM suggestions WHERE status = 'PENDING' AND client_id = ").bind(clientId).long().toInt()
@@ -179,32 +239,42 @@ private suspend fun readConfirmed(assetIds: Set<UInt>): Map<UInt, Confirmed> {
 }
 
 /**
- * For each fact, in this order: the same as the catalog says stores nothing and takes the key's pending row back; the same as the
- * key's pending row is left alone, with its old base (a repeat never renews it: a blind rerun must not hide that the field changed
- * since); anything else replaces that row, or is new.
+ * For each fact, in this order: the same as the catalog says stores nothing and takes the key's pending row back; the same as a
+ * person rejected before (by any key) is refused with the newest reason, and the key's pending row, if any, stays as it is; the same
+ * as the key's pending row is left alone, with its old base (a repeat never renews it: a blind rerun must not hide that the field
+ * changed since); anything else replaces that row, or is new.
  */
-private fun plan(wanted: List<Proposal>, confirmed: Map<UInt, Confirmed>, pending: Map<Pair<UInt, String>, PendingRow>): Plan {
+private fun plan(
+    wanted: List<Proposal>,
+    confirmed: Map<UInt, Confirmed>,
+    pending: Map<Pair<UInt, String>, PendingRow>,
+    rejections: Map<Content, Rejection>,
+): Plan {
     val inserts = ArrayList<Pair<Proposal, String?>>()
     val deletes = ArrayList<UInt>()
+    val refused = ArrayList<SuggestionRefusal>()
     var unchanged = 0
     var withdrawn = 0
     for (proposal in wanted) {
         val waiting = pending[proposal.fact]
         val present = confirmed.getValue(proposal.assetId)
         val already = present.says(proposal)
+        val rejection = rejections[proposal.content()]
         when {
             already && waiting != null -> {
                 deletes += waiting.id
                 withdrawn++
             }
-            already || (waiting != null && waiting.sameAs(proposal)) -> unchanged++
+            already -> unchanged++
+            rejection != null -> refused += proposal.refusedBy(rejection)
+            waiting != null && waiting.sameAs(proposal) -> unchanged++
             else -> {
                 waiting?.let { deletes += it.id }
                 inserts += proposal to present.hashes[proposal.kind]
             }
         }
     }
-    return Plan(inserts, deletes, unchanged, withdrawn)
+    return Plan(inserts, deletes, unchanged, withdrawn, refused)
 }
 
 private suspend fun write(clientId: UInt, suggestedBy: UInt, plan: Plan, paths: Map<UInt, String>) {
