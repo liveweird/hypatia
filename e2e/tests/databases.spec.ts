@@ -1,6 +1,6 @@
 import { annotate, apiLogin, bearer, columnOf, deleteDatabase, seedShop } from "./catalog";
-import { createUserViaUi, deleteUserRow, expect, login, openFilters, pickOption, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
-import { createShopSchema, changeSource, dropSourceSchema, SOURCE_CONNECTION, uniqueSchema } from "../stack";
+import { createUserViaUi, deleteUserRow, expect, login, MAILPIT, openFilters, pickOption, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
+import { createShopSchema, changeSource, dropSourceSchema, psql, SOURCE_CONNECTION, uniqueSchema } from "../stack";
 
 // Owns: the throwaway databases of its journeys (named e2e-db-…, e2e-redis-…), their source schemas
 // in the e2e_shop PostgreSQL database, and one throwaway regular user. Everything is removed at the end.
@@ -274,5 +274,48 @@ test("a database without a connection takes its schema from a document, here the
     await expect(sessions).toContainText("One hash per web session");
   } finally {
     if (databaseId !== undefined) await deleteDatabase(databaseId);
+  }
+});
+
+test("a scheduled import runs by itself and mails whoever scheduled it what changed", async ({ page, request }) => {
+  // The server looks for due imports once a minute.
+  test.setTimeout(150_000);
+  const mailpitUp = await fetch(`${MAILPIT}/api/v1/messages`).then((r) => r.ok, () => false);
+  if (process.env.CI) expect(mailpitUp, "CI must exercise the notice").toBeTruthy();
+  test.skip(!mailpitUp, "Mailpit (compose stack) is not reachable: the notice is unobservable");
+  const seeded = await seedShop(request, "plan");
+  try {
+    await login(page);
+    await page.goto(`/databases/${seeded.databaseId}`);
+    await expect(page.getByText("Only by hand")).toBeVisible();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const form = await readyFormDialog(page, "Edit database");
+    await pickOption(page, form.getByRole("combobox", { name: "Imports" }), "Every day");
+    await expect(form.getByRole("switch", { name: /Email me/ })).toBeChecked();
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(form).toBeHidden();
+    await expect(page.getByText(/^Every day, next on .+, scheduled by /)).toBeVisible();
+
+    // A day passes, and the schema changes meanwhile.
+    changeSource(seeded.schema, "ALTER TABLE customers ADD COLUMN loyalty_tier TEXT;");
+    psql("hypatia", `UPDATE databases SET next_import_at = next_import_at - 86400000 WHERE id = ${seeded.databaseId};`);
+
+    const subject = `Hypatia: the schema of ${seeded.name} changed`;
+    await expect(async () => {
+      const found = (await (await fetch(`${MAILPIT}/api/v1/messages?limit=200`)).json()) as { messages: { ID: string; Subject: string }[] };
+      const message = found.messages.find((one) => one.Subject === subject);
+      expect(message).toBeTruthy();
+      const { Text: text } = (await (await fetch(`${MAILPIT}/api/v1/message/${message!.ID}`)).json()) as { Text: string };
+      expect(text).toContain("Added: schemas 0, tables 0, columns 1");
+      expect(text).toContain(`/databases/${seeded.databaseId}`);
+      expect(text, "names stay in Hypatia").not.toContain("loyalty_tier");
+    }).toPass({ timeout: 90_000, intervals: [2_000] });
+
+    await page.reload();
+    const history = page.getByRole("table", { name: "Import history" });
+    await expect(history.getByRole("row").nth(1)).toContainText("(scheduled)");
+    expect((await columnOf(request, seeded, "customers", "loyalty_tier")).name).toBe("loyalty_tier");
+  } finally {
+    await seeded.cleanup();
   }
 });

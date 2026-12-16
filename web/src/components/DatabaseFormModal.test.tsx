@@ -12,7 +12,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-function setup(refusal?: { status: number; detail: string }) {
+function setup(refusal?: { status: number; detail: string }, stored = database()) {
   let body: Record<string, unknown> | null = null;
   vi.stubGlobal(
     "fetch",
@@ -27,7 +27,7 @@ function setup(refusal?: { status: number; detail: string }) {
       },
     ]),
   );
-  renderWithProviders(<DatabaseFormModal opened onClose={() => undefined} database={database()} />);
+  renderWithProviders(<DatabaseFormModal opened onClose={() => undefined} database={stored} />);
   return { sent: () => body };
 }
 
@@ -87,6 +87,44 @@ describe("DatabaseFormModal on edit", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(sent()).not.toBeNull());
     expect(sent()?.connection).toBeNull();
+  });
+
+  test("imports can be scheduled, with mail for whoever does it", async () => {
+    const { sent } = setup();
+    const user = userEvent.setup();
+    const imports = await screen.findByRole("combobox", { name: "Imports" });
+    expect(imports).toHaveValue("Only by hand");
+    await user.click(imports);
+    await user.click(await screen.findByRole("option", { name: "Every day" }));
+    expect(screen.getByRole("switch", { name: /Email me/ })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent()).not.toBeNull());
+    expect(sent()?.connection).toMatchObject({ schedule: { everyHours: 24, mail: true } });
+  });
+
+  test("a stored schedule is kept as it is, says whose it is and can be switched off", async () => {
+    const stored = database();
+    const schedule = { everyHours: 36, mail: false, setByName: "Bob", nextAt: Date.now() };
+    const { sent } = setup(undefined, { ...stored, connection: { ...stored.connection!, schedule } });
+    const user = userEvent.setup();
+    const imports = await screen.findByRole("combobox", { name: "Imports" });
+    expect(imports).toHaveValue("Every 36 h");
+    expect(screen.getByText(/Emails go to Bob/)).toBeInTheDocument();
+    await user.click(screen.getByRole("switch", { name: /Email me/ }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent()?.connection).toMatchObject({ schedule: { everyHours: 36, mail: true } }));
+    await user.click(imports);
+    await user.click(await screen.findByRole("option", { name: "Only by hand" }));
+    expect(screen.queryByRole("switch", { name: /Email me/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent()?.connection).toMatchObject({ schedule: null }));
+  });
+
+  test("a schedule nobody answers for any more says so", async () => {
+    const stored = database();
+    const schedule = { everyHours: 24, mail: true, setByName: null, nextAt: Date.now() };
+    setup(undefined, { ...stored, connection: { ...stored.connection!, schedule } });
+    expect(await screen.findByText(/no longer an administrator, so nobody gets emails/)).toBeInTheDocument();
   });
 
   test("saving refreshes the assets and the graph too, because they show the database's name", async () => {

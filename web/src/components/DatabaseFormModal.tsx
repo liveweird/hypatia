@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Alert, Button, Group, Modal, NumberInput, PasswordInput, Select, Stack, Switch, TagsInput, Text, TextInput } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import {
   CONNECTABLE_ENGINES,
@@ -13,7 +14,7 @@ import {
   type TlsMode,
 } from "../api/databases";
 import { charCountDescription } from "../utils/charCount";
-import { TLS_KEYS } from "../utils/databaseVocabulary";
+import { IMPORT_INTERVALS, TLS_KEYS, intervalLabel } from "../utils/databaseVocabulary";
 import { isImportRunningConflict, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 
@@ -48,6 +49,54 @@ export default function DatabaseFormModal({
   );
 }
 
+const NEVER = "0";
+
+type Schedule = NonNullable<NonNullable<DatabaseRequest["connection"]>["schedule"]>;
+type StoredSchedule = NonNullable<Database["connection"]>["schedule"];
+
+function mailHint(stored: StoredSchedule, t: TFunction): string {
+  if (!stored) return t("databases.form.scheduleMailHint");
+  return stored.setByName === null ? t("databases.form.scheduleNobody") : t("databases.form.scheduleSetBy", { name: stored.setByName });
+}
+
+/** When imports start by themselves. `stored` names who set that, for whoever changes it takes it over. */
+function ScheduleFields({
+  schedule,
+  stored,
+  onChange,
+}: {
+  schedule: Schedule | null;
+  stored: StoredSchedule;
+  onChange: (schedule: Schedule | null) => void;
+}) {
+  const { t } = useTranslation();
+  const hours = schedule?.everyHours;
+  const choices = hours === undefined || IMPORT_INTERVALS.includes(hours) ? IMPORT_INTERVALS : [...IMPORT_INTERVALS, hours];
+  return (
+    <>
+      <Select
+        label={t("databases.form.schedule")}
+        description={t("databases.form.scheduleHint")}
+        data={[
+          { value: NEVER, label: t("databases.schedule.never") },
+          ...choices.map((one) => ({ value: String(one), label: intervalLabel(one, t) })),
+        ]}
+        value={String(hours ?? NEVER)}
+        onChange={(next) => next && onChange(next === NEVER ? null : { everyHours: Number(next), mail: schedule?.mail ?? true })}
+        allowDeselect={false}
+      />
+      {schedule && (
+        <Switch
+          label={t("databases.form.scheduleMail")}
+          description={mailHint(stored, t)}
+          checked={schedule.mail}
+          onChange={(e) => onChange({ ...schedule, mail: e.currentTarget.checked })}
+        />
+      )}
+    </>
+  );
+}
+
 type Account = Pick<NonNullable<Database["connection"]>, "host" | "port" | "username" | "tls">;
 
 /** The server keeps a stored password only for the same account over a connection at least as safe, so asking again is not optional. */
@@ -57,6 +106,22 @@ function keepsPassword(stored: Account, next: Account): boolean {
     next.port === stored.port &&
     next.username === stored.username &&
     TLS_MODES.indexOf(next.tls) <= TLS_MODES.indexOf(stored.tls)
+  );
+}
+
+function SaveFailed({ creating, error }: { creating: boolean; error: unknown }) {
+  const { t } = useTranslation();
+  return (
+    <Alert color="red" variant="light" title={t(creating ? "databases.form.createFailed" : "databases.form.saveFailed")}>
+      {saveErrorMessage(error, t, {
+        forbidden: "databases.error.permission",
+        notFound: "databases.error.gone",
+        conflict: isImportRunningConflict(error) ? "databases.error.importRunning" : "databases.error.nameTaken",
+        invalid: "databases.error.invalid",
+        failedStatus: creating ? "common.error.createFailedStatus" : "common.error.saveFailedStatus",
+        failed: creating ? "common.error.createFailedNetwork" : "common.error.saveFailedNetwork",
+      })}
+    </Alert>
   );
 }
 
@@ -74,6 +139,9 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
   const [password, setPassword] = useState("");
   const [tls, setTls] = useState<TlsMode>(stored?.tls ?? "VERIFIED");
   const [schemas, setSchemas] = useState<string[]>(stored?.schemas ?? []);
+  const [schedule, setSchedule] = useState<Schedule | null>(
+    stored?.schedule ? { everyHours: stored.schedule.everyHours, mail: stored.schedule.mail } : null,
+  );
 
   const connectable = CONNECTABLE_ENGINES.includes(engine);
   const withConnection = connectable && useConnection;
@@ -105,6 +173,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
               password: password === "" ? undefined : password,
               tls,
               schemas,
+              schedule,
             }
           : null,
       };
@@ -244,6 +313,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
                   onChange={setSchemas}
                   maxTags={500}
                 />
+                <ScheduleFields schedule={schedule} stored={stored?.schedule ?? null} onChange={setSchedule} />
               </>
             )}
           </Stack>
@@ -254,16 +324,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
         )}
 
         {mutation.isError && (
-          <Alert color="red" variant="light" title={t(database ? "databases.form.saveFailed" : "databases.form.createFailed")}>
-            {saveErrorMessage(mutation.error, t, {
-              forbidden: "databases.error.permission",
-              notFound: "databases.error.gone",
-              conflict: isImportRunningConflict(mutation.error) ? "databases.error.importRunning" : "databases.error.nameTaken",
-              invalid: "databases.error.invalid",
-              failedStatus: database ? "common.error.saveFailedStatus" : "common.error.createFailedStatus",
-              failed: database ? "common.error.saveFailedNetwork" : "common.error.createFailedNetwork",
-            })}
-          </Alert>
+          <SaveFailed creating={database === null} error={mutation.error} />
         )}
         <Group justify="flex-end" gap="sm">
           <Button variant="default" onClick={onClose} disabled={mutation.isPending}>

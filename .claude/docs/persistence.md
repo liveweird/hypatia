@@ -9,7 +9,7 @@ PostgreSQL is the only database. Settings come from the `postgres:` block of `se
 
 ### Schema and soft delete
 
-The tables are in `V1`..`V9`: accounts and sessions (V1, V2), the seed admin (V3), `unaccent` (V4), integration clients (V5), the catalog (V6: `databases`, `assets`, `table_keys`, `asset_links`, `classifications`, `asset_classifications`, `asset_events`, `sync_runs`), seed classifications (V7) and `saved_queries` (V8); V9 adds `assets.allowed_values`. The comments in those files say what each column means.
+The tables are in `V1`..`V10`: accounts and sessions (V1, V2), the seed admin (V3), `unaccent` (V4), integration clients (V5), the catalog (V6: `databases`, `assets`, `table_keys`, `asset_links`, `classifications`, `asset_classifications`, `asset_events`, `sync_runs`), seed classifications (V7) and `saved_queries` (V8); V9 adds `assets.allowed_values`. The comments in those files say what each column means.
 
 Closed vocabularies owned by the application (engines, event types, features, languages) carry no CHECK: the Kotlin enum is the whitelist, so a new value needs no migration. The two deliberate CHECKs on accounts are the role and the SSO issuer/subject pair.
 
@@ -26,7 +26,7 @@ A table may hard-delete only if it is listed here with its reason:
 - `asset_links`: a link entered by a person is deleted by that person; a link imported from a database is deleted by the import when the database no longer declares it, and all links of a database that leaves the catalog are deleted. A person's link change or removal leaves an event on both ends.
 - `table_keys`: replaced as a set whenever a sync finds a table's keys changed.
 - `asset_classifications`: the join row is removed when a classification is taken off an asset.
-- `asset_events`, `sync_runs`: immutable history, never deleted (events survive their asset; runs survive their soft-deleted database).
+- `asset_events`, `sync_runs`: immutable history, never deleted (events survive their asset; runs survive their soft-deleted database). The one exception: a scheduled run that found nothing new goes when a later one finds nothing either (`forgetQuietRuns`).
 - `integration_clients`: not hard-deleted but outside the convention: a terminal `revoked_at` marks the row, which stays for administrators and is never re-enabled. Its service account is soft-deleted in the same transaction.
 - `users.uq_users_sso_identity` is the one FULL unique index over a soft-deletable table: a deleted user keeps its `(sso_issuer, sso_subject)` link on purpose, so deleting an account revokes its SSO access and the identity cannot recreate it until an ADMIN unlinks it.
 

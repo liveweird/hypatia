@@ -1,4 +1,4 @@
-import type { ParseKeys } from "i18next";
+import type { ParseKeys, TFunction } from "i18next";
 import type { ConnectionProblem, SyncChange, SyncRun, TlsMode } from "../api/databases";
 
 /** Plain-language reasons a database could not be read; the driver's own text never reaches the page. */
@@ -86,4 +86,20 @@ export function changeDetails(details: Record<string, string>): DetailEntry[] {
     }
     return { type: "named", field };
   });
+}
+
+/** Hours between scheduled imports, as the form offers them. */
+export const IMPORT_INTERVALS: ReadonlyArray<number> = [1, 6, 12, 24, 168];
+
+const INTERVAL_KEYS: Record<number, ParseKeys> = {
+  1: "databases.schedule.hour",
+  6: "databases.schedule.sixHours",
+  12: "databases.schedule.twelveHours",
+  24: "databases.schedule.day",
+  168: "databases.schedule.week",
+};
+
+export function intervalLabel(hours: number, t: TFunction): string {
+  const key = INTERVAL_KEYS[hours];
+  return key ? t(key) : t("databases.schedule.other", { hours });
 }

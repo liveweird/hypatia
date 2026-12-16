@@ -57,6 +57,8 @@ fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) 
                 "postgres.password" to PostgresTestSupport.password,
                 "security.csrf.enabled" to "false",
                 "mail.appUrl" to "http://localhost:8092",
+                // Every test class shares one database: a clock of its own would run the schedules of the others.
+                "imports.scheduleTickSeconds" to "0",
                 *overrides,
             )
         )

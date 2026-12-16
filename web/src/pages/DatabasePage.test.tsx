@@ -70,6 +70,16 @@ describe("Database page", () => {
     expect(within(history).getByText("Succeeded")).toBeInTheDocument();
   });
 
+  test("shows when the next import runs and which imports were scheduled", async () => {
+    const stored = database();
+    const schedule = { everyHours: 24, mail: true, setByName: "Bob", nextAt: Date.UTC(2026, 11, 17, 9) };
+    const db = { ...stored, connection: { ...stored.connection!, schedule } };
+    vi.stubGlobal("fetch", mockFetch(routes([], db, [syncRun({ scheduled: true })])));
+    renderPage();
+    expect(await screen.findByText(/^Every day, next on .*2026.*, scheduled by Bob$/)).toBeInTheDocument();
+    expect(await screen.findByText("Alice Admin (scheduled)")).toBeInTheDocument();
+  });
+
   test("a regular user sees the page without actions or connection details", async () => {
     signIn(false);
     vi.stubGlobal("fetch", mockFetch(routes([], database({ connection: null }))));

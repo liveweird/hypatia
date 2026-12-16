@@ -1272,6 +1272,29 @@ export interface components {
             tls: components["schemas"]["TlsMode"];
             /** @description The schemas to import; empty means every schema that is not the engine's own. */
             schemas?: string[];
+            /** @description Absent, imports are only started by hand. */
+            schedule?: components["schemas"]["ImportScheduleRequest"] | null;
+        };
+        ImportScheduleRequest: {
+            /** @description Counted from the moment it is set: with 24, at about that time every day. */
+            everyHours: number;
+            /**
+             * @description Whoever sets or changes the schedule gets an email when an import finds changes, and when imports start to fail. Nothing is
+             *     sent by a deployment without email.
+             * @default false
+             */
+            mail: boolean;
+        };
+        ImportSchedule: {
+            everyHours: number;
+            mail: boolean;
+            /**
+             * @description Who set it: the imports run in their name and the emails go to them. Null when that account is gone or no longer an
+             *     administrator's; nobody gets emails then, and the next administrator who saves the database takes the schedule over.
+             */
+            setByName: string | null;
+            /** Format: int64 */
+            nextAt: number;
         };
         DatabaseRequest: {
             /** @description Unique in the catalog, ignoring case. */
@@ -1287,6 +1310,7 @@ export interface components {
             hasPassword: boolean;
             tls: components["schemas"]["TlsMode"];
             schemas: string[];
+            schedule: components["schemas"]["ImportSchedule"] | null;
         };
         AssetCounts: {
             schemas: number;
@@ -1351,6 +1375,8 @@ export interface components {
             databaseId: number;
             source: components["schemas"]["SyncSource"];
             preview: boolean;
+            /** @description Started by the schedule. Of scheduled imports that found nothing new only the latest is kept. */
+            scheduled: boolean;
             status: components["schemas"]["SyncStatus"];
             /** Format: int64 */
             startedAt: number;

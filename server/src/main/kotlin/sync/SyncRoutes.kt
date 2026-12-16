@@ -58,11 +58,22 @@ fun Application.configureSyncRoutes() {
     }
 }
 
-private fun auditImport(userId: UInt, run: SyncRunResponse) = audit(
+private fun auditImport(userId: UInt, run: SyncRunResponse) =
+    auditImportStarted(userId, run.databaseId, run.id, run.source, run.preview, scheduled = false)
+
+internal fun auditImportStarted(
+    userId: UInt,
+    databaseId: UInt,
+    runId: UInt,
+    source: SyncSource,
+    preview: Boolean,
+    scheduled: Boolean,
+) = audit(
     "database.schema_import_started",
     "byUserId" to userId.toLong(),
-    "databaseId" to run.databaseId.toLong(),
-    "runId" to run.id.toLong(),
-    "source" to run.source.name,
-    "preview" to run.preview,
+    "databaseId" to databaseId.toLong(),
+    "runId" to runId.toLong(),
+    "source" to source.name,
+    "preview" to preview,
+    "scheduled" to scheduled,
 )

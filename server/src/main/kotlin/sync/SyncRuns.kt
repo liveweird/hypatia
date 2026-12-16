@@ -60,6 +60,7 @@ data class SyncRunResponse(
     val databaseId: UInt,
     val source: SyncSource,
     val preview: Boolean,
+    val scheduled: Boolean,
     val status: SyncStatus,
     val startedAt: Long,
     val finishedAt: Long?,
@@ -87,6 +88,7 @@ object SyncRuns : UIntIdTable("sync_runs") {
     val databaseId = reference("database_id", Databases)
     val importSource = enumerationByName<SyncSource>("source", 12)
     val preview = bool("preview")
+    val scheduled = bool("scheduled")
     val status = enumerationByName<SyncStatus>("status", 12)
     val startedBy = reference("started_by", UserService.Users)
     val startedAt = long("started_at")
@@ -99,7 +101,7 @@ object SyncRuns : UIntIdTable("sync_runs") {
 }
 
 private const val SELECT_RUN = """
-    SELECT r.id, r.database_id, r.source, r.preview, r.status, r.started_at, r.finished_at, r.problem, r.problem_detail, r.summary,
+    SELECT r.id, r.database_id, r.source, r.preview, r.scheduled, r.status, r.started_at, r.finished_at, r.problem, r.problem_detail, r.summary,
            u.name AS started_by_name, u.service_account AS started_by_agent
       FROM sync_runs r JOIN users u ON u.id = r.started_by"""
 
@@ -108,6 +110,7 @@ private fun Row.toRun() = SyncRunResponse(
     databaseId = id("database_id"),
     source = SyncSource.valueOf(text("source")),
     preview = bool("preview"),
+    scheduled = bool("scheduled"),
     status = SyncStatus.valueOf(text("status")),
     startedAt = long("started_at"),
     finishedAt = longOrNull("finished_at"),
@@ -123,9 +126,25 @@ internal suspend fun latestRuns(databaseIds: List<UInt>): Map<UInt, SyncRunRespo
     SqlText("$SELECT_RUN WHERE r.id IN (SELECT max(m.id) FROM sync_runs m WHERE NOT m.preview AND m.database_id = ").bindAnyId(databaseIds)
         .sql(" GROUP BY m.database_id)").rows { it.toRun() }.associateBy { it.databaseId }
 
-/** The latest applied imports in the whole catalog, with the name of their database. */
+/** An import has succeeded: the next one that fails is news again (`ImportNotices.kt`). */
+internal suspend fun noteRecovery(databaseId: UInt) {
+    SqlText("UPDATE databases SET import_failure_mailed = FALSE WHERE import_failure_mailed AND id = ").bind(databaseId).execute()
+}
+
+/** Of scheduled imports that found nothing new only the latest says anything: without this they would bury those that did. */
+internal suspend fun forgetQuietRuns(databaseId: UInt, before: UInt) {
+    SqlText("DELETE FROM sync_runs WHERE scheduled AND status = 'SUCCEEDED' AND changes_total = 0 AND database_id = ").bind(databaseId)
+        .sql(" AND id < ").bind(before).execute()
+}
+
+/**
+ * The latest applied imports in the whole catalog, with the name of their database. Scheduled ones that found nothing new are left out,
+ * and of those that failed only a database's latest is shown: one that stays away would fill the list alone.
+ */
 internal suspend fun recentRuns(limit: Int): List<Pair<String, SyncRunResponse>> {
     val runs = SqlText("$SELECT_RUN JOIN databases d ON d.id = r.database_id WHERE NOT r.preview AND NOT d.marked_as_deleted")
+        .sql(" AND (NOT r.scheduled OR r.changes_total > 0 OR r.status <> 'SUCCEEDED' AND NOT EXISTS")
+        .sql(" (SELECT 1 FROM sync_runs later WHERE later.database_id = r.database_id AND NOT later.preview AND later.id > r.id))")
         .sql(" ORDER BY r.id DESC LIMIT $limit").rows { it.toRun() }
     val names = SqlText("SELECT id, name FROM databases WHERE id = ").bindAnyId(runs.map { it.databaseId })
         .rows { it.id("id") to it.text("name") }.toMap()

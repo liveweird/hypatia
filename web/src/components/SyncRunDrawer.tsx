@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Alert, Badge, Code, Drawer, Group, Stack, Table, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
+import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import { getSyncRun, type SyncChange, type SyncRunDetail } from "../api/databases";
 import { loadErrorMessage } from "../utils/saveError";
@@ -65,6 +66,11 @@ export default function SyncRunDrawer({
   );
 }
 
+function startedKey(run: SyncRunDetail["run"]): ParseKeys {
+  if (run.scheduled) return "databases.run.scheduledBy";
+  return run.startedByAgent ? "databases.run.startedByAgent" : "databases.run.startedBy";
+}
+
 function RunBody({ detail }: { detail: SyncRunDetail }) {
   const { t, i18n } = useTranslation();
   const number = (value: number) => value.toLocaleString(i18n.language);
@@ -78,7 +84,7 @@ function RunBody({ detail }: { detail: SyncRunDetail }) {
         </Text>
       </Group>
       <Text size="sm">
-        {t(run.startedByAgent ? "databases.run.startedByAgent" : "databases.run.startedBy", { name: run.startedByName })}{" "}
+        {t(startedKey(run), { name: run.startedByName })}{" "}
         <TimeAgo at={run.startedAt} />
         {run.finishedAt !== null && (
           <>

@@ -80,6 +80,13 @@ transaction, then in **one transaction** lock the database, plan (`SyncPlan.kt`,
 preview does everything but write. A run that fails changes nothing and says why in one of the `ConnectionProblem` codes; a run
 interrupted by a restart is marked failed at the next start.
 
+**Schedule** (`sync/ImportSchedule.kt`): a connection can be imported every so many hours, counted from the moment that was set. Each
+instance looks for due databases once a minute, and whoever moves `next_import_at` first has the import. They run one at a time per
+instance, which leaves the other place to people. Missed times are not made up for, but an import that found no place, met another one or
+was cut off by a restart is tried again within minutes (`import_retry_at`). They run in the name of whoever set the schedule. While that
+is an active administrator they can get mail (`ImportNotices.kt`) when an import finds changes and when imports start to fail: counts
+and a link, never names of columns. Of scheduled runs that found nothing new only the latest is kept.
+
 **Matching** (`SyncMatch.kt`) decides which stored asset an imported one continues; that asset keeps its id, metadata, links and history.
 The evidence is the name and the engine's own id of the object (PostgreSQL's oid and column number, ClickHouse's uuid):
 

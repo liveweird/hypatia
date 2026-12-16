@@ -6,6 +6,7 @@ import ch.nokillswit.infra.crypto.FieldCipher
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.FieldChange
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.encodeChanges
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.int
@@ -77,6 +78,7 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
             .rows { it.id("database_id") to it.id("id") }.toMap()
         val counts = assetCounts(ids)
         val runs = latestRuns(ids)
+        val people = administrators(rows.values.mapNotNull { it[Databases.importSetBy]?.value })
         return ids.mapNotNull(rows::get).map { row ->
             val id = row[Databases.id].value
             DatabaseResponse(
@@ -87,11 +89,17 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
                 createdAt = row[Databases.createdAt],
                 counts = counts[id] ?: AssetCounts(),
                 hasConnection = row[Databases.host] != null,
-                connection = row.connection(),
+                connection = row.connection(people),
                 lastSync = runs[id],
             )
         }
     }
+
+    /** The names of those of [users] who are administrators still. */
+    private suspend fun administrators(users: List<UInt>): Map<UInt, String> =
+        if (users.isEmpty()) emptyMap()
+        else SqlText("SELECT id, name FROM users WHERE role = 'ADMIN' AND NOT marked_as_deleted AND id = ").bindAnyId(users)
+            .rows { it.id("id") to it.text("name") }.toMap()
 
     suspend fun create(request: DatabaseRequest, createdBy: UInt): UInt {
         validateDatabase(request)
@@ -104,6 +112,7 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
                 it[Databases.createdBy] = createdBy
                 it[createdAt] = now
                 it.connection(request.connection, request.connection?.run { encrypted(checkNotNull(password)) })
+                it.schedule(request.connection?.schedule, createdBy, now)
             }[Databases.id].value
             Assets.insert {
                 it[kind] = AssetKind.DATABASE
@@ -124,9 +133,15 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
             val stored = lock(id) ?: return@suspendTransaction 0
             if (stored[Databases.engine] != request.engine) throw BadRequestException("The engine of a database cannot change")
             val passwordEnc = request.connection?.let { passwordFor(it, stored) }
+            val scheduledBy = administrators(listOfNotNull(stored[Databases.importSetBy]?.value)).keys.singleOrNull()
             Databases.update({ Databases.id eq id }) {
                 it[name] = request.name
                 it.connection(request.connection, passwordEnc)
+                val schedule = request.connection?.schedule
+                // Whoever saves the form for another reason takes the schedule over only from somebody who is gone.
+                if (schedule != stored.schedule() || scheduledBy == null) {
+                    it.schedule(schedule, actingUserId, System.currentTimeMillis(), stored)
+                }
             }
             if (request.connection?.leadsElsewhere(stored) == true) {
                 // What an import is reading from the old place right now would come back with the old numbers.
@@ -177,6 +192,7 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         Databases.update({ Databases.id eq id }) {
             it[markedAsDeleted] = true
             it.connection(null, null)
+            it.schedule(null, actingUserId, now = 0)
         }
     }
 
@@ -190,7 +206,7 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
     suspend fun connectionTarget(id: UInt): Pair<DatabaseEngine, ConnectionTarget>? = suspendTransaction(database) {
         val row = Databases.selectAll().where { (Databases.id eq id) and (Databases.markedAsDeleted eq false) }.singleOrNull()
             ?: return@suspendTransaction null
-        val connection = row.connection() ?: throw ConflictException("The database has no connection")
+        val connection = row.connection(emptyMap()) ?: throw ConflictException("The database has no connection")
         row[Databases.engine] to ConnectionTarget(
             host = connection.host,
             port = connection.port,
@@ -200,6 +216,31 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
             tls = connection.tls,
             schemas = connection.schemas,
         )
+    }
+
+    /**
+     * Takes the import that has been due the longest at [now]. Until it is settled it stays due again at [retryAt], so one that is
+     * cut off, by a crash for instance, is not lost. Missed times are not made up for, and the hour stays the one it was set at. Two
+     * instances never get the same import.
+     */
+    internal suspend fun takeDueImport(now: Long, retryAt: Long): DueImport? = suspendTransaction(database) {
+        SqlText("UPDATE databases SET import_retry_at = ").bind(retryAt).sql(", next_import_at = CASE WHEN next_import_at > ").bind(now)
+            .sql(" THEN next_import_at ELSE next_import_at + import_every_hours * $HOUR * ((").bind(now)
+            .sql(" - next_import_at) / (import_every_hours * $HOUR) + 1) END WHERE id = (SELECT id FROM databases")
+            .sql(" WHERE NOT marked_as_deleted AND least(next_import_at, import_retry_at) <= ").bind(now)
+            .sql(" ORDER BY least(next_import_at, import_retry_at) LIMIT 1 FOR UPDATE SKIP LOCKED)")
+            .sql(" RETURNING id, name, import_set_by, import_mail AND NOT import_failure_mailed AS tell_failure, import_mail")
+            .rows {
+                DueImport(it.id("id"), it.text("name"), it.id("import_set_by"), it.bool("import_mail"), it.bool("tell_failure"))
+            }.singleOrNull()
+    }
+
+    /** The import taken last has run, or has to be tried again at [retryAt]. */
+    internal suspend fun settleImport(id: UInt, retryAt: Long? = null, failureMailed: Boolean = false) = suspendTransaction(database) {
+        Databases.update({ (Databases.id eq id) and Databases.nextImportAt.isNotNull() }) {
+            it[importRetryAt] = retryAt
+            if (failureMailed) it[importFailureMailed] = true
+        }
     }
 
     /** Null when neither key opens it, or when the server or account beside it was changed past this service. */
@@ -236,6 +277,26 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
 /** [unreadable] are the ids of the databases whose password has to be entered again. */
 class ReencryptedPasswords(val count: Int, val unreadable: List<UInt>)
 
+/** An import a schedule asks for, in the name of [setBy]. [tellFailure]: they want mail and do not know yet that it fails. */
+internal class DueImport(val databaseId: UInt, val databaseName: String, val setBy: UInt, val mail: Boolean, val tellFailure: Boolean)
+
+private const val HOUR = 3_600_000L
+
+private fun ResultRow.schedule(): ImportScheduleRequest? =
+    this[Databases.importEveryHours]?.let { ImportScheduleRequest(it, this[Databases.importMail]) }
+
+/** The next import keeps its time unless the interval is another one than [before]. */
+private fun UpdateBuilder<*>.schedule(schedule: ImportScheduleRequest?, setBy: UInt, now: Long, before: ResultRow? = null) {
+    this[Databases.importEveryHours] = schedule?.everyHours
+    this[Databases.importMail] = schedule?.mail ?: false
+    this[Databases.importSetBy] = schedule?.let { setBy }
+    this[Databases.importFailureMailed] = false
+    if (schedule == null || schedule.everyHours != before?.get(Databases.importEveryHours)) {
+        this[Databases.nextImportAt] = schedule?.let { now + it.everyHours * HOUR }
+        this[Databases.importRetryAt] = null
+    }
+}
+
 private fun ResultRow.account() = account(this[Databases.host], this[Databases.port], this[Databases.username])
 
 /** What a stored password belongs to, and the only place its ciphertext opens ([FieldCipher]). */
@@ -251,7 +312,7 @@ private fun UpdateBuilder<*>.connection(connection: DatabaseConnectionRequest?, 
     this[Databases.schemas] = Json.encodeToString(connection?.schemas.orEmpty())
 }
 
-private fun ResultRow.connection(): DatabaseConnection? {
+private fun ResultRow.connection(people: Map<UInt, String>): DatabaseConnection? {
     val host = this[Databases.host] ?: return null
     return DatabaseConnection(
         host = host,
@@ -261,6 +322,13 @@ private fun ResultRow.connection(): DatabaseConnection? {
         hasPassword = this[Databases.passwordEnc] != null,
         tls = checkNotNull(this[Databases.tls]),
         schemas = Json.decodeFromString<List<String>>(this[Databases.schemas]),
+        schedule = schedule()?.run {
+            ImportScheduleResponse(
+                everyHours, mail,
+                setByName = people[this@connection[Databases.importSetBy]?.value],
+                nextAt = checkNotNull(this@connection[Databases.nextImportAt]),
+            )
+        },
     )
 }
 

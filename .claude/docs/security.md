@@ -89,7 +89,7 @@ Hypatia stores the STRUCTURE of other databases (names, types, keys, comments) a
 
 **Swagger/OpenAPI gate** (`plugins/Http.kt`). `/openapi` is served in development mode, or when `http.exposeOpenApi` (`$HTTP_EXPOSE_OPENAPI`) is `true`; blank follows the mode, `false` hides it everywhere. A bearer token cannot protect a page load, hence a gate.
 
-**Outbound email** (`infra/mail/`). `configureMail` runs before Flyway and publishes a `Mailer` or null. `mail.transport` (`$MAIL_TRANSPORT`): `log` (development default; the full message goes to the `ch.nokillswit.mail` logger), `smtp` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_STARTTLS`, `MAIL_FROM`) or `disabled` (the Docker image default; email features answer `503` through `respondMailUnavailable`). Compose uses `smtp` against Mailpit; k8s ships `disabled`. Consumers: password reset and MFA. Enforcement: `MailTransportTest`. Production-mode boot tests must set `mail.transport` to `disabled`.
+**Outbound email** (`infra/mail/`). `configureMail` runs before Flyway and publishes a `Mailer` or null. `mail.transport` (`$MAIL_TRANSPORT`): `log` (development default; the full message goes to the `ch.nokillswit.mail` logger), `smtp` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_STARTTLS`, `MAIL_FROM`) or `disabled` (the Docker image default; email features answer `503` through `respondMailUnavailable`). Compose uses `smtp` against Mailpit; k8s ships `disabled`. Consumers: password reset, MFA and the notices about scheduled imports. Enforcement: `MailTransportTest`. Production-mode boot tests must set `mail.transport` to `disabled`.
 
 ### Outbound connections and stored credentials
 

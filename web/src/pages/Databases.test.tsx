@@ -168,6 +168,7 @@ describe("Databases page", () => {
         password: "s3cret",
         tls: "VERIFIED",
         schemas: [],
+        schedule: null,
       },
     });
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ message: "Database added", color: "teal" }));

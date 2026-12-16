@@ -107,6 +107,12 @@
     "tls": "TLS",
     "schemas": "Schemas to import",
     "schemasHint": "Type a name and press Enter. Leave empty for every schema that is not the engine's own.",
+    "schedule": "Imports",
+    "scheduleHint": "Counted from the moment you save: every day means at this time of day.",
+    "scheduleMail": "Email me when an import finds changes or fails",
+    "scheduleMailHint": "Needs a Hypatia that can send email.",
+    "scheduleSetBy": "Emails go to {{name}}, who set the schedule. Whoever changes it takes it over.",
+    "scheduleNobody": "Whoever set the schedule is no longer an administrator, so nobody gets emails. Save to take it over.",
     "documentOnly": "{{engine}} is not read over a connection. Describe its schema in a document from the database page.",
     "saveFailed": "Failed to save the database",
     "createFailed": "Failed to add the database"
@@ -134,6 +140,7 @@
     "loadFailed": "Failed to load the import",
     "startedBy": "Started by {{name}}",
     "startedByAgent": "Started by the agent {{name}}",
+    "scheduledBy": "Scheduled by {{name}}",
     "finished": "finished",
     "running": "The import is running. This view updates by itself.",
     "failedTitle": "The import failed",
@@ -184,7 +191,9 @@
     "readOnlyNote": "Hypatia reads the system catalog only, never the rows of a table. A read-only database account is enough.",
     "passwordStored": "Stored",
     "passwordNone": "None",
-    "everySchema": "Every schema that is not the engine's own"
+    "everySchema": "Every schema that is not the engine's own",
+    "schedule": "{{interval}}, next on {{next}}, scheduled by {{name}}",
+    "scheduleNobody": "{{interval}}, next on {{next}}"
   },
   "test": {
     "failedTitle": "The connection test did not run",
@@ -204,6 +213,16 @@
     "by": "Started by",
     "open": "Details",
     "openAria": "Details of import {{id}}",
-    "empty": "No imports yet"
+    "empty": "No imports yet",
+    "scheduledBy": "{{name}} (scheduled)"
+  },
+  "schedule": {
+    "never": "Only by hand",
+    "hour": "Every hour",
+    "sixHours": "Every 6 hours",
+    "twelveHours": "Every 12 hours",
+    "day": "Every day",
+    "week": "Every week",
+    "other": "Every {{hours}} h"
   }
 }

@@ -13,8 +13,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Importing
 
-- [new] **Scheduled re-import.** A connection is imported on demand only. An interval per database, and a notice when an import finds
-  changes.
 - [new] **Redis connector.** Derive key patterns and types by scanning keys. Keys can hold personal data, so it needs a decision on what may be
   read and kept. Until then Redis comes in as a document.
 - [new] **More connectors**: MySQL or MariaDB, SQL Server, Oracle, MongoDB.

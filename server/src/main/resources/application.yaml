@@ -46,6 +46,7 @@ ktor:
       - ch.nokillswit.auth.sso.SsoRoutesKt.configureSso
       - ch.nokillswit.catalog.DatabaseRoutesKt.configureDatabaseRoutes
       - ch.nokillswit.sync.SyncRoutesKt.configureSyncRoutes
+      - ch.nokillswit.sync.ImportScheduleKt.configureImportSchedule
       - ch.nokillswit.catalog.AssetRoutesKt.configureAssetRoutes
       - ch.nokillswit.catalog.LinkRoutesKt.configureLinkRoutes
       - ch.nokillswit.catalog.ClassificationRoutesKt.configureClassificationRoutes
@@ -178,6 +179,10 @@ mail:
   # Optional absolute URL of this deployment (e.g. https://hypatia.example.com);
   # when set, outbound emails include a sign-in link.
   appUrl: "$MAIL_APP_URL:"
+
+imports:
+  # How often the schedules of databases are looked at (sync/ImportSchedule.kt). 0 turns scheduled imports off in this instance.
+  scheduleTickSeconds: "$IMPORT_SCHEDULE_TICK_SECONDS:60"
 
 postgres:
   # Local-dev defaults point at the docker-compose Postgres, which maps host port

@@ -107,6 +107,12 @@
     "tls": "TLS",
     "schemas": "Schematy do zaimportowania",
     "schemasHint": "Wpisz nazwę i naciśnij Enter. Puste oznacza każdy schemat, który nie należy do samego silnika.",
+    "schedule": "Importy",
+    "scheduleHint": "Liczymy od chwili zapisania: „Codziennie” oznacza codziennie o tej porze.",
+    "scheduleMail": "Wyślij mi e-mail, gdy import znajdzie zmiany lub się nie powiedzie",
+    "scheduleMailHint": "Działa tylko wtedy, gdy Hypatia może wysyłać e-maile.",
+    "scheduleSetBy": "E-maile dostaje {{name}}, bo harmonogram powstał z tego konta. Kto go zmieni, ten go przejmie.",
+    "scheduleNobody": "Harmonogram powstał z konta, które nie jest już kontem administratora, więc nikt nie dostaje e-maili. Zapisz, aby go przejąć.",
     "documentOnly": "{{engine}} nie jest czytany przez połączenie. Opisz jego schemat w dokumencie na stronie bazy danych.",
     "saveFailed": "Nie udało się zapisać bazy danych",
     "createFailed": "Nie udało się dodać bazy danych"
@@ -134,6 +140,7 @@
     "loadFailed": "Nie udało się wczytać importu",
     "startedBy": "Rozpoczął/ęła: {{name}}",
     "startedByAgent": "Rozpoczął agent: {{name}}",
+    "scheduledBy": "Zaplanowany z konta: {{name}}",
     "finished": "zakończony",
     "running": "Import trwa. Ten widok odświeża się sam.",
     "failedTitle": "Import nie powiódł się",
@@ -186,7 +193,9 @@
     "readOnlyNote": "Hypatia czyta tylko katalog systemowy, nigdy wierszy tabel. Wystarczy konto bazy danych tylko do odczytu.",
     "passwordStored": "Zapisane",
     "passwordNone": "Brak",
-    "everySchema": "Każdy schemat, który nie należy do samego silnika"
+    "everySchema": "Każdy schemat, który nie należy do samego silnika",
+    "schedule": "{{interval}}, następny: {{next}}, harmonogram z konta: {{name}}",
+    "scheduleNobody": "{{interval}}, następny: {{next}}"
   },
   "test": {
     "failedTitle": "Test połączenia się nie uruchomił",
@@ -208,6 +217,16 @@
     "by": "Rozpoczął/ęła",
     "open": "Szczegóły",
     "openAria": "Szczegóły importu {{id}}",
-    "empty": "Nie było jeszcze importów"
+    "empty": "Nie było jeszcze importów",
+    "scheduledBy": "{{name}} (harmonogram)"
+  },
+  "schedule": {
+    "never": "Tylko ręcznie",
+    "hour": "Co godzinę",
+    "sixHours": "Co 6 godzin",
+    "twelveHours": "Co 12 godzin",
+    "day": "Codziennie",
+    "week": "Co tydzień",
+    "other": "Co {{hours}} godz."
   }
 }

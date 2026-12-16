@@ -14,9 +14,18 @@ private const val MAX_PASSWORD_LENGTH = 1_000
 private const val MAX_SCHEMAS = 500
 private const val MAX_SCHEMA_NAME_LENGTH = 500
 private const val MAX_PORT = 65_535
+private const val MAX_HOURS_BETWEEN_IMPORTS = 168
 
 /** The engines with a connector (`connectors/`); the others are imported from a document. */
 val CONNECTABLE_ENGINES: Set<DatabaseEngine> = setOf(DatabaseEngine.POSTGRESQL, DatabaseEngine.CLICKHOUSE)
+
+/** An import [everyHours]; with [mail], whoever set it hears of changes and of failures. */
+@Serializable
+data class ImportScheduleRequest(val everyHours: Int, val mail: Boolean = false)
+
+/** [setByName] is null when that account is gone or no longer an administrator's: nobody gets mail then. */
+@Serializable
+data class ImportScheduleResponse(val everyHours: Int, val mail: Boolean, val setByName: String?, val nextAt: Long)
 
 @Serializable
 data class DatabaseConnectionRequest(
@@ -27,6 +36,7 @@ data class DatabaseConnectionRequest(
     val password: String? = null,
     val tls: TlsMode,
     val schemas: List<String> = emptyList(),
+    val schedule: ImportScheduleRequest? = null,
 ) {
     // The generated toString would print the password into whatever logs the request.
     override fun toString(): String = "DatabaseConnectionRequest(***)"
@@ -44,6 +54,7 @@ data class DatabaseConnection(
     val hasPassword: Boolean,
     val tls: TlsMode,
     val schemas: List<String>,
+    val schedule: ImportScheduleResponse?,
 )
 
 @Serializable
@@ -101,6 +112,9 @@ fun validateDatabase(request: DatabaseRequest) {
     if (connection.schemas.size > MAX_SCHEMAS) throw BadRequestException("schemas must contain at most $MAX_SCHEMAS names")
     connection.schemas.forEach { requireLength(it, "schemas", MAX_SCHEMA_NAME_LENGTH) }
     requireNoDuplicates(connection.schemas, "schemas must not repeat a name")
+    if (connection.schedule != null && connection.schedule.everyHours !in 1..MAX_HOURS_BETWEEN_IMPORTS) {
+        throw BadRequestException("schedule.everyHours must be between 1 and $MAX_HOURS_BETWEEN_IMPORTS")
+    }
 }
 
 private fun validatePassword(password: String?) {

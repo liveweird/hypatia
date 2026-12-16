@@ -1922,6 +1922,34 @@ components:
           maxItems: 500
           items: { type: string, minLength: 1, maxLength: 500 }
           description: The schemas to import; empty means every schema that is not the engine's own.
+        schedule:
+          nullable: true
+          description: Absent, imports are only started by hand.
+          allOf: [{ $ref: '#/components/schemas/ImportScheduleRequest' }]
+    ImportScheduleRequest:
+      type: object
+      required: [everyHours]
+      properties:
+        everyHours: { type: integer, minimum: 1, maximum: 168, description: 'Counted from the moment it is set: with 24, at about that time every day.' }
+        mail:
+          type: boolean
+          default: false
+          description: |
+            Whoever sets or changes the schedule gets an email when an import finds changes, and when imports start to fail. Nothing is
+            sent by a deployment without email.
+    ImportSchedule:
+      type: object
+      required: [everyHours, mail, setByName, nextAt]
+      properties:
+        everyHours: { type: integer }
+        mail: { type: boolean }
+        setByName:
+          type: string
+          nullable: true
+          description: |
+            Who set it: the imports run in their name and the emails go to them. Null when that account is gone or no longer an
+            administrator's; nobody gets emails then, and the next administrator who saves the database takes the schedule over.
+        nextAt: { type: integer, format: int64 }
     DatabaseRequest:
       type: object
       required: [name, engine]
@@ -1933,7 +1961,7 @@ components:
           allOf: [{ $ref: '#/components/schemas/DatabaseConnectionRequest' }]
     DatabaseConnection:
       type: object
-      required: [host, port, databaseName, username, hasPassword, tls, schemas]
+      required: [host, port, databaseName, username, hasPassword, tls, schemas, schedule]
       properties:
         host: { type: string }
         port: { type: integer }
@@ -1942,6 +1970,9 @@ components:
         hasPassword: { type: boolean }
         tls: { $ref: '#/components/schemas/TlsMode' }
         schemas: { type: array, items: { type: string } }
+        schedule:
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ImportSchedule' }]
     AssetCounts:
       type: object
       required: [schemas, tables, columns]
@@ -2007,12 +2038,15 @@ components:
         linksRemoved: { type: integer }
     SyncRunResponse:
       type: object
-      required: [id, databaseId, source, preview, status, startedAt, finishedAt, startedByName, startedByAgent, problem, problemDetail, summary]
+      required: [id, databaseId, source, preview, scheduled, status, startedAt, finishedAt, startedByName, startedByAgent, problem, problemDetail, summary]
       properties:
         id: { type: integer, format: int32 }
         databaseId: { type: integer, format: int32 }
         source: { $ref: '#/components/schemas/SyncSource' }
         preview: { type: boolean }
+        scheduled:
+          type: boolean
+          description: Started by the schedule. Of scheduled imports that found nothing new only the latest is kept.
         status: { $ref: '#/components/schemas/SyncStatus' }
         startedAt: { type: integer, format: int64 }
         finishedAt: { type: integer, format: int64, nullable: true }

@@ -36,8 +36,9 @@ import SyncRunDrawer from "../components/SyncRunDrawer";
 import TableLoadingRow from "../components/TableLoadingRow";
 import TimeAgo from "../components/TimeAgo";
 import { useLastPageFallback } from "../hooks/usePagedSort";
-import { PROBLEM_KEYS, SYNC_SOURCE_KEYS, TLS_KEYS } from "../utils/databaseVocabulary";
+import { PROBLEM_KEYS, SYNC_SOURCE_KEYS, TLS_KEYS, intervalLabel } from "../utils/databaseVocabulary";
 import { invalidateAfterImport } from "../utils/importInvalidation";
+import { formatDateTime } from "../utils/relativeTime";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 
 const RUN_POLL_MILLIS = 1500;
@@ -259,7 +260,7 @@ export default function DatabasePage() {
                       <SyncRunBadge run={run} />
                     </Table.Td>
                     <Table.Td>
-                      <Text size="sm">{run.startedByName}</Text>
+                      <Text size="sm">{run.scheduled ? t("databases.history.scheduledBy", { name: run.startedByName }) : run.startedByName}</Text>
                     </Table.Td>
                     <Table.Td style={{ width: 1 }} ta="right">
                       <Button
@@ -387,7 +388,7 @@ function ConnectionCard({ database, admin }: { database: Database; admin: boolea
 }
 
 function ConnectionFacts({ connection }: { connection: NonNullable<Database["connection"]> }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const rows: Array<[string, ReactNode]> = [
     [t("databases.form.host"), connection.host],
     [t("databases.form.port"), connection.port],
@@ -403,6 +404,16 @@ function ConnectionFacts({ connection }: { connection: NonNullable<Database["con
     [
       t("databases.form.schemas"),
       connection.schemas.length > 0 ? connection.schemas.join(", ") : t("databases.page.everySchema"),
+    ],
+    [
+      t("databases.form.schedule"),
+      connection.schedule
+        ? t(connection.schedule.setByName === null ? "databases.page.scheduleNobody" : "databases.page.schedule", {
+            interval: intervalLabel(connection.schedule.everyHours, t),
+            next: formatDateTime(connection.schedule.nextAt, i18n.language),
+            name: connection.schedule.setByName ?? "",
+          })
+        : t("databases.schedule.never"),
     ],
   ];
   return (

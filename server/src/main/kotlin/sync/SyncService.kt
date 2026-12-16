@@ -63,6 +63,9 @@ internal val IMPORT_TIMEOUT = 10.minutes
 private val TEST_TIMEOUT = 1.minutes
 private const val INVALID_SCHEMA_DOCUMENT = "The document is not a valid schema"
 
+/** What a scheduled import came to. */
+internal class ScheduledImport(val run: SyncRunResponse, val changed: Boolean)
+
 /**
  * Imports schemas: reads them over a connection (`connectors/`) or takes them from a document, plans the difference with the
  * stored catalog (`SyncPlan.kt`) and writes it (`SyncWrites.kt`). Every import leaves a `sync_runs` row, one that failed included.
@@ -165,6 +168,25 @@ class SyncService(
         }
     }
 
+    /**
+     * Imports over the stored connection to the end, in the name of [startedBy], who scheduled it. Whatever goes wrong ends up in the
+     * run, for there is nobody to tell; only a lack of room (`429`) and an import already running (`409`) are thrown.
+     */
+    internal suspend fun importOnSchedule(databaseId: UInt, startedBy: UInt): ScheduledImport {
+        acquirePermit()
+        try {
+            val id = insertRun(databaseId, SyncSource.CONNECTION, preview = false, startedBy, scheduled = true)
+            auditImportStarted(startedBy, databaseId, id, SyncSource.CONNECTION, preview = false, scheduled = true)
+            importOver(Run(id, databaseId, preview = false, startedBy, scheduled = true))
+            return suspendTransaction(database) {
+                val (run, _, changes) = checkNotNull(runDetail(databaseId, id)) { "run $id must exist" }
+                ScheduledImport(run, changed = changes > 0)
+            }
+        } finally {
+            permits.release()
+        }
+    }
+
     private suspend fun importOver(run: Run) = finishing(run) {
         // Asked for again now that the run is on record: from here on nobody leads the database elsewhere.
         val (engine, target) = databases.connectionTarget(run.databaseId) ?: throw NotFoundException("Database not found")
@@ -217,14 +239,20 @@ class SyncService(
         }
     }
 
-    private class Run(val id: UInt, val databaseId: UInt, val preview: Boolean, val startedBy: UInt)
+    private class Run(val id: UInt, val databaseId: UInt, val preview: Boolean, val startedBy: UInt, val scheduled: Boolean = false)
 
     private fun acquirePermit() {
         if (!permits.tryAcquire()) throw TooManyRequestsException(BUSY)
     }
 
     /** Not cancellable: a caller that left between the commit and the answer would leave a run nobody works on. */
-    private suspend fun insertRun(databaseId: UInt, source: SyncSource, preview: Boolean, startedBy: UInt) = withContext(NonCancellable) {
+    private suspend fun insertRun(
+        databaseId: UInt,
+        source: SyncSource,
+        preview: Boolean,
+        startedBy: UInt,
+        scheduled: Boolean = false,
+    ) = withContext(NonCancellable) {
         val now = System.currentTimeMillis()
         suspendTransaction(database) {
             SyncRuns.update({
@@ -242,6 +270,7 @@ class SyncService(
                     it[SyncRuns.databaseId] = databaseId
                     it[importSource] = source
                     it[SyncRuns.preview] = preview
+                    it[SyncRuns.scheduled] = scheduled
                     it[status] = SyncStatus.RUNNING
                     it[SyncRuns.startedBy] = startedBy
                     it[startedAt] = now
@@ -266,6 +295,8 @@ class SyncService(
                 it[changes] = Json.encodeToString(plan.changes.toList())
                 it[changesTotal] = plan.changesTotal
             }
+            if (!run.preview) noteRecovery(run.databaseId)
+            if (run.scheduled && plan.changesTotal == 0) forgetQuietRuns(run.databaseId, before = run.id)
         }
     }
 
@@ -284,6 +315,9 @@ class SyncService(
             e.problem to e.detail
         } catch (_: TimeoutCancellationException) {
             ConnectionProblem.TIMED_OUT to null
+        } catch (e: ConflictException) {
+            // Nobody enters a password while a schedule runs: one that can no longer be read is found out here.
+            ConnectionProblem.AUTHENTICATION_FAILED to e.message
         } catch (e: CancellationException) {
             fail(run, ConnectionProblem.INTERRUPTED, null)
             throw e

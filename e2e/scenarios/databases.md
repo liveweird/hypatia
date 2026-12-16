@@ -60,3 +60,15 @@
      page counts one schema, two tables and three columns.
 4. They open **Tables** filtered to the database.
    - *Expected*: the key patterns are listed with the type **Key pattern** and the comment from the document.
+
+## Scenario: a scheduled import runs by itself and mails whoever scheduled it what changed
+
+Needs Mailpit; skipped without it, except in CI. The journey moves the due time in the stack's database instead of waiting a day.
+
+1. An administrator opens an imported database. Its **Imports** are "Only by hand". They edit it and choose **Every day**.
+   - *Expected*: the email is switched on by itself; after saving the page says when the next import runs and who scheduled it.
+2. The source schema gains a column and the import falls due.
+   - *Expected*: within about a minute an email says that the schema changed, how many columns were added, and where to look. It names
+     no column.
+3. They reload the page.
+   - *Expected*: the latest import is marked as scheduled and the new column is in the catalog.
