@@ -75,7 +75,7 @@ opentelemetry-sdkAutoconfigure = { module = "io.opentelemetry:opentelemetry-sdk-
 opentelemetry-semconv = { module = "io.opentelemetry.semconv:opentelemetry-semconv", version.ref = "opentelemetry-semconv" }
 netty-bom = { module = "io.netty:netty-bom", version.ref = "netty" }
 # Reads the catalogs of MySQL and MariaDB (connectors/MySqlConnector.kt): one driver for both, under the LGPL; MySQL's own is under the GPL.
-mariadb = { module = "org.mariadb.jdbc:mariadb-java-client", version = "3.5.11" }
+mariadb = { module = "org.mariadb.jdbc:mariadb-java-client", version = "4.0.0" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 okhttp-tls = { module = "com.squareup.okhttp3:okhttp-tls", version.ref = "okhttp" }
 # Shades its own scram-client 3.2 (invisible to the lockfile scan): .claude/docs/dependency-reproducibility.md.
