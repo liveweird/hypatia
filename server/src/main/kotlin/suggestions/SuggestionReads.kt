@@ -176,8 +176,9 @@ private fun orderBy(sort: List<SortField>): String = sort.joinToString(", ") { f
     when {
         field.name != PATH_SORT -> "${SORT_EXPRESSIONS.getValue(field.name)} ${if (field.descending) "DESC" else "ASC"} NULLS LAST"
         // The asset's id before the suggestion's, whichever way: names that differ only in case must not interleave an asset's rows.
-        field.descending -> "$BY_PATH_DESC, a.id"
-        else -> BY_PATH
+        // Then the fact, so that what several keys suggest about one field stands together and can be compared.
+        field.descending -> "$BY_PATH_DESC, a.id, sg.subject"
+        else -> "$BY_PATH, sg.subject"
     }
 }
 

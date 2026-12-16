@@ -904,8 +904,8 @@ paths:
 
         Only `PENDING` suggestions are listed unless `status` says otherwise. For a pending one, `condition` says whether
         it could be approved now; it is computed from the catalog on every read, never stored. All filters combine with
-        AND. Sortable: `path` (by the asset's place, database down to column; the default), `id`, `createdAt` (when the
-        fact was FIRST suggested: a correction of a key's own waiting suggestion keeps it, only taking one back and suggesting
+        AND. Sortable: `path` (by the asset's place, database down to column, then by what is suggested about it; the
+        default), `id`, `createdAt` (when the fact was FIRST suggested: a correction of a key's own waiting suggestion keeps it, only taking one back and suggesting
         again starts it afresh), `decidedAt`; filterable: `status`, `kind`, `condition` (pending only, `400` with another `status`), `databaseId`,
         `schemaId` (the schema or anything under it), `tableId` (the table or its columns), `assetId` (the asset, or the
         other end of a suggested link), `classification` (a key), `clientId` (the key that suggested), and `q`, a case- and

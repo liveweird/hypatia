@@ -40,7 +40,7 @@ same messages.
 | `GET /api/v1/users` (ADMIN) | `id`, `name`, `email` | `name`, `email`, `role`, `feature` with `featureEnabled` |
 | `GET /api/v1/integration-clients` (ADMIN) | `id` | none |
 | `GET /api/v1/duplicate-candidates` | none (a `sort` is `400`; largest group first) | `q`, `databaseId` |
-| `GET /api/v1/suggestions` | `path` (default), `id`, `createdAt`, `decidedAt` | `status` (default `PENDING`), `kind`, `condition` (pending only, `400` with another status), `databaseId`, `schemaId`, `tableId` (these judge the asset, a link's source), `assetId` (either end), `classification` (a key), `clientId`, `q` (the asset's name or the suggested text); a suggestion of a DELETED asset is in no answer |
+| `GET /api/v1/suggestions` | `path` (default; within an asset by what is suggested, so that rivals stand together), `id`, `createdAt`, `decidedAt` | `status` (default `PENDING`), `kind`, `condition` (pending only, `400` with another status), `databaseId`, `schemaId`, `tableId` (these judge the asset, a link's source), `assetId` (either end), `classification` (a key), `clientId`, `q` (the asset's name or the suggested text); a suggestion of a DELETED asset is in no answer |
 | `POST /api/v1/query` | none; always by path | `page` and `pageSize` travel in the request body |
 
 The asset filters are shared with the graph (`AssetFilter.kt`): the list and `GET /api/v1/graph` read the same

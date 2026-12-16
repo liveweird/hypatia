@@ -139,10 +139,11 @@ class SuggestionListTest {
                     assertEquals(6L, page.total)
                     assertEquals(1, page.page)
                     assertEquals(20, page.pageSize)
-                    // The table first, then its columns by position; several suggestions of one asset by id.
+                    // The table first, then its columns by position; several suggestions of one asset by what they are about.
                     assertEquals(listOf(table.id, table.id, email.id, email.id, email.id, name.id), page.items.map { it.asset.id })
                     page.items.groupBy { it.asset.id }.values.forEach { group ->
-                        assertEquals(group.map { it.id }.sorted(), group.map { it.id })
+                        val order = listOf("CLASSIFICATION", "DESCRIPTION", "ORIGIN", "ORIGIN_NOTE")
+                        assertEquals(group.map { it.kind.name }.sortedBy(order::indexOf), group.map { it.kind.name })
                     }
 
                     val description = page.items.single { it.asset.id == email.id && it.kind == SuggestionKind.DESCRIPTION }
@@ -327,11 +328,19 @@ class SuggestionListTest {
                 // One call stores its suggestions at one instant: the tie is broken by id, ascending, whichever way the time goes.
                 assertEquals(byId, shop.list("&sort=createdAt").items.map { it.id })
                 assertEquals(byId, shop.list("&sort=-createdAt").items.map { it.id })
-                // The tie of one asset's suggestions is broken by id, ascending.
+                // Within an asset the fact comes next, so rival suggestions of two keys stand together, either way; the id breaks a tie.
                 key.suggest(SuggestedOrigin(ids[0], DataOrigin.MANUAL_INPUT))
-                val first = shop.list("&sort=path").items.take(2)
-                assertEquals(listOf(ids[0], ids[0]), first.map { it.asset.id })
-                assertEquals(first.map { it.id }.sorted(), first.map { it.id })
+                key { other ->
+                    other.suggest(SuggestedDescription(ids[0], "Something else"), SuggestedOrigin(ids[0], DataOrigin.API_IMPORT))
+                    for (sort in listOf("path", "-path")) {
+                        val rows = shop.list("&sort=$sort").items.filter { it.asset.id == ids[0] }
+                        assertEquals(
+                            listOf(SuggestionKind.DESCRIPTION, SuggestionKind.DESCRIPTION, SuggestionKind.ORIGIN, SuggestionKind.ORIGIN),
+                            rows.map { it.kind },
+                        )
+                        rows.groupBy { it.kind }.values.forEach { same -> assertEquals(same.map { it.id }.sorted(), same.map { it.id }) }
+                    }
+                }
             }
         }
     }
