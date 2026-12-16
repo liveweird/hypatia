@@ -310,7 +310,9 @@ class SyncServiceTest {
         running += checkNotNull(service.start(second, false, user))
         val tooMany = assertFailsWith<TooManyRequestsException> { service.start(third, false, user) }
         val documentRefused = assertFailsWith<TooManyRequestsException> {
-            service.importDocument(third, ch.nokillswit.sync.SchemaDocumentRequest(schemas = emptyList()), user)
+            service.importDocument(
+                third, ch.nokillswit.sync.SchemaDocumentRequest(schemas = emptyList()), user, ch.nokillswit.sync.ImportContent.STRUCTURE,
+            )
         }
 
         assertEquals("An import of this database is already running", again.message)

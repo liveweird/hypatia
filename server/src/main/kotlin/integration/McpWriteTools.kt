@@ -30,6 +30,8 @@ import ch.nokillswit.suggestions.SuggestedOrigin
 import ch.nokillswit.suggestions.SuggestedOriginNote
 import ch.nokillswit.suggestions.SuggestionKind
 import ch.nokillswit.suggestions.SuggestionRefusal
+import ch.nokillswit.sync.ImportContent
+import ch.nokillswit.sync.LeftOut
 import ch.nokillswit.sync.SchemaDocumentRequest
 import io.ktor.server.plugins.BadRequestException
 import io.modelcontextprotocol.kotlin.sdk.server.Server
@@ -50,8 +52,8 @@ private const val MAX_SCHEMAS_PER_CALL = 100
 
 /**
  * The tools that need a `write` key or a better one. What they enter is marked as coming from an agent, under the key's own account.
- * A `write` key's entries about assets and links are suggestions, a `trusted` key's apply at once; importing a schema and creating
- * a database apply at once for both.
+ * A `write` key's entries about assets and links are suggestions, a `trusted` key's apply at once. Creating a database applies at
+ * once for both; so does importing a schema, but a `write` key's import brings the structure only: comments and lineage need a person.
  */
 internal fun Server.registerWriteTools(context: McpToolContext, services: IntegrationServices) {
     addAnnotateAssets(context, services)
@@ -285,10 +287,7 @@ private fun Server.addImportSchema(context: McpToolContext, services: Integratio
     name = "import_schema",
     description = "Import the structure of a database Hypatia cannot connect to: Redis key patterns, or a schema you read from " +
         "migrations or code. Creates the database when it is new. Structure only: never send rows, values or samples. " +
-        "Set preview to see what would change. A database that is imported over its connection is refused. With a write or a " +
-        "trusted key an import applies at once, not as a suggestion, and nothing in it is reviewed: its comments (shown as the " +
-        "description where there is none), foreign keys and derivedFrom lineage become part of the catalog, links it brings cannot be " +
-        "removed by hand, and the names and comments in it reach other agents and people as they are.",
+        "Set preview to see what would change. A database that is imported over its connection is refused. $IMPORT_HELP",
     inputSchema = objectSchema(
         mapOf(
             "database" to stringProp("Name of the database in the catalog"),
@@ -316,8 +315,11 @@ private fun Server.addImportSchema(context: McpToolContext, services: Integratio
             schemas = request.items<SchemaSnapshot>("schemas", MAX_SCHEMAS_PER_CALL),
         )
         val engine = request.argEnum<DatabaseEngine>("engine")
-        val databaseId = context.databaseFor(services, request.requireString("database").trim(), engine, document)
-        val detail = checkNotNull(services.sync.importDocument(databaseId, document, context.principal.accountId()))
+        // The one place that says what an import brings: only a trusted key brings everything, a forgotten scope brings the least.
+        val brings = if (context.principal.appliesAtOnce()) ImportContent.EVERYTHING else ImportContent.STRUCTURE
+        val databaseId = context.databaseFor(services, request.requireString("database").trim(), engine, document, brings)
+        val imported = checkNotNull(services.sync.importDocument(databaseId, document, context.principal.accountId(), brings))
+        val detail = imported.detail
         context.auditWrite(
             "database.schema_import_started",
             "databaseId" to databaseId.toLong(),
@@ -332,6 +334,8 @@ private fun Server.addImportSchema(context: McpToolContext, services: Integratio
                 put("summary", Json.encodeToJsonElement(detail.run.summary))
                 put("changes", Json.encodeToJsonElement(detail.changes) as JsonArray)
                 put("changesTotal", detail.changesTotal)
+                put("leftOut", imported.leftOut.toJson())
+                imported.leftOut.takeIf { it.any }?.let { put("message", it.message(detail.run.preview)) }
             },
         )
     }
@@ -346,6 +350,7 @@ private suspend fun McpToolContext.databaseFor(
     name: String,
     engine: DatabaseEngine?,
     document: SchemaDocumentRequest,
+    brings: ImportContent,
 ): UInt {
     services.databases.findByName(name)?.let { found ->
         if (engine != null && engine != found.engine) throw BadRequestException("The engine of ${found.name} is ${found.engine}")
@@ -353,12 +358,21 @@ private suspend fun McpToolContext.databaseFor(
         return found.id
     }
     engine ?: throw BadRequestException("There is no database '$name': give its engine to create it")
-    services.sync.requireImportable(document, name, engine)
+    services.sync.requireImportable(document, name, engine, brings)
     if (document.preview) throw BadRequestException("There is no database '$name' yet, so the whole document would be new")
     val id = services.databases.create(DatabaseRequest(name, engine).sanitized(), principal.accountId())
     auditWrite("database.created", "databaseId" to id.toLong())
     return id
 }
+
+/** What `import_schema` brings, by key. The sentences are also in the docs and in the key dialog (`scopeWriteHint`). */
+private const val IMPORT_HELP = "An import applies at once, not as a suggestion. With a trusted key it applies whole: comments " +
+    "(shown as the description where there is none), foreign keys and derivedFrom lineage become part of the catalog, and links it " +
+    "brings cannot be removed by hand. With a write key it brings the structure only: names, types, default expressions, allowed " +
+    "values, keys, indexes, checks and foreign keys apply at once and unreviewed, comments and derivedFrom lineage do not, they " +
+    "need a person's approval; what the answer's leftOut counts you may suggest with annotate_assets (as a description) and " +
+    "add_links (DERIVED_FROM). What is stored stays as it is, and is not removed. A document has no engine ids: a table you rename " +
+    "is a removal and a new table. Every text in an import that is structure reaches other agents and people as it is."
 
 /** What every write tool says about a write key's suggesting, so that an agent tells its user and does not retry. */
 private const val SUGGESTING_HELP = "What you enter depends on your key. With a write key it is only SUGGESTED: it waits for a " +
@@ -374,6 +388,36 @@ private const val MODE_SUGGESTED = "suggested"
 
 /** Whether what this key enters applies at once. The ONE branch between suggesting and applying: only a trusted key applies. */
 private fun IntegrationClientPrincipal.appliesAtOnce(): Boolean = scope == IntegrationScope.TRUSTED
+
+private fun LeftOut.toJson(): JsonObject = buildJsonObject {
+    put("comments", comments)
+    put("derivedFrom", derivedFrom)
+}
+
+/** The count of what a write key's import did not bring, in words; never the comments themselves. */
+private fun LeftOut.message(preview: Boolean): String {
+    val what = listOfNotNull(
+        "$comments ${if (comments == 1) "comment" else "comments"}".takeIf { comments > 0 },
+        "$derivedFrom derivedFrom ${if (derivedFrom == 1) "link" else "links"}".takeIf { derivedFrom > 0 },
+    )
+    val verb = when {
+        preview -> "would not be imported"
+        comments + derivedFrom == 1 -> "was not imported"
+        else -> "were not imported"
+    }
+    val suggest = listOfNotNull(
+        "the comments as descriptions with annotate_assets".takeIf { comments > 0 },
+        "the lineage with add_links (DERIVED_FROM)".takeIf { derivedFrom > 0 },
+    ).joinToString(" and ")
+    val outcome = if (preview) {
+        "A preview changes nothing; an import would bring the structure."
+    } else {
+        "The structure was imported; that is not a failure."
+    }
+    return "Left out: ${what.joinToString(" and ")} $verb, because what a write key enters needs a person's approval. $outcome " +
+        "Suggest $suggest, and tell your user that your suggestions wait for approval. What already waits for a person, or was " +
+        "rejected before, need not be sent again."
+}
 
 /** What a result calls the things it names, by id: the paths and the classification keys the call itself gave. */
 private class Names(val paths: Map<UInt, String>, val classifications: Map<UInt, String> = emptyMap())
@@ -448,17 +492,20 @@ private fun SuggestionRefusal.fact(names: Names): String {
 private fun McpToolContext.auditWrite(event: String, vararg fields: Pair<String, Any?>) =
     audit(event, "byUserId" to principal.accountId().toLong(), "clientId" to principal.clientId.toLong(), *fields)
 
+private const val COMMENT_HELP = "Comment in the database. Trusted key only: a write key's import leaves it out (see leftOut)"
+private const val LINEAGE_HELP = "Trusted key only: a write key's import leaves it out (see leftOut), though it must still be correct"
+
 private val SCHEMA_PROP = objectProp(
     mapOf(
         "name" to stringProp("Schema name"),
-        "comment" to stringProp("Comment in the database"),
+        "comment" to stringProp(COMMENT_HELP),
         "tables" to arrayProp(
             "Its tables, views or key patterns",
             objectProp(
                 mapOf(
                     "name" to stringProp("Table name, or a key pattern such as session:{id}"),
                     "type" to stringProp("Default TABLE", TableType.entries.map { it.name }),
-                    "comment" to stringProp("Comment in the database"),
+                    "comment" to stringProp(COMMENT_HELP),
                     "rowEstimate" to intProp("Estimated rows", 0, Int.MAX_VALUE),
                     "columns" to arrayProp(
                         "Its columns, or the fields of a hash",
@@ -466,7 +513,7 @@ private val SCHEMA_PROP = objectProp(
                             mapOf(
                                 "name" to stringProp("Column name"),
                                 "dataType" to stringProp("Type as declared, e.g. varchar(20)"),
-                                "comment" to stringProp("Comment in the database"),
+                                "comment" to stringProp(COMMENT_HELP),
                                 "nullable" to boolProp("Default true"),
                                 "defaultExpression" to stringProp("Default value expression"),
                                 "generated" to boolProp("The database computes it"),
@@ -474,7 +521,7 @@ private val SCHEMA_PROP = objectProp(
                                     arrayProp("Values of an enumeration, when the type does not list them", stringProp("A value"), 0, 500),
                                 "byteLength" to intProp("Bytes per value, when the type does not say", 0, Int.MAX_VALUE),
                                 "derivedFrom" to arrayProp(
-                                    "Columns it is copied or computed from, as a view's are",
+                                    "Columns it is copied or computed from, as a view's are. $LINEAGE_HELP",
                                     objectProp(
                                         mapOf(
                                             "schema" to stringProp("Default: the same schema"),
@@ -524,7 +571,7 @@ private val SCHEMA_PROP = objectProp(
                         1_000,
                     ),
                     "derivedFrom" to arrayProp(
-                        "Tables a view reads",
+                        "Tables a view reads. $LINEAGE_HELP",
                         objectProp(
                             mapOf("schema" to stringProp("Default: the same schema"), "table" to stringProp("Table name")),
                             required = listOf("table"),

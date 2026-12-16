@@ -74,7 +74,7 @@ own ones are stored.
 
 ## Suggestions
 
-An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets`, `add_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both (`integration-api.md` "Suggesting and applying"). A suggestion
+An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets`, `add_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both, with less for a `write` key (below, and `integration-api.md` "Suggesting and applying"). A suggestion
 (`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, one
 classification added or removed, or one link added or removed (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
 filters, effective classifications, the query language, the graph, the overview, duplicate candidates), so an unconfirmed fact never
@@ -268,6 +268,21 @@ An import brings a whole snapshot (`connectors/SchemaSnapshot.kt`) from one of t
 - **Document**: the same structure as JSON, over REST or the MCP tool `import_schema`. It speaks for the schemas it contains; with
   `complete` it speaks for the whole database. What it leaves out under a schema it names becomes REMOVED either way; `complete` adds the
   schemas it does not name (`planSync`'s `complete`).
+
+**What an import brings** (`ImportContent`, a parameter of `planSync` and `importDocument` with no default): a connection, the administrator's
+document over REST and a `trusted` key's `import_schema` bring `EVERYTHING`. A `write` key's brings the `STRUCTURE`: names, types,
+nullability, defaults, allowed values, byte length, row estimate, table type, keys, indexes, checks and foreign keys, but no
+comment (schema, table or column) and no `derivedFrom` (table or column), since comments read as descriptions and lineage is a claim
+about origin, and those are suggestions for an agent. The document is validated whole all the same. The planner then treats what is
+not brought as if the document did not speak of it: an asset that continues a stored one (also a renamed or a restored one) keeps its
+stored comment, which is set before anything compares or writes it, so that compare, the CHANGED event, the summary, a preview and the
+UPDATE agree; a new asset has none. The stored DERIVED_FROM links of the database, whoever's import declared them, are neither
+removed nor reported, columns and their transformation included, so lineage a trusted key, an administrator or a connection declared
+stays even when the view no longer reads it; an import that brings everything cleans it up. What the document drops is REMOVED as
+always. A document carries no engine ids, so a table it renames is a removal plus a new table: the removed one keeps its metadata, the
+new one starts without; only an import over a connection follows a rename. `SyncPlan.leftOut`
+counts what the document carried and the catalog lacks (a comment that differs from the stored comment and from the description, a
+`derivedFrom` edge nobody has entered); the summary stored with the run keeps its shape, and only `import_schema` answers it.
 
 Steps (`sync/SyncService.kt`): start a run (one per database at a time, a unique index enforces it), read the source without holding a
 transaction, then in **one transaction** lock the database, plan (`SyncPlan.kt`, pure) and write (`SyncWrites.kt`), closing the run. A

@@ -81,12 +81,17 @@ internal suspend fun lockDatabase(databaseId: UInt): Boolean =
     SqlText("SELECT id FROM databases WHERE NOT marked_as_deleted AND id = ").bind(databaseId).sql(" FOR UPDATE")
         .rows { it.id("id") }.isNotEmpty()
 
-internal suspend fun loadStoredCatalog(databaseId: UInt): StoredCatalog {
+/**
+ * What an import compares with. Only an import that [brings][ImportContent] structure alone also reads the descriptions and the whole
+ * lineage, to say what it left out; the others have no use for them, and a description can be long.
+ */
+internal suspend fun loadStoredCatalog(databaseId: UInt, brings: ImportContent): StoredCatalog {
     val texts = StringPool()
+    val description = if (brings != ImportContent.EVERYTHING) "description" else "NULL::text AS description"
     val assets = SqlText(
         """SELECT id, kind, parent_id, name, state, state_changed_at, position, external_id, db_comment, table_type, row_estimate,
                   data_type, type_name, byte_length, char_length, numeric_precision, numeric_scale, nullable, default_expression,
-                  generated, in_primary_key, in_unique, in_foreign_key, in_index, allowed_values
+                  generated, in_primary_key, in_unique, in_foreign_key, in_index, allowed_values, $description
              FROM assets WHERE state <> 'DELETED' AND database_id = """,
     ).bind(databaseId).sql(" ORDER BY id").rows { it.toStoredAsset(texts) }
     val keys = SqlText(
@@ -110,8 +115,12 @@ internal suspend fun loadStoredCatalog(databaseId: UInt): StoredCatalog {
             sourceTableId = row.id("source_table_id"),
         )
     }
+    val lineage = if (brings == ImportContent.EVERYTHING) emptySet() else SqlText(
+        """SELECT l.source_id, l.target_id
+             FROM asset_links l JOIN assets a ON a.id = l.source_id WHERE l.kind = 'DERIVED_FROM' AND a.database_id = """,
+    ).bind(databaseId).rows { it.id("source_id") to it.id("target_id") }.toSet()
     val (roots, others) = assets.partition { it.kind == AssetKind.DATABASE }
-    return StoredCatalog(roots.single(), others, keys, links)
+    return StoredCatalog(roots.single(), others, keys, links, lineage)
 }
 
 private fun Row.toStoredAsset(texts: StringPool) = StoredAsset(
@@ -142,6 +151,7 @@ private fun Row.toStoredAsset(texts: StringPool) = StoredAsset(
         inIndex = bool("in_index"),
         allowedValues = texts.shared(textOrNull("allowed_values")),
     ),
+    description = textOrNull("description"),
 )
 
 /** Writes [plan] in the caller's transaction. */

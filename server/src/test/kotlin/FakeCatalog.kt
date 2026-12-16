@@ -6,6 +6,8 @@ import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.connectors.KeySnapshot
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
+import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.sync.ImportContent
 import ch.nokillswit.sync.StoredAsset
 import ch.nokillswit.sync.StoredCatalog
 import ch.nokillswit.sync.StoredLink
@@ -23,11 +25,34 @@ internal class FakeCatalog(private val engine: DatabaseEngine = DatabaseEngine.P
     private var keys = mapOf<UInt, List<KeySnapshot>>()
     private var links = listOf<StoredLink>()
 
-    fun state() = StoredCatalog(root, assets, keys, links)
+    /** Lineage a person or an agent entered: it is in the catalog, and no import's. */
+    private var enteredLineage = setOf<Pair<UInt, UInt>>()
 
-    fun plan(schemas: List<SchemaSnapshot>, complete: Boolean = true): SyncPlan = planSync(state(), schemas, complete, engine)
+    fun state(): StoredCatalog {
+        val declared = links.filter { it.kind == LinkKind.DERIVED_FROM }.map { it.sourceId to it.targetId }
+        return StoredCatalog(root, assets, keys, links, declared.toSet() + enteredLineage)
+    }
 
-    fun import(vararg schemas: SchemaSnapshot, complete: Boolean = true): SyncPlan = plan(schemas.toList(), complete).also(::apply)
+    fun plan(schemas: List<SchemaSnapshot>, complete: Boolean = true, brings: ImportContent = ImportContent.EVERYTHING): SyncPlan =
+        planSync(state(), schemas, complete, engine, brings)
+
+    fun import(vararg schemas: SchemaSnapshot, complete: Boolean = true, brings: ImportContent = ImportContent.EVERYTHING): SyncPlan =
+        plan(schemas.toList(), complete, brings).also(::apply)
+
+    /** What somebody wrote as the description of the asset at [path]. */
+    fun describe(path: String, text: String) {
+        val before = checkNotNull(find(path)) { "no asset $path" }
+        assets = assets.map {
+            if (it.id != before.id) it else
+                StoredAsset(it.id, it.kind, it.parentId, it.name, it.state, it.stateChangedAt,
+                    it.structure, text)
+        }
+    }
+
+    /** A DERIVED_FROM link somebody entered, from [source] to [target], both paths. */
+    fun enterLineage(source: String, target: String) {
+        enteredLineage = enteredLineage + (id(source) to id(target))
+    }
 
     fun id(path: String): UInt = checkNotNull(find(path)) { "no asset $path" }.id
 
@@ -46,7 +71,9 @@ internal class FakeCatalog(private val engine: DatabaseEngine = DatabaseEngine.P
     private fun apply(plan: SyncPlan) {
         val now = clock++
         val byId = assets.associateBy { it.id }.toMutableMap()
-        plan.removed.forEach { byId[it.id] = StoredAsset(it.id, it.kind, it.parentId, it.name, AssetState.REMOVED, now, it.structure) }
+        plan.removed.forEach {
+            byId[it.id] = StoredAsset(it.id, it.kind, it.parentId, it.name, AssetState.REMOVED, now, it.structure, it.description)
+        }
         plan.inserted.forEach { it.id = nextId++ }
         plan.inserted.forEach { node ->
             val id = checkNotNull(node.id)
@@ -56,7 +83,7 @@ internal class FakeCatalog(private val engine: DatabaseEngine = DatabaseEngine.P
             val before = byId.getValue(checkNotNull(node.id))
             val changedAt = if (before.state == AssetState.ACTIVE) before.stateChangedAt else now
             byId[before.id] = StoredAsset(
-                before.id, before.kind, node.parent?.id, node.name, AssetState.ACTIVE, changedAt, node.structure,
+                before.id, before.kind, node.parent?.id, node.name, AssetState.ACTIVE, changedAt, node.structure, before.description,
             )
         }
         assets = byId.values.sortedBy { it.id }

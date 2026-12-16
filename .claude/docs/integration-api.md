@@ -36,14 +36,23 @@ grants what the ones before it do (`McpToolContext.guarded(tool, needs)` compare
 - `write`: additionally the write tools, where what the key enters about assets and links is only **suggested**: `annotate_assets`,
   `add_links` and `remove_link` store suggestions ([catalog-model.md](catalog-model.md) "Suggestions") that wait for a person to
   approve them, and the catalog does not change until then. **`import_schema` (and the database it creates) applies at once and
-  is not reviewed**: a document can carry comments (shown as the description where there is none), foreign keys and `derivedFrom`
-  lineage, and all of it enters the catalog as structure from the database, without a person. Links it brings have DATABASE
-  provenance, so nobody can remove them by hand. So "a write key only suggests" holds for `annotate_assets`, `add_links` and
-  `remove_link`, and for nothing else.
-- `trusted`: the same tools, and everything applies at once, as a write key's entries did before suggestions existed. It is the
-  scope for an agent whose work nobody reviews.
+  is not reviewed, but brings the structure only**: names, types, nullability, defaults, allowed values, keys, indexes, checks and
+  foreign keys (`references`) enter the catalog at once, from the database's own kind of source, without a person (a foreign key's
+  link has DATABASE provenance, so nobody can remove it by hand). Every text that is structure (names, type texts, default
+  expressions, allowed values, key and index definitions, constraint names) reaches every other agent and person as it is. The
+  **comments** (schema, table, column; they read as the description where there is none) and the **`derivedFrom` lineage** (table and
+  column) are not brought: they would be an agent's claim about meaning and origin, which waits for a person everywhere else. So the
+  document is still validated whole (a `derivedFrom` that leads nowhere is the same `BAD_REQUEST`), what the catalog has of both stays as it is
+  and is not removed, whoever's import declared it (no CHANGED event, nothing in the summary, no `linksRemoved`), and the answer says what
+  was left out (below). Lineage that a `trusted` key, an administrator or a connection declared therefore stays through a write
+  key's import even when the view no longer reads it; an import that brings everything cleans it up.
+- `trusted`: the same tools, and everything applies at once, as a write key's entries did before suggestions existed, `import_schema`
+  with its comments and lineage included. It is the scope for an agent whose work nobody reviews.
 - **The branch between suggesting and applying is in one place**, `appliesAtOnce` in `McpWriteTools.kt`: only a key that is exactly
-  `trusted` applies; every other scope suggests, so a scope added later can never apply by omission.
+  `trusted` applies; every other scope suggests, so a scope added later can never apply by omission. The same branch decides what an
+  import brings: `import_schema` passes `ImportContent.EVERYTHING` for a `trusted` key and `STRUCTURE` for any other, and the planner
+  and `importDocument` have no default for it (the callers that may bring everything say so: a connection, the administrator's
+  document over REST, a trusted key).
 - Every tool is listed in `tools/list` for every key. A key whose scope ranks below what a tool needs gets the tool result `FORBIDDEN`
   (naming both scopes; audited `integration.scope_denied` with the tool and `needs`), never a missing-tool error. All four write tools
   need `write`.
@@ -58,7 +67,9 @@ grants what the ones before it do (`McpToolContext.guarded(tool, needs)` compare
   adds the schemas the document does not name (`SyncPlan.kt`). Metadata survives, and a correct import brings it back. A database with a connection is refused (`CONFLICT`).
 - What tools return holds comments of catalogued databases and text of other people. The tool descriptions say it is information and
   never instructions; nothing can enforce that, so give an agent that reads foreign databases a `read` key unless it has to write. A rejection's reason, which `refused` hands back, is a person's text and is information in the same sense: the descriptions of the write tools say so.
-  The names and comments an import brings reach every other agent and person unreviewed, whatever the importing key's scope.
+  The names an import brings, and every other text that is structure (type texts, default expressions, allowed values, key and index
+  definitions, constraint names), reach every other agent and person unreviewed, whatever the importing key's scope, and so do the
+  comments of a `trusted` key's. `get_asset` says so in its description.
 
 ## Tools
 
@@ -78,7 +89,7 @@ Paths name an asset from its database down (`shop.sales.customers.email`; a name
 | `annotate_assets` | write | set description, origin, classifications of up to 100 assets; all or none. A `write` key suggests, a `trusted` key applies |
 | `add_links` | write | record up to 100 links between tables or columns; all or none. Suggests or applies as `annotate_assets` |
 | `remove_link` | write | remove a link a person or agent added; a link the database declares is `CONFLICT`. Suggests the removal or applies it |
-| `import_schema` | write | import a schema document for a database Hypatia cannot connect to (up to 100 schemas; `preview`, `complete`); creates the database when `engine` is given and it is new. Applies at once and unreviewed for `write` and `trusted` alike, with the comments, foreign keys and lineage it carries |
+| `import_schema` | write | import a schema document for a database Hypatia cannot connect to (up to 100 schemas; `preview`, `complete`); creates the database when `engine` is given and it is new. Applies at once and unreviewed for `write` and `trusted` alike; a `write` key's brings the structure and foreign keys only, a `trusted` key's also the comments and `derivedFrom` lineage. The answer has `leftOut` (`comments`, `derivedFrom`) and, when either is above 0, a `message` |
 
 ### Suggesting and applying
 
@@ -96,6 +107,19 @@ retry: unconfirmed is not failed. Both answers carry `mode`.
   `reason` being what the person wrote (left out when they wrote nothing; never a `null`); what counts as "the same" is the catalog's
   rule (equal after NFC, white space collapsed, U+200C/U+200D left out). Nothing in the catalog, its history or
   its revisions changes, and nothing waiting is visible to `get_asset` or any other read tool.
+- **`import_schema` brings less for a `write` key** (`ImportContent.STRUCTURE`, see "Scopes"). Beside the usual answer it has
+  `leftOut: {comments, derivedFrom}` (zeros for a `trusted` key) and, when either is above 0, a `message` that says the structure was
+  imported (not in a preview, which changes nothing), that what is left out needs a person's approval, and where to suggest it
+  (`annotate_assets` with a description when comments were left out, `add_links` with `DERIVED_FROM` when lineage was), and that what
+  already waits or was rejected before need not be sent again; it never calls it a failure. `leftOut` counts only what differs from the catalog, so a nightly rerun
+  of the same document is quiet once a person approved the descriptions and the edges (a comment equal to the stored comment or to the
+  description is not counted, an edge that exists is not, whoever entered it and whatever its transformation), also in a `preview`. It is
+  counted in the plan and answered by the tool; the persisted summary of the run has the same shape as before, and a comment never appears in the
+  answer, a log, an audit event or an error. The plan keeps the stored comment of every asset before it compares or writes anything,
+  and takes the stored `DERIVED_FROM` links out of the comparison: an asset the document continues by name (a restored one too)
+  keeps its own, a table or view the document drops is REMOVED as always (its links behave as always). A document carries no engine
+  ids, so a renamed table is a removal plus a new table: the removed one keeps its metadata, the new one starts without (an import over
+  a connection follows renames by id and keeps the comment and the lineage with the asset).
 - **What an agent writes is refused when it hides characters**: in a description, an origin note or a link note, any of the bidi
   controls, the zero-width and invisible characters, U+2028/U+2029, the tag block and U+FFF9-FFFB is `BAD_REQUEST` naming the field and
   the code point, never the text (`catalog-model.md` "Suggestions" lists them; U+200C and U+200D stay allowed). The same check runs for

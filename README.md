@@ -78,7 +78,7 @@ claude mcp add --transport http hypatia http://localhost:8092/integration/mcp --
 
 Then ask, for example: *read the docs in this repository and describe the tables of the shop database in Hypatia*.
 
-A key is **Read**, **Write, with approval** (what the agent enters about assets and links through descriptions, origins, classifications and links waits until a person approves it) or **Write, without approval** (it applies at once). Importing a schema works with either write key and is never reviewed: it applies at once, with the comments, foreign keys and lineage it carries.
+A key is **Read**, **Write, with approval** (what the agent enters about assets and links through descriptions, origins, classifications and links waits until a person approves it) or **Write, without approval** (it applies at once). Importing a schema works with either write key and is never reviewed: it applies at once. With **Write, with approval** it brings the structure and the foreign keys only (what it writes there, names and type texts included, is not reviewed); its comments and lineage (`derivedFrom`) are left out, and the answer says how many, so that the agent suggests them. With **Write, without approval** it brings the comments and the lineage too.
 
 ## Configuration
 

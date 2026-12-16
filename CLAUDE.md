@@ -103,8 +103,9 @@ when Hypatia needs something a sister app has, take that implementation.
   transaction.
 - **A suggestion is not metadata**: nothing that reads confirmed metadata reads `suggestions`, and only a person's approval turns one into metadata.
   What a `write` key enters through `annotate_assets`, `add_links` and `remove_link` is only suggested; no key of any scope approves.
-  `import_schema` is not reviewed for any key: it applies at once and can carry comments (shown as the description where there is none),
-  foreign keys and `derivedFrom` lineage, and the links it brings cannot be removed by hand.
+  `import_schema` applies at once for both and is not reviewed, but what it brings depends on the key: a `trusted` key's brings everything
+  (comments, shown as the description where there is none, foreign keys and `derivedFrom` lineage, which nobody can remove by hand), a
+  `write` key's only the structure, foreign keys included; its comments and lineage need a person, so the answer counts them as `leftOut`.
 - **Stored connection passwords never leave the server**: not in a response, log, audit event, history entry or error message.
 - **403 wins over 400**: guards run before the body is judged.
 - **Every mutation and denial a security review would ask about emits an `audit(...)` event** and has its line in `observability.md`.

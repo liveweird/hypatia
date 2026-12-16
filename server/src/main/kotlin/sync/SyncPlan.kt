@@ -36,6 +36,8 @@ internal class StoredCatalog(
     val assets: List<StoredAsset>,
     val keys: Map<UInt, List<KeySnapshot>>,
     val links: List<StoredLink>,
+    /** Every DERIVED_FROM link as (source, target), whoever entered it; loaded only for an import that compares lineage with it. */
+    val lineage: Set<Pair<UInt, UInt>> = emptySet(),
 )
 
 /** What was done to an asset that has a history. */
@@ -59,6 +61,9 @@ internal class SyncPlan {
         private set
     var summary = SyncSummary()
 
+    /** What the import did not bring; not part of the summary, which is stored. */
+    var leftOut = LeftOut()
+
     fun report(change: SyncChange) {
         changesTotal++
         if (changes.size < MAX_STORED_CHANGES) changes += change
@@ -74,13 +79,28 @@ internal class SyncPlan {
  * continues is gone, which marks it REMOVED and loses nothing.
  *
  * [complete] says that the import describes the whole database. Otherwise a schema it does not mention is left as it is.
+ * [brings] says what it may change besides the structure: with [ImportContent.STRUCTURE] the stored comment of every asset and the
+ * stored DERIVED_FROM links stay as they are, as if the document did not speak of them, and the plan counts what it left out.
  * Throws a [ch.nokillswit.connectors.ConnectorException] when a reference leads nowhere.
  */
-internal fun planSync(stored: StoredCatalog, schemas: List<SchemaSnapshot>, complete: Boolean, engine: DatabaseEngine): SyncPlan =
-    SyncPlanner(stored, complete, engine).plan(schemas)
+internal fun planSync(
+    stored: StoredCatalog,
+    schemas: List<SchemaSnapshot>,
+    complete: Boolean,
+    engine: DatabaseEngine,
+    brings: ImportContent,
+): SyncPlan = SyncPlanner(stored, complete, engine, brings).plan(schemas)
 
-private class SyncPlanner(private val stored: StoredCatalog, private val complete: Boolean, private val engine: DatabaseEngine) {
+private class SyncPlanner(
+    private val stored: StoredCatalog,
+    private val complete: Boolean,
+    private val engine: DatabaseEngine,
+    private val brings: ImportContent,
+) {
     private val plan = SyncPlan()
+
+    /** Fail closed: whatever is not asked for outright as everything brings the structure only. */
+    private val structureOnly = brings != ImportContent.EVERYTHING
     private val root = Node(AssetKind.DATABASE, stored.root.name, null, stored.root.structure).also {
         it.stored = stored.root
         it.id = stored.root.id
@@ -93,10 +113,27 @@ private class SyncPlanner(private val stored: StoredCatalog, private val complet
     fun plan(schemas: List<SchemaSnapshot>): SyncPlan {
         schemas.mapTo(root.children) { it.toNode(root, engine) }
         matcher.match()
+        // Before anything compares or writes a comment: the comparison, the history, the summary, the preview and the UPDATE all see
+        // the same.
+        if (structureOnly) plan.leftOut = LeftOut(comments = root.children.sumOf { it.keepStoredComment() })
         linkChanges = LinkPlanner().plan(schemas)
         planChildren(root)
         return plan
     }
+
+    /**
+     * Gives [this] and everything under it the comment the catalog has, none for what is new, and returns how many comments of the
+     * document that left out: those that say something else than the stored comment and the description do.
+     */
+    private fun Node.keepStoredComment(): Int {
+        val said = structure.comment
+        val before = stored
+        val left = if (said != null && !said.sameAs(before?.structure?.comment) && !said.sameAs(before?.description)) 1 else 0
+        structure = structure.copy(comment = before?.structure?.comment)
+        return left + children.sumOf { it.keepStoredComment() }
+    }
+
+    private fun String.sameAs(other: String?): Boolean = other != null && trim() == other.trim()
 
     private fun planChildren(parent: Node) {
         matcher.goneUnder(parent.id).filter { complete || it.kind != AssetKind.SCHEMA }.forEach(::remove)
@@ -211,15 +248,33 @@ private class SyncPlanner(private val stored: StoredCatalog, private val complet
         /** Plans the links and returns how they changed, by the id of the table they start from. */
         fun plan(schemas: List<SchemaSnapshot>): Map<UInt?, List<FieldChange>> {
             val wanted = LinkedHashMap<List<Any>, NodeLink>()
+            val notBrought = LinkedHashMap<List<Any>, NodeLink>()
             for ((schema, schemaNode) in schemas.zip(root.children)) {
                 for ((table, node) in schema.tables.zip(schemaNode.children)) {
-                    (node.references(table, schema.name) + node.origins(table, schema.name) + node.columnOrigins(table, schema.name))
-                        // A key from a column to itself is legal SQL and says nothing.
-                        .filter { it.source !== it.target }
-                        .forEach { wanted.putIfAbsent(listOf(it.kind, it.source, it.target, it.constraintName), it) }
+                    // The lineage is resolved either way: one that leads nowhere is the document's mistake, not a thing to leave out.
+                    val references = node.references(table, schema.name)
+                    val lineage = node.origins(table, schema.name) + node.columnOrigins(table, schema.name)
+                    // A key from a column to itself is legal SQL and says nothing.
+                    (references + lineage).filter { it.source !== it.target }
+                        .forEach { link -> link.into(wanted, notBrought).putIfAbsent(link.key(), link) }
                 }
             }
+            if (structureOnly) {
+                plan.leftOut = plan.leftOut.copy(derivedFrom = notBrought.values.count { !it.existsInCatalog() })
+            }
             return diff(wanted.values)
+        }
+
+        private fun NodeLink.into(wanted: MutableMap<List<Any>, NodeLink>, notBrought: MutableMap<List<Any>, NodeLink>) =
+            if (kind == LinkKind.DERIVED_FROM && structureOnly) notBrought else wanted
+
+        private fun NodeLink.key(): List<Any> = listOf(kind, source, target, constraintName)
+
+        /** Whether the catalog has this edge already, entered by whoever. */
+        private fun NodeLink.existsInCatalog(): Boolean {
+            val from = source.id
+            val to = target.id
+            return from != null && to != null && (from to to) in stored.lineage
         }
 
         /** The foreign keys of this table, one link per pair of columns. */
@@ -255,7 +310,9 @@ private class SyncPlanner(private val stored: StoredCatalog, private val complet
         private fun diff(wanted: Collection<NodeLink>): Map<UInt?, List<FieldChange>> {
             // A table that is gone, or in a schema this import does not speak of, keeps its links.
             val present = root.children.flatMapTo(HashSet()) { schema -> schema.children.mapNotNull { it.id } }
-            val before = stored.links.filter { it.sourceTableId in present }
+            // Lineage that is not brought is not removed either, whoever's import declared it.
+            val kept = { link: StoredLink -> !structureOnly || link.kind != LinkKind.DERIVED_FROM }
+            val before = stored.links.filter { it.sourceTableId in present && kept(it) }
                 .associateByTo(LinkedHashMap()) { listOf(it.kind, it.sourceId, it.targetId, it.constraintName, it.transformation) }
             for (link in wanted) {
                 val known = link.source.id != null && link.target.id != null &&

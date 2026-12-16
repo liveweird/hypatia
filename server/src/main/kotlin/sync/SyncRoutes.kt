@@ -50,9 +50,11 @@ fun Application.configureSyncRoutes() {
             post<DatabasesResource.Id.SchemaDocument> { route ->
                 val caller = call.caller()
                 requireAdmin(caller)
-                val detail = sync.importDocument(route.parent.id, call.receive(), caller.userId).orNotFound("Database")
-                auditImport(caller.userId, detail.run)
-                call.respond(detail)
+                // An administrator is a person: nothing waits for approval from them.
+                val imported = sync.importDocument(route.parent.id, call.receive(), caller.userId, ImportContent.EVERYTHING)
+                    .orNotFound("Database")
+                auditImport(caller.userId, imported.detail.run)
+                call.respond(imported.detail)
             }
         }
     }

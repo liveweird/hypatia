@@ -247,7 +247,7 @@ Requirements for the tests of the catalog, the sync and the query language (the 
   against a local HTTP fixture; `MySqlConnector` against a MySQL and a MariaDB container, started by the first test that needs them
   (`MySqlSourceFixture.kt`), and against a server that answers as none should (`FakeMySqlServer.kt`). A connector test pins that no statement touches a user table and that failures map to the closed
   `ConnectionProblem` vocabulary with no driver text.
-- **Sync plan purity.** `planSync(stored, snapshots, complete, engine)` is a pure function: test it without a database, one case per
+- **Sync plan purity.** `planSync(stored, snapshots, complete, engine, brings)` (`brings` has no default: say `ImportContent.EVERYTHING`, or `STRUCTURE` for what a write key brings) is a pure function: test it without a database, one case per
   action (`ADDED`, `REMOVED`, `RESTORED`, `RENAMED`, `CHANGED`), a rename told from a drop plus an add by the engine's external id, a
   partial import that removes nothing, and that curated metadata (description, origin, classifications, links entered by people or
   agents) is never in the plan. A preview run computes the same plan and writes nothing.
