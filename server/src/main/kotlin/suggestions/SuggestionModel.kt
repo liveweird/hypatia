@@ -162,6 +162,52 @@ data class SuggestionResponse(
 
 typealias SuggestionPage = PageResponse<SuggestionResponse>
 
+/**
+ * The fact a suggestion is about, in the words an agent wrote it: `description`, `origin`, `originNote`, `classification:<key>`,
+ * `link:<KIND>:<path of the other end>` or `unlink:<link id>`. It is the stored [subject] with the ids turned into what the agent
+ * knows: [classificationKey] gives a classification's key, [pathOf] an asset's path (an id it cannot name stays an id). This is the
+ * ONE mapping: the `refused` of the write tools and `OwnSuggestion.fact` of the read tools both say it.
+ */
+fun factName(kind: SuggestionKind, subject: String, classificationKey: (UInt) -> String?, pathOf: (UInt) -> String?): String {
+    val parts = subject.split(':')
+    val id = parts.last().toUIntOrNull()
+    return when {
+        kind == SuggestionKind.CLASSIFICATION && id != null -> "classification:${classificationKey(id) ?: id}"
+        kind == SuggestionKind.LINK && parts.first() == "link" && id != null -> "link:${parts[1]}:${pathOf(id) ?: id}"
+        else -> subject
+    }
+}
+
+/**
+ * One of a key's OWN suggestions as that key reads it. It has no field for another key, a person or an earlier rejection: the type
+ * is what an agent may be told, so that no query ever has to be trusted to leave something out. [path] is where the asset is now.
+ * [fact] is `factName`. The value is what was suggested: [text] (a description, an origin note or a link's note), [origin] or
+ * [transformation], null where the fact has none (a classification, a clearing, a removal). A pending one has a [condition]
+ * (never RIVAL: an agent reads it as OK, see `toOwn`) and none of the rest; a decided one has [decidedAt] (epoch milliseconds),
+ * the [reason] a person gave when they rejected it (null when they gave none) and whether they approved a value other than this
+ * one ([edited]).
+ */
+data class OwnSuggestion(
+    val id: UInt,
+    val status: SuggestionStatus,
+    val path: String,
+    val fact: String,
+    val action: SuggestionAction,
+    val text: String?,
+    val origin: DataOrigin?,
+    val transformation: LinkTransformation?,
+    val condition: SuggestionCondition?,
+    val decidedAt: Long?,
+    val reason: String?,
+    val edited: Boolean,
+)
+
+/**
+ * What a key may know of the PENDING suggestions about one asset (or a link from or to it): its own newest ones, how many it has in
+ * all (the newest [own], [truncated] when the limit cut some off) and only the NUMBER of other keys' ([ofOthers]).
+ */
+class SuggestionsAbout(val own: List<OwnSuggestion>, val truncated: Boolean, val ofOthers: Long)
+
 /** What a person says to reject suggestions: which, and optionally why in one line (`requireReason` judges it). */
 @Serializable
 data class SuggestionRejectRequest(val ids: List<UInt>, val reason: String? = null)

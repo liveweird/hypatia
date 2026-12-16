@@ -183,19 +183,51 @@ private fun orderBy(sort: List<SortField>): String = sort.joinToString(", ") { f
 
 /** One page of the suggestions matching [filter], and how many match. */
 internal suspend fun suggestionPage(filter: SuggestionFilter, paging: PageRequest): Pair<List<SuggestionResponse>, Long> {
-    val where = { filter.conditions().joined(" AND ") }
-    val total = SqlText("SELECT count(*) FROM assets a $SUGGESTION_JOINS WHERE ").add(where()).long()
-    if (total == 0L) return emptyList<SuggestionResponse>() to 0L
-    val ids = SqlText("SELECT sg.id FROM $ASSET_WITH_PARENTS $SUGGESTION_JOINS WHERE ").add(where())
-        .sql(" ORDER BY ${orderBy(paging.sort)}").page(paging).rows { it.id("id") }
-    return suggestions(ids) to total
+    val (rows, total) = listedPage(filter, paging)
+    return rows.map { it.response } to total
 }
+
+/** [suggestionPage] with each row's stored subject beside it, for what words the fact itself (`OwnSuggestion.fact`). */
+internal suspend fun listedPage(filter: SuggestionFilter, paging: PageRequest): Pair<List<ListedSuggestion>, Long> {
+    val total = SqlText("SELECT count(*) FROM assets a $SUGGESTION_JOINS WHERE ").add(filter.where()).long()
+    return if (total == 0L) emptyList<ListedSuggestion>() to 0L else listedRows(filter, paging) to total
+}
+
+private fun SuggestionFilter.where() = conditions().joined(" AND ")
+
+/** The rows of one page, found by their ids and read with everything a response needs, without counting what matches. */
+private suspend fun listedRows(filter: SuggestionFilter, paging: PageRequest): List<ListedSuggestion> {
+    val ids = SqlText("SELECT sg.id FROM $ASSET_WITH_PARENTS $SUGGESTION_JOINS WHERE ").add(filter.where())
+        .sql(" ORDER BY ${orderBy(paging.sort)}").page(paging).rows { it.id("id") }
+    return listed(ids)
+}
+
+/**
+ * What a key may know of the pending suggestions about one asset or a link from or to it: how many of its OWN and of OTHER keys'
+ * wait (two counts in one statement, judged as the list judges them), and its own newest [limit]. Of the others' only the count is
+ * ever read out of the table. The counts are the whole of the pending ones, not of what [own] holds.
+ */
+internal class PendingAbout(val own: List<ListedSuggestion>, val ownTotal: Long, val ofOthers: Long)
+
+internal suspend fun pendingAbout(clientId: UInt, assetId: UInt, limit: Int): PendingAbout {
+    val filter = SuggestionFilter(assetId = assetId)
+    val counts = SqlText("SELECT count(*) FILTER (WHERE sg.client_id = ").bind(clientId)
+        .sql(") AS own, count(*) FILTER (WHERE sg.client_id <> ").bind(clientId)
+        .sql(") AS others FROM assets a $SUGGESTION_JOINS WHERE ").add(filter.where()).rows { it.long("own") to it.long("others") }.single()
+    val (own, others) = counts
+    if (own == 0L) return PendingAbout(emptyList(), 0L, others)
+    val newestFirst = PageRequest(1, limit, listOf(SortField("id", descending = true)))
+    return PendingAbout(listedRows(filter.copy(clientId = clientId), newestFirst), own, others)
+}
+
+/** A suggestion as the list answers, with its stored `subject` (which `SuggestionResponse` does not carry) beside it. */
+internal class ListedSuggestion(val response: SuggestionResponse, val subject: String)
 
 /** The references of the suggestions of a page, found before their rows are read. */
 private class Ends(val assetId: UInt, val tableId: UInt?, val targetId: UInt?, val classificationId: UInt?)
 
 /** The suggestions with [ids], in that order; one whose asset left the catalog meanwhile is skipped. */
-private suspend fun suggestions(ids: List<UInt>): List<SuggestionResponse> {
+private suspend fun listed(ids: List<UInt>): List<ListedSuggestion> {
     val ends = SqlText(
         "SELECT sg.id, sg.asset_id, a.table_id, sg.target_id, sg.classification_id FROM assets a $SUGGESTION_JOINS " +
             "WHERE a.state <> 'DELETED' AND sg.id = ",
@@ -205,7 +237,7 @@ private suspend fun suggestions(ids: List<UInt>): List<SuggestionResponse> {
     val refs = assetRefs(ends.values.flatMapTo(HashSet()) { listOfNotNull(it.assetId, it.tableId, it.targetId) })
     val classifications = classificationRefs(ends.values.mapNotNullTo(HashSet()) { it.classificationId })
     val byId = SqlText(
-        """SELECT sg.id, sg.status, sg.kind, sg.action, sg.asset_id, sg.asset_path, sg.target_id, sg.target_path, sg.text_value,
+        """SELECT sg.id, sg.status, sg.kind, sg.action, sg.subject, sg.asset_id, sg.asset_path, sg.target_id, sg.target_path, sg.text_value,
                   sg.origin, sg.classification_id, sg.link_kind, sg.transformation, sg.link_id, sg.client_id, sg.created_at,
                   sg.decided_at, sg.reason, sg.edited, a.table_id AS asset_table_id, a.revision AS asset_revision,
                   CASE sg.kind WHEN 'DESCRIPTION' THEN a.description WHEN 'ORIGIN_NOTE' THEN a.origin_note END AS current_text,
@@ -221,7 +253,9 @@ private suspend fun suggestions(ids: List<UInt>): List<SuggestionResponse> {
                  ORDER BY rj.decided_at DESC, rj.id DESC LIMIT 1) eb ON TRUE
              LEFT JOIN users eu ON eu.id = eb.decided_by
             WHERE a.state <> 'DELETED' AND sg.id = """,
-    ).bindAnyId(ends.keys).rows { it.toResponse(refs, classifications) }.associateBy { it.id }
+    ).bindAnyId(ends.keys).rows {
+        ListedSuggestion(it.toResponse(refs, classifications), it.text("subject"))
+    }.associateBy { it.response.id }
     return ids.mapNotNull(byId::get)
 }
 

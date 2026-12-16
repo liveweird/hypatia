@@ -13,7 +13,8 @@ private const val MAX_CLASSIFICATION_KEY_LENGTH = 63
 /**
  * What the list of suggestions is narrowed by; every one set must hold. [status] is PENDING unless said otherwise, and [condition]
  * is only a question about pending suggestions. [databaseId], [schemaId] and [tableId] judge the asset (a link's source: a table or its
- * columns for [tableId]); only [assetId] finds either end of a link.
+ * columns for [tableId]); only [assetId] finds either end of a link, and [startsAtId] is the one asset a suggestion is about (what a
+ * link starts at, not where it ends: the tools' `within` on a column).
  *
  * A suggestion whose asset is DELETED (its database left the catalog) is in no answer, whatever its status.
  */
@@ -25,6 +26,7 @@ data class SuggestionFilter(
     val schemaId: UInt? = null,
     val tableId: UInt? = null,
     val assetId: UInt? = null,
+    val startsAtId: UInt? = null,
     val classificationKey: String? = null,
     val clientId: UInt? = null,
     val search: String? = null,
@@ -69,6 +71,7 @@ internal fun SuggestionFilter.conditions(): List<SqlText> = buildList {
     schemaId?.let { add(SqlText("(a.id = ").bind(it).sql(" OR a.schema_id = ").bind(it).sql(")")) }
     tableId?.let { add(SqlText("(a.id = ").bind(it).sql(" OR a.table_id = ").bind(it).sql(")")) }
     assetId?.let { add(SqlText("(sg.asset_id = ").bind(it).sql(" OR sg.target_id = ").bind(it).sql(")")) }
+    startsAtId?.let { add(SqlText("sg.asset_id = ").bind(it)) }
     classificationKey?.let { add(SqlText("c.key = ").bind(it)) }
     clientId?.let { add(SqlText("sg.client_id = ").bind(it)) }
     search?.let { add(SqlText().containsNormalized("a.name", it).sql(" OR ").containsNormalized("sg.text_value", it)) }

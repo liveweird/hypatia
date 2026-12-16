@@ -78,7 +78,16 @@ An agent whose entries need approval does not change the catalog: it **suggests*
 (`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, one
 classification added or removed, or one link added or removed (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
 filters, effective classifications, the query language, the graph, the overview, duplicate candidates), so an unconfirmed fact never
-looks confirmed. `SuggestionSeparationTest` keeps the table out of all other code (source patterns, not behaviour). A suggestion leaves no history and does not change the asset's revision.
+looks confirmed. `SuggestionSeparationTest` keeps the table out of all other code (part 1, source patterns) and asks every surface that shows the
+confirmed catalog (asset list, detail, query language, graph, overview, duplicate candidates, `search_assets`, `get_asset`) before and
+after a person approves (part 2, behaviour). A suggestion leaves no history and does not change the asset's revision.
+
+**Who reads suggestions.** People read all of them (`GET /api/v1/suggestions`, the whole page). An agent reads only its OWN, through the
+tools `list_suggestions` and `get_asset` (`integration-api.md` "What a key reads"): `SuggestionService.listOwn` and `aboutAsset` take the
+key from the authenticated principal and ignore any key a filter carries, and return `OwnSuggestion`, a type with no field for another
+key, a person or an earlier rejection, so no query has to be trusted to leave something out. The reason a person wrote is for the key
+whose suggestion it was; of another key's suggestions an agent learns only how many wait about an asset. An agent is never told `RIVAL` (it reads `OK`): by changing its own value it would learn what another key has waiting. The fact is worded by
+`factName` (`SuggestionModel.kt`), the one mapping that `refused` of the write tools uses as well.
 
 - A key has at most one PENDING row per asset and fact (`subject`): an identical repeat stores nothing and **keeps the old row with its
   old base**, even when the field has changed since. A repeat never renews a row: an agent that reruns blindly every night must not

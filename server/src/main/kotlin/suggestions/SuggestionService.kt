@@ -3,6 +3,7 @@ package ch.nokillswit.suggestions
 import ch.nokillswit.catalog.AssetEvents
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.paging.PageRequest
+import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.infra.paging.toPage
 import io.ktor.util.AttributeKey
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
@@ -53,4 +54,51 @@ class SuggestionService(private val database: R2dbcDatabase, private val maxPend
         val (items, total) = suggestionPage(filter, paging)
         paging.toPage(items, total)
     }
+
+    /**
+     * One page of the suggestions of the key [clientId] and of NOBODY else's, as that key reads them (`OwnSuggestion`): the key comes
+     * from the authenticated principal and replaces any key [filter] carries, so no argument of a caller can widen it. A person
+     * who decided is not in the answer, and neither is another key.
+     */
+    suspend fun listOwn(clientId: UInt, filter: SuggestionFilter, paging: PageRequest): PageResponse<OwnSuggestion> =
+        suspendTransaction(database, readOnly = true) {
+            val (rows, total) = listedPage(filter.copy(clientId = clientId), paging)
+            paging.toPage(rows.map { it.toOwn() }, total)
+        }
+
+    /**
+     * What the key [clientId] may know of the pending suggestions about [assetId] and the links from or to it: its own newest
+     * [limit] and their number, and the number only of the pending ones of other keys. One statement when it has none of its own.
+     */
+    suspend fun aboutAsset(clientId: UInt, assetId: UInt, limit: Int): SuggestionsAbout =
+        suspendTransaction(database, readOnly = true) {
+            val found = pendingAbout(clientId, assetId, limit)
+            // A row an approval or a rejection took from PENDING since the count is no longer one that waits; the cut is the limit's.
+            val waiting = found.own.filter { it.response.status == SuggestionStatus.PENDING }
+            SuggestionsAbout(waiting.map { it.toOwn() }, found.ownTotal > limit, found.ofOthers)
+        }
+}
+
+private fun ListedSuggestion.toOwn(): OwnSuggestion {
+    val row = response
+    return OwnSuggestion(
+        id = row.id,
+        status = row.status,
+        path = row.asset.path,
+        fact = factName(
+            row.kind,
+            subject,
+            classificationKey = { id -> row.classification?.takeIf { it.id == id }?.key },
+            pathOf = { id -> row.target?.takeIf { it.id == id }?.path ?: row.suggestedTargetPath },
+        ),
+        action = row.action,
+        text = row.text,
+        origin = row.origin,
+        transformation = row.transformation,
+        // A key never sees RIVAL: it would tell it, by flipping its own value, what another key has waiting. To the agent it is OK.
+        condition = row.condition?.let { if (it == SuggestionCondition.RIVAL) SuggestionCondition.OK else it },
+        decidedAt = row.decidedAt,
+        reason = row.reason,
+        edited = row.edited,
+    )
 }
