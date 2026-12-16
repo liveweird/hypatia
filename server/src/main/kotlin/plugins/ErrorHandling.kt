@@ -23,19 +23,24 @@ import io.ktor.http.content.TextContent
 import io.ktor.http.withCharset
 import io.ktor.serialization.ContentConvertException
 import io.ktor.server.application.*
+import io.ktor.server.netty.NettyApplicationCall
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.CannotTransformContentToTypeException
 import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.path
+import io.ktor.util.cio.ChannelWriteException
 import io.ktor.utils.io.ClosedByteChannelException
 import io.ktor.utils.io.ClosedWriteChannelException
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondRedirect
 import io.r2dbc.spi.R2dbcException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.exceptions.ExposedSQLException
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * RFC 7807 problem detail. Serialized as `application/problem+json`.
@@ -195,6 +200,47 @@ private suspend fun ApplicationCall.respondDbFailure(cause: Throwable) = when {
     cause.isCharacterNotInRepertoire() ->
         respondProblem(HttpStatusCode.BadRequest, "Text must not contain the NUL character")
     else -> respondInternalError(cause)
+}
+
+/**
+ * Whether [cause] is the failure of an answer whose BROWSER is gone: the user navigated away, closed the tab or lost the line while
+ * a script or an API answer was on its way. Both halves have to hold:
+ *
+ * - the call's OWN connection is closed (`isActive` of its Netty channel, the engine's own test for "nobody is listening"; a call
+ *   that is not on the Netty engine, the test host, is never gone), and
+ * - the exception is one the engine raises for exactly that, as seen on Ktor 3.6.2 (`ClientDisconnectTest`): a body cut off
+ *   mid-write is a `ClosedByteChannelException` over a `ChannelWriteException` (Netty's "Broken pipe", "Connection reset by peer" or
+ *   `ClosedChannelException`), both Ktor server-side channel types; one whose answer had not begun is the engine's plain
+ *   `CancellationException` ("Response was cancelled") that `NettyApplicationResponse` throws when its channel is not active.
+ *
+ * The exception itself, not one somewhere in its chain: a failure of ours that wraps such a one is judged by the branches below,
+ * as if the browser were still there.
+ * Not "any `IOException`": an outbound failure (a connector's socket, mail, SSO, the database) is neither a Ktor channel exception
+ * nor met on a closed client connection by design, so it keeps its ERROR and its 500. The cancellation is taken only when it is
+ * EXACTLY the plain class all along its chain (a `JobCancellationException` or `TimeoutCancellationException` is our own coroutines')
+ * and this handler's coroutine is still active: one that is itself being cancelled keeps the normal path, so cancellation
+ * is never turned into a quiet success.
+ */
+internal suspend fun ApplicationCall.clientHasLeft(cause: Throwable): Boolean {
+    val connection = (this as? NettyApplicationCall)?.context?.channel()
+    return connection != null && !connection.isActive &&
+        (
+            cause is ChannelWriteException || cause is ClosedByteChannelException ||
+                (currentCoroutineContext().isActive && cause.isPlainCancellation())
+            )
+}
+
+private fun Throwable.isPlainCancellation(): Boolean =
+    generateSequence(this) { it.cause }.all { it.javaClass == CancellationException::class.java }
+
+/** Nobody is there to answer, which is no error: one DEBUG line, the path only (as the 500 line's rule). */
+private fun ApplicationCall.logClientLeft(cause: Throwable) {
+    application.log.debug(
+        "Connection closed before the response was complete ({}): {} {}",
+        cause.javaClass.simpleName,
+        request.local.method.value,
+        request.path(),
+    )
 }
 
 // Internal (not private): the JWT `validate`/`challenge` pair in plugins/Security.kt answers a
@@ -363,6 +409,11 @@ fun Application.configureErrorHandling() {
             call.respondDbFailure(cause)
         }
         exception<Throwable> { call, cause ->
+            // First: a connection that is gone cannot be answered, whatever else the exception says (clientHasLeft).
+            if (call.clientHasLeft(cause)) {
+                call.logClientLeft(cause)
+                return@exception
+            }
             // The decoded-size cap (Compression's maxDecodedContentLength) closes the body channel with the PayloadTooLargeException; a
             // reader that was awaiting content (infra/validation/JsonShapeLimit.kt) sees it as the channel's own
             // ClosedByteChannelException, not wrapped by ContentNegotiation: still the 413.
@@ -371,7 +422,7 @@ fun Application.configureErrorHandling() {
             } else if (cause.anyInChain { it is ClosedByteChannelException } && !cause.anyInChain { it is ClosedWriteChannelException }) {
                 // A REQUEST body channel that closed under its reader (an aborted upload, a broken Content-Encoding stream): the
                 // client's doing, never a 500 with an ERROR stack. A response-side ClosedWriteChannelException stays on the
-                // catch-all's logged path below.
+                // catch-all's logged path below, unless the browser is gone (clientHasLeft, above).
                 call.respondProblem(HttpStatusCode.BadRequest, BODY_UNREADABLE)
             } else {
                 call.respondInternalError(cause)

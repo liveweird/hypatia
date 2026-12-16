@@ -142,6 +142,8 @@ non-canonical path reaches the same scan, a non-UTF-8 charset is refused, guards
 `%`-encoded paths reach the same handlers; `no-store` and the CSP exemption), `NegativeIdTest`, `CatchingFailuresTest`,
 `ForwardedHeadersTest`, `RawForwardedForLinesTest`, `ProductionHttpTest` (the real Netty engine
 in production mode: redirect, security headers, `X-Forwarded-Proto`), `ResponseEncodingTest`, `RateLimitResponseTest`.
+`ClientDisconnectTest` pins a browser that leaves mid-answer on the real Netty engine (a raw socket closing with RST or FIN): a DEBUG line,
+no ERROR and no answer attempt; an outbound failure or a Ktor channel exception with the client still connected stays a logged 500.
 
 **Outbound HTTP.** `OperatorHttpTest` runs against local HTTP and TLS fixtures: the single total deadline, a stalled server, caller
 cancellation, the exact body cap and one byte more (declared and chunked), a full worker pool and queue, no redirect following, no

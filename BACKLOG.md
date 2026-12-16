@@ -45,7 +45,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Operations
 
-- [todo] **Quiet when a browser leaves.** A request the browser gave up on is logged as an unhandled error.
 - [new] **Telemetry panel** for administrators, as Toadie has.
 - [new] **Network policies** for Kubernetes: only the app reaches PostgreSQL, only the ingress reaches the app.
 - [new] **Remove deleted databases for good** after a time. Their rows stay, and a catalog that lost many large ones gets slower.

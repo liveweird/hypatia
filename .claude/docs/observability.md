@@ -52,6 +52,13 @@ Field naming: the acting caller is `byUserId` everywhere except the auth lifecyc
 - **Enforcement:** `DatabaseFailureLogTest` (a real 57014 on a blocked write and a blocked read: SQLSTATE present, the written text absent).
 - **Exception:** none.
 
+**A browser that left is not a server error**
+- **Applies when:** a request fails because the client closed its connection while the answer was on its way (navigating away from a page whose script or API call is still being sent).
+- **Requirement:** the catch-all in `plugins/ErrorHandling.kt` (`clientHasLeft`) logs one DEBUG line (`Connection closed before the response was complete`: exception class, method and path, no stack) and attempts no answer, so no 500 or 400 is written or counted. Both halves must hold: the call's own Netty channel is no longer active, and the exception itself, not one further down its chain, is the engine's response-write failure (`ChannelWriteException` or `ClosedByteChannelException`, the shape of a body cut mid-write) or its plain `CancellationException` ("Response was cancelled", an answer that had not begun; `JobCancellationException` and `TimeoutCancellationException` are our own coroutines' and never qualify, nor does a cancellation while the handler's own coroutine is cancelled). Never "any `IOException`": a failure of our outbound side (a connector's socket, mail, SSO, the database) is none of those types, and a Ktor channel exception with the client still connected is a server fault, so both keep the ERROR and the 500. The trace span of such a call still carries the exception event, because the instrumentation records it before the handler runs; no 500 status is set on it. A connection this server closes, at shutdown or after a timeout, reads the same.
+- **Reference:** `plugins/ErrorHandling.kt` (`clientHasLeft`, `logClientLeft`).
+- **Enforcement:** `ClientDisconnectTest` (the real Netty engine and a raw socket closing with RST or FIN: an answer not begun, one cut mid-body, a script of the production-booted application; and the other side: an outbound `IOException`, a timeout and a failure that wraps a failed write after the client left, and Ktor's own channel exceptions while it is connected).
+- **Exception:** none.
+
 **A logged request location is its path, never its query string**
 - **Applies when:** an audit event or a log line records which request it concerns.
 - **Requirement:** record `request.path()` (and the method), never `request.uri` or the query string: query parameters carry search text and filter values, and the graph's query-language text (`GET /api/v1/graph?query=`), none of which the server may log. Name the one parameter that matters when one does, never the whole query.
