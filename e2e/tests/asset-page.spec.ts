@@ -102,7 +102,8 @@ test("a lineage link and a duplicate link are added to columns and appear on bot
       dialog.getByRole("button", { name: "Save", exact: true }).click(),
     ]);
     expect(created.status()).toBe(201);
-    await expect(page.getByText("Link added")).toBeVisible();
+    // Exactly: the history entry "Link added (derives from)" can be there before the notification has gone.
+    await expect(page.getByText("Link added", { exact: true })).toBeVisible();
     const links = cardOf(page, "Relationships");
     await expect(links.getByText("Derives from", { exact: true })).toBeVisible();
     const lineage = links.getByRole("link", { name: new RegExp(`order_items\\.unit_price$`) });
