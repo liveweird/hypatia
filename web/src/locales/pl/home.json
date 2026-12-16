@@ -41,5 +41,12 @@
     "database": "Baza danych",
     "when": "Kiedy",
     "outcome": "Wynik"
+  },
+  "suggestions": {
+    "banner_one": "{{formatted}} propozycja agenta czeka na decyzję.",
+    "banner_few": "{{formatted}} propozycje agentów czekają na decyzję.",
+    "banner_many": "{{formatted}} propozycji agentów czeka na decyzję.",
+    "banner_other": "{{formatted}} propozycji agentów czeka na decyzję.",
+    "review": "Przejrzyj je"
   }
 }

@@ -39,5 +39,10 @@
     "database": "Database",
     "when": "When",
     "outcome": "Outcome"
+  },
+  "suggestions": {
+    "banner_one": "{{formatted}} suggestion from agents is waiting for a decision.",
+    "banner_other": "{{formatted}} suggestions from agents are waiting for a decision.",
+    "review": "Review them"
   }
 }

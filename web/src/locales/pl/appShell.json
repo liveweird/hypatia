@@ -10,12 +10,14 @@
     "graph": "Graf",
     "query": "Zapytania",
     "duplicates": "Duplikaty",
+    "suggestions": "Propozycje",
     "classifications": "Klasyfikacje",
     "users": "Użytkownicy/czki",
     "changePassword": "Zmiana hasła",
     "featureFlags": "Flagi funkcji",
     "integrationClients": "Klienci integracyjni",
-    "changelog": "Historia zmian"
+    "changelog": "Historia zmian",
+    "waiting": "{{label}}, do decyzji: {{n}}"
   },
   "section": {
     "catalog": "Katalog",

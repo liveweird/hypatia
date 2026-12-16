@@ -19,6 +19,7 @@ import enGraph from "./locales/en/graph.json";
 import enHome from "./locales/en/home.json";
 import enIntegration from "./locales/en/integration.json";
 import enQueries from "./locales/en/queries.json";
+import enSuggestions from "./locales/en/suggestions.json";
 import enUsers from "./locales/en/users.json";
 
 /**
@@ -68,6 +69,7 @@ export const en = {
   home: enHome,
   integration: enIntegration,
   queries: enQueries,
+  suggestions: enSuggestions,
   users: enUsers,
 };
 

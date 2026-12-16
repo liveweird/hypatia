@@ -1,0 +1,123 @@
+{
+  "title": "Propozycje",
+  "description": "To, co proponują agenci, do sprawdzenia: nic nie trafia do katalogu, dopóki osoba tego nie zatwierdzi. Propozycje pochodzą z kluczy z zakresem „{{write}}”; klucz „{{trusted}}” zmienia katalog od razu i nigdy się tu nie pojawia, a klucz „{{read}}” niczego nie zmienia.",
+  "loadFailed": "Nie udało się wczytać propozycji",
+  "column": {
+    "asset": "Zasób",
+    "suggestion": "Propozycja",
+    "key": "Klucz",
+    "firstSuggested": "Zgłoszona po raz pierwszy",
+    "firstSuggestedHint": "Kiedy agent zgłosił to po raz pierwszy. Propozycja, którą agent później poprawia, zachowuje tę datę.",
+    "check": "Sprawdzenie",
+    "decision": "Decyzja"
+  },
+  "status": {
+    "PENDING": "Czekają na decyzję",
+    "APPROVED": "Zatwierdzone",
+    "REJECTED": "Odrzucone",
+    "OBSOLETE": "Zamknięte"
+  },
+  "statusHint": {
+    "APPROVED": "Osoba zatwierdziła tę propozycję.",
+    "REJECTED": "Osoba odrzuciła tę propozycję. Gdy agent zgłosi to samo ponownie, dostanie powód.",
+    "OBSOLETE": "Zamknięta bez decyzji, bo jej baza danych została usunięta z katalogu."
+  },
+  "kind": {
+    "DESCRIPTION": "Opis",
+    "ORIGIN": "Pochodzenie danych",
+    "ORIGIN_NOTE": "Uwaga o pochodzeniu",
+    "CLASSIFICATION": "Klasyfikacja",
+    "LINK": "Powiązanie"
+  },
+  "condition": {
+    "OK": "Gotowa",
+    "ASSET_REMOVED": "Zasób usunięty",
+    "CLASSIFICATION_GONE": "Klasyfikacja usunięta",
+    "ALREADY_SO": "Już tak jest",
+    "CHANGED_SINCE": "Zmieniona w międzyczasie",
+    "REJECTED_BEFORE": "Odrzucona wcześniej",
+    "RIVAL": "Sporna"
+  },
+  "conditionHint": {
+    "OK": "Nic nie stoi na przeszkodzie: zatwierdzenie zastosuje propozycję bez zmian.",
+    "ASSET_REMOVED": "Tabeli lub kolumny albo końca powiązania nie ma już w bazie danych. Katalog zachowuje to, co o tym wiadomo, więc sprawdź, czy propozycja nadal ma sens.",
+    "CLASSIFICATION_GONE": "Ta klasyfikacja została usunięta, więc propozycji nie można zatwierdzić.",
+    "ALREADY_SO": "Katalog już to mówi. Zatwierdzenie tylko zamknie propozycję i niczego nie zmieni.",
+    "CHANGED_SINCE": "Ktoś zmienił to po zgłoszeniu propozycji, więc agent proponował to na podstawie czegoś innego. Zobacz, co jest teraz.",
+    "REJECTED_BEFORE": "Osoba odrzuciła już tę samą propozycję, z tego klucza lub z innego. Pozostaje odrzucona, dopóki osoba jej nie zatwierdzi.",
+    "RIVAL": "Inny klucz proponuje co innego w tej samej sprawie. Którąkolwiek zatwierdzisz, drugą trzeba potem ocenić osobno."
+  },
+  "change": {
+    "descriptionSet": "Ustaw opis",
+    "descriptionClear": "Usuń opis",
+    "originSet": "Ustaw pochodzenie danych",
+    "originClear": "Usuń pochodzenie danych",
+    "originNoteSet": "Ustaw uwagę o pochodzeniu",
+    "originNoteClear": "Usuń uwagę o pochodzeniu",
+    "classificationAdd": "Dodaj klasyfikację",
+    "classificationRemove": "Usuń klasyfikację",
+    "linkAdd": "Dodaj powiązanie",
+    "linkRemove": "Usuń powiązanie"
+  },
+  "now": {
+    "label": "Teraz:",
+    "none": "Teraz: nic nie wpisano"
+  },
+  "link": {
+    "gone": "(nie ma już w katalogu)",
+    "note": "Uwaga:"
+  },
+  "wasAt": "W chwili propozycji:",
+  "revoked": {
+    "label": "Unieważniony klucz",
+    "hint": "Ten klucz został unieważniony. To, co zaproponował, zostaje tutaj, dopóki osoba tego nie rozstrzygnie."
+  },
+  "pin": {
+    "table": "Tabela:",
+    "key": "Klucz:",
+    "remove": "Przestań filtrować: {{name}}",
+    "onlyTable": "Tylko propozycje dla {{name}}",
+    "onlyKey": "Tylko propozycje klucza {{name}}"
+  },
+  "filter": {
+    "text": "Zasób lub proponowany tekst",
+    "clearText": "Wyczyść filtr tekstowy",
+    "status": "Pokaż",
+    "kind": "Rodzaj",
+    "condition": "Sprawdzenie",
+    "conditionNeedsWaiting": "Tylko czekające na decyzję"
+  },
+  "empty": {
+    "PENDING": "Nic nie czeka na decyzję.",
+    "APPROVED": "Żadna propozycja nie została jeszcze zatwierdzona.",
+    "REJECTED": "Żadna propozycja nie została jeszcze odrzucona.",
+    "OBSOLETE": "Żadna propozycja nie została zamknięta.",
+    "filtered": "Żadna propozycja nie pasuje do tych filtrów."
+  },
+  "emptyHint": {
+    "PENDING": "Gdy agent z kluczem „{{write}}” zaproponuje opis, pochodzenie danych, klasyfikację lub powiązanie, pojawi się to tutaj do zatwierdzenia lub odrzucenia. Dopóki tego nie zrobisz, w katalogu nic się nie zmieni.",
+    "filtered": "Zmień filtry lub je wyczyść, aby zobaczyć więcej."
+  },
+  "earlier": {
+    "label": "Odrzucona wcześniej: {{name}},"
+  },
+  "decision": {
+    "edited": "Zmieniona",
+    "editedHint": "Osoba zatwierdzająca zmieniła najpierw proponowaną wartość, więc zastosowano nie to, co napisał agent.",
+    "reason": "Powód:",
+    "noReason": "Bez podania powodu"
+  },
+  "invisible": {
+    "control": "Znak sterujący {{code}}",
+    "format": "Niewidoczny znak formatujący {{code}}",
+    "separator": "Separator wiersza lub akapitu {{code}}",
+    "filler": "Pusty znak wypełniający {{code}}"
+  },
+  "text": {
+    "showAll_one": "Pokaż całość (jeszcze {{formatted}} znak)",
+    "showAll_few": "Pokaż całość (jeszcze {{formatted}} znaki)",
+    "showAll_many": "Pokaż całość (jeszcze {{formatted}} znaków)",
+    "showAll_other": "Pokaż całość (jeszcze {{formatted}} znaku)",
+    "showLess": "Pokaż mniej"
+  }
+}

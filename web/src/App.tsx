@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components -- the route tree lives beside the shell it mounts, and tests build a router from it */
 import { lazy, Suspense, useState } from "react";
-import { Anchor, AppShell, Box, Burger, Group, NavLink, ScrollArea, Text } from "@mantine/core";
+import { Anchor, AppShell, Badge, Box, Burger, Group, NavLink, ScrollArea, Text } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import {
   createBrowserRouter,
@@ -20,6 +20,8 @@ import LoadingBlock from "./components/LoadingBlock";
 import UserMenu from "./components/UserMenu";
 import VersionStamp from "./components/VersionStamp";
 import ErrorBoundary, { RouteErrorBoundary } from "./components/ErrorBoundary";
+import { usePendingSuggestionCount } from "./hooks/usePendingSuggestionCount";
+import { BADGE_TEXT } from "./utils/badgeText";
 import { activeNavPath, sectionsFor, type NavLeaf } from "./utils/navigation";
 import classes from "./theme.module.css";
 
@@ -31,6 +33,7 @@ const Tables = lazy(() => import("./pages/Tables"));
 const Columns = lazy(() => import("./pages/Columns"));
 const AssetPage = lazy(() => import("./pages/AssetPage"));
 const Duplicates = lazy(() => import("./pages/Duplicates"));
+const Suggestions = lazy(() => import("./pages/Suggestions"));
 const Graph = lazy(() => import("./pages/Graph"));
 const Query = lazy(() => import("./pages/Query"));
 const Classifications = lazy(() => import("./pages/Classifications"));
@@ -68,9 +71,14 @@ function Shell() {
     sections.flatMap((section) => section.items),
   );
 
+  // What waits for a decision: no badge at zero, and none while it is unknown (a failed count is never an error).
+  const pendingSuggestions = usePendingSuggestionCount();
+  const countOf = (leaf: NavLeaf) => (leaf.badge === "pendingSuggestions" ? pendingSuggestions : 0);
+
   const renderLeaf = (leaf: NavLeaf) => {
     const active = leaf.to === activeTo;
     const Icon = leaf.icon;
+    const count = countOf(leaf);
     return (
       <NavLink
         key={leaf.to}
@@ -78,7 +86,16 @@ function Shell() {
         to={leaf.to}
         active={active}
         aria-current={active ? "page" : undefined}
+        // A link whose visible text is the label keeps it at the start of its name (WCAG 2.5.3) and adds the count.
+        aria-label={count > 0 ? t("appShell.nav.waiting", { label: t(leaf.label), n: count }) : undefined}
         label={t(leaf.label)}
+        rightSection={
+          count > 0 ? (
+            <Badge size="sm" color="orange" c={BADGE_TEXT.orange} circle={count < 100} aria-hidden>
+              {count > 99 ? "99+" : count}
+            </Badge>
+          ) : undefined
+        }
         leftSection={<Icon size={18} stroke={1.5} />}
         onClick={close}
       />
@@ -184,6 +201,7 @@ export const appRoutes = createRoutesFromElements(
         <Route path="columns" element={<Columns />} />
         <Route path="assets/:id" element={<AssetPage />} />
         <Route path="duplicates" element={<Duplicates />} />
+        <Route path="suggestions" element={<Suggestions />} />
         <Route path="graph" element={<Graph />} />
         <Route path="query" element={<Query />} />
         <Route path="classifications" element={<Classifications />} />

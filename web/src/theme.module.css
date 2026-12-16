@@ -124,6 +124,27 @@
   content: attr(data-initials);
 }
 
+/* A character that draws nothing, shown to a reader who has to see what is really there (RawText, MarkedName). Its code point is CSS
+   content for two reasons: copying the text around it must not copy the mark, and a screen reader hears the aria-label instead of
+   a code. 4.5:1 or better in both schemes: #8f2f00 on orange-0 is 7.5:1, orange-3 on the dark tint 8.5:1. */
+.invisibleMark {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: var(--mantine-radius-sm);
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  user-select: none;
+  color: light-dark(#8f2f00, var(--mantine-color-orange-3));
+  background-color: light-dark(var(--mantine-color-orange-0), #3a2a1a);
+}
+
+.invisibleMark::before {
+  content: attr(data-code);
+}
+
 /* One flat tree row (VirtualTreeList): indentation is depth × step, and the branch guides —
    one hairline per ancestor level — are a repeating gradient over exactly that indent, so the
    rows can be windowed without a nested box per branch. */

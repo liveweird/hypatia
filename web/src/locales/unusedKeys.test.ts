@@ -95,6 +95,17 @@ const DYNAMIC_KEY_PREFIXES: ReadonlyArray<string> = [
   // t(`auth.ssoError.${code}`) — pages/Login.tsx (the `#sso_error=` fragment code, narrowed to
   // cancelled | expired | failed | not_allowed).
   "auth.ssoError.",
+  // t(`suggestions.<vocabulary>.${value}`) — components/SuggestionStatusCell.tsx, SuggestionConditionBadge.tsx,
+  // SuggestionFilterPanel.tsx and SuggestionChange.tsx (the status, kind and condition enums of the contract);
+  // `empty.${status}` is the empty state of the status shown (components/SuggestionsTable.tsx); `invisible.${category}` is the
+  // mark of a hidden character (components/RawText.tsx).
+  "suggestions.status.",
+  "suggestions.statusHint.",
+  "suggestions.kind.",
+  "suggestions.condition.",
+  "suggestions.conditionHint.",
+  "suggestions.empty.",
+  "suggestions.invisible.",
 ];
 
 function usedDynamically(key: string): boolean {

@@ -1,0 +1,121 @@
+{
+  "title": "Suggestions",
+  "description": "What agents propose, for you to check: nothing becomes part of the catalog until a person approves it. These come from keys with the scope “{{write}}”; a “{{trusted}}” key changes the catalog at once and never appears here, and a “{{read}}” key cannot change anything.",
+  "loadFailed": "Failed to load the suggestions",
+  "column": {
+    "asset": "Asset",
+    "suggestion": "Suggested",
+    "key": "Key",
+    "firstSuggested": "First suggested",
+    "firstSuggestedHint": "When an agent first suggested this. A suggestion that the agent corrects later keeps this date.",
+    "check": "Check",
+    "decision": "Decision"
+  },
+  "status": {
+    "PENDING": "Waiting for a decision",
+    "APPROVED": "Approved",
+    "REJECTED": "Rejected",
+    "OBSOLETE": "Closed"
+  },
+  "statusHint": {
+    "APPROVED": "A person approved this suggestion.",
+    "REJECTED": "A person rejected this suggestion. The agent is told why when it suggests the same again.",
+    "OBSOLETE": "Closed without a decision, because its database was removed from the catalog."
+  },
+  "kind": {
+    "DESCRIPTION": "Description",
+    "ORIGIN": "Origin",
+    "ORIGIN_NOTE": "Origin note",
+    "CLASSIFICATION": "Classification",
+    "LINK": "Link"
+  },
+  "condition": {
+    "OK": "Ready",
+    "ASSET_REMOVED": "Asset gone",
+    "CLASSIFICATION_GONE": "Classification deleted",
+    "ALREADY_SO": "Already so",
+    "CHANGED_SINCE": "Changed since",
+    "REJECTED_BEFORE": "Rejected before",
+    "RIVAL": "Disputed"
+  },
+  "conditionHint": {
+    "OK": "Nothing stands in the way: approving applies the suggestion as it is.",
+    "ASSET_REMOVED": "The table or column, or an end of the link, is no longer in its database. It keeps what is known about it, so check that the suggestion still makes sense.",
+    "CLASSIFICATION_GONE": "This classification has been deleted, so the suggestion cannot be approved.",
+    "ALREADY_SO": "The catalog already says this. Approving only closes the suggestion and changes nothing.",
+    "CHANGED_SINCE": "Somebody changed this after the agent made its suggestion, so the agent suggested it against something else. Look at what is there now.",
+    "REJECTED_BEFORE": "A person rejected this same suggestion before, from this key or another. It stays refused until a person approves it.",
+    "RIVAL": "Another key suggests something different for the same thing. Whichever you approve, the other is judged on its own afterwards."
+  },
+  "change": {
+    "descriptionSet": "Set the description",
+    "descriptionClear": "Clear the description",
+    "originSet": "Set the origin",
+    "originClear": "Clear the origin",
+    "originNoteSet": "Set the origin note",
+    "originNoteClear": "Clear the origin note",
+    "classificationAdd": "Add the classification",
+    "classificationRemove": "Remove the classification",
+    "linkAdd": "Add a link",
+    "linkRemove": "Remove a link"
+  },
+  "now": {
+    "label": "Now:",
+    "none": "Now: nothing entered"
+  },
+  "link": {
+    "gone": "(no longer in the catalog)",
+    "note": "Note:"
+  },
+  "wasAt": "When suggested:",
+  "revoked": {
+    "label": "Revoked key",
+    "hint": "This key has been revoked. What it suggested stays here until a person decides it."
+  },
+  "pin": {
+    "table": "Table:",
+    "key": "Key:",
+    "remove": "Stop filtering by {{name}}",
+    "onlyTable": "Only suggestions for {{name}}",
+    "onlyKey": "Only suggestions of {{name}}"
+  },
+  "filter": {
+    "text": "Asset or suggested text",
+    "clearText": "Clear text filter",
+    "status": "Show",
+    "kind": "Kind",
+    "condition": "Check",
+    "conditionNeedsWaiting": "Waiting ones only"
+  },
+  "empty": {
+    "PENDING": "Nothing is waiting for a decision.",
+    "APPROVED": "No suggestion has been approved yet.",
+    "REJECTED": "No suggestion has been rejected yet.",
+    "OBSOLETE": "No suggestion has been closed.",
+    "filtered": "No suggestions match these filters."
+  },
+  "emptyHint": {
+    "PENDING": "When an agent with a “{{write}}” key suggests a description, an origin, a classification or a link, it shows up here for you to approve or reject. Nothing in the catalog changes until you do.",
+    "filtered": "Change or clear the filters to see more."
+  },
+  "earlier": {
+    "label": "Rejected before: {{name}},"
+  },
+  "decision": {
+    "edited": "Edited",
+    "editedHint": "The person who approved it changed the suggested value first, so what was applied is not what the agent wrote.",
+    "reason": "Reason:",
+    "noReason": "No reason given"
+  },
+  "invisible": {
+    "control": "Control character {{code}}",
+    "format": "Invisible format character {{code}}",
+    "separator": "Line or paragraph separator {{code}}",
+    "filler": "Blank filler character {{code}}"
+  },
+  "text": {
+    "showAll_one": "Show all ({{formatted}} more character)",
+    "showAll_other": "Show all ({{formatted}} more characters)",
+    "showLess": "Show less"
+  }
+}

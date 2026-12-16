@@ -14,6 +14,14 @@ describe("sectionsFor", () => {
       "/graph",
       "/query",
       "/duplicates",
+      "/suggestions",
+    ]);
+  });
+
+  test("the suggestions leaf carries the count of what waits, no other leaf carries a count", () => {
+    const leaves = sectionsFor(true).flatMap((s) => s.items);
+    expect(leaves.filter((leaf) => leaf.badge).map((leaf) => [leaf.to, leaf.badge])).toEqual([
+      ["/suggestions", "pendingSuggestions"],
     ]);
   });
 

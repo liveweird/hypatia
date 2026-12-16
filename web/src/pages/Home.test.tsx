@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
 import Home from "./Home";
+import Suggestions from "./Suggestions";
 import { overview, syncRun } from "../test/databaseFixtures";
 import { mockFetch } from "../test/http";
 import { renderWithProviders } from "../test/render";
@@ -14,13 +15,22 @@ function renderPage() {
   return renderWithProviders(
     <Routes>
       <Route path="/" element={<Home />} />
+      <Route path="/suggestions" element={<Suggestions />} />
     </Routes>,
   );
 }
 
-function serve(body: unknown, status = 200) {
-  vi.stubGlobal("fetch", mockFetch([{ match: "/api/v1/overview", respond: { status, body } }]));
+function serve(body: unknown, status = 200, waiting: { status: number; body: unknown } = { status: 200, body: pending(0) }) {
+  vi.stubGlobal(
+    "fetch",
+    mockFetch([
+      { match: "/api/v1/overview", respond: { status, body } },
+      { match: "/api/v1/suggestions", respond: waiting },
+    ]),
+  );
 }
+
+const pending = (total: number) => ({ items: [], page: 1, pageSize: 1, total });
 
 describe("Home page", () => {
   beforeEach(() => {
@@ -130,5 +140,77 @@ describe("Home page", () => {
     serve(overview({ removed: 12345 }));
     renderPage();
     expect(await screen.findByText(/12,345 tables and columns are gone from their databases/)).toBeInTheDocument();
+  });
+
+  describe("the banner of suggestions that wait", () => {
+    test("says how many wait and leads to them, with the list reset to what waits", async () => {
+      const user = userEvent.setup();
+      localStorage.setItem("hypatia.viewSettings.suggestions.filter.status", '"REJECTED"');
+      localStorage.setItem("hypatia.viewSettings.suggestions.filter.q", '"left over"');
+      localStorage.setItem("hypatia.viewSettings.suggestions.paging", '{"pageSize":40}');
+      serve(overview(), 200, { status: 200, body: pending(1234) });
+      renderPage();
+      expect(await screen.findByText("1,234 suggestions from agents are waiting for a decision.")).toBeInTheDocument();
+      // A note, not a live region: the count is refetched every minute and must not be read out each time.
+      const note = screen.getByRole("note");
+      expect(note).toHaveTextContent("waiting for a decision");
+      expect(note).not.toHaveAttribute("aria-live");
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      const review = screen.getByRole("link", { name: "Review them" });
+      expect(review).toHaveAttribute("href", "/suggestions");
+      await user.click(review);
+      expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.status")).toBeNull();
+      expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.q")).toBeNull();
+      expect(localStorage.getItem("hypatia.viewSettings.suggestions.paging")).not.toBeNull();
+    });
+
+    test("opens the list ordered by place, never by a decision time that was remembered", async () => {
+      const user = userEvent.setup();
+      // Last time the list showed what was rejected, newest decision first. The link forgets the status, and with it the reason for that order.
+      localStorage.setItem("hypatia.viewSettings.suggestions.filter.status", '"REJECTED"');
+      localStorage.setItem("hypatia.viewSettings.suggestions.paging", '{"sortField":"decidedAt","sortDir":"desc","pageSize":40}');
+      serve(overview(), 200, { status: 200, body: pending(3) });
+      renderPage();
+      await user.click(await screen.findByRole("link", { name: "Review them" }));
+      expect(await screen.findByRole("heading", { level: 2, name: "Suggestions" })).toBeInTheDocument();
+      const lists = () =>
+        vi
+          .mocked(fetch)
+          .mock.calls.map(([url]) => new URL(String(url), "http://x"))
+          .filter((url) => url.pathname === "/api/v1/suggestions" && url.searchParams.get("pageSize") === "40");
+      await waitFor(() => expect(lists().length).toBeGreaterThan(0));
+      for (const url of lists()) {
+        expect(url.searchParams.get("status")).toBe("PENDING");
+        expect(url.searchParams.get("sort")).toBe("path");
+      }
+      await waitFor(() => expect(JSON.parse(localStorage.getItem("hypatia.viewSettings.suggestions.paging") ?? "{}")).toMatchObject({ sortField: "path", sortDir: "asc", pageSize: 40 }));
+    });
+
+    test("is a sentence in the singular for one", async () => {
+      serve(overview(), 200, { status: 200, body: pending(1) });
+      renderPage();
+      expect(await screen.findByText("1 suggestion from agents is waiting for a decision.")).toBeInTheDocument();
+    });
+
+    test("is not there at zero, and does not complain when the count fails", async () => {
+      serve(overview());
+      renderPage();
+      await screen.findByRole("link", { name: "Tables" });
+      expect(screen.queryByText(/waiting for a decision/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("note")).not.toBeInTheDocument();
+      vi.unstubAllGlobals();
+      serve(overview(), 200, { status: 500, body: { title: "x" } });
+      renderPage();
+      await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2));
+      expect(screen.queryByText(/waiting for a decision/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Load failed/)).not.toBeInTheDocument();
+    });
+
+    test("shows with an empty catalog too: suggestions are not part of the overview", async () => {
+      serve(overview({ databases: 0 }), 200, { status: 200, body: pending(2) });
+      renderPage();
+      expect(await screen.findByText("2 suggestions from agents are waiting for a decision.")).toBeInTheDocument();
+    });
   });
 });

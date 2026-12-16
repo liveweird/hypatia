@@ -6,6 +6,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { appRoutes } from "./App";
 import { APP_VERSION } from "./changelog/version";
+import { overview } from "./test/databaseFixtures";
 import { mockFetch } from "./test/http";
 
 const TOKEN_KEY = "hypatia.auth.token";
@@ -104,6 +105,57 @@ describe("App shell", () => {
       renderApp("/");
       await screen.findByRole("heading", { level: 2, name: "Overview" });
       expect(screen.queryByTitle("What's new")).not.toBeInTheDocument();
+    });
+
+    describe("the count of suggestions that wait", () => {
+      const serveCount = (respond: { status: number; body: unknown }) =>
+        vi.stubGlobal(
+          "fetch",
+          mockFetch([
+            { match: "/api/v1/suggestions", respond },
+            { match: "/api/v1/overview", respond: { status: 200, body: overview() } },
+          ]),
+        );
+
+      test("the Suggestions leaf carries the count, and its name says what it is", async () => {
+        serveCount({ status: 200, body: { items: [], page: 1, pageSize: 1, total: 12 } });
+        renderApp("/");
+        const link = await screen.findByRole("link", { name: "Suggestions, 12 waiting for a decision" });
+        expect(link).toHaveAttribute("href", "/suggestions");
+        expect(within(link).getByText("12")).toBeInTheDocument();
+      });
+
+      test("the count is one request for the page of one waiting suggestion", async () => {
+        serveCount({ status: 200, body: { items: [], page: 1, pageSize: 1, total: 3 } });
+        renderApp("/");
+        await screen.findByRole("link", { name: /^Suggestions, 3 waiting/ });
+        const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/suggestions"));
+        expect(urls).toEqual(["/api/v1/suggestions?status=PENDING&page=1&pageSize=1&sort=id"]);
+      });
+
+      test("a hundred and more read 99+", async () => {
+        serveCount({ status: 200, body: { items: [], page: 1, pageSize: 1, total: 140 } });
+        renderApp("/");
+        expect(await screen.findByText("99+")).toBeInTheDocument();
+      });
+
+      test("no badge at zero", async () => {
+        serveCount({ status: 200, body: { items: [], page: 1, pageSize: 1, total: 0 } });
+        renderApp("/");
+        const link = await screen.findByRole("link", { name: "Suggestions" });
+        await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
+        expect(link).toHaveAccessibleName("Suggestions");
+        expect(within(link).queryByText("0")).not.toBeInTheDocument();
+      });
+
+      test("no badge and no error when the count cannot be fetched", async () => {
+        serveCount({ status: 500, body: { title: "x" } });
+        renderApp("/");
+        const link = await screen.findByRole("link", { name: "Suggestions" });
+        await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
+        expect(link).toHaveAccessibleName("Suggestions");
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      });
     });
 
     test("an unmatched URL renders the not-found page inside the shell", async () => {

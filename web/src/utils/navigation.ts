@@ -1,6 +1,7 @@
 import type { ParseKeys } from "i18next";
 import {
   IconBinaryTree,
+  IconChecklist,
   IconColumns3,
   IconCopy,
   IconDatabase,
@@ -23,6 +24,8 @@ export type NavLeaf = {
   icon: Icon;
   /** When set, the leaf renders only for ADMIN sessions. */
   adminOnly?: boolean;
+  /** A count the sidebar shows beside the label while it is above zero. */
+  badge?: "pendingSuggestions";
 };
 
 /** A labelled, always-open block of leaves — a section, never a collapsible group. */
@@ -50,6 +53,7 @@ const NAV_SECTIONS: ReadonlyArray<NavSection> = [
       { to: "/graph", label: "appShell.nav.graph", icon: IconSchema },
       { to: "/query", label: "appShell.nav.query", icon: IconTerminal2 },
       { to: "/duplicates", label: "appShell.nav.duplicates", icon: IconCopy },
+      { to: "/suggestions", label: "appShell.nav.suggestions", icon: IconChecklist, badge: "pendingSuggestions" },
     ],
   },
   {

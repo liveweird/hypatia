@@ -12,6 +12,7 @@ function renderHeader(props: {
   activeDir: "asc" | "desc";
   onToggle: (field: Field) => void;
   secondary?: { field: Field; label: string };
+  hint?: string;
 }) {
   return renderWithProviders(
     <Table>
@@ -24,6 +25,7 @@ function renderHeader(props: {
             activeDir={props.activeDir}
             onToggle={props.onToggle}
             secondary={props.secondary}
+            hint={props.hint}
           />
         </Table.Tr>
       </Table.Thead>
@@ -32,6 +34,21 @@ function renderHeader(props: {
 }
 
 describe("SortHeader", () => {
+  test("a hint is the description of the button and a tooltip, and nothing else is read with the header", async () => {
+    const user = userEvent.setup();
+    renderHeader({ activeField: "title", activeDir: "asc", onToggle: vi.fn(), hint: "What this column means." });
+    const button = screen.getByRole("button", { name: "Identifier" });
+    expect(button).toHaveAccessibleDescription("What this column means.");
+    await user.tab();
+    expect(button).toHaveFocus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("What this column means.");
+  });
+
+  test("without a hint the button has no description", () => {
+    renderHeader({ activeField: "identifier", activeDir: "asc", onToggle: vi.fn() });
+    expect(screen.getByRole("button", { name: "Identifier" })).not.toHaveAttribute("aria-describedby");
+  });
+
   test("primary field only renders one sort button", () => {
     renderHeader({ activeField: "identifier", activeDir: "asc", onToggle: vi.fn() });
     expect(screen.getAllByRole("button")).toHaveLength(1);

@@ -2,16 +2,13 @@ import { type ReactNode } from "react";
 import { Button, MultiSelect, Select } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { DATA_ORIGINS, TABLE_TYPES, listAssets } from "../api/assets";
+import { DATA_ORIGINS, TABLE_TYPES } from "../api/assets";
 import { CLASSIFICATIONS_KEY, listClassifications } from "../api/classifications";
-import { listDatabases } from "../api/databases";
 import type { AssetFilterState } from "../hooks/useAssetFilters";
 import { FILTER_TEXT_MAX_LENGTH } from "../hooks/useStoredState";
 import ClearableTextInput from "./ClearableTextInput";
+import DatabaseSchemaSelects from "./DatabaseSchemaSelects";
 import FilterPanel from "./FilterPanel";
-
-const OPTION_PAGE = 100;
-const toId = (value: string | null) => (value === null ? null : Number(value));
 
 /**
  * The catalog filter drawer shared by the tables, columns, explorer and graph views, over `useAssetFilters`. `children` are a
@@ -38,22 +35,6 @@ export default function AssetFilterPanel({
   children?: ReactNode;
 }) {
   const { t } = useTranslation();
-  const databases = useQuery({
-    queryKey: ["databases", "options"],
-    queryFn: () => listDatabases({ page: 1, pageSize: OPTION_PAGE, sort: "name" }),
-  });
-  const schemas = useQuery({
-    queryKey: ["assets", "schemaOptions", state.databaseId],
-    queryFn: () =>
-      listAssets({
-        page: 1,
-        pageSize: OPTION_PAGE,
-        sort: "name",
-        kind: "SCHEMA",
-        databaseId: state.databaseId ?? undefined,
-      }),
-    enabled: state.databaseId !== null,
-  });
   const classifications = useQuery({ queryKey: CLASSIFICATIONS_KEY, queryFn: listClassifications });
   const active = state.activeCount + extraActive;
 
@@ -66,24 +47,11 @@ export default function AssetFilterPanel({
         clearLabel={t("catalog.filter.clearText")}
         maxLength={FILTER_TEXT_MAX_LENGTH}
       />
-      <Select
-        label={t("catalog.kind.DATABASE")}
-        placeholder={t("common.state.any")}
-        data={(databases.data?.items ?? []).map((d) => ({ value: String(d.id), label: d.name }))}
-        value={state.databaseId === null ? null : String(state.databaseId)}
-        onChange={(value) => state.setDatabaseId(toId(value))}
-        searchable
-        clearable
-      />
-      <Select
-        label={t("catalog.kind.SCHEMA")}
-        placeholder={state.databaseId === null ? t("catalog.filter.pickDatabase") : t("common.state.any")}
-        data={(schemas.data?.items ?? []).map((s) => ({ value: String(s.id), label: s.name }))}
-        value={state.schemaId === null ? null : String(state.schemaId)}
-        onChange={(value) => state.setSchemaId(toId(value))}
-        disabled={state.databaseId === null}
-        searchable
-        clearable
+      <DatabaseSchemaSelects
+        databaseId={state.databaseId}
+        schemaId={state.schemaId}
+        onDatabaseChange={state.setDatabaseId}
+        onSchemaChange={state.setSchemaId}
       />
       <Select
         label={t("catalog.filter.coverage")}

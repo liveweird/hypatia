@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { Alert, Anchor, Button, Group, Paper, Progress, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { IconDatabasePlus } from "@tabler/icons-react";
+import { IconChecklist, IconDatabasePlus } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { getOverview, type Overview } from "../api/graph";
 import { isAdmin } from "../api/session";
@@ -13,6 +13,8 @@ import PageHeader from "../components/PageHeader";
 import SyncRunBadge from "../components/SyncRunBadge";
 import TimeAgo from "../components/TimeAgo";
 import { clearFilters, presetClassification } from "../hooks/useAssetFilters";
+import { usePendingSuggestionCount } from "../hooks/usePendingSuggestionCount";
+import { showWaitingSuggestions } from "../hooks/useSuggestionFilters";
 import { loadErrorMessage } from "../utils/saveError";
 
 // Tables, columns and duplicates keep their filters in stored per-view state, so a tile that shows a total forgets them
@@ -68,6 +70,26 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+/**
+ * One slim line above the overview while suggestions wait: what it is, and the way to them. Nothing at zero, and nothing when the
+ * count is unknown. A note and not a live region: the count is refetched every minute, and a screen reader must not read it out each time.
+ */
+function SuggestionsBanner() {
+  const { t, i18n } = useTranslation();
+  const count = usePendingSuggestionCount();
+  if (count === 0) return null;
+  return (
+    <Alert color="orange" variant="light" icon={<IconChecklist size={18} />} role="note" py="xs">
+      <Group gap="sm">
+        <Text size="sm">{t("home.suggestions.banner", { count, formatted: count.toLocaleString(i18n.language) })}</Text>
+        <Anchor component={RouterLink} to="/suggestions" size="sm" fw={600} onClick={showWaitingSuggestions}>
+          {t("home.suggestions.review")}
+        </Anchor>
+      </Group>
+    </Alert>
+  );
+}
+
 export default function Home() {
   const { t } = useTranslation();
   const admin = isAdmin();
@@ -76,6 +98,7 @@ export default function Home() {
   return (
     <Stack gap="md">
       <PageHeader title={t("home.title")} description={t("home.subtitle")} />
+      <SuggestionsBanner />
       {isError && (
         <Alert color="red" variant="light" title={t("home.loadFailed")}>
           {loadErrorMessage(error, t)}
