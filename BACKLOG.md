@@ -20,8 +20,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   typed, so reading its columns takes a real SQL parser.
 - [new] **Computed columns of recursive queries.** What the further rounds of a recursive common table expression do to a value is not seen,
   so `n + 1` can show as copied as is.
-- [todo] **An hour for scheduled imports.** A schedule counts from the moment it was set, so nobody can choose the hour and it moves when the
-  clocks change.
 - [todo] **MySQL passwords over unverified TLS.** With `caching_sha2_password` and a certificate that is not verified, an impostor of the
   server can get the password. Decide whether to refuse it or to warn in the form.
 - [new] **MySQL hosts with an underscore over TLS.** The driver cannot name such a host in the handshake, so the import ends as failed

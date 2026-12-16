@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Alert, Button, Group, Modal, NumberInput, PasswordInput, Select, Stack, Switch, TagsInput, Text, TextInput } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ParseKeys, TFunction } from "i18next";
+import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import {
   CONNECTABLE_ENGINES,
@@ -14,9 +14,11 @@ import {
   type TlsMode,
 } from "../api/databases";
 import { charCountDescription } from "../utils/charCount";
-import { IMPORT_INTERVALS, TLS_KEYS, intervalLabel } from "../utils/databaseVocabulary";
+import { TLS_KEYS } from "../utils/databaseVocabulary";
 import { isImportRunningConflict, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
+import { useScheduleFields } from "../hooks/useScheduleFields";
+import ScheduleFields from "./ScheduleFields";
 
 const MAX_NAME = 100;
 const MAX_FIELD = 255;
@@ -57,54 +59,6 @@ export default function DatabaseFormModal({
     >
       <DatabaseForm database={database} onClose={onClose} />
     </Modal>
-  );
-}
-
-const NEVER = "0";
-
-type Schedule = NonNullable<NonNullable<DatabaseRequest["connection"]>["schedule"]>;
-type StoredSchedule = NonNullable<Database["connection"]>["schedule"];
-
-function mailHint(stored: StoredSchedule, t: TFunction): string {
-  if (!stored) return t("databases.form.scheduleMailHint");
-  return stored.setByName === null ? t("databases.form.scheduleNobody") : t("databases.form.scheduleSetBy", { name: stored.setByName });
-}
-
-/** When imports start by themselves. `stored` names who set that, for whoever changes it takes it over. */
-function ScheduleFields({
-  schedule,
-  stored,
-  onChange,
-}: {
-  schedule: Schedule | null;
-  stored: StoredSchedule;
-  onChange: (schedule: Schedule | null) => void;
-}) {
-  const { t } = useTranslation();
-  const hours = schedule?.everyHours;
-  const choices = hours === undefined || IMPORT_INTERVALS.includes(hours) ? IMPORT_INTERVALS : [...IMPORT_INTERVALS, hours];
-  return (
-    <>
-      <Select
-        label={t("databases.form.schedule")}
-        description={t("databases.form.scheduleHint")}
-        data={[
-          { value: NEVER, label: t("databases.schedule.never") },
-          ...choices.map((one) => ({ value: String(one), label: intervalLabel(one, t) })),
-        ]}
-        value={String(hours ?? NEVER)}
-        onChange={(next) => next && onChange(next === NEVER ? null : { everyHours: Number(next), mail: schedule?.mail ?? true })}
-        allowDeselect={false}
-      />
-      {schedule && (
-        <Switch
-          label={t("databases.form.scheduleMail")}
-          description={mailHint(stored, t)}
-          checked={schedule.mail}
-          onChange={(e) => onChange({ ...schedule, mail: e.currentTarget.checked })}
-        />
-      )}
-    </>
   );
 }
 
@@ -150,9 +104,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
   const [password, setPassword] = useState("");
   const [tls, setTls] = useState<TlsMode>(stored?.tls ?? "VERIFIED");
   const [schemas, setSchemas] = useState<string[]>(stored?.schemas ?? []);
-  const [schedule, setSchedule] = useState<Schedule | null>(
-    stored?.schedule ? { everyHours: stored.schedule.everyHours, mail: stored.schedule.mail } : null,
-  );
+  const schedule = useScheduleFields(stored?.schedule ?? null);
 
   const connectable = CONNECTABLE_ENGINES.includes(engine);
   const withConnection = connectable && useConnection;
@@ -169,7 +121,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
     portNumber >= 1 &&
     portNumber <= 65535 &&
     (!needsPassword || password !== "");
-  const valid = name.trim() !== "" && (!withConnection || connectionValid);
+  const valid = name.trim() !== "" && (!withConnection || (connectionValid && schedule.valid));
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -185,7 +137,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
               password: password === "" ? undefined : password,
               tls,
               schemas,
-              schedule,
+              schedule: schedule.body(),
             }
           : null,
       };
@@ -325,7 +277,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
                   onChange={setSchemas}
                   maxTags={500}
                 />
-                <ScheduleFields schedule={schedule} stored={stored?.schedule ?? null} onChange={setSchedule} />
+                <ScheduleFields fields={schedule} stored={stored?.schedule ?? null} />
               </>
             )}
           </Stack>

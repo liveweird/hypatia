@@ -72,7 +72,7 @@ describe("Database page", () => {
 
   test("shows when the next import runs and which imports were scheduled", async () => {
     const stored = database();
-    const schedule = { everyHours: 24, mail: true, setByName: "Bob", nextAt: Date.UTC(2026, 11, 17, 9) };
+    const schedule = { everyHours: 24, mail: true, setByName: "Bob", nextAt: Date.UTC(2026, 11, 17, 9), timeZone: "UTC" };
     const db = { ...stored, connection: { ...stored.connection!, schedule } };
     vi.stubGlobal("fetch", mockFetch(routes([], db, [syncRun({ scheduled: true })])));
     renderPage();

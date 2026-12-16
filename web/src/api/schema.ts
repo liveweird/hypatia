@@ -1458,8 +1458,36 @@ export interface components {
             schedule?: components["schemas"]["ImportScheduleRequest"] | null;
         };
         ImportScheduleRequest: {
-            /** @description Counted from the moment it is set: with 24, at about that time every day. */
+            /**
+             * @description The imports fall at `nextAt` and then every this many hours on the wall clock of `timeZone`: with 24 and a next import at
+             *     03:00, at 03:00 all year, whatever the clocks do. A time the clocks skip happens when they have moved on (02:30 on the night
+             *     they jump from 02:00 to 03:00 is 03:30, and the next day 02:30 again); one they repeat happens the first time it comes. An
+             *     hourly schedule therefore has one gap of two hours in autumn. Another value than the schedule has starts it anew (see
+             *     `nextAt`).
+             */
             everyHours: number;
+            /**
+             * Format: int64
+             * @description Epoch milliseconds: the moment of the next import, and the start of the times that follow it. At most 366 days ahead; one in
+             *     the past is a start too, and the next import is then the first of its times still ahead. Absent: a new schedule, or one with
+             *     another `everyHours`, starts one interval from now; otherwise the schedule keeps its times.
+             *
+             *     Sending back what was read (this time with the schedule's own `timeZone`) changes nothing and, while its owner is an
+             *     administrator, takes nothing over, also after the schedule has run since: the stored next import, or one of the schedule's
+             *     earlier times, is no change. (Saving the schedule of
+             *     an owner who is gone takes it over, as for any other save.) Any other time is a new start; a later one postpones. After
+             *     somebody else changed the times, the last save wins, as for every field of this operation; a client should send `nextAt`
+             *     only when a person has edited it.
+             */
+            nextAt?: number;
+            /**
+             * @description An IANA region name, such as `Europe/Warsaw`, that the server knows (no offsets). The zone whose clock the times follow. Sent
+             *     together with `nextAt` and different from the schedule's (two names of one clock, such as `Asia/Calcutta` and `Asia/Kolkata`,
+             *     are not different), it makes a new start at that moment, even the stored next import: the same moment, counted by another
+             *     clock from then on. Without `nextAt` it is ignored and not checked. Absent: the schedule's own; UTC for a schedule that has
+             *     none yet, and for one whose zone the server no longer knows.
+             */
+            timeZone?: string;
             /**
              * @description Whoever sets or changes the schedule gets an email when an import finds changes, and when imports start to fail. Nothing is
              *     sent by a deployment without email.
@@ -1475,8 +1503,13 @@ export interface components {
              *     administrator's; nobody gets emails then, and the next administrator who saves the database takes the schedule over.
              */
             setByName: string | null;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The next import, in epoch milliseconds.
+             */
             nextAt: number;
+            /** @description The zone whose clock the imports follow, an IANA name. UTC for every schedule saved without one, those made before it could be chosen included. */
+            timeZone: string;
         };
         DatabaseRequest: {
             /** @description Unique in the catalog, ignoring case. */

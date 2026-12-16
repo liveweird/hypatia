@@ -20,13 +20,28 @@ private const val MAX_HOURS_BETWEEN_IMPORTS = 168
 val CONNECTABLE_ENGINES: Set<DatabaseEngine> =
     setOf(DatabaseEngine.POSTGRESQL, DatabaseEngine.CLICKHOUSE, DatabaseEngine.MYSQL, DatabaseEngine.MARIADB)
 
-/** An import [everyHours]; with [mail], whoever set it hears of changes and of failures. */
+/**
+ * An import every [everyHours] from [nextAt] (epoch milliseconds; absent: one interval from now for a new schedule or a new
+ * interval, else the schedule keeps its times), counted on the wall clock of [timeZone] (an IANA name; absent: the schedule's own,
+ * UTC for a new one). With [mail], whoever set it hears of changes and of failures. See [plannedImportTimes] for what counts as a change.
+ */
 @Serializable
-data class ImportScheduleRequest(val everyHours: Int, val mail: Boolean = false)
+data class ImportScheduleRequest(
+    val everyHours: Int,
+    val mail: Boolean = false,
+    val nextAt: Long? = null,
+    val timeZone: String? = null,
+)
 
 /** [setByName] is null when that account is gone or no longer an administrator's: nobody gets mail then. */
 @Serializable
-data class ImportScheduleResponse(val everyHours: Int, val mail: Boolean, val setByName: String?, val nextAt: Long)
+data class ImportScheduleResponse(
+    val everyHours: Int,
+    val mail: Boolean,
+    val setByName: String?,
+    val nextAt: Long,
+    val timeZone: String,
+)
 
 @Serializable
 data class DatabaseConnectionRequest(
@@ -113,9 +128,15 @@ fun validateDatabase(request: DatabaseRequest) {
     if (connection.schemas.size > MAX_SCHEMAS) throw BadRequestException("schemas must contain at most $MAX_SCHEMAS names")
     connection.schemas.forEach { requireLength(it, "schemas", MAX_SCHEMA_NAME_LENGTH) }
     requireNoDuplicates(connection.schemas, "schemas must not repeat a name")
-    if (connection.schedule != null && connection.schedule.everyHours !in 1..MAX_HOURS_BETWEEN_IMPORTS) {
+    connection.schedule?.let(::validateSchedule)
+}
+
+private fun validateSchedule(schedule: ImportScheduleRequest) {
+    if (schedule.everyHours !in 1..MAX_HOURS_BETWEEN_IMPORTS) {
         throw BadRequestException("schedule.everyHours must be between 1 and $MAX_HOURS_BETWEEN_IMPORTS")
     }
+    schedule.timeZone?.let(::requireImportZoneLength)
+    schedule.nextAt?.let { requireImportStart(it, System.currentTimeMillis()) }
 }
 
 private fun validatePassword(password: String?) {

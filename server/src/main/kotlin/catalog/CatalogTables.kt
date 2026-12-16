@@ -54,6 +54,8 @@ object Databases : UIntIdTable("databases") {
     val importEveryHours = integer("import_every_hours").nullable()
     val importMail = bool("import_mail").default(false)
     val importSetBy = reference("import_set_by", UserService.Users).nullable()
+    val importAnchorAt = long("import_anchor_at").nullable()
+    val importTimeZone = varchar("import_time_zone", 64).nullable()
     val nextImportAt = long("next_import_at").nullable()
     val importRetryAt = long("import_retry_at").nullable()
     val importFailureMailed = bool("import_failure_mailed").default(false)

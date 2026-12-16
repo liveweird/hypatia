@@ -298,10 +298,25 @@ transaction, then in **one transaction** lock the database, plan (`SyncPlan.kt`,
 preview does everything but write. A run that fails changes nothing and says why in one of the `ConnectionProblem` codes; a run
 interrupted by a restart is marked failed at the next start.
 
-**Schedule** (`sync/ImportSchedule.kt`): a connection can be imported every so many hours, counted from the moment that was set. Each
-instance looks for due databases once a minute, and whoever moves `next_import_at` first has the import. They run one at a time per
-instance, which leaves the other place to people. Missed times are not made up for, but an import that found no place, met another one or
-was cut off by a restart is tried again within minutes (`import_retry_at`). They run in the name of whoever set the schedule. While that
+**Schedule** (`sync/ImportSchedule.kt`, times in `catalog/ImportTimes.kt`): a connection can be imported every so many hours from a start
+(`import_anchor_at`), counted on the wall clock of a time zone (`import_time_zone`, an IANA name), so that "every 24 hours from 03:00" is
+03:00 all year. The zone is the browser's of whoever sets the time and is stored with the schedule; the JVM's zone is never used, and a
+schedule saved without a zone is in UTC. A time the clocks skip happens when they have moved on (02:30 daily is 03:30 on that one day and
+02:30 again the next, which is why the start is stored and the next time is not derived from the last), one they repeat happens the
+first time it comes, and an hourly schedule has one gap of two hours in autumn. `next_import_at` is the time the schedule waits for; it
+is computed in Kotlin (`importTimeAfter`), so a stored zone this JVM no longer knows counts as UTC for that one schedule and stops no
+other. A start later than the stored next import was not written by this code, and the next import counts as the start then.
+
+A request that sends the interval and no time keeps the times. One that sends the stored next import or one of the schedule's earlier
+times (a form read and sent back, also after the schedule ran) changes nothing and, while the owner is an administrator, takes nothing
+over. Any other `nextAt` is a new start, and so is the stored next import itself sent with another zone (the same moment by another clock;
+two names of one clock do not count): the zone is taken and checked with it, a zone without a `nextAt` is ignored, the pending retry is
+cleared, and the last save wins, as for every field of this PUT, also after somebody else changed the times; the form therefore sends
+`nextAt` only when a person edited it. An interval that changes starts one interval from now unless `nextAt` is sent. Each instance looks
+for due databases once a minute, and whoever locks the row first (`FOR UPDATE SKIP LOCKED`) moves `next_import_at` in the same transaction
+and has the import. They run one at a time per instance, which leaves the other place to people. Missed times are not made up for, but an
+import that found no place, met another one or was cut off by a restart is tried again within minutes (`import_retry_at`; that alone never
+moves the next time). They run in the name of whoever set the schedule. While that
 is an active administrator they can get mail (`ImportNotices.kt`) when an import finds changes and when imports start to fail: counts
 and a link, never names of columns. Of scheduled runs that found nothing new only the latest is kept.
 

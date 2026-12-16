@@ -292,9 +292,23 @@ test("a scheduled import runs by itself and mails whoever scheduled it what chan
     const form = await readyFormDialog(page, "Edit database");
     await pickOption(page, form.getByRole("combobox", { name: "Imports" }), "Every day");
     await expect(form.getByRole("switch", { name: /Email me/ })).toBeChecked();
+    // The hour is chosen: 23 hours from now, so that the "day passes" below still makes it due. Typed in the zone of the browser.
+    const wanted = await page.evaluate(() => {
+      const at = new Date(Date.now() + 23 * 3_600_000);
+      at.setSeconds(0, 0);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const text = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}`;
+      // The moment the text stands for, as the form takes it (an hour off 23 hours from now on a night the clocks change).
+      return { text, at: new Date(text).getTime(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    });
+    await form.getByLabel(/^Next import/).fill(wanted.text);
+    await expect(form.getByText(`Time zone:`)).toContainText(wanted.zone);
     await form.getByRole("button", { name: "Save", exact: true }).click();
     await expect(form).toBeHidden();
     await expect(page.getByText(/^Every day, next on .+, scheduled by /)).toBeVisible();
+    const saved = await request.get(`/api/v1/databases/${seeded.databaseId}`, { headers: bearer(seeded.token) });
+    const schedule = ((await saved.json()) as { connection: { schedule: { nextAt: number; timeZone: string } } }).connection.schedule;
+    expect(schedule, "the chosen moment and the zone it was chosen in").toEqual(expect.objectContaining({ nextAt: wanted.at, timeZone: wanted.zone }));
 
     // A day passes, and the schema changes meanwhile.
     changeSource(seeded.schema, "ALTER TABLE customers ADD COLUMN loyalty_tier TEXT;");

@@ -32,6 +32,7 @@ class MigrationChecksumTest {
         "V10__add_import_schedule.sql" to -1723618988,
         "V11__create_suggestions.sql" to -1758765345,
         "V12__add_trusted_scope.sql" to -636077591,
+        "V13__add_import_times.sql" to 1308546807,
     )
 
     @Test

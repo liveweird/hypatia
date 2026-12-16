@@ -9,6 +9,7 @@ import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.DatabaseService
 import ch.nokillswit.catalog.ImportScheduleRequest
 import ch.nokillswit.catalog.TlsMode
+import ch.nokillswit.catalog.importTimeAfter
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.ConnectionTarget
 import ch.nokillswit.connectors.ConnectorException
@@ -17,6 +18,9 @@ import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.ServerFacts
 import ch.nokillswit.infra.crypto.FieldCipher
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.longOrNull
+import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.infra.mail.Mailer
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.SortField
@@ -34,9 +38,14 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import java.net.ServerSocket
+import java.time.Instant
+import java.time.ZoneId
+import java.time.zone.ZoneOffsetTransition
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
@@ -311,6 +320,299 @@ class ImportScheduleTest {
         assertEquals("Test", named())
         assertEquals(1, databases.update(id, request(null, name), user))
         assertNull(next(id))
+    }
+
+    private suspend fun HttpClient.saveSchedule(id: UInt, name: String, schedule: ImportScheduleRequest?) =
+        putJson("/api/v1/databases/$id", request(schedule, name))
+
+    private suspend fun owner(id: UInt): UInt = suspendTransaction(database) {
+        SqlText("SELECT import_set_by FROM databases WHERE id = ").bind(id).rows { it.id("import_set_by") }.single()
+    }
+
+    /** Two administrators, each with a client: [annaId] and [bobId] are who the schedule can belong to. */
+    private data class Admins(val anna: HttpClient, val annaId: UInt, val bob: HttpClient, val bobId: UInt)
+
+    private suspend fun ApplicationTestBuilder.administrators(): Admins {
+        val annaEmail = uniqueEmail("anna")
+        val bobEmail = uniqueEmail("bob")
+        val annaId = TestUsers.seed(annaEmail, "pw", role = UserRole.ADMIN)
+        val bobId = TestUsers.seed(bobEmail, "pw", role = UserRole.ADMIN)
+        return Admins(authedClient(annaEmail, "pw"), annaId, authedClient(bobEmail, "pw"), bobId)
+    }
+
+    @Test
+    fun `sending back what was read changes nothing and takes nothing over, also after the schedule has moved on`() = testApplication {
+        usePostgresTestcontainer()
+        val admins = administrators()
+        val (anna, annaId, bob) = admins
+        val bobId = admins.bobId
+        val db = anna.addDatabase(engine = DatabaseEngine.POSTGRESQL, connection = request(ImportScheduleRequest(24)).connection)
+        suspend fun stored() = checkNotNull(anna.get("/api/v1/databases/${db.id}").body<DatabaseResponse>().connection?.schedule)
+        try {
+            val read = stored()
+            assertEquals("UTC", read.timeZone)
+            val form = ImportScheduleRequest(24, read.mail, nextAt = read.nextAt, timeZone = read.timeZone)
+            assertEquals(HttpStatusCode.NoContent, bob.saveSchedule(db.id, db.name, form).status)
+            assertEquals(read, stored(), "the form was read and sent back")
+
+            // It ran meanwhile: the next import is a day on, and the form that was read still says the one before.
+            databases.takeDueImport(read.nextAt, retryAt = read.nextAt + 15 * MINUTE)
+            databases.settleImport(db.id)
+            val moved = stored()
+            assertEquals(read.nextAt + 24 * HOUR, moved.nextAt)
+            assertEquals(HttpStatusCode.NoContent, bob.saveSchedule(db.id, db.name, form).status)
+            assertEquals(moved, stored(), "one of its own earlier times moves nothing and takes nothing over")
+            val zoneOnly = ImportScheduleRequest(24, timeZone = "Europe/Warsaw")
+            assertEquals(HttpStatusCode.NoContent, bob.saveSchedule(db.id, db.name, zoneOnly).status)
+            assertEquals(moved, stored(), "a zone without a time changes nothing")
+            assertEquals(HttpStatusCode.NoContent, bob.saveSchedule(db.id, db.name, ImportScheduleRequest(24)).status)
+            assertEquals(moved, stored(), "a form without a time keeps the times")
+            assertEquals(annaId, owner(db.id), "and none of it took the schedule over")
+
+            // The same moment by another clock is a change: from now on the time of day is Warsaw's.
+            val mine = ImportScheduleRequest(24, nextAt = moved.nextAt, timeZone = "Europe/Warsaw")
+            assertEquals(HttpStatusCode.NoContent, bob.saveSchedule(db.id, db.name, mine).status)
+            assertEquals(moved.copy(timeZone = "Europe/Warsaw"), stored())
+            assertEquals(bobId, owner(db.id))
+            assertEquals(HttpStatusCode.NoContent, anna.saveSchedule(db.id, db.name, mine).status)
+            assertEquals(bobId, owner(db.id), "and sending that back is none")
+        } finally {
+            anna.delete("/api/v1/databases/${db.id}")
+        }
+    }
+
+    @Test
+    fun `a time of its own postpones, starts the schedule anew and takes it over, with the zone that comes with it`() = testApplication {
+        usePostgresTestcontainer()
+        val admins = administrators()
+        val (anna, annaId, bob) = admins
+        val bobId = admins.bobId
+        val db = anna.addDatabase(engine = DatabaseEngine.POSTGRESQL, connection = request(ImportScheduleRequest(24)).connection)
+        suspend fun stored() = checkNotNull(anna.get("/api/v1/databases/${db.id}").body<DatabaseResponse>().connection?.schedule)
+        try {
+            val first = stored()
+            assertEquals(annaId, owner(db.id))
+            val later = first.nextAt + 5 * HOUR + 7 * MINUTE
+            assertEquals(HttpStatusCode.NoContent, bob.saveSchedule(db.id, db.name, ImportScheduleRequest(24, nextAt = later)).status)
+            val postponed = stored()
+            assertEquals(later, postponed.nextAt, "later than the next import: a postponement")
+            assertEquals("UTC", postponed.timeZone, "the zone it had")
+            assertEquals(bobId, owner(db.id), "a time of its own is a change, and the schedule is theirs")
+
+            val future = System.currentTimeMillis() + 3 * 24 * HOUR + 11 * MINUTE
+            assertEquals(
+                HttpStatusCode.NoContent,
+                anna.saveSchedule(db.id, db.name, ImportScheduleRequest(24, nextAt = future, timeZone = "Europe/Warsaw")).status,
+            )
+            val anew = stored()
+            assertEquals(Pair(future, "Europe/Warsaw"), Pair(anew.nextAt, anew.timeZone))
+            assertEquals(annaId, owner(db.id))
+
+            val past = System.currentTimeMillis() - 2 * 24 * HOUR - 13 * MINUTE
+            val before = System.currentTimeMillis()
+            assertEquals(
+                HttpStatusCode.NoContent,
+                anna.saveSchedule(db.id, db.name, ImportScheduleRequest(24, nextAt = past, timeZone = "Europe/Warsaw")).status,
+            )
+            val zone = ZoneId.of("Europe/Warsaw")
+            assertEquals(importTimeAfter(past, 24, zone, before), stored().nextAt, "a start in the past: the first time still ahead")
+
+            val hourly = ImportScheduleRequest(1)
+            val sentAt = System.currentTimeMillis()
+            assertEquals(HttpStatusCode.NoContent, anna.saveSchedule(db.id, db.name, hourly).status)
+            val rescheduled = stored()
+            assertTrue(rescheduled.nextAt in sentAt + HOUR..System.currentTimeMillis() + HOUR, "another interval: one of it from now")
+            assertEquals("Europe/Warsaw", rescheduled.timeZone)
+        } finally {
+            anna.delete("/api/v1/databases/${db.id}")
+        }
+    }
+
+    @Test
+    fun `a bad zone and a start too far ahead are refused, naming the field`() = testApplication {
+        usePostgresTestcontainer()
+        val anna = seededClient("anna", UserRole.ADMIN)
+        val db = anna.addDatabase(engine = DatabaseEngine.POSTGRESQL, connection = request(ImportScheduleRequest(24)).connection)
+        try {
+            val now = System.currentTimeMillis()
+            val soon = now + 3 * 24 * HOUR + 17 * MINUTE
+            val refused = listOf(
+                ImportScheduleRequest(24, nextAt = soon, timeZone = "Mars/Olympus") to "schedule.timeZone",
+                ImportScheduleRequest(24, nextAt = soon, timeZone = "+01:00") to "schedule.timeZone",
+                ImportScheduleRequest(24, nextAt = soon, timeZone = "SystemV/AST4") to "schedule.timeZone",
+                ImportScheduleRequest(24, timeZone = "x".repeat(65)) to "schedule.timeZone",
+                ImportScheduleRequest(24, nextAt = now + 367 * 24 * HOUR) to "schedule.nextAt",
+                ImportScheduleRequest(0) to "schedule.everyHours",
+                ImportScheduleRequest(169) to "schedule.everyHours",
+            )
+            for ((schedule, field) in refused) {
+                val response = anna.saveSchedule(db.id, db.name, schedule)
+                assertEquals(HttpStatusCode.BadRequest, response.status, "$schedule")
+                assertContains(response.bodyAsText(), field)
+            }
+            val created = anna.postJson("/api/v1/databases", request(ImportScheduleRequest(24, timeZone = "Mars/Olympus")))
+            assertEquals(HttpStatusCode.BadRequest, created.status)
+            assertContains(created.bodyAsText(), "schedule.timeZone")
+            // A zone that is not used is not looked at: nothing changes, and nothing is refused that was not going to be used.
+            val unused = ImportScheduleRequest(24, timeZone = "Mars/Olympus")
+            assertEquals(HttpStatusCode.NoContent, anna.saveSchedule(db.id, db.name, unused).status)
+            val nearly = ImportScheduleRequest(24, nextAt = now + 366 * 24 * HOUR - MINUTE)
+            assertEquals(HttpStatusCode.NoContent, anna.saveSchedule(db.id, db.name, nearly).status)
+        } finally {
+            anna.delete("/api/v1/databases/${db.id}")
+        }
+    }
+
+    @Test
+    fun `a daily import keeps its hour over the next change of the clocks`() = testApplication {
+        usePostgresTestcontainer()
+        val user = TestUsers.seed(uniqueEmail("dst"), "pw")
+        val warsaw = ZoneId.of("Europe/Warsaw")
+        // The first change that has an evening at 03:00 before it still ahead, so that the test holds on any date.
+        fun eve(change: ZoneOffsetTransition) = change.dateTimeBefore.toLocalDate().minusDays(1).atTime(3, 0).atZone(warsaw).toInstant()
+        val change = generateSequence(warsaw.rules.nextTransition(Instant.now())) { warsaw.rules.nextTransition(it.instant) }
+            .first { eve(it).toEpochMilli() > System.currentTimeMillis() + HOUR }
+        val start = eve(change).toEpochMilli()
+        val id = databases.create(request(ImportScheduleRequest(24, nextAt = start, timeZone = "Europe/Warsaw")), user)
+        try {
+            assertEquals(start, next(id))
+            assertEquals(id, databases.takeDueImport(start, retryAt = start + 15 * MINUTE)?.databaseId)
+            val expected = change.dateTimeBefore.toLocalDate().atTime(3, 0).atZone(warsaw).toInstant().toEpochMilli()
+            assertEquals(expected, next(id), "03:00 the day after, by the clock of Warsaw")
+            assertEquals(24 * HOUR - change.duration.toMillis(), expected - start, "which is not 24 hours later that day")
+        } finally {
+            databases.delete(id, user)
+        }
+    }
+
+    @Test
+    fun `a stored zone that is not known stops no other schedule`() = testApplication {
+        usePostgresTestcontainer()
+        val user = TestUsers.seed(uniqueEmail("zone"), "pw")
+        val gone = databases.create(request(ImportScheduleRequest(6)), user)
+        val other = databases.create(request(ImportScheduleRequest(6)), user)
+        try {
+            val now = System.currentTimeMillis() + 30 * 24 * HOUR
+            suspendTransaction(database) {
+                SqlText("UPDATE databases SET import_time_zone = 'Mars/Olympus', import_anchor_at = 1, next_import_at = 2 WHERE id = ")
+                    .bind(gone).execute()
+                SqlText("UPDATE databases SET next_import_at = 3 WHERE id = ").bind(other).execute()
+            }
+            val taken = List(3) { databases.takeDueImport(now, retryAt = now + 15 * MINUTE)?.databaseId }
+            assertEquals(setOf(gone, other), taken.filterNotNull().toSet())
+            assertNull(taken.last(), "nothing else is due")
+            assertEquals(importTimeAfter(1, 6, ZoneId.of("UTC"), now), next(gone), "counted in UTC")
+            assertTrue(checkNotNull(next(other)) > now)
+            assertEquals("Mars/Olympus", checkNotNull(databases.read(gone)).connection?.schedule?.timeZone, "what is stored is not hidden")
+        } finally {
+            databases.delete(gone, user)
+            databases.delete(other, user)
+        }
+    }
+
+    private data class Columns(val anchor: Long?, val zone: String?, val next: Long?, val retry: Long?)
+
+    private suspend fun columns(id: UInt): Columns = suspendTransaction(database) {
+        SqlText("SELECT import_anchor_at, import_time_zone, next_import_at, import_retry_at FROM databases WHERE id = ").bind(id)
+            .rows {
+                Columns(
+                    it.longOrNull("import_anchor_at"), it.textOrNull("import_time_zone"),
+                    it.longOrNull("next_import_at"), it.longOrNull("import_retry_at"),
+                )
+            }.single()
+    }
+
+    private val none = Columns(null, null, null, null)
+
+    @Test
+    fun `switching a schedule off or deleting the database leaves no time behind`() = scheduled(6) { id, user, _ ->
+        val name = checkNotNull(databases.read(id)).name
+        val first = checkNotNull(next(id))
+        databases.takeDueImport(first, retryAt = first + 15 * MINUTE)
+        assertEquals(Columns(first, "UTC", first + 6 * HOUR, first + 15 * MINUTE), columns(id))
+
+        assertEquals(1, databases.update(id, request(null, name), user))
+        assertEquals(none, columns(id))
+
+        val again = databases.update(id, request(ImportScheduleRequest(6), name), user)
+        assertEquals(1, again)
+        val second = checkNotNull(next(id))
+        databases.takeDueImport(second, retryAt = second + 15 * MINUTE)
+        assertEquals(1, databases.delete(id, user))
+        assertEquals(none, columns(id))
+    }
+
+    @Test
+    fun `a pending retry is cleared when new times are set, and stays when they are not`() = scheduled(6) { id, user, _ ->
+        val name = checkNotNull(databases.read(id)).name
+        val first = checkNotNull(next(id))
+        databases.takeDueImport(first, retryAt = first + 15 * MINUTE)
+        assertEquals(first + 15 * MINUTE, columns(id).retry)
+
+        databases.update(id, request(ImportScheduleRequest(6, mail = true, nextAt = first + 6 * HOUR), name), user)
+        assertEquals(first + 15 * MINUTE, columns(id).retry, "the time that was read is no new time")
+
+        val later = first + 9 * HOUR + 5 * MINUTE
+        databases.update(id, request(ImportScheduleRequest(6, nextAt = later), name), user)
+        assertEquals(Columns(later, "UTC", later, null), columns(id))
+    }
+
+    @Test
+    fun `a row without a start or with a start behind its next import goes on from its next import`() = scheduled(6) { id, user, _ ->
+        val due = System.currentTimeMillis() + 30 * 24 * HOUR
+        suspend fun set(anchor: String, zone: String) = suspendTransaction(database) {
+            SqlText("UPDATE databases SET import_retry_at = NULL, next_import_at = 10, import_anchor_at = ").sql(anchor)
+                .sql(", import_time_zone = ").sql(zone).sql(" WHERE id = ").bind(id).execute()
+        }
+        set("NULL", "NULL")
+        assertEquals("UTC", checkNotNull(databases.read(id)).connection?.schedule?.timeZone)
+        assertEquals(id, databases.takeDueImport(due, retryAt = due + 15 * MINUTE)?.databaseId)
+        assertEquals(importTimeAfter(10, 6, ZoneId.of("UTC"), due), next(id))
+
+        // An older server moved the next import back before the start; the start would put the schedule a century ahead.
+        set("${10 + 36_500 * 24 * HOUR}", "'UTC'")
+        assertEquals(id, databases.takeDueImport(due, retryAt = due + 15 * MINUTE)?.databaseId)
+        assertEquals(importTimeAfter(10, 6, ZoneId.of("UTC"), due), next(id))
+        val name = checkNotNull(databases.read(id)).name
+        assertEquals(1, databases.update(id, request(ImportScheduleRequest(6, nextAt = next(id)), name), user))
+    }
+
+    @Test
+    fun `2 30 every day stays 2 30 after the night it is skipped`() = scheduled(24) { id, _, _ ->
+        val warsaw = ZoneId.of("Europe/Warsaw")
+        val spring = generateSequence(warsaw.rules.nextTransition(Instant.now())) { warsaw.rules.nextTransition(it.instant) }
+            .first { it.isGap }
+        val day = spring.dateTimeBefore.toLocalDate()
+        val start = day.minusDays(1).atTime(2, 30).atZone(warsaw).toInstant().toEpochMilli()
+        suspendTransaction(database) {
+            SqlText("UPDATE databases SET import_anchor_at = ").bind(start).sql(", import_time_zone = 'Europe/Warsaw', next_import_at = ")
+                .bind(start).sql(" WHERE id = ").bind(id).execute()
+        }
+        databases.takeDueImport(start, retryAt = start + 15 * MINUTE)
+        val skipped = checkNotNull(next(id))
+        assertEquals(day.atTime(3, 30).atZone(warsaw).toInstant().toEpochMilli(), skipped, "02:30 does not exist that night")
+        databases.settleImport(id)
+        databases.takeDueImport(skipped, retryAt = skipped + 15 * MINUTE)
+        assertEquals(day.plusDays(1).atTime(2, 30).atZone(warsaw).toInstant().toEpochMilli(), next(id), "and the day after it is back")
+    }
+
+    @Test
+    fun `sending back what was read is no error when the zone is no longer known`() = testApplication {
+        usePostgresTestcontainer()
+        val anna = seededClient("anna", UserRole.ADMIN)
+        val db = anna.addDatabase(engine = DatabaseEngine.POSTGRESQL, connection = request(ImportScheduleRequest(24)).connection)
+        try {
+            suspendTransaction(database) {
+                SqlText("UPDATE databases SET import_time_zone = 'Mars/Olympus' WHERE id = ").bind(db.id).execute()
+            }
+            val read = checkNotNull(anna.get("/api/v1/databases/${db.id}").body<DatabaseResponse>().connection?.schedule)
+            assertEquals("Mars/Olympus", read.timeZone)
+            val form = ImportScheduleRequest(24, read.mail, nextAt = read.nextAt, timeZone = read.timeZone)
+            assertEquals(HttpStatusCode.NoContent, anna.saveSchedule(db.id, db.name, form).status)
+            assertEquals(read, anna.get("/api/v1/databases/${db.id}").body<DatabaseResponse>().connection?.schedule)
+        } finally {
+            anna.delete("/api/v1/databases/${db.id}")
+        }
     }
 
     @Test
