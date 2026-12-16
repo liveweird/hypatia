@@ -19,11 +19,6 @@ object PostgresTestSupport {
             // Not the demo password: a test of production mode would be refused for it (infra/db/Flyway.kt).
             withPassword("hypatia-in-a-test")
             withTmpFs(DATA_TMPFS)
-            // `planTest` (server/build.gradle.kts) turns autovacuum off so no background ANALYZE moves the statistics a plan is read from.
-            // `withCommand` replaces the image's default command, so the module's own `-c fsync=off` is restated.
-            if (System.getProperty("hypatia.test.postgres.autovacuum") == "off") {
-                withCommand("postgres", "-c", "fsync=off", "-c", "autovacuum=off")
-            }
             start()
             Runtime.getRuntime().addShutdownHook(Thread { stop() })
         }

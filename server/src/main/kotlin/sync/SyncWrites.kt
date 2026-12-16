@@ -61,8 +61,11 @@ internal fun List<Node>.chunks(): Sequence<List<Node>> = sequence {
     if (from < size) yield(subList(from, size))
 }
 
-/** From this many new assets on, the planner's statistics are refreshed at once instead of whenever autovacuum comes by. */
-private const val ANALYZE_FROM = 5_000
+/**
+ * A table that grew by more than one row in this many has the planner's statistics refreshed at once, instead of when autovacuum comes
+ * by: it takes up to a minute, and for a table that was empty a moment ago the planner picks plans that take as long.
+ */
+private const val ANALYZE_GROWTH = 10
 
 private object TableKeys : Table("table_keys") {
     val tableId = long("table_id")
@@ -163,7 +166,18 @@ internal class SyncWriter(private val databaseId: UInt, private val actingUserId
             this[AssetEvents.eventType] = it.action.eventType().name
             this[AssetEvents.params] = encodeParams(it.params)
         }
-        if (plan.inserted.size >= ANALYZE_FROM) SqlText("ANALYZE assets, asset_links, table_keys").execute()
+        refreshStatistics(plan)
+    }
+
+    private suspend fun refreshStatistics(plan: SyncPlan) {
+        // -1 in a table nobody has looked at yet.
+        val known = SqlText(
+            "SELECT relname, reltuples::bigint AS rows FROM pg_class WHERE oid IN ('assets'::regclass, 'asset_links'::regclass)",
+        ).rows { it.text("relname") to it.long("rows") }.toMap()
+        fun grew(table: String, by: Int) = by > 0 && by.toLong() * ANALYZE_GROWTH > known.getValue(table)
+        if (grew("assets", plan.inserted.size) || grew("asset_links", plan.linksAdded.size)) {
+            SqlText("ANALYZE assets, asset_links, table_keys").execute()
+        }
     }
 
     private suspend fun markRemoved(assets: List<StoredAsset>) = assets.map { it.id }.chunked(CHUNK).forEach { ids ->
