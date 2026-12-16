@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { graph, graphEdge, graphNode } from "../test/graphFixtures";
 import { boundaryFrames, flowDirection, pictureBounds, toFlowEdges, toFlowNodes, toLayoutRequest } from "./catalogGraph";
-import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH } from "./graphLayout";
+import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, LARGE_GRAPH_NODES } from "./graphLayout";
 
 const two = graph();
 const positions = { "10": { x: 0, y: 0 }, "11": { x: 300, y: 100 } };
@@ -61,6 +61,23 @@ describe("toFlowNodes", () => {
       ["10", { x: 0, y: 0 }, false, true],
       ["11", { x: 300, y: 100 }, true, false],
     ]);
+  });
+
+  test("brings the size and the ends of the edges along, so that React Flow never hides a node to measure it", () => {
+    for (const node of toFlowNodes(two, positions, null, undefined)) {
+      expect(node.measured).toEqual({ width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT });
+      const middles = node.handles?.map((h) => [h.type, h.position, h.x + (h.width ?? 0) / 2, h.y + (h.height ?? 0) / 2]);
+      expect(middles).toEqual([
+        ["target", "left", 0, GRAPH_NODE_HEIGHT / 2],
+        ["source", "right", GRAPH_NODE_WIDTH, GRAPH_NODE_HEIGHT / 2],
+      ]);
+    }
+  });
+
+  test("leaves the measuring to React Flow on a canvas that mounts only what is in view", () => {
+    const large = graph({ nodes: Array.from({ length: LARGE_GRAPH_NODES + 1 }, (_, i) => graphNode({ id: i + 1 })), edges: [] });
+    const [first] = toFlowNodes(large, {}, null, undefined);
+    expect([first.measured, first.handles]).toEqual([undefined, undefined]);
   });
 });
 

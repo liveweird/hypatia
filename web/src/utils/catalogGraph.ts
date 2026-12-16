@@ -3,12 +3,13 @@
 // `graphLayout.ts` stays payload-free.
 
 import type { Edge, Node } from "@xyflow/react";
-import { MarkerType } from "@xyflow/react";
+import { MarkerType, Position } from "@xyflow/react";
 import type { LinkKind } from "../api/assets";
 import type { Graph, GraphEdge, GraphLevel, GraphNode } from "../api/graph";
 import {
   GRAPH_NODE_HEIGHT,
   GRAPH_NODE_WIDTH,
+  isVirtualized,
   layoutOptions,
   type GraphPositions,
   type LayoutRequest,
@@ -77,12 +78,34 @@ export function toLayoutRequest(graph: Graph, showAll: boolean): LayoutRequest {
   };
 }
 
+const HANDLE_SIZE = 6;
+
+const handleAt = (type: "source" | "target", position: Position, x: number) => ({
+  type,
+  position,
+  x: x - HANDLE_SIZE / 2,
+  y: (GRAPH_NODE_HEIGHT - HANDLE_SIZE) / 2,
+  width: HANDLE_SIZE,
+  height: HANDLE_SIZE,
+});
+
+/**
+ * What React Flow would otherwise measure in the page. Until it has, it hides a node, and it starts again for every new node
+ * object, so each selection made the graph blink and now and then a measurement got lost and the nodes stayed hidden. Given as
+ * `measured`, not as `width` and `height`: those would show the nodes too, but "Fit view" waits for the measured size.
+ */
+const MEASURES = {
+  measured: { width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT },
+  handles: [handleAt("target", Position.Left, 0), handleAt("source", Position.Right, GRAPH_NODE_WIDTH)],
+};
+
 export function toFlowNodes(
   graph: Graph,
   positions: GraphPositions,
   selectedId: number | null,
   focusId: number | undefined,
 ): AssetFlowNode[] {
+  const measures = isVirtualized(graph.nodes.length) ? {} : MEASURES;
   return graph.nodes.map((node) => ({
     id: String(node.id),
     type: "asset",
@@ -90,6 +113,7 @@ export function toFlowNodes(
     data: { apiNode: node, selected: node.id === selectedId, focused: node.id === focusId },
     draggable: false,
     connectable: false,
+    ...measures,
   }));
 }
 
