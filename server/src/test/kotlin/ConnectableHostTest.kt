@@ -4,6 +4,7 @@ import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.ConnectorException
 import ch.nokillswit.connectors.isHostSyntax
 import ch.nokillswit.connectors.requireConnectableHost
+import java.net.InetAddress
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -27,6 +28,18 @@ class ConnectableHostTest {
             "fd00:ec2::254", "fd00:ec2:0:0::23", "fd20:ce::254", "100.100.100.200", "168.63.129.16",
         )) {
             assertEquals(ConnectionProblem.UNREACHABLE, assertFailsWith<ConnectorException>(host) { requireConnectableHost(host) }.problem)
+        }
+    }
+
+    @Test
+    fun `one refused address among those of a name is enough, wherever it stands`() {
+        fun resolvingTo(vararg addresses: String): (String) -> Array<InetAddress> =
+            { _ -> Array(addresses.size) { InetAddress.getByName(addresses[it]) } }
+
+        requireConnectableHost("db.example.test", resolvingTo("10.1.2.3", "fd12:3456::1"))
+        for (addresses in listOf(arrayOf("169.254.169.254", "10.1.2.3"), arrayOf("10.1.2.3", "fd12:3456::1", "169.254.169.254"))) {
+            val refusal = assertFailsWith<ConnectorException> { requireConnectableHost("db.example.test", resolvingTo(*addresses)) }
+            assertEquals(ConnectionProblem.UNREACHABLE, refusal.problem)
         }
     }
 

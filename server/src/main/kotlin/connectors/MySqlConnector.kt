@@ -54,7 +54,8 @@ class MySqlConnector(override val engine: DatabaseEngine) : SchemaConnector {
         }
     }
 
-    private fun configuration(target: ConnectionTarget, maxBytes: Long): Configuration {
+    /** The driver drops an option it does not know without a word, so `MySqlDriverOptionsTest` pins what it makes of each. */
+    internal fun configuration(target: ConnectionTarget, maxBytes: Long): Configuration {
         // Each proves the password without sending it, or sends it inside TLS only. The others hand it over as it is, and only a server
         // whose certificate was checked may ask for that.
         val ways = "mysql_native_password,caching_sha2_password,client_ed25519,parsec"
@@ -70,6 +71,8 @@ class MySqlConnector(override val engine: DatabaseEngine) : SchemaConnector {
                 },
             )
             if (target.tls == TlsMode.VERIFIED) setProperty("tlsSocketType", StrictTlsPlugin.TYPE)
+            // A certificate nobody vouches for is refused at once. StrictTlsPlugin does so by itself; this is the driver's own word for it.
+            setProperty("deferCertificateValidation", "false")
             setProperty("restrictedAuth", if (target.tls == TlsMode.VERIFIED) "$ways,mysql_clear_password,dialog" else ways)
             // On this thread the time limit of the import or the test closes the socket, whatever the server does.
             setProperty("connectTimeout", (CONNECT_SECONDS * MILLIS).toString())
@@ -78,6 +81,8 @@ class MySqlConnector(override val engine: DatabaseEngine) : SchemaConnector {
             setProperty(MeteredSocketFactory.RECEIVE_LIMIT, maxBytes.toString())
             setProperty("maxAllowedPacket", MAX_PACKET_BYTES.toString())
             setProperty("maxAllowedColumns", MAX_RESULT_COLUMNS.toString())
+            // A statement that should have had rows and got none has failed.
+            setProperty("permitNoResults", "false")
             // Hypatia signs in with a password, never with a certificate this JVM happens to have.
             setProperty("fallbackToSystemKeyStore", "false")
             // A server may ask a client for a file of its machine, send it on to another host, or hand out the key to encrypt the

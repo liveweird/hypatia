@@ -11,8 +11,9 @@ import org.mariadb.jdbc.plugin.tls.main.DefaultTlsSocketPlugin
 
 /**
  * What `TlsMode.VERIFIED` means to MariaDB's driver: the certificate has to lead to one the JVM trusts, or there is no connection. The
- * driver itself would go on with any certificate and let the server prove later that it knows the password, which it would be sent a
- * proof of by then. Found by the driver through `META-INF/services`.
+ * driver's default is to go on with any certificate and let the server prove later that it knows the password, which it would be sent
+ * a proof of by then. `deferCertificateValidation` turns that off too; this class does not depend on it. Found by the driver through
+ * `META-INF/services`.
  */
 class StrictTlsPlugin : DefaultTlsSocketPlugin() {
     override fun type(): String = TYPE

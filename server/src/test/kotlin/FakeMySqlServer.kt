@@ -10,7 +10,7 @@ import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 
 /**
@@ -28,7 +28,7 @@ class FakeMySqlServer(private val answer: FakeMySqlServer.(statement: String) ->
         private set
 
     /** Everything the client sent, packet by packet. */
-    val received: MutableList<String> = Collections.synchronizedList(ArrayList())
+    val received: MutableList<String> = CopyOnWriteArrayList()
 
     init {
         thread(isDaemon = true) { runCatching { listener.accept().use(::serve) } }
@@ -73,6 +73,13 @@ class FakeMySqlServer(private val answer: FakeMySqlServer.(statement: String) ->
 
     fun ok() = send(0, 0, 0, 2, 0, 0, 0)
 
+    /** Takes the client in and tells it to go on to [url] instead, the way MariaDB does. */
+    fun redirect(url: String) {
+        fun sized(bytes: ByteArray) = byteArrayOf(bytes.size.toByte()) + bytes
+        val variable = sized("redirect_url".toByteArray()) + sized(url.toByteArray())
+        send(byteArrayOf(0, 0, 0, 2, STATE_CHANGED, 0, 0, 0) + sized(byteArrayOf(0) + sized(variable)))
+    }
+
     fun end(more: Boolean = false) = send(0xFE, 0, 0, if (more) 2 or 8 else 2, 0, 0, 0)
 
     fun column(name: String) = send(
@@ -108,7 +115,14 @@ class FakeMySqlServer(private val answer: FakeMySqlServer.(statement: String) ->
         const val PASSWORD = "fake-server-password"
         private const val VAR_STRING = 253
 
-        /** Long password, transactions, protocol 4.1, secure sign-in, several results, sign-in plugins, no EOF packets, local files. */
-        private const val CAPABILITIES = 1 or (1 shl 7) or (1 shl 9) or (1 shl 13) or (1 shl 15) or (1 shl 17) or (1 shl 19) or (1 shl 24)
+        /** In the upper half of the status: what follows says how the session changed. */
+        private const val STATE_CHANGED: Byte = 0x40
+
+        /**
+         * Long password, transactions, protocol 4.1, secure sign-in, several results, sign-in plugins, changes of the session,
+         * no EOF packets, local files.
+         */
+        private const val CAPABILITIES =
+            1 or (1 shl 7) or (1 shl 9) or (1 shl 13) or (1 shl 15) or (1 shl 17) or (1 shl 19) or (1 shl 23) or (1 shl 24)
     }
 }

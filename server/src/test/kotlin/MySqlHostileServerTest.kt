@@ -64,6 +64,37 @@ class MySqlHostileServerTest {
     }
 
     @Test
+    fun `one row over the limit of a row is not read`() = refused(ConnectionProblem.TOO_LARGE, 2 * MEBIBYTE) { statement ->
+        if ("SCHEMATA" in statement) {
+            send(1)
+            column("name")
+            send(ByteArray(MEBIBYTE.toInt() + 1))
+            end()
+        }
+        "SCHEMATA" in statement
+    }
+
+    @Test
+    fun `an answer without rows to a question for rows is a failure and not an empty catalog`() =
+        refused(ConnectionProblem.FAILED, MEBIBYTE) { statement ->
+            if ("SCHEMATA" in statement) ok()
+            "SCHEMATA" in statement
+        }
+
+    @Test
+    fun `a server that sends the client on to another host is not followed`() = FakeMySqlServer { false }.use { elsewhere ->
+        FakeMySqlServer { statement ->
+            if (statement.isEmpty()) redirect("mariadb://127.0.0.1:${elsewhere.target().port}")
+            statement.isEmpty()
+        }.use { server ->
+            assertEquals("8.4.0", connector.test(server.target()).version)
+            assertTrue(server.received.any { "version()" in it }, "the first server is the one that is read")
+            assertEquals(emptyList(), elsewhere.received.toList())
+            assertEquals(0L, elsewhere.sentBytes, "somebody came")
+        }
+    }
+
+    @Test
     fun `more columns than any statement asks for are refused before they are read`() =
         refused(ConnectionProblem.FAILED, MEBIBYTE) { statement ->
             if ("SCHEMATA" in statement) send(252, 0xFF, 0xFF)

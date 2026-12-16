@@ -219,7 +219,7 @@ class MySqlConnectorTest {
     fun `a verified connection takes a certificate the JVM trusts, for the host it connects to, and no other`() = onBoth {
         val target = source.target(source.createReader(), tls = TlsMode.VERIFIED)
         assertEquals("localhost", target.host)
-        // The driver alone would connect to this one.
+        // With its defaults the driver would connect to this one.
         assertEquals(ConnectionProblem.TLS_FAILED, failureOf { connector.test(target) }.problem)
         source.trusted {
             assertEquals(2, connector.test(target).schemas.size)

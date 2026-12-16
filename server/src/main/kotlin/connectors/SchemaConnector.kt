@@ -160,11 +160,12 @@ internal fun String.capped(limit: Int): String {
 
 /**
  * An administrator names the host, and a private address is the normal case, so the only refusals are addresses no database
- * has: link-local, unspecified and multicast ones, and those where cloud metadata services answer.
+ * has: link-local, unspecified and multicast ones, and those where cloud metadata services answer. One such address among several
+ * is enough, because a driver may try them all.
  */
-internal fun requireConnectableHost(host: String) {
+internal fun requireConnectableHost(host: String, lookup: (String) -> Array<InetAddress> = InetAddress::getAllByName) {
     val addresses = try {
-        InetAddress.getAllByName(host)
+        lookup(host)
     } catch (e: UnknownHostException) {
         throw ConnectorException(ConnectionProblem.UNREACHABLE, "The host name does not resolve", e)
     }
