@@ -642,8 +642,8 @@ export interface paths {
          * @description Any signed-in person; an integration key cannot call this endpoint. Rejects up to 500 pending suggestions in one
          *     transaction with one optional reason. Rejecting changes nothing in the catalog: no metadata, no revision, no
          *     history. The agent that suggested the same thing again is refused with this reason (the same asset, the same fact
-         *     and the same content, whichever key suggests it), unless a person approved that content after this rejection:
-         *     the newest decision wins.
+         *     and the same content, whichever key suggests it; the content of a link is its kind, ends, action and transformation,
+         *     never its note), unless a person approved that content after this rejection: the newest decision wins.
          *
          *     A partial outcome is a `200` that lists what was skipped, never an error: a suggestion that is no longer pending
          *     must not fail the rest of a batch. `NOT_PENDING` covers a suggestion that was decided, taken back, replaced or
@@ -672,6 +672,12 @@ export interface paths {
          *     transaction: what an agent proposed becomes the catalog's metadata, as if the approver had typed it (the approver is
          *     the author of the entry, `annotatedByName`), and the asset's history says it came from a suggestion: the
          *     `METADATA_CHANGED` event carries `suggestedBy`, display text naming the keys whose suggestions it applied. Suggestions about one asset are applied together, as one change with one history event and one revision.
+         *     A suggested link is entered as if the approver had entered it (`createdByName`, provenance `USER`, never the agent's), or
+         *     taken away as if they had deleted it; both of its ends get the `LINK_ADDED` or `LINK_REMOVED` event, which also carries
+         *     `suggestedBy`, and no revision changes. Suggestions that make the same link (two keys that suggested the same edge, or the
+         *     removal of the same link) make it once, and all of them are approved. An edge that somebody entered between the check and the
+         *     write (another approval of it, a link made by hand) is not an error: its rows are approved, nothing is written for it, and it
+         *     is not counted in `changed`.
          *
          *     Only a suggestion whose `condition` is `OK` is applied. One that is `ALREADY_SO` is marked approved and changes
          *     nothing (no event, no revision). Every other one is left pending and reported in `skipped` with its reason: a
@@ -683,11 +689,13 @@ export interface paths {
          *     contradicting suggestions the one that is already so is marked approved and the other, once the first is no longer
          *     pending, is judged on its own; two classifications that together would pass the limit of 50
          *     per asset are applied one by one, removals first and then additions in the order of their ids, and the ones that
-         *     do not fit are `LIMIT`. Each id counts once.
+         *     do not fit are `LIMIT`. Each id counts once. `changed` counts an asset once when the approval gave it a history line:
+         *     its metadata changed (one event, one revision), or it is an end of a link that was added or removed (one event per link
+         *     and no revision), so a link counts for both of its ends.
          *
          *     A partial outcome is a `200` that lists what was skipped, never an error. `NOT_PENDING` covers a suggestion that
          *     was decided, taken back, replaced or closed, one whose asset left the catalog with its database, and an id that
-         *     never existed; the answer does not say which. `LINK_REFUSED`: a suggested link cannot be approved yet. A person who has seen
+         *     never existed; the answer does not say which. A person who has seen
          *     what is there can approve one suggestion over it, or with another value, with `approveSuggestion`.
          *     The newest decision wins: content that was rejected and later approved is no longer refused to an agent that
          *     suggests it again (see `rejectSuggestions` for the other order).
@@ -720,8 +728,8 @@ export interface paths {
          *     **The edit.** An absent field keeps what the agent suggested, and so does `null`. `text` is for a description or an origin
          *     note and is judged as when typed by hand (the limits, no control characters); a blank `text` is `400`, because clearing
          *     a field is for an agent to suggest and for a person to reject. `origin` is for an origin. A field that does not fit the
-         *     suggestion's kind is `400`, a classification takes none, and so does a link until links can be approved (`transformation`
-         *     is for those). A value equal to the agent's is no edit. The suggestion keeps what the agent suggested and its `edited`
+         *     suggestion's kind is `400`: a classification takes none, a link takes only a `transformation`, and only a link to add of
+         *     kind `DERIVED_FROM` (its note, and a link to remove, take none). A value equal to the agent's is no edit. The suggestion keeps what the agent suggested and its `edited`
          *     becomes true only when the value applied is another; the asset's history line then also has `suggestionEdited`. A value the
          *     catalog already says is approved and changes nothing (no history, no revision), also over a newer value or a rival; an agent's
          *     value that is already so, replaced by an edit of the person's, is `CHANGED_SINCE`.
@@ -731,15 +739,21 @@ export interface paths {
          *     changes. **Without `force`** only a suggestion whose condition is `OK` is applied, and one that is `ALREADY_SO` is marked
          *     approved and changes nothing; every other condition is `409`. **With `force`** (which needs `revision`: `400` without it) a
          *     person approves over `CHANGED_SINCE`, `RIVAL` (the other suggestion stays pending and is then judged on its own, usually
-         *     `CHANGED_SINCE`) and `ASSET_REMOVED` (the metadata of a removed asset is kept like any other), so a person overwrites only
-         *     what they have seen. `force` never carries over `CLASSIFICATION_GONE`, the limit of 50 classifications of an asset, a link, a
-         *     suggestion that is not pending, or an asset that is DELETED (`404`).
+         *     `CHANGED_SINCE`) and, for what is not a link, `ASSET_REMOVED` (the metadata of a removed asset is kept like any other), so
+         *     a person overwrites only what they have seen. `force` never carries over `CLASSIFICATION_GONE`, the limit of 50
+         *     classifications of an asset, an end of a link that is no longer in its database (`ASSET_REMOVED` for a link), a suggestion
+         *     that is not pending, or an asset that is DELETED (`404`). A link is applied as `approveSuggestions` applies it. A `revision` that
+         *     is sent is checked against the link's source like any other (a link takes no revision itself). A link that is `ALREADY_SO`
+         *     is approved with nothing written and without `edited`; one whose transformation the person changed is `409`
+         *     (`already-so`) instead, because a suggestion never changes a link that exists and approving would drop what they asked
+         *     for. The same holds when somebody entered the edge between the check and the write.
          *
          *     **The order of the answers**, each before the next: `400` for a request wrong on its face (`force` without `revision`, a
          *     blank or malformed `text`); `404` (no such suggestion, one that was replaced or taken back, or one about an asset that is
          *     DELETED, all alike whatever the body); `409` not pending (decided already); `400` for an edit that does not fit the kind;
-         *     `409` link refused; `409` for what `force` cannot pass (classification gone, limit); `409` revision changed; `409` for the
-         *     conditions `force` passes. The problem `type` of a `409` names which, see the response.
+         *     `409` for what `force` cannot pass (classification gone, limit; for a link also a link that is there already when the
+         *     person changed its transformation, `already-so`); `409` revision changed; `409` for the conditions `force`
+         *     passes (for a link: `CHANGED_SINCE`, `RIVAL`; `ASSET_REMOVED` it cannot pass). The problem `type` of a `409` names which, see the response.
          */
         post: operations["approveSuggestion"];
         delete?: never;
@@ -1820,12 +1834,12 @@ export interface components {
              *     reads, and its columns' sources as `column → schema.table.column`).
              *     Metadata fields: `description`, `origin`, `originNote`, `classifications` (by key). `LINK_*`: `kind` (a
              *     `LinkKind`), `direction` (`OUT` when this asset is the source, else `IN`), `other` and `otherId` (path and
-             *     id of the other end), `transformation` if set. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED` that applied
-             *     suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
+             *     id of the other end), `transformation` if set. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED` or
+             *     `LINK_REMOVED` that applied suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
              *     once, in the order of their suggestions, joined with a comma and a space; a key's name may itself contain
              *     commas, so it is not a list to split); the event's user is the person who approved them. When that person
-             *     changed the value of a suggestion first (`approveSuggestion`), the event also has `suggestionEdited` = `true`:
-             *     the words are then the person's, not the agent's.
+             *     changed the value of a suggestion first (`approveSuggestion`; for a link its transformation), the event also has
+             *     `suggestionEdited` = `true`: the words are then the person's, not the agent's.
              */
             params: {
                 [key: string]: string;
@@ -2058,19 +2072,26 @@ export interface components {
         SuggestionKind: "DESCRIPTION" | "ORIGIN" | "ORIGIN_NOTE" | "CLASSIFICATION" | "LINK";
         /**
          * @description `SET` a description, origin or origin note; `CLEAR` it (the suggestion has no text or origin); `ADD` or `REMOVE` a
-         *     classification or a link.
+         *     classification, or `ADD` or `REMOVE` a link (a link to remove is one that people or agents entered; one a database
+         *     declares cannot be suggested for removal).
          * @enum {string}
          */
         SuggestionAction: "SET" | "CLEAR" | "ADD" | "REMOVE";
         /**
          * @description Whether a pending suggestion could be approved now; the first that holds in this order. `ASSET_REMOVED`: the
-         *     asset (for a link, either end) is no longer in its database. `CLASSIFICATION_GONE`: the classification was
-         *     deleted. `ALREADY_SO`: the catalog already says it (a classification is judged by the asset's own, never by
-         *     inherited ones). `CHANGED_SINCE`: a description, origin or origin note was changed after the suggestion was made, or, for a
-         *     classification, the asset's history shows that somebody gave or took that very classification since (even if the
-         *     asset is as it was; another classification's change does not count).
+         *     asset (for a link, either end, also of one to remove) is no longer in its database. `CLASSIFICATION_GONE`: the
+         *     classification was deleted. `ALREADY_SO`: the catalog already says it (a classification is judged by the asset's own,
+         *     never by inherited ones; a link to add is so when the edge, its kind with its source and target, is there, entered by
+         *     anybody or declared by the database, whatever its note and transformation say, because a suggestion never changes a link
+         *     that exists; a link to remove is so when the link is gone). `CHANGED_SINCE`: a description, origin or origin note was
+         *     changed after the suggestion was made, or, for a classification, the asset's history shows that somebody gave or took that
+         *     very classification since (even if the asset is as it was; another classification's change does not count); for a link,
+         *     the history of its source shows that somebody added, changed or removed this very edge since (a link added and taken back
+         *     again, or one whose note or transformation was changed), or, for a removal, the database declared the same edge since.
          *     `RIVAL`: another key's pending suggestion is about the same fact of the same asset and says something else (two keys
-         *     that say the same are no rivals; a revoked key's counts).
+         *     that say the same are no rivals; a revoked key's counts); for a link also a pending suggestion to add the edge that a
+         *     pending one to remove a link would take away, or the reverse, by whichever key (a removal counts only while its link is
+         *     still there).
          *     `OK`: none of those.
          * @enum {string}
          */
@@ -2118,12 +2139,12 @@ export interface components {
             /** @description The classification to add or remove. */
             classification: components["schemas"]["ClassificationRef"] | null;
             linkKind: components["schemas"]["LinkKindOrNull"];
-            /** @description For a link, its other end as it is now; null when it left the catalog with its database, then `suggestedTargetPath` says where it was. */
+            /** @description For a link (to add or to remove), its other end as it is now; null when it left the catalog with its database, then `suggestedTargetPath` says where it was. */
             target: components["schemas"]["AssetRef"] | null;
             transformation: components["schemas"]["LinkTransformationOrNull"];
             /**
              * Format: int32
-             * @description The link a suggestion to remove one is about.
+             * @description The link a suggestion to remove one is about; the link is deleted for good when it is approved, so the id then names nothing.
              */
             linkId: number | null;
             current: components["schemas"]["SuggestionCurrent"];
@@ -2166,13 +2187,13 @@ export interface components {
             origin?: components["schemas"]["DataOriginOrNull"];
             transformation?: components["schemas"]["LinkTransformationOrNull"];
             /**
-             * @description Approve over `CHANGED_SINCE`, `RIVAL` and `ASSET_REMOVED`; needs `revision`.
+             * @description Approve over `CHANGED_SINCE`, `RIVAL` and, for what is not a link, `ASSET_REMOVED`; needs `revision`.
              * @default false
              */
             force: boolean;
             /**
              * Format: int64
-             * @description The asset's revision as the person saw it; required with `force`, and checked whenever it is sent: `409` when it is not the asset's any more.
+             * @description The asset's revision as the person saw it; required with `force`, and checked whenever it is sent: `409` when it is not the asset's any more. For a link it is the source's, which a link does not change.
              */
             revision?: number | null;
         };
@@ -2183,10 +2204,10 @@ export interface components {
          *     origin it would replace is no longer what it was, or the classification was given or taken since), `RIVAL` (another
          *     pending suggestion says something else about the same fact),
          *     `ASSET_REMOVED` (the asset is no longer in its database), `CLASSIFICATION_GONE` (the classification was deleted);
-         *     `LIMIT` (the asset would have more than 50 classifications); `LINK_REFUSED` (a suggested link cannot be approved yet).
+         *     `LIMIT` (the asset would have more than 50 classifications).
          * @enum {string}
          */
-        SuggestionSkipReason: "NOT_PENDING" | "CHANGED_SINCE" | "RIVAL" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "LIMIT" | "LINK_REFUSED";
+        SuggestionSkipReason: "NOT_PENDING" | "CHANGED_SINCE" | "RIVAL" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "LIMIT";
         SuggestionSkip: {
             /** Format: int32 */
             id: number;
@@ -2195,7 +2216,7 @@ export interface components {
         SuggestionDecisionResponse: {
             /** @description How many suggestions were decided (an approval counts those marked approved, `ALREADY_SO` ones included). */
             decided: number;
-            /** @description How many assets an approval changed (each one history event and one revision); 0 for a rejection and for suggestions that said what the catalog already did. */
+            /** @description How many assets an approval gave a history line: those whose metadata changed (one event and one revision each) and both ends of each link it added or removed (one event per link, no revision), each asset once; 0 for a rejection and for suggestions that said what the catalog already did. */
             changed: number;
             /** @description The ids left as they were, in the order they were sent, each once. */
             skipped: components["schemas"]["SuggestionSkip"][];
@@ -3840,10 +3861,12 @@ export interface operations {
             /**
              * @description The suggestion cannot be approved as asked; nothing changed. The problem `type` is one of
              *     `urn:hypatia:suggestion-not-pending` (decided already), `urn:hypatia:suggestion-changed-since`,
-             *     `urn:hypatia:suggestion-rival`, `urn:hypatia:suggestion-asset-removed` (these three can be approved with `force`),
+             *     `urn:hypatia:suggestion-rival`, `urn:hypatia:suggestion-asset-removed` (these three can be approved with `force`, the
+             *     last not for a link),
              *     `urn:hypatia:suggestion-classification-gone`, `urn:hypatia:suggestion-limit` (the asset would have more than 50
-             *     classifications), `urn:hypatia:suggestion-link-refused` (a suggested link cannot be approved yet) or
-             *     `urn:hypatia:suggestion-revision-changed` (`force` with a revision that is not the asset's any more).
+             *     classifications), `urn:hypatia:suggestion-already-so` (a link that is there already, approved with another
+             *     transformation: change the link directly) or
+             *     `urn:hypatia:suggestion-revision-changed` (a `revision` that is not the asset's any more).
              */
             409: {
                 headers: {

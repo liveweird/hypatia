@@ -6,6 +6,9 @@ import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DatabaseResponse
+import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.LinkRequest
+import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.infra.db.SqlText
@@ -14,6 +17,7 @@ import ch.nokillswit.plugins.ProblemDetail
 import ch.nokillswit.suggestions.SuggestedClassification
 import ch.nokillswit.suggestions.SuggestedDescription
 import ch.nokillswit.suggestions.SuggestedFact
+import ch.nokillswit.suggestions.SuggestedLink
 import ch.nokillswit.suggestions.SuggestedOrigin
 import ch.nokillswit.suggestions.SuggestedOriginNote
 import ch.nokillswit.suggestions.SuggestionAction
@@ -245,10 +249,7 @@ class SuggestionListTest {
                 val elsewhere = shop.admin.shopDatabase()
                 val source = shop.asset("orders.customer_id")
                 val target = shop.admin.assetAt(elsewhere.id, "${elsewhere.name}.public.customers.id")
-                insertRow(
-                    key, source, "LINK", "ADD", "link:REFERENCES:${target.id}",
-                    "link_kind" to "REFERENCES", "target_id" to target.id, "target_path" to target.path,
-                )
+                key.suggest(SuggestedLink(LinkRequest(LinkKind.REFERENCES, source.id, target.id)))
                 assertEquals(target.id, shop.list().items.single().target?.id)
                 assertEquals(HttpStatusCode.NoContent, shop.admin.delete("/api/v1/databases/${elsewhere.id}").status)
 
@@ -272,12 +273,8 @@ class SuggestionListTest {
             key { key ->
                 val source = shop.asset("orders.customer_id")
                 val target = shop.asset("order_totals.customer_id")
-                // No step suggests links yet: the row is inserted as that step will.
-                insertRow(
-                    key, source, "LINK", "ADD", "link:DERIVED_FROM:${target.id}",
-                    "text_value" to "a note", "link_kind" to "DERIVED_FROM", "target_id" to target.id, "target_path" to target.path,
-                    "transformation" to "AGGREGATED",
-                )
+                val aggregated = LinkRequest(LinkKind.DERIVED_FROM, source.id, target.id, LinkTransformation.AGGREGATED, "a note")
+                key.suggest(SuggestedLink(aggregated))
 
                 val item = shop.list().items.single()
                 assertEquals(SuggestionKind.LINK, item.kind)

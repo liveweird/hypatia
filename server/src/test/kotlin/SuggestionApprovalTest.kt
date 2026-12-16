@@ -274,31 +274,6 @@ class SuggestionApprovalTest {
     }
 
     @Test
-    fun `a suggested link is skipped with its own reason and nothing else of the batch is held back`() = testApplication {
-        shop { shop ->
-            withSuggestingKey { key ->
-                val email = shop.id("customers.email")
-                val name = shop.id("customers.name")
-                key.suggest(SuggestedDescription(email, "Fine"))
-                // A link suggestion cannot be made yet; the row is what a later step will store.
-                executeSql(
-                    """INSERT INTO suggestions (client_id, suggested_by, asset_id, asset_path, kind, action, subject, link_kind, target_id,
-                           target_path, status, created_at)
-                       VALUES (${key.clientId}, ${key.serviceUserId}, $email, 'p', 'LINK', 'ADD', 'link:DUPLICATES:$name', 'DUPLICATES',
-                           $name, 'q', 'PENDING', 1)""",
-                )
-                val (description, link) = key.ids()
-
-                val answer = reviewer().client.approved(listOf(link, description))
-
-                assertEquals(SuggestionDecisionResponse(1, 1, skipped(link to SuggestionSkipReason.LINK_REFUSED)), answer)
-                assertEquals("PENDING", status(link))
-                assertEquals("Fine", shop.admin.assetDetail(email).asset.description)
-            }
-        }
-    }
-
-    @Test
     fun `the same id twice counts once, and two rivals sent together are both skipped`() = testApplication {
         shop { shop ->
             withSuggestingKey { first ->

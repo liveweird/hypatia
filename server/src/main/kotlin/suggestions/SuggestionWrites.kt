@@ -4,9 +4,13 @@ import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.DataOrigin
+import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.MAX_DESCRIPTION_LENGTH
 import ch.nokillswit.catalog.MAX_NOTE_LENGTH
+import ch.nokillswit.catalog.AssetRef
 import ch.nokillswit.catalog.assetRefs
+import ch.nokillswit.catalog.normalized
 import ch.nokillswit.catalog.optionalText
 import ch.nokillswit.catalog.shareDatabasesOf
 import ch.nokillswit.infra.db.SqlText
@@ -31,7 +35,10 @@ private const val SUBJECT_DESCRIPTION = "description"
 private const val SUBJECT_ORIGIN = "origin"
 private const val SUBJECT_ORIGIN_NOTE = "originNote"
 
-/** A fact after validation, in the shape it is stored; [subject] says which fact it is, so one key has one pending row per subject. */
+/**
+ * A fact after validation, in the shape it is stored; [subject] says which fact it is, so one key has one pending row per subject.
+ * A link is about its source ([assetId]) and carries [link].
+ */
 internal class Proposal(
     val assetId: UInt,
     val kind: SuggestionKind,
@@ -40,11 +47,29 @@ internal class Proposal(
     val text: String? = null,
     val origin: DataOrigin? = null,
     val classificationId: UInt? = null,
+    val link: ProposedLink? = null,
 ) {
     val fact get() = assetId to subject
+    val linkKind get() = link?.kind
+    val targetId get() = link?.targetId
+    val transformation get() = link?.transformation
+    val linkId get() = link?.linkId
 }
 
-internal fun SuggestedFact.toProposal(): Proposal = when (this) {
+/**
+ * What a link suggestion says besides its source: the edge's [kind] and [targetId], the [transformation] of a link to add, the
+ * [linkId] of a link to remove (which carries neither text nor transformation), and whether the catalog already says it
+ * ([saidByCatalog]: a link to add that people or agents entered).
+ */
+internal class ProposedLink(
+    val kind: LinkKind,
+    val targetId: UInt,
+    val transformation: LinkTransformation? = null,
+    val linkId: UInt? = null,
+    val saidByCatalog: Boolean = false,
+)
+
+internal fun SuggestedMetadata.toProposal(): Proposal = when (this) {
     is SuggestedDescription -> textProposal(SuggestionKind.DESCRIPTION, SUBJECT_DESCRIPTION, "description", MAX_DESCRIPTION_LENGTH, text)
     is SuggestedOriginNote -> textProposal(SuggestionKind.ORIGIN_NOTE, SUBJECT_ORIGIN_NOTE, "originNote", MAX_NOTE_LENGTH, text)
     is SuggestedOrigin -> Proposal(
@@ -57,7 +82,7 @@ internal fun SuggestedFact.toProposal(): Proposal = when (this) {
     )
 }
 
-private fun SuggestedFact.textProposal(kind: SuggestionKind, subject: String, field: String, limit: Int, raw: String?): Proposal {
+private fun SuggestedMetadata.textProposal(kind: SuggestionKind, subject: String, field: String, limit: Int, raw: String?): Proposal {
     val text = optionalText(raw, field, limit)
     return Proposal(assetId, kind, if (text == null) SuggestionAction.CLEAR else SuggestionAction.SET, subject, text = text)
 }
@@ -78,26 +103,44 @@ private fun Confirmed.says(proposal: Proposal): Boolean = when (proposal.kind) {
     SuggestionKind.ORIGIN -> origin == proposal.origin
     SuggestionKind.CLASSIFICATION ->
         (proposal.classificationId in classificationIds) == (proposal.action == SuggestionAction.ADD)
-    SuggestionKind.LINK -> error("A link is not a fact about one asset's metadata; no proposal of this step has that kind")
+    SuggestionKind.LINK -> checkNotNull(proposal.link).saidByCatalog
 }
 
 /** The key's own waiting row for a fact: all a repeat is compared with. */
-private class PendingRow(val id: UInt, val action: SuggestionAction, val text: String?, val origin: DataOrigin?)
+private class PendingRow(
+    val id: UInt,
+    val action: SuggestionAction,
+    val text: String?,
+    val origin: DataOrigin?,
+    val transformation: LinkTransformation?,
+)
 
-private fun PendingRow.sameAs(proposal: Proposal) = action == proposal.action && text == proposal.text && origin == proposal.origin
+private fun PendingRow.sameAs(proposal: Proposal) =
+    action == proposal.action && text == proposal.text && origin == proposal.origin && transformation == proposal.transformation
 
 /**
  * The newest rejection of one content: [reason] is what the person said (or nothing), [rejectedAt] when. The content is what makes
- * two suggestions the same: the fact (asset and subject), the action and the value; never who suggested it.
+ * two suggestions the same: the fact (asset and subject), the action and the value; never who suggested it. The value of a link is
+ * its transformation, not its note: a link that was said no to does not come back with other words.
  */
 private class Rejection(val reason: String?, val rejectedAt: Long)
 
-private data class Content(val assetId: UInt, val subject: String, val action: SuggestionAction, val text: String?, val origin: DataOrigin?)
+private data class Content(
+    val assetId: UInt,
+    val subject: String,
+    val action: SuggestionAction,
+    val text: String?,
+    val origin: DataOrigin?,
+    val transformation: LinkTransformation?,
+)
 
 private fun Proposal.refusedBy(rejection: Rejection) =
     SuggestionRefusal(assetId, kind, subject, rejection.reason, rejection.rejectedAt)
 
-private fun Proposal.content() = Content(assetId, subject, action, text, origin)
+/** The text that is part of what a rejection is about: none for a link, whose note is not (the link is what was said no to). */
+private fun Proposal.contentText() = text.takeUnless { kind == SuggestionKind.LINK }
+
+private fun Proposal.content() = Content(assetId, subject, action, contentText(), origin, transformation)
 
 /** What one call will do, worked out before anything is written, so the cap can refuse the whole call. */
 private class Plan(
@@ -110,18 +153,27 @@ private class Plan(
 
 /**
  * Stores [facts] as suggestions of the key [clientId] (its service account is [suggestedBy]), or refuses the whole call: `404` names
- * an asset that is not active, `400` an unknown classification or a text that would be refused when typed by hand, `409` a call that
- * would leave the key with more than [maxPending] suggestions waiting (a call that does not add to what is waiting is never
- * refused, even over the cap). A fact that a person rejected before, with the same content, is not stored and comes back in
+ * an asset that is not active (or a link that is not there, or whose end is not active), `400` an unknown classification, a text that
+ * would be refused when typed by hand or a link that cannot join its ends, `409` a link to remove that the database declares and a
+ * call that would leave the key with more than [maxPending] suggestions waiting (a call that does not add to what is waiting is
+ * never refused, even over the cap). A fact that a person rejected before, with the same content, is not stored and comes back in
  * [SuggestOutcome.refused] item by item, never as an error. Two facts about the same thing in one call count as one: the
- * later wins. Locks, in this order: the databases of the assets `FOR SHARE`, the key's advisory lock, the key's pending rows of
- * the facts in the call `FOR UPDATE` in id order (`.claude/docs/persistence.md`).
+ * later wins. Locks, in this order: the databases of every asset the call names (both ends of a link) `FOR SHARE`, the key's advisory
+ * lock, the key's pending rows of the facts in the call `FOR UPDATE` in id order (`.claude/docs/persistence.md`). A link row is
+ * never locked: a link to remove is read, its databases shared, and read again.
  */
 internal suspend fun storeSuggestions(clientId: UInt, suggestedBy: UInt, facts: List<SuggestedFact>, maxPending: Int): SuggestOutcome {
-    val wanted = facts.map(SuggestedFact::toProposal).associateBy(Proposal::fact).values.toList()
-    val assetIds = wanted.mapTo(LinkedHashSet()) { it.assetId }
+    val metadata = facts.filterIsInstance<SuggestedMetadata>().map(SuggestedMetadata::toProposal)
+    val additions = facts.filterIsInstance<SuggestedLink>().map { it.link.normalized() }
+    val removals = removableLinks(facts.filterIsInstance<SuggestedLinkRemoval>())
+    val assetIds = LinkedHashSet<UInt>()
+    metadata.mapTo(assetIds) { it.assetId }
+    additions.forEach { assetIds += listOf(it.sourceId, it.targetId) }
+    removals.forEach { assetIds += listOf(it.sourceId, it.targetId) }
     shareDatabasesOf(assetIds)
-    val paths = activePaths(assetIds)
+    val refs = assetRefs(assetIds)
+    val wanted = (metadata + linkProposals(additions, stillThere(removals), refs)).associateBy(Proposal::fact).values.toList()
+    val paths = activePaths(metadata.mapTo(LinkedHashSet()) { it.assetId }, refs)
     requireKnownClassifications(wanted)
     lockKey(clientId)
     val pending = lockPending(clientId, wanted)
@@ -136,9 +188,11 @@ internal suspend fun storeSuggestions(clientId: UInt, suggestedBy: UInt, facts: 
     return SuggestOutcome(plan.inserts.size, plan.unchanged, plan.withdrawn, pendingAfter, maxPending, plan.refused)
 }
 
-/** The paths of [assetIds], read after their databases are locked; an asset that is not active, or unknown, is a `404`. */
-private suspend fun activePaths(assetIds: Set<UInt>): Map<UInt, String> {
-    val refs = assetRefs(assetIds)
+/**
+ * The paths of every asset in [refs], read after their databases are locked; one of [assetIds] (the assets the metadata facts are
+ * about) that is not active, or unknown, is a `404`. The ends of a link are judged with the link (`SuggestionLinkWrites.kt`).
+ */
+private fun activePaths(assetIds: Set<UInt>, refs: Map<UInt, AssetRef>): Map<UInt, String> {
     assetIds.firstOrNull { refs[it]?.state != AssetState.ACTIVE }?.let { throw NotFoundException("Asset $it not found") }
     return refs.mapValues { it.value.path }
 }
@@ -161,7 +215,7 @@ private suspend fun lockKey(clientId: UInt) {
  * another fact may name databases this call has not shared, and a description must not wait on the key's note.
  */
 private suspend fun lockPending(clientId: UInt, wanted: List<Proposal>): Map<Pair<UInt, String>, PendingRow> {
-    return SqlText("SELECT s.id, s.asset_id, s.subject, s.action, s.text_value, s.origin FROM suggestions s JOIN ")
+    return SqlText("SELECT s.id, s.asset_id, s.subject, s.action, s.text_value, s.origin, s.transformation FROM suggestions s JOIN ")
         .sql("jsonb_to_recordset(CAST(").bind(factsJson(wanted)).sql(" AS jsonb)) AS f(asset_id bigint, subject text) ")
         .sql("ON f.asset_id = s.asset_id AND f.subject = s.subject WHERE s.status = 'PENDING' AND s.client_id = ").bind(clientId)
         .sql(" ORDER BY s.id FOR UPDATE OF s").rows { row ->
@@ -170,6 +224,7 @@ private suspend fun lockPending(clientId: UInt, wanted: List<Proposal>): Map<Pai
                 action = SuggestionAction.valueOf(row.text("action")),
                 text = row.textOrNull("text_value"),
                 origin = row.textOrNull("origin")?.let(DataOrigin::valueOf),
+                transformation = row.textOrNull("transformation")?.let(LinkTransformation::valueOf),
             )
         }.toMap()
 }
@@ -184,8 +239,9 @@ private fun contentsJson(wanted: List<Proposal>): String = JsonArray(
             put("asset_id", it.assetId.toLong())
             put("subject", it.subject)
             put("action", it.action.name)
-            put("text_value", it.text)
+            put("text_value", it.contentText())
             put("origin", it.origin?.name)
+            put("transformation", it.transformation?.name)
         }
     },
 ).toString()
@@ -197,8 +253,12 @@ private fun contentsJson(wanted: List<Proposal>): String = JsonArray(
  */
 private const val APPROVED_AFTER = """SELECT 1 FROM suggestions p WHERE p.status = 'APPROVED' AND NOT p.edited
     AND p.asset_id = s.asset_id AND p.subject = s.subject AND p.action = s.action
-    AND p.text_value IS NOT DISTINCT FROM s.text_value AND p.origin IS NOT DISTINCT FROM s.origin
+    AND (s.kind = 'LINK' OR p.text_value IS NOT DISTINCT FROM s.text_value) AND p.origin IS NOT DISTINCT FROM s.origin
+    AND p.transformation IS NOT DISTINCT FROM s.transformation
     AND (p.decided_at, p.id) > (s.decided_at, s.id)"""
+
+/** The text of a rejected row that is part of its content: none for a link (see [Rejection]); `contentText` is the same rule. */
+private const val REJECTED_TEXT = "(CASE WHEN s.kind = 'LINK' THEN NULL ELSE s.text_value END)"
 
 /**
  * The newest rejection of each content [wanted] asks about, by any key, that no later approval of the same content outweighs: what a
@@ -207,20 +267,23 @@ private const val APPROVED_AFTER = """SELECT 1 FROM suggestions p WHERE p.status
  * content is read however often it was rejected.
  */
 private suspend fun readRejections(wanted: List<Proposal>): Map<Content, Rejection> =
-    SqlText("SELECT DISTINCT ON (s.asset_id, s.subject, s.action, s.text_value, s.origin) ")
-        .sql("s.asset_id, s.subject, s.action, s.text_value, s.origin, s.reason, s.decided_at FROM suggestions s JOIN ")
-        .sql("jsonb_to_recordset(CAST(").bind(contentsJson(wanted)).sql(" AS jsonb)) ")
-        .sql("AS f(asset_id bigint, subject text, action text, text_value text, origin text) ")
+    SqlText("SELECT DISTINCT ON (s.asset_id, s.subject, s.action, $REJECTED_TEXT, s.origin, s.transformation) ")
+        .sql("s.asset_id, s.subject, s.action, $REJECTED_TEXT AS text_value, s.origin, s.transformation, s.reason, s.decided_at FROM ")
+        .sql("suggestions s JOIN jsonb_to_recordset(CAST(").bind(contentsJson(wanted)).sql(" AS jsonb)) ")
+        .sql("AS f(asset_id bigint, subject text, action text, text_value text, origin text, transformation text) ")
         .sql("ON f.asset_id = s.asset_id AND f.subject = s.subject AND f.action = s.action ")
-        .sql("AND f.text_value IS NOT DISTINCT FROM s.text_value AND f.origin IS NOT DISTINCT FROM s.origin ")
+        .sql("AND f.text_value IS NOT DISTINCT FROM $REJECTED_TEXT AND f.origin IS NOT DISTINCT FROM s.origin ")
+        .sql("AND f.transformation IS NOT DISTINCT FROM s.transformation ")
         .sql("WHERE s.status = 'REJECTED' AND NOT EXISTS (").sql(APPROVED_AFTER).sql(") ")
-        .sql("ORDER BY s.asset_id, s.subject, s.action, s.text_value, s.origin, s.decided_at DESC, s.id DESC").rows { row ->
+        .sql("ORDER BY s.asset_id, s.subject, s.action, $REJECTED_TEXT, s.origin, s.transformation, s.decided_at DESC, s.id DESC")
+        .rows { row ->
             Content(
                 assetId = row.id("asset_id"),
                 subject = row.text("subject"),
                 action = SuggestionAction.valueOf(row.text("action")),
                 text = row.textOrNull("text_value"),
                 origin = row.textOrNull("origin")?.let(DataOrigin::valueOf),
+                transformation = row.textOrNull("transformation")?.let(LinkTransformation::valueOf),
             ) to Rejection(row.textOrNull("reason"), row.long("decided_at"))
         }.toMap()
 
@@ -302,6 +365,11 @@ private suspend fun write(clientId: UInt, suggestedBy: UInt, plan: Plan, paths: 
         this[Suggestions.textValue] = proposal.text
         this[Suggestions.origin] = proposal.origin
         this[Suggestions.classificationId] = proposal.classificationId
+        this[Suggestions.linkKind] = proposal.linkKind
+        this[Suggestions.targetId] = proposal.targetId
+        this[Suggestions.targetPath] = proposal.targetId?.let { paths.getValue(it) }
+        this[Suggestions.transformation] = proposal.transformation
+        this[Suggestions.linkId] = proposal.linkId
         this[Suggestions.baseHash] = baseHash
         this[Suggestions.status] = SuggestionStatus.PENDING
         this[Suggestions.createdAt] = now

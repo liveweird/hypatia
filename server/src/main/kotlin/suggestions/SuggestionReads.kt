@@ -40,7 +40,9 @@ internal const val SUGGESTION_JOINS =
 
 /**
  * Whether the catalog already says what the suggestion `sg` would make it say. A classification is judged by the asset's OWN marks,
- * never by those it inherits. A link is judged by the step that suggests links.
+ * never by those it inherits. A link to add is already so when the edge (kind, source, target) is there, whoever entered or declared
+ * it and whatever its note or transformation say: a suggestion never changes a link that exists, that is what editing it is for. A
+ * link to remove is already so when the link (by its id, which is never used again) is gone.
  */
 private const val SAYS_ALREADY = """CASE sg.kind
     WHEN 'DESCRIPTION' THEN a.description IS NOT DISTINCT FROM sg.text_value
@@ -48,6 +50,11 @@ private const val SAYS_ALREADY = """CASE sg.kind
     WHEN 'ORIGIN' THEN a.origin IS NOT DISTINCT FROM sg.origin
     WHEN 'CLASSIFICATION' THEN EXISTS (SELECT 1 FROM asset_classifications ac
         WHERE ac.asset_id = sg.asset_id AND ac.classification_id = sg.classification_id) = (sg.action = 'ADD')
+    WHEN 'LINK' THEN CASE sg.action
+        WHEN 'ADD' THEN EXISTS (SELECT 1 FROM asset_links al
+            WHERE al.kind = sg.link_kind AND al.source_id = sg.asset_id AND al.target_id = sg.target_id)
+        ELSE NOT EXISTS (SELECT 1 FROM asset_links al WHERE al.id = sg.link_id)
+    END
     ELSE FALSE
 END"""
 
@@ -76,24 +83,58 @@ private const val CLASSIFICATION_TOUCHED = """sg.kind = 'CLASSIFICATION' AND EXI
 )"""
 
 /**
+ * Somebody did something to this very link after `sg` was suggested, even if it is as it was now: the history of the link's source
+ * (`direction` OUT) has a `LINK_ADDED`, `LINK_REMOVED` or `LINK_CHANGED` event, at or after `sg.created_at`, for the same kind and
+ * the same other end (`otherId`). So an addition that somebody made and took back again is not carried out in bulk, and a removal
+ * of a link whose note or transformation somebody changed (the agent judged another link) is not either. For a removal also: the
+ * database declared the same edge since (a `DATABASE` link created at or after `sg.created_at`), so taking the person's link away
+ * would not make the edge go. Fail closed, as [CLASSIFICATION_TOUCHED]: the same millisecond counts.
+ *
+ * COUPLED TO THE EVENT ENCODING: the params `kind`, `direction` and `otherId` are `linkEventParams` in `catalog/LinkService.kt`, the
+ * events are written by `recordLink` in `catalog/LinkWrites.kt`, and `SuggestionLinkTest` pins both through the real write path. An
+ * import that removes a link a database declared leaves no event; none is needed, because a database's link is never suggested.
+ * The first text test is a cheap superset of the JSON ones, as in [CLASSIFICATION_TOUCHED]: the other end's id as the encoding writes
+ * it (`"otherId":"<id>"`, a string, no space, from `encodeParams` of `infra/db/JsonParams.kt`) must be in the text, which keeps the
+ * parse to the few events of this edge (about ten times faster on an asset with a long history). It is coupled to the same
+ * encoding, so a change of it (the quoting of the id, a space after the colon) turns every link suggestion into one that is never
+ * changed since: `SuggestionLinkTest` ("a link added and taken back ...") fails then.
+ */
+private const val LINK_TOUCHED = """sg.kind = 'LINK' AND (
+    EXISTS (SELECT 1 FROM asset_events ev CROSS JOIN LATERAL (SELECT CAST(ev.params AS jsonb) AS p) j
+        WHERE ev.asset_id = sg.asset_id AND ev.event_type IN ('LINK_ADDED', 'LINK_REMOVED', 'LINK_CHANGED')
+          AND ev.created_at >= sg.created_at AND position('"otherId":"' || sg.target_id || '"' IN ev.params) > 0
+          AND j.p ->> 'direction' = 'OUT' AND j.p ->> 'kind' = sg.link_kind
+          AND j.p ->> 'otherId' = CAST(sg.target_id AS text))
+    OR (sg.action = 'REMOVE' AND EXISTS (SELECT 1 FROM asset_links dl
+        WHERE dl.provenance = 'DATABASE' AND dl.kind = sg.link_kind AND dl.source_id = sg.asset_id AND dl.target_id = sg.target_id
+          AND dl.created_at >= sg.created_at)))"""
+
+/**
  * Whether what `sg` would change is no longer what it was when it was suggested. A text or origin: its md5 is not `base_hash` (fails
  * closed: one without a base, which no step stores, counts as changed). A classification has no base; it is judged by the asset's
- * history, [CLASSIFICATION_TOUCHED].
+ * history, [CLASSIFICATION_TOUCHED]. A link has none either: [LINK_TOUCHED].
  */
 private const val CHANGED = """(sg.kind IN ('DESCRIPTION', 'ORIGIN', 'ORIGIN_NOTE') AND (sg.base_hash IS NULL OR sg.base_hash <> md5(COALESCE(
     CASE sg.kind WHEN 'DESCRIPTION' THEN a.description WHEN 'ORIGIN_NOTE' THEN a.origin_note WHEN 'ORIGIN' THEN a.origin END, ''))))
-    OR ($CLASSIFICATION_TOUCHED)"""
+    OR ($CLASSIFICATION_TOUCHED) OR ($LINK_TOUCHED)"""
 
 /**
  * Another pending suggestion about the same fact of the same asset that says something else (another action, text, origin or link
  * detail, NULL equal to NULL): of another key, since a key has one. Two keys that suggest the SAME content are not rivals, and a
- * revoked key's row counts.
+ * revoked key's row counts. A link has a second kind of rival, because "add this edge" and "remove that link" have different subjects:
+ * a pending suggestion to add the edge (kind, source, target) that a pending one to remove a link of that edge would take away, or
+ * the reverse, whatever key made it (a key may hold both, once somebody entered the link in between). A pending removal counts only
+ * while its link is still there: once it is gone the removal is already so, and an addition of the edge is nobody's rival.
  */
-private const val HAS_RIVAL = """EXISTS (SELECT 1 FROM suggestions r
+private const val HAS_RIVAL = """(EXISTS (SELECT 1 FROM suggestions r
     WHERE r.status = 'PENDING' AND r.asset_id = sg.asset_id AND r.subject = sg.subject AND r.id <> sg.id
       AND NOT (r.action = sg.action AND r.text_value IS NOT DISTINCT FROM sg.text_value AND r.origin IS NOT DISTINCT FROM sg.origin
         AND r.link_kind IS NOT DISTINCT FROM sg.link_kind AND r.target_id IS NOT DISTINCT FROM sg.target_id
-        AND r.transformation IS NOT DISTINCT FROM sg.transformation AND r.link_id IS NOT DISTINCT FROM sg.link_id))"""
+        AND r.transformation IS NOT DISTINCT FROM sg.transformation AND r.link_id IS NOT DISTINCT FROM sg.link_id))
+    OR (sg.kind = 'LINK' AND EXISTS (SELECT 1 FROM suggestions r
+        WHERE r.status = 'PENDING' AND r.kind = 'LINK' AND r.asset_id = sg.asset_id AND r.target_id = sg.target_id
+          AND r.link_kind = sg.link_kind AND r.action <> sg.action
+          AND (r.action = 'ADD' OR EXISTS (SELECT 1 FROM asset_links rl WHERE rl.id = r.link_id)))))"""
 
 /**
  * THE definition of a pending suggestion's [SuggestionCondition], as a SQL expression over the joins of [SUGGESTION_JOINS]: the

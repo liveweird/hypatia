@@ -6,7 +6,9 @@ import ch.nokillswit.catalog.AssetMetadata
 import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.MAX_DESCRIPTION_LENGTH
 import ch.nokillswit.catalog.MAX_NOTE_LENGTH
+import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.optionalText
+import ch.nokillswit.catalog.requireTransformationFits
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.bool
@@ -25,16 +27,22 @@ import io.ktor.server.plugins.BadRequestException
  * What is refused, with `409` and a problem type that names why (`SuggestionSkipReason.problemType`, the bulk approval's vocabulary),
  * where the bulk approval would have skipped the row and said so: without `force` every condition but `OK` and `ALREADY_SO`; with
  * `force` (which needs the asset's revision as the person saw it) still what no `force` passes: `CLASSIFICATION_GONE`, the asset's
- * limit of classifications (`LIMIT`), a link (until links are suggested) and a suggestion that is not pending.
+ * limit of classifications (`LIMIT`), for a link also `ASSET_REMOVED` (an end that is gone cannot be joined or told apart), and a
+ * suggestion that is not pending.
  *
  * The order of the answers, every one before the next: `400` for a request wrong on its face (`force` without `revision`, a text
  * that is blank or has a control character), `404` (no such suggestion, one replaced, one whose asset is DELETED: all alike, whatever
- * the body), `409` not pending, `400` for an edit that does not fit the kind, `409` link, `409` for what `force` cannot pass (as far
- * as it is known before the write), `409` for a `revision` that is not the asset's, and last `409` for the conditions `force` passes.
+ * the body), `409` not pending, `400` for an edit that does not fit the kind, `409` for what `force` cannot pass (as far as it is
+ * known before the write; for a link also a link that is there already when the person changed it: its own problem type), `409` for a
+ * `revision` that is not the asset's (for a link: its source's, read and not locked), and last `409` for the conditions `force`
+ * passes.
+ *
+ * A link (`approveOneLink`) is applied as the bulk approval applies it (`SuggestionLinkApproval.kt`); the one thing a person may
+ * change is the transformation of a link to add.
  */
 
 /** The fields of an approval that say something: absent means keep. */
-private class Edit(val text: String?, val origin: DataOrigin?)
+private class Edit(val text: String?, val origin: DataOrigin?, val transformation: LinkTransformation?)
 
 private fun SuggestionSkipReason.conflict() = TypedConflictException(message, problemType)
 
@@ -50,11 +58,16 @@ private fun requireFace(request: SuggestionApproveOneRequest): String? {
 
 /**
  * What the person said, judged for the kind of [row] as it would be when typed by hand: a text ([text], from [requireFace]) fits a
- * description or an origin note (its limit), an origin fits an origin, and nothing fits a classification or, until the step that
- * suggests links, a link (so a transformation is refused). A value that is the agent's own is no edit, and is dropped here.
+ * description or an origin note (its limit), an origin fits an origin, a transformation fits a link to add that is DERIVED_FROM,
+ * and nothing fits a classification. A value that is the agent's own is no edit, and is dropped here.
  */
 private fun requireEdit(row: Ready, request: SuggestionApproveOneRequest, text: String?): Edit {
-    if (request.transformation != null) throw BadRequestException("transformation does not fit a ${row.kind} suggestion")
+    if (request.transformation != null) {
+        if (row.kind != SuggestionKind.LINK || row.action != SuggestionAction.ADD) {
+            throw BadRequestException("transformation does not fit a ${row.kind} ${row.action} suggestion")
+        }
+        requireTransformationFits(checkNotNull(row.linkKind), request.transformation)
+    }
     val limit = when (row.kind) {
         SuggestionKind.DESCRIPTION -> MAX_DESCRIPTION_LENGTH
         SuggestionKind.ORIGIN_NOTE -> MAX_NOTE_LENGTH
@@ -65,10 +78,15 @@ private fun requireEdit(row: Ready, request: SuggestionApproveOneRequest, text: 
     if (request.origin != null && row.kind != SuggestionKind.ORIGIN) {
         throw BadRequestException("origin does not fit a ${row.kind} suggestion")
     }
-    return Edit(text?.takeIf { it != row.text }, request.origin?.takeIf { it != row.origin })
+    return Edit(
+        text?.takeIf { it != row.text },
+        request.origin?.takeIf { it != row.origin },
+        request.transformation?.takeIf { it != row.transformation },
+    )
 }
 
-private fun Ready.withEdit(edit: Edit) = copy(text = edit.text ?: text, origin = edit.origin ?: origin)
+private fun Ready.withEdit(edit: Edit) =
+    copy(text = edit.text ?: text, origin = edit.origin ?: origin, transformation = edit.transformation ?: transformation)
 
 /** The confirmed metadata of the asset and its revision, read after its row is locked. */
 private class Current(val metadata: AssetMetadata, val revision: Long)
@@ -135,8 +153,8 @@ internal suspend fun approveOneSuggestion(
     val row = readRows(listOf(id)).singleOrNull() ?: throw NotFoundException("Suggestion $id not found")
     if (id !in lockPendingForDecision(listOf(id))) notPendingOrGone(id)
     val applied = row.withEdit(requireEdit(row, request, text))
-    if (row.kind == SuggestionKind.LINK) throw SuggestionSkipReason.LINK_REFUSED.conflict()
     val raw = judge(listOf(row))[id] ?: SuggestionCondition.ASSET_REMOVED
+    if (row.kind == SuggestionKind.LINK) return approveOneLink(row, applied, raw, request, actingUserId, events)
     val current = readCurrent(row.assetId)
     val condition = effectiveCondition(raw, row, applied, current)
     requireWhatForceCannotPass(row, applied, condition, current)
@@ -149,6 +167,55 @@ internal suspend fun approveOneSuggestion(
     val written = if (condition == SuggestionCondition.ALREADY_SO) null else write(events, listOf(applied), actingUserId, edited)
     markDecided(setOf(id), SuggestionStatus.APPROVED, actingUserId, reason = null, edited = edited)
     return SingleApproval(row.assetId, written?.changed?.isNotEmpty() == true, edited, forced)
+}
+
+/** The conditions `force` carries a person over for a link: what changed since is for them to see, but an end that is gone is not. */
+private val LINK_FORCEABLE = setOf(SuggestionCondition.CHANGED_SINCE, SuggestionCondition.RIVAL)
+
+private fun linkAlreadySo() = TypedConflictException("The link is already there; change it directly", LINK_ALREADY_SO_PROBLEM_TYPE)
+
+/** The revision of the asset [id] as it is now; read, not locked: a link takes no revision, so nothing here waits for an edit. */
+private suspend fun revisionOf(id: UInt): Long =
+    SqlText("SELECT revision FROM assets WHERE id = ").bind(id).rows { it.long("revision") }.single()
+
+/**
+ * Approves one link suggestion whose condition [condition] was read under the locks. The `409`s are the conditions' (the bulk
+ * approval's vocabulary), `force` passes only [LINK_FORCEABLE], and an `ALREADY_SO` row is approved with nothing written and no edit
+ * recorded: the link that is there is not changed by a suggestion. A person who changed the transformation of a link that is there
+ * already is refused instead ([linkAlreadySo]): approving would drop what they asked for. So is one whose edge somebody entered
+ * between the judgement and the insert. A `revision` that is sent is the source's, as for any kind (read, not locked). The person's
+ * transformation, if any, is part of the link that is added, so the history line says it was edited (`suggestionEdited`).
+ */
+private suspend fun approveOneLink(
+    row: Ready,
+    applied: Ready,
+    condition: SuggestionCondition,
+    request: SuggestionApproveOneRequest,
+    actingUserId: UInt,
+    events: EventLog,
+): SingleApproval {
+    val edited = applied != row
+    if (condition == SuggestionCondition.ASSET_REMOVED) {
+        throw TypedConflictException("An end of the link is no longer in its database", SuggestionSkipReason.ASSET_REMOVED.problemType)
+    }
+    if (condition == SuggestionCondition.ALREADY_SO && edited) throw linkAlreadySo()
+    if (request.revision != null && revisionOf(row.assetId) != request.revision) {
+        throw TypedConflictException("Somebody changed this asset in the meantime", REVISION_CHANGED_PROBLEM_TYPE)
+    }
+    val forced = request.force && condition in LINK_FORCEABLE
+    if (!forced) condition.skipReason()?.let { throw it.conflict() }
+    val result = if (condition == SuggestionCondition.ALREADY_SO) null else applyLinks(events, listOf(applied), actingUserId, edited)
+    if (edited && result != null && result.created.isEmpty()) throw linkAlreadySo()
+    markDecided(setOf(row.id), SuggestionStatus.APPROVED, actingUserId, reason = null, edited = edited)
+    return SingleApproval(
+        assetId = row.assetId,
+        changed = result?.changed?.isNotEmpty() == true,
+        edited = edited,
+        forced = forced,
+        metadataChanged = false,
+        linkCreated = result?.created?.singleOrNull(),
+        linkRemoved = result?.removed?.singleOrNull(),
+    )
 }
 
 /**

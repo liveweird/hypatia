@@ -75,8 +75,8 @@ own ones are stored.
 ## Suggestions
 
 An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). A suggestion
-(`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, or one
-classification added or removed (links come later). It is not metadata, and nothing that reads metadata reads the table (lists,
+(`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, one
+classification added or removed, or one link added or removed (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
 filters, effective classifications, the query language, the graph, the overview, duplicate candidates), so an unconfirmed fact never
 looks confirmed. `SuggestionSeparationTest` keeps the table out of all other code (source patterns, not behaviour). A suggestion leaves no history and does not change the asset's revision.
 
@@ -102,16 +102,16 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   with it, and a decision judges with the same text, so a suggestion shown as ready is the one a decision finds ready. A decision
   first takes its locks (the databases `FOR SHARE`, the suggestion rows, the asset rows, the classifications) and evaluates the
   condition in a SEPARATE, later statement of its transaction, which is what makes the answer hold for the write; the rival check
-  reads rows nobody locked, so it is advisory. The first that holds wins: `ASSET_REMOVED` (the asset, or for a link either end, is
-  not ACTIVE), `CLASSIFICATION_GONE` (soft-deleted), `ALREADY_SO` (the catalog already says it, which also settles a text that was
+  reads rows nobody locked, so it is advisory. The first that holds wins: `ASSET_REMOVED` (the asset, or for a link either end, also
+  of a removal, is not ACTIVE), `CLASSIFICATION_GONE` (soft-deleted), `ALREADY_SO` (the catalog already says it, which also settles a text that was
   edited to the suggested one meanwhile; a classification ADD or REMOVE is judged by the asset's OWN marks, never by inherited
-  ones), `CHANGED_SINCE` (a text or origin whose md5 is no longer `base_hash`; **fails closed**: a text or origin suggestion with no
+  ones; the LINK branches are in "Links" below), `CHANGED_SINCE` (a text or origin whose md5 is no longer `base_hash`; **fails closed**: a text or origin suggestion with no
   `base_hash` counts as changed. A classification row is changed when the asset has a `METADATA_CHANGED` event at or after the
   suggestion whose `classifications.added` or `.removed` names THIS classification's key, so a removal that somebody undid is not
   carried out in bulk, and a change of another classification does not count; an event that names `classifications` but lists neither,
   because the lists are withheld when long, counts as touching it. This reads the event encoding (`EventChanges.kt`), and
   `SuggestionApprovalTest` pins it through the real edit path. A classification that was renamed since is not recognised in older
-  events), `RIVAL` (another PENDING row with the same asset and `subject` that says something else: another action, text, origin or link
+  events; a link row has its own, "Links" below), `RIVAL` (another PENDING row with the same asset and `subject` that says something else: another action, text, origin or link
   detail; two keys that say the SAME are no rivals; only another key's row can be one, since a key has one per fact, and a revoked
   key's row still is), `OK`. A decided row has none. `ALREADY_SO` is judged before `RIVAL`: of two contradicting rows the one that is
   already so is marked approved, and the other is judged on its own afterwards, which a bulk approval may then apply.
@@ -143,8 +143,10 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   next time, so a bulk approval never overwrites what somebody changed since and never picks between rivals. Rows of one request are
   judged against the catalog as it is, not as the request would leave it: two rival rows (another action or value) sent together are both `RIVAL`, two rows that say the same are both approved as one change; two
   classifications of one asset that pass the limit of 50 only together are applied removals first, then additions in id order, and the
-  one that does not fit is `LIMIT` (the asset's other facts still go in); the same id twice is one. A suggested link is `LINK_REFUSED`
-  until the step that suggests links approves them. `decided` counts the rows marked approved, `changed` the assets that changed. An
+  one that does not fit is `LIMIT` (the asset's other facts still go in); the same id twice is one. A suggested link is applied as
+  "Links" below says. `decided` counts the rows marked approved; `changed` counts an asset once when the approval gave it a history
+  line: its metadata changed (one event, one revision) or it is an end of a link that was added or removed (one event per link,
+  both ends, no revision), so one link is two. The audit event `asset.metadata_bulk_updated` counts only the first sort. An
   approval and a hand edit of one field meet at the asset row lock: whoever is second sees the other (the approval then finds
   `CHANGED_SINCE`; the hand edit with the revision it read gets `409`).
 - **Approving one** (`POST /api/v1/suggestions/{id}/approve`, `SuggestionService.approveOne`, `SuggestionApproveOne.kt`; any signed-in person):
@@ -152,28 +154,72 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   after them; the same `changeMetadata` call, with the approver as the author. Unlike the bulk approval a refusal is an error, and its
   vocabulary is the bulk approval's: `SuggestionSkipReason` carries the message and the problem `type`
   `urn:hypatia:suggestion-<why>` (stable, listed in the contract), and `SuggestionCondition.skipReason()` is the ONE mapping from a
-  condition to it, so a new condition (links) is added in those two places and the single approval has it. **The edit**: `text`
+  condition to it, so a new condition is added in those two places and the single approval has it. **The edit**: `text`
   (a description or an origin note, judged as when typed by hand, never blank) or `origin` (an origin) replaces the agent's value; an
-  absent or null field keeps it; a field that does not fit the kind is `400` (a classification takes none, a link none until links can
-  be approved; `transformation` is for links). A value equal to the agent's is no edit. The row keeps the agent's content; `edited` is
+  absent or null field keeps it; a field that does not fit the kind is `400` (a classification takes none; a link takes only a
+  `transformation`, and only a link to add that is DERIVED_FROM). A value equal to the agent's is no edit. The row keeps the agent's content; `edited` is
   true only when the applied value differs, and then the history line also has `suggestionEdited` = `true` beside `suggestedBy` (the
   words are the person's). An edited value the catalog already says is approved and changes nothing, whatever the condition of the
   agent's row (a rival is not picked, nothing is overwritten); an agent's value that is already so, replaced by an edit, counts as
   `CHANGED_SINCE` (the person replaces what somebody typed). **`revision`**, the asset's as the person saw it, is checked whenever it
-  is sent (`409` `revision-changed`); **`force`** needs it (`400` otherwise) and carries over `CHANGED_SINCE`, `RIVAL` and
-  `ASSET_REMOVED` and nothing else: never `CLASSIFICATION_GONE` (also under a removed asset), the limit of 50 classifications, a
-  link, a suggestion that is not pending, or an asset that is DELETED. Without `force` only `OK` and `ALREADY_SO` go through. **The
+  is sent, for a link too (`409` `revision-changed`); **`force`** needs it (`400` otherwise) and carries over `CHANGED_SINCE`, `RIVAL` and
+  `ASSET_REMOVED` (not for a link) and nothing else: never `CLASSIFICATION_GONE` (also under a removed asset), the limit of 50
+  classifications, an end of a link that has left its database, a suggestion that is not pending, or an asset that is DELETED. Without `force` only `OK` and `ALREADY_SO` go through. **The
   order of the answers**: `400` for a request wrong on its face (`force` without `revision`, a blank or malformed `text`; no row is
   looked at); `404` (never existed, replaced, taken back, or its asset DELETED: all alike, whatever the body); `409` not pending; `400`
-  for an edit that does not fit the kind; `409` link; `409` for what `force` cannot pass (classification gone, limit); `409` revision
-  changed; `409` for the conditions `force` passes. Approving one of two rivals leaves the other pending, and it then reads
+  for an edit that does not fit the kind; `409` for what `force` cannot pass (classification gone, limit; for a link also a link that
+  is there already when the person changed its transformation: problem type `already-so`, "change it directly", because a suggestion
+  never changes a link that exists and approving would drop what they asked for); `409` revision
+  changed (for a link the source's, read and not locked: a link takes no revision); `409` for the conditions `force` passes. Approving one of two rivals leaves the other pending, and it then reads
   `CHANGED_SINCE` (the field it would replace is another now). An approval with `edited = true` is not an approval of the agent's
   content for what was rejected (below).
+- **Links** (`SuggestedLink`, `SuggestedLinkRemoval`; `SuggestionLinkWrites.kt`, `SuggestionLinkApproval.kt`). A link is a fact about its
+  SOURCE asset and names its other end (`target_id`, and `target_path` as it was). **Subject**: `link:<KIND>:<target id>` to add,
+  `unlink:<link id>` to remove (V11's comment). A symmetric link (DUPLICATES) is stored in one direction, lower id first, by the same
+  `LinkRequest.normalized()` a direct write uses, so it is ONE fact whichever end an agent names first. A removal names the stored
+  link, whose kind, source and target are copied into the row. The note of a link is text: it is the row's `text_value`, judged
+  like any note, and never in a log, an audit event, an error or a condition.
+  - **Validation as a direct write**, all or none, after the databases of EVERY asset the call names (both ends, also of a removal) are
+    shared: `400` for what `linkProblem` says (same ends, other kinds, a table with a column, an end that is unknown or not active) and
+    for a transformation on anything but DERIVED_FROM; `404` for a link to remove that is not
+    there or whose end is not active (it could not be approved), `409` for one the database declares. An edge that is there, whoever
+    entered it or whether the database declares it, is a fact the catalog already says: nothing is stored for it, as for a
+    classification (`unchanged`, or `withdrawn` when the key had it pending), and the call is not refused for it. A link row is read
+    and never locked by `suggest()`.
+  - **Condition branches** (the one fragment): `ASSET_REMOVED` as above. `ALREADY_SO`: a link to add whose edge (kind, source, target) is
+    there, whoever entered or declared it and whatever its note or transformation say (a suggestion never changes a link that exists:
+    that is what editing it is for, and it is what `add_links` does with an existing one); a link to remove whose id is gone (link ids
+    are never reused). `CHANGED_SINCE` (fails closed, the same millisecond counts): the history of the source has a `LINK_ADDED`,
+    `LINK_REMOVED` or `LINK_CHANGED` event at or after the suggestion for this kind, `direction` `OUT` and `otherId`: somebody added
+    and took back the edge, or changed the note or transformation of the link the agent judged; and, for a removal, the database
+    declared the same edge since (a `DATABASE` link created at or after the suggestion: removing the person's row would not make the
+    edge go; a link that was declared before is a known state and does not count). This reads the event encoding (`linkEventParams`),
+    and `SuggestionLinkTest` pins it through the real write path. `RIVAL`, besides a row of the same subject that says something else
+    (another note or transformation): a pending addition of an edge and a pending removal of a link of that edge, of any keys,
+    because their subjects differ and they contradict, the removal counting only while its link still exists (once it is gone the
+    removal is `ALREADY_SO` and an addition of the edge is nobody's rival; the edge's own addition is `ALREADY_SO` whenever the link
+    exists, so it is approved as so and the removal is judged on its own afterwards). A database-owned link never changes owner, so no condition
+    names that case; no new condition was needed.
+  - **Approving** a link (bulk and single) enters it as a person's: `insertLink` / `removeEditableLink` in the same transaction, the
+    approver as author, provenance `USER`, both ends get `LINK_ADDED` / `LINK_REMOVED` with `suggestedBy` (and `suggestionEdited`
+    when the person changed the transformation, single approval only). Rows of one request that make the same link (two keys that
+    suggested the same edge, with the same note and transformation, or the removal of one link) make it ONCE and every one of them is
+    approved. Removals first in the order of the link ids, then additions in the order of their edges, whatever the order of the
+    suggestions: see the lock order in `persistence.md`. An approved link takes no revision (a `revision` that is sent is still
+    checked against the source's). Insertion is `ON CONFLICT DO NOTHING`: when somebody entered the edge between the judgement and
+    the insert (another approval, a hand-made link), the rows are approved, nothing is written and nothing is counted. A pending
+    removal and a pending addition of one edge in one request: the one that is already so is approved and the other is skipped
+    `RIVAL` (see `RIVAL`; judged on its own next time); of two unrelated ones both are applied.
+  - **Audit**: approving emits `link.created` / `link.deleted` per link with the ids `LinkRoutes` emits them with, besides
+    `suggestion.approved`; `asset.metadata_bulk_updated` and `asset.metadata_updated` only for metadata.
+  - **Closure**: `closeSuggestionsOfDatabase` covers the target's database as well as the source's; what remains of a link whose other
+    end is gone is listed closed, with a null `target` and the remembered `suggestedTargetPath`.
 - **A service account never decides**: `requireHumanDecider` runs first in the service, for whoever calls and before anything is read or the
   request is judged, so a service account calling the service gets `403` even for a request that is a `400` for a person. Over HTTP only
   people arrive (no route a key can reach calls it), so the route's `400`s are the ones for a request body.
 - **What was rejected stays refused, until a person approves it.** `suggest()` compares each fact with the REJECTED rows of the same asset
-  and fact (`subject`), of any key, with the same action and value. **The newest decision wins**: a rejection no longer counts once a
+  and fact (`subject`), of any key, with the same action and value (for a link: its transformation, never its note, which is words
+  about the link and not part of what was said no to; a key's own pending row with another note is still a correction). **The newest decision wins**: a rejection no longer counts once a
   person APPROVED the same content (same asset, subject, action, value) after it, so an agent that asks again is not refused; an
   approval a person edited first (`edited = true`) does not count, because they did not approve that content. A rejection after the
   approval counts again. (Ordered by when decided, by id within one millisecond.) The same content is not stored and comes back in `SuggestOutcome.refused` with the newest

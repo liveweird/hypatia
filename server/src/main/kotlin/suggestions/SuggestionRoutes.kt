@@ -62,8 +62,9 @@ fun Application.configureSuggestionRoutes() {
             post<SuggestionsResource.Approve> {
                 val caller = call.caller()
                 val request = call.receive<SuggestionApproveRequest>()
-                val response = suggestions.approve(request.ids, caller.userId)
-                // Counts only: what was suggested is never in an event. A call that decided nothing changed nothing.
+                val approval = suggestions.approve(request.ids, caller.userId)
+                val response = approval.response
+                // Counts and ids only: what was suggested is never in an event. A call that decided nothing changed nothing.
                 if (response.decided > 0) {
                     audit(
                         "suggestion.approved",
@@ -73,14 +74,17 @@ fun Application.configureSuggestionRoutes() {
                         "skipped" to response.skipped.size,
                     )
                 }
-                if (response.changed > 0) {
+                if (approval.metadataChanged > 0) {
                     audit(
                         "asset.metadata_bulk_updated",
                         "byUserId" to caller.userId.toLong(),
-                        "assets" to response.changed,
-                        "changed" to response.changed,
+                        "assets" to approval.metadataChanged,
+                        "changed" to approval.metadataChanged,
                     )
                 }
+                // The events `LinkRoutes` emits for the same writes.
+                approval.linksCreated.forEach { audit("link.created", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
+                approval.linksRemoved.forEach { audit("link.deleted", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
                 call.respond(response)
             }
             post<SuggestionsResource.Id.Approve> { route ->
@@ -98,9 +102,11 @@ fun Application.configureSuggestionRoutes() {
                     "edited" to approval.edited,
                     "forced" to approval.forced,
                 )
-                if (approval.changed) {
+                if (approval.metadataChanged) {
                     audit("asset.metadata_updated", "byUserId" to caller.userId.toLong(), "assetId" to approval.assetId.toLong())
                 }
+                approval.linkCreated?.let { audit("link.created", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
+                approval.linkRemoved?.let { audit("link.deleted", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
                 call.respond(HttpStatusCode.NoContent)
             }
             get<SuggestionsResource> {

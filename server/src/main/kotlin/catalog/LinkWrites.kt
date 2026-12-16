@@ -4,8 +4,10 @@ import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.text
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.statements.UpdateBuilder
 import org.jetbrains.exposed.v1.r2dbc.deleteWhere
 import org.jetbrains.exposed.v1.r2dbc.insert
 
@@ -24,49 +26,121 @@ internal fun linkProblem(link: LinkRequest, ends: Map<UInt, AssetRef>): String? 
     return listOf(source, target).firstOrNull { it.state != AssetState.ACTIVE }?.let { "${it.path} is no longer in its database" }
 }
 
+/** Who says this edge already: the provenance of every stored link with the link's kind, source and target (none when it is new). */
+internal suspend fun existingLinkProvenance(link: LinkRequest): Set<LinkProvenance> =
+    SqlText("SELECT provenance FROM asset_links WHERE kind = ").bind(link.kind.name)
+        .sql(" AND source_id = ").bind(link.sourceId).sql(" AND target_id = ").bind(link.targetId)
+        .rows { LinkProvenance.valueOf(it.text("provenance")) }.toSet()
+
+internal const val DATABASE_DECLARES_LINK = "The database already declares this link"
+
+/** Why a link a database declared cannot be removed here. */
+internal const val LINK_FROM_DATABASE = "The link comes from the database: change it there and import the schema again"
+
 /** Why the link cannot be created because it is already there; null when it is new. */
 internal suspend fun existingLinkConflict(link: LinkRequest): String? {
-    val provenance = SqlText("SELECT provenance FROM asset_links WHERE kind = ").bind(link.kind.name)
-        .sql(" AND source_id = ").bind(link.sourceId).sql(" AND target_id = ").bind(link.targetId)
-        .rows { LinkProvenance.valueOf(it.text("provenance")) }
+    val provenance = existingLinkProvenance(link)
     return when {
-        LinkProvenance.DATABASE in provenance -> "The database already declares this link"
+        LinkProvenance.DATABASE in provenance -> DATABASE_DECLARES_LINK
         provenance.isNotEmpty() -> DUPLICATE_LINK
         else -> null
     }
 }
 
-/** Stores the link and writes its history for both ends; [ends] holds both of its assets. Returns the id. */
+/**
+ * Stores the link and writes its history for both ends; [ends] holds both of its assets. Returns the id. [eventParams] are added to
+ * the params of both history lines (the keys of the link itself are never overwritten). An edge that exists already (somebody's
+ * entered link, as the unique index `uq_asset_links_edge` sees it) fails with the duplicate `409`: a direct write says so.
+ */
 internal suspend fun insertLink(
     events: EventLog,
     link: LinkRequest,
     ends: Map<UInt, AssetRef>,
     provenance: LinkProvenance,
     actingUserId: UInt,
+    eventParams: Map<String, String> = emptyMap(),
 ): UInt {
-    val source = ends.getValue(link.sourceId)
-    val target = ends.getValue(link.targetId)
-    val id = AssetLinks.insert {
-        it[kind] = link.kind
-        it[sourceId] = link.sourceId
-        it[targetId] = link.targetId
-        it[sourceTableId] = source.tableId ?: source.id
-        it[targetTableId] = target.tableId ?: target.id
-        it[AssetLinks.provenance] = provenance
-        it[transformation] = link.transformation
-        it[note] = link.note
-        it[createdBy] = actingUserId
-        it[createdAt] = System.currentTimeMillis()
-    }[AssetLinks.id].value
-    recordLink(events, AssetEventType.LINK_ADDED, link.kind, source, target, link.transformation, actingUserId)
+    val id = AssetLinks.insert { it.fillLink(link, ends, provenance, actingUserId) }[AssetLinks.id].value
+    recordLink(events, link, ends, actingUserId, eventParams)
     return id
 }
 
-/** Deletes a link people or agents entered and writes its history for both ends; `404` when there is none, `409` for a database's. */
-internal suspend fun removeEditableLink(events: EventLog, id: UInt, actingUserId: UInt) {
+/**
+ * [insertLink] for a writer that has no business with a duplicate: an edge somebody entered meanwhile (the unique index, which makes
+ * this insert wait for another transaction's uncommitted one and then see it) stores nothing and writes no history, and the result
+ * is null: the catalog says it already. A caller that judged the edge new under its locks meets this only when a direct write or
+ * another approval of the same edge went first.
+ */
+internal suspend fun insertLinkIfNew(
+    events: EventLog,
+    link: LinkRequest,
+    ends: Map<UInt, AssetRef>,
+    provenance: LinkProvenance,
+    actingUserId: UInt,
+    eventParams: Map<String, String> = emptyMap(),
+): UInt? {
+    val source = ends.getValue(link.sourceId)
+    val target = ends.getValue(link.targetId)
+    // Plain SQL: Exposed's `insertIgnore` does not read the id back, and an insert that did nothing must be told from one that did.
+    val insert = SqlText(
+        "INSERT INTO asset_links (kind, source_id, target_id, source_table_id, target_table_id, provenance, transformation, note, " +
+            "created_by, created_at) VALUES (",
+    ).bind(link.kind.name).sql(", ").bind(link.sourceId).sql(", ").bind(link.targetId)
+        .sql(", ").bind(source.tableId ?: source.id).sql(", ").bind(target.tableId ?: target.id)
+        .sql(", ").bind(provenance.name).sql(", ")
+    link.transformation?.let { insert.bind(it.name) } ?: insert.sql("NULL")
+    insert.sql(", ")
+    link.note?.let { insert.bind(it) } ?: insert.sql("NULL")
+    insert.sql(", ").bind(actingUserId).sql(", ").bind(System.currentTimeMillis()).sql(") ON CONFLICT DO NOTHING RETURNING id")
+    val id = insert.rows { it.id("id") }.singleOrNull() ?: return null
+    recordLink(events, link, ends, actingUserId, eventParams)
+    return id
+}
+
+private fun UpdateBuilder<*>.fillLink(link: LinkRequest, ends: Map<UInt, AssetRef>, provenance: LinkProvenance, actingUserId: UInt) {
+    val source = ends.getValue(link.sourceId)
+    val target = ends.getValue(link.targetId)
+    this[AssetLinks.kind] = link.kind
+    this[AssetLinks.sourceId] = link.sourceId
+    this[AssetLinks.targetId] = link.targetId
+    this[AssetLinks.sourceTableId] = source.tableId ?: source.id
+    this[AssetLinks.targetTableId] = target.tableId ?: target.id
+    this[AssetLinks.provenance] = provenance
+    this[AssetLinks.transformation] = link.transformation
+    this[AssetLinks.note] = link.note
+    this[AssetLinks.createdBy] = actingUserId
+    this[AssetLinks.createdAt] = System.currentTimeMillis()
+}
+
+private suspend fun recordLink(
+    events: EventLog,
+    link: LinkRequest,
+    ends: Map<UInt, AssetRef>,
+    actingUserId: UInt,
+    eventParams: Map<String, String>,
+) = recordLink(
+    events, AssetEventType.LINK_ADDED, link.kind, ends.getValue(link.sourceId), ends.getValue(link.targetId), link.transformation,
+    actingUserId, eventParams,
+)
+
+/**
+ * Deletes a link people or agents entered and writes its history for both ends (with [eventParams] added, as [insertLink]); `404` when
+ * there is none, `409` for a database's.
+ */
+internal suspend fun removeEditableLink(events: EventLog, id: UInt, actingUserId: UInt, eventParams: Map<String, String> = emptyMap()) {
     val (link, source, target) = editableLink(id)
     AssetLinks.deleteWhere { AssetLinks.id eq id }
-    recordLink(events, AssetEventType.LINK_REMOVED, link.kind, source, target, link.transformation, actingUserId)
+    recordLink(events, AssetEventType.LINK_REMOVED, link.kind, source, target, link.transformation, actingUserId, eventParams)
+}
+
+/**
+ * The link rows [ids], `FOR UPDATE OF l` in id order, those that are there; for a caller that must judge them under the lock before it
+ * changes any of them, and takes more than one (two callers that took the same rows in another order would wait for each other). The
+ * caller shares the databases of their ends first, as [editableLink] does.
+ */
+internal suspend fun lockLinkRows(ids: Collection<UInt>): Set<UInt> {
+    if (ids.isEmpty()) return emptySet()
+    return SqlText("SELECT id FROM asset_links WHERE id = ").bindAnyId(ids).sql(" ORDER BY id FOR UPDATE").rows { it.id("id") }.toSet()
 }
 
 /** The link and its ends, locked; `404` when there is none, `409` when the database owns it. */
@@ -75,7 +149,7 @@ internal suspend fun editableLink(id: UInt): Triple<StoredLink, AssetRef, AssetR
     shareDatabasesOf(listOf(found.sourceId, found.targetId))
     val link = storedLink(id, lock = true) ?: throw NotFoundException("Link not found")
     if (link.provenance == LinkProvenance.DATABASE) {
-        throw ConflictException("The link comes from the database: change it there and import the schema again")
+        throw ConflictException(LINK_FROM_DATABASE)
     }
     val ends = assetRefs(listOf(link.sourceId, link.targetId))
     return Triple(link, ends.getValue(link.sourceId), ends.getValue(link.targetId))
@@ -90,8 +164,9 @@ internal suspend fun recordLink(
     target: AssetRef,
     transformation: LinkTransformation?,
     actingUserId: UInt,
+    eventParams: Map<String, String> = emptyMap(),
 ) {
     for ((asset, other, direction) in listOf(Triple(source, target, "OUT"), Triple(target, source, "IN"))) {
-        events.createInTransaction(asset.id, actingUserId, type.name, linkEventParams(kind, direction, other, transformation))
+        events.createInTransaction(asset.id, actingUserId, type.name, eventParams + linkEventParams(kind, direction, other, transformation))
     }
 }

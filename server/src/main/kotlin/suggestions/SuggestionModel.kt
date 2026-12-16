@@ -4,6 +4,7 @@ import ch.nokillswit.catalog.AssetRef
 import ch.nokillswit.catalog.ClassificationRef
 import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.infra.paging.PageResponse
 import kotlinx.serialization.Serializable
@@ -17,7 +18,7 @@ import kotlinx.serialization.Serializable
 /** How many suggestions one key may have waiting; beyond it a call is a `409`, so one runaway agent cannot bury the reviewers. */
 const val MAX_PENDING_PER_KEY = 2_000
 
-/** [LINK] is stored from the step that suggests links on; the list already speaks it. */
+/** [LINK] adds a link between two assets or removes one that people or agents entered. */
 enum class SuggestionKind { DESCRIPTION, ORIGIN, ORIGIN_NOTE, CLASSIFICATION, LINK }
 
 enum class SuggestionAction { SET, CLEAR, ADD, REMOVE }
@@ -26,21 +27,33 @@ enum class SuggestionAction { SET, CLEAR, ADD, REMOVE }
 enum class SuggestionStatus { PENDING, APPROVED, REJECTED, OBSOLETE }
 
 /**
- * One proposed fact about one asset. A text arrives as the agent wrote it and is judged like the same text typed by hand (limits,
- * control characters); a blank one proposes to clear the field.
+ * One proposed fact. A text arrives as the agent wrote it and is judged like the same text typed by hand (limits, control
+ * characters); a blank one proposes to clear the field.
  */
-sealed interface SuggestedFact {
+sealed interface SuggestedFact
+
+/** A fact about the metadata of one asset. */
+sealed interface SuggestedMetadata : SuggestedFact {
     val assetId: UInt
 }
 
-data class SuggestedDescription(override val assetId: UInt, val text: String?) : SuggestedFact
+data class SuggestedDescription(override val assetId: UInt, val text: String?) : SuggestedMetadata
 
-data class SuggestedOrigin(override val assetId: UInt, val origin: DataOrigin?) : SuggestedFact
+data class SuggestedOrigin(override val assetId: UInt, val origin: DataOrigin?) : SuggestedMetadata
 
-data class SuggestedOriginNote(override val assetId: UInt, val text: String?) : SuggestedFact
+data class SuggestedOriginNote(override val assetId: UInt, val text: String?) : SuggestedMetadata
 
 /** [add] proposes to give the asset the classification, otherwise to take it off. */
-data class SuggestedClassification(override val assetId: UInt, val classificationId: UInt, val add: Boolean) : SuggestedFact
+data class SuggestedClassification(override val assetId: UInt, val classificationId: UInt, val add: Boolean) : SuggestedMetadata
+
+/**
+ * A link to add, judged like the same link entered by hand (`LinkRequest.normalized`, what a link may join, a link that is there
+ * already). A DUPLICATES link is one fact whichever end is named first; its note is text like any other.
+ */
+data class SuggestedLink(val link: LinkRequest) : SuggestedFact
+
+/** A link people or agents entered, to be removed; one a database declares cannot be (`409`), one that is not there is a `404`. */
+data class SuggestedLinkRemoval(val linkId: UInt) : SuggestedFact
 
 /**
  * What one call did, in facts: [suggested] stored (a correction counts, and replaces the key's row), [unchanged] needed nothing
@@ -73,13 +86,16 @@ data class SuggestionRefusal(
 /**
  * Whether a PENDING suggestion could be approved now, computed from the catalog every time and never stored (the one definition is
  * `SUGGESTION_CONDITION` in `SuggestionReads.kt`; the first that holds wins, in this order of seriousness):
- * - [ASSET_REMOVED] the asset (for a link, either end) is no longer active;
+ * - [ASSET_REMOVED] the asset (for a link, either end, also of a removal) is no longer active;
  * - [CLASSIFICATION_GONE] the classification was deleted;
- * - [ALREADY_SO] the catalog already says it;
+ * - [ALREADY_SO] the catalog already says it (for a link: an edge to add is there, whoever entered it and whatever its note or
+ *   transformation say; a link to remove is gone);
  * - [CHANGED_SINCE] a text or an origin changed after the suggestion was made, so it would replace something else; or the asset's
- *   history says somebody gave or took this very classification since, even if it is as it was now;
- * - [RIVAL] another pending suggestion is about the same fact of the same asset; only another key's row can be, because a key has
- *   one pending row per fact. A revoked key's row still is one;
+ *   history says somebody gave or took this very classification since, even if it is as it was now; or, for a link, somebody added,
+ *   changed or removed this very edge since, or (for a removal) the database has declared it since;
+ * - [RIVAL] another pending suggestion is about the same fact of the same asset (for a link: to add the edge that a pending removal
+ *   would take away, or the reverse); only another key's row can be one of the same fact, because a key has one pending row per
+ *   fact. A revoked key's row still is one;
  * - [OK] none of those.
  */
 enum class SuggestionCondition { OK, ASSET_REMOVED, CLASSIFICATION_GONE, ALREADY_SO, CHANGED_SINCE, RIVAL }
@@ -139,12 +155,12 @@ data class SuggestionApproveRequest(val ids: List<UInt>)
 /**
  * Why a suggestion of a decision was left as it was; a person never learns which of the ways it stopped waiting ([NOT_PENDING]).
  * The next four are the [SuggestionCondition] that kept an approval from applying it (`SuggestionCondition.skipReason()` is the ONE
- * mapping); [LIMIT] is the asset's 50 classifications; [LINK_REFUSED] is every suggested link, which no step can approve yet (the step
- * that suggests links replaces it with the reasons a link is refused for).
+ * mapping); [LIMIT] is the asset's 50 classifications.
  *
  * The same words are what approving ONE suggestion refuses with, as a `409` whose problem `type` is [problemType]
  * (`urn:hypatia:suggestion-<name in lower case, with dashes>`) and whose text is [message]: a new reason is therefore added here and
- * nowhere else. The one more `409` of that route, a stale revision, is `REVISION_CHANGED_PROBLEM_TYPE`.
+ * nowhere else. The two more `409`s of that route are a stale revision (`REVISION_CHANGED_PROBLEM_TYPE`) and a changed link that is
+ * there already (`LINK_ALREADY_SO_PROBLEM_TYPE`).
  */
 enum class SuggestionSkipReason(val message: String) {
     NOT_PENDING("This suggestion is not pending any more"),
@@ -153,7 +169,6 @@ enum class SuggestionSkipReason(val message: String) {
     ASSET_REMOVED("The asset is no longer in its database; approve over it with force"),
     CLASSIFICATION_GONE("The classification was deleted"),
     LIMIT("The asset would have more classifications than it may"),
-    LINK_REFUSED("A suggested link cannot be approved yet"),
     ;
 
     val problemType: String get() = "urn:hypatia:suggestion-" + name.lowercase().replace('_', '-')
@@ -162,22 +177,31 @@ enum class SuggestionSkipReason(val message: String) {
 /** The problem `type` of approving one suggestion with a `revision` that is not the asset's any more. */
 const val REVISION_CHANGED_PROBLEM_TYPE = "urn:hypatia:suggestion-revision-changed"
 
+/**
+ * The problem `type` of approving one link suggestion with a change of its transformation when the link is there already: a
+ * suggestion never changes a link that exists, so approving would drop what the person asked for.
+ */
+const val LINK_ALREADY_SO_PROBLEM_TYPE = "urn:hypatia:suggestion-already-so"
+
 @Serializable
 data class SuggestionSkip(val id: UInt, val why: SuggestionSkipReason)
 
 /**
  * What a decision did: how many suggestions it [decided], how many assets it [changed] (always 0 for a rejection) and the ids it
- * [skipped], each once, in the order they were sent. A partial outcome is a `200`.
+ * [skipped], each once, in the order they were sent. An asset counts once as changed when it got a history line from the decision:
+ * its metadata changed (one line, one revision), or it is an end of a link that was added or removed (one line per link, both ends,
+ * no revision). A partial outcome is a `200`.
  */
 @Serializable
 data class SuggestionDecisionResponse(val decided: Int, val changed: Int, val skipped: List<SuggestionSkip>)
 
 /**
  * What a person says to approve ONE suggestion, perhaps changing it first. A field left out (or null) keeps what the agent suggested;
- * [text] is for a description or an origin note, [origin] for an origin (a [transformation] is for a link, which cannot be approved
- * yet), and one that does not fit the suggestion's kind is a `400`. A [text] that is blank is a `400` too: clearing a field is the
- * agent's to suggest, a person rejects that. A value equal to the agent's is no edit. [force] approves over `CHANGED_SINCE`, `RIVAL`
- * and `ASSET_REMOVED` and needs the asset's [revision] as the person saw it; a [revision] that is sent is checked with or without it.
+ * [text] is for a description or an origin note, [origin] for an origin, [transformation] for a link to add that is DERIVED_FROM, and
+ * one that does not fit the suggestion's kind is a `400`. A [text] that is blank is a `400` too: clearing a field is the agent's to
+ * suggest, a person rejects that. A value equal to the agent's is no edit. [force] approves over `CHANGED_SINCE`, `RIVAL` and, for
+ * what is not a link, `ASSET_REMOVED`, and needs the asset's [revision] as the person saw it; a [revision] that is sent is checked
+ * with or without it, except for a link, which does not change the asset's revision.
  */
 @Serializable
 data class SuggestionApproveOneRequest(
@@ -188,6 +212,29 @@ data class SuggestionApproveOneRequest(
     val revision: Long? = null,
 )
 
-/** What approving one suggestion did, for its audit event: whether the asset [changed], whether the value was [edited] by the person,
- * and whether [forced] carried it over a condition that would have refused it. */
-data class SingleApproval(val assetId: UInt, val changed: Boolean, val edited: Boolean, val forced: Boolean)
+/**
+ * What approving one suggestion did, for its audit events: whether anything [changed] (the asset's metadata, or a link), whether the
+ * value was [edited] by the person, and whether [forced] carried it over a condition that would have refused it. A link that was
+ * added or removed is named ([linkCreated], [linkRemoved]) for the audit event `LinkRoutes` emits for it too; [metadataChanged] is
+ * the other sort of change.
+ */
+data class SingleApproval(
+    val assetId: UInt,
+    val changed: Boolean,
+    val edited: Boolean,
+    val forced: Boolean,
+    val metadataChanged: Boolean = changed,
+    val linkCreated: UInt? = null,
+    val linkRemoved: UInt? = null,
+)
+
+/**
+ * What an approval did besides its answer, for the audit events of its caller: how many assets had their metadata changed, and the
+ * links it added and removed (each by its id; the answer's `changed` counts the ends of those links too).
+ */
+data class Approval(
+    val response: SuggestionDecisionResponse,
+    val metadataChanged: Int,
+    val linksCreated: List<UInt>,
+    val linksRemoved: List<UInt>,
+)

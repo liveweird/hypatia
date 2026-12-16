@@ -60,13 +60,17 @@ internal suspend fun HttpClient.eventCount(asset: UInt) = assetEvents(asset).siz
 internal suspend fun HttpClient.lastEvent(asset: UInt) = assetEvents(asset).first()
 
 /**
- * Waits until the clock has passed the millisecond of the newest history event, so that what is done next is strictly later. A
- * classification suggestion is judged by the events at or after it (same millisecond included, to fail closed), so a test that edits
- * by hand and then suggests must not do both within one millisecond. Polls the clock; nothing is slept for a fixed time.
+ * Waits until the clock has passed the millisecond of the newest history event and of the newest link, so that what is done next is
+ * strictly later. A classification or link suggestion is judged by the events (and, for a removal, the links a database declared) at
+ * or after it (same millisecond included, to fail closed), so a test that edits by hand and then suggests must not do both within
+ * one millisecond. Polls the clock; nothing is slept for a fixed time.
  */
 internal suspend fun settle() {
     val newest = suspendTransaction(sharedDatabaseForTests()) {
-        SqlText("SELECT COALESCE(max(created_at), 0) AS newest FROM asset_events").rows { it.long("newest") }.single()
+        SqlText(
+            "SELECT GREATEST((SELECT COALESCE(max(created_at), 0) FROM asset_events), " +
+                "(SELECT COALESCE(max(created_at), 0) FROM asset_links)) AS newest",
+        ).rows { it.long("newest") }.single()
     }
     while (System.currentTimeMillis() <= newest) delay(1)
 }

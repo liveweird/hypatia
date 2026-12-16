@@ -406,31 +406,6 @@ class SuggestionApproveOneTest {
     }
 
     @Test
-    fun `a suggested link is a 409 until links can be approved, and an edit of its transformation is a 400`() = testApplication {
-        shop { shop ->
-            withSuggestingKey { key ->
-                val email = shop.asset("customers.email").id
-                val name = shop.asset("customers.name").id
-                executeSql(
-                    """INSERT INTO suggestions (client_id, suggested_by, asset_id, asset_path, kind, action, subject, link_kind, target_id,
-                           target_path, status, created_at)
-                       VALUES (${key.clientId}, ${key.serviceUserId}, $email, 'p', 'LINK', 'ADD', 'link:DUPLICATES:$name', 'DUPLICATES',
-                           $name, 'q', 'PENDING', 1)""",
-                )
-                val id = key.ids().single()
-                val person = reviewer().client
-
-                person.approveOne(id).assertRefused(HttpStatusCode.Conflict, "link-refused")
-                val forced = SuggestionApproveOneRequest(force = true, revision = 1)
-                person.approveOne(id, forced).assertRefused(HttpStatusCode.Conflict, "link-refused")
-                val retyped = SuggestionApproveOneRequest(transformation = LinkTransformation.COPY)
-                person.approveOne(id, retyped).assertRefused(HttpStatusCode.BadRequest)
-                assertEquals("PENDING", stored(id).status)
-            }
-        }
-    }
-
-    @Test
     fun `a classification that would pass the limit of 50 is a 409, forced or not`() = testApplication {
         shop { shop ->
             withSuggestingKey { key ->

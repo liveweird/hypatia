@@ -32,10 +32,11 @@ class SuggestionService(private val database: R2dbcDatabase, private val maxPend
 
     /**
      * Approves the pending suggestions among [ids] as the person [actingUserId], who becomes the author of what is entered
-     * (`SuggestionApproval.kt` says what is applied, what is only marked and what is left). A service account is refused first,
-     * whatever the call says; an id that is not pending, or a suggestion that cannot be applied, is in the answer and never an error.
+     * (`SuggestionApproval.kt` says what is applied, what is only marked and what is left; `SuggestionLinkApproval.kt` how a link
+     * is). A service account is refused first, whatever the call says; an id that is not pending, or a suggestion that cannot be
+     * applied, is in the answer and never an error.
      */
-    suspend fun approve(ids: List<UInt>, actingUserId: UInt): SuggestionDecisionResponse =
+    suspend fun approve(ids: List<UInt>, actingUserId: UInt): Approval =
         suspendTransaction(database) { approveSuggestions(ids, actingUserId, events) }
 
     /**
