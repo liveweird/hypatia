@@ -74,6 +74,7 @@
   },
   "pin": {
     "table": "Table:",
+    "asset": "Asset:",
     "key": "Key:",
     "remove": "Stop filtering by {{name}}",
     "onlyTable": "Only suggestions for {{name}}",
@@ -254,5 +255,23 @@
     "nothingReady": "Nothing selected is ready to approve, so nothing was sent.",
     "cannotApprove": "This suggestion needs a closer look and cannot be approved from here, so nothing was sent. It can be rejected.",
     "cannotEdit": "This suggestion cannot be edited."
+  },
+  "card": {
+    "count_one": "{{formatted}} waiting for a decision",
+    "count_other": "{{formatted}} waiting for a decision",
+    "hint": "Agents suggested these. None of it is part of the catalog until a person approves it.",
+    "list": "Suggestions for this asset",
+    "tryAgain": "Try again.",
+    "shown": "Showing {{shown}} of {{total}}.",
+    "reviewAll": "Review all of them on the Suggestions page"
+  },
+  "below": {
+    "table_one": "{{formatted}} suggestion is waiting for the columns of this table.",
+    "table_other": "{{formatted}} suggestions are waiting for the columns of this table.",
+    "schema_one": "{{formatted}} suggestion is waiting for the tables and columns in this schema.",
+    "schema_other": "{{formatted}} suggestions are waiting for the tables and columns in this schema.",
+    "database_one": "{{formatted}} suggestion is waiting for what is in this database.",
+    "database_other": "{{formatted}} suggestions are waiting for what is in this database.",
+    "review": "Review"
   }
 }

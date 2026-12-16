@@ -62,16 +62,22 @@ function ClassificationChange({ classification, removing }: { classification: Cl
   );
 }
 
-/** A link to add or remove: how it reads from the asset, where it leads, what the agent says happens to the data, and its note. */
-function LinkChange({ suggestion, disclosure }: { suggestion: Suggestion; disclosure?: TextDisclosure }) {
+/**
+ * A link to add or remove: how it reads from the asset, where it leads, what the agent says happens to the data, and its note. A link
+ * is about its source and names its target; `viewpoint` is the asset whose page shows it, and when that is the target the link reads
+ * from there ("Referenced by", and the source is where it leads).
+ */
+function LinkChange({ suggestion, disclosure, viewpoint }: { suggestion: Suggestion; disclosure?: TextDisclosure; viewpoint?: number }) {
   const { t } = useTranslation();
-  const { linkKind, target, transformation, text } = suggestion;
+  const { linkKind, transformation, text } = suggestion;
+  const incoming = viewpoint !== undefined && suggestion.asset.id !== viewpoint && suggestion.target?.id === viewpoint;
+  const target = incoming ? suggestion.asset : suggestion.target;
   return (
     <Stack gap={4}>
       <Group gap={6} wrap="wrap">
         {linkKind && (
           <Text size="sm" fw={500}>
-            {t(RELATION_LABELS[relationOf(linkKind, true)])}
+            {t(RELATION_LABELS[relationOf(linkKind, !incoming)])}
           </Text>
         )}
         {target ? (
@@ -102,7 +108,16 @@ function LinkChange({ suggestion, disclosure }: { suggestion: Suggestion; disclo
  * What a suggestion would change, in words: the action, the proposed value exactly as the agent wrote it (`RawText`, never rendered
  * as Markdown) and, below it, what is there now.
  */
-export default function SuggestionChange({ suggestion, disclosure }: { suggestion: Suggestion; disclosure?: TextDisclosure }) {
+export default function SuggestionChange({
+  suggestion,
+  disclosure,
+  viewpoint,
+}: {
+  suggestion: Suggestion;
+  disclosure?: TextDisclosure;
+  /** The asset whose page shows the suggestion, when that is not the one it is about (the target of a link). */
+  viewpoint?: number;
+}) {
   const { t } = useTranslation();
   const { kind, action } = suggestion;
   const setting = action === "SET";
@@ -118,7 +133,7 @@ export default function SuggestionChange({ suggestion, disclosure }: { suggestio
       {kind === "CLASSIFICATION" && suggestion.classification && (
         <ClassificationChange classification={suggestion.classification} removing={action === "REMOVE"} />
       )}
-      {kind === "LINK" && <LinkChange suggestion={suggestion} disclosure={disclosure} />}
+      {kind === "LINK" && <LinkChange suggestion={suggestion} disclosure={disclosure} viewpoint={viewpoint} />}
       <Now suggestion={suggestion} />
     </Stack>
   );

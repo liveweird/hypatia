@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useDebouncedValue } from "@mantine/hooks";
+import type { Asset } from "../api/assets";
 import {
   SUGGESTION_CONDITIONS,
   SUGGESTION_KINDS,
@@ -10,14 +11,14 @@ import {
   type SuggestionStatus,
 } from "../api/suggestions";
 import { clearFilters } from "./useAssetFilters";
-import { isFilterText, isOneOf, isOneOfOrNull, useStoredState } from "./useStoredState";
+import { isFilterText, isOneOf, isOneOfOrNull, useStoredState, writeStoredJson } from "./useStoredState";
 
 /** The settings namespace of the page. */
 export const SUGGESTIONS_SETTINGS_KEY = "suggestions";
 
 const isIdOrNull = (value: unknown): value is number | null => value === null || Number.isInteger(value);
 
-/** A table or a key the list was narrowed to from a row: its id for the API, its name for the chip that undoes it. */
+/** A table, an asset or a key the list was narrowed to from a row: its id for the API, its name for the chip that undoes it. */
 export type Pin = { id: number; label: string };
 const isPinOrNull = (value: unknown): value is Pin | null =>
   value === null ||
@@ -26,6 +27,28 @@ const isPinOrNull = (value: unknown): value is Pin | null =>
 /** For a link to the list that should open on what waits: forgets every remembered filter, the status included (it defaults to waiting). */
 export function showWaitingSuggestions() {
   clearFilters(SUGGESTIONS_SETTINGS_KEY);
+}
+
+
+/**
+ * For the link of an asset's page to all of what is suggested about it: forgets every remembered filter (the status included, it
+ * defaults to waiting) and pins the asset itself, which the API finds by either end of a link.
+ */
+export function showSuggestionsOf(asset: Pick<Asset, "id" | "path">) {
+  clearFilters(SUGGESTIONS_SETTINGS_KEY);
+  writeStoredJson(`${SUGGESTIONS_SETTINGS_KEY}.filter.asset`, { id: asset.id, label: asset.path } satisfies Pin);
+}
+
+/**
+ * For the link of a table, a schema or a database to what waits for what is in it: forgets every remembered filter and narrows by
+ * the table pin, or by database and schema.
+ */
+export function showSuggestionsBeneath(asset: Pick<Asset, "kind" | "id" | "path" | "databaseId">) {
+  clearFilters(SUGGESTIONS_SETTINGS_KEY);
+  const filter = (name: string, value: unknown) => writeStoredJson(`${SUGGESTIONS_SETTINGS_KEY}.filter.${name}`, value);
+  if (asset.kind === "TABLE") return filter("table", { id: asset.id, label: asset.path } satisfies Pin);
+  filter("databaseId", asset.databaseId);
+  if (asset.kind === "SCHEMA") filter("schemaId", asset.id);
 }
 
 /**
@@ -46,6 +69,7 @@ export function useSuggestionFilters() {
   const [databaseId, setDatabase] = useStoredState<number | null>(`${key}.filter.databaseId`, null, isIdOrNull);
   const [schemaId, setSchemaId] = useStoredState<number | null>(`${key}.filter.schemaId`, null, isIdOrNull);
   const [table, setTable] = useStoredState<Pin | null>(`${key}.filter.table`, null, isPinOrNull);
+  const [asset, setAsset] = useStoredState<Pin | null>(`${key}.filter.asset`, null, isPinOrNull);
   const [client, setClient] = useStoredState<Pin | null>(`${key}.filter.client`, null, isPinOrNull);
   const [debouncedQ] = useDebouncedValue(q.trim(), 300);
 
@@ -58,10 +82,11 @@ export function useSuggestionFilters() {
       databaseId: databaseId ?? undefined,
       schemaId: schemaId ?? undefined,
       tableId: table?.id,
+      assetId: asset?.id,
       clientId: client?.id,
       q: debouncedQ || undefined,
     }),
-    [status, waiting, kind, condition, databaseId, schemaId, table, client, debouncedQ],
+    [status, waiting, kind, condition, databaseId, schemaId, table, asset, client, debouncedQ],
   );
   const narrowed = [
     q.trim() !== "",
@@ -70,6 +95,7 @@ export function useSuggestionFilters() {
     databaseId !== null,
     schemaId !== null,
     table !== null,
+    asset !== null,
     client !== null,
   ].filter(Boolean).length;
 
@@ -98,6 +124,8 @@ export function useSuggestionFilters() {
     setSchemaId,
     table,
     setTable,
+    asset,
+    setAsset,
     client,
     setClient,
     clear: () => {
@@ -108,6 +136,7 @@ export function useSuggestionFilters() {
       setDatabase(null);
       setSchemaId(null);
       setTable(null);
+      setAsset(null);
       setClient(null);
     },
   };

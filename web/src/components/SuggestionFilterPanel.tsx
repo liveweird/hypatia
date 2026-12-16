@@ -32,10 +32,13 @@ export default function SuggestionFilterPanel({ state }: { state: SuggestionFilt
       activeFilterCount={state.activeCount}
       storageKey="suggestions"
       aside={
-        (state.table || state.client) && (
+        (state.table || state.asset || state.client) && (
           <Group gap={6}>
             {state.table && (
               <PinChip pin={state.table} prefix={t("suggestions.pin.table")} onRemove={() => state.setTable(null)} />
+            )}
+            {state.asset && (
+              <PinChip pin={state.asset} prefix={t("suggestions.pin.asset")} onRemove={() => state.setAsset(null)} />
             )}
             {state.client && (
               <PinChip pin={state.client} prefix={t("suggestions.pin.key")} onRemove={() => state.setClient(null)} />

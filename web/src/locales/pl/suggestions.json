@@ -74,6 +74,7 @@
   },
   "pin": {
     "table": "Tabela:",
+    "asset": "Zasób:",
     "key": "Klucz:",
     "remove": "Przestań filtrować: {{name}}",
     "onlyTable": "Tylko propozycje dla {{name}}",
@@ -288,5 +289,31 @@
     "nothingReady": "Nic z zaznaczonych nie jest gotowe do zatwierdzenia, więc nic nie wysłano.",
     "cannotApprove": "Ta propozycja wymaga dokładniejszego przejrzenia i nie można jej stąd zatwierdzić, więc nic nie wysłano. Można ją odrzucić.",
     "cannotEdit": "Tej propozycji nie można zmienić."
+  },
+  "card": {
+    "count_one": "{{formatted}} czeka na decyzję",
+    "count_few": "{{formatted}} czekają na decyzję",
+    "count_many": "{{formatted}} czeka na decyzję",
+    "count_other": "{{formatted}} czeka na decyzję",
+    "hint": "Zaproponowali to agenci. Nic stąd nie jest częścią katalogu, dopóki osoba tego nie zatwierdzi.",
+    "list": "Propozycje dla tego zasobu",
+    "tryAgain": "Spróbuj ponownie.",
+    "shown": "Pokazano {{shown}} z {{total}}.",
+    "reviewAll": "Przejrzyj wszystkie na stronie Propozycje"
+  },
+  "below": {
+    "table_one": "{{formatted}} propozycja czeka na decyzję dla kolumn tej tabeli.",
+    "table_few": "{{formatted}} propozycje czekają na decyzję dla kolumn tej tabeli.",
+    "table_many": "{{formatted}} propozycji czeka na decyzję dla kolumn tej tabeli.",
+    "table_other": "{{formatted}} propozycji czeka na decyzję dla kolumn tej tabeli.",
+    "schema_one": "{{formatted}} propozycja czeka na decyzję dla tabel i kolumn w tym schemacie.",
+    "schema_few": "{{formatted}} propozycje czekają na decyzję dla tabel i kolumn w tym schemacie.",
+    "schema_many": "{{formatted}} propozycji czeka na decyzję dla tabel i kolumn w tym schemacie.",
+    "schema_other": "{{formatted}} propozycji czeka na decyzję dla tabel i kolumn w tym schemacie.",
+    "database_one": "{{formatted}} propozycja czeka na decyzję dla zawartości tej bazy danych.",
+    "database_few": "{{formatted}} propozycje czekają na decyzję dla zawartości tej bazy danych.",
+    "database_many": "{{formatted}} propozycji czeka na decyzję dla zawartości tej bazy danych.",
+    "database_other": "{{formatted}} propozycji czeka na decyzję dla zawartości tej bazy danych.",
+    "review": "Przejrzyj"
   }
 }

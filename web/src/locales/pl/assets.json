@@ -217,6 +217,8 @@
     "linkChanged": "Zmieniono powiązanie ({{relation}})",
     "linkRemoved": "Usunięto powiązanie ({{relation}})",
     "byAgent": "{{name}} przez agenta",
+    "fromSuggestion": "Z propozycji klucza",
+    "suggestionEdited": "Osoba zatwierdzająca zmieniła propozycję przed zatwierdzeniem.",
     "deletedUser": "{{name}} (konto usunięte)",
     "field": {
       "comment": "Komentarz w bazie danych",

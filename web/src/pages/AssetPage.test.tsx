@@ -7,6 +7,9 @@ import { asset, column, event, link, page, ref } from "../test/assetFixtures";
 import { classification, classificationRef } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
+import { QueryClient } from "@tanstack/react-query";
+import { suggestion } from "../test/suggestionFixtures";
+import type { Suggestion } from "../api/suggestions";
 
 const COUNTS = { references: 0, referencedBy: 0, derivedFrom: 0, feeds: 0, duplicates: 0 };
 
@@ -16,15 +19,17 @@ function detail(a = asset(), keys: Array<{ kind: "PRIMARY_KEY"; name: string; co
 
 type Options = {
   subject?: ReturnType<typeof asset>;
+  suggestions?: Suggestion[];
   links?: ReturnType<typeof link>[];
   events?: ReturnType<typeof event>[];
   extra?: MockRoute[];
 };
 
-function setup({ subject = asset(), links = [], events = [], extra = [] }: Options = {}) {
+function setup({ subject = asset(), suggestions = [], links = [], events = [], extra = [] }: Options = {}) {
   const id = subject.id;
   const fetchMock = mockFetch([
     ...extra,
+    { match: "/api/v1/suggestions", respond: () => jsonResponse(200, page(suggestions)) },
     { match: `/api/v1/assets/${id}`, respond: () => detail(subject, [{ kind: "PRIMARY_KEY", name: "invoices_pkey", columns: ["id"], definition: null }]) },
     { match: `/api/v1/assets/${id}/links`, respond: () => jsonResponse(200, { items: links, truncated: false }) },
     { match: `/api/v1/assets/${id}/events`, respond: () => jsonResponse(200, page(events)) },
@@ -69,6 +74,112 @@ describe("Asset page", () => {
     expect(await screen.findByRole("table", { name: "Columns" })).toBeInTheDocument();
     expect(await screen.findByRole("table", { name: "Keys and indexes" })).toBeInTheDocument();
     expect(screen.getByText("invoices_pkey")).toBeInTheDocument();
+  });
+
+  test("what is suggested is in a card of its own and nowhere else: not in the metadata, its badges, the links or the columns", async () => {
+    const waiting = [
+      suggestion({ id: 1, asset: ref({ id: 20, kind: "COLUMN", name: "email", path: "billing.public.invoices.email", tableId: 10 }), text: "Suggested words about the email." }),
+      suggestion({ id: 2, kind: "CLASSIFICATION", action: "ADD", text: null, classification: classificationRef({ name: "Suggested mark" }), asset: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }) }),
+      suggestion({ id: 3, kind: "LINK", action: "ADD", linkKind: "REFERENCES", text: "Suggested note", asset: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }), target: ref({ id: 11, kind: "TABLE", name: "customers", path: "billing.public.customers", tableId: null }) }),
+    ];
+    setup({ subject: asset({ description: "Confirmed words" }), suggestions: waiting });
+    renderPage();
+    const card = (await screen.findByRole("heading", { level: 3, name: "Suggestions" })).closest(".mantine-Paper-root") as HTMLElement;
+    expect(within(card).getByText("Suggested mark")).toBeInTheDocument();
+    expect(within(card).getByText("Suggested note")).toBeInTheDocument();
+    const metadata = screen.getByRole("heading", { level: 3, name: "Metadata" }).closest(".mantine-Paper-root") as HTMLElement;
+    expect(within(metadata).getByText("Confirmed words")).toBeInTheDocument();
+    expect(within(metadata).getByText("Not classified.")).toBeInTheDocument();
+    expect(within(metadata).queryByText(/Suggested/)).not.toBeInTheDocument();
+    const links = screen.getByRole("heading", { level: 3, name: "Relationships" }).closest(".mantine-Paper-root") as HTMLElement;
+    expect(within(links).queryByText(/Suggested|customers/)).not.toBeInTheDocument();
+    // The title of the card is the only place on the page, outside the card, that mentions a suggestion that is waiting.
+    const outside = screen.getAllByText(/Suggested (words|mark|note)/).filter((node) => !card.contains(node));
+    expect(outside).toHaveLength(0);
+  });
+
+  test("a table with suggestions for its columns says how many, beneath its own card", async () => {
+    const own = suggestion({ id: 1, asset: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }) });
+    setup({
+      extra: [
+        {
+          match: /^\/api\/v1\/suggestions\?/,
+          respond: (url) => (url.includes("assetId=") ? jsonResponse(200, page([own])) : jsonResponse(200, { items: [], page: 1, pageSize: 1, total: 4 })),
+        },
+      ],
+    });
+    renderPage();
+    await screen.findByRole("heading", { level: 3, name: "Suggestions" });
+    const note = await screen.findByRole("note");
+    expect(note).toHaveTextContent("3 suggestions are waiting for the columns of this table.");
+    expect(within(note).getByRole("link", { name: "Review" })).toHaveAttribute("href", "/suggestions");
+  });
+
+  test("a deleted asset, one that is gone from its database, and a failing suggestions request leave the page without noise", async () => {
+    vi.stubGlobal("fetch", mockFetch([{ match: "/api/v1/assets/10", respond: { status: 404, body: { title: "Not found" } } }]));
+    const deleted = renderPage();
+    expect(await screen.findByText(/does not exist/)).toBeInTheDocument();
+    deleted.unmount();
+
+    const removed = setup({ subject: asset({ state: "REMOVED" }), suggestions: [suggestion()] });
+    const gone = renderPage();
+    expect(await screen.findByText("Gone from the database")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 3, name: "Suggestions" })).not.toBeInTheDocument();
+    expect(removed.mock.calls.some(([url]) => String(url).startsWith("/api/v1/suggestions"))).toBe(false);
+    gone.unmount();
+
+    setup({ extra: [{ match: "/api/v1/suggestions", respond: { status: 500, body: { title: "Boom" } } }] });
+    renderPage();
+    expect(await screen.findByRole("table", { name: "Columns" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 3, name: "Suggestions" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a hand edit of the metadata judges the suggestions again: the card's request is made once more, under the assets key", async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const fetchMock = setup({
+      subject: asset({ revision: 7, description: "old" }),
+      suggestions: [suggestion({ id: 1, asset: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }) })],
+      extra: [{ method: "PUT", match: "/api/v1/assets/10/metadata", respond: new Response(null, { status: 204 }) }],
+    });
+    renderWithProviders(
+      <Routes>
+        <Route path="/assets/:id" element={<AssetPage />} />
+      </Routes>,
+      { route: "/assets/10", queryClient },
+    );
+    await screen.findByRole("heading", { level: 3, name: "Suggestions" });
+    expect(queryClient.getQueryCache().find({ queryKey: ["assets", "suggestions", 10] })).toBeDefined();
+    const cards = () => fetchMock.mock.calls.filter(([url]) => String(url).startsWith("/api/v1/suggestions?") && String(url).includes("assetId=10")).length;
+    const before = cards();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(cards()).toBeGreaterThan(before));
+  });
+
+  test("after a decision the asset, its links and its history are read again", async () => {
+    const user = userEvent.setup();
+    let waiting = [suggestion({ id: 1, asset: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }) })];
+    const fetchMock = setup({
+      suggestions: waiting,
+      extra: [
+        { method: "POST", match: "/api/v1/suggestions/approve", respond: () => {
+          waiting = [];
+          return jsonResponse(200, { decided: 1, changed: 1, skipped: [] });
+        } },
+        { match: "/api/v1/suggestions", respond: () => jsonResponse(200, page(waiting)) },
+      ],
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Approve: Set the description/ }));
+    await screen.findByRole("group", { name: "What the decision did" });
+    const count = (suffix: string) => fetchMock.mock.calls.filter(([url]) => String(url).startsWith(`/api/v1/assets/10${suffix}`)).length;
+    await waitFor(() => {
+      expect(count("/links")).toBeGreaterThan(1);
+      expect(count("/events")).toBeGreaterThan(1);
+      expect(count("")).toBeGreaterThan(count("/links") - 1);
+    });
   });
 
   test("an asset that does not exist says so", async () => {

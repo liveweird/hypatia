@@ -55,6 +55,33 @@ describe("AssetHistory lines", () => {
     expect(screen.getByText("SOMETHING_ELSE")).toBeInTheDocument();
   });
 
+  test("an entry that applied a suggestion says by which key, and that the approver changed it first", async () => {
+    renderHistory([
+      event({ id: 1, type: "METADATA_CHANGED", params: { changed: "description", suggestedBy: "profiler" } }),
+      event({ id: 2, type: "METADATA_CHANGED", params: { changed: "description", suggestedBy: "docs agent", suggestionEdited: "true" } }),
+      event({ id: 3, type: "LINK_ADDED", params: { kind: "DERIVED_FROM", direction: "OUT", suggestedBy: "linker", suggestionEdited: "true" } }),
+      event({ id: 4, type: "METADATA_CHANGED", params: { changed: "origin" }, byAgent: true, userName: "trusted-key" }),
+    ]);
+    const lines = await screen.findAllByText(/^From a suggestion by/);
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "From a suggestion by profiler",
+      "From a suggestion by docs agent",
+      "From a suggestion by linker",
+    ]);
+    // The same words for a text, an origin or the transformation of a link: the entry does not say which was changed.
+    expect(screen.getAllByText("The approver changed the suggestion before approving it.")).toHaveLength(2);
+    // An entry of a key that applies at once reads as it did, and says nothing of a suggestion.
+    expect(screen.getByText(/trusted-key via an agent/)).toBeInTheDocument();
+  });
+
+  test("the keys of a suggestion are shown as they are: a hiding character gets its mark, a comma in a name stays", async () => {
+    renderHistory([event({ id: 1, type: "METADATA_CHANGED", params: { changed: "description", suggestedBy: "a, b\u202Ec" } })]);
+    const line = await screen.findByText(/From a suggestion by/);
+    expect(line).toHaveTextContent("a, b");
+    expect(line.querySelector("bdi")).not.toBeNull();
+    expect(line.textContent).not.toContain("\u202E");
+  });
+
   test("an empty history says so", async () => {
     renderHistory([]);
     expect(await screen.findByText("Nothing recorded yet.")).toBeInTheDocument();

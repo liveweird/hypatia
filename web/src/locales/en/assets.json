@@ -201,6 +201,8 @@
     "linkChanged": "Link changed ({{relation}})",
     "linkRemoved": "Link removed ({{relation}})",
     "byAgent": "{{name}} via an agent",
+    "fromSuggestion": "From a suggestion by",
+    "suggestionEdited": "The approver changed the suggestion before approving it.",
     "deletedUser": "{{name}} (account removed)",
     "field": {
       "comment": "Comment in the database",

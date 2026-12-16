@@ -351,6 +351,20 @@ describe("Suggestions page", () => {
     expect(screen.getByRole("button", { name: /Filters/ })).toHaveTextContent("1");
   });
 
+  test("a list opened on one asset (from its page) asks for it, shows a chip, counts it, and the chip and Clear filters undo it", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("hypatia.viewSettings.suggestions.filter.asset", JSON.stringify({ id: 30, label: "billing.public.customers.email" }));
+    const fetchMock = setup();
+    renderWithProviders(<Suggestions />, { route: "/suggestions" });
+    await screen.findByText("The address invoices are sent to.");
+    expect(lastCall(fetchMock).get("assetId")).toBe("30");
+    const chip = screen.getByRole("button", { name: "Stop filtering by billing.public.customers.email" }).closest(".mantine-Pill-root");
+    expect(chip).toHaveTextContent("Asset: billing.public.customers.email");
+    expect(screen.getByRole("button", { name: /Filters/ })).toHaveTextContent("1");
+    await user.click(screen.getByRole("button", { name: "Stop filtering by billing.public.customers.email" }));
+    await waitFor(() => expect(lastCall(fetchMock).has("assetId")).toBe(false));
+  });
+
   test("a schema or a database has no table to narrow to", async () => {
     setup([suggestion({ asset: ref({ id: 5, kind: "SCHEMA", name: "public", path: "billing.public", tableId: null }), table: null })]);
     renderWithProviders(<Suggestions />, { route: "/suggestions" });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Button, Group, Stack, Text } from "@mantine/core";
 import type { ParseKeys } from "i18next";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -6,15 +6,15 @@ import { useTranslation } from "react-i18next";
 import { listSuggestions, type Suggestion } from "../api/suggestions";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
-import SuggestionApproveModal from "../components/SuggestionApproveModal";
 import SuggestionBulkBar from "../components/SuggestionBulkBar";
+import SuggestionDecisionModal, { type DecisionModal } from "../components/SuggestionDecisionModal";
 import SuggestionDecisionReport from "../components/SuggestionDecisionReport";
 import SuggestionFilterPanel from "../components/SuggestionFilterPanel";
-import SuggestionRejectModal from "../components/SuggestionRejectModal";
 import SuggestionShortcutsModal from "../components/SuggestionShortcutsModal";
 import SuggestionsTable, { type SuggestionRowCommand, type SuggestionSortField } from "../components/SuggestionsTable";
 import { SUGGESTIONS_KEY } from "../hooks/usePendingSuggestionCount";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
+import { useReturnFocus } from "../hooks/useReturnFocus";
 import { useSuggestionDecisions } from "../hooks/useSuggestionDecisions";
 import { useSuggestionSelection } from "../hooks/useSuggestionSelection";
 import { SUGGESTIONS_SETTINGS_KEY, useSuggestionFilters } from "../hooks/useSuggestionFilters";
@@ -24,10 +24,7 @@ import { canEdit, canForce, isReady } from "../utils/suggestionRules";
 
 const SORT_FIELDS: readonly SuggestionSortField[] = ["path", "createdAt", "decidedAt"];
 
-type Modal =
-  | { kind: "reject"; rows: ReadonlyArray<Suggestion> }
-  | { kind: "approve"; row: Suggestion; mode: "force" | "edit" }
-  | { kind: "help" };
+type Modal = DecisionModal | { kind: "help" };
 
 /**
  * What agents suggested, for a person to look at and decide on: the waiting ones by default, grouped by table and in the order of the
@@ -78,9 +75,9 @@ export default function Suggestions() {
   const disclosure = useTextDisclosure();
   const [modal, setModal] = useState<Modal | null>(null);
   // The modals are mounted only while open, so Mantine cannot hand the focus back when they close: the page does, to what had it.
-  const opener = useRef<HTMLElement | null>(null);
+  const returnFocus = useReturnFocus();
   const openModal = (next: Modal) => {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    returnFocus.remember();
     setModal(next);
   };
   // A decision made from a button or the bar removes the element that had the focus: the report takes it. One made with a key
@@ -98,17 +95,13 @@ export default function Suggestions() {
   const closeModal = (decided: boolean) => {
     setModal(null);
     clearError();
-    const back = opener.current;
-    opener.current = null;
-    // After the modal has left the page. What had the focus may be gone (a row that was decided): then the report has it, when this
-    // very decision made it from a button, and else the row that is the list's stop of the keyboard.
-    requestAnimationFrame(() => {
-      const target =
-        (back?.isConnected ? back : null) ??
+    // What had the focus may be gone (a row that was decided): then the report has it, when this very decision made it from a
+    // button, and else the row that is the list's stop of the keyboard.
+    returnFocus.restore(
+      () =>
         (decided && reportFocus ? document.querySelector<HTMLElement>("[data-report]") : null) ??
-        document.querySelector<HTMLElement>('tr[data-row-id][tabindex="0"]');
-      target?.focus();
-    });
+        document.querySelector<HTMLElement>('tr[data-row-id][tabindex="0"]'),
+    );
   };
 
   const pageIds = new Set(stale ? [] : (items ?? []).map((row) => row.id));
@@ -278,19 +271,7 @@ export default function Suggestions() {
         onPageSizeChange={setPageSize}
       />
 
-      {modal?.kind === "reject" && (
-        <SuggestionRejectModal
-          rows={modal.rows}
-          busy={decisions.busy}
-          error={decisions.error}
-          onEdited={decisions.clearError}
-          onClose={() => closeModal(false)}
-          onSubmit={async (reason) => {
-            if (await decisions.decide("reject", modal.rows, reason)) closeModal(true);
-          }}
-        />
-      )}
-      {modal?.kind === "approve" && <SuggestionApproveModal suggestion={modal.row} mode={modal.mode} onClose={() => closeModal(false)} />}
+      {modal && modal.kind !== "help" && <SuggestionDecisionModal modal={modal} decisions={decisions} onClose={closeModal} />}
       {modal?.kind === "help" && <SuggestionShortcutsModal onClose={() => closeModal(false)} />}
     </Stack>
   );

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Anchor } from "@mantine/core";
+import { Anchor, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import type { ParseKeys, TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -7,6 +7,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { DATA_ORIGINS, TABLE_TYPES, listAssetEvents, type AssetEvent } from "../api/assets";
 import { RELATION_LABELS, relationOf } from "../utils/assetLinks";
 import EventTimeline from "./EventTimeline";
+import MarkedName from "./MarkedName";
 
 const PAGE_SIZE = 10;
 
@@ -97,6 +98,29 @@ function linkRelation(event: AssetEvent, t: TFunction): string {
 }
 
 /**
+ * Where an entry came from, when it came from suggestions: the keys whose suggestions it applied (the server's display text, which is
+ * not a list to split: a key's name may hold a comma) and, when the person who approved it changed the value first, that. The param
+ * does not say which value (a text, an origin, the transformation of a link), so the words do not either.
+ */
+function SuggestionOrigin({ event }: { event: AssetEvent }) {
+  const { t } = useTranslation();
+  const { suggestedBy, suggestionEdited } = event.params;
+  if (!suggestedBy) return null;
+  return (
+    <Stack gap={0}>
+      <Text size="sm" c="dimmed">
+        {t("assets.history.fromSuggestion")} <MarkedName text={suggestedBy} />
+      </Text>
+      {suggestionEdited === "true" && (
+        <Text size="sm" c="dimmed">
+          {t("assets.history.suggestionEdited")}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+/**
  * An asset's change history in the viewer's language, newest first as the server orders it. The events carry fields and
  * values, never sentences, so each line is composed here.
  */
@@ -116,12 +140,16 @@ export default function AssetHistory({ assetId }: { assetId: number }) {
         lines: changedFields(event.params)
           .map((field) => changeLine(event.params, field, t))
           .filter((line): line is string => line !== null),
-        content:
-          event.params.other && event.params.otherId ? (
-            <Anchor component={RouterLink} to={`/assets/${event.params.otherId}`} size="sm" style={{ overflowWrap: "anywhere" }}>
-              {event.params.other}
-            </Anchor>
-          ) : undefined,
+        content: (
+          <>
+            <SuggestionOrigin event={event} />
+            {event.params.other && event.params.otherId && (
+              <Anchor component={RouterLink} to={`/assets/${event.params.otherId}`} size="sm" style={{ overflowWrap: "anywhere" }}>
+                {event.params.other}
+              </Anchor>
+            )}
+          </>
+        ),
         who: event.byAgent
           ? t("assets.history.byAgent", { name: event.userName })
           : event.userDeleted
