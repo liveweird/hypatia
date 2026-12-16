@@ -29,7 +29,7 @@ RUN GIT_SHA=$(git rev-parse --short HEAD) \
 # run a later respin ahead.
 # Every FROM is also pinned by multi-arch index digest (tag@sha256:...): the tag stays readable
 # and Dependabot's docker ecosystem bumps tag and digest together.
-FROM --platform=$BUILDPLATFORM eclipse-temurin:21.0.13.1_2-jdk@sha256:c861c938f5ca89b5f2c22ac53d1dc270a1b029bace4fbccb6aa7966d569656d0 AS server
+FROM --platform=$BUILDPLATFORM eclipse-temurin:21.0.13.1_2-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d AS server
 WORKDIR /src
 # Copy build scripts + wrapper first so the Gradle distribution download caches.
 COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
@@ -52,7 +52,7 @@ RUN ./gradlew :server:installDist --no-daemon
 # the OS-layer scan goes red, move to the newest clean base for this update (a new digest or a later
 # respin tag, which may run ahead of the JDK stage), never a runtime-only jump to a later update,
 # never an ignore file.
-FROM eclipse-temurin:21.0.13.1_2-jre@sha256:6685f53f44eb3e4878625c6995e05384066e9d400df2eb18fcc7888740492ec7 AS runtime
+FROM eclipse-temurin:21.0.13.1_2-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b AS runtime
 # Ubuntu USN-9730-1 fixes CVE-2026-136270. Remove this layer when a clean Temurin base ships.
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade \
