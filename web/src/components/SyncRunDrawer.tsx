@@ -22,7 +22,8 @@ const SUMMARY_ROWS = ["added", "removed", "restored", "renamed", "changed"] as c
 const SUMMARY_COLUMNS = ["schemas", "tables", "columns"] as const;
 
 /**
- * One import: its outcome, what it counted and the changes it made. A run that is still going is read again every
+ * One import: its outcome and, once it succeeded, what it counted and the changes it made. One that is still going or failed
+ * has nothing to say about the schema, so only its state and its problem show. A run that is still going is read again every
  * 1.5 s until it ends; `justStarted` marks the run this person began, whose end is reported to `onImportFinished` (the
  * page refreshes the catalog views, once per run).
  */
@@ -111,7 +112,7 @@ function RunBody({ detail }: { detail: SyncRunDetail }) {
         </Text>
       )}
 
-      {run.status !== "RUNNING" && (
+      {run.status === "SUCCEEDED" && (
         <>
           <DataTable label={t("databases.run.summary")}>
             <Table.Thead>

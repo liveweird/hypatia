@@ -227,6 +227,9 @@ describe("Database page", () => {
     await user.click(await screen.findByRole("button", { name: "Import now" }));
     const drawer = await screen.findByRole("dialog", { name: "Import" });
     expect(await within(drawer).findByText(/The import is running/)).toBeInTheDocument();
+    // While it runs the drawer claims nothing about the schema.
+    expect(within(drawer).queryByText("Nothing changed.")).not.toBeInTheDocument();
+    expect(within(drawer).queryByText("Summary")).not.toBeInTheDocument();
     expect(await within(drawer).findByText("Nothing changed.", {}, { timeout: 5000 })).toBeInTheDocument();
     // The end refreshes the catalog views once; after that the run is not read again.
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -248,6 +251,12 @@ describe("Database page", () => {
     expect(await within(drawer).findByText("The import failed")).toBeInTheDocument();
     expect(within(drawer).getByText("The account is not allowed to read the system catalog.")).toBeInTheDocument();
     expect(within(drawer).getByText("pg_catalog is not readable")).toBeInTheDocument();
+    // A failed run says nothing about the schema: no table of zeros, no "Nothing changed".
+    expect(within(drawer).queryByText("Summary")).not.toBeInTheDocument();
+    expect(within(drawer).queryByRole("table")).not.toBeInTheDocument();
+    expect(within(drawer).queryByText("Changes")).not.toBeInTheDocument();
+    expect(within(drawer).queryByText("Nothing changed.")).not.toBeInTheDocument();
+    expect(within(drawer).queryByText(/Foreign keys and view dependencies/)).not.toBeInTheDocument();
   });
 
   test("a change that lists keys added and removed, a restored table, and an unknown field read in words", async () => {
@@ -298,6 +307,8 @@ describe("Database page", () => {
     await user.click(await screen.findByRole("button", { name: "Details of import 8" }));
     const drawer = await screen.findByRole("dialog", { name: "Import" });
     expect(await within(drawer).findByText("The import failed")).toBeInTheDocument();
+    expect(within(drawer).getByText("The import failed.")).toBeInTheDocument();
+    expect(within(drawer).queryByText("Nothing changed.")).not.toBeInTheDocument();
     await user.click(within(drawer).getByRole("button", { name: "Close" }));
     await user.click(screen.getByRole("button", { name: "Details of import 9" }));
     expect(await screen.findByText("Failed to load the import")).toBeInTheDocument();
