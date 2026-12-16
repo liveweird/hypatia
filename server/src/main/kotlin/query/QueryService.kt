@@ -1,6 +1,5 @@
 package ch.nokillswit.query
 
-import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.catalog.ASSET_WITH_PARENTS
 import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.BY_PATH
@@ -16,7 +15,6 @@ import ch.nokillswit.infra.paging.toPage
 import ch.nokillswit.plugins.isInvalidRegex
 import ch.nokillswit.plugins.isQueryCanceled
 import io.ktor.util.AttributeKey
-import kotlinx.coroutines.sync.Semaphore
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
@@ -24,11 +22,14 @@ val QueryServiceKey = AttributeKey<QueryService>("QueryService")
 
 /** Queries at once in the whole process: each may keep a connection busy for its whole budget. */
 private const val MAX_CONCURRENT_QUERIES = 4
+
+/** One to run and one for the editor, which checks while somebody types. */
+private const val MAX_QUERIES_PER_ACCOUNT = 2
 private const val QUERY_TIMEOUT_SECONDS = 5
 
 /** Checks and runs catalog queries. */
 class QueryService(private val database: R2dbcDatabase) {
-    private val permits = Semaphore(MAX_CONCURRENT_QUERIES)
+    private val slots = QuerySlots(MAX_CONCURRENT_QUERIES, MAX_QUERIES_PER_ACCOUNT)
 
     suspend fun vocabulary(): QueryVocabularyResponse = vocabulary(suspendTransaction(database) { classificationKeys() })
 
@@ -36,16 +37,16 @@ class QueryService(private val database: R2dbcDatabase) {
         SqlText("SELECT key FROM classifications WHERE NOT marked_as_deleted ORDER BY position, key").rows { it.text("key") }
 
     /** What is wrong with [text]; empty when it would run. */
-    suspend fun check(text: String): List<QueryDiagnostic> = try {
+    suspend fun check(text: String, userId: UInt): List<QueryDiagnostic> = try {
         val patterns = RegexPattern.allIn(bind(text).block)
-        if (patterns.isNotEmpty()) admitted { requireRegexes(patterns) }
+        if (patterns.isNotEmpty()) slots.withSlot(userId) { requireRegexes(patterns) }
         emptyList()
     } catch (e: InvalidQueryException) {
         e.diagnostics
     }
 
     /** One page of the assets the query returns, by path. */
-    suspend fun run(text: String, paging: PageRequest): AssetPage = evaluate(text) { query ->
+    suspend fun run(text: String, paging: PageRequest, userId: UInt): AssetPage = evaluate(text, userId) { query ->
         val limit = "SELECT c.total, p.id FROM (SELECT count(*) AS total FROM found) c LEFT JOIN (" +
             "SELECT a.id, row_number() OVER (ORDER BY $BY_PATH) AS place FROM $ASSET_WITH_PARENTS " +
             "WHERE a.id IN (SELECT f.id FROM found f) ORDER BY place"
@@ -56,22 +57,13 @@ class QueryService(private val database: R2dbcDatabase) {
 
     /**
      * Runs [block] over the bound query [text] in a read-only transaction under the query budget. A refused query is an
-     * [InvalidQueryException], one that runs out of time included; a `429` says that too many run already.
+     * [InvalidQueryException], one that runs out of time included; a `429` says that too many run already, in all or for [userId].
      */
-    internal suspend fun <T> evaluate(text: String, block: suspend (BoundQuery) -> T): T {
+    internal suspend fun <T> evaluate(text: String, userId: UInt, block: suspend (BoundQuery) -> T): T {
         val query = bind(text)
-        return admitted {
+        return slots.withSlot(userId) {
             requireRegexes(RegexPattern.allIn(query.block))
             budgeted { block(query) }
-        }
-    }
-
-    private suspend fun <T> admitted(block: suspend () -> T): T {
-        if (!permits.tryAcquire()) throw TooManyRequestsException("Too many queries are running: try again in a moment")
-        try {
-            return block()
-        } finally {
-            permits.release()
         }
     }
 

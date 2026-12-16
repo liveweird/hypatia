@@ -47,7 +47,7 @@ Lexer, parser (`QueryAst.kt`), binder (`QueryBinder.kt`: labels, properties, typ
 (`QuerySql.kt`) in a read-only transaction. **Every literal is a bound parameter.** SQL identifiers come from the vocabulary in code,
 never from the text.
 
-Limits: 2,000 characters, 32 node patterns, 32 variables, conditions nested 64 deep, 5 seconds, 4 queries at a time (more is a `429`).
+Limits: 2,000 characters, 32 node patterns, 32 variables, conditions nested 64 deep, 5 seconds, 4 queries at a time and 2 of them for one person or agent (`QuerySlots`; more is a `429`).
 
 Two patterns must be connected, by a shared variable or by an equality between their properties in `WHERE`. Otherwise every match of one
 would pair with every match of the other.

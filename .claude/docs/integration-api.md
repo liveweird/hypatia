@@ -35,7 +35,7 @@ created it: changing or deleting that account revokes nothing, and an admin must
 - Every tool is listed in `tools/list` for every key. A `read` key calling a write tool gets the tool result `FORBIDDEN`
   (audited `integration.scope_denied`), never a missing-tool error.
 - Every client, whatever its scope, owns a service account (`integration-client-<id>@` plus the reserved
-  `SERVICE_ACCOUNT_EMAIL_DOMAIN`), created in the same transaction. Its id is `principal.writerId()`: it is the `created_by` and
+  `SERVICE_ACCOUNT_EMAIL_DOMAIN`), created in the same transaction. Its id is `principal.accountId()`: it is the `created_by` and
   the acting user of everything the key writes, and shows up as the agent in asset history. Revoking the client soft-deletes the
   account in the same transaction. See [authorization.md](authorization.md) "Service accounts".
 - A key reads and writes the shared workspace like any signed-in user. It has no account, role or REST access.

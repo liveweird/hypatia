@@ -10,7 +10,7 @@ import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.integration.RevokeOutcome
 import ch.nokillswit.integration.apiKeyHash
 import ch.nokillswit.integration.generateApiKey
-import ch.nokillswit.integration.writerId
+import ch.nokillswit.integration.accountId
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -317,7 +317,7 @@ class IntegrationClientTest {
     }
 
     @Test
-    fun `authenticate resolves the client's scope and paired service account, and writerId matches`() = testApplication {
+    fun `authenticate resolves the client's scope and paired service account, and accountId matches`() = testApplication {
         usePostgresTestcontainer()
         val ownerId = TestUsers.seed(uniqueEmail("intc-writerid"), "pw")
         val service = TestIntegrationClients.service
@@ -331,7 +331,7 @@ class IntegrationClientTest {
         val writePrincipal = assertNotNull(service.authenticate(writeCreated.apiKey))
         assertEquals(IntegrationScope.WRITE, writePrincipal.scope)
         assertEquals(writeCreated.serviceUserId, writePrincipal.serviceUserId)
-        assertEquals(writeCreated.serviceUserId, writePrincipal.writerId())
+        assertEquals(writeCreated.serviceUserId, writePrincipal.accountId())
     }
 
     @Test

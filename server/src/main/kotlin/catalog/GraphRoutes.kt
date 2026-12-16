@@ -5,6 +5,7 @@ import ch.nokillswit.infra.paging.optionalEnum
 import ch.nokillswit.infra.paging.optionalString
 import ch.nokillswit.infra.paging.repeatedValues
 import io.ktor.http.Parameters
+import ch.nokillswit.authz.caller
 import io.ktor.resources.Resource
 import io.ktor.server.application.*
 import io.ktor.server.auth.authenticate
@@ -33,7 +34,7 @@ fun Application.configureGraphRoutes() {
                 val params = call.request.queryParameters
                 val level = params.optionalEnum<GraphLevel>("level") ?: GraphLevel.TABLE
                 val linkedOnly = params.optionalBoolean("linkedOnly") ?: false
-                call.respond(graphs.graph(level, params.linkKinds(), linkedOnly, params.selection(level)))
+                call.respond(graphs.graph(level, params.linkKinds(), linkedOnly, params.selection(level), call.caller().userId))
             }
             get<OverviewResource> {
                 call.respond(overview.read())

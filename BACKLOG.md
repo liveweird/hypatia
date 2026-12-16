@@ -36,6 +36,5 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 ## Operations
 
 - [new] **Telemetry panel** for administrators, as Toadie has.
-- [new] **A fair share of queries.** Four run at once in the whole process, so one person or one agent can take them all.
 - [new] **Network policies** for Kubernetes: only the app reaches PostgreSQL, only the ingress reaches the app.
 - [new] **Remove deleted databases for good** after a time. Their rows stay, and a catalog that lost many large ones gets slower.

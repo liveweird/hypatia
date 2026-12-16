@@ -111,7 +111,7 @@ private fun Server.addAnnotateAssets(context: McpToolContext, services: Integrat
         val classifications = services.classifications.idsByKey(keys)
         (keys - classifications.keys).firstOrNull()?.let { throw BadRequestException("There is no classification '$it'") }
         val edits = items.zip(ids) { item, id -> item.edit(id, classifications) }
-        val changed = services.assets.editMetadata(edits, context.principal.writerId())
+        val changed = services.assets.editMetadata(edits, context.principal.accountId())
         context.auditWrite("asset.metadata_bulk_updated", "assets" to ids.distinct().size, "changed" to changed)
         toolResult(
             buildJsonObject {
@@ -172,7 +172,7 @@ private fun Server.addAddLinks(context: McpToolContext, services: IntegrationSer
         val links = request.items<NewLink>("links", MAX_ITEMS)
         val ends = services.assets.resolve(links.flatMap { listOf(it.source, it.target) }).chunked(2)
         val requests = links.zip(ends) { link, (source, target) -> LinkRequest(link.kind, source, target, link.transformation, link.note) }
-        val added = services.links.create(requests, LinkProvenance.AGENT, context.principal.writerId(), skipExisting = true)
+        val added = services.links.create(requests, LinkProvenance.AGENT, context.principal.accountId(), skipExisting = true)
         added.forEach { context.auditWrite("link.created", "linkId" to it.toLong()) }
         toolResult(
             buildJsonObject {
@@ -192,7 +192,7 @@ private fun Server.addRemoveLink(context: McpToolContext, services: IntegrationS
     context.guarded("remove_link", write = true) {
         val id = request.argInt("linkId", default = 0, min = 1, max = Int.MAX_VALUE)
         if (id == 0) throw BadRequestException("linkId is required")
-        services.links.delete(id.toUInt(), context.principal.writerId())
+        services.links.delete(id.toUInt(), context.principal.accountId())
         context.auditWrite("link.deleted", "linkId" to id.toLong())
         toolResult(buildJsonObject { put("removed", true) })
     }
@@ -228,7 +228,7 @@ private fun Server.addImportSchema(context: McpToolContext, services: Integratio
         )
         val engine = request.argEnum<DatabaseEngine>("engine")
         val databaseId = context.databaseFor(services, request.requireString("database").trim(), engine, document)
-        val detail = checkNotNull(services.sync.importDocument(databaseId, document, context.principal.writerId()))
+        val detail = checkNotNull(services.sync.importDocument(databaseId, document, context.principal.accountId()))
         context.auditWrite(
             "database.schema_import_started",
             "databaseId" to databaseId.toLong(),
@@ -266,13 +266,13 @@ private suspend fun McpToolContext.databaseFor(
     engine ?: throw BadRequestException("There is no database '$name': give its engine to create it")
     services.sync.requireImportable(document, name, engine)
     if (document.preview) throw BadRequestException("There is no database '$name' yet, so the whole document would be new")
-    val id = services.databases.create(DatabaseRequest(name, engine).sanitized(), principal.writerId())
+    val id = services.databases.create(DatabaseRequest(name, engine).sanitized(), principal.accountId())
     auditWrite("database.created", "databaseId" to id.toLong())
     return id
 }
 
 private fun McpToolContext.auditWrite(event: String, vararg fields: Pair<String, Any?>) =
-    audit(event, "byUserId" to principal.writerId().toLong(), "clientId" to principal.clientId.toLong(), *fields)
+    audit(event, "byUserId" to principal.accountId().toLong(), "clientId" to principal.clientId.toLong(), *fields)
 
 private val SCHEMA_PROP = objectProp(
     mapOf(

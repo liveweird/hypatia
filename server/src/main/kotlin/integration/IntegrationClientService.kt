@@ -39,10 +39,10 @@ data class IntegrationClientPrincipal(
 )
 
 /**
- * The user a `write` client's changes are attributed to. Every client carries one regardless of scope (see
- * [IntegrationClientService.create]); only a `write` key is expected to ever use it.
+ * The service account behind the client, whatever its scope (see [IntegrationClientService.create]): its changes are attributed
+ * to it and its queries are counted by it.
  */
-fun IntegrationClientPrincipal.writerId(): UInt =
+fun IntegrationClientPrincipal.accountId(): UInt =
     checkNotNull(serviceUserId) { "integration client $clientId has no paired service account" }
 
 enum class RevokeOutcome { REVOKED, NOT_FOUND, ALREADY_REVOKED }

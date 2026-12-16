@@ -63,7 +63,13 @@ sealed interface GraphSelection {
 /** The catalog as a graph: assets of one level and the links between them, a table (or schema) standing for what is inside it. */
 class GraphService(private val database: R2dbcDatabase, private val queries: QueryService) {
 
-    suspend fun graph(level: GraphLevel, kinds: Set<LinkKind>, linkedOnly: Boolean, selection: GraphSelection): GraphResponse {
+    suspend fun graph(
+        level: GraphLevel,
+        kinds: Set<LinkKind>,
+        linkedOnly: Boolean,
+        selection: GraphSelection,
+        userId: UInt,
+    ): GraphResponse {
         val links = linksBetween(level, kinds)
         return when (selection) {
             is GraphSelection.Around -> suspendTransaction(database, readOnly = true) {
@@ -74,7 +80,7 @@ class GraphService(private val database: R2dbcDatabase, private val queries: Que
                     respond(level, links, matching(links, selection.filter.conditions("a"), linkedOnly))
                 }
             } else {
-                queries.evaluate(selection.query) { query ->
+                queries.evaluate(selection.query, userId) { query ->
                     val conditions = selection.filter.conditions("a") + standsFor(level, idsOf(query))
                     respond(level, links, matching(links, conditions, linkedOnly))
                 }

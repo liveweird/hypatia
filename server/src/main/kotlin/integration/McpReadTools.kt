@@ -250,7 +250,8 @@ private fun Server.addRunQuery(context: McpToolContext, services: IntegrationSer
 ) { request ->
     context.guarded("run_query") {
         val paging = request.mcpPageRequest(emptyList())
-        toolResult(pageJson(readBounded { services.queries.run(request.requireString("query"), paging) }) { it.summary() })
+        val account = context.principal.accountId()
+        toolResult(pageJson(readBounded { services.queries.run(request.requireString("query"), paging, account) }) { it.summary() })
     }
 }
 
