@@ -177,6 +177,14 @@ describe("Asset page", () => {
           source: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }),
           target: ref({ id: 13, kind: "TABLE", name: "raw", path: "billing.raw.events", tableId: null }),
         }),
+        link({
+          id: 4,
+          kind: "DERIVED_FROM",
+          transformation: "COPY",
+          source: ref({ id: 14, name: "total", path: "billing.public.invoices.total", tableId: 10 }),
+          target: ref({ id: 15, name: "amount", path: "billing.raw.events.amount", tableId: 13 }),
+          provenance: "DATABASE",
+        }),
       ],
     });
     renderPage();
@@ -187,7 +195,9 @@ describe("Asset page", () => {
     expect(within(card).getByRole("link", { name: "billing.public.customers" })).toHaveAttribute("href", "/assets/11");
     expect(within(card).getByText("Aggregated")).toBeInTheDocument();
     expect(within(card).getByText("Monthly roll-up")).toBeInTheDocument();
-    expect(within(card).getByText(/constraint payments_invoice_fk/)).toBeInTheDocument();
+    expect(within(card).getByText("Constraint payments_invoice_fk")).toBeInTheDocument();
+    expect(within(card).getByText("total →")).toBeInTheDocument();
+    expect(within(card).getByText("Links read from the database cannot be edited here.")).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: "Operations for billing.public.customers" })).toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: "Operations for billing.public.payments" })).not.toBeInTheDocument();
   });

@@ -42,7 +42,7 @@ test("an agent with a write key describes and classifies a column and the page s
       links: [
         {
           kind: "DERIVED_FROM",
-          source: `${shop.name}.${shop.schema}.order_totals.items_total`,
+          source: `${shop.name}.${shop.schema}.orders.total`,
           target: `${shop.name}.${shop.schema}.order_items.unit_price`,
           transformation: "AGGREGATED",
           note: "found by the agent",
@@ -78,7 +78,7 @@ test("an agent with a write key describes and classifies a column and the page s
     await expect(history.getByText("via an agent")).toHaveCount(1);
 
     // A link the agent added is marked as entered by an agent.
-    const total = await columnOf(request, shop, "order_totals", "items_total");
+    const total = await columnOf(request, shop, "orders", "total");
     await page.goto(`/assets/${total.id}`);
     const links = cardOf(page, "Relationships");
     await expect(links.getByText("Entered by an agent", { exact: true })).toBeVisible();

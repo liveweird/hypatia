@@ -2,9 +2,11 @@ package ch.nokillswit
 
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.KeyKind
+import ch.nokillswit.catalog.LinkTransformation.COPY
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.connectors.ColumnSnapshot
+import ch.nokillswit.connectors.ColumnSource
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.ConnectionTarget
 import ch.nokillswit.connectors.ConnectorException
@@ -170,6 +172,16 @@ class MySqlConnectorTest {
             schemas.table("sales", "big").derivedFrom.toSet(),
         )
         assertEquals(listOf(TableName("sales", "big")), schemas.table("hr", "bigger").derivedFrom)
+        assertEquals(
+            listOf(
+                listOf(ColumnSource("sales", "orders", "id", COPY), ColumnSource("sales", "events", "id", COPY)),
+                listOf(ColumnSource("sales", "customers", "email", COPY)),
+                emptyList(),
+            ),
+            schemas.table("sales", "big").columns.map { it.derivedFrom },
+        )
+        assertEquals(listOf(ColumnSource("sales", "big", "mail", COPY)), schemas.table("hr", "bigger").column("mail").derivedFrom)
+        assertNotNull(schemas.table("hr", "bigger").column("mail").facts)
     }
 
     @Test

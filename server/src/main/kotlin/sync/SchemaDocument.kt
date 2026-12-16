@@ -71,6 +71,7 @@ private class TableDocumentCheck(private val place: String, private val table: T
             values.forEach { requireText(it, SchemaLimits.MAX_ALLOWED_VALUE, "A value in allowedValues of $name") }
         }
         if ((column.byteLength ?: 0) < 0) invalid("byteLength of $name is negative")
+        column.derivedFrom.forEach { _ -> counter.count("sources of columns", SchemaLimits.MAX_COLUMN_SOURCES) }
     }
 
     private fun requireColumns(names: List<String>, what: String) {

@@ -156,8 +156,8 @@
       "feeds": "Zasila",
       "duplicates": "Duplikaty"
     },
-    "readOnly": "Odczytane z bazy danych; nie można tego tu edytować.",
-    "readOnlyNamed": "Odczytane z bazy danych (ograniczenie {{name}}); nie można tego tu edytować.",
+    "readOnly": "Powiązań odczytanych z bazy danych nie można tu edytować.",
+    "constraint": "Ograniczenie {{name}}",
     "addTitle": "Dodaj powiązanie",
     "editTitle": "Edytuj powiązanie",
     "relation": "Ten zasób",

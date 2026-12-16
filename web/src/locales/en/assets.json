@@ -144,8 +144,8 @@
       "feeds": "Feeds",
       "duplicates": "Duplicates"
     },
-    "readOnly": "Read from the database; it cannot be edited here.",
-    "readOnlyNamed": "Read from the database (constraint {{name}}); it cannot be edited here.",
+    "readOnly": "Links read from the database cannot be edited here.",
+    "constraint": "Constraint {{name}}",
     "addTitle": "Add a link",
     "editTitle": "Edit link",
     "relation": "This asset",

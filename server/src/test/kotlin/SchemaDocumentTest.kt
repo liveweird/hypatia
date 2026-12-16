@@ -1,6 +1,7 @@
 package ch.nokillswit
 
 import ch.nokillswit.catalog.KeyKind
+import ch.nokillswit.connectors.ColumnSource
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.ConnectorException
 import ch.nokillswit.connectors.KeySnapshot
@@ -131,5 +132,7 @@ class SchemaDocumentTest {
             "foreign key columns and view dependencies",
             listOf(SchemaSnapshot("s", tables = listOf(TableSnapshot("t", derivedFrom = manySources)))),
         )
+        val column = columnOf("c", "int").copy(derivedFrom = (0..SchemaLimits.MAX_COLUMN_SOURCES).map { ColumnSource(null, "x", "c$it") })
+        tooLarge("sources of columns", listOf(SchemaSnapshot("s", tables = listOf(TableSnapshot("t", columns = listOf(column))))))
     }
 }

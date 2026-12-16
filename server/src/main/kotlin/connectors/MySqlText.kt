@@ -78,3 +78,33 @@ internal fun tablesReadBy(definition: String): List<TableName> = buildList {
         if (text != ".") dot = false
     }
 }
+
+/** Read SQL: its names, words and signs, with what stands in parentheses in one piece. */
+internal sealed interface SqlPiece {
+    class Name(val text: String) : SqlPiece
+
+    class Word(val text: String) : SqlPiece
+
+    class Sign(val text: String) : SqlPiece
+
+    class Group(val pieces: List<SqlPiece>) : SqlPiece
+}
+
+/** Deeper than an honest query nests, and shallow enough for the stack. */
+private const val MAX_NESTING = 200
+
+internal fun sqlPieces(sql: String): List<SqlPiece> {
+    val open = ArrayDeque(listOf(ArrayList<SqlPiece>()))
+    eachPart(sql) { part, text ->
+        when {
+            part == Part.NAME -> open.last() += SqlPiece.Name(text)
+            part == Part.WORD -> open.last() += SqlPiece.Word(text)
+            text == "(" -> open.addLast(ArrayList())
+            text == ")" && open.size > 1 -> open.removeLast().let { open.last() += SqlPiece.Group(it) }
+            else -> open.last() += SqlPiece.Sign(text)
+        }
+        if (open.size > MAX_NESTING) throw UnreadableQueryException("nested too deeply")
+    }
+    if (open.size > 1) throw UnreadableQueryException("a parenthesis is not closed")
+    return open.single()
+}

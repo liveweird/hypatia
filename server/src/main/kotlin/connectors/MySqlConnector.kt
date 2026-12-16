@@ -296,6 +296,8 @@ private class MySqlCatalogReader(
     private fun Table.column(name: String): String? =
         (columns.find { it.name == name } ?: columns.find { it.name.equals(name, ignoreCase = true) })?.name
 
+    private fun named(column: ColumnName): ColumnName? = tables[column.table]?.column(column.column)?.let { ColumnName(column.table, it) }
+
     private fun readForeignKeys() {
         val keys = LinkedHashMap<Pair<Table, String>, ForeignKey>()
         connection.eachRow(FOREIGN_KEYS_SQL) { row ->
@@ -331,7 +333,14 @@ private class MySqlCatalogReader(
 
     private fun readViewSources() = connection.eachRow(VIEWS_SQL) { row ->
         val view = row.table() ?: return@eachRow
-        view.derivedFrom = tablesReadBy(row.getString("definition").orEmpty()).filter { it in tables }.distinct().onEach {
+        val definition = row.getString("definition").orEmpty()
+        val origins = mySqlColumnOrigins(definition)
+        // An account may not see all columns of a view, and then their places say nothing.
+        if (origins.size == view.columns.size) {
+            counter.columnSources(origins.indices.associateWith(origins::get), ::named)
+                .forEach { (index, sources) -> view.columns[index] = view.columns[index].withSources(sources) }
+        }
+        view.derivedFrom = tablesReadBy(definition).filter { it in tables }.distinct().onEach {
             counter.count("foreign key columns and view dependencies", SchemaLimits.MAX_LINKS)
         }
     }

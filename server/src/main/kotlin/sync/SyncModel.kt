@@ -5,6 +5,7 @@ import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.KeyKind
 import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.connectors.ColumnSnapshot
 import ch.nokillswit.connectors.KeySnapshot
@@ -70,7 +71,14 @@ internal class Node(
 }
 
 /** An imported link by the ends it joins, whether or not they have ids yet. */
-internal class NodeLink(val kind: LinkKind, val source: Node, val target: Node, val constraintName: String, val position: Int)
+internal class NodeLink(
+    val kind: LinkKind,
+    val source: Node,
+    val target: Node,
+    val constraintName: String = "",
+    val position: Int = 0,
+    val transformation: LinkTransformation? = null,
+)
 
 internal fun SchemaSnapshot.toNode(database: Node, engine: DatabaseEngine): Node {
     val node = Node(AssetKind.SCHEMA, name, database, Structure(externalId = externalId, comment = comment.orNullIfBlank()))

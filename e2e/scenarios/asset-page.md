@@ -20,12 +20,13 @@
 
 ## Scenario: a lineage link and a duplicate link are added to columns and appear on both of them, with who made them
 
-1. The administrator opens a column of a view and presses **Add a link**, picks "Derives from", finds another column,
+1. The administrator opens a column of a table and presses **Add a link**, picks "Derives from", finds another column,
    chooses "Aggregated" and a note, and saves.
    - *Expected*: `201`, "Link added"; the Relationships card shows the group, the other column, "Entered by a person",
      the transformation and the note.
 2. They follow the link to the other column.
-   - *Expected*: it lists the first under "Feeds".
+   - *Expected*: it lists the first under "Feeds", next to the column of a view that the import found to be computed from
+     it, which is marked "From the database".
 3. They open a column that has a same-named, same-typed twin in another table and press the "Mark as duplicate"
    button of the candidate in **Possible duplicates**.
    - *Expected*: `201`, "Marked as duplicates"; the hint card disappears; the Relationships card shows the Duplicates

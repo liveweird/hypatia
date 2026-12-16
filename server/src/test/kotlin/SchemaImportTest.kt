@@ -10,8 +10,10 @@ import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkList
 import ch.nokillswit.catalog.LinkProvenance
+import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.LinkUpdateRequest
 import ch.nokillswit.catalog.TableType
+import ch.nokillswit.connectors.ColumnSource
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableName
@@ -554,6 +556,29 @@ class SchemaImportTest {
         val view = admin.assetAt(db.id, "${db.name}.reporting.order_totals")
         val link = admin.get("/api/v1/assets/${view.id}/links").body<LinkList>().items.single()
         assertEquals("${db.name}.public.orders", link.target.path)
+    }
+
+    @Test
+    fun `where a column comes from is read from a document, and changes with it`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val db = admin.addDatabase()
+        fun totals(how: LinkTransformation) = shopSchema().copy(
+            tables = listOf(
+                CUSTOMERS_TABLE, ORDERS_TABLE,
+                ORDER_TOTALS_VIEW.copy(
+                    columns = ORDER_TOTALS_VIEW.columns.map { it.copy(derivedFrom = listOf(ColumnSource(null, "orders", it.name, how))) },
+                ),
+            ),
+        )
+
+        for (how in listOf(LinkTransformation.COPY, LinkTransformation.AGGREGATED)) {
+            admin.importSchemas(db.id, totals(how))
+            val total = admin.assetAt(db.id, "${db.name}.public.order_totals.total")
+            val link = admin.get("/api/v1/assets/${total.id}/links").body<LinkList>().items.single()
+            assertEquals("${db.name}.public.orders.total", link.target.path)
+            assertEquals(how to LinkProvenance.DATABASE, link.transformation to link.provenance)
+        }
     }
 
     @Test

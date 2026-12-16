@@ -80,6 +80,11 @@ export default function AssetLinksCard({ asset }: { asset: Asset }) {
             </Stack>
           ))
         )}
+        {items.some((link) => link.provenance === "DATABASE") && (
+          <Text size="xs" c="dimmed">
+            {t("assets.links.readOnly")}
+          </Text>
+        )}
         {links.data?.truncated && (
           <Alert color="orange" variant="light">
             {t("assets.links.truncated")}
@@ -134,7 +139,7 @@ function LinkRow({
         <Group gap={6} wrap="wrap">
           {own.id !== asset.id && (
             <Text size="sm" c="dimmed">
-              {own.path} {outgoing ? "→" : "←"}
+              {own.name} {outgoing ? "→" : "←"}
             </Text>
           )}
           <Anchor component={RouterLink} to={`/assets/${other.id}`} size="sm" fw={500} c={gone ? "dimmed" : undefined} style={{ overflowWrap: "anywhere" }}>
@@ -159,11 +164,9 @@ function LinkRow({
             {link.note}
           </Text>
         )}
-        {imported && (
+        {link.constraintName && (
           <Text size="xs" c="dimmed">
-            {link.constraintName
-              ? t("assets.links.readOnlyNamed", { name: link.constraintName })
-              : t("assets.links.readOnly")}
+            {t("assets.links.constraint", { name: link.constraintName })}
           </Text>
         )}
       </Stack>

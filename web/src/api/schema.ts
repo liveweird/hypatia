@@ -1465,6 +1465,15 @@ export interface components {
              *     `enum('new','paid')`.
              */
             allowedValues?: string[] | null;
+            /** @description The columns it is copied or computed from, as a view's are. The import adds each as a `DERIVED_FROM` link. */
+            derivedFrom?: components["schemas"]["ColumnSourceDocument"][];
+        };
+        /** @description A column another one comes from. `schema` defaults to the schema of that other one. */
+        ColumnSourceDocument: {
+            schema?: string | null;
+            table: string;
+            column: string;
+            transformation?: components["schemas"]["LinkTransformationOrNull"];
         };
         /** @enum {string} */
         KeyKind: "PRIMARY_KEY" | "UNIQUE" | "CHECK" | "INDEX" | "SORTING_KEY" | "PARTITION_KEY";
@@ -1652,7 +1661,8 @@ export interface components {
              *     `<field>.from`/`.to` (or `.added`/`.removed`, comma-separated, for `classifications`, `keys`, `references`,
              *     `allowedValues` and `derivedFrom`) hold their values; free text and long values are named only. Structure fields:
              *     `comment`, `tableType`, `dataType`, `nullable`, `defaultExpression`, `allowedValues`, `generated`, `keys`, `references`
-             *     (foreign keys by name, or `column → table.column` without one), `derivedFrom` (the tables a view reads).
+             *     (foreign keys by name, or `column → table.column` without one), `derivedFrom` (the tables a view
+             *     reads, and its columns' sources as `column → schema.table.column`).
              *     Metadata fields: `description`, `origin`, `originNote`, `classifications` (by key). `LINK_*`: `kind` (a
              *     `LinkKind`), `direction` (`OUT` when this asset is the source, else `IN`), `other` and `otherId` (path and
              *     id of the other end), `transformation` if set. `REMOVED` and `RESTORED`: none.

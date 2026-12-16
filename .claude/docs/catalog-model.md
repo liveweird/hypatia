@@ -47,8 +47,13 @@ A row of `asset_links` joins two tables or two columns, across databases if need
 
 - `REFERENCES`: from the referring column to the one it refers to. Foreign keys arrive as one link per column pair, sharing the
   constraint's name.
-- `DERIVED_FROM`: **from the copy or result to its source**, with an optional transformation (COPY, TRANSFORMED, AGGREGATED). Views bring
-  table-level ones.
+- `DERIVED_FROM`: **from the copy or result to its source**, with an optional transformation (COPY, TRANSFORMED, AGGREGATED). A view
+  brings one to each table it reads, and each of its columns one to every column its value is made of. PostgreSQL's are read from the
+  query tree it stores (`PostgresViewColumns.kt`), MySQL's and MariaDB's from the text they write themselves (`MySqlViewColumns.kt`);
+  ClickHouse keeps the text as it was typed, so its views have table-level ones only. A column that only filters, joins, groups or
+  orders the rows, or stands on the right of an EXCEPT, is no source. A view that cannot be read, or that would go past
+  `SchemaLimits.MAX_COLUMN_SOURCES`, brings no column-level links, and that is no error. The first ones of a view are something an
+  import learned and not reported as a change.
 - `DUPLICATES`: the same data kept twice. It has no direction; it is stored once, smaller id first.
 
 Provenance says who claims it: DATABASE (only an import changes it), USER, AGENT. When a database starts declaring what a person had

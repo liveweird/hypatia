@@ -1,9 +1,11 @@
 package ch.nokillswit
 
 import ch.nokillswit.catalog.KeyKind
+import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.connectors.ColumnSnapshot
+import ch.nokillswit.connectors.ColumnSource
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.ConnectorException
 import ch.nokillswit.connectors.PostgresConnector
@@ -206,6 +208,18 @@ class PostgresConnectorTest {
             store.table("sales", "big_orders").derivedFrom.toSet(),
         )
         assertEquals(listOf(TableName("sales", "orders")), store.table("sales", "order_counts").derivedFrom)
+        assertEquals(
+            listOf(
+                listOf(ColumnSource("sales", "orders", "id", LinkTransformation.COPY)),
+                listOf(ColumnSource("sales", "customers", "email", LinkTransformation.COPY)),
+            ),
+            store.table("sales", "big_orders").columns.map { it.derivedFrom },
+        )
+        assertEquals(
+            listOf(listOf(ColumnSource("sales", "orders", "customer_id", LinkTransformation.COPY)), emptyList()),
+            store.table("sales", "order_counts").columns.map { it.derivedFrom },
+        )
+        assertTrue(store.table("sales", "big_orders").columns.all { it.externalId != null && it.facts != null })
         assertEquals(emptyList(), store.table("sales", "orders").derivedFrom)
     }
 

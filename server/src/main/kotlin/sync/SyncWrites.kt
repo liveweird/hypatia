@@ -8,6 +8,7 @@ import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.KeyKind
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkProvenance
+import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.catalog.lockCrossDatabaseLinks
 import ch.nokillswit.connectors.KeySnapshot
@@ -96,7 +97,7 @@ internal suspend fun loadStoredCatalog(databaseId: UInt): StoredCatalog {
         row.id("table_id") to KeySnapshot(KeyKind.valueOf(row.text("kind")), row.text("name"), columns, row.textOrNull("definition"))
     }.groupBy({ it.first }, { it.second })
     val links = SqlText(
-        """SELECT l.id, l.kind, l.source_id, l.target_id, l.constraint_name, l.source_table_id
+        """SELECT l.id, l.kind, l.source_id, l.target_id, l.constraint_name, l.transformation, l.source_table_id
              FROM asset_links l JOIN assets a ON a.id = l.source_id WHERE l.provenance = 'DATABASE' AND a.database_id = """,
     ).bind(databaseId).rows { row ->
         StoredLink(
@@ -105,6 +106,7 @@ internal suspend fun loadStoredCatalog(databaseId: UInt): StoredCatalog {
             sourceId = row.id("source_id"),
             targetId = row.id("target_id"),
             constraintName = row.text("constraint_name"),
+            transformation = row.textOrNull("transformation")?.let(LinkTransformation::valueOf),
             sourceTableId = row.id("source_table_id"),
         )
     }
@@ -279,6 +281,7 @@ internal class SyncWriter(private val databaseId: UInt, private val actingUserId
             this[AssetLinks.provenance] = LinkProvenance.DATABASE
             this[AssetLinks.constraintName] = it.constraintName
             this[AssetLinks.position] = it.position
+            this[AssetLinks.transformation] = it.transformation
             this[AssetLinks.createdAt] = now
         }
     }

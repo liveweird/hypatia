@@ -6,6 +6,7 @@ import ch.nokillswit.catalog.AssetPath
 import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.countOf
 import ch.nokillswit.connectors.KeySnapshot
 import ch.nokillswit.connectors.SchemaSnapshot
@@ -24,6 +25,7 @@ internal class StoredLink(
     val sourceId: UInt,
     val targetId: UInt,
     val constraintName: String,
+    val transformation: LinkTransformation?,
     val sourceTableId: UInt,
 )
 
@@ -211,7 +213,7 @@ private class SyncPlanner(private val stored: StoredCatalog, private val complet
             val wanted = LinkedHashMap<List<Any>, NodeLink>()
             for ((schema, schemaNode) in schemas.zip(root.children)) {
                 for ((table, node) in schema.tables.zip(schemaNode.children)) {
-                    (node.references(table, schema.name) + node.origins(table, schema.name))
+                    (node.references(table, schema.name) + node.origins(table, schema.name) + node.columnOrigins(table, schema.name))
                         // A key from a column to itself is legal SQL and says nothing.
                         .filter { it.source !== it.target }
                         .forEach { wanted.putIfAbsent(listOf(it.kind, it.source, it.target, it.constraintName), it) }
@@ -235,41 +237,60 @@ private class SyncPlanner(private val stored: StoredCatalog, private val complet
         private fun Node.origins(table: TableSnapshot, schema: String): List<NodeLink> = table.derivedFrom.map { origin ->
             val target = resolver.table(origin.schema ?: schema, origin.table)
                 ?: invalid("${path()} reads an unknown table: ${origin.table}")
-            NodeLink(LinkKind.DERIVED_FROM, this, target, "", 0)
+            NodeLink(LinkKind.DERIVED_FROM, this, target)
+        }
+
+        /** What the columns of this table are copied or computed from. */
+        private fun Node.columnOrigins(table: TableSnapshot, schema: String): List<NodeLink> = table.columns.flatMap { column ->
+            column.derivedFrom.map { origin ->
+                val from = "${path()}.${column.name}"
+                val target = resolver.table(origin.schema ?: schema, origin.table)
+                    ?: invalid("$from comes from an unknown table: ${origin.table}")
+                val source = target.childByName[origin.column]
+                    ?: invalid("$from comes from an unknown column: ${target.path()}.${origin.column}")
+                NodeLink(LinkKind.DERIVED_FROM, childByName.getValue(column.name), source, transformation = origin.transformation)
+            }
         }
 
         private fun diff(wanted: Collection<NodeLink>): Map<UInt?, List<FieldChange>> {
             // A table that is gone, or in a schema this import does not speak of, keeps its links.
             val present = root.children.flatMapTo(HashSet()) { schema -> schema.children.mapNotNull { it.id } }
             val before = stored.links.filter { it.sourceTableId in present }
-                .associateByTo(LinkedHashMap()) { listOf(it.kind, it.sourceId, it.targetId, it.constraintName) }
+                .associateByTo(LinkedHashMap()) { listOf(it.kind, it.sourceId, it.targetId, it.constraintName, it.transformation) }
             for (link in wanted) {
                 val known = link.source.id != null && link.target.id != null &&
-                    before.remove(listOf(link.kind, link.source.id, link.target.id, link.constraintName)) != null
+                    before.remove(listOf(link.kind, link.source.id, link.target.id, link.constraintName, link.transformation)) != null
                 if (!known) plan.linksAdded += link
             }
             plan.linksRemoved += before.values.map { it.id }
             plan.summary = plan.summary.copy(linksAdded = plan.linksAdded.size, linksRemoved = plan.linksRemoved.size)
-            val added = plan.linksAdded.filter { it.source.table.id != null }
+            // The first sources of a view's columns are something an import learned, as after an update of Hypatia, and no change.
+            val traced = stored.links.filter { it.sourceId != it.sourceTableId && it.kind == LinkKind.DERIVED_FROM }
+                .mapTo(HashSet()) { it.sourceTableId }
+            fun learned(link: NodeLink) =
+                link.kind == LinkKind.DERIVED_FROM && link.source.kind == AssetKind.COLUMN && link.source.table.id !in traced
+            val added = plan.linksAdded.filter { it.source.table.id != null && !learned(it) }
                 .groupBy({ it.source.table.id to it.kind }) { it.described() }
             val removed = before.values.groupBy({ it.sourceTableId to it.kind }) { it.described() }
             return (added.keys + removed.keys).groupBy({ it.first }) { table ->
                 val field = if (table.second == LinkKind.REFERENCES) "references" else "derivedFrom"
-                listChange(field, added[table].orEmpty().distinct(), removed[table].orEmpty().distinct())
+                val (new, old) = added[table].orEmpty().toSet() to removed[table].orEmpty().toSet()
+                // What is in both was one thing before and is another now: copied, and then computed.
+                listChange(field, (new - old).toList(), (old - new).toList())
             }
         }
 
         private fun NodeLink.described(): String =
-            describe(kind, constraintName, source.name, AssetPath.format(target.names().drop(1)))
+            describe(source.kind, kind, constraintName, source.name, AssetPath.format(target.names().drop(1)))
 
         private fun StoredLink.described(): String = describe(
-            kind, constraintName, byId[sourceId]?.name.orEmpty(),
+            byId[sourceId]?.kind, kind, constraintName, byId[sourceId]?.name.orEmpty(),
             // The other end may be in another database, which is not loaded.
             AssetPath.format(generateSequence(byId[targetId]) { byId[it.parentId] }.map { it.name }.toList().asReversed()),
         )
 
-        private fun describe(kind: LinkKind, constraint: String, source: String, target: String): String = when {
-            kind == LinkKind.DERIVED_FROM -> target
+        private fun describe(of: AssetKind?, kind: LinkKind, constraint: String, source: String, target: String): String = when {
+            kind == LinkKind.DERIVED_FROM && of == AssetKind.TABLE -> target
             constraint.isNotEmpty() -> constraint
             else -> "$source → $target"
         }

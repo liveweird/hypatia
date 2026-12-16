@@ -299,6 +299,21 @@ private val SCHEMA_PROP = objectProp(
                                 "allowedValues" to
                                     arrayProp("Values of an enumeration, when the type does not list them", stringProp("A value"), 0, 500),
                                 "byteLength" to intProp("Bytes per value, when the type does not say", 0, Int.MAX_VALUE),
+                                "derivedFrom" to arrayProp(
+                                    "Columns it is copied or computed from, as a view's are",
+                                    objectProp(
+                                        mapOf(
+                                            "schema" to stringProp("Default: the same schema"),
+                                            "table" to stringProp("Table name"),
+                                            "column" to stringProp("Column name"),
+                                            "transformation" to
+                                                stringProp("What became of it", LinkTransformation.entries.map { it.name }),
+                                        ),
+                                        required = listOf("table", "column"),
+                                    ),
+                                    0,
+                                    1_000,
+                                ),
                             ),
                             required = listOf("name", "dataType"),
                         ),

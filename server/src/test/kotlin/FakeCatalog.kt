@@ -66,7 +66,8 @@ internal class FakeCatalog(private val engine: DatabaseEngine = DatabaseEngine.P
         val removedLinks = plan.linksRemoved.toSet()
         links = links.filter { it.id !in removedLinks } + plan.linksAdded.map {
             val sourceTable = checkNotNull(it.source.table.id)
-            StoredLink(nextLinkId++, it.kind, checkNotNull(it.source.id), checkNotNull(it.target.id), it.constraintName, sourceTable)
+            val (source, target) = checkNotNull(it.source.id) to checkNotNull(it.target.id)
+            StoredLink(nextLinkId++, it.kind, source, target, it.constraintName, it.transformation, sourceTable)
         }
     }
 }

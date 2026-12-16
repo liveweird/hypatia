@@ -5,7 +5,11 @@ import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.KeyKind
 import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.LinkTransformation
+import ch.nokillswit.catalog.LinkTransformation.AGGREGATED
+import ch.nokillswit.catalog.LinkTransformation.COPY
 import ch.nokillswit.catalog.TableType
+import ch.nokillswit.connectors.ColumnSource
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.ConnectorException
 import ch.nokillswit.connectors.KeySnapshot
@@ -587,6 +591,71 @@ class SyncPlanTest {
         val plan = catalog.plan(listOf(shopSchema().copy(tables = listOf(CUSTOMERS_TABLE, ORDERS_TABLE, view))))
         assertEquals(listOf(LinkKind.DERIVED_FROM), plan.linksAdded.map { it.kind })
         assertEquals("customers", plan.linksAdded.single().target.name)
+    }
+
+    /** The view on orders, its total made [how] from the column [from] of a table. */
+    private fun totals(how: LinkTransformation?, from: String = "total", table: String = "orders") = shopSchema().copy(
+        tables = listOf(
+            CUSTOMERS_TABLE, ORDERS_TABLE,
+            ORDER_TOTALS_VIEW.copy(
+                columns = listOf(
+                    columnOf("customer_id", "integer").copy(derivedFrom = listOf(ColumnSource(null, "orders", "customer_id", COPY))),
+                    columnOf("total", "numeric").copy(derivedFrom = listOf(ColumnSource("public", table, from, how))),
+                ),
+            ),
+        ),
+    )
+
+    @Test
+    fun `the sources of a view's columns become links, beside the one of the view`() {
+        val catalog = FakeCatalog()
+        val plan = catalog.plan(listOf(totals(AGGREGATED)))
+        assertEquals(
+            setOf("order_totals>orders null", "customer_id>customer_id COPY", "total>total AGGREGATED"),
+            plan.linksAdded.filter { it.kind == LinkKind.DERIVED_FROM }
+                .map { "${it.source.name}>${it.target.name} ${it.transformation}" }.toSet(),
+        )
+        catalog.import(totals(AGGREGATED))
+        val again = catalog.plan(listOf(totals(AGGREGATED)))
+        assertEquals(0 to 0, again.linksAdded.size to again.linksRemoved.size)
+        assertEquals(emptyList(), again.changes)
+    }
+
+    @Test
+    fun `a view that computes a column in another way, or from another one, has changed`() {
+        val catalog = FakeCatalog()
+        catalog.import(totals(AGGREGATED))
+
+        val copied = catalog.plan(listOf(totals(COPY)))
+        assertEquals(1 to 1, copied.linksAdded.size to copied.linksRemoved.size)
+        assertEquals(mapOf("changed" to "derivedFrom"), copied.changes.single().details)
+
+        val fromId = catalog.plan(listOf(totals(AGGREGATED, from = "id")))
+        assertEquals(
+            mapOf(
+                "changed" to "derivedFrom",
+                "derivedFrom.added" to "total → public.orders.id", "derivedFrom.removed" to "total → public.orders.total",
+            ),
+            fromId.changes.single().details,
+        )
+    }
+
+    @Test
+    fun `the first sources of a view's columns are learned and no change`() {
+        val catalog = FakeCatalog()
+        catalog.import(shopSchema())
+        val learned = catalog.plan(listOf(totals(AGGREGATED)))
+        assertEquals(2, learned.summary.linksAdded)
+        assertEquals(emptyList(), learned.changes)
+    }
+
+    @Test
+    fun `a source of a column that is not there is refused`() {
+        val catalog = FakeCatalog()
+        val table = refused { catalog.plan(listOf(totals(COPY, table = "missing"))) }.detail.orEmpty()
+        assertTrue("order_totals.total comes from an unknown table: missing" in table, table)
+        val column = refused { catalog.plan(listOf(totals(COPY, from = "nope"))) }.detail.orEmpty()
+        assertTrue("comes from an unknown column" in column && "orders.nope" in column, column)
     }
 
     @Test

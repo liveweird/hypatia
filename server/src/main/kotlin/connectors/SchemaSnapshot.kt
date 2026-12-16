@@ -1,6 +1,7 @@
 package ch.nokillswit.connectors
 
 import ch.nokillswit.catalog.KeyKind
+import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.TableType
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -47,6 +48,8 @@ data class ColumnSnapshot(
     val byteLength: Long? = null,
     /** What an enumeration allows. Absent, it is taken from a [dataType] that lists its values, as ClickHouse's and MySQL's do. */
     val allowedValues: List<String>? = null,
+    /** The columns this one is copied or computed from, as a view's are. */
+    val derivedFrom: List<ColumnSource> = emptyList(),
 ) {
     @Transient
     var externalId: String? = null
@@ -54,6 +57,11 @@ data class ColumnSnapshot(
     /** What the connector read from the engine's catalog; null = derive it from [dataType] (`TypeFacts.kt`). */
     @Transient
     var facts: TypeFacts? = null
+
+    fun withSources(sources: List<ColumnSource>): ColumnSnapshot = copy(derivedFrom = sources).also {
+        it.externalId = externalId
+        it.facts = facts
+    }
 }
 
 @Serializable
@@ -75,3 +83,11 @@ data class ReferenceSnapshot(
 
 @Serializable
 data class TableName(val schema: String? = null, val table: String)
+
+@Serializable
+data class ColumnSource(
+    val schema: String? = null,
+    val table: String,
+    val column: String,
+    val transformation: LinkTransformation? = null,
+)

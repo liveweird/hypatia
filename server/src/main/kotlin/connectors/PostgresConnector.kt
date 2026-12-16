@@ -166,6 +166,7 @@ private class PostgresCatalogReader(
         readConstraints()
         readIndexes()
         readViewSources()
+        readColumnSources()
         val bySchema = tables.groupBy { it.schema }
         return schemas.map { schema ->
             schema.copy(tables = bySchema[schema.name].orEmpty().map { it.toSnapshot() }).also { it.externalId = schema.externalId }
@@ -273,6 +274,20 @@ private class PostgresCatalogReader(
         }
     }
 
+    private fun readColumnSources() {
+        val names = HashMap<Long, Map<Int, String>>()
+        fun named(column: CatalogColumn): ColumnName? {
+            val source = parts[column.table] ?: return null
+            val byPosition = names.getOrPut(column.table) { source.columns.associate { checkNotNull(it.externalId).toInt() to it.name } }
+            return byPosition[column.position]?.let { ColumnName(TableName(source.schema, source.name), it) }
+        }
+        connection.eachRow(VIEW_RULES_SQL, RULES_AT_ONCE) { row ->
+            val view = parts[row.getLong("view_oid")] ?: return@eachRow
+            val sources = counter.columnSources(postgresColumnOrigins(row.getString("rule")), ::named)
+            view.columns.replaceAll { column -> sources[checkNotNull(column.externalId).toInt()]?.let(column::withSources) ?: column }
+        }
+    }
+
     private fun ResultSet.names(column: String): List<String> {
         val array = getArray(column) ?: return emptyList()
         return counter.keyColumns((array.array as Array<*>).map { it as String })
@@ -363,6 +378,15 @@ private class PostgresCatalogReader(
                                        AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid <> r.ev_class
             JOIN pg_catalog.pg_class v ON v.oid = r.ev_class AND v.relkind IN ('v', 'm')
            ORDER BY 1, 2"""
+
+        /** The query of a view as PostgreSQL runs it. One of more characters is left alone. */
+        const val MAX_RULE = 1_000_000
+        const val RULES_AT_ONCE = 8
+        const val VIEW_RULES_SQL = """
+          SELECT r.ev_class AS view_oid, r.ev_action::text AS rule
+            FROM pg_catalog.pg_rewrite r
+           WHERE r.rulename = '_RETURN' AND r.ev_class IN (SELECT c.oid $OWN_RELATIONS) AND length(r.ev_action::text) <= $MAX_RULE
+           ORDER BY 1"""
     }
 }
 

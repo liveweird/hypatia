@@ -43,6 +43,18 @@ class MySqlSource private constructor(image: String, passwordVariable: String) {
         admin().use { connection -> connection.createStatement().use { statement -> statements.forEach(statement::execute) } }
     }
 
+    /** How the server writes a view of [schema] that is made with this [query]. */
+    fun definitionOf(schema: String, query: String): String = admin().use { connection ->
+        connection.catalog = schema
+        connection.createStatement().use { statement ->
+            statement.execute("CREATE OR REPLACE VIEW v AS $query")
+            statement.executeQuery("SELECT VIEW_DEFINITION FROM information_schema.VIEWS WHERE TABLE_SCHEMA = '$schema'").use {
+                it.next()
+                it.getString(1)
+            }
+        }
+    }
+
     /** An account with [privileges] on everything, as an administrator would make for Hypatia. */
     fun createReader(privileges: String = "REFERENCES"): String = createReaderOf("$privileges ON *.*")
 

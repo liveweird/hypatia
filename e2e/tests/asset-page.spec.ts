@@ -78,14 +78,14 @@ test("a lineage link and a duplicate link are added to columns and appear on bot
     `ALTER TABLE customers ADD COLUMN ${twin} text; ALTER TABLE payments ADD COLUMN ${twin} text;`,
   );
   try {
-    const total = await columnOf(request, shop, "order_totals", "items_total");
+    const total = await columnOf(request, shop, "orders", "total");
     const unitPrice = await columnOf(request, shop, "order_items", "unit_price");
     const mine = await columnOf(request, shop, "customers", twin);
     const other = await columnOf(request, shop, "payments", twin);
 
     await login(page);
     await page.goto(`/assets/${total.id}`);
-    await expect(page.getByRole("heading", { name: "items_total", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "total", exact: true })).toBeVisible();
 
     // Lineage: this column is derived from another one, by aggregation.
     await page.getByRole("button", { name: "Add a link" }).click();
@@ -116,7 +116,10 @@ test("a lineage link and a duplicate link are added to columns and appear on bot
     await expect(page.getByRole("heading", { name: "unit_price", exact: true })).toBeVisible();
     const onOtherSide = cardOf(page, "Relationships");
     await expect(onOtherSide.getByText("Feeds", { exact: true })).toBeVisible();
+    await expect(onOtherSide.getByRole("link", { name: /\.orders\.total$/ })).toBeVisible();
+    // The import found on its own that a view's column is computed from this one.
     await expect(onOtherSide.getByRole("link", { name: /order_totals\.items_total$/ })).toBeVisible();
+    await expect(onOtherSide.getByText("From the database", { exact: true })).toBeVisible();
     expect(unitPrice.id).toBeGreaterThan(0);
 
     // Duplicates: the page offers columns elsewhere with the same name and type; one click marks them.

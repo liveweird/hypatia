@@ -57,6 +57,9 @@ object SchemaLimits {
 
     /** Foreign key columns plus view dependencies. */
     const val MAX_LINKS = 100_000
+
+    /** Over all columns, the columns they come from. A document with more is refused, a connection leaves the rest out. */
+    const val MAX_COLUMN_SOURCES = 100_000
     const val MAX_KEYS = 100_000
 
     /** Over all keys, indexes and foreign keys, the columns these point at included. */
@@ -82,6 +85,7 @@ internal class ReadCounter {
     private val counts = HashMap<String, Int>()
     private val texts = StringPool()
     private var characters = 0L
+    private var columnSources = 0L
 
     fun count(what: String, limit: Int) {
         val next = (counts[what] ?: 0) + 1
@@ -101,6 +105,20 @@ internal class ReadCounter {
     fun keyColumns(names: List<String>): List<String> = names.map {
         count("key columns", SchemaLimits.MAX_KEY_COLUMNS)
         name(it)
+    }
+
+    /**
+     * Where the columns of one view come from, as [origins] say and [named] spells it; a column that was not read is null there and left
+     * out. Past [SchemaLimits.MAX_COLUMN_SOURCES] further views get none: nobody loses an import over them.
+     */
+    fun <K, T> columnSources(origins: Map<K, Origins<T>>, named: (T) -> ColumnName?): Map<K, List<ColumnSource>> {
+        // Counted before they are written out: until then many columns can share one long list.
+        val size = origins.values.sumOf { it.size.toLong() }
+        if (columnSources + size > SchemaLimits.MAX_COLUMN_SOURCES) return emptyMap()
+        columnSources += size
+        return origins.mapValues { (_, from) ->
+            from.mapNotNull { (column, how) -> named(column)?.let { (table, name) -> ColumnSource(table.schema, table.table, name, how) } }
+        }
     }
 
     /** A data type: like a name, but cut when it is long, which an enumeration or a nested type can be. */
@@ -127,8 +145,8 @@ internal class ReadCounter {
 private const val FETCH_SIZE = 500
 
 /** Keeps no row: how many there are is up to the server, so what stays has to be counted by [onRow]. */
-internal fun Connection.eachRow(sql: String, onRow: (ResultSet) -> Unit) = createStatement().use { statement ->
-    statement.fetchSize = FETCH_SIZE
+internal fun Connection.eachRow(sql: String, fetchSize: Int = FETCH_SIZE, onRow: (ResultSet) -> Unit) = createStatement().use { statement ->
+    statement.fetchSize = fetchSize
     statement.executeQuery(sql).use { rows -> while (rows.next()) onRow(rows) }
 }
 

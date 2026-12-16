@@ -23,12 +23,14 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
 - **Build a query in a form.** On the Query page, say what you are looking for and what it is connected to; Hypatia writes the query, which you can then change.
 - **Scheduled imports.** An administrator can have a database imported every hour, every day or every week, and get an email when something changed or an import failed.
 - **MySQL and MariaDB.** Hypatia now imports them over a connection, with their keys, checks and views. An account that cannot read a single row is enough.
-- **Allowed values.** A column of an enumeration type shows what it can hold. Imports bring the values in and report the ones that came and went. In a query they are \`allowedValues\`.`,
+- **Allowed values.** A column of an enumeration type shows what it can hold. Imports bring the values in and report the ones that came and went. In a query they are \`allowedValues\`.
+- **Where a view's columns come from.** Importing a PostgreSQL, MySQL or MariaDB view now links each of its columns to the columns it is made of, and says whether they are copied, changed or summed up.`,
     pl: `- **Niezapisany tekst nie zginie.** Wyjście ze strony z niezapisanym opisem wymaga teraz potwierdzenia, także po kliknięciu linku lub powrocie do poprzedniej strony.
 - **Zapytanie z formularza.** Na stronie Zapytania wystarczy wskazać, czego szukasz i z czym ma to być powiązane. Hypatia napisze zapytanie, które można dalej zmieniać.
 - **Zaplanowane importy.** Administrator może ustawić import bazy co godzinę, codziennie lub co tydzień i dostać e-mail, gdy coś się zmieniło albo import się nie powiódł.
 - **MySQL i MariaDB.** Hypatia importuje je teraz przez połączenie, razem z kluczami, ograniczeniami i widokami. Wystarczy konto, które nie może odczytać ani jednego wiersza.
-- **Dozwolone wartości.** Kolumna typu wyliczeniowego pokazuje, co może zawierać. Import wczytuje te wartości oraz zgłasza dodane i usunięte. W zapytaniu to \`allowedValues\`.`,
+- **Dozwolone wartości.** Kolumna typu wyliczeniowego pokazuje, co może zawierać. Import wczytuje te wartości oraz zgłasza dodane i usunięte. W zapytaniu to \`allowedValues\`.
+- **Skąd pochodzą kolumny widoku.** Import widoku z PostgreSQL, MySQL lub MariaDB łączy teraz każdą jego kolumnę z kolumnami, z których powstaje, i pokazuje, czy dane są kopiowane, przekształcane czy agregowane.`,
   },
   {
     version: "0.1.0",

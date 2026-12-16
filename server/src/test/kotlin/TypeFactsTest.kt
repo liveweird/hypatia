@@ -1,6 +1,7 @@
 package ch.nokillswit
 
 import ch.nokillswit.catalog.DatabaseEngine
+import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.ConnectionTarget
 import ch.nokillswit.connectors.ConnectorException
@@ -16,6 +17,9 @@ import ch.nokillswit.connectors.postgresTypeFacts
 import ch.nokillswit.connectors.requireConnectableHost
 import ch.nokillswit.connectors.urlHost
 import ch.nokillswit.catalog.TlsMode
+import ch.nokillswit.connectors.ColumnName
+import ch.nokillswit.connectors.SchemaLimits
+import ch.nokillswit.connectors.TableName
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -93,6 +97,20 @@ class TypeFactsTest {
         assertEquals(TypeFacts("varchar", byteLength = 40, charLength = 10), mySql("varchar(10)"))
         val enumeration = deriveTypeFacts(DatabaseEngine.MARIADB, """enum('a''b','c\\\\d')""")
         assertEquals(TypeFacts("enum", allowedValues = """["a'b","c\\\\d"]"""), enumeration)
+    }
+
+    @Test
+    fun `sources of columns past the limit are left out view by view, before they take any memory`() {
+        val counter = ReadCounter()
+        val many = (1..SchemaLimits.MAX_COLUMN_SOURCES / 10).associateWith { LinkTransformation.COPY }
+        fun sources(columns: Int) = counter.columnSources((1..columns).associateWith { many }) { column ->
+            ColumnName(TableName("s", "t"), "c$column").takeIf { column > 1 }
+        }
+        assertEquals(emptyMap(), sources(1_000_000))
+        val nine = sources(9)
+        assertEquals(setOf(many.size - 1), nine.values.map { it.size }.toSet(), "one was not read")
+        assertEquals(emptyMap(), sources(2))
+        assertEquals(1, sources(1).size)
     }
 
     @Test

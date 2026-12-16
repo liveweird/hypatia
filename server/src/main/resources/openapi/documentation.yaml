@@ -2139,6 +2139,19 @@ components:
             What an enumeration allows, in order. Absent, Hypatia takes them from a `dataType` that lists them, such as
             `enum('new','paid')`.
           items: { type: string, maxLength: 200 }
+        derivedFrom:
+          type: array
+          description: The columns it is copied or computed from, as a view's are. The import adds each as a `DERIVED_FROM` link.
+          items: { $ref: '#/components/schemas/ColumnSourceDocument' }
+    ColumnSourceDocument:
+      type: object
+      required: [table, column]
+      description: A column another one comes from. `schema` defaults to the schema of that other one.
+      properties:
+        schema: { type: string, nullable: true }
+        table: { type: string }
+        column: { type: string }
+        transformation: { $ref: '#/components/schemas/LinkTransformationOrNull' }
     KeyKind:
       type: string
       enum: [PRIMARY_KEY, UNIQUE, CHECK, INDEX, SORTING_KEY, PARTITION_KEY]
@@ -2324,7 +2337,8 @@ components:
             `<field>.from`/`.to` (or `.added`/`.removed`, comma-separated, for `classifications`, `keys`, `references`,
             `allowedValues` and `derivedFrom`) hold their values; free text and long values are named only. Structure fields:
             `comment`, `tableType`, `dataType`, `nullable`, `defaultExpression`, `allowedValues`, `generated`, `keys`, `references`
-            (foreign keys by name, or `column → table.column` without one), `derivedFrom` (the tables a view reads).
+            (foreign keys by name, or `column → table.column` without one), `derivedFrom` (the tables a view
+            reads, and its columns' sources as `column → schema.table.column`).
             Metadata fields: `description`, `origin`, `originNote`, `classifications` (by key). `LINK_*`: `kind` (a
             `LinkKind`), `direction` (`OUT` when this asset is the source, else `IN`), `other` and `otherId` (path and
             id of the other end), `transformation` if set. `REMOVED` and `RESTORED`: none.
