@@ -2282,7 +2282,7 @@ export interface components {
             }[];
         };
         IntegrationClientRequest: {
-            /** @description Single-line display label for the client (trimmed; control characters rejected; blank rejected). */
+            /** @description Single-line display label for the client (trimmed; blank rejected). Control characters and invisible or direction-changing characters (zero-width, bidi controls, line and paragraph separators, the tag block) are rejected, because reviewers read the name beside what the key suggested. Names that exist already are not changed. */
             name: string;
             /**
              * @description The scopes rank `read` < `write` < `trusted`, and each grants what the ones before it do. `read` grants the MCP read tools. `write` additionally grants the MCP write tools, where what the agent enters about assets and links (descriptions, origins, classifications, links) is only suggested and waits for a person's approval (`/api/v1/suggestions`), while creating a database and importing a schema apply at once; an import of a `write` key brings the structure and the foreign keys, not its comments or `derivedFrom` lineage. `trusted` grants the same tools with everything applying at once, the comments and lineage of an import included. Immutable — rotate by creating a new client.
@@ -3981,7 +3981,7 @@ export interface operations {
                     "application/json": components["schemas"]["IntegrationClientCreateResponse"];
                 };
             };
-            /** @description Validation error (blank or over-long name, control characters) */
+            /** @description Validation error (blank or over-long name, control or invisible characters) */
             400: {
                 headers: {
                     [name: string]: unknown;

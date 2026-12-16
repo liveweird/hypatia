@@ -1,6 +1,7 @@
 package ch.nokillswit.integration
 
 import ch.nokillswit.infra.paging.PageResponse
+import ch.nokillswit.infra.validation.requireNoInvisibleCharacters
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -52,9 +53,15 @@ typealias IntegrationClientListResponse = PageResponse<IntegrationClientResponse
 // 403-before-400 ordering, and the service re-checks so direct service callers stay guarded.
 internal const val MAX_INTEGRATION_CLIENT_NAME_LENGTH = 100
 
+/**
+ * A client's name is shown to every reviewer next to what the key suggested, so it may hide nothing: no control character and none
+ * of [ch.nokillswit.infra.validation.isInvisibleCodePoint]. Names that exist already are left as they are.
+ */
 internal fun validateIntegrationClientName(name: String) {
     if (name.isBlank()) throw BadRequestException("Client name must not be blank")
     if (name.length > MAX_INTEGRATION_CLIENT_NAME_LENGTH) {
         throw BadRequestException("Client name must be at most $MAX_INTEGRATION_CLIENT_NAME_LENGTH characters")
     }
+    if (name.any { it.isISOControl() }) throw BadRequestException("Client name must not contain control characters")
+    requireNoInvisibleCharacters(name, "Client name")
 }

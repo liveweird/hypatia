@@ -1188,7 +1188,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/IntegrationClientCreateResponse'
         '400':
-          description: Validation error (blank or over-long name, control characters)
+          description: Validation error (blank or over-long name, control or invisible characters)
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/ProblemDetail' }
@@ -3047,7 +3047,10 @@ components:
           type: string
           minLength: 1
           maxLength: 100
-          description: Single-line display label for the client (trimmed; control characters rejected; blank rejected).
+          description: >
+            Single-line display label for the client (trimmed; blank rejected). Control characters and invisible or direction-changing
+            characters (zero-width, bidi controls, line and paragraph separators, the tag block) are rejected, because reviewers read
+            the name beside what the key suggested. Names that exist already are not changed.
         scope:
           type: string
           enum: [read, write, trusted]

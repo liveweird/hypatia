@@ -141,6 +141,22 @@ class IntegrationClientTest {
     }
 
     @Test
+    fun `a client name may hide nothing from a reviewer`() = testApplication {
+        usePostgresTestcontainer()
+        val adminEmail = uniqueEmail("intc-hide")
+        TestUsers.seed(adminEmail, "pw")
+        val admin = authedClient(adminEmail, "pw")
+        for (hidden in listOf("\u0007", "\u202E", "\u200B", "\u00AD", "\u2028", "\uFEFF", "\u0085")) {
+            val refused = admin.createClient("agent${hidden}-x")
+            assertEquals(HttpStatusCode.BadRequest, refused.status, "U+%04X".format(hidden.codePointAt(0)))
+            // The answer names the field, never the name.
+            assertTrue(!refused.bodyAsText().contains("agent"))
+        }
+        // The joiners stay allowed, as in every other text of an agent, and an ordinary name still passes.
+        assertEquals(HttpStatusCode.Created, admin.createClient(uniqueName("intc-zwj\u200D")).status)
+    }
+
+    @Test
     fun `create and revoke are audited, including scope and the paired service account`() = testApplication {
         usePostgresTestcontainer()
         val adminEmail = uniqueEmail("intc-audit")
