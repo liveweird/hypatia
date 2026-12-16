@@ -131,9 +131,24 @@ data class AssetMetadata(
     val classificationIds: Set<UInt>,
 )
 
+/** A half of a character outside the basic plane (an emoji cut in the middle); the database would store it as "?". */
+private fun String.hasUnpairedSurrogate(): Boolean {
+    var index = 0
+    while (index < length) {
+        val char = this[index]
+        when {
+            char.isHighSurrogate() && getOrNull(index + 1)?.isLowSurrogate() == true -> index++
+            char.isSurrogate() -> return true
+        }
+        index++
+    }
+    return false
+}
+
 /** Trimmed free text of at most [limit] characters; blank is null. */
 fun optionalText(value: String?, field: String, limit: Int): String? {
     val text = value?.let { sanitizeMultiLine(it, field) }?.takeIf { it.isNotBlank() } ?: return null
+    if (text.hasUnpairedSurrogate()) throw BadRequestException("$field must not contain a character that is cut in two")
     if (text.length > limit) throw BadRequestException("$field must be at most $limit characters")
     return text
 }

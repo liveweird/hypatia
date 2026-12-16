@@ -72,6 +72,34 @@ An asset **effectively** carries its own classifications and those of everything
 filters and the query language use the effective set, so classifying a schema `gdpr-personal` covers every column in it. Only the asset's
 own ones are stored.
 
+## Suggestions
+
+An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides. A suggestion
+(`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, or one
+classification added or removed (links come later). It is not metadata, and nothing that reads metadata reads the table (lists,
+filters, effective classifications, the query language, the graph, the overview, duplicate candidates), so an unconfirmed fact never
+looks confirmed. `SuggestionSeparationTest` keeps the table out of all other code (source patterns, not behaviour). A suggestion leaves no history and does not change the asset's revision.
+
+- A key has at most one PENDING row per asset and fact (`subject`): an identical repeat stores nothing and **keeps the old row with its
+  old base**, even when the field has changed since. A repeat never renews a row: an agent that reruns blindly every night must not
+  remove the "changed since" protection, which tells the reviewer the suggestion was made against something else. A correction (other
+  content) deletes the row and inserts a new one with a new id and a fresh base (the content of a row never changes, so approving id N
+  approves what the reviewer saw for id N). A fact the catalog already says is not stored and takes the key's pending row back, so
+  the opposite of a pending classification suggestion withdraws it. Another key may have the same fact pending beside it.
+- A text suggestion remembers the md5 of the text it would replace (`base_hash`), so a later hand edit can be told from a stale
+  suggestion. A classification suggestion carries no base and is judged against the present.
+- What the table itself guarantees about who decides: an APPROVED or REJECTED row names its decider (`ck_suggestions_decider_present`),
+  and nobody decides a suggestion with the service account that made it (`ck_suggestions_decider`). It cannot tell that another
+  service account is one: that no service account ever approves or rejects is the service's rule (the deciding steps), and no route
+  or tool a key can reach decides.
+- At most 2,000 PENDING rows per key (`MAX_PENDING_PER_KEY`); a call that would raise the number past it is a `409` and stores none of
+  its facts. A call that does not raise the number (replacing, withdrawing, repeating) is never refused, even over the cap.
+- Texts are judged as if typed by hand (`optionalText`); a blank one proposes to clear the field, and one with half of a character
+  (an emoji cut in two) is a `400` that names the field, for hand-typed text too, because the database would store a `?`. The text of a suggestion is never
+  in a log, an audit event or an error message.
+- `suggest()` (`SuggestionService`) refuses an asset that is not ACTIVE with `404`, and locks like every other writer to the catalog:
+  the databases first (`FOR SHARE`), then the key's own rows (`persistence.md` "Locks and cooperating writers").
+
 ## Imports
 
 An import brings a whole snapshot (`connectors/SchemaSnapshot.kt`) from one of two sources and treats both the same:

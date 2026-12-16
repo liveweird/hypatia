@@ -179,6 +179,7 @@ private val UNIQUE_CONSTRAINT_DETAILS = mapOf(
     "uq_asset_links_edge" to DUPLICATE_LINK,
     "uq_saved_queries_owner_name_active" to "You already have a saved query with this name",
     "uq_sync_runs_running" to SYNC_RUNNING,
+    "uq_suggestions_pending_fact" to "A suggestion of this key for the same fact is already waiting",
 )
 
 // Internal (not private) only so UniqueConstraintDetailsTest can pin the whole map without a database.

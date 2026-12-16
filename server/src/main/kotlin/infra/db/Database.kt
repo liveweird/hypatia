@@ -31,6 +31,8 @@ import ch.nokillswit.query.QueryService
 import ch.nokillswit.query.QueryServiceKey
 import ch.nokillswit.query.SavedQueryService
 import ch.nokillswit.query.SavedQueryServiceKey
+import ch.nokillswit.suggestions.SuggestionService
+import ch.nokillswit.suggestions.SuggestionServiceKey
 import ch.nokillswit.sync.SyncService
 import ch.nokillswit.sync.SyncServiceKey
 import ch.nokillswit.users.UserService
@@ -323,5 +325,6 @@ private fun Application.publishCatalog(database: R2dbcDatabase) {
     attributes.put(QueryServiceKey, queries)
     attributes.put(SavedQueryServiceKey, SavedQueryService(database))
     attributes.put(GraphServiceKey, GraphService(database, queries))
+    attributes.put(SuggestionServiceKey, SuggestionService(database))
     attributes.put(SyncServiceKey, sync)
 }

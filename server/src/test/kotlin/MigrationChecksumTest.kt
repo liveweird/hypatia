@@ -30,6 +30,7 @@ class MigrationChecksumTest {
         "V8__create_saved_queries.sql" to -1223879602,
         "V9__add_allowed_values.sql" to 641845450,
         "V10__add_import_schedule.sql" to -1723618988,
+        "V11__create_suggestions.sql" to -1758765345,
     )
 
     @Test

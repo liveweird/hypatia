@@ -20,6 +20,8 @@ import ch.nokillswit.plugins.ProblemDetail
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.delete
+import io.ktor.client.request.setBody
+import io.ktor.client.request.put
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -27,6 +29,7 @@ import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -405,6 +408,30 @@ class AssetCatalogTest {
         assertEquals(first.key, newest.params["classifications.removed"])
         assertNull(newest.params["description.from"])
         assertEquals("CALCULATED", newest.params["origin.from"])
+    }
+
+    @Test
+    fun `a text with half of a character is refused by name, and its text is not in the answer`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val db = admin.shopDatabase()
+        val column = admin.assetAt(db.id, "${db.name}.public.orders.total")
+
+        // A description cut in the middle of an emoji: JSON can carry the lone half as an escape; the database would store a "?".
+        val body = io.ktor.http.content.TextContent(
+            """{"description":"visible-text-\ud83d","classificationIds":[],"revision":0}""",
+            io.ktor.http.ContentType.Application.Json,
+        )
+        val response = admin.put("/api/v1/assets/${column.id}/metadata") { setBody(body) }
+
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        val detail = response.body<ProblemDetail>().detail.orEmpty()
+        assertContains(detail, "description")
+        assertFalse("visible-text" in detail)
+        assertEquals(0L, admin.assetDetail(column.id).asset.revision)
+        val whole = admin.putMetadata(column.id, AssetMetadataRequest("whole \uD83D\uDE00 emoji", null, null, emptyList(), revision = 0))
+        assertEquals(HttpStatusCode.NoContent, whole.status)
+        assertEquals("whole \uD83D\uDE00 emoji", admin.assetDetail(column.id).asset.description)
     }
 
     @Test

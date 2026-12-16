@@ -28,9 +28,13 @@ import io.ktor.server.config.ApplicationConfig
 import io.ktor.server.config.MapApplicationConfig
 import io.ktor.server.config.mergeWith
 import io.ktor.server.testing.ApplicationTestBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.*
 import org.jetbrains.exposed.v1.core.statements.StatementType
@@ -275,6 +279,29 @@ object TestIntegrationClients {
     val service: ch.nokillswit.integration.IntegrationClientService by lazy {
         ch.nokillswit.integration.IntegrationClientService(sharedTestDatabase)
     }
+}
+
+/**
+ * Waits, polling `pg_blocking_pids`, until some backend waits for a lock that the backend [holderPid] holds, and fails after 15 s. The
+ * deterministic way to order a writer behind a held lock, with no sleep.
+ */
+internal suspend fun awaitBlockedBy(holderPid: Int) = withContext(Dispatchers.IO) {
+    val url = PostgresTestSupport.jdbcUrl
+    java.sql.DriverManager.getConnection(url, PostgresTestSupport.user, PostgresTestSupport.password).use { observer ->
+        withTimeout(15_000) {
+            observer.prepareStatement("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))").use { query ->
+                query.setInt(1, holderPid)
+                while (!query.executeQuery().use { it.next(); it.getBoolean(1) }) delay(25)
+            }
+        }
+    }
+}
+
+object TestSuggestions {
+    val service: ch.nokillswit.suggestions.SuggestionService by lazy { ch.nokillswit.suggestions.SuggestionService(sharedTestDatabase) }
+
+    /** A service with a cap of its own, so a test need not make 2,000 suggestions to reach it. */
+    fun withCap(maxPending: Int) = ch.nokillswit.suggestions.SuggestionService(sharedTestDatabase, maxPending)
 }
 
 object TestUsers {
