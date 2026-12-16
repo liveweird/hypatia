@@ -31,7 +31,14 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Metadata
 
-- [todo] **Suggestions to confirm.** Let an agent's entries wait for a person's approval instead of applying at once.
+- [new] **Deciding more suggestions at once**: everything a filter finds, or everything of one key, also when the key is revoked. Today a
+  decision covers what was selected.
+- [new] **Suggestions where people already look**: a marker and a filter on the lists of tables and columns, suggested links in the graph,
+  and an email that says what waits.
+- [new] **Taking a decision back**: an agent withdraws its suggestion, a person reopens one that was rejected.
+- [new] **Who may approve.** Anybody who is signed in can; a right of its own would narrow it.
+- [new] **Limits for keys**: which databases a key may see and change, and another scope without a new key.
+- [new] **Remove old decided suggestions** after a time. They all stay, because a rejected one must not come back.
 - [new] **Owner or team** of a database, schema or table.
 
 ## Finding things

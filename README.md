@@ -20,7 +20,7 @@ beside it.
   ```
 
 - **Agents welcome.** An MCP endpoint lets Claude or another agent read the catalog and fill it in from your documentation and code. What an
-  agent enters is marked as such, next to a full history of who changed what.
+  agent enters waits for a person's approval, unless you trust its key, and the history says who entered and who approved it.
 - **No data, ever.** Hypatia shows and stores structure and metadata only. It never reads rows.
 
 English and Polish, light and dark.
@@ -78,7 +78,14 @@ claude mcp add --transport http hypatia http://localhost:8092/integration/mcp --
 
 Then ask, for example: *read the docs in this repository and describe the tables of the shop database in Hypatia*.
 
-A key is **Read**, **Write, with approval** (what the agent enters about assets and links through descriptions, origins, classifications and links waits until a person approves it) or **Write, without approval** (it applies at once). Importing a schema works with either write key and is never reviewed: it applies at once. With **Write, with approval** it brings the structure and the foreign keys only (what it writes there, names and type texts included, is not reviewed); its comments and lineage (`derivedFrom`) are left out, and the answer says how many, so that the agent suggests them. With **Write, without approval** it brings the comments and the lineage too.
+A key has one of three scopes:
+
+- **Read**: the agent reads the catalog and changes nothing.
+- **Write, with approval**: descriptions, origins, classifications and links wait on the **Suggestions** page until a person approves them.
+- **Write, without approval**: they apply at once.
+
+Both write scopes can import a schema, which applies at once and is not reviewed. With approval, an import brings the structure and the
+foreign keys only: comments and lineage (`derivedFrom`) are left out and counted in the answer, so that the agent can suggest them.
 
 ## Configuration
 
