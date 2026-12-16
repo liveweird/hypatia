@@ -97,16 +97,26 @@ data class SuggestionRefusal(
  * - [CHANGED_SINCE] a text or an origin changed after the suggestion was made, so it would replace something else; or the asset's
  *   history says somebody gave or took this very classification since, even if it is as it was now; or, for a link, somebody added,
  *   changed or removed this very edge since, or (for a removal) the database has declared it since;
+ * - [REJECTED_BEFORE] a person rejected the same content, whichever key suggested it, and no person approved that content (unedited)
+ *   after that: what was said no to stays refused until a person says yes to it. Two texts are the same content when they look the
+ *   same (`lookAlike` in `SuggestionMemory.kt`); the note of a link is no part of it;
  * - [RIVAL] another pending suggestion is about the same fact of the same asset (for a link: to add the edge that a pending removal
  *   would take away, or the reverse); only another key's row can be one of the same fact, because a key has one pending row per
  *   fact. A revoked key's row still is one;
  * - [OK] none of those.
  */
-enum class SuggestionCondition { OK, ASSET_REMOVED, CLASSIFICATION_GONE, ALREADY_SO, CHANGED_SINCE, RIVAL }
+enum class SuggestionCondition { OK, ASSET_REMOVED, CLASSIFICATION_GONE, ALREADY_SO, CHANGED_SINCE, REJECTED_BEFORE, RIVAL }
 
 /** The confirmed value of the field a text or origin suggestion would replace, as it is now; both null for the other kinds. */
 @Serializable
 data class SuggestionCurrent(val text: String?, val origin: DataOrigin?)
+
+/**
+ * The newest rejection of the same content as a pending suggestion that still stands (`standingRejection`): what the person said
+ * ([reason], null when they said nothing), when ([rejectedAt], epoch milliseconds) and who ([rejectedByName]).
+ */
+@Serializable
+data class EarlierRejection(val reason: String?, val rejectedAt: Long, val rejectedByName: String)
 
 /** The key that made a suggestion; [revoked] keys keep their pending suggestions. */
 @Serializable
@@ -116,7 +126,10 @@ data class SuggestionClient(val id: UInt, val name: String, val revoked: Boolean
  * One suggestion as a reviewer sees it. [asset] and [target] are where things are NOW (a rename is followed); [suggestedPath] and
  * [suggestedTargetPath] are where they were when it was suggested. A suggestion whose asset left the catalog with its database is
  * in no list at all; a link's [target] is null when the other end is gone, and the remembered path says where it was. [table] is a
- * column's table, for grouping, null for a table or a schema. The link fields are null for every other kind.
+ * column's table, for grouping, null for a table or a schema. The link fields are null for every other kind. [createdAt] is when
+ * the fact was FIRST suggested: a correction of the key's own pending row keeps it (and its base), only a withdrawal and a new
+ * suggestion start again. [earlierRejection] is, for a pending suggestion, the newest rejection of its content that still stands,
+ * whatever the condition says; null for a decided one and for one nobody rejected.
  */
 @Serializable
 data class SuggestionResponse(
@@ -140,6 +153,7 @@ data class SuggestionResponse(
     val assetRevision: Long,
     val client: SuggestionClient,
     val createdAt: Long,
+    val earlierRejection: EarlierRejection?,
     val decidedByName: String?,
     val decidedAt: Long?,
     val reason: String?,
@@ -158,8 +172,8 @@ data class SuggestionApproveRequest(val ids: List<UInt>)
 
 /**
  * Why a suggestion of a decision was left as it was; a person never learns which of the ways it stopped waiting ([NOT_PENDING]).
- * The next four are the [SuggestionCondition] that kept an approval from applying it (`SuggestionCondition.skipReason()` is the ONE
- * mapping); [LIMIT] is the asset's 50 classifications.
+ * The next five are the [SuggestionCondition] that kept an approval from applying it (`SuggestionCondition.skipReason()` is the ONE
+ * mapping, `skipReason()` in `SuggestionApproval.kt`); [LIMIT] is the asset's 50 classifications.
  *
  * The same words are what approving ONE suggestion refuses with, as a `409` whose problem `type` is [problemType]
  * (`urn:hypatia:suggestion-<name in lower case, with dashes>`) and whose text is [message]: a new reason is therefore added here and
@@ -169,6 +183,7 @@ data class SuggestionApproveRequest(val ids: List<UInt>)
 enum class SuggestionSkipReason(val message: String) {
     NOT_PENDING("This suggestion is not pending any more"),
     CHANGED_SINCE("What this suggestion would replace changed since it was made; approve it over the new value with force"),
+    REJECTED_BEFORE("A person rejected the same before; approve it over the rejection with force"),
     RIVAL("Another suggestion is pending about the same fact; approve this one over it with force"),
     ASSET_REMOVED("The asset is no longer in its database; approve over it with force"),
     CLASSIFICATION_GONE("The classification was deleted"),
@@ -203,9 +218,10 @@ data class SuggestionDecisionResponse(val decided: Int, val changed: Int, val sk
  * What a person says to approve ONE suggestion, perhaps changing it first. A field left out (or null) keeps what the agent suggested;
  * [text] is for a description or an origin note, [origin] for an origin, [transformation] for a link to add that is DERIVED_FROM, and
  * one that does not fit the suggestion's kind is a `400`. A [text] that is blank is a `400` too: clearing a field is the agent's to
- * suggest, a person rejects that. A value equal to the agent's is no edit. [force] approves over `CHANGED_SINCE`, `RIVAL` and, for
- * what is not a link, `ASSET_REMOVED`, and needs the asset's [revision] as the person saw it; a [revision] that is sent is checked
- * with or without it, except for a link, which does not change the asset's revision.
+ * suggest, a person rejects that. A value equal to the agent's is no edit. [force] approves over `CHANGED_SINCE`, `REJECTED_BEFORE`,
+ * `RIVAL` and, for what is not a link, `ASSET_REMOVED`, and needs the asset's [revision] as the person saw it; a [revision] that is
+ * sent is checked with or without it, except for a link, which does not change the asset's revision. An edit does not lift
+ * `REJECTED_BEFORE`: what was rejected is the agent's content, and approving over that is what [force] says.
  */
 @Serializable
 data class SuggestionApproveOneRequest(
@@ -220,13 +236,14 @@ data class SuggestionApproveOneRequest(
  * What approving one suggestion did, for its audit events: whether anything [changed] (the asset's metadata, or a link), whether the
  * value was [edited] by the person, and whether [forced] carried it over a condition that would have refused it. A link that was
  * added or removed is named ([linkCreated], [linkRemoved]) for the audit event `LinkRoutes` emits for it too; [metadataChanged] is
- * the other sort of change.
+ * the other sort of change. [clientId] is the key that made the suggestion.
  */
 data class SingleApproval(
     val assetId: UInt,
     val changed: Boolean,
     val edited: Boolean,
     val forced: Boolean,
+    val clientId: UInt,
     val metadataChanged: Boolean = changed,
     val linkCreated: UInt? = null,
     val linkRemoved: UInt? = null,
@@ -234,11 +251,16 @@ data class SingleApproval(
 
 /**
  * What an approval did besides its answer, for the audit events of its caller: how many assets had their metadata changed, and the
- * links it added and removed (each by its id; the answer's `changed` counts the ends of those links too).
+ * links it added and removed (each by its id; the answer's `changed` counts the ends of those links too), and the keys whose
+ * suggestions it decided ([clientIds], each once, in order).
  */
 data class Approval(
     val response: SuggestionDecisionResponse,
     val metadataChanged: Int,
     val linksCreated: List<UInt>,
     val linksRemoved: List<UInt>,
+    val clientIds: List<UInt>,
 )
+
+/** What a rejection did besides its answer, for the audit event of its caller: the keys whose suggestions it rejected, each once. */
+data class Rejected(val response: SuggestionDecisionResponse, val clientIds: List<UInt>)

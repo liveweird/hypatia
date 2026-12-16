@@ -44,6 +44,7 @@ internal data class Ready(
     val origin: DataOrigin?,
     val classificationId: UInt?,
     val keyName: String,
+    val clientId: UInt,
     val linkKind: LinkKind? = null,
     val targetId: UInt? = null,
     val transformation: LinkTransformation? = null,
@@ -52,7 +53,7 @@ internal data class Ready(
 
 internal suspend fun readRows(ids: Collection<UInt>): List<Ready> = SqlText(
     """SELECT sg.id, sg.asset_id, sg.kind, sg.action, sg.text_value, sg.origin, sg.classification_id, ic.name AS key_name,
-              sg.link_kind, sg.target_id, sg.transformation, sg.link_id
+              sg.link_kind, sg.target_id, sg.transformation, sg.link_id, sg.client_id
          FROM suggestions sg JOIN integration_clients ic ON ic.id = sg.client_id WHERE sg.id = """,
 ).bindAnyId(ids).sql(" ORDER BY sg.id").rows { row ->
     Ready(
@@ -64,6 +65,7 @@ internal suspend fun readRows(ids: Collection<UInt>): List<Ready> = SqlText(
         origin = row.textOrNull("origin")?.let(DataOrigin::valueOf),
         classificationId = row.idOrNull("classification_id"),
         keyName = row.text("key_name"),
+        clientId = row.id("client_id"),
         linkKind = row.textOrNull("link_kind")?.let(LinkKind::valueOf),
         targetId = row.idOrNull("target_id"),
         transformation = row.textOrNull("transformation")?.let(LinkTransformation::valueOf),
@@ -153,6 +155,7 @@ internal fun SuggestionCondition.skipReason(): SuggestionSkipReason? = when (thi
     SuggestionCondition.ASSET_REMOVED -> SuggestionSkipReason.ASSET_REMOVED
     SuggestionCondition.CLASSIFICATION_GONE -> SuggestionSkipReason.CLASSIFICATION_GONE
     SuggestionCondition.CHANGED_SINCE -> SuggestionSkipReason.CHANGED_SINCE
+    SuggestionCondition.REJECTED_BEFORE -> SuggestionSkipReason.REJECTED_BEFORE
     SuggestionCondition.RIVAL -> SuggestionSkipReason.RIVAL
 }
 
@@ -160,8 +163,8 @@ internal fun SuggestionCondition.skipReason(): SuggestionSkipReason? = when (thi
  * Approves the pending suggestions among [ids] as the person [actingUserId]. A service account is refused first, whatever the call
  * says. A row is applied only when its condition is `OK`; one the catalog already says is marked approved and changes nothing (no
  * history, no revision); every other is left pending and reported with its reason, so a bulk approval never overwrites what somebody
- * changed since and never picks between rivals. The answer counts an asset once when it got a history line: its metadata changed, or
- * it is an end of a link that was added or removed.
+ * changed since, never overrides what a person rejected before and never picks between rivals. The answer counts an asset once when
+ * it got a history line: its metadata changed, or it is an end of a link that was added or removed.
  */
 internal suspend fun approveSuggestions(ids: List<UInt>, actingUserId: UInt, events: EventLog): Approval {
     requireHumanDecider(actingUserId)
@@ -183,5 +186,6 @@ internal suspend fun approveSuggestions(ids: List<UInt>, actingUserId: UInt, eve
         if (id !in locked) SuggestionSkip(id, SuggestionSkipReason.NOT_PENDING) else skipped[id]?.let { SuggestionSkip(id, it) }
     }
     val response = SuggestionDecisionResponse(approved.size, (written.changed + links.changed).size, skips)
-    return Approval(response, written.changed.size, links.created, links.removed)
+    val clientIds = rows.filter { it.id in approved }.map { it.clientId }.distinct().sorted()
+    return Approval(response, written.changed.size, links.created, links.removed, clientIds)
 }

@@ -1,6 +1,7 @@
 package ch.nokillswit.catalog
 
 import ch.nokillswit.infra.paging.PageResponse
+import ch.nokillswit.infra.validation.requireNoInvisibleCharacters
 import ch.nokillswit.infra.validation.sanitizeMultiLine
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.Serializable
@@ -151,6 +152,16 @@ fun optionalText(value: String?, field: String, limit: Int): String? {
     if (text.hasUnpairedSurrogate()) throw BadRequestException("$field must not contain a character that is cut in two")
     if (text.length > limit) throw BadRequestException("$field must be at most $limit characters")
     return text
+}
+
+/**
+ * [optionalText] for what an agent wrote: the same limits, and no invisible or direction-changing character
+ * (`requireNoInvisibleCharacters`).
+ * The text a person types, or a reviewer edits, goes through [optionalText] alone.
+ */
+fun optionalAgentText(value: String?, field: String, limit: Int): String? {
+    requireNoInvisibleCharacters(value, field)
+    return optionalText(value, field, limit)
 }
 
 fun AssetMetadataRequest.toMetadata(): AssetMetadata {

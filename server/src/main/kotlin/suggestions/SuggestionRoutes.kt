@@ -34,6 +34,9 @@ class SuggestionsResource {
     }
 }
 
+/** The ids of the keys whose suggestions a decision decided, as one field of an audit event: each once, comma apart, in order. */
+private fun List<UInt>.toAuditIds(): String = joinToString(",")
+
 /**
  * Reading what agents suggested, and deciding it, is open to every signed-in person, like reading and editing the catalog
  * (`.claude/docs/authorization.md`). An integration key never reaches these routes: `authenticate` takes login tokens only, and the
@@ -47,14 +50,17 @@ fun Application.configureSuggestionRoutes() {
             post<SuggestionsResource.Reject> {
                 val caller = call.caller()
                 val request = call.receive<SuggestionRejectRequest>()
-                val response = suggestions.reject(request.ids, request.reason, caller.userId)
-                // Counts only: neither the reason nor what was suggested is ever in an event. A call that decided nothing changed nothing.
+                val rejected = suggestions.reject(request.ids, request.reason, caller.userId)
+                val response = rejected.response
+                // Counts and the keys' ids only: neither the reason nor what was suggested is ever in an event. A call that decided
+                // nothing changed nothing.
                 if (response.decided > 0) {
                     audit(
                         "suggestion.rejected",
                         "byUserId" to caller.userId.toLong(),
                         "suggestions" to response.decided,
                         "skipped" to response.skipped.size,
+                        "clientIds" to rejected.clientIds.toAuditIds(),
                     )
                 }
                 call.respond(response)
@@ -72,6 +78,7 @@ fun Application.configureSuggestionRoutes() {
                         "suggestions" to response.decided,
                         "changed" to response.changed,
                         "skipped" to response.skipped.size,
+                        "clientIds" to approval.clientIds.toAuditIds(),
                     )
                 }
                 if (approval.metadataChanged > 0) {
@@ -101,6 +108,7 @@ fun Application.configureSuggestionRoutes() {
                     "suggestionId" to route.parent.id.toLong(),
                     "edited" to approval.edited,
                     "forced" to approval.forced,
+                    "clientIds" to listOf(approval.clientId).toAuditIds(),
                 )
                 if (approval.metadataChanged) {
                     audit("asset.metadata_updated", "byUserId" to caller.userId.toLong(), "assetId" to approval.assetId.toLong())

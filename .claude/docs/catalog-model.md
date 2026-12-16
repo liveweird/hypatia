@@ -83,8 +83,12 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
 - A key has at most one PENDING row per asset and fact (`subject`): an identical repeat stores nothing and **keeps the old row with its
   old base**, even when the field has changed since. A repeat never renews a row: an agent that reruns blindly every night must not
   remove the "changed since" protection, which tells the reviewer the suggestion was made against something else. A correction (other
-  content) deletes the row and inserts a new one with a new id and a fresh base (the content of a row never changes, so approving id N
-  approves what the reviewer saw for id N). A fact the catalog already says is not stored and takes the key's pending row back, so
+  content) deletes the row and inserts a new one with a new id (the content of a row never changes, so approving id N approves what
+  the reviewer saw for id N) that **inherits the base hash AND `created_at` of the row it replaces**: a reworded nightly rerun after a
+  person edited the field must not renew the "changed since" protection, so it stays `CHANGED_SINCE`. `createdAt` therefore means
+  "first suggested" (list sort, the windows of `CLASSIFICATION_TOUCHED` and the link checks all start there: a touch between the first
+  suggestion and its correction still counts). Only a **withdrawal** (the catalog now says the same, or the opposite of a classification)
+  and then suggesting again start afresh, with a new base and a new `created_at`. A fact the catalog already says is not stored and takes the key's pending row back, so
   the opposite of a pending classification suggestion withdraws it. Another key may have the same fact pending beside it.
 - A text suggestion remembers the md5 of the text it would replace (`base_hash`), so a later hand edit can be told from a stale
   suggestion. A classification suggestion carries no base: it is judged against the present AND against the asset's history (see `CHANGED_SINCE` below).
@@ -94,7 +98,13 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   or tool a key can reach decides.
 - At most 2,000 PENDING rows per key (`MAX_PENDING_PER_KEY`); a call that would raise the number past it is a `409` and stores none of
   its facts. A call that does not raise the number (replacing, withdrawing, repeating) is never refused, even over the cap.
-- Texts are judged as if typed by hand (`optionalText`); a blank one proposes to clear the field, and one with half of a character
+- Texts are judged as if typed by hand (`optionalText`) and, because an agent wrote them, also refused when they hide something from a reviewer
+  (`optionalAgentText`, `requireNoInvisibleCharacters` in `infra/validation/Text.kt`, judged before trimming): the bidi controls (U+202A-202E,
+  U+2066-2069, U+200E, U+200F, U+061C), the zero-width and invisible characters (U+200B, U+2060-2064, U+FEFF, U+180E, U+00AD), U+2028 and U+2029,
+  the tag block (U+E0000-E007F) and U+FFF9-FFFB are a `400` that names the field and the code point and never the text; U+200C and U+200D
+  stay allowed (Persian, emoji). This is for the description, the origin note and the note of a link of `suggest()`, for the same fields of a
+  `trusted` key's direct write (the same agent), and for the REASON of a rejection (an agent reads it). What a person types, and the
+  text of a reviewer's edit when approving, keep the rule above: people paste from other programs. A blank one proposes to clear the field, and one with half of a character
   (an emoji cut in two) is a `400` that names the field, for hand-typed text too, because the database would store a `?`. The text of a suggestion is never
   in a log, an audit event or an error message.
 - Whether a pending suggestion could be approved now is its **condition**, computed from the catalog on every read and never stored
@@ -102,7 +112,7 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   with it, and a decision judges with the same text, so a suggestion shown as ready is the one a decision finds ready. A decision
   first takes its locks (the databases `FOR SHARE`, the suggestion rows, the asset rows, the classifications) and evaluates the
   condition in a SEPARATE, later statement of its transaction, which is what makes the answer hold for the write; the rival check
-  reads rows nobody locked, so it is advisory. The first that holds wins: `ASSET_REMOVED` (the asset, or for a link either end, also
+  and the rejection check read rows nobody locked, so they are advisory. The first that holds wins: `ASSET_REMOVED` (the asset, or for a link either end, also
   of a removal, is not ACTIVE), `CLASSIFICATION_GONE` (soft-deleted), `ALREADY_SO` (the catalog already says it, which also settles a text that was
   edited to the suggested one meanwhile; a classification ADD or REMOVE is judged by the asset's OWN marks, never by inherited
   ones; the LINK branches are in "Links" below), `CHANGED_SINCE` (a text or origin whose md5 is no longer `base_hash`; **fails closed**: a text or origin suggestion with no
@@ -111,16 +121,21 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   carried out in bulk, and a change of another classification does not count; an event that names `classifications` but lists neither,
   because the lists are withheld when long, counts as touching it. This reads the event encoding (`EventChanges.kt`), and
   `SuggestionApprovalTest` pins it through the real edit path. A classification that was renamed since is not recognised in older
-  events; a link row has its own, "Links" below), `RIVAL` (another PENDING row with the same asset and `subject` that says something else: another action, text, origin or link
-  detail; two keys that say the SAME are no rivals; only another key's row can be one, since a key has one per fact, and a revoked
-  key's row still is), `OK`. A decided row has none. `ALREADY_SO` is judged before `RIVAL`: of two contradicting rows the one that is
-  already so is marked approved, and the other is judged on its own afterwards, which a bulk approval may then apply.
+  events; a link row has its own, "Links" below), `REJECTED_BEFORE` (a person rejected this content, whichever key suggested it, and no
+  unedited approval of it came after: "What was rejected stays refused" below), `RIVAL` (another PENDING row with the same asset and
+  `subject` that says something else: another action, text, origin or link detail; two keys that say the SAME are no rivals; only another key's row can be one, since a key has one per fact, and a revoked
+  key's row still is), `OK`. A decided row has none. They are judged in the order `ALREADY_SO`,
+  `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL`. Of two contradicting rows the one that is already so is marked approved, and the other is
+  judged on its own afterwards, which a bulk approval may then apply. `ALREADY_SO` also goes before `REJECTED_BEFORE`: somebody entered
+  by hand what was once rejected, so approving it changes nothing and counts as the newer decision about that content.
 - The list shows where an asset is now (`asset`, `table`, `target`: a rename is followed) and where it was when suggested
   (`suggestedPath`, `suggestedTargetPath`). A suggestion whose asset is DELETED (its database left the catalog) is in no answer, for
   any status, in the count and the page alike; a link whose other end is gone has a null `target` and the remembered path says where
   it was. `databaseId`, `schemaId` and `tableId` judge the asset (a link's source); only `assetId` finds either end. Paths sort with
   the asset's id before the suggestion's, in both directions, so one asset's suggestions stay together. A revoked key's suggestions
-  stay and are flagged (`client.revoked`).
+  stay and are flagged (`client.revoked`). A pending row also carries `earlierRejection` (reason, when, by whom): the newest rejection of
+  its content that still stands, whatever its condition says (`LEFT JOIN LATERAL` in the page query, so the count and the ids cost
+  nothing for it).
 - `suggest()` (`SuggestionService`) refuses an asset that is not ACTIVE with `404`, and locks like every other writer to the catalog:
   the databases first (`FOR SHARE`), then the key's own rows (`persistence.md` "Locks and cooperating writers").
 - **Rejecting** (`POST /api/v1/suggestions/reject`, `SuggestionService.reject`; any signed-in person): up to 500 ids with one optional reason,
@@ -140,7 +155,7 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   statement of its own, `SUGGESTION_CONDITION` of every row at once; then ONE `changeMetadata` call (one event and one revision per asset,
   however many facts it took); then the rows are marked APPROVED, in the same transaction. Only `OK` is applied. `ALREADY_SO` is marked
   approved and writes no event and no revision. Every other condition is skipped with its reason, stays pending, and is judged again
-  next time, so a bulk approval never overwrites what somebody changed since and never picks between rivals. Rows of one request are
+  next time, so a bulk approval never overwrites what somebody changed since, never overrides what a person rejected (`REJECTED_BEFORE`) and never picks between rivals. Rows of one request are
   judged against the catalog as it is, not as the request would leave it: two rival rows (another action or value) sent together are both `RIVAL`, two rows that say the same are both approved as one change; two
   classifications of one asset that pass the limit of 50 only together are applied removals first, then additions in id order, and the
   one that does not fit is `LIMIT` (the asset's other facts still go in); the same id twice is one. A suggested link is applied as
@@ -154,7 +169,9 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   after them; the same `changeMetadata` call, with the approver as the author. Unlike the bulk approval a refusal is an error, and its
   vocabulary is the bulk approval's: `SuggestionSkipReason` carries the message and the problem `type`
   `urn:hypatia:suggestion-<why>` (stable, listed in the contract), and `SuggestionCondition.skipReason()` is the ONE mapping from a
-  condition to it, so a new condition is added in those two places and the single approval has it. **The edit**: `text`
+  condition to it, so a new condition is added in those two places and the single approval has it. A person's edit does not lift
+  `REJECTED_BEFORE` (what was rejected is the agent's content): approving over it is `force`. That is how one person may reject a row and
+  then approve the identical row of another key: one at a time, knowingly, never in bulk. **The edit**: `text`
   (a description or an origin note, judged as when typed by hand, never blank) or `origin` (an origin) replaces the agent's value; an
   absent or null field keeps it; a field that does not fit the kind is `400` (a classification takes none; a link takes only a
   `transformation`, and only a link to add that is DERIVED_FROM). A value equal to the agent's is no edit. The row keeps the agent's content; `edited` is
@@ -162,7 +179,7 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   words are the person's). An edited value the catalog already says is approved and changes nothing, whatever the condition of the
   agent's row (a rival is not picked, nothing is overwritten); an agent's value that is already so, replaced by an edit, counts as
   `CHANGED_SINCE` (the person replaces what somebody typed). **`revision`**, the asset's as the person saw it, is checked whenever it
-  is sent, for a link too (`409` `revision-changed`); **`force`** needs it (`400` otherwise) and carries over `CHANGED_SINCE`, `RIVAL` and
+  is sent, for a link too (`409` `revision-changed`); **`force`** needs it (`400` otherwise) and carries over `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL` and
   `ASSET_REMOVED` (not for a link) and nothing else: never `CLASSIFICATION_GONE` (also under a removed asset), the limit of 50
   classifications, an end of a link that has left its database, a suggestion that is not pending, or an asset that is DELETED. Without `force` only `OK` and `ALREADY_SO` go through. **The
   order of the answers**: `400` for a request wrong on its face (`force` without `revision`, a blank or malformed `text`; no row is
@@ -220,11 +237,19 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   route a key can reach calls it).
 - **What was rejected stays refused, until a person approves it.** `suggest()` compares each fact with the REJECTED rows of the same asset
   and fact (`subject`), of any key, with the same action and value (for a link: its transformation, never its note, which is words
-  about the link and not part of what was said no to; a key's own pending row with another note is still a correction). **The newest decision wins**: a rejection no longer counts once a
+  about the link and not part of what was said no to; a key's own pending row with another note is still a correction). **Two texts
+  are the same when they look the same**: equal after removing U+200C and U+200D, Unicode normalization form C and collapsing every run
+  of white space to one space (so a reworded-by-whitespace or re-accented text is no new content). This is ONE SQL definition
+  (`lookAlike`, `sameContent` and `standingRejection` in `suggestions/SuggestionMemory.kt`) applied to both sides in the database, for
+  the check of a repeat, for the "approved after" test and for the condition `REJECTED_BEFORE`; no Kotlin code compares two texts, the
+  check of a repeat gets the answer by the place of the fact in its list. Nothing is stored for it (no column, no migration). The same
+  rule makes the pending rows of ANY key that have the content a person rejected `REJECTED_BEFORE`: bulk approval skips them, a list
+  shows them with `earlierRejection`, and approving one needs `force` (problem type `rejected-before`) until a person approves that
+  content, after which the others are judged on their own again. **The newest decision wins**: a rejection no longer counts once a
   person APPROVED the same content (same asset, subject, action, value) after it, so an agent that asks again is not refused; an
   approval a person edited first (`edited = true`) does not count, because they did not approve that content. A rejection after the
-  approval counts again. (Ordered by when decided, by id within one millisecond.) The same content is not stored and comes back in `SuggestOutcome.refused` with the newest
-  reason (null when the person gave none) and when it was rejected; other content of that fact is a new suggestion. Order, per fact: what the
+  approval counts again. (Ordered by when decided, by id within one millisecond.) The same content is not stored and comes back in
+  `SuggestOutcome.refused` with the newest reason (null when the person gave none) and when it was rejected; other content of that fact is a new suggestion. Order, per fact: what the
   catalog already says wins (nothing stored, the key's pending row withdrawn), then a refusal, then an identical repeat of the key's own
   pending row, then a new row or a replacement. A refusal never touches the key's pending row for that fact: it stays, to be decided in
   its turn. The rejected rows are read after the key's pending rows are locked, so a repeat that waited for a rejection of its own row

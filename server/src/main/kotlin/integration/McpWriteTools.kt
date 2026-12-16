@@ -16,9 +16,10 @@ import ch.nokillswit.catalog.MAX_DESCRIPTION_LENGTH
 import ch.nokillswit.catalog.MAX_NOTE_LENGTH
 import ch.nokillswit.catalog.MetadataEdit
 import ch.nokillswit.catalog.TableType
-import ch.nokillswit.catalog.optionalText
+import ch.nokillswit.catalog.optionalAgentText
 import ch.nokillswit.catalog.sanitized
 import ch.nokillswit.connectors.SchemaSnapshot
+import ch.nokillswit.infra.validation.requireNoInvisibleCharacters
 import ch.nokillswit.suggestions.SuggestOutcome
 import ch.nokillswit.suggestions.SuggestedClassification
 import ch.nokillswit.suggestions.SuggestedDescription
@@ -169,8 +170,8 @@ private fun Annotation.classificationChanges(classifications: Map<String, UInt>)
 }
 
 private fun Annotation.edit(assetId: UInt, classifications: Map<String, UInt>): MetadataEdit {
-    val text = optionalText(description, "description", MAX_DESCRIPTION_LENGTH)
-    val note = optionalText(originNote, "originNote", MAX_NOTE_LENGTH)
+    val text = optionalAgentText(description, "description", MAX_DESCRIPTION_LENGTH)
+    val note = optionalAgentText(originNote, "originNote", MAX_NOTE_LENGTH)
     val source = parsedOrigin()
     val (added, removed) = classificationChanges(classifications)
     return MetadataEdit(assetId) { current: AssetMetadata ->
@@ -232,6 +233,8 @@ private fun Server.addAddLinks(context: McpToolContext, services: IntegrationSer
             LinkRequest(link.kind, source, target, link.transformation, link.note)
         }
         if (context.principal.appliesAtOnce()) {
+            // A suggesting key's text is judged the same way by `SuggestionService`; here nothing stands between an agent and the catalog.
+            links.forEach { requireNoInvisibleCharacters(it.note, "note") }
             val added = services.links.create(requests, LinkProvenance.AGENT, context.principal.accountId(), skipExisting = true)
             added.forEach { context.auditWrite("link.created", "linkId" to it.toLong()) }
             toolResult(

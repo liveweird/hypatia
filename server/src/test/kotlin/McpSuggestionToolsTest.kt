@@ -418,6 +418,34 @@ class McpSuggestionToolsTest {
     }
 
     @Test
+    fun `a key that suggests and a key that applies are both refused a text that hides characters, and neither text is in the answer`() =
+        testApplication {
+            enabled()
+            val admin = catalogAdmin()
+            val db = admin.shopDatabase()
+            val email = admin.assetAt(db.id, "${db.name}.public.customers.email")
+            val name = admin.assetAt(db.id, "${db.name}.public.customers.name")
+            val hidden = "plainwords\u202Emore"
+            val persian = "می\u200Cخواهم"
+            for (scope in listOf(IntegrationScope.WRITE, IntegrationScope.TRUSTED)) {
+                withMcpAgent(scope) { agent ->
+                    val description = agent.annotate(annotation(email.path, "description" to hidden))
+                    description.assertFailed("BAD_REQUEST", "description", "U+202E")
+                    assertFalse("plainwords" in description.message, description.message)
+                    agent.annotate(annotation(email.path, "originNote" to "note\u200B"))
+                        .assertFailed("BAD_REQUEST", "originNote", "U+200B")
+                    agent.link(link("DUPLICATES", email.path, name.path, "note" to "x${String(Character.toChars(0xE0041))}"))
+                        .assertFailed("BAD_REQUEST", "note", "U+E0041")
+                    // Nothing of a refused call is stored or applied, and the allowed joiner passes in both.
+                    assertEquals(emptyList(), admin.linksOf(email.id))
+                    assertNull(admin.assetDetail(email.id).asset.description)
+                    assertFalse(agent.annotate(annotation(email.path, "description" to persian)).isError)
+                    admin.annotateAsset(email, description = null)
+                }
+            }
+        }
+
+    @Test
     fun `the message says only what is true of the call, whether things wait, needed nothing, were refused or were taken back`() =
         testApplication {
             enabled()

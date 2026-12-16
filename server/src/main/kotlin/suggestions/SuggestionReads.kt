@@ -119,6 +119,15 @@ private const val CHANGED = """(sg.kind IN ('DESCRIPTION', 'ORIGIN', 'ORIGIN_NOT
     OR ($CLASSIFICATION_TOUCHED) OR ($LINK_TOUCHED)"""
 
 /**
+ * A person rejected the same CONTENT as `sg` (the same fact of the same asset, action, origin, transformation and a text that looks
+ * the same, whichever key suggested it), and no person approved that content, unedited, after that: what was said no to stays refused
+ * until a person says yes to it (`standingRejection` in `SuggestionMemory.kt`, the one definition, which the check of a repeat
+ * suggestion uses too). Uses `idx_suggestions_asset (asset_id, subject)`: the texts are compared only for the rows of the same
+ * asset and subject.
+ */
+private val REJECTED_BEFORE = "EXISTS (SELECT 1 FROM suggestions rj WHERE ${standingRejection("rj", "sg")})"
+
+/**
  * Another pending suggestion about the same fact of the same asset that says something else (another action, text, origin or link
  * detail, NULL equal to NULL): of another key, since a key has one. Two keys that suggest the SAME content are not rivals, and a
  * revoked key's row counts. A link has a second kind of rival, because "add this edge" and "remove that link" have different subjects:
@@ -141,13 +150,15 @@ private const val HAS_RIVAL = """(EXISTS (SELECT 1 FROM suggestions r
  * first that holds wins. The list filters and shows with it, and a decision judges with the same text, so a suggestion shown as
  * ready is the one a decision finds ready. A decision evaluates it in its own transaction in a SEPARATE statement AFTER it took its
  * locks (databases, suggestion rows, asset rows, classifications), which is what makes the answer hold for the write; the rival
- * check reads other rows nobody locked, so it is advisory. It says nothing about the suggestion's own status.
+ * check, and the one of a rejection (another row's, which a decision does not lock), read other rows nobody locked, so they are
+ * advisory. It says nothing about the suggestion's own status.
  */
-internal const val SUGGESTION_CONDITION = """CASE
+internal val SUGGESTION_CONDITION = """CASE
     WHEN a.state <> 'ACTIVE' OR (sg.target_id IS NOT NULL AND ta.state <> 'ACTIVE') THEN 'ASSET_REMOVED'
     WHEN sg.kind = 'CLASSIFICATION' AND c.marked_as_deleted THEN 'CLASSIFICATION_GONE'
     WHEN ($SAYS_ALREADY) THEN 'ALREADY_SO'
     WHEN ($CHANGED) THEN 'CHANGED_SINCE'
+    WHEN ($REJECTED_BEFORE) THEN 'REJECTED_BEFORE'
     WHEN ($HAS_RIVAL) THEN 'RIVAL'
     ELSE 'OK'
 END"""
@@ -200,10 +211,15 @@ private suspend fun suggestions(ids: List<UInt>): List<SuggestionResponse> {
                   CASE sg.kind WHEN 'DESCRIPTION' THEN a.description WHEN 'ORIGIN_NOTE' THEN a.origin_note END AS current_text,
                   CASE WHEN sg.kind = 'ORIGIN' THEN a.origin END AS current_origin,
                   CASE WHEN sg.status = 'PENDING' THEN $SUGGESTION_CONDITION END AS suggestion_condition,
-                  ic.name AS client_name, ic.revoked_at IS NOT NULL AS client_revoked, du.name AS decided_by_name
+                  ic.name AS client_name, ic.revoked_at IS NOT NULL AS client_revoked, du.name AS decided_by_name,
+                  eb.decided_at AS earlier_at, eb.reason AS earlier_reason, eu.name AS earlier_by_name
              FROM assets a $SUGGESTION_JOINS
              JOIN integration_clients ic ON ic.id = sg.client_id
              LEFT JOIN users du ON du.id = sg.decided_by
+             LEFT JOIN LATERAL (SELECT rj.decided_at, rj.reason, rj.decided_by FROM suggestions rj
+                 WHERE sg.status = 'PENDING' AND ${standingRejection("rj", "sg")}
+                 ORDER BY rj.decided_at DESC, rj.id DESC LIMIT 1) eb ON TRUE
+             LEFT JOIN users eu ON eu.id = eb.decided_by
             WHERE a.state <> 'DELETED' AND sg.id = """,
     ).bindAnyId(ends.keys).rows { it.toResponse(refs, classifications) }.associateBy { it.id }
     return ids.mapNotNull(byId::get)
@@ -239,6 +255,7 @@ private fun Row.toResponse(refs: Map<UInt, AssetRef>, classifications: Map<UInt,
     assetRevision = long("asset_revision"),
     client = SuggestionClient(id("client_id"), text("client_name"), bool("client_revoked")),
     createdAt = long("created_at"),
+    earlierRejection = longOrNull("earlier_at")?.let { EarlierRejection(textOrNull("earlier_reason"), it, text("earlier_by_name")) },
     decidedByName = textOrNull("decided_by_name"),
     decidedAt = longOrNull("decided_at"),
     reason = textOrNull("reason"),

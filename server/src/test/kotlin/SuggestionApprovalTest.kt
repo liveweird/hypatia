@@ -18,6 +18,7 @@ import ch.nokillswit.suggestions.SuggestedClassification
 import ch.nokillswit.suggestions.SuggestedDescription
 import ch.nokillswit.suggestions.SuggestedOrigin
 import ch.nokillswit.suggestions.SuggestedOriginNote
+import ch.nokillswit.suggestions.SuggestionApproveOneRequest
 import ch.nokillswit.suggestions.SuggestionApproveRequest
 import ch.nokillswit.suggestions.SuggestionDecisionResponse
 import ch.nokillswit.suggestions.SuggestionPage
@@ -106,6 +107,12 @@ class SuggestionApprovalTest {
         val response = postJson("/api/v1/suggestions/reject", ch.nokillswit.suggestions.SuggestionRejectRequest(ids, reason))
         assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
         return response.body()
+    }
+
+    /** One person's approval of one suggestion over a rejection of its content: `force`, with the revision the person saw. */
+    private suspend fun HttpClient.approvedOverRejection(id: UInt, assetId: UInt) {
+        val response = postJson("/api/v1/suggestions/$id/approve", SuggestionApproveOneRequest(force = true, revision = revision(assetId)))
+        assertEquals(HttpStatusCode.NoContent, response.status, response.bodyAsText())
     }
 
     private fun skipped(vararg skips: Pair<UInt, SuggestionSkipReason>) = skips.map { SuggestionSkip(it.first, it.second) }
@@ -362,7 +369,14 @@ class SuggestionApprovalTest {
                     first.suggest(SuggestedDescription(email.id, "Settled wording"))
                     second.suggest(SuggestedDescription(email.id, "Settled wording"))
                     person.client.rejected(first.ids(), "Not yet")
-                    assertEquals(SuggestionDecisionResponse(1, 1, emptyList()), person.client.approved(second.ids()))
+                    // The other key's identical row is no longer one a bulk approval takes: the person said no to these words.
+                    assertEquals(
+                        SuggestionDecisionResponse(0, 0, skipped(second.ids().single() to SuggestionSkipReason.REJECTED_BEFORE)),
+                        person.client.approved(second.ids()),
+                    )
+                    // They may say yes to it, one at a time and knowingly; that is the newest decision.
+                    person.client.approvedOverRejection(second.ids().single(), email.id)
+                    assertEquals("Settled wording", shop.admin.assetDetail(email.id).asset.description)
                     shop.admin.annotateAsset(email, description = "Changed by hand")
 
                     // The rejection is older than the approval of the same content, so asking again is no longer refused.
@@ -392,7 +406,7 @@ class SuggestionApprovalTest {
                     first.suggest(SuggestedDescription(email.id, "Edited later"))
                     second.suggest(SuggestedDescription(email.id, "Edited later"))
                     person.client.rejected(first.ids())
-                    person.client.approved(second.ids())
+                    person.client.approvedOverRejection(second.ids().single(), email.id)
                     // The step that edits before approving marks the row so; nothing makes such a row yet.
                     executeSql("UPDATE suggestions SET edited = TRUE WHERE id = ${second.ids().single()}")
                     shop.admin.annotateAsset(email, description = "Changed by hand")

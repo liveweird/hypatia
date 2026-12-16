@@ -587,9 +587,10 @@ class SuggestionQueueTest {
                 assertEquals(first.id, kept.id)
                 assertEquals(md5(""), kept.baseHash)
 
+                // A reworded rerun is a correction, which inherits the base: it must not hide that a person changed the field.
                 val corrected = TestSuggestions.service.suggest(key, SuggestedDescription(email, "Proposed again"))
                 assertEquals(1, corrected.suggested)
-                assertEquals(md5("Typed by a person"), rows(key).single().baseHash)
+                assertEquals(md5(""), rows(key).single().baseHash)
             }
         }
     }

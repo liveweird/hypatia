@@ -126,7 +126,12 @@ private fun effectiveCondition(raw: SuggestionCondition, row: Ready, applied: Re
 }
 
 /** The conditions `force` carries a person over: they know what is there now, by the revision they saw. */
-private val FORCEABLE = setOf(SuggestionCondition.CHANGED_SINCE, SuggestionCondition.RIVAL, SuggestionCondition.ASSET_REMOVED)
+private val FORCEABLE = setOf(
+    SuggestionCondition.CHANGED_SINCE,
+    SuggestionCondition.REJECTED_BEFORE,
+    SuggestionCondition.RIVAL,
+    SuggestionCondition.ASSET_REMOVED,
+)
 
 /** `404` for a suggestion that is not there or whose asset is DELETED (as no list shows it), `409` for one that was decided. */
 private suspend fun notPendingOrGone(id: UInt): Nothing {
@@ -166,11 +171,11 @@ internal suspend fun approveOneSuggestion(
     val edited = applied != row
     val written = if (condition == SuggestionCondition.ALREADY_SO) null else write(events, listOf(applied), actingUserId, edited)
     markDecided(setOf(id), SuggestionStatus.APPROVED, actingUserId, reason = null, edited = edited)
-    return SingleApproval(row.assetId, written?.changed?.isNotEmpty() == true, edited, forced)
+    return SingleApproval(row.assetId, written?.changed?.isNotEmpty() == true, edited, forced, row.clientId)
 }
 
 /** The conditions `force` carries a person over for a link: what changed since is for them to see, but an end that is gone is not. */
-private val LINK_FORCEABLE = setOf(SuggestionCondition.CHANGED_SINCE, SuggestionCondition.RIVAL)
+private val LINK_FORCEABLE = setOf(SuggestionCondition.CHANGED_SINCE, SuggestionCondition.REJECTED_BEFORE, SuggestionCondition.RIVAL)
 
 private fun linkAlreadySo() = TypedConflictException("The link is already there; change it directly", LINK_ALREADY_SO_PROBLEM_TYPE)
 
@@ -212,6 +217,7 @@ private suspend fun approveOneLink(
         changed = result?.changed?.isNotEmpty() == true,
         edited = edited,
         forced = forced,
+        clientId = row.clientId,
         metadataChanged = false,
         linkCreated = result?.created?.singleOrNull(),
         linkRemoved = result?.removed?.singleOrNull(),

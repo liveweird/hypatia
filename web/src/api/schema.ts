@@ -609,8 +609,9 @@ export interface paths {
          *
          *     Only `PENDING` suggestions are listed unless `status` says otherwise. For a pending one, `condition` says whether
          *     it could be approved now; it is computed from the catalog on every read, never stored. All filters combine with
-         *     AND. Sortable: `path` (by the asset's place, database down to column; the default), `id`, `createdAt`,
-         *     `decidedAt`; filterable: `status`, `kind`, `condition` (pending only, `400` with another `status`), `databaseId`,
+         *     AND. Sortable: `path` (by the asset's place, database down to column; the default), `id`, `createdAt` (when the
+         *     fact was FIRST suggested: a correction of a key's own waiting suggestion keeps it, only taking one back and suggesting
+         *     again starts it afresh), `decidedAt`; filterable: `status`, `kind`, `condition` (pending only, `400` with another `status`), `databaseId`,
          *     `schemaId` (the schema or anything under it), `tableId` (the table or its columns), `assetId` (the asset, or the
          *     other end of a suggested link), `classification` (a key), `clientId` (the key that suggested), and `q`, a case- and
          *     diacritics-insensitive substring of the asset's name or of the suggested text.
@@ -643,12 +644,20 @@ export interface paths {
          *     transaction with one optional reason. Rejecting changes nothing in the catalog: no metadata, no revision, no
          *     history. The agent that suggested the same thing again is refused with this reason (the same asset, the same fact
          *     and the same content, whichever key suggests it; the content of a link is its kind, ends, action and transformation,
-         *     never its note), unless a person approved that content after this rejection: the newest decision wins.
+         *     never its note), unless a person approved that content after this rejection: the newest decision wins. Two texts are
+         *     the same content when they look the same: equal after Unicode normalization (NFC), with every run of white space
+         *     taken as one space and U+200C and U+200D left out.
+         *
+         *     Until a person approves that content again, a pending suggestion of another key that has it is `REJECTED_BEFORE`:
+         *     a bulk approval skips it, and `approveSuggestion` refuses it unless `force` is sent.
          *
          *     A partial outcome is a `200` that lists what was skipped, never an error: a suggestion that is no longer pending
          *     must not fail the rest of a batch. `NOT_PENDING` covers a suggestion that was decided, taken back, replaced or
          *     closed, one whose asset left the catalog with its database, and an id that never existed; the answer does not say
-         *     which. The reason is one line; it is trimmed and a blank one is none.
+         *     which. The reason is one line; it is trimmed and a blank one is none. It is shown to the agent, so it must not
+         *     contain an invisible or direction-changing character (the bidirectional controls U+202A-202E, U+2066-2069, U+200E, U+200F
+         *     and U+061C; U+200B, U+2060-2064, U+FEFF, U+180E and U+00AD; U+2028 and U+2029; the tag characters U+E0000-E007F; U+FFF9-FFFB):
+         *     `400`, which names the field and the code point and never the text. U+200C and U+200D are allowed.
          */
         post: operations["rejectSuggestions"];
         delete?: never;
@@ -681,13 +690,15 @@ export interface paths {
          *
          *     Only a suggestion whose `condition` is `OK` is applied. One that is `ALREADY_SO` is marked approved and changes
          *     nothing (no event, no revision). Every other one is left pending and reported in `skipped` with its reason: a
-         *     bulk approval never overwrites what somebody changed since, and never picks between two keys' rival suggestions.
+         *     bulk approval never overwrites what somebody changed since, never overrides what a person rejected before
+         *     (`REJECTED_BEFORE`: the same content, by any key, with no approval of it since), and never picks between two keys'
+         *     rival suggestions.
          *     The condition is judged after the locks of the write are taken, so a suggestion that is `OK` here is the one that
          *     is applied. Rows of one request are judged against the catalog as it is, not as the request would leave it: two
          *     rival suggestions (the same fact, another action or value) sent together are both `RIVAL`, while two keys that suggest the
          *     same content are no rivals and are both approved, as one change; `ALREADY_SO` is judged before `RIVAL`, so of two
          *     contradicting suggestions the one that is already so is marked approved and the other, once the first is no longer
-         *     pending, is judged on its own; two classifications that together would pass the limit of 50
+         *     pending, is judged on its own; `CHANGED_SINCE` and `REJECTED_BEFORE` are judged before `RIVAL`; two classifications that together would pass the limit of 50
          *     per asset are applied one by one, removals first and then additions in the order of their ids, and the ones that
          *     do not fit are `LIMIT`. Each id counts once. `changed` counts an asset once when the approval gave it a history line:
          *     its metadata changed (one event, one revision), or it is an end of a link that was added or removed (one event per link
@@ -738,7 +749,8 @@ export interface paths {
          *     that is sent is always checked, with or without `force`: if it is not the asset's any more the answer is `409` and nothing
          *     changes. **Without `force`** only a suggestion whose condition is `OK` is applied, and one that is `ALREADY_SO` is marked
          *     approved and changes nothing; every other condition is `409`. **With `force`** (which needs `revision`: `400` without it) a
-         *     person approves over `CHANGED_SINCE`, `RIVAL` (the other suggestion stays pending and is then judged on its own, usually
+         *     person approves over `CHANGED_SINCE`, `REJECTED_BEFORE` (a person said no to this content before; approving it is the
+         *     newest decision), `RIVAL` (the other suggestion stays pending and is then judged on its own, usually
          *     `CHANGED_SINCE`) and, for what is not a link, `ASSET_REMOVED` (the metadata of a removed asset is kept like any other), so
          *     a person overwrites only what they have seen. `force` never carries over `CLASSIFICATION_GONE`, the limit of 50
          *     classifications of an asset, an end of a link that is no longer in its database (`ASSET_REMOVED` for a link), a suggestion
@@ -753,7 +765,8 @@ export interface paths {
          *     DELETED, all alike whatever the body); `409` not pending (decided already); `400` for an edit that does not fit the kind;
          *     `409` for what `force` cannot pass (classification gone, limit; for a link also a link that is there already when the
          *     person changed its transformation, `already-so`); `409` revision changed; `409` for the conditions `force`
-         *     passes (for a link: `CHANGED_SINCE`, `RIVAL`; `ASSET_REMOVED` it cannot pass). The problem `type` of a `409` names which, see the response.
+         *     passes (for a link: `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL`; `ASSET_REMOVED` it cannot pass). An edit of the
+         *     person does not lift `REJECTED_BEFORE`: what was rejected is the agent's content. The problem `type` of a `409` names which, see the response.
          */
         post: operations["approveSuggestion"];
         delete?: never;
@@ -2088,19 +2101,23 @@ export interface components {
          *     very classification since (even if the asset is as it was; another classification's change does not count); for a link,
          *     the history of its source shows that somebody added, changed or removed this very edge since (a link added and taken back
          *     again, or one whose note or transformation was changed), or, for a removal, the database declared the same edge since.
-         *     `RIVAL`: another key's pending suggestion is about the same fact of the same asset and says something else (two keys
+         *     `REJECTED_BEFORE`: a person rejected the same content (the same fact of the same asset, action, origin and
+         *     transformation, and a text that looks the same: equal after NFC and white space collapsed, U+200C and U+200D left out;
+         *     never a link's note), whichever key suggested it, and no person approved that content, unedited, after that: what was
+         *     said no to stays refused until a person says yes to it. `earlierRejection` of the suggestion is the newest such
+         *     rejection. `RIVAL`: another key's pending suggestion is about the same fact of the same asset and says something else (two keys
          *     that say the same are no rivals; a revoked key's counts); for a link also a pending suggestion to add the edge that a
          *     pending one to remove a link would take away, or the reverse, by whichever key (a removal counts only while its link is
          *     still there).
          *     `OK`: none of those.
          * @enum {string}
          */
-        SuggestionCondition: "OK" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "ALREADY_SO" | "CHANGED_SINCE" | "RIVAL";
+        SuggestionCondition: "OK" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "ALREADY_SO" | "CHANGED_SINCE" | "REJECTED_BEFORE" | "RIVAL";
         /**
          * @description `SuggestionCondition`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.
          * @enum {string|null}
          */
-        SuggestionConditionOrNull: "OK" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "ALREADY_SO" | "CHANGED_SINCE" | "RIVAL" | null;
+        SuggestionConditionOrNull: "OK" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "ALREADY_SO" | "CHANGED_SINCE" | "REJECTED_BEFORE" | "RIVAL" | null;
         /**
          * @description `LinkKind`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.
          * @enum {string|null}
@@ -2111,6 +2128,17 @@ export interface components {
             /** @description The description or the origin note. */
             text: string | null;
             origin: components["schemas"]["DataOriginOrNull"];
+        };
+        /** @description The newest rejection of the same content as a pending suggestion that still stands (no approval of that content, unedited, since). */
+        SuggestionEarlierRejection: {
+            /** @description What the person said; null when they said nothing. */
+            reason: string | null;
+            /**
+             * Format: int64
+             * @description When, in epoch milliseconds.
+             */
+            rejectedAt: number;
+            rejectedByName: string;
         };
         SuggestionClient: {
             /** Format: int32 */
@@ -2155,8 +2183,13 @@ export interface components {
              */
             assetRevision: number;
             client: components["schemas"]["SuggestionClient"];
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description When the fact was first suggested: a correction of the key's own waiting suggestion keeps it (and what it would replace), only taking one back and suggesting again starts afresh.
+             */
             createdAt: number;
+            /** @description For a pending suggestion, the newest rejection of its content that still stands, whatever its `condition` says, so a reviewer sees what was said and by whom; null for one nobody rejected and for a decided one. */
+            earlierRejection: components["schemas"]["SuggestionEarlierRejection"] | null;
             decidedByName: string | null;
             /** Format: int64 */
             decidedAt: number | null;
@@ -2187,7 +2220,7 @@ export interface components {
             origin?: components["schemas"]["DataOriginOrNull"];
             transformation?: components["schemas"]["LinkTransformationOrNull"];
             /**
-             * @description Approve over `CHANGED_SINCE`, `RIVAL` and, for what is not a link, `ASSET_REMOVED`; needs `revision`.
+             * @description Approve over `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL` and, for what is not a link, `ASSET_REMOVED`; needs `revision`.
              * @default false
              */
             force: boolean;
@@ -2201,13 +2234,14 @@ export interface components {
          * @description Why a suggestion of a decision was left as it was (pending ones stay pending). `NOT_PENDING`: it is not waiting
          *     (decided, taken back, replaced or closed, its asset left the catalog with its database, or there is no such
          *     suggestion). The others are the `condition` of an approval that did not apply it: `CHANGED_SINCE` (the text or
-         *     origin it would replace is no longer what it was, or the classification was given or taken since), `RIVAL` (another
+         *     origin it would replace is no longer what it was, or the classification was given or taken since), `REJECTED_BEFORE`
+         *     (a person rejected the same content, by any key, and has not approved it since), `RIVAL` (another
          *     pending suggestion says something else about the same fact),
          *     `ASSET_REMOVED` (the asset is no longer in its database), `CLASSIFICATION_GONE` (the classification was deleted);
          *     `LIMIT` (the asset would have more than 50 classifications).
          * @enum {string}
          */
-        SuggestionSkipReason: "NOT_PENDING" | "CHANGED_SINCE" | "RIVAL" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "LIMIT";
+        SuggestionSkipReason: "NOT_PENDING" | "CHANGED_SINCE" | "REJECTED_BEFORE" | "RIVAL" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "LIMIT";
         SuggestionSkip: {
             /** Format: int32 */
             id: number;
@@ -3861,8 +3895,8 @@ export interface operations {
             /**
              * @description The suggestion cannot be approved as asked; nothing changed. The problem `type` is one of
              *     `urn:hypatia:suggestion-not-pending` (decided already), `urn:hypatia:suggestion-changed-since`,
-             *     `urn:hypatia:suggestion-rival`, `urn:hypatia:suggestion-asset-removed` (these three can be approved with `force`, the
-             *     last not for a link),
+             *     `urn:hypatia:suggestion-rejected-before`, `urn:hypatia:suggestion-rival`, `urn:hypatia:suggestion-asset-removed` (these
+             *     four can be approved with `force`, the last not for a link),
              *     `urn:hypatia:suggestion-classification-gone`, `urn:hypatia:suggestion-limit` (the asset would have more than 50
              *     classifications), `urn:hypatia:suggestion-already-so` (a link that is there already, approved with another
              *     transformation: change the link directly) or

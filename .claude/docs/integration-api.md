@@ -93,8 +93,14 @@ retry: unconfirmed is not failed. Both answers carry `mode`.
   declares is `unchanged` too, never an error), `withdrawn`
   the key's waiting rows taken back because the catalog now says the same, `pending` what the key has waiting afterwards out of
   `limit` (2,000). `refused` lists what a person rejected before and is not stored again: `{path, fact, action, reason?, rejectedAt}`,
-  `reason` being what the person wrote (left out when they wrote nothing; never a `null`). Nothing in the catalog, its history or
+  `reason` being what the person wrote (left out when they wrote nothing; never a `null`); what counts as "the same" is the catalog's
+  rule (equal after NFC, white space collapsed, U+200C/U+200D left out). Nothing in the catalog, its history or
   its revisions changes, and nothing waiting is visible to `get_asset` or any other read tool.
+- **What an agent writes is refused when it hides characters**: in a description, an origin note or a link note, any of the bidi
+  controls, the zero-width and invisible characters, U+2028/U+2029, the tag block and U+FFF9-FFFB is `BAD_REQUEST` naming the field and
+  the code point, never the text (`catalog-model.md` "Suggestions" lists them; U+200C and U+200D stay allowed). The same check runs for
+  a `trusted` key's direct write of those fields (the same agent, and nothing stands between it and the catalog); `import_schema` is
+  not covered, its names and comments are the document's. A person's own typing keeps the older rule.
 - A field left out of an `annotate_assets` item is no fact; an empty text is one that clears. Validation is a direct write's, with
   two exceptions (the limit of 50 classifications on an asset is judged when a person approves, not when the key suggests; and a link to
   remove whose end has left its database is `BAD_REQUEST` naming the end by its path, since an approval could not apply it),
@@ -106,7 +112,7 @@ retry: unconfirmed is not failed. Both answers carry `mode`.
   twice in one `add_links` call is one fact for both scopes and **the first wins** (its note stays; for a trusted key the second is
   `alreadyThere`); of two facts of `annotate_assets` about one thing the later wins, as two direct writes would.
 - The audit event of a call that stored or took back something is `suggestion.created` (byUserId, clientId, counts: never a text,
-  a note or a reason); the call itself is still one `integration.mcp_call`.
+  a note or a reason; `suggestion.approved` and `suggestion.rejected` name the keys whose suggestions they decided in `clientIds`); the call itself is still one `integration.mcp_call`.
 - A `trusted` key (like a person) can write what a `write` key's suggestion says: that is an unreviewed entry marked as an agent's, not
   an approval. No key of any scope approves or rejects: the routes are JWT-only and the service refuses a service account.
 - `LinkService.create` inserts several links in the order of their edges, whatever the order of the request, as an approval does, so a

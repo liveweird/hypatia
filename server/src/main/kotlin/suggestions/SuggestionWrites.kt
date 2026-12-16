@@ -11,7 +11,7 @@ import ch.nokillswit.catalog.MAX_NOTE_LENGTH
 import ch.nokillswit.catalog.AssetRef
 import ch.nokillswit.catalog.assetRefs
 import ch.nokillswit.catalog.normalized
-import ch.nokillswit.catalog.optionalText
+import ch.nokillswit.catalog.optionalAgentText
 import ch.nokillswit.catalog.shareDatabasesOf
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
@@ -20,6 +20,7 @@ import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.insertRows
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.textOrNull
+import ch.nokillswit.infra.validation.requireNoInvisibleCharacters
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -28,7 +29,10 @@ import kotlinx.serialization.json.put
 /*
  * The writes of the suggestions table, which run in the caller's transaction (`SuggestionService` opens it). A row's content never
  * changes: a correction deletes the key's pending row and inserts a new one with a new id, so approving id N always approves what
- * the reviewer saw for id N. Nothing here puts the text of a suggestion in a message.
+ * the reviewer saw for id N. The new row INHERITS the base hash and the creation time of the row it replaces (what it would replace,
+ * and when the fact was first suggested): a reworded rerun must not renew the protection against what somebody changed since. Only
+ * a withdrawal and a new suggestion start again. What an agent wrote is judged like what a person types, and in addition refused
+ * when it hides characters (`requireNoInvisibleCharacters`). Nothing here puts the text of a suggestion in a message.
  */
 
 private const val SUBJECT_DESCRIPTION = "description"
@@ -83,7 +87,7 @@ internal fun SuggestedMetadata.toProposal(): Proposal = when (this) {
 }
 
 private fun SuggestedMetadata.textProposal(kind: SuggestionKind, subject: String, field: String, limit: Int, raw: String?): Proposal {
-    val text = optionalText(raw, field, limit)
+    val text = optionalAgentText(raw, field, limit)
     return Proposal(assetId, kind, if (text == null) SuggestionAction.CLEAR else SuggestionAction.SET, subject, text = text)
 }
 
@@ -113,38 +117,28 @@ private class PendingRow(
     val text: String?,
     val origin: DataOrigin?,
     val transformation: LinkTransformation?,
+    val baseHash: String?,
+    val createdAt: Long,
 )
 
 private fun PendingRow.sameAs(proposal: Proposal) =
     action == proposal.action && text == proposal.text && origin == proposal.origin && transformation == proposal.transformation
 
 /**
- * The newest rejection of one content: [reason] is what the person said (or nothing), [rejectedAt] when. The content is what makes
- * two suggestions the same: the fact (asset and subject), the action and the value; never who suggested it. The value of a link is
- * its transformation, not its note: a link that was said no to does not come back with other words.
+ * The newest rejection of one content: [reason] is what the person said (or nothing), [rejectedAt] when. What makes two
+ * suggestions the same content is `sameContent` (`SuggestionMemory.kt`), judged in SQL and nowhere else.
  */
 private class Rejection(val reason: String?, val rejectedAt: Long)
-
-private data class Content(
-    val assetId: UInt,
-    val subject: String,
-    val action: SuggestionAction,
-    val text: String?,
-    val origin: DataOrigin?,
-    val transformation: LinkTransformation?,
-)
 
 private fun Proposal.refusedBy(rejection: Rejection) =
     SuggestionRefusal(assetId, kind, action, subject, rejection.reason, rejection.rejectedAt)
 
-/** The text that is part of what a rejection is about: none for a link, whose note is not (the link is what was said no to). */
-private fun Proposal.contentText() = text.takeUnless { kind == SuggestionKind.LINK }
-
-private fun Proposal.content() = Content(assetId, subject, action, contentText(), origin, transformation)
+/** A row to store: [baseHash] and [createdAt] are the replaced row's when this is a correction; [createdAt] null is now. */
+private data class Insert(val proposal: Proposal, val baseHash: String?, val createdAt: Long?)
 
 /** What one call will do, worked out before anything is written, so the cap can refuse the whole call. */
 private class Plan(
-    val inserts: List<Pair<Proposal, String?>>,
+    val inserts: List<Insert>,
     val deletes: List<UInt>,
     val unchanged: Int,
     val alreadyWaiting: Int,
@@ -167,8 +161,10 @@ private class Plan(
 internal suspend fun storeSuggestions(clientId: UInt, suggestedBy: UInt, facts: List<SuggestedFact>, maxPending: Int): SuggestOutcome {
     val metadata = facts.filterIsInstance<SuggestedMetadata>().map(SuggestedMetadata::toProposal)
     // The same edge twice in one call: the first wins, as in `LinkService.create` (the later of two facts about one thing wins).
-    val additions = facts.filterIsInstance<SuggestedLink>().map { it.link.normalized() }
-        .distinctBy { Triple(it.kind, it.sourceId, it.targetId) }
+    val additions = facts.filterIsInstance<SuggestedLink>().map { suggested ->
+        requireNoInvisibleCharacters(suggested.link.note, "note")
+        suggested.link.normalized()
+    }.distinctBy { Triple(it.kind, it.sourceId, it.targetId) }
     val removals = removableLinks(facts.filterIsInstance<SuggestedLinkRemoval>())
     val assetIds = LinkedHashSet<UInt>()
     metadata.mapTo(assetIds) { it.assetId }
@@ -221,7 +217,8 @@ private suspend fun lockKey(clientId: UInt) {
  * another fact may name databases this call has not shared, and a description must not wait on the key's note.
  */
 private suspend fun lockPending(clientId: UInt, wanted: List<Proposal>): Map<Pair<UInt, String>, PendingRow> {
-    return SqlText("SELECT s.id, s.asset_id, s.subject, s.action, s.text_value, s.origin, s.transformation FROM suggestions s JOIN ")
+    return SqlText("SELECT s.id, s.asset_id, s.subject, s.action, s.text_value, s.origin, s.transformation, s.base_hash, s.created_at ")
+        .sql("FROM suggestions s JOIN ")
         .sql("jsonb_to_recordset(CAST(").bind(factsJson(wanted)).sql(" AS jsonb)) AS f(asset_id bigint, subject text) ")
         .sql("ON f.asset_id = s.asset_id AND f.subject = s.subject WHERE s.status = 'PENDING' AND s.client_id = ").bind(clientId)
         .sql(" ORDER BY s.id FOR UPDATE OF s").rows { row ->
@@ -231,6 +228,8 @@ private suspend fun lockPending(clientId: UInt, wanted: List<Proposal>): Map<Pai
                 text = row.textOrNull("text_value"),
                 origin = row.textOrNull("origin")?.let(DataOrigin::valueOf),
                 transformation = row.textOrNull("transformation")?.let(LinkTransformation::valueOf),
+                baseHash = row.textOrNull("base_hash"),
+                createdAt = row.long("created_at"),
             )
         }.toMap()
 }
@@ -238,60 +237,37 @@ private suspend fun lockPending(clientId: UInt, wanted: List<Proposal>): Map<Pai
 private fun factsJson(wanted: List<Proposal>): String =
     JsonArray(wanted.map { buildJsonObject { put("asset_id", it.assetId.toLong()); put("subject", it.subject) } }).toString()
 
-/** The facts and contents of [wanted] as the rows `jsonb_to_recordset` reads back; a null text or origin stays a JSON null. */
+/**
+ * The contents of [wanted] as the rows `jsonb_to_recordset` reads back, numbered by their place in the list (`ord`); a null text or
+ * origin stays a JSON null. The columns carry the names of `suggestions`, which is what `sameContent` compares.
+ */
 private fun contentsJson(wanted: List<Proposal>): String = JsonArray(
-    wanted.map {
+    wanted.mapIndexed { index, proposal ->
         buildJsonObject {
-            put("asset_id", it.assetId.toLong())
-            put("subject", it.subject)
-            put("action", it.action.name)
-            put("text_value", it.contentText())
-            put("origin", it.origin?.name)
-            put("transformation", it.transformation?.name)
+            put("ord", index)
+            put("asset_id", proposal.assetId.toLong())
+            put("subject", proposal.subject)
+            put("action", proposal.action.name)
+            put("kind", proposal.kind.name)
+            put("text_value", proposal.text)
+            put("origin", proposal.origin?.name)
+            put("transformation", proposal.transformation?.name)
         }
     },
 ).toString()
 
 /**
- * A person's approval of the same content (the fact, the action, the text and the origin) AFTER the rejection `s`, which then no
- * longer counts: the newest decision wins. An approval is ordered after a rejection by when it was decided, and by id when both
- * were in one millisecond. One that a person edited (`edited`) does not count, because they did not approve THIS content.
+ * The newest rejection of each content [wanted] asks about, by any key, that no later approval of the same content outweighs
+ * (`standingRejection`), by the place of the fact in [wanted]: what a person said no to stays refused, whoever asks again, until a
+ * person says yes to it. The comparison is the SQL's alone, so the answer carries the place and no text is compared here. Decided
+ * rows never change, so nothing is locked; one row per fact is read however often it was rejected.
  */
-private const val APPROVED_AFTER = """SELECT 1 FROM suggestions p WHERE p.status = 'APPROVED' AND NOT p.edited
-    AND p.asset_id = s.asset_id AND p.subject = s.subject AND p.action = s.action
-    AND (s.kind = 'LINK' OR p.text_value IS NOT DISTINCT FROM s.text_value) AND p.origin IS NOT DISTINCT FROM s.origin
-    AND p.transformation IS NOT DISTINCT FROM s.transformation
-    AND (p.decided_at, p.id) > (s.decided_at, s.id)"""
-
-/** The text of a rejected row that is part of its content: none for a link (see [Rejection]); `contentText` is the same rule. */
-private const val REJECTED_TEXT = "(CASE WHEN s.kind = 'LINK' THEN NULL ELSE s.text_value END)"
-
-/**
- * The newest rejection of each content [wanted] asks about, by any key, that no later approval of the same content outweighs: what a
- * person said no to stays refused, whoever asks again, until a person says yes to it. Only those contents are read (the join
- * compares action, text and origin, with a null equal to a null). Decided rows never change, so nothing is locked; one row per
- * content is read however often it was rejected.
- */
-private suspend fun readRejections(wanted: List<Proposal>): Map<Content, Rejection> =
-    SqlText("SELECT DISTINCT ON (s.asset_id, s.subject, s.action, $REJECTED_TEXT, s.origin, s.transformation) ")
-        .sql("s.asset_id, s.subject, s.action, $REJECTED_TEXT AS text_value, s.origin, s.transformation, s.reason, s.decided_at FROM ")
-        .sql("suggestions s JOIN jsonb_to_recordset(CAST(").bind(contentsJson(wanted)).sql(" AS jsonb)) ")
-        .sql("AS f(asset_id bigint, subject text, action text, text_value text, origin text, transformation text) ")
-        .sql("ON f.asset_id = s.asset_id AND f.subject = s.subject AND f.action = s.action ")
-        .sql("AND f.text_value IS NOT DISTINCT FROM $REJECTED_TEXT AND f.origin IS NOT DISTINCT FROM s.origin ")
-        .sql("AND f.transformation IS NOT DISTINCT FROM s.transformation ")
-        .sql("WHERE s.status = 'REJECTED' AND NOT EXISTS (").sql(APPROVED_AFTER).sql(") ")
-        .sql("ORDER BY s.asset_id, s.subject, s.action, $REJECTED_TEXT, s.origin, s.transformation, s.decided_at DESC, s.id DESC")
-        .rows { row ->
-            Content(
-                assetId = row.id("asset_id"),
-                subject = row.text("subject"),
-                action = SuggestionAction.valueOf(row.text("action")),
-                text = row.textOrNull("text_value"),
-                origin = row.textOrNull("origin")?.let(DataOrigin::valueOf),
-                transformation = row.textOrNull("transformation")?.let(LinkTransformation::valueOf),
-            ) to Rejection(row.textOrNull("reason"), row.long("decided_at"))
-        }.toMap()
+private suspend fun readRejections(wanted: List<Proposal>): Map<Int, Rejection> =
+    SqlText("SELECT DISTINCT ON (f.ord) f.ord, s.reason, s.decided_at FROM jsonb_to_recordset(CAST(").bind(contentsJson(wanted))
+        .sql(" AS jsonb)) AS f(ord bigint, asset_id bigint, subject text, action text, kind text, text_value text, origin text, ")
+        .sql("transformation text) JOIN suggestions s ON ${standingRejection("s", "f")} ")
+        .sql("ORDER BY f.ord, s.decided_at DESC, s.id DESC")
+        .rows { row -> row.int("ord") to Rejection(row.textOrNull("reason"), row.long("decided_at")) }.toMap()
 
 private suspend fun pendingCount(clientId: UInt): Int =
     SqlText("SELECT count(*) FROM suggestions WHERE status = 'PENDING' AND client_id = ").bind(clientId).long().toInt()
@@ -322,25 +298,26 @@ private suspend fun readConfirmed(assetIds: Set<UInt>): Map<UInt, Confirmed> {
  * For each fact, in this order: the same as the catalog says stores nothing and takes the key's pending row back; the same as a
  * person rejected before (by any key) is refused with the newest reason, and the key's pending row, if any, stays as it is; the same
  * as the key's pending row is left alone, with its old base (a repeat never renews it: a blind rerun must not hide that the field
- * changed since); anything else replaces that row, or is new.
+ * changed since); anything else replaces that row, with ITS base and creation time (a reworded rerun is no fresh look at the field
+ * either), or is new.
  */
 private fun plan(
     wanted: List<Proposal>,
     confirmed: Map<UInt, Confirmed>,
     pending: Map<Pair<UInt, String>, PendingRow>,
-    rejections: Map<Content, Rejection>,
+    rejections: Map<Int, Rejection>,
 ): Plan {
-    val inserts = ArrayList<Pair<Proposal, String?>>()
+    val inserts = ArrayList<Insert>()
     val deletes = ArrayList<UInt>()
     val refused = ArrayList<SuggestionRefusal>()
     var unchanged = 0
     var alreadyWaiting = 0
     var withdrawn = 0
-    for (proposal in wanted) {
+    for ((index, proposal) in wanted.withIndex()) {
         val waiting = pending[proposal.fact]
         val present = confirmed.getValue(proposal.assetId)
         val already = present.says(proposal)
-        val rejection = rejections[proposal.content()]
+        val rejection = rejections[index]
         when {
             already && waiting != null -> {
                 deletes += waiting.id
@@ -351,7 +328,12 @@ private fun plan(
             waiting != null && waiting.sameAs(proposal) -> alreadyWaiting++
             else -> {
                 waiting?.let { deletes += it.id }
-                inserts += proposal to present.hashes[proposal.kind]
+                // A correction keeps what the row it replaces remembers: what it would replace, and when it was first suggested.
+                inserts += if (waiting != null) {
+                    Insert(proposal, waiting.baseHash, waiting.createdAt)
+                } else {
+                    Insert(proposal, present.hashes[proposal.kind], null)
+                }
             }
         }
     }
@@ -361,7 +343,7 @@ private fun plan(
 private suspend fun write(clientId: UInt, suggestedBy: UInt, plan: Plan, paths: Map<UInt, String>) {
     if (plan.deletes.isNotEmpty()) SqlText("DELETE FROM suggestions WHERE id = ").bindAnyId(plan.deletes).execute()
     val now = System.currentTimeMillis()
-    Suggestions.insertRows(plan.inserts) { (proposal, baseHash) ->
+    Suggestions.insertRows(plan.inserts) { (proposal, baseHash, createdAt) ->
         this[Suggestions.clientId] = clientId
         this[Suggestions.suggestedBy] = suggestedBy
         this[Suggestions.assetId] = proposal.assetId
@@ -379,6 +361,6 @@ private suspend fun write(clientId: UInt, suggestedBy: UInt, plan: Plan, paths: 
         this[Suggestions.linkId] = proposal.linkId
         this[Suggestions.baseHash] = baseHash
         this[Suggestions.status] = SuggestionStatus.PENDING
-        this[Suggestions.createdAt] = now
+        this[Suggestions.createdAt] = createdAt ?: now
     }
 }

@@ -7,6 +7,7 @@ import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.idOrNull
+import ch.nokillswit.infra.validation.requireNoInvisibleCharacters
 import ch.nokillswit.infra.validation.sanitizeSingleLine
 import io.ktor.server.plugins.BadRequestException
 
@@ -39,9 +40,15 @@ internal fun requireDecisionIds(ids: List<UInt>): List<UInt> {
     return ids.distinct()
 }
 
-/** The reason of a rejection: one trimmed line of at most [MAX_REASON_LENGTH] characters; blank is none. */
-internal fun requireReason(reason: String?): String? =
-    optionalText(reason?.let { sanitizeSingleLine(it, "reason") }, "reason", MAX_REASON_LENGTH)
+/**
+ * The reason of a rejection: one trimmed line of at most [MAX_REASON_LENGTH] characters; blank is none. An agent reads it (it says
+ * why something was refused), so, unlike what a person types into a field, it is refused when it hides characters
+ * (`requireNoInvisibleCharacters`, judged before the text is trimmed).
+ */
+internal fun requireReason(reason: String?): String? {
+    requireNoInvisibleCharacters(reason, "reason")
+    return optionalText(reason?.let { sanitizeSingleLine(it, "reason") }, "reason", MAX_REASON_LENGTH)
+}
 
 /**
  * Of [ids], those that are PENDING now, locked `FOR UPDATE` in id order until the transaction ends; every other id is not decided
@@ -81,14 +88,21 @@ internal suspend fun markDecided(ids: Set<UInt>, status: SuggestionStatus, decid
     (reason?.let { sql.bind(it) } ?: sql.sql("NULL")).sql(" WHERE id = ").bindAnyId(ids).execute()
 }
 
+/** The keys that made the suggestions [ids], each once, in order: what the audit event of a decision names. */
+internal suspend fun clientIdsOf(ids: Set<UInt>): List<UInt> {
+    if (ids.isEmpty()) return emptyList()
+    return SqlText("SELECT DISTINCT client_id FROM suggestions WHERE id = ").bindAnyId(ids).sql(" ORDER BY client_id")
+        .rows { it.id("client_id") }
+}
+
 /** Rejects the pending suggestions among [ids]; the others are reported and the rest still go. */
-internal suspend fun rejectSuggestions(ids: List<UInt>, reason: String?, actingUserId: UInt): SuggestionDecisionResponse {
+internal suspend fun rejectSuggestions(ids: List<UInt>, reason: String?, actingUserId: UInt): Rejected {
     requireHumanDecider(actingUserId)
     val wanted = requireDecisionIds(ids)
     val why = requireReason(reason)
     val locked = lockPendingForDecision(wanted)
     markDecided(locked, SuggestionStatus.REJECTED, actingUserId, why)
-    return SuggestionDecisionResponse(locked.size, 0, skippedAsNotPending(wanted, locked))
+    return Rejected(SuggestionDecisionResponse(locked.size, 0, skippedAsNotPending(wanted, locked)), clientIdsOf(locked))
 }
 
 /**

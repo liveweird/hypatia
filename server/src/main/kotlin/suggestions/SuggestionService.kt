@@ -25,9 +25,11 @@ class SuggestionService(private val database: R2dbcDatabase, private val maxPend
 
     /**
      * Rejects the pending suggestions among [ids] as the person [actingUserId], with one optional [reason] (one line). A service
-     * account is refused first, whatever the call says; the others are `NOT_PENDING` in the answer and never an error.
+     * account is refused first, whatever the call says; the others are `NOT_PENDING` in the answer and never an error. A reason
+     * that hides characters (`requireNoInvisibleCharacters`) is a `400`: an agent reads it. The answer carries the keys whose
+     * suggestions were rejected, for the audit event.
      */
-    suspend fun reject(ids: List<UInt>, reason: String?, actingUserId: UInt): SuggestionDecisionResponse =
+    suspend fun reject(ids: List<UInt>, reason: String?, actingUserId: UInt): Rejected =
         suspendTransaction(database) { rejectSuggestions(ids, reason, actingUserId) }
 
     /**

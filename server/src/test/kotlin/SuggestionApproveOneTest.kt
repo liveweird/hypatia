@@ -575,8 +575,15 @@ class SuggestionApproveOneTest {
                     val rejection = SuggestionRejectRequest(listOf(firstEdited, firstPlain), "No")
                     assertEquals(HttpStatusCode.OK, person.postJson("/api/v1/suggestions/reject", rejection).status)
 
-                    person.approvedOne(secondEdited, SuggestionApproveOneRequest(text = "The person's words"))
-                    person.approvedOne(secondPlain)
+                    // Both rows have content a person rejected, so each is approved over that, with `force`: an edit does not lift it.
+                    person.approveOne(secondEdited, SuggestionApproveOneRequest(text = "The person's words")).assertRefused(
+                        HttpStatusCode.Conflict, "rejected-before",
+                    )
+                    person.approvedOne(
+                        secondEdited,
+                        SuggestionApproveOneRequest(text = "The person's words", force = true, revision = shop.admin.revision(edited.id)),
+                    )
+                    person.approvedOne(secondPlain, SuggestionApproveOneRequest(force = true, revision = shop.admin.revision(plain.id)))
                     shop.admin.annotateAsset(plain, description = "Changed by hand")
 
                     // The person did not approve the agent's content for the first: it stays refused, with the reason.
