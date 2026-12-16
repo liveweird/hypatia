@@ -1,11 +1,8 @@
 import { useId, useState } from "react";
 import { Anchor, Text, type TextProps } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { clampText } from "../utils/visibleText";
+import { CLAMP_CHARS, CLAMP_LINES, clampText } from "../utils/visibleText";
 import MarkedText from "./MarkedText";
-
-const MAX_CHARS = 280;
-const MAX_LINES = 5;
 
 // What the toggle adds is not part of the text: it must not be copied with it.
 const NOT_COPIED = { userSelect: "none" } as const;
@@ -13,13 +10,24 @@ const NOT_COPIED = { userSelect: "none" } as const;
 /**
  * Text exactly as it is, for a person who has to decide on it: no Markdown (a link definition renders to nothing), line breaks
  * kept, and every character that draws nothing shown as a mark with its code point. A long text is cut and says how much more
- * there is; one button, which keeps its place and the focus, opens it in place and closes it again.
+ * there is; one button, which keeps its place and the focus, opens it in place and closes it again. A caller that needs to know
+ * (or to open it for the reader) controls it with `open` and `onOpenChange`.
  */
-export default function RawText({ text, ...props }: { text: string } & Omit<TextProps, "children">) {
+export default function RawText({
+  text,
+  open: controlledOpen,
+  onOpenChange,
+  ...props
+}: { text: string; open?: boolean; onOpenChange?: (open: boolean) => void } & Omit<TextProps, "children">) {
   const { t, i18n } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = controlledOpen ?? ownOpen;
+  const setOpen = (next: boolean) => {
+    setOwnOpen(next);
+    onOpenChange?.(next);
+  };
   const id = useId();
-  const { shown, hidden } = clampText(text, MAX_CHARS, MAX_LINES);
+  const { shown, hidden } = clampText(text, CLAMP_CHARS, CLAMP_LINES);
   return (
     <Text
       size="sm"

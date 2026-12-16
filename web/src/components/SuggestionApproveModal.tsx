@@ -1,0 +1,416 @@
+import { useState, type ReactNode } from "react";
+import { Alert, Badge, Button, Group, Loader, Modal, Select, Stack, Text, Textarea } from "@mantine/core";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ParseKeys, TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
+import {
+  DATA_ORIGINS,
+  LINK_TRANSFORMATIONS,
+  getAsset,
+  listAssetLinks,
+  type Asset,
+  type DataOrigin,
+  type Link,
+  type LinkTransformation,
+} from "../api/assets";
+import { ApiError } from "../api/http";
+import { approveSuggestion, listSuggestions, type Suggestion } from "../api/suggestions";
+import { SUGGESTIONS_KEY } from "../hooks/usePendingSuggestionCount";
+import { relationOf, RELATION_LABELS } from "../utils/assetLinks";
+import { canForce, changeLabelKey } from "../utils/suggestionRules";
+import { refreshAfterDecision } from "../utils/suggestionInvalidation";
+import { formatDateTime } from "../utils/relativeTime";
+import { hiddenCharacters, withoutHidden } from "../utils/visibleText";
+import { showSuccessToast } from "../utils/toast";
+import MarkedName from "./MarkedName";
+import MarkedText from "./MarkedText";
+import RawText from "./RawText";
+import SuggestionConditionBadge from "./SuggestionConditionBadge";
+
+const DESCRIPTION_MAX = 10000;
+const NOTE_MAX = 2000;
+
+/** The problem types of a `409` of approving one, as words. The conditions are said with their own explanations. */
+const CONFLICTS: Record<string, ParseKeys> = {
+  "urn:hypatia:suggestion-not-pending": "suggestions.approve.error.notPending",
+  "urn:hypatia:suggestion-revision-changed": "suggestions.approve.error.revisionChanged",
+  "urn:hypatia:suggestion-classification-gone": "suggestions.approve.error.classificationGone",
+  "urn:hypatia:suggestion-limit": "suggestions.approve.error.limit",
+  "urn:hypatia:suggestion-already-so": "suggestions.approve.error.alreadySo",
+  "urn:hypatia:suggestion-changed-since": "suggestions.conditionHint.CHANGED_SINCE",
+  "urn:hypatia:suggestion-rejected-before": "suggestions.conditionHint.REJECTED_BEFORE",
+  "urn:hypatia:suggestion-rival": "suggestions.conditionHint.RIVAL",
+  "urn:hypatia:suggestion-asset-removed": "suggestions.conditionHint.ASSET_REMOVED",
+};
+
+type Fresh = { gone: false; asset: Asset; row: Suggestion; links: ReadonlyArray<Link> | null } | { gone: true };
+
+const PAGE_SIZE = 100;
+
+/** The suggestion as it waits now, looking through every page of what waits on its asset; null when it does not wait any more. */
+async function findWaiting(suggestion: Suggestion): Promise<Suggestion | null> {
+  for (let page = 1; ; page++) {
+    const result = await listSuggestions({ status: "PENDING", assetId: suggestion.asset.id, page, pageSize: PAGE_SIZE, sort: "id" });
+    const found = result.items.find((row) => row.id === suggestion.id);
+    if (found) return found;
+    if (result.items.length === 0 || page * PAGE_SIZE >= result.total) return null;
+  }
+}
+
+/**
+ * What the list does not know any more: the asset as it is now, the suggestion with its condition now, and for a link the links of its
+ * source. A suggestion that is not among what waits is `gone`, never the stale row of the list.
+ */
+async function readFresh(suggestion: Suggestion): Promise<Fresh> {
+  const [detail, row, links] = await Promise.all([
+    getAsset(suggestion.asset.id),
+    findWaiting(suggestion),
+    suggestion.kind === "LINK" ? listAssetLinks(suggestion.asset.id) : Promise.resolve(null),
+  ]);
+  return row ? { gone: false, asset: detail.asset, row, links: links?.items ?? null } : { gone: true };
+}
+
+function Block({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Stack gap={2}>
+      <Text size="xs" fw={600} c="dimmed">
+        {title}
+      </Text>
+      {children}
+    </Stack>
+  );
+}
+
+/** The field the suggestion is about, as it is now. */
+function Now({ fresh }: { fresh: Extract<Fresh, { gone: false }> }) {
+  const { t } = useTranslation();
+  const { asset, row, links } = fresh;
+  const none = (
+    <Text size="sm" c="dimmed">
+      {t("suggestions.approve.nothing")}
+    </Text>
+  );
+  switch (row.kind) {
+    case "DESCRIPTION":
+      return asset.description ? <RawText text={asset.description} /> : none;
+    case "ORIGIN_NOTE":
+      return asset.originNote ? <RawText text={asset.originNote} /> : none;
+    case "ORIGIN":
+      return asset.origin ? <Text size="sm">{t(`catalog.origin.${asset.origin}`)}</Text> : none;
+    case "CLASSIFICATION":
+      return asset.classifications.length > 0 ? (
+        <Group gap={4}>
+          {asset.classifications.map((c) => (
+            <Badge key={c.id} color={c.color} size="sm" tt="none" variant="light">
+              <MarkedName text={c.name} />
+            </Badge>
+          ))}
+        </Group>
+      ) : (
+        none
+      );
+    case "LINK": {
+      const same = (links ?? []).find((link) => link.kind === row.linkKind && link.target.id === row.target?.id);
+      if (!same) return <Text size="sm">{t("suggestions.approve.noSuchLink")}</Text>;
+      return (
+        <Text size="sm">
+          {t("suggestions.approve.linkExists")}
+          {same.transformation ? ` ${t(`catalog.transformation.${same.transformation}`)}` : ""}
+        </Text>
+      );
+    }
+  }
+}
+
+/** What the person is about to put there: the value as the agent wrote it, or the one they typed, or the clearing. */
+function Replacement({ row, text, origin, transformation }: { row: Suggestion; text: string; origin: DataOrigin | null; transformation: LinkTransformation | null }) {
+  const { t } = useTranslation();
+  if (row.action === "CLEAR") return <Text size="sm">{t("suggestions.approve.clears")}</Text>;
+  switch (row.kind) {
+    case "DESCRIPTION":
+    case "ORIGIN_NOTE":
+      return <RawText text={text} />;
+    case "ORIGIN":
+      return <Text size="sm">{origin ? t(`catalog.origin.${origin}`) : ""}</Text>;
+    case "CLASSIFICATION":
+      return (
+        <Text size="sm">
+          {t(row.action === "ADD" ? "suggestions.approve.adds" : "suggestions.approve.removes")}{" "}
+          {row.classification && <MarkedName text={row.classification.name} />}
+        </Text>
+      );
+    case "LINK":
+      return (
+        <Text size="sm">
+          {t(changeLabelKey(row))}
+          {row.linkKind && `: ${t(RELATION_LABELS[relationOf(row.linkKind, true)])} `}
+          {row.target ? <MarkedName text={row.target.path} /> : <MarkedName text={row.suggestedTargetPath ?? ""} />}
+          {transformation && ` (${t(`catalog.transformation.${transformation}`)})`}
+        </Text>
+      );
+  }
+}
+
+/** What stands in the way of approving it plainly, as the fresh read has it; for an earlier rejection, who, when and why. */
+function ConditionNotice({ row, blocked }: { row: Suggestion; blocked: boolean }) {
+  const { t, i18n } = useTranslation();
+  if (!row.condition || row.condition === "OK") return null;
+  const earlier = row.condition === "REJECTED_BEFORE" ? row.earlierRejection : null;
+  return (
+    <Alert color={blocked ? "red" : "orange"} variant="light" title={<SuggestionConditionBadge condition={row.condition} />}>
+      <Stack gap={4}>
+        <Text size="sm">{t(`suggestions.conditionHint.${row.condition}`)}</Text>
+        {earlier && (
+          <Text size="sm">
+            {t("suggestions.earlier.label", { name: earlier.rejectedByName })} {formatDateTime(earlier.rejectedAt, i18n.language)}.{" "}
+            {earlier.reason ? (
+              <>
+                {t("suggestions.decision.reason")} <MarkedText text={earlier.reason} />
+              </>
+            ) : (
+              t("suggestions.decision.noReason")
+            )}
+          </Text>
+        )}
+        {blocked && <Text size="sm">{t("suggestions.approve.cannot")}</Text>}
+      </Stack>
+    </Alert>
+  );
+}
+
+/** The text field: the agent's own text, the characters in it that cannot be seen, and an offer to take them out. */
+function TextEditor({
+  kind,
+  text,
+  hidden,
+  blank,
+  onChange,
+}: {
+  kind: Suggestion["kind"];
+  text: string;
+  hidden: ReadonlyArray<{ code: string; count: number }>;
+  blank: boolean;
+  onChange: (text: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Stack gap="xs">
+      <Textarea
+        label={t("suggestions.approve.replacement")}
+        description={t("suggestions.approve.rawHint")}
+        value={text}
+        onChange={(event) => onChange(event.currentTarget.value)}
+        autosize
+        minRows={3}
+        maxRows={12}
+        maxLength={kind === "DESCRIPTION" ? DESCRIPTION_MAX : NOTE_MAX}
+        error={blank ? t("suggestions.approve.blank") : undefined}
+        data-autofocus
+      />
+      {hidden.length > 0 && (
+        <Alert color="orange" variant="light" py="xs" title={t("suggestions.approve.hiddenTitle", { count: hidden.reduce((sum, h) => sum + h.count, 0) })}>
+          <Group gap="xs" align="center">
+            {hidden.map(({ code, count }) => (
+              <Group key={code} gap={4} wrap="nowrap">
+                <MarkedText text={String.fromCodePoint(Number.parseInt(code.slice(2), 16))} />
+                {count > 1 && <Text size="xs">×{count}</Text>}
+              </Group>
+            ))}
+            <Button size="compact-xs" variant="default" onClick={() => onChange(withoutHidden(text))}>
+              {t("suggestions.approve.removeHidden")}
+            </Button>
+          </Group>
+        </Alert>
+      )}
+    </Stack>
+  );
+}
+
+/**
+ * One suggestion approved by a person who has seen what is there: "Approve anyway" over what bulk approval skips, or "Edit and
+ * approve" with another value. What is there now is read fresh (never taken from the list), and what is sent is the revision of
+ * that read, `force` only when the fresh condition asks for it, and only what the person changed. A `409` says what changed and
+ * offers to look again. Mounted while it is open.
+ */
+export default function SuggestionApproveModal({
+  suggestion,
+  mode,
+  onClose,
+}: {
+  suggestion: Suggestion;
+  mode: "force" | "edit";
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [text, setText] = useState(suggestion.text ?? "");
+  const [origin, setOrigin] = useState<DataOrigin | null>(suggestion.origin);
+  const [transformation, setTransformation] = useState<LinkTransformation | null>(suggestion.transformation);
+  const fresh = useQuery({
+    queryKey: [SUGGESTIONS_KEY, "fresh", suggestion.id],
+    queryFn: () => readFresh(suggestion),
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+
+  const editing = mode === "edit";
+  const textEdit = editing && (suggestion.kind === "DESCRIPTION" || suggestion.kind === "ORIGIN_NOTE");
+  const changes = {
+    ...(textEdit && text !== suggestion.text ? { text } : {}),
+    ...(editing && suggestion.kind === "ORIGIN" && origin !== null && origin !== suggestion.origin ? { origin } : {}),
+    ...(editing && suggestion.kind === "LINK" && transformation !== null && transformation !== suggestion.transformation ? { transformation } : {}),
+  };
+  const edited = Object.keys(changes).length > 0;
+  const live = fresh.data && !fresh.data.gone ? fresh.data : null;
+  const row = live?.row ?? suggestion;
+  // A person approves over what bulk approval skips, and an edit over an agent's value that is already so replaces what somebody typed.
+  const force = canForce(row) || (row.condition === "ALREADY_SO" && edited);
+  const blocked = row.condition === "CLASSIFICATION_GONE" || (row.condition === "ASSET_REMOVED" && !canForce(row)) || row.condition === null;
+  const blankText = textEdit && text.trim() === "";
+
+  const approve = useMutation({
+    mutationFn: () => {
+      const revision = live?.asset.revision;
+      if (revision === undefined) throw new Error("unread");
+      return approveSuggestion(suggestion.id, { ...changes, revision, ...(force ? { force: true } : {}) });
+    },
+    onError: (failure) => {
+      if (isNoLongerWaiting(failure)) void queryClient.invalidateQueries({ queryKey: [SUGGESTIONS_KEY] });
+    },
+    onSuccess: async () => {
+      showSuccessToast(t("suggestions.approve.done"));
+      await refreshAfterDecision(queryClient);
+      onClose();
+    },
+  });
+  const lookAgain = () => {
+    approve.reset();
+    void fresh.refetch();
+  };
+  const hidden = textEdit ? hiddenCharacters(text) : [];
+  const problem = approve.error;
+  const conflict = problem instanceof ApiError && problem.status === 409;
+  // Somebody decided it first (or it is deleted): it waits no more, and there is nothing left to do but close.
+  const gone = fresh.data?.gone === true || isNoLongerWaiting(problem);
+  const busy = approve.isPending;
+
+  return (
+    <Modal
+      opened
+      onClose={() => !busy && onClose()}
+      size="lg"
+      centered
+      title={t(editing ? "suggestions.approve.editTitle" : "suggestions.approve.forceTitle")}
+    >
+      <Stack gap="md">
+        <Text size="sm">
+          <MarkedName text={suggestion.suggestedPath} /> {" · "} {t(changeLabelKey(suggestion))}
+        </Text>
+        {fresh.isPending && <Loader size="sm" role="status" aria-label={t("common.loading")} />}
+        {fresh.isError && (
+          <Alert color="red" variant="light" title={t("suggestions.approve.readFailed")}>
+            <Button size="xs" variant="default" onClick={lookAgain}>
+              {t("suggestions.approve.lookAgain")}
+            </Button>
+          </Alert>
+        )}
+        {live && !gone && (
+          <>
+            <ConditionNotice row={row} blocked={blocked} />
+            <Block title={t("suggestions.approve.nowTitle")}>
+              <Now fresh={live} />
+            </Block>
+            {textEdit ? (
+              <TextEditor
+                kind={suggestion.kind}
+                text={text}
+                hidden={hidden}
+                blank={blankText}
+                onChange={setText}
+              />
+            ) : editing && suggestion.kind === "ORIGIN" ? (
+              <Select
+                label={t("suggestions.approve.replacement")}
+                data={DATA_ORIGINS.map((o) => ({ value: o, label: t(`catalog.origin.${o}`) }))}
+                value={origin}
+                onChange={(value) => setOrigin(DATA_ORIGINS.find((o) => o === value) ?? null)}
+                allowDeselect={false}
+              />
+            ) : editing && suggestion.kind === "LINK" ? (
+              <>
+                <Block title={t("suggestions.approve.replacement")}>
+                  <Replacement row={suggestion} text={text} origin={origin} transformation={transformation} />
+                </Block>
+                <Select
+                  label={t("suggestions.approve.transformation")}
+                  data={LINK_TRANSFORMATIONS.map((x) => ({ value: x, label: t(`catalog.transformation.${x}`) }))}
+                  value={transformation}
+                  onChange={(value) => setTransformation(LINK_TRANSFORMATIONS.find((x) => x === value) ?? null)}
+                  allowDeselect={false}
+                />
+              </>
+            ) : (
+              <Block title={t("suggestions.approve.replacement")}>
+                <Replacement row={suggestion} text={text} origin={origin} transformation={transformation} />
+              </Block>
+            )}
+          </>
+        )}
+        {gone && (
+          <Alert color="orange" variant="light" title={t("suggestions.approve.failedTitle")}>
+            {t("suggestions.approve.gone")}
+          </Alert>
+        )}
+        {problem !== null && !gone && (
+          <Alert color="red" variant="light" title={t("suggestions.approve.failedTitle")}>
+            <Stack gap="xs">
+              <Text size="sm">{failureText(problem, t)}</Text>
+              {conflict && (
+                <Group>
+                  <Button size="xs" variant="default" onClick={lookAgain}>
+                    {t("suggestions.approve.lookAgain")}
+                  </Button>
+                </Group>
+              )}
+            </Stack>
+          </Alert>
+        )}
+        <Group justify="flex-end" gap="sm">
+          <Button variant="default" onClick={onClose} disabled={busy}>
+            {t(gone ? "common.action.close" : "common.action.cancel")}
+          </Button>
+          {!gone && (
+            <Button
+              color={force ? "orange" : "teal"}
+              loading={busy}
+              disabled={!live || blocked || blankText || conflict}
+              onClick={() => approve.mutate()}
+            >
+              {t(force ? "suggestions.approve.anyway" : "suggestions.approve.submit")}
+            </Button>
+          )}
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+/** The answer to an approval of a suggestion that does not wait any more: deleted (404), or decided, replaced or closed meanwhile (409). */
+function isNoLongerWaiting(problem: unknown): boolean {
+  return problem instanceof ApiError && (problem.status === 404 || problem.type === "urn:hypatia:suggestion-not-pending");
+}
+
+function failureText(problem: unknown, t: TFunction): string {
+  if (problem instanceof ApiError) {
+    if (problem.status === 409) {
+      const key = problem.type ? CONFLICTS[problem.type] : undefined;
+      return t(key ?? "suggestions.approve.error.conflict");
+    }
+    if (problem.status === 404) return t("suggestions.approve.error.gone");
+    if (problem.status === 400 && problem.detail) return problem.detail;
+    return t("common.error.saveFailedStatus", { status: problem.status });
+  }
+  return t("common.error.saveFailedNetwork");
+}

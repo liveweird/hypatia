@@ -133,6 +133,18 @@ describe("App shell", () => {
         expect(urls).toEqual(["/api/v1/suggestions?status=PENDING&page=1&pageSize=1&sort=id"]);
       });
 
+      test("the badge is a circle for one digit and a pill from two, so that two digits are not cut", async () => {
+        serveCount({ status: 200, body: { items: [], page: 1, pageSize: 1, total: 9 } });
+        const { unmount } = renderApp("/");
+        const one = (await screen.findByRole("link", { name: "Suggestions, 9 waiting for a decision" })).querySelector(".mantine-Badge-root");
+        expect(one).toHaveAttribute("data-circle");
+        unmount();
+        serveCount({ status: 200, body: { items: [], page: 1, pageSize: 1, total: 12 } });
+        renderApp("/");
+        const two = (await screen.findByRole("link", { name: "Suggestions, 12 waiting for a decision" })).querySelector(".mantine-Badge-root");
+        expect(two).not.toHaveAttribute("data-circle");
+      });
+
       test("a hundred and more read 99+", async () => {
         serveCount({ status: 200, body: { items: [], page: 1, pageSize: 1, total: 140 } });
         renderApp("/");

@@ -106,6 +106,8 @@ const DYNAMIC_KEY_PREFIXES: ReadonlyArray<string> = [
   "suggestions.conditionHint.",
   "suggestions.empty.",
   "suggestions.invisible.",
+  "suggestions.skip.",
+  "suggestions.keys.",
 ];
 
 function usedDynamically(key: string): boolean {

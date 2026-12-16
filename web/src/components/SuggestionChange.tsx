@@ -1,27 +1,17 @@
 import { Anchor, Badge, Group, Stack, Text } from "@mantine/core";
 import { IconMinus } from "@tabler/icons-react";
-import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import type { ClassificationRef } from "../api/assets";
-import type { Suggestion, SuggestionAction, SuggestionKind } from "../api/suggestions";
+import type { Suggestion } from "../api/suggestions";
+import { changeLabelKey } from "../utils/suggestionRules";
 import { RELATION_LABELS, relationOf } from "../utils/assetLinks";
 import LabelledText from "./LabelledText";
 import MarkedName from "./MarkedName";
 import RawText from "./RawText";
 
-const CHANGE_LABELS: Partial<Record<`${SuggestionKind}.${SuggestionAction}`, ParseKeys>> = {
-  "DESCRIPTION.SET": "suggestions.change.descriptionSet",
-  "DESCRIPTION.CLEAR": "suggestions.change.descriptionClear",
-  "ORIGIN.SET": "suggestions.change.originSet",
-  "ORIGIN.CLEAR": "suggestions.change.originClear",
-  "ORIGIN_NOTE.SET": "suggestions.change.originNoteSet",
-  "ORIGIN_NOTE.CLEAR": "suggestions.change.originNoteClear",
-  "CLASSIFICATION.ADD": "suggestions.change.classificationAdd",
-  "CLASSIFICATION.REMOVE": "suggestions.change.classificationRemove",
-  "LINK.ADD": "suggestions.change.linkAdd",
-  "LINK.REMOVE": "suggestions.change.linkRemove",
-};
+/** Control of the one text of a row that decides it (the suggested description, origin note or link note): whether it is open. */
+export type TextDisclosure = { open: boolean; onOpenChange: (open: boolean) => void };
 
 /** The value a suggestion would replace, as it is now: the confirmed description, origin or origin note. */
 function Now({ suggestion }: { suggestion: Suggestion }) {
@@ -73,7 +63,7 @@ function ClassificationChange({ classification, removing }: { classification: Cl
 }
 
 /** A link to add or remove: how it reads from the asset, where it leads, what the agent says happens to the data, and its note. */
-function LinkChange({ suggestion }: { suggestion: Suggestion }) {
+function LinkChange({ suggestion, disclosure }: { suggestion: Suggestion; disclosure?: TextDisclosure }) {
   const { t } = useTranslation();
   const { linkKind, target, transformation, text } = suggestion;
   return (
@@ -101,7 +91,7 @@ function LinkChange({ suggestion }: { suggestion: Suggestion }) {
       </Group>
       {text && (
         <LabelledText label={t("suggestions.link.note")}>
-          <RawText text={text} size="xs" miw={0} />
+          <RawText text={text} size="xs" miw={0} {...disclosure} />
         </LabelledText>
       )}
     </Stack>
@@ -112,23 +102,23 @@ function LinkChange({ suggestion }: { suggestion: Suggestion }) {
  * What a suggestion would change, in words: the action, the proposed value exactly as the agent wrote it (`RawText`, never rendered
  * as Markdown) and, below it, what is there now.
  */
-export default function SuggestionChange({ suggestion }: { suggestion: Suggestion }) {
+export default function SuggestionChange({ suggestion, disclosure }: { suggestion: Suggestion; disclosure?: TextDisclosure }) {
   const { t } = useTranslation();
   const { kind, action } = suggestion;
   const setting = action === "SET";
   return (
     <Stack gap={4}>
       <Text size="xs" fw={600} c="dimmed">
-        {t(CHANGE_LABELS[`${kind}.${action}`] ?? `suggestions.kind.${kind}`)}
+        {t(changeLabelKey(suggestion))}
       </Text>
       {setting && (kind === "DESCRIPTION" || kind === "ORIGIN_NOTE") && suggestion.text !== null && (
-        <RawText text={suggestion.text} />
+        <RawText text={suggestion.text} {...disclosure} />
       )}
       {setting && kind === "ORIGIN" && suggestion.origin && <Text size="sm">{t(`catalog.origin.${suggestion.origin}`)}</Text>}
       {kind === "CLASSIFICATION" && suggestion.classification && (
         <ClassificationChange classification={suggestion.classification} removing={action === "REMOVE"} />
       )}
-      {kind === "LINK" && <LinkChange suggestion={suggestion} />}
+      {kind === "LINK" && <LinkChange suggestion={suggestion} disclosure={disclosure} />}
       <Now suggestion={suggestion} />
     </Stack>
   );

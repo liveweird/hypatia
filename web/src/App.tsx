@@ -91,7 +91,7 @@ function Shell() {
         label={t(leaf.label)}
         rightSection={
           count > 0 ? (
-            <Badge size="sm" color="orange" c={BADGE_TEXT.orange} circle={count < 100} aria-hidden>
+            <Badge size="sm" color="orange" c={BADGE_TEXT.orange} circle={count < 10} aria-hidden>
               {count > 99 ? "99+" : count}
             </Badge>
           ) : undefined

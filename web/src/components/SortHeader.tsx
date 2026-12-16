@@ -44,7 +44,7 @@ export default function SortHeader<F extends string>({
   const SecondaryIcon = !isSecondaryActive ? IconArrowsSort : activeDir === "asc" ? IconArrowUp : IconArrowDown;
   const ariaSort = isActive || isSecondaryActive ? (activeDir === "asc" ? "ascending" : "descending") : "none";
   return (
-    <Table.Th aria-sort={ariaSort} w={width}>
+    <Table.Th role="columnheader" aria-sort={ariaSort} w={width}>
       <Tooltip label={hint} disabled={hint === undefined} multiline maw={300} events={{ hover: true, focus: true, touch: true }}>
         <UnstyledButton
           onClick={() => onToggle(field)}

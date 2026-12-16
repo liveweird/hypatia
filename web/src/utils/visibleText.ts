@@ -52,3 +52,26 @@ export function clampText(text: string, maxChars: number, maxLines: number): { s
   }
   return { shown: chars.slice(0, cut).join(""), hidden: chars.length - cut };
 }
+
+/** The text without the characters that draw nothing (the line breaks and tabs it keeps stay). */
+export function withoutHidden(text: string): string {
+  return visibleParts(text)
+    .map((part) => (part.kind === "text" ? part.text : ""))
+    .join("");
+}
+
+/** Which hiding characters a text has, each code point once with how many times, in the order they first appear. */
+export function hiddenCharacters(text: string): Array<{ code: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const part of visibleParts(text)) if (part.kind === "mark") counts.set(part.code, (counts.get(part.code) ?? 0) + 1);
+  return [...counts].map(([code, count]) => ({ code, count }));
+}
+
+// How much of a long text a list shows before it says there is more.
+export const CLAMP_CHARS = 280;
+export const CLAMP_LINES = 5;
+
+/** Whether a list cuts this text short (so that a reader has to open it to see all of it). */
+export function isCut(text: string): boolean {
+  return clampText(text, CLAMP_CHARS, CLAMP_LINES).hidden > 0;
+}

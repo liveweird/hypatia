@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { clampText, visibleParts } from "./visibleText";
+import { clampText, hiddenCharacters, isCut, visibleParts, withoutHidden } from "./visibleText";
 
 describe("visibleParts", () => {
   test("plain text is one run, line breaks and tabs included", () => {
@@ -73,5 +73,31 @@ describe("clampText", () => {
 
   test("it counts and cuts whole characters, never half of an emoji", () => {
     expect(clampText("a😀b😀c", 2, 3)).toEqual({ shown: "a😀", hidden: 3 });
+  });
+});
+
+describe("withoutHidden and hiddenCharacters", () => {
+  test("what draws nothing is taken out, and line breaks and tabs stay", () => {
+    expect(withoutHidden("a\u200Cb\u200Dc\nd\te")).toBe("abc\nd\te");
+    expect(withoutHidden("plain")).toBe("plain");
+    expect(withoutHidden("")).toBe("");
+  });
+
+  test("each hiding character is listed once with how often it comes, in the order it first appears", () => {
+    expect(hiddenCharacters("a\u200Cb\u202Ec\u200Cd")).toEqual([
+      { code: "U+200C", count: 2 },
+      { code: "U+202E", count: 1 },
+    ]);
+    expect(hiddenCharacters("nothing here")).toEqual([]);
+  });
+});
+
+describe("isCut", () => {
+  test("a text is cut when a list would not show all of it: too long, or too many lines", () => {
+    expect(isCut("short")).toBe(false);
+    expect(isCut("x".repeat(280))).toBe(false);
+    expect(isCut("x".repeat(281))).toBe(true);
+    expect(isCut("1\n2\n3\n4\n5")).toBe(false);
+    expect(isCut("1\n2\n3\n4\n5\n6")).toBe(true);
   });
 });

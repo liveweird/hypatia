@@ -268,3 +268,58 @@
     --tree-guide-x: 5px;
   }
 }
+
+/* The list of suggestions on a phone: a row is a card, not a line of six columns. The table would be wider than the screen, and what
+   is to be approved (the text) would sit off to the right; here the tick, the asset with its buttons, the suggestion, the key and the
+   check follow each other down, and the header row keeps only the tick of the page and the two sorts. The same elements, the same
+   roles: only their display changes. 48em is where the navigation folds away (AppShell, "sm"). */
+@media (max-width: 48em) {
+  .stackScroller {
+    --table-min-width: 0 !important;
+  }
+
+  .stackHead tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .stackHead th {
+    width: auto !important;
+    min-width: 0 !important;
+  }
+
+  .stackHide {
+    display: none !important;
+  }
+
+  .stackRow {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--mantine-spacing-xs);
+  }
+
+  .stackRow > * {
+    grid-column: 2;
+    min-width: 0 !important;
+    width: auto !important;
+    padding-block: 4px !important;
+  }
+
+  .stackRow > .stackTick {
+    grid-column: 1;
+    grid-row: 1 / span 5;
+  }
+
+  .stackTable,
+  .stackTable > thead,
+  .stackTable > tbody {
+    display: block;
+  }
+
+  .stackTable > tbody > tr:not(.stackRow),
+  .stackTable > tbody > tr > th[colspan],
+  .stackTable > tbody > tr > td[colspan] {
+    display: block;
+  }
+}

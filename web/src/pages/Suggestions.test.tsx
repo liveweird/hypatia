@@ -361,7 +361,7 @@ describe("Suggestions page", () => {
   test("the empty state of what waits explains what will appear", async () => {
     setup([]);
     renderWithProviders(<Suggestions />, { route: "/suggestions" });
-    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Loading…" })).toBeInTheDocument();
     expect(await screen.findByText("Nothing is waiting for a decision.")).toBeInTheDocument();
     // The name of the scope is the one the key form shows, in the language of the page.
     expect(screen.getByText(/When an agent with a “Write, with approval” key suggests/)).toBeInTheDocument();
