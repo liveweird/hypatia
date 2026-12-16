@@ -43,10 +43,14 @@ private val MODIFIERS = Regex("""^([^(]+?)\s*\(\s*(\d+)\s*(?:,\s*(-?\d+)\s*)?\)\
 /**
  * The facts a type's own text carries, for a schema that arrives as a document: `character varying(64)`, `numeric(10,2)`,
  * `timestamp(3) without time zone`. A type it does not know keeps its name and has no sizes. ClickHouse spells its types
- * differently (its `Int8` is one byte, PostgreSQL's `int8` is eight), so it has its own reading.
+ * differently (its `Int8` is one byte, PostgreSQL's `int8` is eight) and MySQL stores them differently, so they have their own reading.
  */
 fun deriveTypeFacts(engine: DatabaseEngine, dataType: String): TypeFacts =
-    if (engine == DatabaseEngine.CLICKHOUSE) clickHouseTypeFacts(dataType) else sqlTypeFacts(dataType)
+    when (engine) {
+        DatabaseEngine.CLICKHOUSE -> clickHouseTypeFacts(dataType)
+        DatabaseEngine.MYSQL, DatabaseEngine.MARIADB -> mySqlTypeFacts(dataType)
+        else -> sqlTypeFacts(dataType)
+    }
 
 private fun sqlTypeFacts(dataType: String): TypeFacts {
     declaredValues(dataType, backslash = false)?.let { return TypeFacts(dataType.trim().substringBefore('(').trim(), allowedValues = it) }
@@ -76,6 +80,52 @@ private const val NUMERIC_HEADER_BYTES = 8L
 
 /** PostgreSQL's storage of a `numeric(precision)`: two bytes per four digits, one more partial group, and the header. */
 fun numericBytes(precision: Int): Long = ((precision + DIGITS_PER_GROUP - 1) / DIGITS_PER_GROUP + 1) * GROUP_BYTES + NUMERIC_HEADER_BYTES
+
+/** Bytes of one value, the longest for the types whose name is their limit. */
+private val MYSQL_BYTES: Map<String, Long> = mapOf(
+    "tinyint" to 1, "bool" to 1, "boolean" to 1, "smallint" to 2, "mediumint" to 3, "int" to 4, "integer" to 4, "bigint" to 8,
+    "int1" to 1, "int2" to 2, "int3" to 3, "middleint" to 3, "int4" to 4, "int8" to 8, "serial" to 8,
+    "float" to 4, "float4" to 4, "float8" to 8, "double" to 8, "real" to 8, "date" to 3, "year" to 1,
+    "tinytext" to 255, "tinyblob" to 255, "text" to 65_535, "blob" to 65_535,
+    "mediumtext" to 16_777_215, "mediumblob" to 16_777_215, "longtext" to 4_294_967_295, "longblob" to 4_294_967_295,
+    "uuid" to 16, "inet6" to 16, "inet4" to 4,
+)
+
+/** Without fractions of a second, which take a byte for every two digits. */
+private val MYSQL_TEMPORAL_BYTES: Map<String, Long> = mapOf("time" to 3, "timestamp" to 4, "datetime" to 5)
+private const val MYSQL_DECIMAL_PRECISION = 10
+private const val BITS_IN_BYTE = 8
+
+/** By their first word: `character varying`, `national varchar`. */
+private val MYSQL_CHARACTER_TYPES = setOf("char", "character", "national", "nchar", "nvarchar", "nvarchar2", "varchar", "varchar2")
+
+/** The types of MySQL and MariaDB; [octets] is what the catalog says a text or binary column can take. */
+fun mySqlTypeFacts(dataType: String, octets: Long? = null): TypeFacts {
+    val type = dataType.trim()
+    declaredValues(type, backslash = true)?.let { return TypeFacts(type.substringBefore('(').trim(), allowedValues = it) }
+    val match = MODIFIERS.matchEntire(type)
+    val size = match?.groupValues?.get(2)?.toIntOrNull()
+    val name = match?.run { listOf(groupValues[1], groupValues.last()).filter { it.isNotEmpty() }.joinToString(" ") } ?: type
+    val facts = TypeFacts(name.take(MAX_TYPE_NAME))
+    return when (val base = name.substringBefore(' ').lowercase()) {
+        in MYSQL_CHARACTER_TYPES -> (size ?: 1).let { facts.copy(byteLength = octets ?: (it * MAX_BYTES_PER_CHAR), charLength = it) }
+        "binary", "varbinary", "raw" -> facts.copy(byteLength = (size ?: 1).toLong())
+        "bit" -> facts.copy(byteLength = ((size ?: 1) + (BITS_IN_BYTE - 1L)) / BITS_IN_BYTE)
+        "decimal", "numeric", "dec", "fixed", "number" -> {
+            val precision = size ?: MYSQL_DECIMAL_PRECISION
+            val scale = match?.groupValues?.get(3)?.toIntOrNull() ?: 0
+            facts.copy(byteLength = packedBytes(precision - scale) + packedBytes(scale), precision = precision, scale = scale)
+        }
+        in MYSQL_TEMPORAL_BYTES -> facts.copy(byteLength = MYSQL_TEMPORAL_BYTES.getValue(base) + ((size ?: 0) + 1) / 2)
+        else -> facts.copy(byteLength = octets ?: MYSQL_BYTES[base])
+    }
+}
+
+private const val DIGITS_PER_WORD = 9
+private const val WORD_BYTES = 4L
+
+/** MySQL packs nine digits into four bytes, and what is left over into as few as hold it. */
+private fun packedBytes(digits: Int): Long = digits / DIGITS_PER_WORD * WORD_BYTES + (digits % DIGITS_PER_WORD + 1) / 2
 
 private val CLICKHOUSE_BYTES: Map<String, Long> = mapOf(
     "Bool" to 1, "Int8" to 1, "UInt8" to 1, "Int16" to 2, "UInt16" to 2, "Int32" to 4, "UInt32" to 4, "Int64" to 8, "UInt64" to 8,

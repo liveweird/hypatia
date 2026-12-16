@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Alert, Button, Group, Modal, NumberInput, PasswordInput, Select, Stack, Switch, TagsInput, Text, TextInput } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { TFunction } from "i18next";
+import type { ParseKeys, TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import {
   CONNECTABLE_ENGINES,
@@ -23,7 +23,18 @@ const MAX_FIELD = 255;
 const MAX_PASSWORD = 1000;
 const TLS_MODES: ReadonlyArray<TlsMode> = ["VERIFIED", "REQUIRED", "DISABLED"];
 // ClickHouse is read over its HTTP interface, not the native protocol.
-const DEFAULT_PORTS: Partial<Record<DatabaseEngine, number>> = { POSTGRESQL: 5432, CLICKHOUSE: 8123 };
+const DEFAULT_PORTS: Partial<Record<DatabaseEngine, number>> = {
+  POSTGRESQL: 5432,
+  CLICKHOUSE: 8123,
+  MYSQL: 3306,
+  MARIADB: 3306,
+};
+
+const ENGINE_NOTES: Partial<Record<DatabaseEngine, ParseKeys>> = {
+  CLICKHOUSE: "databases.form.clickhouseNote",
+  MYSQL: "databases.form.mysqlNote",
+  MARIADB: "databases.form.mysqlNote",
+};
 
 /** One form for adding and for editing a database; `database` null means add. */
 export default function DatabaseFormModal({
@@ -145,6 +156,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
 
   const connectable = CONNECTABLE_ENGINES.includes(engine);
   const withConnection = connectable && useConnection;
+  const note = ENGINE_NOTES[engine];
   const portNumber = typeof port === "number" ? port : Number.NaN;
   const identityChanged =
     stored !== null && !keepsPassword(stored, { host: host.trim(), port: portNumber, username: username.trim(), tls });
@@ -243,7 +255,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
               <>
                 <Alert color="gray" variant="light">
                   {t("databases.form.readOnlyNote")}
-                  {engine === "CLICKHOUSE" && ` ${t("databases.form.clickhouseNote")}`}
+                  {note && ` ${t(note)}`}
                 </Alert>
                 <Group align="flex-start" grow wrap="wrap">
                   <TextInput

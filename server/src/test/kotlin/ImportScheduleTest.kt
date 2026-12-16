@@ -1,6 +1,7 @@
 package ch.nokillswit
 
 import ch.nokillswit.catalog.AssetCounts
+import ch.nokillswit.catalog.CONNECTABLE_ENGINES
 import ch.nokillswit.catalog.DatabaseConnectionRequest
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
@@ -80,7 +81,8 @@ class ImportScheduleTest {
     private val database = sharedDatabaseForTests()
     private val databases = DatabaseService(database, FieldCipher(strongEncryptionKey()))
     private val source = Source(DatabaseEngine.POSTGRESQL)
-    private val sync = SyncService(database, databases, listOf(source, Source(DatabaseEngine.CLICKHOUSE)).associateBy { it.engine })
+    private val connectors = CONNECTABLE_ENGINES.associateWith { if (it == source.engine) source else Source(it) }
+    private val sync = SyncService(database, databases, connectors)
     private val post = Post()
     private val schedule = ImportSchedule(databases, sync, ImportNotices(UserService(database), post, "https://hypatia.example"))
 
@@ -192,7 +194,7 @@ class ImportScheduleTest {
     @Test
     fun `a password that can no longer be read fails the run and says so`() = scheduled(1) { id, _, _ ->
         val other = DatabaseService(database, FieldCipher(strongEncryptionKey()))
-        SyncService(database, other, listOf(source, Source(DatabaseEngine.CLICKHOUSE)).associateBy { it.engine }).use { strange ->
+        SyncService(database, other, connectors).use { strange ->
             ImportSchedule(other, strange, ImportNotices(UserService(database), post, null)).runDue(checkNotNull(next(id)))
         }
         val run = runs(id).single()

@@ -42,7 +42,7 @@ class ClickHouseImportTest {
             val run = admin.importOverConnection(db.id)
 
             assertEquals(SyncStatus.SUCCEEDED, run.run.status)
-            assertEquals(AssetCounts(schemas = 2, tables = 7, columns = 15), run.run.summary.added)
+            assertEquals(AssetCounts(schemas = 2, tables = 7, columns = 16), run.run.summary.added)
             val assets = admin.assetsByPath(db.id)
             val events = assets.getValue("${db.name}.shop.events")
             assertEquals(TableType.TABLE, events.tableType)

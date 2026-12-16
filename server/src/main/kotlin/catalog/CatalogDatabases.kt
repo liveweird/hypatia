@@ -17,7 +17,8 @@ private const val MAX_PORT = 65_535
 private const val MAX_HOURS_BETWEEN_IMPORTS = 168
 
 /** The engines with a connector (`connectors/`); the others are imported from a document. */
-val CONNECTABLE_ENGINES: Set<DatabaseEngine> = setOf(DatabaseEngine.POSTGRESQL, DatabaseEngine.CLICKHOUSE)
+val CONNECTABLE_ENGINES: Set<DatabaseEngine> =
+    setOf(DatabaseEngine.POSTGRESQL, DatabaseEngine.CLICKHOUSE, DatabaseEngine.MYSQL, DatabaseEngine.MARIADB)
 
 /** An import [everyHours]; with [mail], whoever set it hears of changes and of failures. */
 @Serializable

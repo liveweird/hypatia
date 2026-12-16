@@ -96,6 +96,7 @@
     "useConnectionHint": "Optional. Without it, describe the schema in a document instead.",
     "readOnlyNote": "A read-only database account is enough. Hypatia reads the system catalog (names, types, keys), never the rows of a table.",
     "clickhouseNote": "ClickHouse is read over its HTTP interface: port 8123, or 8443 with TLS.",
+    "mysqlNote": "The databases of the server become schemas; choose among them under “Schemas to import”. The REFERENCES privilege is enough and reads no rows; to see what a view reads, the account also needs SELECT and SHOW VIEW on it.",
     "host": "Host",
     "port": "Port",
     "databaseName": "Database name",

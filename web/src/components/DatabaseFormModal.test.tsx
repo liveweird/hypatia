@@ -127,6 +127,16 @@ describe("DatabaseFormModal on edit", () => {
     expect(await screen.findByText(/no longer an administrator, so nobody gets emails/)).toBeInTheDocument();
   });
 
+  test("a new MySQL database gets its port and says what the account needs", async () => {
+    renderWithProviders(<DatabaseFormModal opened onClose={() => undefined} database={null} />);
+    const user = userEvent.setup();
+    expect(await screen.findByLabelText(/^Port/)).toHaveValue("5432");
+    await user.click(screen.getByRole("combobox", { name: /^Engine/ }));
+    await user.click(await screen.findByRole("option", { name: "MySQL" }));
+    expect(screen.getByLabelText(/^Port/)).toHaveValue("3306");
+    expect(screen.getByText(/The REFERENCES privilege is enough/)).toBeInTheDocument();
+  });
+
   test("saving refreshes the assets and the graph too, because they show the database's name", async () => {
     vi.stubGlobal("fetch", mockFetch([{ method: "PUT", match: "/api/v1/databases/1", respond: new Response(null, { status: 204 }) }]));
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

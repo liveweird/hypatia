@@ -16,7 +16,8 @@ auth/sso/          optional OIDC sign-in (SSO_ENABLED); its own bounded HTTP cli
 users/             accounts: ADMIN user management, own password and language, feature flags, SSO links
 catalog/           the catalog domain, and the template for a new feature (below): databases, assets, links,
                    classifications, graph, overview, duplicate candidates, metadata writes
-connectors/        read the STRUCTURE of a live database: PostgresConnector (JDBC), ClickHouseConnector (HTTP),
+connectors/        read the STRUCTURE of a live database: PostgresConnector and MySqlConnector (JDBC; the latter
+                   for MariaDB too), ClickHouseConnector (HTTP),
                    the engine-neutral SchemaSnapshot, TypeFacts, limits (SchemaLimits)
 sync/              schema imports: SyncService (runs, permits, timeouts), SyncPlan (pure diff of a snapshot against the
                    stored catalog), SyncWrites (the one write transaction), SchemaDocument (validation of an uploaded

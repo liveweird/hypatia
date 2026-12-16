@@ -96,6 +96,7 @@
     "useConnectionHint": "Opcjonalne. Bez niego opisz schemat w dokumencie.",
     "readOnlyNote": "Wystarczy konto bazy danych tylko do odczytu. Hypatia czyta katalog systemowy (nazwy, typy, klucze), nigdy wierszy tabel.",
     "clickhouseNote": "ClickHouse jest czytany przez interfejs HTTP: port 8123 lub 8443 z TLS.",
+    "mysqlNote": "Bazy danych z tego serwera staną się schematami; wybierz je w polu „Schematy do zaimportowania”. Wystarczy uprawnienie REFERENCES, które nie pozwala czytać wierszy. Żeby było widać, z czego korzysta widok, konto musi mieć do niego także uprawnienia SELECT i SHOW VIEW.",
     "host": "Host",
     "port": "Port",
     "databaseName": "Nazwa bazy danych",

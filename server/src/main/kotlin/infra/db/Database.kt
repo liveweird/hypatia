@@ -10,6 +10,7 @@ import ch.nokillswit.catalog.AssetService
 import ch.nokillswit.catalog.AssetServiceKey
 import ch.nokillswit.catalog.ClassificationService
 import ch.nokillswit.catalog.ClassificationServiceKey
+import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseService
 import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.catalog.DuplicateCandidateService
@@ -21,6 +22,7 @@ import ch.nokillswit.catalog.LinkServiceKey
 import ch.nokillswit.catalog.OverviewService
 import ch.nokillswit.catalog.OverviewServiceKey
 import ch.nokillswit.connectors.ClickHouseConnector
+import ch.nokillswit.connectors.MySqlConnector
 import ch.nokillswit.connectors.PostgresConnector
 import ch.nokillswit.infra.crypto.FieldCipherKey
 import ch.nokillswit.integration.IntegrationClientService
@@ -308,7 +310,9 @@ suspend fun Application.configureDatabase() {
 private fun Application.publishCatalog(database: R2dbcDatabase) {
     val databases = DatabaseService(database, attributes[FieldCipherKey])
     val queries = QueryService(database)
-    val sync = SyncService(database, databases, listOf(PostgresConnector(), ClickHouseConnector()).associateBy { it.engine })
+    val connectors =
+        listOf(PostgresConnector(), ClickHouseConnector(), MySqlConnector(DatabaseEngine.MYSQL), MySqlConnector(DatabaseEngine.MARIADB))
+    val sync = SyncService(database, databases, connectors.associateBy { it.engine })
     monitor.subscribe(ApplicationStopping) { sync.close() }
     attributes.put(DatabaseServiceKey, databases)
     attributes.put(AssetServiceKey, AssetService(database))

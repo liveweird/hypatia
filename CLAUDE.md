@@ -4,8 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Product
 
-Hypatia is a catalog of database schemas. It imports the structure of real databases (PostgreSQL and ClickHouse over a connection, Redis
-and anything else as a document), keeps it in step with them, and adds what a schema cannot say about itself:
+Hypatia is a catalog of database schemas. It imports the structure of real databases (PostgreSQL, ClickHouse, MySQL and MariaDB over a
+connection, Redis and anything else as a document), keeps it in step with them, and adds what a schema cannot say about itself:
 
 - what the data means (descriptions) and what rules apply to it (**classifications**: confidential, GDPR, PCI DSS, …),
 - where it comes from (**origin**: manual input, API import, calculated, …) and from which other columns or tables (**lineage**),

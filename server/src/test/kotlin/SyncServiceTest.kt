@@ -3,19 +3,23 @@ package ch.nokillswit
 import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.catalog.AssetCounts
+import ch.nokillswit.catalog.CONNECTABLE_ENGINES
 import ch.nokillswit.catalog.DatabaseConnectionRequest
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DatabaseService
 import ch.nokillswit.catalog.TlsMode
+import ch.nokillswit.connectors.ColumnSnapshot
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.ConnectionTarget
 import ch.nokillswit.connectors.ConnectorException
 import ch.nokillswit.connectors.SchemaConnector
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.ServerFacts
+import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.infra.crypto.FieldCipher
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.SortField
 import ch.nokillswit.sync.SyncRunDetail
@@ -84,10 +88,9 @@ class SyncServiceTest {
         postgres: FakeConnector = FakeConnector(DatabaseEngine.POSTGRESQL),
         timeout: Duration? = null,
     ): SyncService {
-        val connectors = mapOf<DatabaseEngine, SchemaConnector>(
-            DatabaseEngine.POSTGRESQL to postgres,
-            DatabaseEngine.CLICKHOUSE to FakeConnector(DatabaseEngine.CLICKHOUSE),
-        )
+        val connectors = CONNECTABLE_ENGINES.associateWith<DatabaseEngine, SchemaConnector> {
+            if (it == DatabaseEngine.POSTGRESQL) postgres else FakeConnector(it)
+        }
         return if (timeout == null) {
             SyncService(database, databases, connectors)
         } else {
@@ -147,6 +150,21 @@ class SyncServiceTest {
         assertEquals(listOf("public"), seen.single().schemas)
         assertEquals("ConnectionTarget(***)", seen.single().toString())
         assertNull(service.start(999_999_999u, false, user))
+    }
+
+    @Test
+    fun `an import that makes the catalog noticeably larger leaves the planner knowing it`() = catalogTest {
+        suspend fun rows(sql: String) = suspendTransaction(database) { SqlText(sql).rows { it.long("n") }.single() }
+        val columns = (1..rows("SELECT count(*) / 9 + 1 AS n FROM assets")).map { ColumnSnapshot("c$it", "text") }
+        val schema = SchemaSnapshot("public", tables = listOf(TableSnapshot("wide", columns = columns)))
+        val service = service(FakeConnector(DatabaseEngine.POSTGRESQL, reading = { listOf(schema) }))
+        val user = adminId()
+        val id = newDatabase(user)
+
+        service.finished(id, checkNotNull(service.start(id, preview = false, startedBy = user)).id)
+
+        val known = rows("SELECT reltuples::bigint AS n FROM pg_class WHERE oid = 'assets'::regclass")
+        assertEquals(rows("SELECT count(*) AS n FROM assets").toDouble(), known.toDouble(), columns.size / 2.0)
     }
 
     @Test

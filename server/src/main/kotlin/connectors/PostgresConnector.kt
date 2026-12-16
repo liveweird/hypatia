@@ -112,14 +112,6 @@ class PostgresConnector : SchemaConnector {
 private const val SENT_COMMENT = SchemaLimits.MAX_COMMENT + 1
 private const val SENT_EXPRESSION = SchemaLimits.MAX_EXPRESSION + 1
 
-private const val FETCH_SIZE = 500
-
-/** Keeps no row: how many there are is up to the server, so what stays has to be counted by [onRow]. */
-private fun Connection.eachRow(sql: String, onRow: (ResultSet) -> Unit) = createStatement().use { statement ->
-    statement.fetchSize = FETCH_SIZE
-    statement.executeQuery(sql).use { rows -> while (rows.next()) onRow(rows) }
-}
-
 /** The driver's state when the server has no TLS, or asks for a way to sign in that `requireAuth` forbids. */
 private const val CONNECTION_REJECTED = "08004"
 private const val NEEDS_TLS = "The server offers no TLS, or asks for the password in clear text, which only a verified connection allows"

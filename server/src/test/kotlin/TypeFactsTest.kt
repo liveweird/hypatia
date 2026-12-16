@@ -77,6 +77,25 @@ class TypeFactsTest {
     }
 
     @Test
+    fun `MySQL's types have their own sizes, also in a document`() {
+        fun mySql(type: String) = deriveTypeFacts(DatabaseEngine.MYSQL, type)
+        val sizes = mapOf(
+            "int unsigned" to 4L, "bigint(20)" to 8L, "mediumint" to 3L, "date" to 3L, "datetime" to 5L, "datetime(6)" to 8L,
+            "time(3)" to 5L,
+            "timestamp" to 4L, "year(4)" to 1L, "bit(9)" to 2L, "longtext" to 4_294_967_295L, "char" to 4L, "varbinary(16)" to 16L,
+            "uuid" to 16L, "json" to null, "geometry" to null, "int8" to 8L, "serial" to 8L, "character varying(64)" to 256L,
+            "character(10)" to 40L, "nvarchar(64)" to 256L, "national varchar(2)" to 8L, "bit(2147483647)" to 268_435_456L,
+        )
+        for ((type, bytes) in sizes) assertEquals(bytes, mySql(type).byteLength, type)
+        assertEquals("int unsigned", mySql("int(10) unsigned").typeName)
+        assertEquals(TypeFacts("decimal", byteLength = 5, precision = 10, scale = 2), mySql("decimal(10,2)"))
+        assertEquals(TypeFacts("decimal", byteLength = 5, precision = 10, scale = 0), mySql("decimal"))
+        assertEquals(TypeFacts("varchar", byteLength = 40, charLength = 10), mySql("varchar(10)"))
+        val enumeration = deriveTypeFacts(DatabaseEngine.MARIADB, """enum('a''b','c\\\\d')""")
+        assertEquals(TypeFacts("enum", allowedValues = """["a'b","c\\\\d"]"""), enumeration)
+    }
+
+    @Test
     fun `an absurdly long type name is cut to 200 characters`() {
         assertEquals(200, postgres("x".repeat(500)).typeName.length)
         assertEquals(200, postgres("x".repeat(500) + "(5)").typeName.length)

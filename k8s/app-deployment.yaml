@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       containers:
         # No NetworkPolicy is applied to this pod, on purpose: the schema sync opens outbound
-        # connections to the PostgreSQL/ClickHouse servers an ADMIN configures, on arbitrary hosts
+        # connections to the database servers an ADMIN configures, on arbitrary hosts
         # and ports. Should the namespace ever get a default-deny egress policy, it must allow
         # TCP to those database endpoints (plus the PostgreSQL pod, DNS and the SMTP relay), or
         # every sync fails with a connection error.

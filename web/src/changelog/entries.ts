@@ -22,10 +22,12 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
     en: `- **Unsaved text is safe.** Leaving a page with a description you have not saved now asks first, also when you click a link or go back.
 - **Build a query in a form.** On the Query page, say what you are looking for and what it is connected to; Hypatia writes the query, which you can then change.
 - **Scheduled imports.** An administrator can have a database imported every hour, every day or every week, and get an email when something changed or an import failed.
+- **MySQL and MariaDB.** Hypatia now imports them over a connection, with their keys, checks and views. An account that cannot read a single row is enough.
 - **Allowed values.** A column of an enumeration type shows what it can hold. Imports bring the values in and report the ones that came and went. In a query they are \`allowedValues\`.`,
     pl: `- **Niezapisany tekst nie zginie.** Wyjście ze strony z niezapisanym opisem wymaga teraz potwierdzenia, także po kliknięciu linku lub powrocie do poprzedniej strony.
 - **Zapytanie z formularza.** Na stronie Zapytania wystarczy wskazać, czego szukasz i z czym ma to być powiązane. Hypatia napisze zapytanie, które można dalej zmieniać.
 - **Zaplanowane importy.** Administrator może ustawić import bazy co godzinę, codziennie lub co tydzień i dostać e-mail, gdy coś się zmieniło albo import się nie powiódł.
+- **MySQL i MariaDB.** Hypatia importuje je teraz przez połączenie, razem z kluczami, ograniczeniami i widokami. Wystarczy konto, które nie może odczytać ani jednego wiersza.
 - **Dozwolone wartości.** Kolumna typu wyliczeniowego pokazuje, co może zawierać. Import wczytuje te wartości oraz zgłasza dodane i usunięte. W zapytaniu to \`allowedValues\`.`,
   },
   {

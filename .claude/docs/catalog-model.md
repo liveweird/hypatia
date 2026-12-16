@@ -98,8 +98,9 @@ The evidence is the name and the engine's own id of the object (PostgreSQL's oid
 - Tables go by name first because people document "the orders table": after `orders_new` took its place, the documentation belongs to what
   is called `orders` now. Columns go by id first because after `RENAME email TO email_old; ADD email` the old data is in `email_old`.
 - A new column that takes the name of one that is gone for good (`id_new` becomes `id`) takes over what was known of that one.
-- Documents have no ids, and ClickHouse columns have none either: there a renamed column reads as one removed and one added. Ids known
-  from a connection are kept, and forgotten when the connection is pointed at another server, where they would mean something else.
+- Documents have no ids, nor do MySQL, MariaDB and the columns of ClickHouse: there a renamed column reads as one removed and one
+  added. Ids known from a connection are kept, and forgotten when the connection is pointed at another server, where they would mean
+  something else.
 - A connection that shows no schema at all, or not every schema it selects, fails the run, and the run names the first one missing: it is
   far more often a missing grant than a dropped schema, and everything in it would be marked REMOVED. Whoever did drop one takes it out
   of the selection.

@@ -6,6 +6,8 @@ import ch.nokillswit.infra.StringPool
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.UnknownHostException
+import java.sql.Connection
+import java.sql.ResultSet
 
 /** Where a catalogued database lives and how to sign in to it. Built from the encrypted row for one connection, never logged. */
 class ConnectionTarget(
@@ -120,6 +122,14 @@ internal class ReadCounter {
             throw ConnectorException(ConnectionProblem.TOO_LARGE, detail)
         }
     }
+}
+
+private const val FETCH_SIZE = 500
+
+/** Keeps no row: how many there are is up to the server, so what stays has to be counted by [onRow]. */
+internal fun Connection.eachRow(sql: String, onRow: (ResultSet) -> Unit) = createStatement().use { statement ->
+    statement.fetchSize = FETCH_SIZE
+    statement.executeQuery(sql).use { rows -> while (rows.next()) onRow(rows) }
 }
 
 /** Long text is cut, marked with an ellipsis: a comment or an expression is shown to people, never executed. */

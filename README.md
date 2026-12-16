@@ -6,7 +6,7 @@ A schema says that a column is called `cust_eml` and holds text. It does not say
 nightly job copies it from the CRM, or that three other tables hold the same thing. Hypatia imports what the schema says and keeps the rest
 beside it.
 
-- **Import and re-import.** PostgreSQL and ClickHouse over a read-only connection, by hand or on a schedule; any other database, such as Redis, from a JSON document.
+- **Import and re-import.** PostgreSQL, MySQL, MariaDB and ClickHouse over a read-only connection, by hand or on a schedule; any other database, such as Redis, from a JSON document.
   A later import adds what is new, marks what is gone and follows renames, and never touches what people added. Preview it first.
 - **Metadata on every level** (database, schema, table, column): description, classifications (confidential, GDPR, PCI DSS, or your
   own), data origin, lineage, duplicates. Classify a schema and everything in it is covered.
@@ -42,7 +42,8 @@ Then: **Databases → Add database**, enter a connection, test it, import. To tr
 ### What the database account needs
 
 Only the right to connect. Hypatia reads PostgreSQL's system catalog, which every role may read, in a read-only transaction; give it a role
-without any grant on your tables. For ClickHouse the user needs `SHOW` on the databases to import.
+without any grant on your tables. For ClickHouse the user needs `SHOW` on the databases to import, for MySQL and MariaDB `REFERENCES`
+(plus `SELECT` and `SHOW VIEW` on the views whose sources you want to see).
 
 ### A database without a connector
 

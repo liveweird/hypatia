@@ -135,6 +135,7 @@ dependencies {
     implementation(ktorLibs.server.sse)
     implementation(libs.okhttp)
     implementation(libs.opentelemetry.logbackAppender)
+    implementation(libs.mariadb)
     implementation(libs.postgresql)
     implementation(libs.r2dbc.pool)
     implementation(libs.r2dbc.postgresql)

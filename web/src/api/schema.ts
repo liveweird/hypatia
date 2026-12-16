@@ -42,7 +42,7 @@ export interface paths {
         /**
          * Add a database to the catalog
          * @description ADMIN only. A database starts empty: its schema arrives with the first import, from its `connection`
-         *     (PostgreSQL and ClickHouse) or from a document. The password is encrypted at rest and never returned.
+         *     (PostgreSQL, ClickHouse, MySQL and MariaDB) or from a document. The password is encrypted at rest and never returned.
          */
         post: operations["createDatabase"];
         delete?: never;
@@ -1195,7 +1195,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
-         * @description The kind of database. Only POSTGRESQL and CLICKHOUSE can be imported over a connection.
+         * @description The kind of database. POSTGRESQL, CLICKHOUSE, MYSQL and MARIADB can be imported over a connection, all as a document.
          * @enum {string}
          */
         DatabaseEngine: "POSTGRESQL" | "CLICKHOUSE" | "REDIS" | "MYSQL" | "MARIADB" | "SQL_SERVER" | "ORACLE" | "MONGODB" | "CASSANDRA" | "ELASTICSEARCH" | "SNOWFLAKE" | "BIGQUERY" | "OTHER";
