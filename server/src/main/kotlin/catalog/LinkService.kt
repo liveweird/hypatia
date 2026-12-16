@@ -1,7 +1,6 @@
 package ch.nokillswit.catalog
 
 import ch.nokillswit.authz.ConflictException
-import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.bool
@@ -16,8 +15,6 @@ import io.ktor.util.AttributeKey
 import io.r2dbc.spi.Row
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
-import org.jetbrains.exposed.v1.r2dbc.deleteWhere
-import org.jetbrains.exposed.v1.r2dbc.insert
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import org.jetbrains.exposed.v1.r2dbc.update
 
@@ -26,7 +23,7 @@ val LinkServiceKey = AttributeKey<LinkService>("LinkService")
 const val MAX_LISTED_LINKS = 1_000
 
 /** A link as stored; its ends are resolved to [AssetRef]s separately, once for a whole list. */
-private class StoredLink(
+internal class StoredLink(
     val id: UInt,
     val kind: LinkKind,
     val sourceId: UInt,
@@ -53,7 +50,7 @@ class LinkService(private val database: R2dbcDatabase) {
     }
 
     suspend fun read(id: UInt): LinkResponse? = suspendTransaction(database) {
-        listOfNotNull(stored(id)).toResponses().singleOrNull()
+        listOfNotNull(storedLink(id)).toResponses().singleOrNull()
     }
 
     /**
@@ -72,104 +69,31 @@ class LinkService(private val database: R2dbcDatabase) {
             shareDatabasesOf(ids)
             val ends = assetRefs(ids)
             links.mapNotNull { link ->
-                requireLinkable(link, ends)
-                val conflict = conflictOf(link)
+                linkProblem(link, ends)?.let { throw BadRequestException(it) }
+                val conflict = existingLinkConflict(link)
                 if (conflict != null && !skipExisting) throw ConflictException(conflict)
-                if (conflict == null) insert(link, ends, provenance, actingUserId) else null
+                if (conflict == null) insertLink(events, link, ends, provenance, actingUserId) else null
             }
-        }
-    }
-
-    private suspend fun insert(link: LinkRequest, ends: Map<UInt, AssetRef>, provenance: LinkProvenance, actingUserId: UInt): UInt {
-        val source = ends.getValue(link.sourceId)
-        val target = ends.getValue(link.targetId)
-        val id = AssetLinks.insert {
-            it[kind] = link.kind
-            it[sourceId] = link.sourceId
-            it[targetId] = link.targetId
-            it[sourceTableId] = source.tableId ?: source.id
-            it[targetTableId] = target.tableId ?: target.id
-            it[AssetLinks.provenance] = provenance
-            it[transformation] = link.transformation
-            it[note] = link.note
-            it[createdBy] = actingUserId
-            it[createdAt] = System.currentTimeMillis()
-        }[AssetLinks.id].value
-        record(AssetEventType.LINK_ADDED, link.kind, source, target, link.transformation, actingUserId)
-        return id
-    }
-
-    private fun requireLinkable(link: LinkRequest, ends: Map<UInt, AssetRef>) {
-        val source = ends[link.sourceId] ?: throw BadRequestException("Unknown asset: ${link.sourceId}")
-        val target = ends[link.targetId] ?: throw BadRequestException("Unknown asset: ${link.targetId}")
-        if (source.kind != target.kind || source.kind !in LINKABLE) {
-            throw BadRequestException("A link joins two tables or two columns")
-        }
-        listOf(source, target).firstOrNull { it.state != AssetState.ACTIVE }?.let {
-            throw BadRequestException("${it.path} is no longer in its database")
-        }
-    }
-
-    /** Why the link cannot be created because it is already there; null when it is new. */
-    private suspend fun conflictOf(link: LinkRequest): String? {
-        val provenance = SqlText("SELECT provenance FROM asset_links WHERE kind = ").bind(link.kind.name)
-            .sql(" AND source_id = ").bind(link.sourceId).sql(" AND target_id = ").bind(link.targetId)
-            .rows { LinkProvenance.valueOf(it.text("provenance")) }
-        return when {
-            LinkProvenance.DATABASE in provenance -> "The database already declares this link"
-            provenance.isNotEmpty() -> DUPLICATE_LINK
-            else -> null
         }
     }
 
     suspend fun update(id: UInt, request: LinkUpdateRequest, actingUserId: UInt): Boolean {
         val note = optionalText(request.note, "note", MAX_NOTE_LENGTH)
         return suspendTransaction(database) {
-            val (link, source, target) = editable(id)
+            val (link, source, target) = editableLink(id)
             requireTransformationFits(link.kind, request.transformation)
             if (link.note == note && link.transformation == request.transformation) return@suspendTransaction false
             AssetLinks.update({ AssetLinks.id eq id }) {
                 it[AssetLinks.note] = note
                 it[transformation] = request.transformation
             }
-            record(AssetEventType.LINK_CHANGED, link.kind, source, target, request.transformation, actingUserId)
+            recordLink(events, AssetEventType.LINK_CHANGED, link.kind, source, target, request.transformation, actingUserId)
             true
         }
     }
 
     suspend fun delete(id: UInt, actingUserId: UInt) = suspendTransaction(database) {
-        val (link, source, target) = editable(id)
-        AssetLinks.deleteWhere { AssetLinks.id eq id }
-        record(AssetEventType.LINK_REMOVED, link.kind, source, target, link.transformation, actingUserId)
-    }
-
-    /** The link and its ends, locked; `404` when there is none, `409` when the database owns it. */
-    private suspend fun editable(id: UInt): Triple<StoredLink, AssetRef, AssetRef> {
-        val found = stored(id) ?: throw NotFoundException("Link not found")
-        shareDatabasesOf(listOf(found.sourceId, found.targetId))
-        val link = stored(id, lock = true) ?: throw NotFoundException("Link not found")
-        if (link.provenance == LinkProvenance.DATABASE) {
-            throw ConflictException("The link comes from the database: change it there and import the schema again")
-        }
-        val ends = assetRefs(listOf(link.sourceId, link.targetId))
-        return Triple(link, ends.getValue(link.sourceId), ends.getValue(link.targetId))
-    }
-
-    private suspend fun stored(id: UInt, lock: Boolean = false): StoredLink? =
-        SqlText("$SELECT_LINK WHERE l.id = ").bind(id).sql(if (lock) " FOR UPDATE OF l" else "").rows { it.toLink() }.singleOrNull()
-
-    /** A link is history for both of its ends. */
-    private suspend fun record(
-        type: AssetEventType,
-        kind: LinkKind,
-        source: AssetRef,
-        target: AssetRef,
-        transformation: LinkTransformation?,
-        actingUserId: UInt,
-    ) {
-        for ((asset, other, direction) in listOf(Triple(source, target, "OUT"), Triple(target, source, "IN"))) {
-            events.createInTransaction(asset.id, actingUserId, type.name, linkEventParams(kind, direction, other, transformation))
-        }
+        removeEditableLink(events, id, actingUserId)
     }
 
     private suspend fun List<StoredLink>.toResponses(): List<LinkResponse> {
@@ -189,15 +113,15 @@ class LinkService(private val database: R2dbcDatabase) {
             )
         }
     }
-
-    private companion object {
-        val LINKABLE = setOf(AssetKind.TABLE, AssetKind.COLUMN)
-        const val SELECT_LINK = "SELECT l.*, u.name AS created_by_name FROM asset_links l LEFT JOIN users u ON u.id = l.created_by"
-    }
 }
 
+private const val SELECT_LINK = "SELECT l.*, u.name AS created_by_name FROM asset_links l LEFT JOIN users u ON u.id = l.created_by"
+
+internal suspend fun storedLink(id: UInt, lock: Boolean = false): StoredLink? =
+    SqlText("$SELECT_LINK WHERE l.id = ").bind(id).sql(if (lock) " FOR UPDATE OF l" else "").rows { it.toLink() }.singleOrNull()
+
 /** What the history of one end of a link says; [direction] is `OUT` for the source and `IN` for the target. */
-private fun linkEventParams(kind: LinkKind, direction: String, other: AssetRef, transformation: LinkTransformation?) = buildMap {
+internal fun linkEventParams(kind: LinkKind, direction: String, other: AssetRef, transformation: LinkTransformation?) = buildMap {
     put("kind", kind.name)
     put("direction", direction)
     put("other", other.path)
