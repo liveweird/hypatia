@@ -17,6 +17,12 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.2.0",
+    date: "2026-12-16",
+    en: `- **Unsaved text is safe.** Leaving a page with a description you have not saved now asks first, also when you click a link or go back.`,
+    pl: `- **Niezapisany tekst nie zginie.** Wyjście ze strony z niezapisanym opisem wymaga teraz potwierdzenia, także po kliknięciu linku lub powrocie do poprzedniej strony.`,
+  },
+  {
     version: "0.1.0",
     date: "2026-12-15",
     en: `**The first version of Hypatia**, a catalog of your database schemas and of what they mean.

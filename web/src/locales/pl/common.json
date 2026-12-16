@@ -6,10 +6,16 @@
     "delete": "Usuń",
     "edit": "Edytuj",
     "close": "Zamknij",
+    "discard": "Odrzuć",
+    "keepEditing": "Kontynuuj edycję",
     "editAria": "Edytuj {{name}}",
     "deleteAria": "Usuń {{name}}",
     "showPassword": "Pokaż hasło",
     "hidePassword": "Ukryj hasło"
+  },
+  "discard": {
+    "title": "Odrzucić zmiany?",
+    "message": "Niezapisane zmiany zostaną utracone."
   },
   "field": {
     "email": "E-mail",

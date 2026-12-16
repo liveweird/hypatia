@@ -6,10 +6,16 @@
     "delete": "Delete",
     "edit": "Edit",
     "close": "Close",
+    "discard": "Discard",
+    "keepEditing": "Keep editing",
     "editAria": "Edit {{name}}",
     "deleteAria": "Delete {{name}}",
     "showPassword": "Show password",
     "hidePassword": "Hide password"
+  },
+  "discard": {
+    "title": "Discard changes?",
+    "message": "Your unsaved changes will be lost."
   },
   "field": {
     "email": "Email",

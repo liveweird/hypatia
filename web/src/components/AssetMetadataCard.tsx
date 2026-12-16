@@ -13,11 +13,11 @@ import {
 } from "../api/assets";
 import { ApiError } from "../api/http";
 import { CLASSIFICATIONS_KEY, listClassifications } from "../api/classifications";
-import { useBeforeUnloadGuard } from "../hooks/useBeforeUnloadGuard";
 import { formatDateTime } from "../utils/relativeTime";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 import ClassificationBadges from "./ClassificationBadges";
+import DiscardGuard from "./DiscardGuard";
 import MarkdownView from "./MarkdownView";
 
 const DESCRIPTION_MAX = 10000;
@@ -56,8 +56,8 @@ function changed(draft: Draft, baseline: Draft): boolean {
 /**
  * What is known about an asset beyond the database's own structure: description, classifications and data origin. One edit
  * mode saves them together against the revision it read; when somebody saved first, the typed values stay in the form and
- * only the revision (and a look at their version) is refreshed. Typed values that were not saved are guarded against a
- * reload or a closed tab (`useBeforeUnloadGuard`); the plain `BrowserRouter` offers no way to hold an in-app navigation.
+ * only the revision (and a look at their version) is refreshed. Leaving with typed values that were not saved asks
+ * first (`DiscardGuard`).
  */
 export default function AssetMetadataCard({ asset }: { asset: Asset }) {
   const { t, i18n } = useTranslation();
@@ -70,8 +70,6 @@ export default function AssetMetadataCard({ asset }: { asset: Asset }) {
     queryFn: listClassifications,
     enabled: draft !== null,
   });
-
-  useBeforeUnloadGuard(draft !== null && baseline !== null && changed(draft, baseline));
 
   const save = useMutation({
     mutationFn: (current: Draft) => {
@@ -124,6 +122,7 @@ export default function AssetMetadataCard({ asset }: { asset: Asset }) {
 
   return (
     <Paper withBorder radius="md" p="md">
+      <DiscardGuard dirty={draft !== null && baseline !== null && changed(draft, baseline)} />
       <Stack gap="sm">
         <Group justify="space-between">
           <Title order={3} size="h4">

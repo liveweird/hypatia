@@ -25,8 +25,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 - [new] **Suggestions to confirm.** Let an agent's entries wait for a person's approval instead of applying at once.
 - [new] **Owner or team** of a database, schema or table.
-- [new] **Ask before leaving an unsaved description.** Closing the tab asks, a click on a link in the app does not: that needs React
-  Router's data router, as Lettuce has (`DiscardGuard`).
 
 ## Finding things
 

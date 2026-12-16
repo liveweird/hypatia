@@ -3,7 +3,7 @@
 - **Spec**: [tests/asset-page.spec.ts](../tests/asset-page.spec.ts)
 - **Actors**: the seed administrator; one throwaway regular user in the conflict journey
 - **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-asset-…`, `e2e-links-…`,
-  `e2e-conflict-…`) with a source schema of its own, and the throwaway user; all removed in `finally`.
+  `e2e-conflict-…`, `e2e-unsaved-…`) with a source schema of its own, and the throwaway user; all removed in `finally`.
 
 ## Scenario: a column's description, origin and classifications are edited on its page and it shows what it inherits
 
@@ -44,3 +44,13 @@
      in the form.
 4. They press **Save** again.
    - *Expected*: `204`, the card shows the administrator's text and the History names both people.
+
+## Scenario: a description that was not saved is asked about before a link or a menu entry loses it
+
+1. The administrator opens a column, presses **Edit** and types a description. Then they follow the table in the
+   breadcrumb, and after that a menu entry.
+   - *Expected*: each time "Discard changes?" opens and the page stays; **Keep editing** leaves the typed text as it was.
+2. They follow the menu entry again and press **Discard**.
+   - *Expected*: the list opens.
+3. They press **Edit** once more, type nothing and follow the menu entry.
+   - *Expected*: the list opens without a question.

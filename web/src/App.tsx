@@ -1,7 +1,16 @@
-import { lazy, Suspense } from "react";
+/* eslint-disable react-refresh/only-export-components -- the route tree lives beside the shell it mounts, and tests build a router from it */
+import { lazy, Suspense, useState } from "react";
 import { Anchor, AppShell, Box, Burger, Group, NavLink, ScrollArea, Text } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
-import { Link as RouterLink, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import {
+  createBrowserRouter,
+  createRoutesFromElements,
+  Link as RouterLink,
+  Outlet,
+  Route,
+  RouterProvider,
+  useLocation,
+} from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { isAdmin } from "./api/session";
 import { RedirectIfAuthed, RequireAuth } from "./auth";
@@ -10,7 +19,7 @@ import CommandPalette from "./components/CommandPalette";
 import LoadingBlock from "./components/LoadingBlock";
 import UserMenu from "./components/UserMenu";
 import VersionStamp from "./components/VersionStamp";
-import { RouteErrorBoundary } from "./components/ErrorBoundary";
+import ErrorBoundary, { RouteErrorBoundary } from "./components/ErrorBoundary";
 import { activeNavPath, sectionsFor, type NavLeaf } from "./utils/navigation";
 import classes from "./theme.module.css";
 
@@ -138,49 +147,62 @@ function Shell() {
   );
 }
 
-export default function App() {
+/** The last resort for a crash of the shell itself: the router would otherwise show a page of its own. */
+function Root() {
   return (
-    <Suspense fallback={<RouteFallback />}>
-      <Routes>
-        <Route
-          path="/login"
-          element={
-            <RedirectIfAuthed>
-              <Login />
-            </RedirectIfAuthed>
-          }
-        />
-        {/* Public and deliberately NOT inside RedirectIfAuthed: a signed-in browser finishing an SSO
-            attempt must still consume its one-time code (switching accounts, or replacing a stale session). */}
-        <Route path="/login/sso" element={<SsoCallback />} />
-        <Route path="/reset-password" element={<ResetPassword />} />
-        <Route path="/reset-password/confirm" element={<ConfirmPasswordReset />} />
-        <Route element={<RequireAuth />}>
-          <Route element={<Shell />}>
-            <Route index element={<Home />} />
-            <Route path="databases" element={<Databases />} />
-            <Route path="databases/:id" element={<DatabasePage />} />
-            <Route path="explorer" element={<Explorer />} />
-            <Route path="tables" element={<Tables />} />
-            <Route path="columns" element={<Columns />} />
-            <Route path="assets/:id" element={<AssetPage />} />
-            <Route path="duplicates" element={<Duplicates />} />
-            <Route path="graph" element={<Graph />} />
-            <Route path="query" element={<Query />} />
-            <Route path="classifications" element={<Classifications />} />
-            <Route path="users" element={<Users />} />
-            <Route path="users/new" element={<CreateUser />} />
-            <Route path="users/:id/edit" element={<EditUser />} />
-            <Route path="users/:id/features" element={<UserFeatures />} />
-            <Route path="feature-flags" element={<FeatureFlags />} />
-            <Route path="integration-clients" element={<IntegrationClients />} />
-            <Route path="change-password" element={<ChangePassword />} />
-            <Route path="changelog" element={<Changelog />} />
-            {/* The authenticated catch-all — LAST child, never feature-gated. */}
-            <Route path="*" element={<NotFound />} />
-          </Route>
-        </Route>
-      </Routes>
-    </Suspense>
+    <ErrorBoundary>
+      <Suspense fallback={<RouteFallback />}>
+        <Outlet />
+      </Suspense>
+    </ErrorBoundary>
   );
+}
+
+/** A data router, because only that can hold a navigation away from unsaved text (`components/DiscardGuard.tsx`). */
+export const appRoutes = createRoutesFromElements(
+  <Route element={<Root />}>
+    <Route
+      path="/login"
+      element={
+        <RedirectIfAuthed>
+          <Login />
+        </RedirectIfAuthed>
+      }
+    />
+    {/* Public and deliberately NOT inside RedirectIfAuthed: a signed-in browser finishing an SSO
+        attempt must still consume its one-time code (switching accounts, or replacing a stale session). */}
+    <Route path="/login/sso" element={<SsoCallback />} />
+    <Route path="/reset-password" element={<ResetPassword />} />
+    <Route path="/reset-password/confirm" element={<ConfirmPasswordReset />} />
+    <Route element={<RequireAuth />}>
+      <Route element={<Shell />}>
+        <Route index element={<Home />} />
+        <Route path="databases" element={<Databases />} />
+        <Route path="databases/:id" element={<DatabasePage />} />
+        <Route path="explorer" element={<Explorer />} />
+        <Route path="tables" element={<Tables />} />
+        <Route path="columns" element={<Columns />} />
+        <Route path="assets/:id" element={<AssetPage />} />
+        <Route path="duplicates" element={<Duplicates />} />
+        <Route path="graph" element={<Graph />} />
+        <Route path="query" element={<Query />} />
+        <Route path="classifications" element={<Classifications />} />
+        <Route path="users" element={<Users />} />
+        <Route path="users/new" element={<CreateUser />} />
+        <Route path="users/:id/edit" element={<EditUser />} />
+        <Route path="users/:id/features" element={<UserFeatures />} />
+        <Route path="feature-flags" element={<FeatureFlags />} />
+        <Route path="integration-clients" element={<IntegrationClients />} />
+        <Route path="change-password" element={<ChangePassword />} />
+        <Route path="changelog" element={<Changelog />} />
+        {/* The authenticated catch-all — LAST child, never feature-gated. */}
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Route>
+  </Route>,
+);
+
+export default function App() {
+  const [router] = useState(() => createBrowserRouter(appRoutes));
+  return <RouterProvider router={router} />;
 }

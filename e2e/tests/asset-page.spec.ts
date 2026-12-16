@@ -1,7 +1,7 @@
 import { annotate, apiLogin, bearer, classificationByKey, columnOf, seedShop, tableOf } from "./catalog";
 import { badgeIn, cardOf, createUserViaUi, deleteUserRow, expect, login, pickOption, test, waitForApi } from "./helpers";
 
-// Owns: one throwaway database per journey (e2e-asset-…, e2e-links-…, e2e-conflict-…) with its own source schema,
+// Owns: one throwaway database per journey (e2e-asset-…, e2e-links-…, e2e-conflict-…, e2e-unsaved-…) with its own source schema,
 // and for the conflict journey one throwaway regular user. All of it is removed in `finally`.
 
 /** A column name no other run has, so the duplicate hint of the journey is about its own two columns only. */
@@ -221,5 +221,43 @@ test("two people editing the same description: the second is told, sees the firs
       await login(page);
       await deleteUserRow(page, throwaway.name);
     }
+  }
+});
+
+test("a description that was not saved is asked about before a link or a menu entry loses it", async ({ page, request }) => {
+  const shop = await seedShop(request, "unsaved");
+  try {
+    const email = await columnOf(request, shop, "customers", "email");
+    await login(page);
+    await page.goto(`/assets/${email.id}`);
+    const metadata = cardOf(page, "Metadata");
+    await metadata.getByRole("button", { name: "Edit" }).click();
+    const description = page.getByRole("textbox", { name: "Description" });
+    await description.fill("Half a sentence");
+
+    const question = page.getByRole("dialog", { name: "Discard changes?" });
+    for (const leave of [
+      () => page.getByRole("navigation", { name: "Where this asset sits" }).getByRole("link", { name: "customers" }).click(),
+      () => page.getByRole("link", { name: "Tables", exact: true }).click(),
+    ]) {
+      await leave();
+      await expect(question).toBeVisible();
+      await question.getByRole("button", { name: "Keep editing" }).click();
+      await expect(question).toBeHidden();
+      await expect(description).toHaveValue("Half a sentence");
+      await expect(page).toHaveURL(`/assets/${email.id}`);
+    }
+
+    await page.getByRole("link", { name: "Tables", exact: true }).click();
+    await question.getByRole("button", { name: "Discard" }).click();
+    await expect(page).toHaveURL(/\/tables/);
+
+    // Nothing typed: the page is left without a question.
+    await page.goto(`/assets/${email.id}`);
+    await metadata.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("link", { name: "Tables", exact: true }).click();
+    await expect(page).toHaveURL(/\/tables/);
+  } finally {
+    await shop.cleanup();
   }
 });

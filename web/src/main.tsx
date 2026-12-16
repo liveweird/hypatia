@@ -1,6 +1,5 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
 import { MantineProvider, ColorSchemeScript } from "@mantine/core";
 import LocalizedDefaults from "./components/LocalizedDefaults";
 import { Notifications } from "@mantine/notifications";
@@ -57,9 +56,7 @@ createRoot(document.getElementById("root")!).render(
             the Shell (App.tsx), so this one only catches crashes of the shell itself. */}
         <ErrorBoundary>
           <QueryClientProvider client={queryClient}>
-            <BrowserRouter>
-              <App />
-            </BrowserRouter>
+            <App />
           </QueryClientProvider>
         </ErrorBoundary>
       </LocalizedDefaults>
