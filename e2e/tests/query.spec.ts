@@ -1,7 +1,7 @@
 import { bearer, seedShop, withOwnApi } from "./catalog";
 import { expect, login, pickOption, test, waitForApi } from "./helpers";
 
-// Owns: one throwaway database per journey (e2e-query-…, e2e-saved-…) with its own source schema, and the saved queries
+// Owns: one throwaway database per journey (e2e-query-…, e2e-saved-…, e2e-guided-…) with its own source schema, and the saved queries
 // the second journey creates (deleted by it). Every query is scoped to the journey's own database by name, so the
 // other journeys' data never changes an answer.
 
@@ -151,6 +151,48 @@ test("a query is saved, found again after a reload, changed, shared with everyon
         await api.delete(`/api/v1/saved-queries/${savedId}`, { headers: bearer(token) });
       });
     }
+    await shop.cleanup();
+  }
+});
+
+test("a question is built in a form, without writing the query language", async ({ page, request }) => {
+  const shop = await seedShop(request, "guided", "CREATE TYPE parcel_state AS ENUM ('packed', 'sent'); CREATE TABLE parcels (id int, state parcel_state);");
+  try {
+    await login(page);
+    await page.goto("/query");
+    await page.getByRole("button", { name: "Build a query", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Build a query" });
+
+    // Trying too early points at what is missing.
+    await dialog.getByRole("button", { name: "Use this query" }).click();
+    await expect(dialog.getByText("Pick what to look for.")).toBeVisible();
+
+    await pickOption(page, dialog.getByRole("combobox", { name: "Find" }), "Tables and views");
+    await dialog.getByRole("button", { name: "Add a condition" }).click();
+    await pickOption(page, dialog.getByRole("combobox", { name: "Property" }), "Database");
+    await dialog.getByRole("textbox", { name: "Value" }).fill(shop.name.toUpperCase());
+    await dialog.getByRole("switch", { name: /By what they are connected to/ }).check({ force: true });
+    const other = dialog.getByRole("group", { name: "And the other one" });
+    await other.getByRole("button", { name: "Add a condition" }).click();
+    await pickOption(page, other.getByRole("combobox", { name: "Property" }), "Allowed values");
+    await other.getByRole("textbox", { name: "Value" }).fill("sent");
+    await pickOption(page, dialog.getByRole("combobox", { name: "Show" }), "Both");
+    await dialog.getByRole("button", { name: "Use this query" }).click();
+    await expect(dialog).toBeHidden();
+
+    // The form leaves an ordinary query in the editor.
+    const editor = page.getByRole("textbox", { name: "Catalog query", exact: true });
+    await expect(editor).toContainText("MATCH (a:Table)-[:HAS]->(b:Column)");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    const results = page.getByRole("table", { name: "Query results" });
+    await expect(results.getByRole("row")).toHaveCount(1 + 2);
+    await expect(results.getByRole("row", { name: /^parcels/ })).toBeVisible();
+
+    // The column it found shows what it can hold.
+    await results.getByRole("link", { name: "state", exact: true }).click();
+    await expect(page.getByText("Allowed values", { exact: true })).toBeVisible();
+    await expect(page.getByText("packed", { exact: true })).toBeVisible();
+  } finally {
     await shop.cleanup();
   }
 });

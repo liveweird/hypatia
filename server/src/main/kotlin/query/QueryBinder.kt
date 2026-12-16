@@ -200,7 +200,9 @@ internal class QueryBinder(private val classificationKeys: List<String>) {
             val message = if (edge.contains) {
                 "Nothing fits: a database has schemas, a schema has tables, a table has columns; [:HAS*] skips levels"
             } else {
-                "Nothing fits: ${edge.links.joinToString(" and ")} connects tables and columns only"
+                // A chain goes on from where it arrived, so it cannot change between the two halfway.
+                val chain = if (edge.hops.last > 1) ", and a chain only runs from table to table or from column to column" else ""
+                "Nothing fits: ${edge.links.joinToString(" and ")} connects tables and columns only$chain"
             }
             report(QueryCode.KIND_MISMATCH, edge.pattern.span, message)
             return

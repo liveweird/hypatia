@@ -78,6 +78,8 @@ const DYNAMIC_KEY_PREFIXES: ReadonlyArray<string> = [
   "classifications.color.",
   // i18n.t(`queries.example.${key}`) — components/QueryReference.tsx (the ids of the server's example queries).
   "queries.example.",
+  // wordOr(i18n, `queries.builder.name.${name}`) — components/GuidedQueryModal.tsx (the property names of the server's vocabulary).
+  "queries.builder.name.",
   // t(`common.table.${control}Page`) — components/PaginationBar.tsx (Mantine Pagination's
   // first/previous/next/last control names); listed one by one so the rest of
   // `common.table.*` stays guarded.

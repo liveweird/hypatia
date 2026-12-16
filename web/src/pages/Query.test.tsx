@@ -339,3 +339,23 @@ describe("Query page", () => {
     });
   });
 });
+
+describe("Query page, building a query", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  test("puts the built query into the editor, where it can be changed and run", async () => {
+    setup();
+    renderWithProviders(<Query />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Build a query" }));
+    await user.click(await screen.findByRole("combobox", { name: "Find" }));
+    await user.click(await screen.findByRole("option", { name: "Columns" }));
+    await user.click(screen.getByRole("button", { name: "Use this query" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Catalog query" })).toHaveValue("MATCH (a:Column)\nRETURN a"));
+
+    // The next question starts from an empty form, which says what it will replace.
+    await user.click(screen.getByRole("button", { name: "Build a query" }));
+    expect(await screen.findByRole("combobox", { name: "Find" })).toHaveValue("");
+    expect(screen.getByText(/replaces the text in the editor/)).toBeInTheDocument();
+  });
+});

@@ -20,8 +20,10 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
     version: "0.2.0",
     date: "2026-12-16",
     en: `- **Unsaved text is safe.** Leaving a page with a description you have not saved now asks first, also when you click a link or go back.
+- **Build a query in a form.** On the Query page, say what you are looking for and what it is connected to; Hypatia writes the query, which you can then change.
 - **Allowed values.** A column of an enumeration type shows what it can hold. Imports bring the values in and report the ones that came and went. In a query they are \`allowedValues\`.`,
     pl: `- **Niezapisany tekst nie zginie.** Wyjście ze strony z niezapisanym opisem wymaga teraz potwierdzenia, także po kliknięciu linku lub powrocie do poprzedniej strony.
+- **Zapytanie z formularza.** Na stronie Zapytania wystarczy wskazać, czego szukasz i z czym ma to być powiązane. Hypatia napisze zapytanie, które można dalej zmieniać.
 - **Dozwolone wartości.** Kolumna typu wyliczeniowego pokazuje, co może zawierać. Import wczytuje te wartości oraz zgłasza dodane i usunięte. W zapytaniu to \`allowedValues\`.`,
   },
   {

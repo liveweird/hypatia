@@ -2,7 +2,7 @@
 
 - **Spec**: [tests/query.spec.ts](../tests/query.spec.ts)
 - **Actors**: the seed administrator
-- **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-query-…`, `e2e-saved-…`) with a
+- **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-query-…`, `e2e-saved-…`, `e2e-guided-…`) with a
   source schema of its own, and the saved query of the second journey; every query is scoped to the journey's own
   database by name.
 
@@ -36,3 +36,15 @@
    - *Expected*: the dialog explains that everyone can use it and only the author can change it.
 5. They press **Delete** and confirm.
    - *Expected*: the dialog names the query; `204`, "Query deleted", and it is gone from the picker.
+
+## Scenario: a question is built in a form, without writing the query language
+
+1. The administrator opens **Query**, presses **Build a query** and then **Use this query** at once.
+   - *Expected*: the form says what is missing.
+2. They look for tables whose database contains the journey's name (typed in capitals), connected to a column whose allowed values
+   include `sent`, and ask for both ends.
+   - *Expected*: the form closes and leaves an ordinary query in the editor.
+3. They run it.
+   - *Expected*: two rows, the table and its column of an enumeration type.
+4. They open the column.
+   - *Expected*: its page lists the allowed values.

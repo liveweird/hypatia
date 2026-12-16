@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { Alert, Button, Group, Stack, Text, Tooltip } from "@mantine/core";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { IconPlayerPlay, IconSearchOff, IconTopologyStar3 } from "@tabler/icons-react";
+import { IconForms, IconPlayerPlay, IconSearchOff, IconTopologyStar3 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import { MAX_QUERY_LENGTH, runQuery, type SavedQuery } from "../api/queries";
 import CatalogQueryEditor from "../components/CatalogQueryEditor";
 import EmptyState from "../components/EmptyState";
+import GuidedQueryModal from "../components/GuidedQueryModal";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
@@ -29,6 +30,7 @@ export default function Query() {
   const [submitted, setSubmitted] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const [building, setBuilding] = useState(false);
 
   const results = useQuery({
     queryKey: ["queries", "run", submitted, page, pageSize],
@@ -70,6 +72,14 @@ export default function Query() {
         }
       />
       <Group gap="sm">
+        <Button
+          variant="default"
+          size="xs"
+          leftSection={<IconForms size={14} />}
+          onClick={() => setBuilding(true)}
+        >
+          {t("queries.builder.open")}
+        </Button>
         {draft.trim() === "" ? (
           <Button variant="default" size="xs" leftSection={<IconTopologyStar3 size={14} />} disabled>
             {t("queries.showAsGraph")}
@@ -86,6 +96,7 @@ export default function Query() {
           </Button>
         )}
       </Group>
+      <GuidedQueryModal opened={building} replaces={draft.trim() !== ""} onClose={() => setBuilding(false)} onUse={setDraft} />
       <QueryReference onUseExample={(query) => setDraft(query)} />
       {failedWithoutDiagnostics && (
         <Alert color="red" variant="light" title={t("queries.runFailed")}>

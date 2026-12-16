@@ -155,6 +155,10 @@ class QueryBinderTest {
         val link = single("MATCH (s:Schema)-[:REFERENCES]->(t:Table) RETURN s")
         assertEquals(QueryCode.KIND_MISMATCH.name, link.code)
         assertEquals("Nothing fits: REFERENCES connects tables and columns only", link.message)
+        val chain = single("MATCH (a:Column)-[:REFERENCES*]->(b:Table) RETURN a")
+        assertTrue(chain.message.endsWith("a chain only runs from table to table or from column to column"))
+        val single = single("MATCH (s:Schema)-[:REFERENCES*1]->(t:Table) RETURN s")
+        assertEquals(link.message, single.message, "one step is no chain")
         assertEquals(
             "Nothing fits: DERIVED_FROM and DUPLICATES connects tables and columns only",
             single("MATCH (s:Database)-[:DERIVED_FROM|DUPLICATES]-(t:Table) RETURN s").message,
