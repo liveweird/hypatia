@@ -16,11 +16,11 @@ import ch.nokillswit.connectors.MySqlConnector
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableName
 import ch.nokillswit.connectors.TableSnapshot
+import ch.nokillswit.connectors.TooMuchReceivedException
 import ch.nokillswit.connectors.quotedNames
 import ch.nokillswit.connectors.tablesReadBy
 import ch.nokillswit.sync.SyncStatus
 import io.ktor.server.testing.testApplication
-import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import kotlin.concurrent.thread
@@ -267,7 +267,9 @@ class MySqlConnectorTest {
                 socket.connect(InetSocketAddress("127.0.0.1", server.localPort))
                 val input = socket.getInputStream()
                 assertEquals(0, input.read())
-                assertFailsWith<IOException> { while (input.read(ByteArray(8_192)) > 0) Unit }
+                var taken = 1
+                assertFailsWith<TooMuchReceivedException> { while (true) taken += input.read(ByteArray(8_192)).also { check(it > 0) } }
+                assertTrue(taken in 50_000 - 8_192..50_000, "it handed on $taken bytes")
             }
         }
     }

@@ -53,8 +53,12 @@ class MySqlHostileServerTest {
         }
     }
 
+    /**
+     * The limit is 4 MiB, and `MySqlConnectorTest` checks that it is kept to the byte. What the server got rid of is more, because the
+     * network of the machine holds some as well: several MiB on Linux. So all this tells is a test's limit from the 64 MiB of an import.
+     */
     @Test
-    fun `endless rows end at the limit of a test`() = refused(ConnectionProblem.TOO_LARGE, 6 * MEBIBYTE) { statement ->
+    fun `endless rows end at the limit of a test`() = refused(ConnectionProblem.TOO_LARGE, 32 * MEBIBYTE) { statement ->
         if ("SCHEMATA" in statement) {
             send(1)
             column("name")
