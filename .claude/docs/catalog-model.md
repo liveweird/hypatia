@@ -74,7 +74,7 @@ own ones are stored.
 
 ## Suggestions
 
-An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides. A suggestion
+An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). A suggestion
 (`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, or one
 classification added or removed (links come later). It is not metadata, and nothing that reads metadata reads the table (lists,
 filters, effective classifications, the query language, the graph, the overview, duplicate candidates), so an unconfirmed fact never
@@ -87,7 +87,7 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   approves what the reviewer saw for id N). A fact the catalog already says is not stored and takes the key's pending row back, so
   the opposite of a pending classification suggestion withdraws it. Another key may have the same fact pending beside it.
 - A text suggestion remembers the md5 of the text it would replace (`base_hash`), so a later hand edit can be told from a stale
-  suggestion. A classification suggestion carries no base and is judged against the present.
+  suggestion. A classification suggestion carries no base: it is judged against the present AND against the asset's history (see `CHANGED_SINCE` below).
 - What the table itself guarantees about who decides: an APPROVED or REJECTED row names its decider (`ck_suggestions_decider_present`),
   and nobody decides a suggestion with the service account that made it (`ck_suggestions_decider`). It cannot tell that another
   service account is one: that no service account ever approves or rejects is the service's rule (the deciding steps), and no route
@@ -106,8 +106,15 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   not ACTIVE), `CLASSIFICATION_GONE` (soft-deleted), `ALREADY_SO` (the catalog already says it, which also settles a text that was
   edited to the suggested one meanwhile; a classification ADD or REMOVE is judged by the asset's OWN marks, never by inherited
   ones), `CHANGED_SINCE` (a text or origin whose md5 is no longer `base_hash`; **fails closed**: a text or origin suggestion with no
-  `base_hash` counts as changed), `RIVAL` (another PENDING row with the same asset and `subject`; only another key's row can be one,
-  since a key has one per fact, and a revoked key's row still is), `OK`. A decided row has none.
+  `base_hash` counts as changed. A classification row is changed when the asset has a `METADATA_CHANGED` event at or after the
+  suggestion whose `classifications.added` or `.removed` names THIS classification's key, so a removal that somebody undid is not
+  carried out in bulk, and a change of another classification does not count; an event that names `classifications` but lists neither,
+  because the lists are withheld when long, counts as touching it. This reads the event encoding (`EventChanges.kt`), and
+  `SuggestionApprovalTest` pins it through the real edit path. A classification that was renamed since is not recognised in older
+  events), `RIVAL` (another PENDING row with the same asset and `subject` that says something else: another action, text, origin or link
+  detail; two keys that say the SAME are no rivals; only another key's row can be one, since a key has one per fact, and a revoked
+  key's row still is), `OK`. A decided row has none. `ALREADY_SO` is judged before `RIVAL`: of two contradicting rows the one that is
+  already so is marked approved, and the other is judged on its own afterwards, which a bulk approval may then apply.
 - The list shows where an asset is now (`asset`, `table`, `target`: a rename is followed) and where it was when suggested
   (`suggestedPath`, `suggestedTargetPath`). A suggestion whose asset is DELETED (its database left the catalog) is in no answer, for
   any status, in the count and the page alike; a link whose other end is gone has a null `target` and the remembered path says where
@@ -123,11 +130,31 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   too. A partial outcome is a `200` with `skipped`: an id that is not pending (decided, taken back, replaced, closed, unknown, or about an
   asset that is DELETED) is `NOT_PENDING`, all alike, so a decider cannot tell which. The reason and the suggested text are in no audit
   event and no log (`suggestion.rejected` has counts only).
+- **Approving** (`POST /api/v1/suggestions/approve`, `SuggestionService.approve`; any signed-in person): up to 500 ids, each once. What a person
+  approves becomes metadata as if they had typed it: THEY are the author (`assets.annotated_by`, `asset_classifications.added_by`, the
+  event's user), never the agent, so "via an agent" keeps meaning "entered by an agent, reviewed by nobody". The history line is the
+  ordinary `METADATA_CHANGED` with one more param, `suggestedBy`: display text naming the keys whose suggestions that line applied (a key's name may contain commas: not a list to split), each once, in the
+  order of their first suggestion, comma and space apart (two keys' facts landing on one asset share one line and one list; the line does
+  not say which key made which fact). Order, in `SuggestionApproval.kt`: refuse a service account; the databases `FOR SHARE`; the suggestion
+  rows `FOR UPDATE` in id order; the asset rows `FOR NO KEY UPDATE` in id order; the classifications `FOR SHARE` in id order; THEN, in a
+  statement of its own, `SUGGESTION_CONDITION` of every row at once; then ONE `changeMetadata` call (one event and one revision per asset,
+  however many facts it took); then the rows are marked APPROVED, in the same transaction. Only `OK` is applied. `ALREADY_SO` is marked
+  approved and writes no event and no revision. Every other condition is skipped with its reason, stays pending, and is judged again
+  next time, so a bulk approval never overwrites what somebody changed since and never picks between rivals. Rows of one request are
+  judged against the catalog as it is, not as the request would leave it: two rival rows (another action or value) sent together are both `RIVAL`, two rows that say the same are both approved as one change; two
+  classifications of one asset that pass the limit of 50 only together are applied removals first, then additions in id order, and the
+  one that does not fit is `LIMIT` (the asset's other facts still go in); the same id twice is one. A suggested link is `LINK_REFUSED`
+  until the step that suggests links approves them. `decided` counts the rows marked approved, `changed` the assets that changed. An
+  approval and a hand edit of one field meet at the asset row lock: whoever is second sees the other (the approval then finds
+  `CHANGED_SINCE`; the hand edit with the revision it read gets `409`).
 - **A service account never decides**: `requireHumanDecider` runs first in the service, for whoever calls and before anything is read or the
   request is judged, so a service account calling the service gets `403` even for a request that is a `400` for a person. Over HTTP only
   people arrive (no route a key can reach calls it), so the route's `400`s are the ones for a request body.
-- **What was rejected stays refused.** `suggest()` compares each fact with the REJECTED rows of the same asset and fact (`subject`), of
-  any key, with the same action and value. The same content is not stored and comes back in `SuggestOutcome.refused` with the newest
+- **What was rejected stays refused, until a person approves it.** `suggest()` compares each fact with the REJECTED rows of the same asset
+  and fact (`subject`), of any key, with the same action and value. **The newest decision wins**: a rejection no longer counts once a
+  person APPROVED the same content (same asset, subject, action, value) after it, so an agent that asks again is not refused; an
+  approval a person edited first (`edited = true`) does not count, because they did not approve that content. A rejection after the
+  approval counts again. (Ordered by when decided, by id within one millisecond.) The same content is not stored and comes back in `SuggestOutcome.refused` with the newest
   reason (null when the person gave none) and when it was rejected; other content of that fact is a new suggestion. Order, per fact: what the
   catalog already says wins (nothing stored, the key's pending row withdrawn), then a refusal, then an identical repeat of the key's own
   pending row, then a new row or a replacement. A refusal never touches the key's pending row for that fact: it stays, to be decided in

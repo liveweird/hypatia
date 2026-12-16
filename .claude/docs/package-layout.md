@@ -19,9 +19,10 @@ catalog/           the catalog domain, and the template for a new feature (below
 connectors/        read the STRUCTURE of a live database: PostgresConnector and MySqlConnector (JDBC; the latter
                    for MariaDB too), ClickHouseConnector (HTTP), the readers of view queries (*ViewColumns),
                    the engine-neutral SchemaSnapshot, TypeFacts, limits (SchemaLimits)
-suggestions/       what agents propose and a person decides: the model, the table, SuggestionService (suggest, list, reject), its writes,
-                   its decisions (SuggestionDecisions: the lock/mark steps a decision shares, and the closing of a deleted database's rows),
-                   its reads and the one definition of a suggestion's condition (SuggestionReads), the list and reject routes and the list's filter;
+suggestions/       what agents propose and a person decides: the model, the table, SuggestionService (suggest, list, reject, approve), its writes,
+                   its decisions (SuggestionDecisions: the lock/mark steps a decision shares, and the closing of a deleted database's rows;
+                   SuggestionApproval: what an approval locks, judges and writes), its reads and the one definition of a suggestion's
+                   condition (SuggestionReads), the list, reject and approve routes and the list's filter;
                    nothing outside it reads the table
 sync/              schema imports: SyncService (runs, permits, timeouts), SyncPlan (pure diff of a snapshot against the
                    stored catalog), SyncWrites (the one write transaction), SchemaDocument (validation of an uploaded

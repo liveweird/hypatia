@@ -972,7 +972,8 @@ paths:
         Any signed-in person; an integration key cannot call this endpoint. Rejects up to 500 pending suggestions in one
         transaction with one optional reason. Rejecting changes nothing in the catalog: no metadata, no revision, no
         history. The agent that suggested the same thing again is refused with this reason (the same asset, the same fact
-        and the same content, whichever key suggests it).
+        and the same content, whichever key suggests it), unless a person approved that content after this rejection:
+        the newest decision wins.
 
         A partial outcome is a `200` that lists what was skipped, never an error: a suggestion that is no longer pending
         must not fail the rest of a batch. `NOT_PENDING` covers a suggestion that was decided, taken back, replaced or
@@ -983,6 +984,49 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/SuggestionRejectRequest' }
+      responses:
+        '200':
+          description: Decided, with what was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuggestionDecisionResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/suggestions/approve:
+    post:
+      tags: [suggestions]
+      operationId: approveSuggestions
+      summary: Approve suggestions
+      description: |
+        Any signed-in person; an integration key cannot call this endpoint. Approves up to 500 pending suggestions in one
+        transaction: what an agent proposed becomes the catalog's metadata, as if the approver had typed it (the approver is
+        the author of the entry, `annotatedByName`), and the asset's history says it came from a suggestion: the
+        `METADATA_CHANGED` event carries `suggestedBy`, display text naming the keys whose suggestions it applied. Suggestions about one asset are applied together, as one change with one history event and one revision.
+
+        Only a suggestion whose `condition` is `OK` is applied. One that is `ALREADY_SO` is marked approved and changes
+        nothing (no event, no revision). Every other one is left pending and reported in `skipped` with its reason: a
+        bulk approval never overwrites what somebody changed since, and never picks between two keys' rival suggestions.
+        The condition is judged after the locks of the write are taken, so a suggestion that is `OK` here is the one that
+        is applied. Rows of one request are judged against the catalog as it is, not as the request would leave it: two
+        rival suggestions (the same fact, another action or value) sent together are both `RIVAL`, while two keys that suggest the
+        same content are no rivals and are both approved, as one change; `ALREADY_SO` is judged before `RIVAL`, so of two
+        contradicting suggestions the one that is already so is marked approved and the other, once the first is no longer
+        pending, is judged on its own; two classifications that together would pass the limit of 50
+        per asset are applied one by one, removals first and then additions in the order of their ids, and the ones that
+        do not fit are `LIMIT`. Each id counts once.
+
+        A partial outcome is a `200` that lists what was skipped, never an error. `NOT_PENDING` covers a suggestion that
+        was decided, taken back, replaced or closed, one whose asset left the catalog with its database, and an id that
+        never existed; the answer does not say which. `LINK_REFUSED`: a suggested link cannot be approved yet.
+        The newest decision wins: content that was rejected and later approved is no longer refused to an agent that
+        suggests it again (see `rejectSuggestions` for the other order).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuggestionApproveRequest' }
       responses:
         '200':
           description: Decided, with what was skipped
@@ -2450,7 +2494,10 @@ components:
             reads, and its columns' sources as `column → schema.table.column`).
             Metadata fields: `description`, `origin`, `originNote`, `classifications` (by key). `LINK_*`: `kind` (a
             `LinkKind`), `direction` (`OUT` when this asset is the source, else `IN`), `other` and `otherId` (path and
-            id of the other end), `transformation` if set. `REMOVED` and `RESTORED`: none.
+            id of the other end), `transformation` if set. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED` that applied
+            suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
+            once, in the order of their suggestions, joined with a comma and a space; a key's name may itself contain
+            commas, so it is not a list to split); the event's user is the person who approved them.
     AssetEventPage:
       type: object
       required: [items, page, pageSize, total]
@@ -2709,8 +2756,11 @@ components:
         Whether a pending suggestion could be approved now; the first that holds in this order. `ASSET_REMOVED`: the
         asset (for a link, either end) is no longer in its database. `CLASSIFICATION_GONE`: the classification was
         deleted. `ALREADY_SO`: the catalog already says it (a classification is judged by the asset's own, never by
-        inherited ones). `CHANGED_SINCE`: a description, origin or origin note was changed after the suggestion was made.
-        `RIVAL`: another key's pending suggestion is about the same fact of the same asset (a revoked key's counts).
+        inherited ones). `CHANGED_SINCE`: a description, origin or origin note was changed after the suggestion was made, or, for a
+        classification, the asset's history shows that somebody gave or took that very classification since (even if the
+        asset is as it was; another classification's change does not count).
+        `RIVAL`: another key's pending suggestion is about the same fact of the same asset and says something else (two keys
+        that say the same are no rivals; a revoked key's counts).
         `OK`: none of those.
       enum: [OK, ASSET_REMOVED, CLASSIFICATION_GONE, ALREADY_SO, CHANGED_SINCE, RIVAL]
     SuggestionConditionOrNull:
@@ -2790,12 +2840,22 @@ components:
       properties:
         ids: { type: array, minItems: 1, maxItems: 500, items: { type: integer, format: int32, minimum: 0 } }
         reason: { type: string, nullable: true, maxLength: 500, description: 'Why, in one line (no line breaks); trimmed, and a blank one is none. The agent that suggests the same again is shown it.' }
+    SuggestionApproveRequest:
+      type: object
+      required: [ids]
+      properties:
+        ids: { type: array, minItems: 1, maxItems: 500, items: { type: integer, format: int32, minimum: 0 } }
     SuggestionSkipReason:
       type: string
       description: |
-        Why a suggestion of a decision was left as it was. `NOT_PENDING`: it is not waiting (decided, taken back, replaced or
-        closed, its asset left the catalog with its database, or there is no such suggestion).
-      enum: [NOT_PENDING]
+        Why a suggestion of a decision was left as it was (pending ones stay pending). `NOT_PENDING`: it is not waiting
+        (decided, taken back, replaced or closed, its asset left the catalog with its database, or there is no such
+        suggestion). The others are the `condition` of an approval that did not apply it: `CHANGED_SINCE` (the text or
+        origin it would replace is no longer what it was, or the classification was given or taken since), `RIVAL` (another
+        pending suggestion says something else about the same fact),
+        `ASSET_REMOVED` (the asset is no longer in its database), `CLASSIFICATION_GONE` (the classification was deleted);
+        `LIMIT` (the asset would have more than 50 classifications); `LINK_REFUSED` (a suggested link cannot be approved yet).
+      enum: [NOT_PENDING, CHANGED_SINCE, RIVAL, ASSET_REMOVED, CLASSIFICATION_GONE, LIMIT, LINK_REFUSED]
     SuggestionSkip:
       type: object
       required: [id, why]
@@ -2804,9 +2864,10 @@ components:
         why: { $ref: '#/components/schemas/SuggestionSkipReason' }
     SuggestionDecisionResponse:
       type: object
-      required: [decided, skipped]
+      required: [decided, changed, skipped]
       properties:
-        decided: { type: integer, description: How many suggestions were decided. }
+        decided: { type: integer, description: 'How many suggestions were decided (an approval counts those marked approved, `ALREADY_SO` ones included).' }
+        changed: { type: integer, description: 'How many assets an approval changed (each one history event and one revision); 0 for a rejection and for suggestions that said what the catalog already did.' }
         skipped:
           type: array
           description: The ids left as they were, in the order they were sent, each once.

@@ -299,6 +299,26 @@ internal suspend fun awaitBlockedBy(holderPid: Int) = withContext(Dispatchers.IO
 }
 
 /**
+ * Waits, polling `pg_blocking_pids`, until some backend waits for a lock held by a backend that itself waits for a lock that
+ * [holderPid] holds: a second writer queued behind a first one that is stuck behind the holder. Orders two real writers with no
+ * sleep (the first stuck at the holder, the second at the first), so a test can say which of them went first.
+ */
+internal suspend fun awaitBlockedBehindWaiterOf(holderPid: Int) = withContext(Dispatchers.IO) {
+    val url = PostgresTestSupport.jdbcUrl
+    java.sql.DriverManager.getConnection(url, PostgresTestSupport.user, PostgresTestSupport.password).use { observer ->
+        withTimeout(15_000) {
+            observer.prepareStatement(
+                """SELECT EXISTS (SELECT 1 FROM pg_stat_activity w, unnest(pg_blocking_pids(w.pid)) AS b(pid)
+                    WHERE b.pid IN (SELECT x.pid FROM pg_stat_activity x WHERE ? = ANY(pg_blocking_pids(x.pid))))""",
+            ).use { query ->
+                query.setInt(1, holderPid)
+                while (!query.executeQuery().use { it.next(); it.getBoolean(1) }) delay(25)
+            }
+        }
+    }
+}
+
+/**
  * A second connection that holds the locks of [lockSql] (statements run in order, in one open transaction) until it is released, so
  * a test can order a writer behind them: [awaitBlockedBy] its [pid], then change something through [connection] and commit, or
  * just [release].

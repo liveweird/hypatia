@@ -52,15 +52,48 @@ private const val SAYS_ALREADY = """CASE sg.kind
 END"""
 
 /**
- * Whether the text or origin `sg` would replace is no longer what it was: its md5 is not `base_hash`. Fails closed: a text or origin
- * suggestion without a base (which no step stores) counts as changed. A classification has none and is judged against the present.
+ * Somebody gave or took THIS classification after `sg` was suggested, even if it is now as it
+ * was: the asset's history has a `METADATA_CHANGED` event, at or after `sg.created_at`, whose `classifications.added` or
+ * `classifications.removed` names the classification's key. So a REMOVE that somebody undid is not carried out in bulk, nor an ADD
+ * that somebody took off. A change of ANOTHER classification does not count. An event that names `classifications` among its changed
+ * fields but lists neither (the lists are withheld when they are long) counts as touching it: fail closed.
+ *
+ * COUPLED TO THE EVENT ENCODING: the param names and the comma-joined keys are `encodeChanges` in `infra/db/EventChanges.kt` (field
+ * `classifications`, written by `MetadataWrites.kt`), a classification key never contains a comma (`KEY_PATTERN`), and the name-only
+ * rule is `listChange`. `SuggestionApprovalTest` pins this through the real edit path, so a change of the encoding fails there.
+ * Uses `idx_asset_events_asset (asset_id, created_at DESC)`. The two text tests before the JSON ones are a cheap superset (the key is
+ * in the text, or neither list is) that keeps the JSON parse to the few events that can matter: with them, an asset with a long history
+ * costs a text scan per event, not a parse.
  */
-private const val CHANGED = """sg.kind IN ('DESCRIPTION', 'ORIGIN', 'ORIGIN_NOTE') AND (sg.base_hash IS NULL OR sg.base_hash <> md5(COALESCE(
-    CASE sg.kind WHEN 'DESCRIPTION' THEN a.description WHEN 'ORIGIN_NOTE' THEN a.origin_note WHEN 'ORIGIN' THEN a.origin END, '')))"""
+private const val CLASSIFICATION_TOUCHED = """sg.kind = 'CLASSIFICATION' AND EXISTS (
+    SELECT 1 FROM asset_events ev CROSS JOIN LATERAL (SELECT CAST(ev.params AS jsonb) AS p) j
+    WHERE ev.asset_id = sg.asset_id AND ev.event_type = 'METADATA_CHANGED' AND ev.created_at >= sg.created_at
+      AND (position(c.key IN ev.params) > 0
+        OR (ev.params NOT LIKE '%"classifications.added"%' AND ev.params NOT LIKE '%"classifications.removed"%'))
+      AND 'classifications' = ANY(string_to_array(j.p ->> 'changed', ','))
+      AND ((j.p ->> 'classifications.added') IS NULL AND (j.p ->> 'classifications.removed') IS NULL
+        OR c.key = ANY(string_to_array(concat_ws(',', j.p ->> 'classifications.added', j.p ->> 'classifications.removed'), ',')))
+)"""
 
-/** Another pending suggestion about the same fact of the same asset: of another key, since a key has one; a revoked key's counts. */
+/**
+ * Whether what `sg` would change is no longer what it was when it was suggested. A text or origin: its md5 is not `base_hash` (fails
+ * closed: one without a base, which no step stores, counts as changed). A classification has no base; it is judged by the asset's
+ * history, [CLASSIFICATION_TOUCHED].
+ */
+private const val CHANGED = """(sg.kind IN ('DESCRIPTION', 'ORIGIN', 'ORIGIN_NOTE') AND (sg.base_hash IS NULL OR sg.base_hash <> md5(COALESCE(
+    CASE sg.kind WHEN 'DESCRIPTION' THEN a.description WHEN 'ORIGIN_NOTE' THEN a.origin_note WHEN 'ORIGIN' THEN a.origin END, ''))))
+    OR ($CLASSIFICATION_TOUCHED)"""
+
+/**
+ * Another pending suggestion about the same fact of the same asset that says something else (another action, text, origin or link
+ * detail, NULL equal to NULL): of another key, since a key has one. Two keys that suggest the SAME content are not rivals, and a
+ * revoked key's row counts.
+ */
 private const val HAS_RIVAL = """EXISTS (SELECT 1 FROM suggestions r
-    WHERE r.status = 'PENDING' AND r.asset_id = sg.asset_id AND r.subject = sg.subject AND r.id <> sg.id)"""
+    WHERE r.status = 'PENDING' AND r.asset_id = sg.asset_id AND r.subject = sg.subject AND r.id <> sg.id
+      AND NOT (r.action = sg.action AND r.text_value IS NOT DISTINCT FROM sg.text_value AND r.origin IS NOT DISTINCT FROM sg.origin
+        AND r.link_kind IS NOT DISTINCT FROM sg.link_kind AND r.target_id IS NOT DISTINCT FROM sg.target_id
+        AND r.transformation IS NOT DISTINCT FROM sg.transformation AND r.link_id IS NOT DISTINCT FROM sg.link_id))"""
 
 /**
  * THE definition of a pending suggestion's [SuggestionCondition], as a SQL expression over the joins of [SUGGESTION_JOINS]: the

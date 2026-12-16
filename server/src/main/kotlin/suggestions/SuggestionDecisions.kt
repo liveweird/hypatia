@@ -85,7 +85,7 @@ internal suspend fun rejectSuggestions(ids: List<UInt>, reason: String?, actingU
     val why = requireReason(reason)
     val locked = lockPendingForDecision(wanted)
     markDecided(locked, SuggestionStatus.REJECTED, actingUserId, why)
-    return SuggestionDecisionResponse(locked.size, skippedAsNotPending(wanted, locked))
+    return SuggestionDecisionResponse(locked.size, 0, skippedAsNotPending(wanted, locked))
 }
 
 /**

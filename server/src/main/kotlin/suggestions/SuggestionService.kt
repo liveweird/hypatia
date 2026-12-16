@@ -1,5 +1,7 @@
 package ch.nokillswit.suggestions
 
+import ch.nokillswit.catalog.AssetEvents
+import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.toPage
 import io.ktor.util.AttributeKey
@@ -12,6 +14,8 @@ val SuggestionServiceKey = AttributeKey<SuggestionService>("SuggestionService")
  * What agents propose, waiting for a person. [maxPending] is a parameter so a test can use a small one; the default is the rule.
  */
 class SuggestionService(private val database: R2dbcDatabase, private val maxPending: Int = MAX_PENDING_PER_KEY) {
+    private val events = EventLog(database, AssetEvents)
+
     /**
      * Stores [facts] for the key [clientId], whose service account is [suggestedBy], or none of them (`SuggestionWrites.kt` says
      * when). Nothing the catalog says is touched: no metadata, no revision, no history.
@@ -25,6 +29,14 @@ class SuggestionService(private val database: R2dbcDatabase, private val maxPend
      */
     suspend fun reject(ids: List<UInt>, reason: String?, actingUserId: UInt): SuggestionDecisionResponse =
         suspendTransaction(database) { rejectSuggestions(ids, reason, actingUserId) }
+
+    /**
+     * Approves the pending suggestions among [ids] as the person [actingUserId], who becomes the author of what is entered
+     * (`SuggestionApproval.kt` says what is applied, what is only marked and what is left). A service account is refused first,
+     * whatever the call says; an id that is not pending, or a suggestion that cannot be applied, is in the answer and never an error.
+     */
+    suspend fun approve(ids: List<UInt>, actingUserId: UInt): SuggestionDecisionResponse =
+        suspendTransaction(database) { approveSuggestions(ids, actingUserId, events) }
 
     /** One page of the suggestions matching [filter]; the count and the rows are read together, on one predicate. */
     suspend fun list(filter: SuggestionFilter, paging: PageRequest): SuggestionPage = suspendTransaction(database) {

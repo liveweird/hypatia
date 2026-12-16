@@ -76,7 +76,8 @@ data class SuggestionRefusal(
  * - [ASSET_REMOVED] the asset (for a link, either end) is no longer active;
  * - [CLASSIFICATION_GONE] the classification was deleted;
  * - [ALREADY_SO] the catalog already says it;
- * - [CHANGED_SINCE] a text or an origin changed after the suggestion was made, so it would replace something else;
+ * - [CHANGED_SINCE] a text or an origin changed after the suggestion was made, so it would replace something else; or the asset's
+ *   history says somebody gave or took this very classification since, even if it is as it was now;
  * - [RIVAL] another pending suggestion is about the same fact of the same asset; only another key's row can be, because a key has
  *   one pending row per fact. A revoked key's row still is one;
  * - [OK] none of those.
@@ -131,12 +132,24 @@ typealias SuggestionPage = PageResponse<SuggestionResponse>
 @Serializable
 data class SuggestionRejectRequest(val ids: List<UInt>, val reason: String? = null)
 
-/** Why a suggestion of a decision was left as it was; a person never learns which of the ways it stopped waiting. */
-enum class SuggestionSkipReason { NOT_PENDING }
+/** What a person says to approve suggestions: which. */
+@Serializable
+data class SuggestionApproveRequest(val ids: List<UInt>)
+
+/**
+ * Why a suggestion of a decision was left as it was; a person never learns which of the ways it stopped waiting ([NOT_PENDING]).
+ * The next four are the [SuggestionCondition] that kept an approval from applying it; [LIMIT] is the asset's 50 classifications;
+ * [LINK_REFUSED] is every suggested link, which no step can approve yet (the step that suggests links replaces it with the reasons a
+ * link is refused for).
+ */
+enum class SuggestionSkipReason { NOT_PENDING, CHANGED_SINCE, RIVAL, ASSET_REMOVED, CLASSIFICATION_GONE, LIMIT, LINK_REFUSED }
 
 @Serializable
 data class SuggestionSkip(val id: UInt, val why: SuggestionSkipReason)
 
-/** What a decision did: how many suggestions it [decided] and the ids it [skipped], each once. A partial outcome is a `200`. */
+/**
+ * What a decision did: how many suggestions it [decided], how many assets it [changed] (always 0 for a rejection) and the ids it
+ * [skipped], each once, in the order they were sent. A partial outcome is a `200`.
+ */
 @Serializable
-data class SuggestionDecisionResponse(val decided: Int, val skipped: List<SuggestionSkip>)
+data class SuggestionDecisionResponse(val decided: Int, val changed: Int, val skipped: List<SuggestionSkip>)

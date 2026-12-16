@@ -1,0 +1,159 @@
+package ch.nokillswit.suggestions
+
+import ch.nokillswit.catalog.AssetMetadata
+import ch.nokillswit.catalog.DataOrigin
+import ch.nokillswit.catalog.MAX_CLASSIFICATIONS_PER_ASSET
+import ch.nokillswit.catalog.changeMetadata
+import ch.nokillswit.catalog.lockAssetsAndClassifications
+import ch.nokillswit.infra.db.EventLog
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.idOrNull
+import ch.nokillswit.infra.db.text
+import ch.nokillswit.infra.db.textOrNull
+
+/*
+ * Approving suggestions, in the caller's transaction (`SuggestionService` opens it): where an agent's text becomes confirmed metadata,
+ * so the order is the point. Locks first, in the global order (`.claude/docs/persistence.md`): the databases `FOR SHARE`, the
+ * suggestion rows `FOR UPDATE` in id order (`lockPendingForDecision`), the asset rows `FOR NO KEY UPDATE` in id order, the
+ * classifications `FOR SHARE` in id order. Only THEN, in a statement of its own, is the condition of every row read; a condition read
+ * earlier could be overtaken by a hand edit that commits while this waits for the asset row. Then ONE `changeMetadata` call writes
+ * all that was ready (one history event per asset), and the rows are marked in the same transaction.
+ *
+ * Every row of a request is judged against the catalog as it is when the locks are held, never as the request would leave it, so a
+ * row never depends on another row of the request, with two exceptions that are decided here and nowhere else: two rival rows sent
+ * together are both rivals of each other, and the classifications of one asset that do not fit its limit together are skipped.
+ * Nothing here puts the text of a suggestion in a message or an event param.
+ */
+
+/** A locked, pending row as an approval needs it; its content never changes, so this read needs no lock of its own. */
+private class Ready(
+    val id: UInt,
+    val assetId: UInt,
+    val kind: SuggestionKind,
+    val action: SuggestionAction,
+    val text: String?,
+    val origin: DataOrigin?,
+    val classificationId: UInt?,
+    val keyName: String,
+)
+
+private suspend fun readRows(ids: Collection<UInt>): List<Ready> = SqlText(
+    """SELECT sg.id, sg.asset_id, sg.kind, sg.action, sg.text_value, sg.origin, sg.classification_id, ic.name AS key_name
+         FROM suggestions sg JOIN integration_clients ic ON ic.id = sg.client_id WHERE sg.id = """,
+).bindAnyId(ids).sql(" ORDER BY sg.id").rows { row ->
+    Ready(
+        id = row.id("id"),
+        assetId = row.id("asset_id"),
+        kind = SuggestionKind.valueOf(row.text("kind")),
+        action = SuggestionAction.valueOf(row.text("action")),
+        text = row.textOrNull("text_value"),
+        origin = row.textOrNull("origin")?.let(DataOrigin::valueOf),
+        classificationId = row.idOrNull("classification_id"),
+        keyName = row.text("key_name"),
+    )
+}
+
+/**
+ * The condition of [rows], read after the asset rows and the classifications they name are locked, in a statement of its own: this
+ * is what makes the answer hold for the write that follows. All rows are read in this ONE statement, before any is marked, so two
+ * rival rows of one request see each other pending.
+ */
+private suspend fun judge(rows: List<Ready>): Map<UInt, SuggestionCondition> {
+    if (rows.isEmpty()) return emptyMap()
+    lockAssetsAndClassifications(rows.mapTo(HashSet()) { it.assetId }, rows.mapNotNullTo(HashSet()) { it.classificationId })
+    return SqlText("SELECT sg.id, $SUGGESTION_CONDITION AS suggestion_condition FROM assets a $SUGGESTION_JOINS WHERE sg.id = ")
+        .bindAnyId(rows.map { it.id }).rows { it.id("id") to SuggestionCondition.valueOf(it.text("suggestion_condition")) }.toMap()
+}
+
+/** What folding the ready rows of one asset into its metadata left: the new metadata, and which rows went in and which did not fit. */
+private class Folded(val metadata: AssetMetadata, val applied: List<Ready>, val limited: List<Ready>)
+
+/**
+ * [rows] (about one asset, in id order) applied to [current]. Texts and origins replace; the classifications are applied removals
+ * first and then additions in the order of their ids, each only while the asset has fewer than [MAX_CLASSIFICATIONS_PER_ASSET], so
+ * the result is the same whichever of two rows came first and an addition that does not fit is skipped, never the whole call refused.
+ */
+private fun fold(current: AssetMetadata, rows: List<Ready>): Folded {
+    val (marks, texts) = rows.partition { it.kind == SuggestionKind.CLASSIFICATION }
+    var metadata = texts.fold(current) { next, row -> next.with(row) }
+    val removals = marks.filter { it.action == SuggestionAction.REMOVE }
+    val additions = marks.filter { it.action == SuggestionAction.ADD }
+    var classifications = metadata.classificationIds - removals.mapNotNull { it.classificationId }.toSet()
+    val limited = ArrayList<Ready>()
+    for (row in additions) {
+        val id = checkNotNull(row.classificationId)
+        val fits = id in classifications || classifications.size < MAX_CLASSIFICATIONS_PER_ASSET
+        if (fits) classifications = classifications + id else limited += row
+    }
+    metadata = metadata.copy(classificationIds = classifications)
+    return Folded(metadata, rows - limited.toSet(), limited)
+}
+
+private fun AssetMetadata.with(row: Ready): AssetMetadata = when (row.kind) {
+    SuggestionKind.DESCRIPTION -> copy(description = row.text)
+    SuggestionKind.ORIGIN -> copy(origin = row.origin)
+    SuggestionKind.ORIGIN_NOTE -> copy(originNote = row.text)
+    SuggestionKind.CLASSIFICATION, SuggestionKind.LINK -> error("${row.kind} is not a text or an origin")
+}
+
+/** What was written: the assets that really changed, the rows that went in and the ones that did not fit. */
+private class Written(val changed: Set<UInt>, val applied: List<Ready>, val limited: List<Ready>)
+
+/**
+ * Writes [ready] with ONE `changeMetadata` call, as [actingUserId]: the approver is the author of what was entered and of the
+ * history line, and the line names the keys whose suggestions it applied (`suggestedBy`, each key once, in the order of its first
+ * suggestion, comma and space apart: one event covers every row of its asset, whoever made it).
+ */
+private suspend fun write(events: EventLog, ready: List<Ready>, actingUserId: UInt): Written {
+    if (ready.isEmpty()) return Written(emptySet(), emptyList(), emptyList())
+    val byAsset = ready.groupBy { it.assetId }
+    val folded = HashMap<UInt, Folded>()
+    val changed = changeMetadata(
+        events,
+        byAsset.keys.sorted(),
+        actingUserId,
+        eventParams = { asset -> mapOf("suggestedBy" to folded.getValue(asset).applied.map { it.keyName }.distinct().joinToString(", ")) },
+    ) { asset, current ->
+        fold(current, byAsset.getValue(asset)).also { folded[asset] = it }.metadata
+    }
+    val results = folded.values
+    return Written(changed, results.flatMap { it.applied }.sortedBy { it.id }, results.flatMap { it.limited }.sortedBy { it.id })
+}
+
+private fun SuggestionCondition.skipReason(): SuggestionSkipReason? = when (this) {
+    SuggestionCondition.OK, SuggestionCondition.ALREADY_SO -> null
+    SuggestionCondition.ASSET_REMOVED -> SuggestionSkipReason.ASSET_REMOVED
+    SuggestionCondition.CLASSIFICATION_GONE -> SuggestionSkipReason.CLASSIFICATION_GONE
+    SuggestionCondition.CHANGED_SINCE -> SuggestionSkipReason.CHANGED_SINCE
+    SuggestionCondition.RIVAL -> SuggestionSkipReason.RIVAL
+}
+
+/**
+ * Approves the pending suggestions among [ids] as the person [actingUserId]. A service account is refused first, whatever the call
+ * says. A row is applied only when its condition is `OK`; one the catalog already says is marked approved and changes nothing (no
+ * history, no revision); every other is left pending and reported with its reason, so a bulk approval never overwrites what somebody
+ * changed since and never picks between rivals. A link is refused until the step that suggests links approves them.
+ */
+internal suspend fun approveSuggestions(ids: List<UInt>, actingUserId: UInt, events: EventLog): SuggestionDecisionResponse {
+    requireHumanDecider(actingUserId)
+    val wanted = requireDecisionIds(ids)
+    val locked = lockPendingForDecision(wanted)
+    val (links, metadata) = (if (locked.isEmpty()) emptyList() else readRows(locked)).partition { it.kind == SuggestionKind.LINK }
+    val conditions = judge(metadata)
+    val skipped = HashMap<UInt, SuggestionSkipReason>()
+    links.forEach { skipped[it.id] = SuggestionSkipReason.LINK_REFUSED }
+    // A row whose condition is missing cannot be shown to be applicable.
+    metadata.forEach { row ->
+        (conditions[row.id] ?: SuggestionCondition.ASSET_REMOVED).skipReason()?.let { skipped[row.id] = it }
+    }
+    val written = write(events, metadata.filter { conditions[it.id] == SuggestionCondition.OK }, actingUserId)
+    written.limited.forEach { skipped[it.id] = SuggestionSkipReason.LIMIT }
+    val alreadySo = metadata.filter { conditions[it.id] == SuggestionCondition.ALREADY_SO }.map { it.id }
+    val approved = written.applied.mapTo(HashSet()) { it.id } + alreadySo
+    markDecided(approved, SuggestionStatus.APPROVED, actingUserId, reason = null)
+    val skips = wanted.mapNotNull { id ->
+        if (id !in locked) SuggestionSkip(id, SuggestionSkipReason.NOT_PENDING) else skipped[id]?.let { SuggestionSkip(id, it) }
+    }
+    return SuggestionDecisionResponse(approved.size, written.changed.size, skips)
+}

@@ -143,7 +143,7 @@ class SuggestionDecisionTest {
 
                 val answer = catalogUser().rejected(ids.take(3), "  Too vague to keep  ")
 
-                assertEquals(SuggestionDecisionResponse(3, emptyList()), answer)
+                assertEquals(SuggestionDecisionResponse(3, 0, emptyList()), answer)
                 val rows = stored(key)
                 assertEquals(listOf("REJECTED", "REJECTED", "REJECTED", "PENDING"), rows.map { it.status })
                 rows.take(3).forEach {
@@ -188,7 +188,7 @@ class SuggestionDecisionTest {
 
                 val answer = person.rejected(listOf(replaced, taken, unknown, pending, deleted, pending), "Not now")
 
-                assertEquals(SuggestionDecisionResponse(1, notPending(replaced, taken, unknown, deleted)), answer)
+                assertEquals(SuggestionDecisionResponse(1, 0, notPending(replaced, taken, unknown, deleted)), answer)
                 val rows = stored(key).associateBy { it.id }
                 assertEquals("REJECTED", rows.getValue(pending).status)
                 assertEquals("Not now", rows.getValue(pending).reason)
@@ -470,7 +470,7 @@ class SuggestionDecisionTest {
                 assertEquals(0L, shop.list("&status=OBSOLETE").total)
                 assertEquals(0L, shop.list("&status=REJECTED").total)
                 val again = catalogUser().rejected(listOf(goes, rejectedBefore))
-                assertEquals(SuggestionDecisionResponse(0, notPending(goes, rejectedBefore)), again)
+                assertEquals(SuggestionDecisionResponse(0, 0, notPending(goes, rejectedBefore)), again)
                 // What is closed no longer counts towards the key's limit: only the one that stays does.
                 assertEquals(2, key.suggest(SuggestedDescription(kept, "Stays"), SuggestedOrigin(kept, DataOrigin.CALCULATED)).pending)
             }
@@ -554,7 +554,7 @@ class SuggestionDecisionTest {
                         throw AssertionError("a suggestion of another database waited for a delete", waited)
                     }
                     assertEquals(1, outcome.first.suggested)
-                    assertEquals(SuggestionDecisionResponse(1, emptyList()), outcome.second)
+                    assertEquals(SuggestionDecisionResponse(1, 0, emptyList()), outcome.second)
                     val rows = stored(key).associateBy { it.id }
                     assertNull(rows[correctable])
                     assertEquals("REJECTED", rows.getValue(rejectable).status)
@@ -627,7 +627,7 @@ class SuggestionDecisionTest {
                         } finally {
                             holder.release()
                         }
-                        assertEquals(SuggestionDecisionResponse(1, notPending(shared)), second.await())
+                        assertEquals(SuggestionDecisionResponse(1, 0, notPending(shared)), second.await())
                     }
                     val rows = stored(key).associateBy { it.id }
                     assertEquals("First", rows.getValue(shared).reason)
@@ -665,7 +665,7 @@ class SuggestionDecisionTest {
                         }
                         val response = deciding.await()
                         assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
-                        assertEquals(SuggestionDecisionResponse(0, notPending(id)), response.body())
+                        assertEquals(SuggestionDecisionResponse(0, 0, notPending(id)), response.body())
                     }
                     assertEquals("OBSOLETE", stored(key).single().status)
                 } finally {

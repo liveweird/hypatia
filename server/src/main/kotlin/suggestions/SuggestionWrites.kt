@@ -191,9 +191,20 @@ private fun contentsJson(wanted: List<Proposal>): String = JsonArray(
 ).toString()
 
 /**
- * The newest rejection of each content [wanted] asks about, by any key: what a person said no to stays refused, whoever asks again.
- * Only those contents are read (the join compares action, text and origin, with a null equal to a null). Rejected rows never
- * change, so nothing is locked; one row per content is read however often it was rejected.
+ * A person's approval of the same content (the fact, the action, the text and the origin) AFTER the rejection `s`, which then no
+ * longer counts: the newest decision wins. An approval is ordered after a rejection by when it was decided, and by id when both
+ * were in one millisecond. One that a person edited (`edited`) does not count, because they did not approve THIS content.
+ */
+private const val APPROVED_AFTER = """SELECT 1 FROM suggestions p WHERE p.status = 'APPROVED' AND NOT p.edited
+    AND p.asset_id = s.asset_id AND p.subject = s.subject AND p.action = s.action
+    AND p.text_value IS NOT DISTINCT FROM s.text_value AND p.origin IS NOT DISTINCT FROM s.origin
+    AND (p.decided_at, p.id) > (s.decided_at, s.id)"""
+
+/**
+ * The newest rejection of each content [wanted] asks about, by any key, that no later approval of the same content outweighs: what a
+ * person said no to stays refused, whoever asks again, until a person says yes to it. Only those contents are read (the join
+ * compares action, text and origin, with a null equal to a null). Decided rows never change, so nothing is locked; one row per
+ * content is read however often it was rejected.
  */
 private suspend fun readRejections(wanted: List<Proposal>): Map<Content, Rejection> =
     SqlText("SELECT DISTINCT ON (s.asset_id, s.subject, s.action, s.text_value, s.origin) ")
@@ -202,7 +213,7 @@ private suspend fun readRejections(wanted: List<Proposal>): Map<Content, Rejecti
         .sql("AS f(asset_id bigint, subject text, action text, text_value text, origin text) ")
         .sql("ON f.asset_id = s.asset_id AND f.subject = s.subject AND f.action = s.action ")
         .sql("AND f.text_value IS NOT DISTINCT FROM s.text_value AND f.origin IS NOT DISTINCT FROM s.origin ")
-        .sql("WHERE s.status = 'REJECTED' ")
+        .sql("WHERE s.status = 'REJECTED' AND NOT EXISTS (").sql(APPROVED_AFTER).sql(") ")
         .sql("ORDER BY s.asset_id, s.subject, s.action, s.text_value, s.origin, s.decided_at DESC, s.id DESC").rows { row ->
             Content(
                 assetId = row.id("asset_id"),

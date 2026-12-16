@@ -45,13 +45,15 @@ private class StoredMetadata(val metadata: AssetMetadata, val revision: Long)
 /**
  * Applies [next] to the metadata of every asset in [assetIds], in the caller's transaction, and records one history event per
  * asset that really changed. Returns the ids of those. `404` names an unknown asset, `400` an unknown classification, `409` an
- * asset whose revision is no longer [expectedRevision].
+ * asset whose revision is no longer [expectedRevision]. [eventParams] adds to the params of an asset's event what the caller knows
+ * about it (the keys of the changes themselves are never overwritten); it runs after every [next] has, once per asset that changed.
  */
 internal suspend fun changeMetadata(
     events: EventLog,
     assetIds: Collection<UInt>,
     actingUserId: UInt,
     expectedRevision: Long? = null,
+    eventParams: (UInt) -> Map<String, String> = { emptyMap() },
     next: (UInt, AssetMetadata) -> AssetMetadata,
 ): Set<UInt> {
     shareDatabasesOf(assetIds)
@@ -71,10 +73,27 @@ internal suspend fun changeMetadata(
     for ((id, after) in wanted) {
         val before = stored.getValue(id)
         writeMetadata(id, before, after, actingUserId, now)
-        val changes = encodeChanges(changes(before.metadata, after, keys))
-        events.createInTransaction(id, actingUserId, AssetEventType.METADATA_CHANGED.name, changes)
+        val params = eventParams(id) + encodeChanges(changes(before.metadata, after, keys))
+        events.createInTransaction(id, actingUserId, AssetEventType.METADATA_CHANGED.name, params)
     }
     return wanted.keys
+}
+
+/**
+ * What [changeMetadata] locks after the databases, taken ahead of it by a caller that must judge the metadata under the locks before
+ * it changes any: the asset rows `FOR NO KEY UPDATE` in id order, then the classifications `FOR SHARE` in id order (those too that
+ * were deleted, so that the caller can see that they were). The same statements in the same order as [changeMetadata], whose own
+ * locks are then already held. The caller shares the databases of [assetIds] first.
+ */
+internal suspend fun lockAssetsAndClassifications(assetIds: Collection<UInt>, classificationIds: Collection<UInt>) {
+    if (assetIds.isNotEmpty()) {
+        SqlText("SELECT id FROM assets WHERE state <> 'DELETED' AND id = ").bindAnyId(assetIds).sql(" ORDER BY id FOR NO KEY UPDATE")
+            .rows { it.id("id") }
+    }
+    if (classificationIds.isNotEmpty()) {
+        SqlText("SELECT id FROM classifications WHERE id = ").bindAnyId(classificationIds).sql(" ORDER BY id FOR SHARE")
+            .rows { it.id("id") }
+    }
 }
 
 private suspend fun lockMetadata(assetIds: Collection<UInt>): Map<UInt, StoredMetadata> {

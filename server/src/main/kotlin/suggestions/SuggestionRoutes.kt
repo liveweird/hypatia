@@ -19,6 +19,10 @@ class SuggestionsResource {
     @Serializable
     @Resource("reject")
     class Reject(val parent: SuggestionsResource = SuggestionsResource())
+
+    @Serializable
+    @Resource("approve")
+    class Approve(val parent: SuggestionsResource = SuggestionsResource())
 }
 
 /**
@@ -42,6 +46,30 @@ fun Application.configureSuggestionRoutes() {
                         "byUserId" to caller.userId.toLong(),
                         "suggestions" to response.decided,
                         "skipped" to response.skipped.size,
+                    )
+                }
+                call.respond(response)
+            }
+            post<SuggestionsResource.Approve> {
+                val caller = call.caller()
+                val request = call.receive<SuggestionApproveRequest>()
+                val response = suggestions.approve(request.ids, caller.userId)
+                // Counts only: what was suggested is never in an event. A call that decided nothing changed nothing.
+                if (response.decided > 0) {
+                    audit(
+                        "suggestion.approved",
+                        "byUserId" to caller.userId.toLong(),
+                        "suggestions" to response.decided,
+                        "changed" to response.changed,
+                        "skipped" to response.skipped.size,
+                    )
+                }
+                if (response.changed > 0) {
+                    audit(
+                        "asset.metadata_bulk_updated",
+                        "byUserId" to caller.userId.toLong(),
+                        "assets" to response.changed,
+                        "changed" to response.changed,
                     )
                 }
                 call.respond(response)
