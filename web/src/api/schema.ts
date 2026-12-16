@@ -593,6 +593,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List what agents suggested
+         * @description A page of suggestions, any signed-in person may read it. A suggestion is one proposed fact about one asset (a
+         *     description, an origin, an origin note, a classification added or removed, a link added or removed); it is not part
+         *     of the asset's metadata until a person approves it, and nothing else in the API shows it. Integration keys cannot
+         *     call this endpoint.
+         *
+         *     Only `PENDING` suggestions are listed unless `status` says otherwise. For a pending one, `condition` says whether
+         *     it could be approved now; it is computed from the catalog on every read, never stored. All filters combine with
+         *     AND. Sortable: `path` (by the asset's place, database down to column; the default), `id`, `createdAt`,
+         *     `decidedAt`; filterable: `status`, `kind`, `condition` (pending only, `400` with another `status`), `databaseId`,
+         *     `schemaId` (the schema or anything under it), `tableId` (the table or its columns), `assetId` (the asset, or the
+         *     other end of a suggested link), `classification` (a key), `clientId` (the key that suggested), and `q`, a case- and
+         *     diacritics-insensitive substring of the asset's name or of the suggested text.
+         *
+         *     `databaseId`, `schemaId` and `tableId` judge the asset the suggestion is about (for a link, its source); only
+         *     `assetId` finds a suggested link by either end. A suggestion whose asset left the catalog with its database is in
+         *     no answer, whatever its status.
+         */
+        get: operations["listSuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integration-clients": {
         parameters: {
             query?: never;
@@ -1886,6 +1921,108 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        /**
+         * @description OBSOLETE means closed without a decision (the asset's database was deleted).
+         * @enum {string}
+         */
+        SuggestionStatus: "PENDING" | "APPROVED" | "REJECTED" | "OBSOLETE";
+        /**
+         * @description Which fact of the asset is suggested.
+         * @enum {string}
+         */
+        SuggestionKind: "DESCRIPTION" | "ORIGIN" | "ORIGIN_NOTE" | "CLASSIFICATION" | "LINK";
+        /**
+         * @description `SET` a description, origin or origin note; `CLEAR` it (the suggestion has no text or origin); `ADD` or `REMOVE` a
+         *     classification or a link.
+         * @enum {string}
+         */
+        SuggestionAction: "SET" | "CLEAR" | "ADD" | "REMOVE";
+        /**
+         * @description Whether a pending suggestion could be approved now; the first that holds in this order. `ASSET_REMOVED`: the
+         *     asset (for a link, either end) is no longer in its database. `CLASSIFICATION_GONE`: the classification was
+         *     deleted. `ALREADY_SO`: the catalog already says it (a classification is judged by the asset's own, never by
+         *     inherited ones). `CHANGED_SINCE`: a description, origin or origin note was changed after the suggestion was made.
+         *     `RIVAL`: another key's pending suggestion is about the same fact of the same asset (a revoked key's counts).
+         *     `OK`: none of those.
+         * @enum {string}
+         */
+        SuggestionCondition: "OK" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "ALREADY_SO" | "CHANGED_SINCE" | "RIVAL";
+        /**
+         * @description `SuggestionCondition`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.
+         * @enum {string|null}
+         */
+        SuggestionConditionOrNull: "OK" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "ALREADY_SO" | "CHANGED_SINCE" | "RIVAL" | null;
+        /**
+         * @description `LinkKind`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.
+         * @enum {string|null}
+         */
+        LinkKindOrNull: "REFERENCES" | "DERIVED_FROM" | "DUPLICATES" | null;
+        /** @description The confirmed value of the field a suggestion would replace, as it is now. Both are null for a classification or a link. */
+        SuggestionCurrent: {
+            /** @description The description or the origin note. */
+            text: string | null;
+            origin: components["schemas"]["DataOriginOrNull"];
+        };
+        SuggestionClient: {
+            /** Format: int32 */
+            id: number;
+            name: string;
+            /** @description A revoked key keeps its pending suggestions. */
+            revoked: boolean;
+        };
+        SuggestionResponse: {
+            /** Format: int32 */
+            id: number;
+            status: components["schemas"]["SuggestionStatus"];
+            kind: components["schemas"]["SuggestionKind"];
+            action: components["schemas"]["SuggestionAction"];
+            /** @description The asset it is about, as it is now (renames are followed); for a link, its source. */
+            asset: components["schemas"]["AssetRef"];
+            /** @description A column's table, to group by; null for a table or a schema. */
+            table: components["schemas"]["AssetRef"] | null;
+            /** @description Where the asset was when this was suggested; always set. */
+            suggestedPath: string;
+            /** @description For a link, where its other end was when this was suggested. */
+            suggestedTargetPath: string | null;
+            /** @description The suggested description or origin note, or a link's note. Null when the suggestion clears the field. */
+            text: string | null;
+            origin: components["schemas"]["DataOriginOrNull"];
+            /** @description The classification to add or remove. */
+            classification: components["schemas"]["ClassificationRef"] | null;
+            linkKind: components["schemas"]["LinkKindOrNull"];
+            /** @description For a link, its other end as it is now; null when it left the catalog with its database, then `suggestedTargetPath` says where it was. */
+            target: components["schemas"]["AssetRef"] | null;
+            transformation: components["schemas"]["LinkTransformationOrNull"];
+            /**
+             * Format: int32
+             * @description The link a suggestion to remove one is about.
+             */
+            linkId: number | null;
+            current: components["schemas"]["SuggestionCurrent"];
+            condition: components["schemas"]["SuggestionConditionOrNull"];
+            /**
+             * Format: int64
+             * @description The asset's revision now: what approving this one suggestion with `force` sends back. Whether it is stale is `condition`, not this.
+             */
+            assetRevision: number;
+            client: components["schemas"]["SuggestionClient"];
+            /** Format: int64 */
+            createdAt: number;
+            decidedByName: string | null;
+            /** Format: int64 */
+            decidedAt: number | null;
+            /** @description Why a person rejected it. */
+            reason: string | null;
+            /** @description The person who approved it changed the suggested value first. */
+            edited: boolean;
+        };
+        SuggestionPage: {
+            items: components["schemas"]["SuggestionResponse"][];
+            page: number;
+            pageSize: number;
+            /** Format: int64 */
+            total: number;
+        };
         ClassificationUsage: {
             classification: components["schemas"]["ClassificationRef"];
             /** @description Tables that carry it: their own, inherited, or through a column. */
@@ -2212,6 +2349,8 @@ export interface components {
          *     the name or the description.
          */
         AssetSearch: string;
+        /** @description Case- and diacritics-insensitive substring of the asset's name or of the suggested text. */
+        SuggestionSearch: string;
         DatabaseIdFilter: number;
         /** @description The asset id of a schema. */
         SchemaIdFilter: number;
@@ -3385,6 +3524,60 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listSuggestions: {
+        parameters: {
+            query?: {
+                /** @description 1-based page index. Defaults to 1. */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page. Defaults to 20, maximum 100. */
+                pageSize?: components["parameters"]["PageSize"];
+                /**
+                 * @description Sort spec. Format: `field` (ascending) or `-field` (descending). Multiple fields are
+                 *     comma-separated, leftmost wins: `sort=-updatedAt,name`. The endpoint declares its
+                 *     sortable-field whitelist; unknown fields are rejected with `400`. `id` ascending is
+                 *     always appended as a deterministic tiebreaker.
+                 */
+                sort?: components["parameters"]["Sort"];
+                /** @description Defaults to `PENDING`. */
+                status?: components["schemas"]["SuggestionStatus"];
+                kind?: components["schemas"]["SuggestionKind"];
+                /** @description Only pending suggestions are judged, so another `status` with it is `400`. */
+                condition?: components["schemas"]["SuggestionCondition"];
+                /** @description The database of the asset the suggestion is about; for a link, of its source. */
+                databaseId?: number;
+                /** @description The asset id of a schema; matches suggestions about it and about anything under it (for a link, its source). */
+                schemaId?: number;
+                /** @description The asset id of a table; matches suggestions about the table and about its columns (for a link, its source). */
+                tableId?: number;
+                /** @description Matches suggestions about this asset and suggested links that end at it, the only filter that finds a link by its target. */
+                assetId?: number;
+                /** @description The key of a classification; matches the suggestions to add or remove it. */
+                classification?: string;
+                /** @description The integration client (key) that suggested. */
+                clientId?: number;
+                /** @description Case- and diacritics-insensitive substring of the asset's name or of the suggested text. */
+                q?: components["parameters"]["SuggestionSearch"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of suggestions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             500: components["responses"]["InternalServerError"];
         };
     };

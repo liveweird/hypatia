@@ -37,6 +37,8 @@ tags:
     description: The administrator-curated vocabulary for categorising data.
   - name: query
     description: The catalog query language and saved queries.
+  - name: suggestions
+    description: What agents propose about the catalog, waiting for a person.
   - name: auth
   - name: users
   - name: integration-clients
@@ -887,6 +889,78 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/suggestions:
+    get:
+      tags: [suggestions]
+      operationId: listSuggestions
+      summary: List what agents suggested
+      description: |
+        A page of suggestions, any signed-in person may read it. A suggestion is one proposed fact about one asset (a
+        description, an origin, an origin note, a classification added or removed, a link added or removed); it is not part
+        of the asset's metadata until a person approves it, and nothing else in the API shows it. Integration keys cannot
+        call this endpoint.
+
+        Only `PENDING` suggestions are listed unless `status` says otherwise. For a pending one, `condition` says whether
+        it could be approved now; it is computed from the catalog on every read, never stored. All filters combine with
+        AND. Sortable: `path` (by the asset's place, database down to column; the default), `id`, `createdAt`,
+        `decidedAt`; filterable: `status`, `kind`, `condition` (pending only, `400` with another `status`), `databaseId`,
+        `schemaId` (the schema or anything under it), `tableId` (the table or its columns), `assetId` (the asset, or the
+        other end of a suggested link), `classification` (a key), `clientId` (the key that suggested), and `q`, a case- and
+        diacritics-insensitive substring of the asset's name or of the suggested text.
+
+        `databaseId`, `schemaId` and `tableId` judge the asset the suggestion is about (for a link, its source); only
+        `assetId` finds a suggested link by either end. A suggestion whose asset left the catalog with its database is in
+        no answer, whatever its status.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Sort'
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/SuggestionStatus' }
+          description: Defaults to `PENDING`.
+        - name: kind
+          in: query
+          schema: { $ref: '#/components/schemas/SuggestionKind' }
+        - name: condition
+          in: query
+          schema: { $ref: '#/components/schemas/SuggestionCondition' }
+          description: Only pending suggestions are judged, so another `status` with it is `400`.
+        - name: databaseId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: The database of the asset the suggestion is about; for a link, of its source.
+        - name: schemaId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: The asset id of a schema; matches suggestions about it and about anything under it (for a link, its source).
+        - name: tableId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: The asset id of a table; matches suggestions about the table and about its columns (for a link, its source).
+        - name: assetId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: Matches suggestions about this asset and suggested links that end at it, the only filter that finds a link by its target.
+        - name: classification
+          in: query
+          schema: { type: string, maxLength: 63 }
+          description: The key of a classification; matches the suggestions to add or remove it.
+        - name: clientId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: The integration client (key) that suggested.
+        - $ref: '#/components/parameters/SuggestionSearch'
+      responses:
+        '200':
+          description: A page of suggestions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuggestionPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/integration-clients:
@@ -1756,6 +1830,11 @@ components:
       description: |
         Case- and diacritics-insensitive substring of the name. Words separated by spaces must all occur, each in
         the name or the description.
+    SuggestionSearch:
+      name: q
+      in: query
+      schema: { type: string, maxLength: 200 }
+      description: Case- and diacritics-insensitive substring of the asset's name or of the suggested text.
     DatabaseIdFilter:
       name: databaseId
       in: query
@@ -2577,6 +2656,101 @@ components:
       required: [items, page, pageSize, total]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/SavedQueryResponse' } }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer, format: int64 }
+    SuggestionStatus:
+      type: string
+      description: OBSOLETE means closed without a decision (the asset's database was deleted).
+      enum: [PENDING, APPROVED, REJECTED, OBSOLETE]
+    SuggestionKind:
+      type: string
+      description: Which fact of the asset is suggested.
+      enum: [DESCRIPTION, ORIGIN, ORIGIN_NOTE, CLASSIFICATION, LINK]
+    SuggestionAction:
+      type: string
+      description: |
+        `SET` a description, origin or origin note; `CLEAR` it (the suggestion has no text or origin); `ADD` or `REMOVE` a
+        classification or a link.
+      enum: [SET, CLEAR, ADD, REMOVE]
+    SuggestionCondition:
+      type: string
+      description: |
+        Whether a pending suggestion could be approved now; the first that holds in this order. `ASSET_REMOVED`: the
+        asset (for a link, either end) is no longer in its database. `CLASSIFICATION_GONE`: the classification was
+        deleted. `ALREADY_SO`: the catalog already says it (a classification is judged by the asset's own, never by
+        inherited ones). `CHANGED_SINCE`: a description, origin or origin note was changed after the suggestion was made.
+        `RIVAL`: another key's pending suggestion is about the same fact of the same asset (a revoked key's counts).
+        `OK`: none of those.
+      enum: [OK, ASSET_REMOVED, CLASSIFICATION_GONE, ALREADY_SO, CHANGED_SINCE, RIVAL]
+    SuggestionConditionOrNull:
+      type: string
+      nullable: true
+      description: '`SuggestionCondition`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.'
+      enum: [OK, ASSET_REMOVED, CLASSIFICATION_GONE, ALREADY_SO, CHANGED_SINCE, RIVAL, null]
+    LinkKindOrNull:
+      type: string
+      nullable: true
+      description: '`LinkKind`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.'
+      enum: [REFERENCES, DERIVED_FROM, DUPLICATES, null]
+    SuggestionCurrent:
+      type: object
+      required: [text, origin]
+      description: The confirmed value of the field a suggestion would replace, as it is now. Both are null for a classification or a link.
+      properties:
+        text: { type: string, nullable: true, description: The description or the origin note. }
+        origin: { $ref: '#/components/schemas/DataOriginOrNull' }
+    SuggestionClient:
+      type: object
+      required: [id, name, revoked]
+      properties:
+        id: { type: integer, format: int32 }
+        name: { type: string }
+        revoked: { type: boolean, description: A revoked key keeps its pending suggestions. }
+    SuggestionResponse:
+      type: object
+      required: [id, status, kind, action, asset, table, suggestedPath, suggestedTargetPath, text, origin, classification, linkKind, target, transformation, linkId, current, condition, assetRevision, client, createdAt, decidedByName, decidedAt, reason, edited]
+      properties:
+        id: { type: integer, format: int32 }
+        status: { $ref: '#/components/schemas/SuggestionStatus' }
+        kind: { $ref: '#/components/schemas/SuggestionKind' }
+        action: { $ref: '#/components/schemas/SuggestionAction' }
+        asset:
+          description: The asset it is about, as it is now (renames are followed); for a link, its source.
+          allOf: [{ $ref: '#/components/schemas/AssetRef' }]
+        table:
+          nullable: true
+          description: A column's table, to group by; null for a table or a schema.
+          allOf: [{ $ref: '#/components/schemas/AssetRef' }]
+        suggestedPath: { type: string, description: 'Where the asset was when this was suggested; always set.' }
+        suggestedTargetPath: { type: string, nullable: true, description: 'For a link, where its other end was when this was suggested.' }
+        text: { type: string, nullable: true, description: 'The suggested description or origin note, or a link''s note. Null when the suggestion clears the field.' }
+        origin: { $ref: '#/components/schemas/DataOriginOrNull' }
+        classification:
+          nullable: true
+          description: The classification to add or remove.
+          allOf: [{ $ref: '#/components/schemas/ClassificationRef' }]
+        linkKind: { $ref: '#/components/schemas/LinkKindOrNull' }
+        target:
+          nullable: true
+          description: 'For a link, its other end as it is now; null when it left the catalog with its database, then `suggestedTargetPath` says where it was.'
+          allOf: [{ $ref: '#/components/schemas/AssetRef' }]
+        transformation: { $ref: '#/components/schemas/LinkTransformationOrNull' }
+        linkId: { type: integer, format: int32, nullable: true, description: The link a suggestion to remove one is about. }
+        current: { $ref: '#/components/schemas/SuggestionCurrent' }
+        condition: { $ref: '#/components/schemas/SuggestionConditionOrNull' }
+        assetRevision: { type: integer, format: int64, description: 'The asset''s revision now: what approving this one suggestion with `force` sends back. Whether it is stale is `condition`, not this.' }
+        client: { $ref: '#/components/schemas/SuggestionClient' }
+        createdAt: { type: integer, format: int64 }
+        decidedByName: { type: string, nullable: true }
+        decidedAt: { type: integer, format: int64, nullable: true }
+        reason: { type: string, nullable: true, description: Why a person rejected it. }
+        edited: { type: boolean, description: The person who approved it changed the suggested value first. }
+    SuggestionPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SuggestionResponse' } }
         page: { type: integer }
         pageSize: { type: integer }
         total: { type: integer, format: int64 }

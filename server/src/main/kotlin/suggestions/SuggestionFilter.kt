@@ -1,0 +1,75 @@
+package ch.nokillswit.suggestions
+
+import ch.nokillswit.catalog.optionalId
+import ch.nokillswit.catalog.searchText
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.paging.optionalEnum
+import ch.nokillswit.infra.paging.optionalString
+import io.ktor.http.Parameters
+import io.ktor.server.plugins.BadRequestException
+
+private const val MAX_CLASSIFICATION_KEY_LENGTH = 63
+
+/**
+ * What the list of suggestions is narrowed by; every one set must hold. [status] is PENDING unless said otherwise, and [condition]
+ * is only a question about pending suggestions. [databaseId], [schemaId] and [tableId] judge the asset (a link's source: a table or its
+ * columns for [tableId]); only [assetId] finds either end of a link.
+ *
+ * A suggestion whose asset is DELETED (its database left the catalog) is in no answer, whatever its status.
+ */
+data class SuggestionFilter(
+    val status: SuggestionStatus = SuggestionStatus.PENDING,
+    val kind: SuggestionKind? = null,
+    val condition: SuggestionCondition? = null,
+    val databaseId: UInt? = null,
+    val schemaId: UInt? = null,
+    val tableId: UInt? = null,
+    val assetId: UInt? = null,
+    val classificationKey: String? = null,
+    val clientId: UInt? = null,
+    val search: String? = null,
+)
+
+fun Parameters.suggestionFilter(): SuggestionFilter {
+    val status = optionalEnum<SuggestionStatus>("status") ?: SuggestionStatus.PENDING
+    val condition = optionalEnum<SuggestionCondition>("condition")
+    if (condition != null && status != SuggestionStatus.PENDING) {
+        throw BadRequestException("condition only applies to PENDING suggestions, not to $status ones")
+    }
+    val classificationKey = optionalString("classification")?.trim()?.also {
+        if (it.length > MAX_CLASSIFICATION_KEY_LENGTH) {
+            throw BadRequestException("classification must be at most $MAX_CLASSIFICATION_KEY_LENGTH characters")
+        }
+    }
+    return SuggestionFilter(
+        status = status,
+        kind = optionalEnum<SuggestionKind>("kind"),
+        condition = condition,
+        databaseId = optionalId("databaseId"),
+        schemaId = optionalId("schemaId"),
+        tableId = optionalId("tableId"),
+        assetId = optionalId("assetId"),
+        classificationKey = classificationKey,
+        clientId = optionalId("clientId"),
+        search = searchText("q"),
+    )
+}
+
+/**
+ * The filter as conditions over the joins of `SUGGESTION_JOINS`: `sg` the suggestion, `a` its asset, `ta` the other end, `c` the
+ * classification. The text searched is the asset's name and the suggested text; LIKE wildcards in it are escaped
+ * (`SqlText.containsNormalized`).
+ */
+internal fun SuggestionFilter.conditions(): List<SqlText> = buildList {
+    add(SqlText("a.state <> 'DELETED'"))
+    add(SqlText("sg.status = ").bind(status.name))
+    kind?.let { add(SqlText("sg.kind = ").bind(it.name)) }
+    condition?.let { add(SqlText("($SUGGESTION_CONDITION) = ").bind(it.name)) }
+    databaseId?.let { add(SqlText("a.database_id = ").bind(it)) }
+    schemaId?.let { add(SqlText("(a.id = ").bind(it).sql(" OR a.schema_id = ").bind(it).sql(")")) }
+    tableId?.let { add(SqlText("(a.id = ").bind(it).sql(" OR a.table_id = ").bind(it).sql(")")) }
+    assetId?.let { add(SqlText("(sg.asset_id = ").bind(it).sql(" OR sg.target_id = ").bind(it).sql(")")) }
+    classificationKey?.let { add(SqlText("c.key = ").bind(it)) }
+    clientId?.let { add(SqlText("sg.client_id = ").bind(it)) }
+    search?.let { add(SqlText().containsNormalized("a.name", it).sql(" OR ").containsNormalized("sg.text_value", it)) }
+}

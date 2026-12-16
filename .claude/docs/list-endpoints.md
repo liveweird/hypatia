@@ -40,6 +40,7 @@ same messages.
 | `GET /api/v1/users` (ADMIN) | `id`, `name`, `email` | `name`, `email`, `role`, `feature` with `featureEnabled` |
 | `GET /api/v1/integration-clients` (ADMIN) | `id` | none |
 | `GET /api/v1/duplicate-candidates` | none (a `sort` is `400`; largest group first) | `q`, `databaseId` |
+| `GET /api/v1/suggestions` | `path` (default), `id`, `createdAt`, `decidedAt` | `status` (default `PENDING`), `kind`, `condition` (pending only, `400` with another status), `databaseId`, `schemaId`, `tableId` (these judge the asset, a link's source), `assetId` (either end), `classification` (a key), `clientId`, `q` (the asset's name or the suggested text); a suggestion of a DELETED asset is in no answer |
 | `POST /api/v1/query` | none; always by path | `page` and `pageSize` travel in the request body |
 
 The asset filters are shared with the graph (`AssetFilter.kt`): the list and `GET /api/v1/graph` read the same
@@ -51,6 +52,8 @@ likewise through a table's columns. Which of these facts exist and what they mea
 Unpaged on purpose: `GET /api/v1/classifications` (a short curated registry), `GET /api/v1/assets/{id}/links`, `GET /api/v1/graph`
 (at most `MAX_GRAPH_NODES` nodes, depth at most `MAX_GRAPH_DEPTH`, and a `truncated` flag), `GET /api/v1/overview`, `GET /api/v1/query/vocabulary`. A new unpaged list states
 its bound in the contract; an unbounded one is paged.
+
+`GET /api/v1/suggestions` reads its `condition` (`SUGGESTION_CONDITION` in `suggestions/SuggestionReads.kt`, the one definition a decision judges with too: [catalog-model.md](catalog-model.md) "Suggestions") only for the rows of the page, unless `condition` filters, when it is evaluated for every pending row.
 
 The query language filters through its own text, not through list parameters: [query-language.md](query-language.md).
 

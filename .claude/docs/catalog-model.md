@@ -97,6 +97,23 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
 - Texts are judged as if typed by hand (`optionalText`); a blank one proposes to clear the field, and one with half of a character
   (an emoji cut in two) is a `400` that names the field, for hand-typed text too, because the database would store a `?`. The text of a suggestion is never
   in a log, an audit event or an error message.
+- Whether a pending suggestion could be approved now is its **condition**, computed from the catalog on every read and never stored
+  (`SUGGESTION_CONDITION`, ONE SQL expression in `suggestions/SuggestionReads.kt`). `GET /api/v1/suggestions` filters and answers
+  with it, and a decision judges with the same text, so a suggestion shown as ready is the one a decision finds ready. A decision
+  first takes its locks (the databases `FOR SHARE`, the suggestion rows, the asset rows, the classifications) and evaluates the
+  condition in a SEPARATE, later statement of its transaction, which is what makes the answer hold for the write; the rival check
+  reads rows nobody locked, so it is advisory. The first that holds wins: `ASSET_REMOVED` (the asset, or for a link either end, is
+  not ACTIVE), `CLASSIFICATION_GONE` (soft-deleted), `ALREADY_SO` (the catalog already says it, which also settles a text that was
+  edited to the suggested one meanwhile; a classification ADD or REMOVE is judged by the asset's OWN marks, never by inherited
+  ones), `CHANGED_SINCE` (a text or origin whose md5 is no longer `base_hash`; **fails closed**: a text or origin suggestion with no
+  `base_hash` counts as changed), `RIVAL` (another PENDING row with the same asset and `subject`; only another key's row can be one,
+  since a key has one per fact, and a revoked key's row still is), `OK`. A decided row has none.
+- The list shows where an asset is now (`asset`, `table`, `target`: a rename is followed) and where it was when suggested
+  (`suggestedPath`, `suggestedTargetPath`). A suggestion whose asset is DELETED (its database left the catalog) is in no answer, for
+  any status, in the count and the page alike; a link whose other end is gone has a null `target` and the remembered path says where
+  it was. `databaseId`, `schemaId` and `tableId` judge the asset (a link's source); only `assetId` finds either end. Paths sort with
+  the asset's id before the suggestion's, in both directions, so one asset's suggestions stay together. A revoked key's suggestions
+  stay and are flagged (`client.revoked`).
 - `suggest()` (`SuggestionService`) refuses an asset that is not ACTIVE with `404`, and locks like every other writer to the catalog:
   the databases first (`FOR SHARE`), then the key's own rows (`persistence.md` "Locks and cooperating writers").
 

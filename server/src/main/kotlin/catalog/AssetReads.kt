@@ -33,6 +33,12 @@ private const val PATH_ORDER =
 /** Sorts by place: database, schema, table, then a column by its position and anything else by name. */
 internal const val BY_PATH = "$PATH_ORDER, CASE WHEN a.kind = 'COLUMN' THEN a.position END, LOWER(a.name), a.id"
 
+/** [BY_PATH] backwards. */
+internal const val BY_PATH_DESC =
+    "LOWER(d.name) DESC, d.id DESC, LOWER(s.name) DESC NULLS LAST, s.id DESC NULLS LAST, " +
+        "LOWER(t.name) DESC NULLS LAST, t.id DESC NULLS LAST, " +
+        "CASE WHEN a.kind = 'COLUMN' THEN a.position END DESC, LOWER(a.name) DESC"
+
 private val SORT_EXPRESSIONS = mapOf(
     "id" to "a.id",
     "name" to "LOWER(a.name)",
@@ -50,10 +56,7 @@ private fun orderBy(sort: List<SortField>): String {
     val keys = sort.map { field ->
         val direction = if (field.descending) "DESC NULLS LAST" else "ASC NULLS LAST"
         if (field.name == PATH_SORT) {
-            BY_PATH.takeUnless { field.descending }
-                ?: "LOWER(d.name) DESC, d.id DESC, LOWER(s.name) DESC NULLS LAST, s.id DESC NULLS LAST, " +
-                "LOWER(t.name) DESC NULLS LAST, t.id DESC NULLS LAST, " +
-                "CASE WHEN a.kind = 'COLUMN' THEN a.position END DESC, LOWER(a.name) DESC"
+            if (field.descending) BY_PATH_DESC else BY_PATH
         } else {
             "${SORT_EXPRESSIONS.getValue(field.name)} $direction"
         }

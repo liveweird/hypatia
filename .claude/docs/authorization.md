@@ -49,6 +49,7 @@ answers a uniform `401` without a bearer.
 | `POST /api/v1/query`, `…/query/check`, `GET …/query/vocabulary` | any user (read-only; see [query-language.md](query-language.md)) |
 | `/api/v1/saved-queries` | any user, per-user content as above: the list holds the caller's own queries plus everyone's PUBLIC ones; `PUT`/`DELETE` are creator-only; the name is unique per owner, case-insensitively (`409`) |
 | `GET /api/v1/graph`, `GET /api/v1/overview` | any user |
+| `GET /api/v1/suggestions` | any user: what an agent suggested is read like the catalog it is about. Every signed-in user therefore sees the key's name and id, the names of those who decided and their reasons; on purpose, as the history of an asset already names keys ("via an agent"). An integration key never reaches it (`authenticate` takes login tokens only) |
 | `/api/v1/users` list, create, `PUT`/`DELETE {id}`, `DELETE {id}/sso`, `PUT {id}/features` | ADMIN, reads included |
 | `GET /api/v1/users/{id}`, `PUT {id}/password`, `PUT {id}/language` | the target user or ADMIN (`requireSelfOrAdmin`, guard before read) |
 | `/api/v1/integration-clients` (list, create, `GET {id}`, `POST {id}/revoke`) | ADMIN, reads included |

@@ -53,6 +53,7 @@ ktor:
       - ch.nokillswit.catalog.GraphRoutesKt.configureGraphRoutes
       - ch.nokillswit.query.QueryRoutesKt.configureQueryRoutes
       - ch.nokillswit.query.SavedQueryRoutesKt.configureSavedQueryRoutes
+      - ch.nokillswit.suggestions.SuggestionRoutesKt.configureSuggestionRoutes
       - ch.nokillswit.integration.IntegrationClientRoutesKt.configureIntegrationClientRoutes
       - ch.nokillswit.integration.IntegrationKt.configureIntegration
       # — catch-all router

@@ -77,6 +77,7 @@ private fun Confirmed.says(proposal: Proposal): Boolean = when (proposal.kind) {
     SuggestionKind.ORIGIN -> origin == proposal.origin
     SuggestionKind.CLASSIFICATION ->
         (proposal.classificationId in classificationIds) == (proposal.action == SuggestionAction.ADD)
+    SuggestionKind.LINK -> error("A link is not a fact about one asset's metadata; no proposal of this step has that kind")
 }
 
 /** The key's own waiting row for a fact: all a repeat is compared with. */

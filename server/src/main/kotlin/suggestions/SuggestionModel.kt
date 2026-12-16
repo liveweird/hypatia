@@ -1,6 +1,12 @@
 package ch.nokillswit.suggestions
 
+import ch.nokillswit.catalog.AssetRef
+import ch.nokillswit.catalog.ClassificationRef
 import ch.nokillswit.catalog.DataOrigin
+import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.LinkTransformation
+import ch.nokillswit.infra.paging.PageResponse
+import kotlinx.serialization.Serializable
 
 /*
  * What an agent proposes about an asset (migration V11), one row per fact. A suggestion is not metadata: nothing that reads the
@@ -11,7 +17,8 @@ import ch.nokillswit.catalog.DataOrigin
 /** How many suggestions one key may have waiting; beyond it a call is a `409`, so one runaway agent cannot bury the reviewers. */
 const val MAX_PENDING_PER_KEY = 2_000
 
-enum class SuggestionKind { DESCRIPTION, ORIGIN, ORIGIN_NOTE, CLASSIFICATION }
+/** [LINK] is stored from the step that suggests links on; the list already speaks it. */
+enum class SuggestionKind { DESCRIPTION, ORIGIN, ORIGIN_NOTE, CLASSIFICATION, LINK }
 
 enum class SuggestionAction { SET, CLEAR, ADD, REMOVE }
 
@@ -41,3 +48,60 @@ data class SuggestedClassification(override val assetId: UInt, val classificatio
  * catalog now says the same. [pending] is what the key has waiting afterwards, out of [limit].
  */
 data class SuggestOutcome(val suggested: Int, val unchanged: Int, val withdrawn: Int, val pending: Int, val limit: Int)
+
+/**
+ * Whether a PENDING suggestion could be approved now, computed from the catalog every time and never stored (the one definition is
+ * `SUGGESTION_CONDITION` in `SuggestionReads.kt`; the first that holds wins, in this order of seriousness):
+ * - [ASSET_REMOVED] the asset (for a link, either end) is no longer active;
+ * - [CLASSIFICATION_GONE] the classification was deleted;
+ * - [ALREADY_SO] the catalog already says it;
+ * - [CHANGED_SINCE] a text or an origin changed after the suggestion was made, so it would replace something else;
+ * - [RIVAL] another pending suggestion is about the same fact of the same asset; only another key's row can be, because a key has
+ *   one pending row per fact. A revoked key's row still is one;
+ * - [OK] none of those.
+ */
+enum class SuggestionCondition { OK, ASSET_REMOVED, CLASSIFICATION_GONE, ALREADY_SO, CHANGED_SINCE, RIVAL }
+
+/** The confirmed value of the field a text or origin suggestion would replace, as it is now; both null for the other kinds. */
+@Serializable
+data class SuggestionCurrent(val text: String?, val origin: DataOrigin?)
+
+/** The key that made a suggestion; [revoked] keys keep their pending suggestions. */
+@Serializable
+data class SuggestionClient(val id: UInt, val name: String, val revoked: Boolean)
+
+/**
+ * One suggestion as a reviewer sees it. [asset] and [target] are where things are NOW (a rename is followed); [suggestedPath] and
+ * [suggestedTargetPath] are where they were when it was suggested. A suggestion whose asset left the catalog with its database is
+ * in no list at all; a link's [target] is null when the other end is gone, and the remembered path says where it was. [table] is a
+ * column's table, for grouping, null for a table or a schema. The link fields are null for every other kind.
+ */
+@Serializable
+data class SuggestionResponse(
+    val id: UInt,
+    val status: SuggestionStatus,
+    val kind: SuggestionKind,
+    val action: SuggestionAction,
+    val asset: AssetRef,
+    val table: AssetRef?,
+    val suggestedPath: String,
+    val suggestedTargetPath: String?,
+    val text: String?,
+    val origin: DataOrigin?,
+    val classification: ClassificationRef?,
+    val linkKind: LinkKind?,
+    val target: AssetRef?,
+    val transformation: LinkTransformation?,
+    val linkId: UInt?,
+    val current: SuggestionCurrent,
+    val condition: SuggestionCondition?,
+    val assetRevision: Long,
+    val client: SuggestionClient,
+    val createdAt: Long,
+    val decidedByName: String?,
+    val decidedAt: Long?,
+    val reason: String?,
+    val edited: Boolean,
+)
+
+typealias SuggestionPage = PageResponse<SuggestionResponse>
