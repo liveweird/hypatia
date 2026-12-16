@@ -26,6 +26,7 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   server can get the password. Decide whether to refuse it or to warn in the form.
 - [new] **More versions in the tests.** MySQL is tested on 8.4 and MariaDB on 11.8 only.
 - [new] **A limit on notices from PostgreSQL.** A hostile server can send any number of them, and the driver keeps them in memory.
+- [new] **A failed import without empty tables.** The result of one shows a summary of zeros and "Nothing changed" under the error.
 
 ## Metadata
 
@@ -41,6 +42,7 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Operations
 
+- [new] **Quiet when a browser leaves.** A request the browser gave up on is logged as an unhandled error.
 - [new] **Telemetry panel** for administrators, as Toadie has.
 - [new] **Network policies** for Kubernetes: only the app reaches PostgreSQL, only the ingress reaches the app.
 - [new] **Remove deleted databases for good** after a time. Their rows stay, and a catalog that lost many large ones gets slower.

@@ -77,6 +77,8 @@ own ones are stored.
 An import brings a whole snapshot (`connectors/SchemaSnapshot.kt`) from one of two sources and treats both the same:
 
 - **Connection**: a `SchemaConnector` per engine reads the system catalog. It reads structure only, in a read-only session with time limits.
+  PostgreSQL spells out indexes and checks as they are now and not as the snapshot has them, so a table dropped meanwhile can fail the
+  read. The connector asks about the imported schemas only and starts over, three attempts in all.
 - **Document**: the same structure as JSON, over REST or the MCP tool `import_schema`. It speaks for the schemas it contains; with
   `complete` it speaks for the whole database, and what it leaves out becomes REMOVED.
 

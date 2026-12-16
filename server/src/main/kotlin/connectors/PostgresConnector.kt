@@ -4,6 +4,7 @@ import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.KeyKind
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.catalog.TlsMode
+import org.slf4j.LoggerFactory
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.sql.Connection
@@ -19,6 +20,7 @@ import javax.net.ssl.SSLException
  * extension owns are left out.
  */
 class PostgresConnector : SchemaConnector {
+    private val logger = LoggerFactory.getLogger(javaClass)
     override val engine = DatabaseEngine.POSTGRESQL
 
     override fun test(target: ConnectionTarget): ServerFacts = connected(target) { connection ->
@@ -26,7 +28,23 @@ class PostgresConnector : SchemaConnector {
         ServerFacts(connection.version(), schemas.map { it.name })
     }
 
-    override fun read(target: ConnectionTarget): List<SchemaSnapshot> = connected(target) { connection ->
+    /**
+     * PostgreSQL writes out the definition of an index or a check from how things are now, not from the snapshot, and answers with an
+     * internal error when the table was dropped since. Another attempt no longer sees that table.
+     */
+    override fun read(target: ConnectionTarget): List<SchemaSnapshot> {
+        repeat(ATTEMPTS - 1) { attempt ->
+            try {
+                return readOnce(target)
+            } catch (e: ConnectorException) {
+                if ((e.cause as? SQLException)?.sqlState != INTERNAL_ERROR) throw e
+                logger.info("Reading PostgreSQL again after attempt {} of {} met an internal error", attempt + 1, ATTEMPTS)
+            }
+        }
+        return readOnce(target)
+    }
+
+    private fun readOnce(target: ConnectionTarget): List<SchemaSnapshot> = connected(target) { connection ->
         val counter = ReadCounter()
         PostgresCatalogReader(connection, connection.schemas(target, counter), counter).read()
     }
@@ -95,6 +113,8 @@ class PostgresConnector : SchemaConnector {
     }
 
     private companion object {
+        const val ATTEMPTS = 3
+        const val INTERNAL_ERROR = "XX000"
         const val CONNECT_SECONDS = 10
         const val LOGIN_SECONDS = 15
         const val STATEMENT_SECONDS = 60
@@ -111,6 +131,9 @@ class PostgresConnector : SchemaConnector {
 /** One character more than is kept shows that there was more. */
 private const val SENT_COMMENT = SchemaLimits.MAX_COMMENT + 1
 private const val SENT_EXPRESSION = SchemaLimits.MAX_EXPRESSION + 1
+
+/** A view's query of more characters is left alone. */
+private const val MAX_RULE = 1_000_000
 
 /** The driver's state when the server has no TLS, or asks for a way to sign in that `requireAuth` forbids. */
 private const val CONNECTION_REJECTED = "08004"
@@ -131,6 +154,80 @@ private fun SQLException.problem(): ConnectionProblem {
     }
 }
 
+/**
+ * The statements about the tables of [schemas] and of no other: what happens elsewhere in the database at the same time is none of an
+ * import's business, and could fail it.
+ */
+private class PostgresQueries(schemas: List<SchemaSnapshot>) {
+    private val oids = schemas.joinToString { checkNotNull(it.externalId).toLong().toString() }.ifEmpty { "0" }
+
+    /** Relations people made: tables, views and foreign tables, without partitions and without an extension's own. */
+    private val ownRelations = """
+        FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.oid IN ($oids)
+       WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition
+         AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
+                          WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')"""
+
+    val tables = """
+      SELECT c.oid, c.relnamespace AS schema_oid, c.relname AS name, c.relkind::text AS relkind,
+             left(obj_description(c.oid, 'pg_class'), $SENT_COMMENT) AS comment,
+             CASE WHEN c.relkind IN ('r', 'p', 'm') AND c.reltuples >= 0 THEN c.reltuples::bigint END AS row_estimate
+      $ownRelations
+       ORDER BY n.nspname, c.relname"""
+
+    // A domain is described by the type under it: `base` is the domain's base type, and its modifier when the column has none.
+    val columns = """
+      SELECT a.attrelid AS table_oid, a.attnum AS position, a.attname AS name, a.atttypid AS type_oid,
+             format_type(a.atttypid, a.atttypmod) AS data_type, format_type(a.atttypid, NULL) AS type_name,
+             base.typname AS base_name, base.typlen AS fixed_length,
+             CASE WHEN a.atttypmod = -1 THEN t.typtypmod ELSE a.atttypmod END AS modifier,
+             a.attnotnull AS not_null, a.attgenerated::text AS generated, a.attidentity::text AS identity,
+             left(pg_get_expr(def.adbin, def.adrelid), $SENT_EXPRESSION) AS default_expression,
+             left(col_description(a.attrelid, a.attnum), $SENT_COMMENT) AS comment,
+             (SELECT pg_encoding_max_length(d.encoding) FROM pg_catalog.pg_database d WHERE d.datname = current_database())
+               AS bytes_per_char
+        FROM pg_catalog.pg_attribute a
+        JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+        JOIN pg_catalog.pg_type base ON base.oid = CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.oid END
+        LEFT JOIN pg_catalog.pg_attrdef def ON def.adrelid = a.attrelid AND def.adnum = a.attnum
+       WHERE a.attnum > 0 AND NOT a.attisdropped AND a.attrelid IN (SELECT c.oid $ownRelations)
+       ORDER BY a.attrelid, a.attnum"""
+
+    // conparentid = 0 leaves out the copies PostgreSQL makes of a partitioned table's constraints. NOT NULL constraints
+    // (contype n, PostgreSQL 18) are already on the column.
+    val constraints = """
+      SELECT con.conrelid AS table_oid, con.conname AS name, con.contype::text AS type, con.confrelid AS target_oid,
+             CASE WHEN con.contype = 'c' THEN left(pg_get_constraintdef(con.oid), $SENT_EXPRESSION) END AS definition,
+             ARRAY(SELECT a.attname::text FROM unnest(con.conkey) WITH ORDINALITY k(num, n)
+                     JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.num ORDER BY k.n) AS columns,
+             ARRAY(SELECT a.attname::text FROM unnest(con.confkey) WITH ORDINALITY k(num, n)
+                     JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.num ORDER BY k.n)
+               AS target_columns
+        FROM pg_catalog.pg_constraint con
+       WHERE con.contype IN ('p', 'u', 'c', 'f') AND con.conparentid = 0 AND con.conrelid IN (SELECT c.oid $ownRelations)
+       ORDER BY con.conrelid, con.conname"""
+
+    val indexes = """
+      SELECT i.indrelid AS table_oid, ic.relname AS name, i.indisunique AS is_unique,
+             -- From the access method on: the text before it repeats names that change when the table is renamed.
+             left(regexp_replace(pg_get_indexdef(i.indexrelid), '^CREATE.*? USING ', ''), $SENT_EXPRESSION) AS definition,
+             ARRAY(SELECT a.attname::text FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(num, n)
+                     JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.num
+                    WHERE k.n <= i.indnkeyatts ORDER BY k.n) AS columns
+        FROM pg_catalog.pg_index i
+        JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+       WHERE NOT i.indisprimary AND i.indrelid IN (SELECT c.oid $ownRelations)
+         AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint con WHERE con.conindid = i.indexrelid AND con.contype IN ('p', 'u'))
+       ORDER BY i.indrelid, ic.relname"""
+
+    val viewRules = """
+      SELECT r.ev_class AS view_oid, r.ev_action::text AS rule
+        FROM pg_catalog.pg_rewrite r
+       WHERE r.rulename = '_RETURN' AND r.ev_class IN (SELECT c.oid $ownRelations) AND length(r.ev_action::text) <= $MAX_RULE
+       ORDER BY 1"""
+}
+
 /** Reads the tables of [schemas] and everything that hangs off them, keyed by the catalog's own oids. */
 private class PostgresCatalogReader(
     private val connection: Connection,
@@ -145,12 +242,13 @@ private class PostgresCatalogReader(
         val columnsReferringOutside = HashSet<String>()
     }
 
+    private val queries = PostgresQueries(schemas)
     private val parts = LinkedHashMap<Long, TableParts>()
     private val schemaOfOid = schemas.associateBy { it.externalId }
 
     fun read(): List<SchemaSnapshot> {
         val tables = ArrayList<TableRow>()
-        connection.eachRow(TABLES_SQL) { row ->
+        connection.eachRow(queries.tables) { row ->
             val schema = schemaOfOid[row.getString("schema_oid")] ?: return@eachRow
             counter.count("tables", SchemaLimits.MAX_TABLES)
             parts[row.getLong("oid")] = TableParts(schema.name, counter.name(row.getString("name")))
@@ -187,7 +285,7 @@ private class PostgresCatalogReader(
     /** The columns that are read, by the oid of their type. */
     private fun readColumns(): Map<Long, List<ColumnSnapshot>> {
         val byType = HashMap<Long, ArrayList<ColumnSnapshot>>()
-        connection.eachRow(COLUMNS_SQL) { row ->
+        connection.eachRow(queries.columns) { row ->
             val table = parts[row.getLong("table_oid")] ?: return@eachRow
             counter.count("columns", SchemaLimits.MAX_COLUMNS)
             val generated = !row.getString("generated").isNullOrBlank()
@@ -235,7 +333,7 @@ private class PostgresCatalogReader(
     }
 
     private fun readConstraints() {
-        connection.eachRow(CONSTRAINTS_SQL) { row ->
+        connection.eachRow(queries.constraints) { row ->
             val table = parts[row.getLong("table_oid")] ?: return@eachRow
             val name = counter.name(row.getString("name"))
             val columns = row.names("columns")
@@ -256,7 +354,7 @@ private class PostgresCatalogReader(
     }
 
     private fun readIndexes() {
-        connection.eachRow(INDEXES_SQL) { row ->
+        connection.eachRow(queries.indexes) { row ->
             val table = parts[row.getLong("table_oid")] ?: return@eachRow
             counter.count("keys and indexes", SchemaLimits.MAX_KEYS)
             val kind = if (row.getBoolean("is_unique")) KeyKind.UNIQUE else KeyKind.INDEX
@@ -281,7 +379,7 @@ private class PostgresCatalogReader(
             val byPosition = names.getOrPut(column.table) { source.columns.associate { checkNotNull(it.externalId).toInt() to it.name } }
             return byPosition[column.position]?.let { ColumnName(TableName(source.schema, source.name), it) }
         }
-        connection.eachRow(VIEW_RULES_SQL, RULES_AT_ONCE) { row ->
+        connection.eachRow(queries.viewRules, RULES_AT_ONCE) { row ->
             val view = parts[row.getLong("view_oid")] ?: return@eachRow
             val sources = counter.columnSources(postgresColumnOrigins(row.getString("rule")), ::named)
             view.columns.replaceAll { column -> sources[checkNotNull(column.externalId).toInt()]?.let(column::withSources) ?: column }
@@ -300,21 +398,6 @@ private class PostgresCatalogReader(
         )
         val KEY_KINDS = mapOf("p" to KeyKind.PRIMARY_KEY, "u" to KeyKind.UNIQUE, "c" to KeyKind.CHECK)
 
-        /** Relations people made: tables, views and foreign tables, without partitions and without an extension's own. */
-        const val OWN_RELATIONS = """
-            FROM pg_catalog.pg_class c
-            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
-           WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition
-             AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
-                              WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')"""
-
-        const val TABLES_SQL = """
-          SELECT c.oid, c.relnamespace AS schema_oid, c.relname AS name, c.relkind::text AS relkind,
-                 left(obj_description(c.oid, 'pg_class'), $SENT_COMMENT) AS comment,
-                 CASE WHEN c.relkind IN ('r', 'p', 'm') AND c.reltuples >= 0 THEN c.reltuples::bigint END AS row_estimate
-          $OWN_RELATIONS
-           ORDER BY n.nspname, c.relname"""
-
         /** The values of every type that comes down to an enumeration: itself, an array or a domain of it, or any mix of these. */
         const val ENUMERATIONS_SQL = """
           WITH RECURSIVE under (type_oid, oid) AS (
@@ -326,51 +409,6 @@ private class PostgresCatalogReader(
           SELECT u.type_oid, e.enumlabel::text AS value FROM under u JOIN pg_catalog.pg_enum e ON e.enumtypid = u.oid
            ORDER BY u.type_oid, e.enumsortorder"""
 
-        // A domain is described by the type under it: `base` is the domain's base type, and its modifier when the column has none.
-        const val COLUMNS_SQL = """
-          SELECT a.attrelid AS table_oid, a.attnum AS position, a.attname AS name, a.atttypid AS type_oid,
-                 format_type(a.atttypid, a.atttypmod) AS data_type, format_type(a.atttypid, NULL) AS type_name,
-                 base.typname AS base_name, base.typlen AS fixed_length,
-                 CASE WHEN a.atttypmod = -1 THEN t.typtypmod ELSE a.atttypmod END AS modifier,
-                 a.attnotnull AS not_null, a.attgenerated::text AS generated, a.attidentity::text AS identity,
-                 left(pg_get_expr(def.adbin, def.adrelid), $SENT_EXPRESSION) AS default_expression,
-                 left(col_description(a.attrelid, a.attnum), $SENT_COMMENT) AS comment,
-                 (SELECT pg_encoding_max_length(d.encoding) FROM pg_catalog.pg_database d WHERE d.datname = current_database())
-                   AS bytes_per_char
-            FROM pg_catalog.pg_attribute a
-            JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
-            JOIN pg_catalog.pg_type base ON base.oid = CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.oid END
-            LEFT JOIN pg_catalog.pg_attrdef def ON def.adrelid = a.attrelid AND def.adnum = a.attnum
-           WHERE a.attnum > 0 AND NOT a.attisdropped AND a.attrelid IN (SELECT c.oid $OWN_RELATIONS)
-           ORDER BY a.attrelid, a.attnum"""
-
-        // conparentid = 0 leaves out the copies PostgreSQL makes of a partitioned table's constraints. NOT NULL constraints
-        // (contype n, PostgreSQL 18) are already on the column.
-        const val CONSTRAINTS_SQL = """
-          SELECT con.conrelid AS table_oid, con.conname AS name, con.contype::text AS type, con.confrelid AS target_oid,
-                 CASE WHEN con.contype = 'c' THEN left(pg_get_constraintdef(con.oid), $SENT_EXPRESSION) END AS definition,
-                 ARRAY(SELECT a.attname::text FROM unnest(con.conkey) WITH ORDINALITY k(num, n)
-                         JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.num ORDER BY k.n) AS columns,
-                 ARRAY(SELECT a.attname::text FROM unnest(con.confkey) WITH ORDINALITY k(num, n)
-                         JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.num ORDER BY k.n)
-                   AS target_columns
-            FROM pg_catalog.pg_constraint con
-           WHERE con.contype IN ('p', 'u', 'c', 'f') AND con.conrelid <> 0 AND con.conparentid = 0
-           ORDER BY con.conrelid, con.conname"""
-
-        const val INDEXES_SQL = """
-          SELECT i.indrelid AS table_oid, ic.relname AS name, i.indisunique AS is_unique,
-                 -- From the access method on: the text before it repeats names that change when the table is renamed.
-                 left(regexp_replace(pg_get_indexdef(i.indexrelid), '^CREATE.*? USING ', ''), $SENT_EXPRESSION) AS definition,
-                 ARRAY(SELECT a.attname::text FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(num, n)
-                         JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.num
-                        WHERE k.n <= i.indnkeyatts ORDER BY k.n) AS columns
-            FROM pg_catalog.pg_index i
-            JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
-           WHERE NOT i.indisprimary
-             AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint con WHERE con.conindid = i.indexrelid AND con.contype IN ('p', 'u'))
-           ORDER BY i.indrelid, ic.relname"""
-
         const val VIEW_SOURCES_SQL = """
           SELECT DISTINCT r.ev_class AS view_oid, d.refobjid AS source_oid
             FROM pg_catalog.pg_rewrite r
@@ -379,14 +417,7 @@ private class PostgresCatalogReader(
             JOIN pg_catalog.pg_class v ON v.oid = r.ev_class AND v.relkind IN ('v', 'm')
            ORDER BY 1, 2"""
 
-        /** The query of a view as PostgreSQL runs it. One of more characters is left alone. */
-        const val MAX_RULE = 1_000_000
         const val RULES_AT_ONCE = 8
-        const val VIEW_RULES_SQL = """
-          SELECT r.ev_class AS view_oid, r.ev_action::text AS rule
-            FROM pg_catalog.pg_rewrite r
-           WHERE r.rulename = '_RETURN' AND r.ev_class IN (SELECT c.oid $OWN_RELATIONS) AND length(r.ev_action::text) <= $MAX_RULE
-           ORDER BY 1"""
     }
 }
 

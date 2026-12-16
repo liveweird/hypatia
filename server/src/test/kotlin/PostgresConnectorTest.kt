@@ -15,9 +15,12 @@ import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableName
 import ch.nokillswit.connectors.TableSnapshot
 import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.net.ServerSocket
+import java.sql.Connection
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -236,6 +239,54 @@ class PostgresConnectorTest {
         assertEquals(emptySet(), read().table("hr", "badge").columnsReferringOutside)
     }
 
+    /** Reads [schemas] while another session has dropped `busy.gone` and not committed yet; [meanwhile] can end that session's work. */
+    private fun readDuringDrop(schemas: List<String>, meanwhile: (Connection) -> Unit): Map<String, SchemaSnapshot> {
+        source.execute(
+            "CREATE SCHEMA busy",
+            "CREATE TABLE busy.gone (id int PRIMARY KEY, name text DEFAULT lower('X') CHECK (name <> ''))",
+            "CREATE INDEX gone_lower ON busy.gone (lower(name)) WHERE id > 0",
+            "CREATE TABLE busy.stays (id int PRIMARY KEY)",
+            "CREATE SCHEMA calm",
+            "CREATE TABLE calm.kept (id int PRIMARY KEY)",
+        )
+        source.admin().use { other ->
+            other.autoCommit = false
+            other.createStatement().use { it.execute("DROP TABLE busy.gone") }
+            val reading = CompletableFuture.supplyAsync { read(schemas) }
+            meanwhile(other)
+            return reading.get(20, TimeUnit.SECONDS)
+        }
+    }
+
+    private fun awaitBlockedReader() = source.admin().use { connection ->
+        val blocked = "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'hypatia' AND datname = current_database() " +
+            "AND wait_event_type = 'Lock'"
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+        connection.createStatement().use { statement ->
+            while (statement.executeQuery(blocked).use { it.next() && it.getInt(1) == 0 }) {
+                check(System.nanoTime() < deadline) { "the reader never waited for the table that is being dropped" }
+                Thread.sleep(20)
+            }
+        }
+    }
+
+    @Test
+    fun `a table dropped in a schema that is not imported does not concern the import`() {
+        val read = readDuringDrop(listOf("calm")) { }
+
+        assertEquals(listOf("kept"), read.getValue("calm").tables.map { it.name })
+    }
+
+    @Test
+    fun `a table dropped while its schema is read makes the reader start over`() {
+        val read = readDuringDrop(listOf("busy")) { other ->
+            awaitBlockedReader()
+            other.commit()
+        }
+
+        assertEquals(listOf("stays"), read.getValue("busy").tables.map { it.name })
+    }
+
     @Test
     fun `reading leaves the database as it was and keeps no row`() {
         source.buildStore()
@@ -326,6 +377,35 @@ class PostgresConnectorTest {
             assertEquals(ConnectionProblem.TLS_FAILED, problem, "which is what to change")
             assertFalse(PostgresTestSupport.password in sent.get(10, TimeUnit.SECONDS).decodeToString())
         }
+    }
+
+    /** How often a server that refuses everybody with the state [code] is asked. */
+    private fun attemptsAgainst(code: String): Int = ServerSocket(0).use { server ->
+        val attempts = AtomicInteger()
+        thread(isDaemon = true) {
+            runCatching {
+                while (true) server.accept().use { client ->
+                    attempts.incrementAndGet()
+                    val input = DataInputStream(client.getInputStream())
+                    input.readNBytes(input.readInt() - Int.SIZE_BYTES)
+                    val fields = "SFATAL\u0000VFATAL\u0000C$code\u0000Mno\u0000\u0000".toByteArray()
+                    DataOutputStream(client.getOutputStream()).run {
+                        writeByte('E'.code)
+                        writeInt(fields.size + Int.SIZE_BYTES)
+                        write(fields)
+                        flush()
+                    }
+                }
+            }
+        }
+        assertFailsWith<ConnectorException> { connector.read(source.target(portNumber = server.localPort, hostName = "127.0.0.1")) }
+        attempts.get()
+    }
+
+    @Test
+    fun `only an internal error is tried again, and not for ever`() {
+        assertEquals(3, attemptsAgainst("XX000"))
+        assertEquals(1, attemptsAgainst("28P01"), "a wrong password stays wrong")
     }
 
     @Test
