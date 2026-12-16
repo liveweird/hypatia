@@ -18,6 +18,14 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **More connectors**: SQL Server, Oracle, MongoDB.
 - [new] **Column lineage of ClickHouse views.** They bring lineage between tables only: ClickHouse returns a view's query as it was
   typed, so reading its columns takes a real SQL parser.
+- [new] **Computed columns of recursive queries.** What the further rounds of a recursive common table expression do to a value is not seen,
+  so `n + 1` can show as copied as is.
+- [new] **An hour for scheduled imports.** A schedule counts from the moment it was set, so nobody can choose the hour and it moves when the
+  clocks change.
+- [new] **MySQL passwords over unverified TLS.** With `caching_sha2_password` and a certificate that is not verified, an impostor of the
+  server can get the password. Decide whether to refuse it or to warn in the form.
+- [new] **More versions in the tests.** MySQL is tested on 8.4 and MariaDB on 11.8 only.
+- [new] **A limit on notices from PostgreSQL.** A hostile server can send any number of them, and the driver keeps them in memory.
 
 ## Metadata
 
