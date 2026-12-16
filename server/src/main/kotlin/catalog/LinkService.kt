@@ -54,8 +54,11 @@ class LinkService(private val database: R2dbcDatabase) {
     }
 
     /**
-     * Creates every link or none and returns their ids, in order. A link that exists already is a `409`, or left as it is and out of
-     * the result with [skipExisting].
+     * Creates every link or none and returns their ids, in the order of the requests. A link that exists already (in the database
+     * or earlier in the same call) is a `409`, or left as it is and out of the result with [skipExisting]. Every link is judged
+     * in the order of the requests, so the first that cannot be made is the one that is named; they are then inserted in the order
+     * of their edges (kind, source, target), as an approval of suggested links does (`applyLinks`), so that two writers of
+     * overlapping edges meet in one order and never wait for each other in a circle (`.claude/docs/persistence.md`).
      */
     suspend fun create(
         requests: List<LinkRequest>,
@@ -68,12 +71,18 @@ class LinkService(private val database: R2dbcDatabase) {
             val ids = links.flatMapTo(LinkedHashSet()) { listOf(it.sourceId, it.targetId) }
             shareDatabasesOf(ids)
             val ends = assetRefs(ids)
-            links.mapNotNull { link ->
+            val seen = HashSet<Triple<LinkKind, UInt, UInt>>()
+            val wanted = links.withIndex().filter { (_, link) ->
                 linkProblem(link, ends)?.let { throw BadRequestException(it) }
-                val conflict = existingLinkConflict(link)
+                val repeated = !seen.add(Triple(link.kind, link.sourceId, link.targetId))
+                val conflict = existingLinkConflict(link) ?: DUPLICATE_LINK.takeIf { repeated }
                 if (conflict != null && !skipExisting) throw ConflictException(conflict)
-                if (conflict == null) insertLink(events, link, ends, provenance, actingUserId) else null
+                conflict == null
             }
+            wanted.sortedWith(compareBy({ it.value.kind }, { it.value.sourceId }, { it.value.targetId }))
+                .map { (index, link) -> index to insertLink(events, link, ends, provenance, actingUserId) }
+                .sortedBy { it.first }
+                .map { it.second }
         }
     }
 

@@ -135,7 +135,7 @@ private data class Content(
 )
 
 private fun Proposal.refusedBy(rejection: Rejection) =
-    SuggestionRefusal(assetId, kind, subject, rejection.reason, rejection.rejectedAt)
+    SuggestionRefusal(assetId, kind, action, subject, rejection.reason, rejection.rejectedAt)
 
 /** The text that is part of what a rejection is about: none for a link, whose note is not (the link is what was said no to). */
 private fun Proposal.contentText() = text.takeUnless { kind == SuggestionKind.LINK }
@@ -147,24 +147,28 @@ private class Plan(
     val inserts: List<Pair<Proposal, String?>>,
     val deletes: List<UInt>,
     val unchanged: Int,
+    val alreadyWaiting: Int,
     val withdrawn: Int,
     val refused: List<SuggestionRefusal>,
 )
 
 /**
  * Stores [facts] as suggestions of the key [clientId] (its service account is [suggestedBy]), or refuses the whole call: `404` names
- * an asset that is not active (or a link that is not there, or whose end is not active), `400` an unknown classification, a text that
- * would be refused when typed by hand or a link that cannot join its ends, `409` a link to remove that the database declares and a
- * call that would leave the key with more than [maxPending] suggestions waiting (a call that does not add to what is waiting is
- * never refused, even over the cap). A fact that a person rejected before, with the same content, is not stored and comes back in
- * [SuggestOutcome.refused] item by item, never as an error. Two facts about the same thing in one call count as one: the
- * later wins. Locks, in this order: the databases of every asset the call names (both ends of a link) `FOR SHARE`, the key's advisory
- * lock, the key's pending rows of the facts in the call `FOR UPDATE` in id order (`.claude/docs/persistence.md`). A link row is
- * never locked: a link to remove is read, its databases shared, and read again.
+ * an asset that is not active (or a link that is not there), `400` an unknown classification, a link to remove whose end is not
+ * active (named by its path), a text that would be refused when typed by hand or a link that cannot join its ends, `409` a link to
+ * remove that the database declares and a call that would leave the key with more than [maxPending] suggestions waiting (a call that
+ * does not add to what is waiting is never refused, even over the cap). A fact that a person rejected before, with the same content,
+ * is not stored and comes back in [SuggestOutcome.refused] item by item, never as an error. Two facts about the same thing in one
+ * call count as one: the later wins, except for the same link to add, where the first does (`LinkService.create` inserts the first
+ * and skips the second). Locks, in this order: the databases of every asset the call names (both ends of a link) `FOR SHARE`, the
+ * key's advisory lock, the key's pending rows of the facts in the call `FOR UPDATE` in id order (`.claude/docs/persistence.md`). A
+ * link row is never locked: a link to remove is read, its databases shared, and read again.
  */
 internal suspend fun storeSuggestions(clientId: UInt, suggestedBy: UInt, facts: List<SuggestedFact>, maxPending: Int): SuggestOutcome {
     val metadata = facts.filterIsInstance<SuggestedMetadata>().map(SuggestedMetadata::toProposal)
+    // The same edge twice in one call: the first wins, as in `LinkService.create` (the later of two facts about one thing wins).
     val additions = facts.filterIsInstance<SuggestedLink>().map { it.link.normalized() }
+        .distinctBy { Triple(it.kind, it.sourceId, it.targetId) }
     val removals = removableLinks(facts.filterIsInstance<SuggestedLinkRemoval>())
     val assetIds = LinkedHashSet<UInt>()
     metadata.mapTo(assetIds) { it.assetId }
@@ -185,7 +189,9 @@ internal suspend fun storeSuggestions(clientId: UInt, suggestedBy: UInt, facts: 
         throw ConflictException("A key may have at most $maxPending suggestions waiting; this call would leave $pendingAfter")
     }
     write(clientId, suggestedBy, plan, paths)
-    return SuggestOutcome(plan.inserts.size, plan.unchanged, plan.withdrawn, pendingAfter, maxPending, plan.refused)
+    return SuggestOutcome(
+        plan.inserts.size, plan.unchanged, plan.withdrawn, pendingAfter, maxPending, plan.refused, plan.alreadyWaiting,
+    )
 }
 
 /**
@@ -328,6 +334,7 @@ private fun plan(
     val deletes = ArrayList<UInt>()
     val refused = ArrayList<SuggestionRefusal>()
     var unchanged = 0
+    var alreadyWaiting = 0
     var withdrawn = 0
     for (proposal in wanted) {
         val waiting = pending[proposal.fact]
@@ -341,14 +348,14 @@ private fun plan(
             }
             already -> unchanged++
             rejection != null -> refused += proposal.refusedBy(rejection)
-            waiting != null && waiting.sameAs(proposal) -> unchanged++
+            waiting != null && waiting.sameAs(proposal) -> alreadyWaiting++
             else -> {
                 waiting?.let { deletes += it.id }
                 inserts += proposal to present.hashes[proposal.kind]
             }
         }
     }
-    return Plan(inserts, deletes, unchanged, withdrawn, refused)
+    return Plan(inserts, deletes, unchanged, alreadyWaiting, withdrawn, refused)
 }
 
 private suspend fun write(clientId: UInt, suggestedBy: UInt, plan: Plan, paths: Map<UInt, String>) {

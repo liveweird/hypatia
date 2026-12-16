@@ -32,7 +32,7 @@ import java.io.IOException
 internal const val MCP_SERVER_NAME = "hypatia"
 
 /** The tool-catalogue version — bump when a tool's shape/behavior changes, never on a patch fix. */
-internal const val MCP_SERVER_VERSION = "1"
+internal const val MCP_SERVER_VERSION = "2"
 
 /** One deadline over receive + tool execution (a schema import can run long). */
 internal const val MCP_REQUEST_TIMEOUT_MILLIS = 30_000L
@@ -54,7 +54,7 @@ internal const val MCP_MAX_BATCH_SIZE = 64
  * authenticates FIRST (`authenticateIntegration` in Integration.kt, before any admission permit) and hands the principal in; the
  * whole receive+tool-run then gets its own, longer [MCP_REQUEST_TIMEOUT_MILLIS] budget, since a schema import is a legitimate
  * slow tool call. Every tool is registered for every key regardless of scope, so `tools/list` shows the same catalogue for every
- * key; a `read`-scope key calling a write tool is refused inside `guarded` (`FORBIDDEN`, audited `integration.scope_denied`).
+ * key; a key whose scope ranks below what a tool needs is refused inside `guarded` (`FORBIDDEN`, audited `integration.scope_denied`).
  */
 internal suspend fun ApplicationCall.respondIntegrationMcp(
     principal: IntegrationClientPrincipal,

@@ -195,7 +195,7 @@ export async function createClient(
   request: APIRequestContext,
   token: string,
   name: string,
-  scope: "read" | "write",
+  scope: "read" | "write" | "trusted",
 ): Promise<{ id: number; apiKey: string }> {
   const created = await request.post("/api/v1/integration-clients", { headers: bearer(token), data: { name, scope } });
   expect(created.status(), "create the integration client").toBe(201);

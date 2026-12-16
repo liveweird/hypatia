@@ -70,13 +70,15 @@ Send its structure as a document, in the UI or over the API (`POST /api/v1/datab
 
 ### Connect an agent
 
-Set `INTEGRATION_ENABLED=true` (the compose stack does), create a key with the `write` scope under **Integration clients**, and:
+Set `INTEGRATION_ENABLED=true` (the compose stack does), create a key under **Integration clients**, and:
 
 ```sh
 claude mcp add --transport http hypatia http://localhost:8092/integration/mcp --header "Authorization: Bearer <key>"
 ```
 
 Then ask, for example: *read the docs in this repository and describe the tables of the shop database in Hypatia*.
+
+A key is **Read**, **Write, with approval** (what the agent enters about assets and links through descriptions, origins, classifications and links waits until a person approves it) or **Write, without approval** (it applies at once). Importing a schema works with either write key and is never reviewed: it applies at once, with the comments, foreign keys and lineage it carries.
 
 ## Configuration
 

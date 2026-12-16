@@ -138,7 +138,7 @@ describe("IntegrationClients page", () => {
     expect(screen.getByText("2 total")).toBeInTheDocument();
     const table = screen.getByRole("table");
     expect(within(table).getByText("Read")).toBeInTheDocument();
-    expect(within(table).getByText("Write")).toBeInTheDocument();
+    expect(within(table).getByText("Write, with approval")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/integration-clients?page=1&pageSize=20",
       expect.any(Object),
@@ -168,7 +168,10 @@ describe("IntegrationClients page", () => {
     expect(JSON.parse((post?.[1] as RequestInit).body as string)).toEqual({ name: "bi-export", scope: "read" });
   });
 
-  test("creates a client with the write scope after choosing it in the Select", async () => {
+  test.each([
+    ["Write, with approval", "write"],
+    ["Write, without approval", "trusted"],
+  ])("creates a client with the scope %s after choosing it in the Select", async (option, scope) => {
     serve();
     const user = userEvent.setup();
     renderWithProviders(<IntegrationClients />);
@@ -176,18 +179,19 @@ describe("IntegrationClients page", () => {
 
     await user.type(screen.getByLabelText("Client name"), "bi-export");
     await user.click(screen.getByLabelText("Scope", { selector: "input" }));
-    await user.click(await screen.findByRole("option", { name: "Write" }));
+    await user.click(await screen.findByRole("option", { name: option }));
     await user.click(screen.getByRole("button", { name: "Add client" }));
 
     await screen.findByText("API key for “bi-export” — shown only once");
     const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "POST");
-    expect(JSON.parse((post?.[1] as RequestInit).body as string)).toEqual({ name: "bi-export", scope: "write" });
+    expect(JSON.parse((post?.[1] as RequestInit).body as string)).toEqual({ name: "bi-export", scope });
   });
 
   test("every stored scope has its own badge", async () => {
     const all = [
       { ...CLIENTS[0], id: 11, name: "reader", scope: "read" as const },
       { ...CLIENTS[0], id: 12, name: "writer", scope: "write" as const },
+      { ...CLIENTS[0], id: 13, name: "truster", scope: "trusted" as const },
     ];
     fetchMock.mockImplementation(() =>
       Promise.resolve(jsonResponse(200, { items: all, page: 1, pageSize: 20, total: all.length })),
@@ -196,20 +200,33 @@ describe("IntegrationClients page", () => {
 
     await screen.findByText("writer");
     const table = screen.getByRole("table", { name: "Integration clients" });
-    const scopeOf = (name: string) => within(within(table).getByText(name).closest("tr")!).getAllByText(/^(Read|Write)$/);
+    const scopeOf = (name: string) => within(within(table).getByText(name).closest("tr")!).getAllByText(/^(Read|Write, with approval|Write, without approval)$/);
     expect(scopeOf("reader").map((el) => el.textContent)).toEqual(["Read"]);
-    expect(scopeOf("writer").map((el) => el.textContent)).toEqual(["Write"]);
+    expect(scopeOf("writer").map((el) => el.textContent)).toEqual(["Write, with approval"]);
+    expect(scopeOf("truster").map((el) => el.textContent)).toEqual(["Write, without approval"]);
   });
 
-  test("the create form offers only Read and Write, and the hint says what each may do", async () => {
+  test("the create form offers Read, Write with approval and Write without it, and the hint says what the chosen one may do", async () => {
     serve();
     const user = userEvent.setup();
     renderWithProviders(<IntegrationClients />);
     await screen.findByText("warehouse-sync");
 
-    expect(screen.getByText(/Read: the agent can look everything up/)).toBeInTheDocument();
+    expect(screen.getByText(/Read: the agent can look everything up and change nothing/)).toBeInTheDocument();
     await user.click(screen.getByLabelText("Scope", { selector: "input" }));
-    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual(["Read", "Write"]);
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "Read",
+      "Write, with approval",
+      "Write, without approval",
+    ]);
+
+    await user.click(screen.getByRole("option", { name: "Write, with approval" }));
+    expect(screen.getByText(/waits until a person approves it/)).toBeInTheDocument();
+    expect(screen.queryByText(/Read: the agent can look everything up/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByLabelText("Scope", { selector: "input" }));
+    await user.click(await screen.findByRole("option", { name: "Write, without approval" }));
+    expect(screen.getByText(/everything the agent enters applies at once/)).toBeInTheDocument();
   });
 
   test("a scope this build does not know shows its raw text in a neutral badge instead of crashing the page", async () => {

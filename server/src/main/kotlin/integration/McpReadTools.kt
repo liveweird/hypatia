@@ -27,6 +27,8 @@ import ch.nokillswit.infra.paging.SortField
 import ch.nokillswit.query.MAX_QUERY_LENGTH
 import ch.nokillswit.query.QueryService
 import ch.nokillswit.query.QueryServiceKey
+import ch.nokillswit.suggestions.SuggestionService
+import ch.nokillswit.suggestions.SuggestionServiceKey
 import ch.nokillswit.sync.SyncService
 import ch.nokillswit.sync.SyncServiceKey
 import io.ktor.server.application.Application
@@ -52,6 +54,7 @@ internal class IntegrationServices(
     val duplicates: DuplicateCandidateService,
     val queries: QueryService,
     val sync: SyncService,
+    val suggestionService: SuggestionService,
 )
 
 internal fun Application.integrationServices() = IntegrationServices(
@@ -62,6 +65,7 @@ internal fun Application.integrationServices() = IntegrationServices(
     duplicates = attributes[DuplicateCandidateServiceKey],
     queries = attributes[QueryServiceKey],
     sync = attributes[SyncServiceKey],
+    suggestionService = attributes[SuggestionServiceKey],
 )
 
 private val READ_ONLY = ToolAnnotations(readOnlyHint = true, idempotentHint = true)

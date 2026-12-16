@@ -186,7 +186,8 @@ class SuggestionQueueTest {
                 val first = rows(key).single()
 
                 val repeat = TestSuggestions.service.suggest(key, SuggestedDescription(email, "First wording"))
-                assertEquals(listOf(0, 1, 0), repeat.counts())
+                assertEquals(listOf(0, 0, 0), repeat.counts())
+                assertEquals(1, repeat.alreadyWaiting)
                 assertEquals(listOf(first.id), rows(key).map { it.id })
 
                 val correction = TestSuggestions.service.suggest(key, SuggestedDescription(email, "Better wording"))
@@ -305,7 +306,10 @@ class SuggestionQueueTest {
                 TestSuggestions.service.suggest(key, SuggestedDescription(email, "whole \uD83D\uDE00 emoji"))
                 assertEquals("whole \uD83D\uDE00 emoji", rows(key).single().text)
                 // PostgreSQL's md5 of what is stored is the one a repeat is compared with: nothing was lost on the way in.
-                assertEquals(1, TestSuggestions.service.suggest(key, SuggestedDescription(email, "whole \uD83D\uDE00 emoji")).unchanged)
+                assertEquals(
+                    1,
+                    TestSuggestions.service.suggest(key, SuggestedDescription(email, "whole \uD83D\uDE00 emoji")).alreadyWaiting,
+                )
             }
         }
     }
@@ -517,7 +521,7 @@ class SuggestionQueueTest {
         }
 
     @Test
-    fun `an identical repeat of an origin or a classification is unchanged and keeps its row`() = testApplication {
+    fun `an identical repeat of an origin or a classification is alreadyWaiting and keeps its row`() = testApplication {
         shop { shop ->
             key { key ->
                 val email = shop.column("customers.email")
@@ -531,7 +535,7 @@ class SuggestionQueueTest {
 
                 val repeat = TestSuggestions.service.suggest(key, *facts)
 
-                assertEquals(SuggestOutcome(0, 2, 0, 2, 2_000), repeat)
+                assertEquals(SuggestOutcome(0, 0, 0, 2, 2_000, alreadyWaiting = 2), repeat)
                 assertEquals(before.map { it.id }, rows(key).map { it.id })
             }
         }
@@ -567,7 +571,7 @@ class SuggestionQueueTest {
     }
 
     @Test
-    fun `a repeat after the field changed is still unchanged and keeps its old row and old base`() = testApplication {
+    fun `a repeat after the field changed is still alreadyWaiting and keeps its old row and old base`() = testApplication {
         shop { shop ->
             key { key ->
                 val email = shop.column("customers.email")
@@ -577,7 +581,8 @@ class SuggestionQueueTest {
                 shop.admin.annotateAsset(shop.asset("customers.email"), description = "Typed by a person")
                 val rerun = TestSuggestions.service.suggest(key, SuggestedDescription(email, "Proposed"))
 
-                assertEquals(listOf(0, 1, 0), rerun.counts())
+                assertEquals(listOf(0, 0, 0), rerun.counts())
+                assertEquals(1, rerun.alreadyWaiting)
                 val kept = rows(key).single()
                 assertEquals(first.id, kept.id)
                 assertEquals(md5(""), kept.baseHash)
@@ -601,7 +606,10 @@ class SuggestionQueueTest {
                 assertEquals(SuggestOutcome(1, 0, 0, 3, 2), over.suggest(key, SuggestedDescription(columns[0], "other text")))
                 shop.admin.annotateAsset(shop.asset("customers.name"), description = "text")
                 assertEquals(SuggestOutcome(0, 0, 1, 2, 2), over.suggest(key, SuggestedDescription(columns[1], "text")))
-                assertEquals(SuggestOutcome(0, 1, 0, 2, 2), over.suggest(key, SuggestedDescription(columns[2], "text")))
+                assertEquals(
+                    SuggestOutcome(0, 0, 0, 2, 2, alreadyWaiting = 1),
+                    over.suggest(key, SuggestedDescription(columns[2], "text")),
+                )
                 assertFailsWith<ConflictException> { over.suggest(key, SuggestedOrigin(columns[0], DataOrigin.COPIED)) }
             }
         }

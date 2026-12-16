@@ -219,14 +219,14 @@ class SuggestionLinkTest {
 
                     // The other order is the same fact: nothing new, and a call that names both stores one.
                     val again = first.suggest(link(LinkKind.DUPLICATES, low, high, note = "Same data"))
-                    assertEquals(listOf(0, 1), listOf(again.suggested, again.unchanged))
+                    assertEquals(listOf(0, 1), listOf(again.suggested, again.alreadyWaiting))
                     assertEquals(1, stored(first).size)
                     assertEquals(
                         1,
                         second.suggest(link(LinkKind.DUPLICATES, low, high), link(LinkKind.DUPLICATES, high, low)).suggested,
                     )
                     val sameContent = second.suggest(link(LinkKind.DUPLICATES, high, low))
-                    assertEquals(1, sameContent.unchanged)
+                    assertEquals(1, sameContent.alreadyWaiting)
 
                     // Another note is another content, so the two keys are rivals; the same one would not be.
                     assertEquals(
@@ -375,11 +375,12 @@ class SuggestionLinkTest {
                 assertTrue("comes from the database" in refused.message.orEmpty())
                 assertEquals(emptyList(), stored(key))
 
-                // An end that has left its database: a link to it cannot be added (400), and one to it cannot be taken away (404).
+                // An end that has left its database: a link to it cannot be added (400), nor one to it taken away (400, naming it).
                 val made = shop.admin.addLink(LinkKind.DERIVED_FROM, shop.id("order_totals.total"), shop.id("orders.total"))
                 shop.admin.dropTheView(shop.database.id)
                 assertFailsWith<BadRequestException> { key.suggest(link(LinkKind.REFERENCES, email, made.source.id)) }
-                assertFailsWith<NotFoundException> { key.suggest(SuggestedLinkRemoval(made.id)) }
+                val gone = assertFailsWith<BadRequestException> { key.suggest(SuggestedLinkRemoval(made.id)) }
+                assertEquals("${made.source.path} is no longer in its database", gone.message)
                 assertEquals(emptyList(), stored(key))
             }
         }

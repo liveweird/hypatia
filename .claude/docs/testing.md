@@ -275,7 +275,7 @@ Requirements for the tests of the catalog, the sync and the query language (the 
 - **Authorization.** Each route of the domain ships the guard-order test described in [authorization.md](authorization.md): `401`
   without a token, `403` before `400` for a non-admin on an admin route, `404` after the guard, and the saved-query hybrid
   (private row of another user is `404`, public row is `403`).
-- **MCP tools.** Each tool test pins its scope (a `read` key is `FORBIDDEN` on a write tool), that a write is attributed to the
+- **MCP tools.** Each tool test pins its scope (a `read` key is `FORBIDDEN` on a write tool; a test that applies an entry mints a `trusted` key, a `write` key suggests), that a write is attributed to the
   service account, its all-or-none behaviour and its audit events ([integration-api.md](integration-api.md)).
 - **Contract.** A route change edits `documentation.yaml` and regenerates `web/src/api/schema.ts` in the same commit; the conformance
   plugin fails the test that exercises a route the contract does not describe.

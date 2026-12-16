@@ -199,12 +199,37 @@ class McpToolsTest {
         withAuditCapture { capture ->
             val context = McpToolContext(principal(IntegrationScope.READ))
             var ran = false
-            val result = context.guarded("t", write = true) { ran = true; toolResult(buildJsonObject {}) }
+            val result = context.guarded("t", needs = IntegrationScope.WRITE) { ran = true; toolResult(buildJsonObject {}) }
             assertEquals("FORBIDDEN", code(result))
             assertTrue(ran.not(), "a scope-denied write tool must never run its block")
             val denied = assertNotNull(capture.events.find { it.message == "integration.scope_denied" })
             assertTrue(denied.hasKeyValue("tool", "t"))
+            assertTrue(denied.hasKeyValue("needs", "write"))
             assertTrue(capture.events.any { it.message == "integration.mcp_call" && it.hasKeyValue("ok", false) })
+        }
+    }
+
+    @Test
+    fun `a scope ranks below the ones after it and a tool needs at least its own`() = runBlocking {
+        suspend fun ran(scope: IntegrationScope, needs: IntegrationScope): Boolean {
+            var ran = false
+            McpToolContext(principal(scope)).guarded("t", needs = needs) { ran = true; toolResult(buildJsonObject {}) }
+            return ran
+        }
+        val expected = mapOf(
+            IntegrationScope.READ to setOf(IntegrationScope.READ),
+            IntegrationScope.WRITE to setOf(IntegrationScope.READ, IntegrationScope.WRITE),
+            IntegrationScope.TRUSTED to IntegrationScope.entries.toSet(),
+        )
+        for ((scope, allowed) in expected) {
+            for (needs in IntegrationScope.entries) assertEquals(needs in allowed, ran(scope, needs), "$scope needing $needs")
+        }
+        withAuditCapture { capture ->
+            val denied = McpToolContext(principal(IntegrationScope.WRITE))
+                .guarded("t", needs = IntegrationScope.TRUSTED) { toolResult(buildJsonObject {}) }
+            val said = denied.structuredContent!!["message"]!!.jsonPrimitive.content
+            assertTrue("write scope" in said && "trusted-scope key" in said, said)
+            assertTrue(assertNotNull(capture.events.find { it.message == "integration.scope_denied" }).hasKeyValue("needs", "trusted"))
         }
     }
 

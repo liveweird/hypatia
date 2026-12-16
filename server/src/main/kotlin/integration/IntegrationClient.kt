@@ -6,7 +6,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * A key's scope: `read` grants the MCP read tools; `write` additionally grants the MCP write tools.
+ * A key's scope, in the order of what it may do (a scope grants what the ones before it do): `read` grants the MCP read tools;
+ * `write` additionally the write tools, where what an agent enters about assets and links is only SUGGESTED and a person approves
+ * it (`suggestions/`), while importing a schema and creating a database apply at once; `trusted` is the same tools with everything
+ * applying at once. The order of the constants IS the ranking (`guarded` compares them), so a new scope goes where it belongs.
  * Immutable once created — rotate by creating a new client. Every client, regardless of scope, is paired with its own
  * service account, so a write made through the MCP endpoint carries an ordinary user id.
  */
@@ -14,6 +17,7 @@ import kotlinx.serialization.Serializable
 enum class IntegrationScope {
     @SerialName("read") READ,
     @SerialName("write") WRITE,
+    @SerialName("trusted") TRUSTED,
 }
 
 @Serializable

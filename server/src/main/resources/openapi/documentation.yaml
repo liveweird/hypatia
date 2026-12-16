@@ -1120,8 +1120,8 @@ paths:
       summary: List integration clients
       description: |
         Lists a page of integration clients — the technical identities holding API keys for the
-        MCP endpoint `POST /integration/mcp`. A key's immutable `scope` (`read` or `write`) decides
-        whether the MCP write tools are available. ADMIN only, reads included. Uses the standard page envelope, ordered by id
+        MCP endpoint `POST /integration/mcp`. A key's immutable `scope` (`read`, `write` or `trusted`) decides
+        whether the MCP write tools are available and whether what they enter waits for approval. ADMIN only, reads included. Uses the standard page envelope, ordered by id
         ascending by default (only `id` is sortable; `-id` reverses the order). Revoked clients stay listed (`revoked: true`) as the audit
         trail; keys themselves are never returned (only the one-time create response carries
         the plaintext key). Every client also owns its own service account (never listed under
@@ -1154,7 +1154,7 @@ paths:
         characters, 256 bits) and returns it EXACTLY ONCE in this response — only its SHA-256
         digest is stored, so the key cannot be retrieved again (the key is returned only here). The name is a trimmed single-line label (≤ 100
         characters, control characters rejected). The key's `scope` defaults to `read` and is
-        immutable — rotate by creating a new client. Every client, regardless of scope, is also
+        immutable — rotate by creating a new client; it says what the key may do, never who may approve: no key can, whatever its scope. Every client, regardless of scope, is also
         given its own service account (never listed under `/users`) so a write made
         through the client carries an ordinary `created_by`.
       requestBody:
@@ -3020,11 +3020,14 @@ components:
           description: Single-line display label for the client (trimmed; control characters rejected; blank rejected).
         scope:
           type: string
-          enum: [read, write]
+          enum: [read, write, trusted]
           default: read
           description: >
-            `read` grants the MCP read tools; `write` additionally grants the MCP write tools.
-            Immutable — rotate by creating a new client.
+            The scopes rank `read` < `write` < `trusted`, and each grants what the ones before it do.
+            `read` grants the MCP read tools. `write` additionally grants the MCP write tools, where what the agent enters about
+            assets and links (descriptions, origins, classifications, links) is only suggested and waits for a person's approval
+            (`/api/v1/suggestions`), while importing a schema and creating a database apply at once. `trusted` grants the same
+            tools with everything applying at once. Immutable — rotate by creating a new client.
 
     IntegrationClientResponse:
       type: object
@@ -3045,9 +3048,10 @@ components:
         revokedAt: { type: integer, format: int64, nullable: true }
         scope:
           type: string
-          enum: [read, write]
+          enum: [read, write, trusted]
           description: >
-            `read` grants the MCP read tools; `write` additionally grants the MCP write tools. Immutable.
+            `read` grants the MCP read tools; `write` additionally the MCP write tools, whose entries about assets and links wait
+            for a person's approval; `trusted` the same tools with everything applying at once. Immutable.
 
     IntegrationClientCreateResponse:
       type: object

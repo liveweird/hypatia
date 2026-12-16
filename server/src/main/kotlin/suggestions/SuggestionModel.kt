@@ -57,9 +57,10 @@ data class SuggestedLinkRemoval(val linkId: UInt) : SuggestedFact
 
 /**
  * What one call did, in facts: [suggested] stored (a correction counts, and replaces the key's row), [unchanged] needed nothing
- * (the same as the key's own pending row, or as what the catalog already says), [withdrawn] took back a pending row because the
- * catalog now says the same, [refused] were not stored because a person rejected the same content before. [pending] is what the key
- * has waiting afterwards, out of [limit].
+ * because the catalog already says it, [alreadyWaiting] were the same as the key's own pending row (which stays, with its old base),
+ * [withdrawn] took back a pending row because the catalog now says the same, [refused] were not stored because a person rejected
+ * the same content before. [pending] is what the key has waiting afterwards, out of [limit]. Only [suggested] and [alreadyWaiting]
+ * are waiting for a person because of this call.
  */
 data class SuggestOutcome(
     val suggested: Int,
@@ -68,16 +69,19 @@ data class SuggestOutcome(
     val pending: Int,
     val limit: Int,
     val refused: List<SuggestionRefusal> = emptyList(),
+    val alreadyWaiting: Int = 0,
 )
 
 /**
  * A fact an agent suggested that a person had rejected already, with the newest such rejection: the same asset, the same fact
- * ([subject], as stored) and the same content, by any key. [reason] is what the person said, or null when they said nothing, and
- * [rejectedAt] is when (epoch milliseconds). The key's own pending row for the fact, if it has one, is left as it is.
+ * ([subject], as stored, and what is done to it, [action]) and the same content, by any key. [reason] is what the person said, or
+ * null when they said nothing, and [rejectedAt] is when (epoch milliseconds). The key's own pending row for the fact, if it has
+ * one, is left as it is.
  */
 data class SuggestionRefusal(
     val assetId: UInt,
     val kind: SuggestionKind,
+    val action: SuggestionAction,
     val subject: String,
     val reason: String?,
     val rejectedAt: Long,

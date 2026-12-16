@@ -23,7 +23,7 @@ test("an administrator creates a client whose key speaks MCP, non-admin access i
     await page.goto("/integration-clients");
     await page.getByRole("textbox", { name: "Client name" }).fill(clientName);
     await page.getByRole("combobox", { name: "Scope" }).click();
-    await page.getByRole("option", { name: "Write" }).click();
+    await page.getByRole("option", { name: "Write, with approval", exact: true }).click();
     const [created] = await Promise.all([
       waitForApi(page, { method: "POST", path: "/api/v1/integration-clients" }),
       page.getByRole("button", { name: "Add client" }).click(),
@@ -48,7 +48,7 @@ test("an administrator creates a client whose key speaks MCP, non-admin access i
     });
     expect(listed.status()).toBe(200);
     const tools = ((await listed.json()) as { result: { tools: Array<{ name: string }> } }).result.tools.map((tool) => tool.name);
-    // A write key is offered the write tools besides the read ones.
+    // A write key is offered the write tools besides the read ones (what it enters then waits for approval).
     expect(tools).toEqual(expect.arrayContaining(["search_assets", "annotate_assets"]));
 
     await login(page, regular.email, regular.password);
@@ -63,7 +63,7 @@ test("an administrator creates a client whose key speaks MCP, non-admin access i
     await expect(page.getByRole("button", { name: "Show password" })).toHaveCount(0);
     await lastIntegrationClientsPage(page);
     const row = page.getByRole("row").filter({ hasText: clientName });
-    await expect(row.getByText("Write", { exact: true })).toBeVisible();
+    await expect(row.getByText("Write, with approval", { exact: true })).toBeVisible();
     await row.getByRole("button", { name: `Operations for ${clientName}` }).click();
     await page.getByRole("menuitem", { name: `Revoke API key for ${clientName}` }).click();
     const dialog = await readyDialog(page, "Revoke this API key?");

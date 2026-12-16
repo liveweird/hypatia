@@ -1,5 +1,6 @@
 // Integration clients API — admin key management for the MCP endpoint (`/integration/mcp`).
-// A key's immutable scope: read = the MCP read tools; write = additionally the MCP write tools.
+// A key's immutable scope: read = the MCP read tools; write = additionally the MCP write tools, whose entries wait for a person's
+// approval; trusted = the same tools, everything applies at once.
 // Thin endpoint wrappers: transport and session-bound refresh live in ./http.
 
 import { buildQuery, jsonRequest, voidRequest } from "./http";

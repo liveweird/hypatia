@@ -196,6 +196,19 @@ class IntegrationClientTest {
             .body<IntegrationClientResponse>()
         assertEquals(IntegrationScope.WRITE, writeFetched.scope)
 
+        // The third scope, the one whose entries apply at once.
+        val trustedCreated = admin.createClient(uniqueName("intc-trusted"), IntegrationScope.TRUSTED)
+            .body<IntegrationClientCreateResponse>()
+        assertEquals(IntegrationScope.TRUSTED, trustedCreated.client.scope)
+        assertEquals(
+            IntegrationScope.TRUSTED,
+            admin.get("/api/v1/integration-clients/${trustedCreated.client.id}").body<IntegrationClientResponse>().scope,
+        )
+        assertTrue(admin.post("/api/v1/integration-clients") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"name":"${uniqueName("intc-trusted-json")}","scope":"trusted"}""")
+        }.status == HttpStatusCode.Created)
+
         // An unknown scope value is a plain 400 (kotlinx serialization's unknown-enum-value
         // decode failure, wrapped by the ContentConvertException handler).
         val invalidScope = admin.post("/api/v1/integration-clients") {
@@ -295,11 +308,18 @@ class IntegrationClientTest {
     }
 
     @Test
-    fun `the scope CHECK admits exactly read and write`() = testApplication {
+    fun `the scope CHECK admits exactly read, write and trusted`() = testApplication {
         usePostgresTestcontainer()
         val ownerId = TestUsers.seed(uniqueEmail("intc-scopecheck"), "pw")
         val created = TestIntegrationClients.service.create(uniqueName("intc-scopecheck"), ownerId, IntegrationScope.WRITE)
-        for (scope in listOf("admin", "rules", "report")) {
+        for (scope in listOf("trusted", "read", "write")) {
+            suspendTransaction(TestIntegrationClients.service.database) {
+                IntegrationClientService.IntegrationClients.update({ IntegrationClientService.IntegrationClients.id eq created.id }) {
+                    it[this.scope] = scope
+                }
+            }
+        }
+        for (scope in listOf("admin", "rules", "report", "suggest", "TRUSTED")) {
             val thrown = runCatching {
                 suspendTransaction(TestIntegrationClients.service.database) {
                     IntegrationClientService.IntegrationClients.update({ IntegrationClientService.IntegrationClients.id eq created.id }) {
@@ -309,8 +329,8 @@ class IntegrationClientTest {
             }.exceptionOrNull()
             assertNotNull(thrown, "the unknown scope $scope must be refused")
             assertTrue(
-                generateSequence(thrown) { it.cause }.any { it.message?.contains("integration_clients_scope_check") == true },
-                "expected integration_clients_scope_check in the cause chain, got: $thrown",
+                generateSequence(thrown) { it.cause }.any { it.message?.contains("ck_integration_clients_scope") == true },
+                "expected ck_integration_clients_scope in the cause chain, got: $thrown",
             )
         }
         TestIntegrationClients.service.revoke(created.id)
@@ -332,6 +352,11 @@ class IntegrationClientTest {
         assertEquals(IntegrationScope.WRITE, writePrincipal.scope)
         assertEquals(writeCreated.serviceUserId, writePrincipal.serviceUserId)
         assertEquals(writeCreated.serviceUserId, writePrincipal.accountId())
+
+        val trustedCreated = service.create(uniqueName("intc-trusted-auth"), ownerId, IntegrationScope.TRUSTED)
+        val trustedPrincipal = assertNotNull(service.authenticate(trustedCreated.apiKey))
+        assertEquals(IntegrationScope.TRUSTED, trustedPrincipal.scope)
+        assertEquals(trustedCreated.serviceUserId, trustedPrincipal.accountId())
     }
 
     @Test

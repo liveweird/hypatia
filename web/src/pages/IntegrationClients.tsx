@@ -44,14 +44,16 @@ import { showSuccessToast } from "../utils/toast";
 const MAX_NAME = 100;
 
 /**
- * One label and colour per stored scope — literal keys (`unusedKeys.test.ts`), and a record over
- * the whole scope union so a third scope cannot compile without its own entry (a key of an
- * unlisted scope must never read as "Read").
+ * One label, hint and colour per stored scope, in the order of what they may do — literal keys (`unusedKeys.test.ts`), and a record
+ * over the whole scope union so a further scope cannot compile without its own entry (a key of an unlisted scope must never read
+ * as "Read"). Orange marks the key whose entries need no approval: a soft finding, as the colour vocabulary has it.
  */
-const SCOPE_BADGES: Record<IntegrationScope, { label: ParseKeys; color: string }> = {
-  read: { label: "integration.scopeRead", color: "gray" },
-  write: { label: "integration.scopeWrite", color: "violet" },
+const SCOPE_BADGES: Record<IntegrationScope, { label: ParseKeys; hint: ParseKeys; color: string }> = {
+  read: { label: "integration.scopeRead", hint: "integration.scopeReadHint", color: "gray" },
+  write: { label: "integration.scopeWrite", hint: "integration.scopeWriteHint", color: "violet" },
+  trusted: { label: "integration.scopeTrusted", hint: "integration.scopeTrustedHint", color: "orange" },
 };
+const SCOPES = Object.keys(SCOPE_BADGES) as IntegrationScope[];
 const COLUMN_COUNT = 6;
 
 export default function IntegrationClients() {
@@ -178,11 +180,8 @@ export default function IntegrationClients() {
             />
             <Select
               label={t("integration.scope")}
-              description={t("integration.scopeHint")}
-              data={[
-                { value: "read", label: t("integration.scopeRead") },
-                { value: "write", label: t("integration.scopeWrite") },
-              ]}
+              description={t(SCOPE_BADGES[scope].hint)}
+              data={SCOPES.map((value) => ({ value, label: t(SCOPE_BADGES[value].label) }))}
               value={scope}
               onChange={(value) => setScope((value as IntegrationScope | null) ?? "read")}
               allowDeselect={false}

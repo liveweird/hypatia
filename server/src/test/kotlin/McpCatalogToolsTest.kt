@@ -40,61 +40,22 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 
-/** The catalog's MCP tools over the real endpoint: what an agent with a read key and with a write key can ask and change. */
+private typealias Outcome = McpOutcome
+private typealias Agent = McpAgent
+
+/** The catalog's MCP tools over the real endpoint: what an agent with a read key and with a trusted key can ask and change. */
 class McpCatalogToolsTest {
-    private class Outcome(val isError: Boolean, val data: JsonObject) {
-        val code: String? get() = data["code"]?.jsonPrimitive?.content
-        val message: String get() = data["message"]?.jsonPrimitive?.content.orEmpty()
-        val items: List<JsonObject> get() = data["items"]!!.jsonArray.map { it.jsonObject }
-        fun text(name: String): String? = data[name]?.jsonPrimitive?.content
-    }
+    private suspend fun ApplicationTestBuilder.agent(scope: IntegrationScope, block: suspend (Agent) -> Unit) = withMcpAgent(scope, block)
 
-    private class Agent(val http: HttpClient, val key: String, val clientId: UInt, val name: String, val serviceUserId: UInt) {
-        suspend fun call(tool: String, arguments: JsonObject = buildJsonObject {}): Outcome {
-            val response = http.post("/integration/mcp") {
-                contentType(ContentType.Application.Json)
-                header(HttpHeaders.Accept, "application/json, text/event-stream")
-                header(HttpHeaders.Authorization, "Bearer $key")
-                setBody(
-                    buildJsonObject {
-                        put("jsonrpc", "2.0")
-                        put("id", 1)
-                        put("method", "tools/call")
-                        put("params", buildJsonObject { put("name", tool); put("arguments", arguments) })
-                    }.toString(),
-                )
-            }
-            check(response.status == HttpStatusCode.OK) { "MCP answered ${response.status}: ${response.bodyAsText()}" }
-            val result = Json.parseToJsonElement(response.bodyAsText()).jsonObject["result"]!!.jsonObject
-            val isError = result["isError"]?.jsonPrimitive?.boolean == true
-            return Outcome(isError, result["structuredContent"]?.jsonObject ?: buildJsonObject {})
-        }
-    }
-
-    private suspend fun ApplicationTestBuilder.agent(scope: IntegrationScope, block: suspend (Agent) -> Unit) {
-        val owner = TestUsers.seed(uniqueEmail("mcp-catalog"), "pw")
-        val name = "agent-${UUID.randomUUID().toString().take(8)}"
-        val created = TestIntegrationClients.service.create(name, owner, scope)
-        try {
-            block(Agent(jsonClient(), created.apiKey, created.id, name, created.serviceUserId))
-        } finally {
-            TestIntegrationClients.service.revoke(created.id)
-        }
-    }
-
-    private suspend fun ApplicationTestBuilder.writer(block: suspend (Agent) -> Unit) = agent(IntegrationScope.WRITE, block)
+    /** A trusted key: what it enters applies at once. What a write key does is `McpSuggestionToolsTest`'s. */
+    private suspend fun ApplicationTestBuilder.trusted(block: suspend (Agent) -> Unit) = agent(IntegrationScope.TRUSTED, block)
 
     private suspend fun ApplicationTestBuilder.reader(block: suspend (Agent) -> Unit) = agent(IntegrationScope.READ, block)
 
@@ -103,20 +64,7 @@ class McpCatalogToolsTest {
         startApplication()
     }
 
-    private fun args(vararg pairs: Pair<String, Any?>): JsonObject = buildJsonObject {
-        for ((name, value) in pairs) put(name, value.toJson())
-    }
-
-    private fun Any?.toJson(): JsonElement = when (this) {
-        null -> JsonPrimitive(null as String?)
-        is JsonElement -> this
-        is String -> JsonPrimitive(this)
-        is Boolean -> JsonPrimitive(this)
-        is Number -> JsonPrimitive(this)
-        is List<*> -> JsonArray(map { it.toJson() })
-        is Map<*, *> -> JsonObject(entries.associate { (key, value) -> key.toString() to value.toJson() })
-        else -> error("no JSON for $this")
-    }
+    private fun args(vararg pairs: Pair<String, Any?>): JsonObject = mcpArgs(*pairs)
 
     private fun annotation(path: String, vararg fields: Pair<String, Any?>): Map<String, Any?> = mapOf("path" to path) + fields
 
@@ -128,12 +76,6 @@ class McpCatalogToolsTest {
     private suspend fun Agent.link(vararg links: Map<String, Any?>) = call("add_links", args("links" to links.toList()))
 
     private suspend fun HttpClient.linksOf(assetId: UInt): List<LinkResponse> = get("/api/v1/assets/$assetId/links").body<LinkList>().items
-
-    private fun Outcome.assertFailed(code: String, vararg parts: String) {
-        assertTrue(isError, "expected $code but the call succeeded: $data")
-        assertEquals(code, this.code, message)
-        parts.forEach { assertContains(message, it) }
-    }
 
     // --- the catalogue and the read tools ------------------------------------------------------------------------------
 
@@ -369,7 +311,7 @@ class McpCatalogToolsTest {
         val db = admin.addDatabase()
         val wide = TableSnapshot("wide", columns = (1..501).map { columnOf("c%03d".format(it), "text") })
         admin.importSchemas(db.id, SchemaSnapshot("public", tables = listOf(wide)))
-        writer { agent ->
+        trusted { agent ->
             val first = agent.call("get_asset", args("path" to "${db.name}.public.wide"))
             assertEquals(500, first.data["contains"]!!.jsonArray.size)
             assertEquals(501, first.data["containsTotal"]!!.jsonPrimitive.int)
@@ -431,7 +373,7 @@ class McpCatalogToolsTest {
             keys = listOf(pkOf(table, "id")),
         )
         admin.importSchemas(db.id, SchemaSnapshot("public", tables = listOf(table("a"), table("b"), table("c"))))
-        writer { agent ->
+        trusted { agent ->
             val groups = agent.call("list_duplicate_candidates", args("q" to name))
 
             val group = groups.items.single()
@@ -468,7 +410,7 @@ class McpCatalogToolsTest {
         val customers = admin.assetAt(db.id, "${db.name}.public.customers")
         val email = admin.assetAt(db.id, "${db.name}.public.customers.email")
         admin.annotateAsset(email, "By a person", DataOrigin.MANUAL_INPUT, "the form", listOf(two.id))
-        writer { agent ->
+        trusted { agent ->
             val outcome = agent.annotate(
                 annotation("${db.name}.public.customers", "description" to "  The people  ", "addClassifications" to listOf(one.key)),
                 annotation(
@@ -479,6 +421,7 @@ class McpCatalogToolsTest {
             )
 
             assertFalse(outcome.isError, outcome.message)
+            assertEquals("applied", outcome.text("mode"))
             assertEquals(2, outcome.data["changed"]!!.jsonPrimitive.int)
             assertEquals(0, outcome.data["unchanged"]!!.jsonPrimitive.int)
             val table = admin.assetDetail(customers.id).asset
@@ -509,7 +452,7 @@ class McpCatalogToolsTest {
         val db = admin.shopDatabase()
         val total = admin.assetAt(db.id, "${db.name}.public.orders.total")
         admin.annotateAsset(total, "Gross", DataOrigin.CALCULATED, "job")
-        writer { agent ->
+        trusted { agent ->
             val cleared = agent.annotate(
                 annotation("${db.name}.public.orders.total", "description" to "", "origin" to "", "originNote" to "  "),
             )
@@ -533,7 +476,7 @@ class McpCatalogToolsTest {
         val admin = catalogAdmin()
         val db = admin.shopDatabase()
         val good = admin.assetAt(db.id, "${db.name}.public.orders.total")
-        writer { agent ->
+        trusted { agent ->
             val valid = annotation("${db.name}.public.orders.total", "description" to "Would be fine")
             agent.annotate(valid, annotation("${db.name}.public.nowhere", "description" to "x")).assertFailed("NOT_FOUND", "No asset at")
             agent.annotate(valid, annotation("${db.name}.public.orders.id", "addClassifications" to listOf("no-such-key")))
@@ -567,7 +510,7 @@ class McpCatalogToolsTest {
         val db = admin.shopDatabase()
         val classification = admin.addClassification()
         val total = admin.assetAt(db.id, "${db.name}.public.orders.total")
-        writer { agent ->
+        trusted { agent ->
             val outcome = agent.annotate(
                 annotation("${db.name}.public.orders.total", "addClassifications" to listOf(classification.key)),
                 annotation(
@@ -594,13 +537,14 @@ class McpCatalogToolsTest {
         val assets = admin.assetsByPath(db.id)
         val source = assets.getValue("${db.name}.public.order_totals.total")
         val target = assets.getValue("${db.name}.public.orders.total")
-        writer { agent ->
+        trusted { agent ->
             val outcome = agent.link(
                 link("DERIVED_FROM", source.path, target.path, "transformation" to "AGGREGATED", "note" to "  sum per customer "),
                 link("DUPLICATES", "${db.name}.public.customers.email", "${db.name}.public.customers.name"),
             )
 
             assertFalse(outcome.isError, outcome.message)
+            assertEquals("applied", outcome.text("mode"))
             assertEquals(2, outcome.data["added"]!!.jsonPrimitive.int)
             assertEquals(0, outcome.data["alreadyThere"]!!.jsonPrimitive.int)
             val stored = admin.linksOf(source.id).single()
@@ -630,7 +574,7 @@ class McpCatalogToolsTest {
         val admin = catalogAdmin()
         val db = admin.shopDatabase()
         val email = admin.assetAt(db.id, "${db.name}.public.customers.email")
-        writer { agent ->
+        trusted { agent ->
             val good = link("DUPLICATES", email.path, "${db.name}.public.customers.name")
             agent.link(
                 good,
@@ -664,12 +608,14 @@ class McpCatalogToolsTest {
             assets.getValue("${db.name}.public.customers.name").id,
         )
         val declared = admin.linksOf(assets.getValue("${db.name}.public.orders").id).first { it.provenance == LinkProvenance.DATABASE }
-        writer { agent ->
+        trusted { agent ->
             agent.link(link("REFERENCES", "${db.name}.public.orders.total", "${db.name}.public.customers.id"))
             val byAgent = admin.linksOf(assets.getValue("${db.name}.public.orders.total").id)
                 .single { it.provenance == LinkProvenance.AGENT }
 
-            assertEquals(true, agent.call("remove_link", args("linkId" to byAgent.id.toInt())).data["removed"]!!.jsonPrimitive.boolean)
+            val removedAtOnce = agent.call("remove_link", args("linkId" to byAgent.id.toInt()))
+            assertEquals("applied", removedAtOnce.text("mode"))
+            assertEquals(true, removedAtOnce.data["removed"]!!.jsonPrimitive.boolean)
             assertEquals(true, agent.call("remove_link", args("linkId" to byPerson.id.toInt())).data["removed"]!!.jsonPrimitive.boolean)
             assertEquals(HttpStatusCode.NotFound, admin.get("/api/v1/links/${byAgent.id}").status)
             assertEquals(AssetKind.COLUMN, byAgent.source.kind)
@@ -701,7 +647,7 @@ class McpCatalogToolsTest {
                 ),
             ),
         )
-        writer { agent ->
+        trusted { agent ->
             agent.call("import_schema", args("database" to name, "engine" to "REDIS", "schemas" to listOf(keyPattern), "preview" to true))
                 .assertFailed("BAD_REQUEST", "There is no database '$name' yet")
             agent.call("import_schema", args("database" to name, "schemas" to listOf(keyPattern)))
@@ -755,7 +701,7 @@ class McpCatalogToolsTest {
         val admin = catalogAdmin()
         val (_, adminId) = catalogAdminAndId()
         val db = admin.addDatabase(engine = DatabaseEngine.MONGODB)
-        writer { agent ->
+        trusted { agent ->
             val table = mapOf("name" to "t", "columns" to listOf(mapOf("name" to "c", "dataType" to "string")))
             val schema = mapOf("name" to "default", "tables" to listOf(table))
             agent.call("import_schema", args("database" to db.name, "engine" to "REDIS", "schemas" to listOf(schema)))
@@ -806,7 +752,7 @@ class McpCatalogToolsTest {
         val reference = mapOf("columns" to listOf("c"), "targetTable" to "nowhere", "targetColumns" to listOf("c"))
         fun schemas(vararg extra: Pair<String, Any>) =
             listOf(mapOf("name" to "app", "tables" to listOf(mapOf("name" to "t", "columns" to listOf(column), *extra))))
-        writer { agent ->
+        trusted { agent ->
             for (preview in listOf(true, false)) {
                 agent.call("import_schema", args("database" to db.name, "preview" to preview, "schemas" to schemas()))
                     .assertFailed("CONFLICT", "${db.name} is imported over its connection")
@@ -840,11 +786,11 @@ class McpCatalogToolsTest {
                 )
                 for ((tool, arguments) in refused) {
                     val outcome = agent.call(tool, arguments)
-                    outcome.assertFailed("FORBIDDEN", "write-scope key")
+                    outcome.assertFailed("FORBIDDEN", "read scope", tool, "write-scope key")
                     assertNotNull(
                         capture.awaitEvent {
                             it.message == "integration.scope_denied" && it.hasKeyValue("tool", tool) &&
-                                it.hasKeyValue("clientId", agent.clientId.toLong())
+                                it.hasKeyValue("clientId", agent.clientId.toLong()) && it.hasKeyValue("needs", "write")
                         },
                         tool,
                     )
@@ -863,7 +809,7 @@ class McpCatalogToolsTest {
         val admin = catalogAdmin()
         val db = admin.shopDatabase()
         val total = admin.assetAt(db.id, "${db.name}.public.orders.total")
-        writer { agent ->
+        trusted { agent ->
             withAuditCapture { capture ->
                 agent.call("get_asset", args("path" to total.path))
                 agent.call("get_asset", args("path" to "${db.name}.nowhere"))
@@ -906,7 +852,7 @@ class McpCatalogToolsTest {
         val admin = catalogAdmin()
         val db = admin.shopDatabase()
         val total = admin.assetAt(db.id, "${db.name}.public.orders.total")
-        writer { agent ->
+        trusted { agent ->
             admin.annotateAsset(total, "By a person")
             agent.annotate(annotation(total.path, "description" to "By an agent"))
 

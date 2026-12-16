@@ -76,4 +76,4 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`duplicates.spec.ts`](scenarios/duplicates.md): candidate groups are confirmed and leave the list.
 - [`classifications.spec.ts`](scenarios/classifications.md): create, apply, rename and delete a classification; what a regular user may do.
 - [`overview.spec.ts`](scenarios/overview.md): the overview's tiles and classification counts lead to the filtered lists.
-- [`mcp.spec.ts`](scenarios/mcp.md): an agent with a write key annotates, links and imports; a read key cannot; the page shows the agent.
+- [`mcp.spec.ts`](scenarios/mcp.md): an agent with a trusted key annotates, links and imports; a read key cannot; the page shows the agent; a write key only suggests, and no key approves.

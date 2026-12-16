@@ -74,7 +74,7 @@ own ones are stored.
 
 ## Suggestions
 
-An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). A suggestion
+An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets`, `add_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both (`integration-api.md` "Suggesting and applying"). A suggestion
 (`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, one
 classification added or removed, or one link added or removed (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
 filters, effective classifications, the query language, the graph, the overview, duplicate candidates), so an unconfirmed fact never
@@ -182,9 +182,9 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   - **Validation as a direct write**, all or none, after the databases of EVERY asset the call names (both ends, also of a removal) are
     shared: `400` for what `linkProblem` says (same ends, other kinds, a table with a column, an end that is unknown or not active) and
     for a transformation on anything but DERIVED_FROM; `404` for a link to remove that is not
-    there or whose end is not active (it could not be approved), `409` for one the database declares. An edge that is there, whoever
+    there, `400` for one whose end is not active any more (it could not be approved), naming the end by its path and never by an id ("… is no longer in its database"), `409` for one the database declares. An edge that is there, whoever
     entered it or whether the database declares it, is a fact the catalog already says: nothing is stored for it, as for a
-    classification (`unchanged`, or `withdrawn` when the key had it pending), and the call is not refused for it. A link row is read
+    classification (`unchanged`, or `withdrawn` when the key had it pending; the same as the key's own waiting row is `alreadyWaiting`). The same link twice in one call is one fact and the first wins; the call is not refused for it. A link row is read
     and never locked by `suggest()`.
   - **Condition branches** (the one fragment): `ASSET_REMOVED` as above. `ALREADY_SO`: a link to add whose edge (kind, source, target) is
     there, whoever entered or declared it and whatever its note or transformation say (a suggestion never changes a link that exists:
@@ -215,8 +215,9 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   - **Closure**: `closeSuggestionsOfDatabase` covers the target's database as well as the source's; what remains of a link whose other
     end is gone is listed closed, with a null `target` and the remembered `suggestedTargetPath`.
 - **A service account never decides**: `requireHumanDecider` runs first in the service, for whoever calls and before anything is read or the
-  request is judged, so a service account calling the service gets `403` even for a request that is a `400` for a person. Over HTTP only
-  people arrive (no route a key can reach calls it), so the route's `400`s are the ones for a request body.
+  request is judged, so a service account calling the service gets `403` even for a request that is a `400` for a person. The route decodes
+  the body before the service runs, so a body that cannot be decoded is a `400` for whoever sent it. Over HTTP only people arrive (no
+  route a key can reach calls it).
 - **What was rejected stays refused, until a person approves it.** `suggest()` compares each fact with the REJECTED rows of the same asset
   and fact (`subject`), of any key, with the same action and value (for a link: its transformation, never its note, which is words
   about the link and not part of what was said no to; a key's own pending row with another note is still a correction). **The newest decision wins**: a rejection no longer counts once a
@@ -240,7 +241,8 @@ An import brings a whole snapshot (`connectors/SchemaSnapshot.kt`) from one of t
   PostgreSQL spells out indexes and checks as they are now and not as the snapshot has them, so a table dropped meanwhile can fail the
   read. The connector asks about the imported schemas only and starts over, three attempts in all.
 - **Document**: the same structure as JSON, over REST or the MCP tool `import_schema`. It speaks for the schemas it contains; with
-  `complete` it speaks for the whole database, and what it leaves out becomes REMOVED.
+  `complete` it speaks for the whole database. What it leaves out under a schema it names becomes REMOVED either way; `complete` adds the
+  schemas it does not name (`planSync`'s `complete`).
 
 Steps (`sync/SyncService.kt`): start a run (one per database at a time, a unique index enforces it), read the source without holding a
 transaction, then in **one transaction** lock the database, plan (`SyncPlan.kt`, pure) and write (`SyncWrites.kt`), closing the run. A
