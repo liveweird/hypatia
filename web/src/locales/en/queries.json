@@ -1,0 +1,79 @@
+{
+  "title": "Query",
+  "description": "Ask the catalog a question about its tables, columns and links. Queries read metadata only, never data.",
+  "editorLabel": "Catalog query",
+  "placeholder": "MATCH (t:Table)-[:HAS]->(c:Column) WHERE c.name =~ '.*_id' RETURN t LIMIT 50",
+  "run": "Run",
+  "runHint": "{{key}} + Enter",
+  "showAsGraph": "Show as graph",
+  "runFailed": "The query could not be run",
+  "notRun": "Run a query to see the assets it returns.",
+  "empty": "No asset matches this query.",
+  "diagnostics": "Diagnostics",
+  "position": "Line {{line}}, column {{column}}",
+  "results": {
+    "title": "Query results",
+    "name": "Name",
+    "place": "Place",
+    "type": "Type",
+    "classifications": "Classifications",
+    "description": "Description"
+  },
+  "saved": {
+    "pick": "Saved queries",
+    "none": "Pick a saved query",
+    "empty": "No saved queries",
+    "mine": "Mine",
+    "shared": "Shared by others",
+    "sharedLabel": "{{name}} ({{author}})",
+    "modified": "Modified",
+    "saveNew": "Save as new",
+    "update": "Save changes",
+    "rename": "Rename or share",
+    "readOnly": "Saved by {{author}}. Only they can change it.",
+    "name": "Name",
+    "visibility": "Visible to",
+    "PRIVATE": "Only me",
+    "PUBLIC": "Everyone",
+    "PRIVATEHint": "Only you can see and use this query.",
+    "PUBLICHint": "Everyone can use this query. Only you can change it.",
+    "loadFailed": "Saved queries could not be loaded",
+    "saveFailed": "The query could not be saved",
+    "invalid": "The name or the query is not valid.",
+    "forbidden": "Only the person who saved this query can change it.",
+    "notFound": "This saved query no longer exists.",
+    "nameTaken": "You already have a saved query with this name.",
+    "deleteTitle": "Delete this saved query?",
+    "deleteBody": "“{{name}}” will be deleted for everyone who can see it.",
+    "deleteFailed": "The query could not be deleted"
+  },
+  "toast": {
+    "created": "Query saved",
+    "saved": "Query updated",
+    "deleted": "Query deleted"
+  },
+  "reference": {
+    "title": "Language reference",
+    "loadFailed": "The reference could not be loaded",
+    "labels": "Labels",
+    "relationships": "Relationships",
+    "examples": "Examples",
+    "values": "(one of: {{values}})",
+    "type": {
+      "STRING": "text",
+      "NUMBER": "number",
+      "BOOLEAN": "yes/no",
+      "LIST": "list"
+    }
+  },
+  "example": {
+    "tablesWithColumn": "Tables with a column whose name contains “email”",
+    "shortIdentifiers": "Identifier columns smaller than 8 bytes",
+    "referencingTables": "Tables that refer to customers",
+    "personalDataFlow": "Columns that personal data flows into",
+    "unclassifiedCopies": "Copies of personal data that are not classified",
+    "sameNameOtherType": "Columns with the same name but another type",
+    "tablesWithoutKey": "Tables without a primary key",
+    "undescribed": "Tables without a description"
+  }
+}

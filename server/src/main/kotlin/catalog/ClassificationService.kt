@@ -1,0 +1,86 @@
+package ch.nokillswit.catalog
+
+import ch.nokillswit.authz.ConflictException
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.int
+import ch.nokillswit.infra.db.lockingTransaction
+import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.text
+import ch.nokillswit.infra.db.textOrNull
+import io.ktor.util.AttributeKey
+import io.r2dbc.spi.Row
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.statements.UpdateBuilder
+import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
+import org.jetbrains.exposed.v1.r2dbc.insert
+import org.jetbrains.exposed.v1.r2dbc.selectAll
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import org.jetbrains.exposed.v1.r2dbc.update
+
+val ClassificationServiceKey = AttributeKey<ClassificationService>("ClassificationService")
+
+class ClassificationService(private val database: R2dbcDatabase) {
+    suspend fun list(): List<ClassificationResponse> = suspendTransaction(database) {
+        SqlText("$SELECT ORDER BY c.position, LOWER(c.name)").rows { it.toClassification() }
+    }
+
+    suspend fun read(id: UInt): ClassificationResponse? = suspendTransaction(database) {
+        SqlText("$SELECT AND c.id = ").bind(id).rows { it.toClassification() }.singleOrNull()
+    }
+
+    /** The ids of [keys]; an unknown key maps to nothing. */
+    suspend fun idsByKey(keys: Collection<String>): Map<String, UInt> = suspendTransaction(database) {
+        SqlText("SELECT id, key FROM classifications WHERE NOT marked_as_deleted AND key = ").bindAnyText(keys)
+            .rows { it.text("key") to it.id("id") }.toMap()
+    }
+
+    // Two creates at once could both read 99 rows: the lock makes the limit hold.
+    suspend fun create(request: ClassificationRequest): UInt =
+        lockingTransaction(database, "LOCK TABLE classifications IN SHARE ROW EXCLUSIVE MODE") {
+            val count = Classifications.selectAll().where { Classifications.markedAsDeleted eq false }.count()
+            if (count >= MAX_CLASSIFICATIONS) throw ConflictException("The registry already has $MAX_CLASSIFICATIONS classifications")
+            Classifications.insert { it.fill(request) }[Classifications.id].value
+        }
+
+    suspend fun update(id: UInt, request: ClassificationRequest): Int = suspendTransaction(database) {
+        Classifications.update({ (Classifications.id eq id) and (Classifications.markedAsDeleted eq false) }) { it.fill(request) }
+    }
+
+    /** Deletes an unused classification. `409` while an asset carries it: deleting it would silently strip what people recorded. */
+    suspend fun delete(id: UInt): Int = suspendTransaction(database) {
+        SqlText("SELECT id FROM classifications WHERE id = ").bind(id).sql(" AND NOT marked_as_deleted FOR UPDATE")
+            .rows { it.id("id") }.singleOrNull() ?: return@suspendTransaction 0
+        val used = SqlText(CARRIERS).sql(" AND ac.classification_id = ").bind(id).long()
+        if (used > 0) throw ConflictException("The classification is in use by $used assets")
+        Classifications.update({ Classifications.id eq id }) { it[markedAsDeleted] = true }
+    }
+
+    private fun UpdateBuilder<*>.fill(request: ClassificationRequest) {
+        this[Classifications.key] = request.key
+        this[Classifications.name] = request.name
+        this[Classifications.category] = request.category
+        this[Classifications.description] = request.description
+        this[Classifications.color] = request.color
+        this[Classifications.position] = request.position
+    }
+
+    private companion object {
+        const val CARRIERS =
+            "SELECT count(*) FROM asset_classifications ac JOIN assets a ON a.id = ac.asset_id WHERE a.state <> 'DELETED'"
+        const val SELECT =
+            "SELECT c.*, ($CARRIERS AND ac.classification_id = c.id) AS asset_count FROM classifications c WHERE NOT c.marked_as_deleted"
+    }
+}
+
+private fun Row.toClassification() = ClassificationResponse(
+    id = id("id"),
+    key = text("key"),
+    name = text("name"),
+    category = ClassificationCategory.valueOf(text("category")),
+    description = textOrNull("description"),
+    color = text("color"),
+    position = int("position"),
+    assetCount = long("asset_count"),
+)

@@ -1,0 +1,106 @@
+package ch.nokillswit.catalog
+
+import ch.nokillswit.audit.audit
+import ch.nokillswit.authz.caller
+import ch.nokillswit.authz.isAdmin
+import ch.nokillswit.authz.orNotFound
+import ch.nokillswit.authz.requireAdmin
+import ch.nokillswit.infra.paging.SortField
+import ch.nokillswit.infra.paging.optionalEnum
+import ch.nokillswit.infra.paging.parsePaging
+import ch.nokillswit.sync.SyncServiceKey
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.resources.Resource
+import io.ktor.server.application.*
+import io.ktor.server.auth.authenticate
+import io.ktor.server.request.receive
+import io.ktor.server.resources.delete
+import io.ktor.server.resources.get
+import io.ktor.server.resources.href
+import io.ktor.server.resources.post
+import io.ktor.server.resources.put
+import io.ktor.server.response.header
+import io.ktor.server.response.respond
+import io.ktor.server.routing.routing
+import kotlinx.serialization.Serializable
+
+@Serializable
+@Resource("/api/v1/databases")
+class DatabasesResource {
+    @Serializable
+    @Resource("{id}")
+    class Id(val parent: DatabasesResource = DatabasesResource(), val id: UInt) {
+        @Serializable
+        @Resource("connection-test")
+        class ConnectionTest(val parent: Id)
+
+        @Serializable
+        @Resource("schema-document")
+        class SchemaDocument(val parent: Id)
+
+        @Serializable
+        @Resource("sync-runs")
+        class SyncRuns(val parent: Id) {
+            @Serializable
+            @Resource("{runId}")
+            class RunId(val parent: SyncRuns, val runId: UInt)
+        }
+    }
+}
+
+/** Everybody sees the databases; only an ADMIN sees and changes how they are reached. */
+fun Application.configureDatabaseRoutes() {
+    val databases = attributes[DatabaseServiceKey]
+    val sync = attributes[SyncServiceKey]
+
+    routing {
+        authenticate {
+            get<DatabasesResource> {
+                val caller = call.caller()
+                val parameters = call.request.queryParameters
+                val paging = call.parsePaging(DATABASE_SORT_FIELDS, listOf(SortField("name", descending = false)))
+                val page = databases.list(parameters.searchText("q"), parameters.optionalEnum<DatabaseEngine>("engine"), paging)
+                call.respond(if (caller.isAdmin()) page else page.copy(items = page.items.map { it.withoutConnection() }))
+            }
+            post<DatabasesResource> {
+                val caller = call.caller()
+                requireAdmin(caller)
+                val id = databases.create(call.receive<DatabaseRequest>().sanitized(), caller.userId)
+                audit("database.created", "byUserId" to caller.userId.toLong(), "databaseId" to id.toLong())
+                call.response.header(HttpHeaders.Location, call.application.href(DatabasesResource.Id(id = id)))
+                call.respond(HttpStatusCode.Created, databases.read(id).orNotFound("Database"))
+            }
+            get<DatabasesResource.Id> { route ->
+                val found = databases.read(route.id).orNotFound("Database")
+                call.respond(if (call.caller().isAdmin()) found else found.withoutConnection())
+            }
+            put<DatabasesResource.Id> { route ->
+                val caller = call.caller()
+                requireAdmin(caller)
+                databases.update(route.id, call.receive<DatabaseRequest>().sanitized(), caller.userId).orNotFound("Database")
+                audit("database.updated", "byUserId" to caller.userId.toLong(), "databaseId" to route.id.toLong())
+                call.respond(HttpStatusCode.NoContent)
+            }
+            delete<DatabasesResource.Id> { route ->
+                val caller = call.caller()
+                requireAdmin(caller)
+                databases.delete(route.id, caller.userId).orNotFound("Database")
+                audit("database.deleted", "byUserId" to caller.userId.toLong(), "databaseId" to route.id.toLong())
+                call.respond(HttpStatusCode.NoContent)
+            }
+            post<DatabasesResource.Id.ConnectionTest> { route ->
+                val caller = call.caller()
+                requireAdmin(caller)
+                val result = sync.testConnection(route.parent.id).orNotFound("Database")
+                audit(
+                    "database.connection_tested",
+                    "byUserId" to caller.userId.toLong(),
+                    "databaseId" to route.parent.id.toLong(),
+                    "ok" to result.ok,
+                )
+                call.respond(result)
+            }
+        }
+    }
+}

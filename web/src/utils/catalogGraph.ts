@@ -1,0 +1,172 @@
+// Shaping the relationship graph for the canvas: layout request, edge looks, and the labelled
+// frames that mark where a database and a schema begin and end. Pure and payload-aware only here;
+// `graphLayout.ts` stays payload-free.
+
+import type { Edge, Node } from "@xyflow/react";
+import { MarkerType } from "@xyflow/react";
+import type { LinkKind } from "../api/assets";
+import type { Graph, GraphEdge, GraphLevel, GraphNode } from "../api/graph";
+import {
+  GRAPH_NODE_HEIGHT,
+  GRAPH_NODE_WIDTH,
+  layoutOptions,
+  type GraphPositions,
+  type LayoutRequest,
+} from "./graphLayout";
+
+type AssetNodeData = { apiNode: GraphNode; selected: boolean; focused: boolean };
+export type AssetFlowNode = Node<AssetNodeData, "asset">;
+
+/** How each kind of link is drawn. Colour is never the only cue: dash and arrow differ too. */
+export const LINK_STYLE: Record<LinkKind, { stroke: string; dash?: string; arrow: boolean }> = {
+  REFERENCES: { stroke: "light-dark(var(--mantine-color-gray-7), var(--mantine-color-gray-4))", arrow: true },
+  DERIVED_FROM: {
+    stroke: "light-dark(var(--mantine-color-cyan-8), var(--mantine-color-cyan-4))",
+    dash: "8 4",
+    arrow: true,
+  },
+  DUPLICATES: { stroke: "light-dark(var(--mantine-color-grape-7), var(--mantine-color-grape-4))", dash: "2 4", arrow: false },
+};
+
+type BoundaryKind = "database" | "schema" | "table";
+type Boundary = { key: string; kind: BoundaryKind; label: string };
+
+/** Innermost first: a frame has to know the size of those inside it. */
+const BOUNDARY_KINDS: ReadonlyArray<BoundaryKind> = ["table", "schema", "database"];
+
+/** What a node sits in at this level, innermost first. */
+function boundariesOf(node: GraphNode, level: GraphLevel): Boundary[] {
+  const boundaries: Boundary[] = [];
+  if (level === "COLUMN" && node.tableId !== null) {
+    boundaries.push({ key: `table:${node.tableId}`, kind: "table", label: node.tableName ?? "" });
+  }
+  if (level !== "SCHEMA" && node.schemaId !== null) {
+    boundaries.push({ key: `schema:${node.schemaId}`, kind: "schema", label: node.schemaName ?? "" });
+  }
+  boundaries.push({ key: `database:${node.databaseId}`, kind: "database", label: node.databaseName });
+  return boundaries;
+}
+
+/** A link as drawn: data flows from the target of a `DERIVED_FROM` to its source, so that edge is turned around. */
+export function flowDirection(edge: GraphEdge): { source: number; target: number } {
+  return edge.kind === "DERIVED_FROM"
+    ? { source: edge.targetId, target: edge.sourceId }
+    : { source: edge.sourceId, target: edge.targetId };
+}
+
+export function toLayoutRequest(graph: Graph, showAll: boolean): LayoutRequest {
+  // A boundary around everything groups nothing, and would only make the layout slower.
+  const members = new Map<string, number>();
+  const all = graph.nodes.map((node) => boundariesOf(node, graph.level).map((boundary) => boundary.key));
+  for (const key of all.flat()) members.set(key, (members.get(key) ?? 0) + 1);
+
+  const parents = new Map<string, string | undefined>();
+  const nodes = graph.nodes.map((node, index) => {
+    const keys = all[index].filter((key) => members.get(key) !== graph.nodes.length);
+    keys.forEach((key, depth) => parents.set(key, keys[depth + 1]));
+    return { id: String(node.id), cluster: keys.at(0) };
+  });
+  return {
+    nodes,
+    edges: graph.edges.map((edge) => {
+      const { source, target } = flowDirection(edge);
+      return { sourceId: String(source), targetId: String(target) };
+    }),
+    clusters: [...parents].map(([key, parent]) => ({ key, parent })),
+    options: layoutOptions(graph.nodes.length, showAll),
+  };
+}
+
+export function toFlowNodes(
+  graph: Graph,
+  positions: GraphPositions,
+  selectedId: number | null,
+  focusId: number | undefined,
+): AssetFlowNode[] {
+  return graph.nodes.map((node) => ({
+    id: String(node.id),
+    type: "asset",
+    position: positions[String(node.id)] ?? { x: 0, y: 0 },
+    data: { apiNode: node, selected: node.id === selectedId, focused: node.id === focusId },
+    draggable: false,
+    connectable: false,
+  }));
+}
+
+/** An aggregated edge says how many links it stands for; a single one names its columns when it can. */
+function edgeLabel(edge: GraphEdge): string | undefined {
+  if (edge.count > 1) return `×${edge.count}`;
+  return edge.labels[0];
+}
+
+export function toFlowEdges(graph: Graph): Edge[] {
+  return graph.edges.map((edge) => {
+    const { source, target } = flowDirection(edge);
+    const look = LINK_STYLE[edge.kind];
+    return {
+      id: `${edge.kind}:${edge.sourceId}:${edge.targetId}`,
+      type: "link",
+      source: String(source),
+      target: String(target),
+      label: edgeLabel(edge),
+      labelStyle: { fill: "var(--mantine-color-text)", fontSize: 11 },
+      labelBgStyle: { fill: "var(--mantine-color-body)" },
+      style: { stroke: look.stroke, strokeWidth: 1.5, strokeDasharray: look.dash },
+      markerEnd: look.arrow ? { type: MarkerType.ArrowClosed, color: look.stroke, width: 16, height: 16 } : undefined,
+      focusable: false,
+    };
+  });
+}
+
+export type GraphFrame = Boundary & Rect;
+
+type Rect = { x: number; y: number; width: number; height: number };
+
+function union(rects: ReadonlyArray<Rect>): Rect {
+  const left = Math.min(...rects.map((r) => r.x));
+  const top = Math.min(...rects.map((r) => r.y));
+  const right = Math.max(...rects.map((r) => r.x + r.width));
+  const bottom = Math.max(...rects.map((r) => r.y + r.height));
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/** The room around what a frame holds, and above it for the frame's label. */
+const FRAME_SIDE = 16;
+const FRAME_TOP = 32;
+
+/** The labelled boundaries drawn behind the nodes: the databases, their schemas and, around columns, the tables. */
+export function boundaryFrames(graph: Graph, positions: GraphPositions): GraphFrame[] {
+  const open = new Map<string, { boundary: Boundary; parent: string | undefined; inside: Rect[] }>();
+  for (const node of graph.nodes) {
+    const boundaries = boundariesOf(node, graph.level);
+    boundaries.forEach((boundary, index) => {
+      if (!open.has(boundary.key)) open.set(boundary.key, { boundary, parent: boundaries[index + 1]?.key, inside: [] });
+    });
+    const at = positions[String(node.id)] ?? { x: 0, y: 0 };
+    open.get(boundaries[0].key)?.inside.push({ ...at, width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT });
+  }
+  const frames: GraphFrame[] = [];
+  for (const kind of BOUNDARY_KINDS) {
+    const layer: GraphFrame[] = [];
+    for (const { boundary, parent, inside } of open.values()) {
+      if (boundary.kind !== kind) continue;
+      const held = union(inside);
+      const frame = {
+        x: held.x - FRAME_SIDE,
+        y: held.y - FRAME_TOP,
+        width: held.width + 2 * FRAME_SIDE,
+        height: held.height + FRAME_TOP + FRAME_SIDE,
+      };
+      if (parent !== undefined) open.get(parent)?.inside.push(frame);
+      layer.push({ ...boundary, ...frame });
+    }
+    // Outermost first, so a frame paints over the one around it.
+    frames.unshift(...layer);
+  }
+  return frames;
+}
+
+/** The whole picture: every node is in a frame, so the frames say it all. */
+export function pictureBounds(frames: ReadonlyArray<GraphFrame>): Rect {
+  return union(frames);
+}

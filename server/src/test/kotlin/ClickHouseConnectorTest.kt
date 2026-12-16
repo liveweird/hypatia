@@ -1,0 +1,259 @@
+package ch.nokillswit
+
+import ch.nokillswit.catalog.KeyKind
+import ch.nokillswit.catalog.TableType
+import ch.nokillswit.catalog.TlsMode
+import ch.nokillswit.connectors.ClickHouseConnector
+import ch.nokillswit.connectors.ConnectionProblem
+import ch.nokillswit.connectors.ConnectionTarget
+import ch.nokillswit.connectors.ConnectorException
+import ch.nokillswit.connectors.SchemaLimits
+import ch.nokillswit.connectors.TableName
+import java.net.ServerSocket
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** [ClickHouseConnector] against a stub of ClickHouse's HTTP interface: what it asks, what it makes of the answers, how it fails. */
+class ClickHouseConnectorTest {
+    private val connector = ClickHouseConnector()
+    private val stubs = mutableListOf<ClickHouseStub>()
+
+    @AfterTest
+    fun stopStubs() = stubs.forEach { it.close() }
+
+    private fun stub(secure: Boolean = false) = ClickHouseStub(secure = secure).also { stubs += it }
+
+    private fun ClickHouseStub.target(
+        password: String = "ch-secret",
+        tls: TlsMode = TlsMode.DISABLED,
+        schemas: List<String> = emptyList(),
+        host: String = "127.0.0.1",
+        port: Int = this.port,
+    ) = ConnectionTarget(host, port, "shop", "reader", password, tls, schemas)
+
+    private fun problemOf(block: () -> Unit): ConnectionProblem = assertFailsWith<ConnectorException> { block() }.problem
+
+    @Test
+    fun `a connection test returns the version and the databases that are not the engine's own`() {
+        val stub = stub()
+
+        val facts = connector.test(stub.target())
+
+        assertEquals("24.8.4.13", facts.version)
+        assertEquals(listOf("logs", "shop"), facts.schemas)
+        assertEquals(listOf("logs", "shop"), connector.test(stub.target()).schemas)
+        assertEquals(listOf("shop"), connector.test(stub.target(schemas = listOf("shop", "nope"))).schemas)
+    }
+
+    @Test
+    fun `databases become schemas, system ones left out, and the schemas filter narrows them`() {
+        val stub = stub()
+
+        val all = connector.read(stub.target())
+        val narrowed = connector.read(stub.target(schemas = listOf("logs")))
+
+        assertEquals(listOf("logs", "shop"), all.map { it.name })
+        assertEquals("The shop", all.last().comment)
+        assertNull(all.first().comment)
+        assertEquals(listOf(null, ClickHouseStub.SHOP_UUID), all.map { it.externalId }, "the engine's id, where the database has one")
+        assertEquals(listOf("logs"), narrowed.map { it.name })
+        assertEquals(listOf("access"), narrowed.single().tables.map { it.name })
+    }
+
+    @Test
+    fun `table engines become table types, hidden storage is skipped and comments and row counts come along`() {
+        val shop = connector.read(stub().target()).single { it.name == "shop" }
+
+        val tables = shop.tables.associateBy { it.name }
+
+        assertEquals(setOf("dict", "events", "events_daily", "mem", "remote", "v_users"), tables.keys)
+        assertEquals(TableType.TABLE, tables.getValue("events").type)
+        assertEquals(TableType.TABLE, tables.getValue("mem").type)
+        assertEquals(TableType.MATERIALIZED_VIEW, tables.getValue("events_daily").type)
+        assertEquals(TableType.VIEW, tables.getValue("v_users").type)
+        assertEquals(TableType.DICTIONARY, tables.getValue("dict").type)
+        assertEquals(TableType.FOREIGN_TABLE, tables.getValue("remote").type, "an engine for another system")
+        assertEquals("What happened", tables.getValue("events").comment)
+        assertNull(tables.getValue("mem").comment)
+        assertEquals(1_200L, tables.getValue("events").rowEstimate)
+        assertNull(tables.getValue("v_users").rowEstimate)
+        assertEquals(ClickHouseStub.EVENTS_UUID, tables.getValue("events").externalId)
+        assertNull(tables.getValue("v_users").externalId, "no uuid is no identity")
+    }
+
+    @Test
+    fun `columns carry their types, defaults, computed kinds and the facts of the type`() {
+        val events = connector.read(stub().target()).single { it.name == "shop" }.tables.single { it.name == "events" }
+
+        val columns = events.columns.associateBy { it.name }
+
+        assertEquals(listOf("id", "day", "payload", "tags", "price", "tag", "ts", "doubled"), events.columns.map { it.name })
+        assertEquals("Row id", columns.getValue("id").comment)
+        assertFalse(columns.getValue("id").nullable)
+        assertTrue(columns.getValue("payload").nullable)
+        assertEquals(8L, columns.getValue("id").facts?.byteLength)
+        assertEquals("Array", columns.getValue("tags").facts?.typeName)
+        assertEquals(18, columns.getValue("price").facts?.precision)
+        assertEquals(4, columns.getValue("price").facts?.scale)
+        assertEquals(8L, columns.getValue("price").facts?.byteLength)
+        assertEquals("0", columns.getValue("price").defaultExpression)
+        assertFalse(columns.getValue("price").generated, "a default is not a computed column")
+        assertEquals(16L, columns.getValue("tag").facts?.byteLength)
+        assertTrue(columns.getValue("ts").generated)
+        assertEquals("now64(3)", columns.getValue("ts").defaultExpression)
+        assertTrue(columns.getValue("doubled").generated)
+        assertNull(columns.getValue("id").defaultExpression)
+    }
+
+    @Test
+    fun `the primary, sorting and partition keys and the views a table feeds are read`() {
+        val shop = connector.read(stub().target()).single { it.name == "shop" }.tables.associateBy { it.name }
+
+        val keys = shop.getValue("events").keys
+        assertEquals(listOf(KeyKind.PRIMARY_KEY, KeyKind.SORTING_KEY, KeyKind.PARTITION_KEY), keys.map { it.kind })
+        assertEquals(listOf("id"), keys[0].columns)
+        assertEquals(listOf("id", "day"), keys[1].columns)
+        assertEquals("id, day", keys[1].definition)
+        assertEquals(listOf("day"), keys[2].columns)
+        assertEquals("toYYYYMM(day)", keys[2].definition)
+        assertEquals(emptyList(), shop.getValue("mem").keys)
+        assertEquals(listOf(TableName("shop", "events")), shop.getValue("events_daily").derivedFrom, "a view lists what feeds it")
+        assertEquals(emptyList(), shop.getValue("events").derivedFrom)
+        assertEquals(emptyList(), shop.getValue("events").references)
+    }
+
+    @Test
+    fun `it signs in with the account it was given and asks only for the system tables`() {
+        val stub = stub()
+
+        connector.read(stub.target())
+
+        assertEquals(3, stub.queries.size)
+        assertTrue(stub.queries.all { it.startsWith("SELECT") })
+        assertTrue(stub.queries.all { Regex("""FROM system\.(databases|tables|columns)""").containsMatchIn(it) })
+        assertTrue(stub.queries.none { "shop." in it || "FROM shop" in it })
+        assertEquals(setOf("shop"), stub.databasesSeen.toSet())
+        assertEquals(setOf("identity"), stub.encodingsAsked.toSet(), "a compressed answer could unpack into one that fills the memory")
+    }
+
+    @Test
+    fun `a wrong password, a refusal and the server's own codes become the problems they mean`() {
+        val stub = stub()
+        assertEquals(ConnectionProblem.AUTHENTICATION_FAILED, problemOf { connector.test(stub.target(password = "wrong")) })
+
+        for ((fault, expected) in listOf(
+            StubFault.Fails(403, 516) to ConnectionProblem.AUTHENTICATION_FAILED,
+            StubFault.Fails(403, 192) to ConnectionProblem.AUTHENTICATION_FAILED,
+            StubFault.Fails(403, 193) to ConnectionProblem.AUTHENTICATION_FAILED,
+            StubFault.Fails(403, 194) to ConnectionProblem.AUTHENTICATION_FAILED,
+            StubFault.Fails(404, 81) to ConnectionProblem.DATABASE_NOT_FOUND,
+            StubFault.Fails(500, 497) to ConnectionProblem.PERMISSION_DENIED,
+            StubFault.Fails(500, 159) to ConnectionProblem.TIMED_OUT,
+            StubFault.Fails(500, 209) to ConnectionProblem.TIMED_OUT,
+            StubFault.Fails(401, null) to ConnectionProblem.AUTHENTICATION_FAILED,
+            StubFault.Fails(403, null) to ConnectionProblem.AUTHENTICATION_FAILED,
+            StubFault.Fails(500, 62) to ConnectionProblem.FAILED,
+            StubFault.Fails(502, null) to ConnectionProblem.FAILED,
+            StubFault.Fails(404, null) to ConnectionProblem.FAILED,
+        )) {
+            stub.fault = fault
+            val failure = assertFailsWith<ConnectorException> { connector.read(stub.target()) }
+            assertEquals(expected, failure.problem, "status ${(fault as StubFault.Fails).status} code ${fault.exceptionCode}")
+            assertNull(failure.detail)
+            assertFalse("ch-secret" in failure.message.orEmpty(), "what the server said about the password is not passed on")
+        }
+    }
+
+    @Test
+    fun `an answer that is not rows is a failure that blames the server, and too large an answer is refused`() {
+        val stub = stub()
+
+        stub.fault = StubFault.Garbage("this is not json\n")
+        val garbage = assertFailsWith<ConnectorException> { connector.read(stub.target()) }
+        assertEquals(ConnectionProblem.FAILED, garbage.problem)
+        assertEquals("The server did not answer like ClickHouse", garbage.detail)
+
+        for (answer in listOf("{\"not\":\"a row\"}\n", "[]\n", "[[\"a list\"]]\n", "\n")) {
+            stub.fault = StubFault.Garbage(answer)
+            assertEquals(ConnectionProblem.FAILED, problemOf { connector.test(stub.target()) }, answer)
+        }
+
+        stub.fault = StubFault.Huge(lines = 70, lineLength = 1_000_000)
+        val large = assertFailsWith<ConnectorException> { connector.read(stub.target()) }
+        assertEquals(ConnectionProblem.TOO_LARGE, large.problem)
+        assertEquals("The answer is too large", large.detail)
+    }
+
+    @Test
+    fun `one row may not be endless either, and an answer may end without a line break`() {
+        val stub = stub()
+
+        for (ended in listOf(true, false)) {
+            stub.fault = StubFault.OneRow(2 * 1024 * 1024, ended)
+            assertEquals(ConnectionProblem.TOO_LARGE, problemOf { connector.test(stub.target()) })
+        }
+
+        stub.fault = StubFault.Garbage("[\"24.8\",null,null]")
+        assertEquals("24.8", connector.test(stub.target()).version)
+    }
+
+    @Test
+    fun `a row is refused by the values in it before they are in memory, and by how deep it goes`() {
+        val stub = stub()
+
+        stub.fault = StubFault.Garbage("[${"0,".repeat(20_000)}0]\n")
+        assertEquals(ConnectionProblem.TOO_LARGE, problemOf { connector.test(stub.target()) })
+
+        stub.fault = StubFault.Garbage("[".repeat(100_000) + "\n")
+        assertEquals(ConnectionProblem.FAILED, problemOf { connector.test(stub.target()) })
+    }
+
+    @Test
+    fun `a connection test counts schemas like an import does, and only those that were asked for`() {
+        val stub = stub()
+        stub.fault = StubFault.Garbage((0..SchemaLimits.MAX_SCHEMAS).joinToString("\n") { "[\"d$it\",\"\",null]" })
+
+        assertEquals(ConnectionProblem.TOO_LARGE, problemOf { connector.test(stub.target()) })
+        assertEquals(listOf("d7"), connector.test(stub.target(schemas = listOf("d7"))).schemas)
+    }
+
+    @Test
+    fun `a name no database has is refused, not kept`() {
+        val stub = stub()
+        stub.fault = StubFault.Garbage("[\"${"n".repeat(SchemaLimits.MAX_NAME + 1)}\",\"\",null]\n")
+
+        val refused = assertFailsWith<ConnectorException> { connector.test(stub.target()) }
+
+        assertEquals(ConnectionProblem.TOO_LARGE, refused.problem)
+        assertEquals("A name of more than 500 characters", refused.detail)
+    }
+
+    @Test
+    fun `a closed port, an unresolvable name and a forbidden address are unreachable`() {
+        val closed = ServerSocket(0).use { it.localPort }
+        val stub = stub()
+
+        assertEquals(ConnectionProblem.UNREACHABLE, problemOf { connector.test(stub.target(port = closed)) })
+        assertEquals(ConnectionProblem.UNREACHABLE, problemOf { connector.read(stub.target(host = "no-such-host.invalid")) })
+        assertEquals(ConnectionProblem.UNREACHABLE, problemOf { connector.read(stub.target(host = "169.254.169.254")) })
+    }
+
+    @Test
+    fun `encryption is asked for over https, without checking the certificate unless verification is wanted`() {
+        val secure = stub(secure = true)
+
+        assertEquals("24.8.4.13", connector.test(secure.target(tls = TlsMode.REQUIRED)).version)
+        assertEquals(listOf("logs", "shop"), connector.read(secure.target(tls = TlsMode.REQUIRED)).map { it.name })
+        assertEquals(ConnectionProblem.TLS_FAILED, problemOf { connector.test(secure.target(tls = TlsMode.VERIFIED)) })
+
+        val plain = stub()
+        val problem = problemOf { connector.test(plain.target(tls = TlsMode.REQUIRED)) }
+        assertTrue(problem in setOf(ConnectionProblem.TLS_FAILED, ConnectionProblem.UNREACHABLE))
+        assertTrue(plain.queries.isEmpty() || plain.queries.all { it.startsWith("SELECT") })
+    }
+}

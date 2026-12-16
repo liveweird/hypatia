@@ -1,0 +1,2906 @@
+openapi: 3.0.3
+info:
+  title: hypatia-api
+  version: 1.0.0
+  description: |
+    JWT-authenticated REST API for Hypatia — a catalog of database schemas enriched with
+    metadata: descriptions, classifications (confidential, GDPR, PCI DSS …), origin, lineage
+    and duplicates. Hypatia stores schemas, tables, columns and what people and agents know
+    about them; it never reads, stores or returns the rows of a catalogued table.
+
+    Authorization model: every user is implicitly a regular user; additional global roles
+    (`ADMIN`) are carried as the `roles` array and only ever ADD privileges on top of that
+    baseline. ADMIN owns the `/users` surface, database connections and syncs, the
+    classification registry and the integration clients. The catalog itself is a shared
+    workspace: any authenticated user may read it and annotate it.
+
+    All error responses use RFC 7807 `application/problem+json` (`ProblemDetail`).
+    Any endpoint may additionally return `500` (`InternalServerError`) on an
+    unexpected server fault.
+servers:
+  - url: http://localhost:8092
+    description: Local dev
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: catalog
+    description: The whole catalog at a glance, and as a graph.
+  - name: databases
+    description: Catalogued databases and the imports of their schemas.
+  - name: assets
+    description: Databases, schemas, tables and columns, and what is known about them.
+  - name: links
+    description: References, lineage and duplicates between tables and columns.
+  - name: classifications
+    description: The administrator-curated vocabulary for categorising data.
+  - name: query
+    description: The catalog query language and saved queries.
+  - name: auth
+  - name: users
+  - name: integration-clients
+    description: Administrator-managed technical clients (API keys) for the MCP endpoint.
+
+paths:
+  /api/v1/overview:
+    get:
+      tags: [catalog]
+      operationId: getOverview
+      summary: Catalog totals and annotation progress
+      description: |
+        Counts of everything active in the catalog, how much of it is described, classified and has an
+        origin, how often each classification is used, and the five latest schema imports.
+      responses:
+        '200':
+          description: The overview
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OverviewResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/databases:
+    get:
+      tags: [databases]
+      operationId: listDatabases
+      summary: List catalogued databases
+      description: |
+        A page of catalogued databases, by name by default (sortable: `id`, `name`, `engine`). `connection` is
+        present for ADMIN callers only, and never carries the password.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/NameSearch'
+        - name: engine
+          in: query
+          schema: { $ref: '#/components/schemas/DatabaseEngine' }
+      responses:
+        '200':
+          description: A page of databases
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DatabasePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [databases]
+      operationId: createDatabase
+      summary: Add a database to the catalog
+      description: |
+        ADMIN only. A database starts empty: its schema arrives with the first import, from its `connection`
+        (PostgreSQL and ClickHouse) or from a document. The password is encrypted at rest and never returned.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DatabaseRequest' }
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL of the new database
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DatabaseResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/databases/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [databases]
+      operationId: getDatabase
+      summary: Get one database
+      responses:
+        '200':
+          description: The database
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DatabaseResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [databases]
+      operationId: updateDatabase
+      summary: Replace a database's name and connection
+      description: |
+        ADMIN only. The engine is immutable. A `connection` without `password` keeps the stored password, but only
+        while host, port and username stay the same and `tls` does not get weaker: otherwise the password is needed
+        again, so a stored one is never sent to a server it was not entered for, nor with less protection.
+        `connection: null` forgets the connection. `409` when the name is taken, or when host, port or database name
+        change while an import runs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DatabaseRequest' }
+      responses:
+        '204': { description: Updated }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    delete:
+      tags: [databases]
+      operationId: deleteDatabase
+      summary: Remove a database from the catalog
+      description: |
+        ADMIN only. Everything catalogued under it leaves the catalog with it, as do the links into it. The
+        database itself is not touched. `409` while an import of it is running.
+      responses:
+        '204': { description: Removed }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/databases/{id}/connection-test:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [databases]
+      operationId: testDatabaseConnection
+      summary: Try the stored connection
+      description: |
+        ADMIN only. Connects with the stored connection, reads the server version and the importable schemas, and
+        disconnects. A server that cannot be reached or refuses is a `200` with `ok: false` and a `problem`.
+        `409` when the database has no connection, or its stored password can no longer be read and has to be entered
+        again.
+      responses:
+        '200':
+          description: The outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConnectionTestResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/databases/{id}/sync-runs:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [databases]
+      operationId: listSyncRuns
+      summary: List the schema imports of a database
+      description: Newest first; sortable by `id`.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200':
+          description: A page of imports
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SyncRunPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [databases]
+      operationId: startSync
+      summary: Import the schema over the stored connection
+      description: |
+        ADMIN only. Starts an import in the background and answers at once; poll the returned run. Hypatia reads the
+        database's system catalog only, never a table's rows. `preview: true` computes the changes and applies none.
+        Metadata entered in Hypatia is never changed by an import: what disappeared from the database is marked
+        removed and keeps its metadata, and a renamed table or column keeps it too. `409` when the database has
+        no connection, its stored password can no longer be read, or an import of it is already running.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SyncRequest' }
+      responses:
+        '202':
+          description: Started
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL of the run
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SyncRunResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/databases/{id}/sync-runs/{runId}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+      - name: runId
+        in: path
+        required: true
+        schema: { type: integer, format: int32, minimum: 0 }
+    get:
+      tags: [databases]
+      operationId: getSyncRun
+      summary: Get one import with its changes
+      responses:
+        '200':
+          description: The run and its first 1000 changes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SyncRunDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/databases/{id}/schema-document:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [databases]
+      operationId: importSchemaDocument
+      summary: Import the schema from a document
+      description: |
+        ADMIN only. The same import as over a connection, for any engine: the caller describes schemas, tables and
+        columns as JSON. Schemas absent from the document are left alone unless `complete` is true. Runs to the
+        end before it answers. The document is structure only; it has no place for data.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SchemaDocumentRequest' }
+      responses:
+        '200':
+          description: Finished (applied, or previewed)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SyncRunDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/assets:
+    get:
+      tags: [assets]
+      operationId: listAssets
+      summary: List schemas, tables or columns
+      description: |
+        A page of one kind of asset, filtered. All filters combine with AND; a repeated `classification` means any
+        of them. Sortable: `id`, `name`, `path`, `position`, `rowEstimate`, `dataType`, `byteLength`, `annotatedAt`;
+        by `path` by default.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Sort'
+        - name: kind
+          in: query
+          schema: { $ref: '#/components/schemas/AssetKind' }
+          description: Defaults to `TABLE`.
+        - name: parentId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: Only direct children of this asset (the explorer tree's lazy level).
+        - $ref: '#/components/parameters/AssetSearch'
+        - $ref: '#/components/parameters/DatabaseIdFilter'
+        - $ref: '#/components/parameters/SchemaIdFilter'
+        - name: tableId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+        - $ref: '#/components/parameters/ClassificationFilter'
+        - $ref: '#/components/parameters/UnclassifiedFilter'
+        - $ref: '#/components/parameters/OriginFilter'
+        - $ref: '#/components/parameters/DescribedFilter'
+        - $ref: '#/components/parameters/TableTypeFilter'
+        - $ref: '#/components/parameters/LinkedFilter'
+        - name: dataType
+          in: query
+          schema: { type: string, maxLength: 200 }
+          description: Columns only, case-insensitive substring of the data type.
+        - name: state
+          in: query
+          schema: { $ref: '#/components/schemas/AssetState' }
+          description: Defaults to `ACTIVE`.
+      responses:
+        '200':
+          description: A page of assets
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssetPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/assets/metadata:
+    post:
+      tags: [assets]
+      operationId: bulkUpdateAssetMetadata
+      summary: Classify many assets at once
+      description: |
+        Any authenticated user. Adds and removes classifications and, when given, sets the origin on up to 500
+        assets in one transaction. Assets that already match are counted as unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssetBulkMetadataRequest' }
+      responses:
+        '200':
+          description: Applied
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssetBulkMetadataResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/assets/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [assets]
+      operationId: getAsset
+      summary: Get one asset
+      responses:
+        '200':
+          description: The asset, its keys and how many links of each kind touch it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssetDetailResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/assets/{id}/metadata:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    put:
+      tags: [assets]
+      operationId: updateAssetMetadata
+      summary: Replace an asset's metadata
+      description: |
+        Any authenticated user. Replaces description, origin and own classifications as a whole. `revision` must be
+        the one the caller read: if somebody saved in between, the answer is `409` and nothing changes. A save
+        that changes nothing records no history.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssetMetadataRequest' }
+      responses:
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/assets/{id}/links:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [assets]
+      operationId: listAssetLinks
+      summary: List the links of an asset
+      description: |
+        Every link touching the asset, in either direction; for a table, also those of its columns. At most 1000.
+        An endpoint that a later import found missing has `state: REMOVED`.
+      responses:
+        '200':
+          description: The links
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LinkList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/assets/{id}/events:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [assets]
+      operationId: listAssetEvents
+      summary: Read an asset's history
+      description: Newest first; sortable by `id` and `timestamp`.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200':
+          description: A page of events
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssetEventPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/assets/{id}/duplicate-candidates:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [assets]
+      operationId: listAssetDuplicateCandidates
+      summary: Columns that may hold the same data as this one
+      description: |
+        Columns of other tables with the same name (ignoring case and underscores) and the same type, not yet linked
+        to this column. At most 50. Empty for anything but a column.
+      responses:
+        '200':
+          description: The candidates
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssetList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/duplicate-candidates:
+    get:
+      tags: [assets]
+      operationId: listDuplicateCandidates
+      summary: Columns that look like copies of each other
+      description: |
+        Groups of columns in different tables that share a name (ignoring case and underscores) and a type, without
+        keys, largest group first. A group is listed whole until each of its columns is linked to another one in
+        it. A hint for people, not a verdict: Hypatia compares names and types, never data.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/AssetSearch'
+        - $ref: '#/components/parameters/DatabaseIdFilter'
+      responses:
+        '200':
+          description: A page of groups
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DuplicateCandidatePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/links:
+    post:
+      tags: [links]
+      operationId: createLink
+      summary: Link two tables or two columns
+      description: |
+        Any authenticated user. Both ends are tables, or both are columns, in any database. `REFERENCES`: the source
+        refers to the target though no foreign key says so. `DERIVED_FROM`: the source is copied or computed
+        from the target. `DUPLICATES`: both hold the same data (direction does not matter).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LinkRequest' }
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL of the new link
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LinkResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/links/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [links]
+      operationId: getLink
+      summary: Get one link
+      responses:
+        '200':
+          description: The link
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LinkResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [links]
+      operationId: updateLink
+      summary: Change how a link is described
+      description: Any authenticated user. `409` for a link imported from the database.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LinkUpdateRequest' }
+      responses:
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    delete:
+      tags: [links]
+      operationId: deleteLink
+      summary: Remove a link
+      description: Any authenticated user. `409` for a link imported from the database.
+      responses:
+        '204': { description: Removed }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/classifications:
+    get:
+      tags: [classifications]
+      operationId: listClassifications
+      summary: List the classifications
+      description: Any authenticated user. The whole registry (at most 100), in its display order.
+      responses:
+        '200':
+          description: The classifications
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClassificationList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [classifications]
+      operationId: createClassification
+      summary: Add a classification
+      description: ADMIN only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClassificationRequest' }
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL of the new classification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClassificationResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/classifications/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [classifications]
+      operationId: getClassification
+      summary: Get one classification
+      responses:
+        '200':
+          description: The classification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClassificationResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [classifications]
+      operationId: updateClassification
+      summary: Replace a classification
+      description: ADMIN only. Changing the key breaks saved queries that name it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClassificationRequest' }
+      responses:
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    delete:
+      tags: [classifications]
+      operationId: deleteClassification
+      summary: Delete a classification
+      description: ADMIN only. `409` while any asset carries it.
+      responses:
+        '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/graph:
+    get:
+      tags: [catalog]
+      operationId: getGraph
+      summary: The relationship graph
+      description: |
+        Assets as nodes and links as edges, at one `level`: `SCHEMA` (links between their tables, counted), `TABLE`
+        (a table stands for its columns) or `COLUMN` (needs `focusId`). The filters choose the nodes; `query`
+        further narrows them to what the query returns. `focusId` starts from one asset instead and walks `depth`
+        links out in both directions, ignoring the filters. At most 500 nodes: past that `truncated` is true and
+        the nodes with the most links are kept.
+      parameters:
+        - name: level
+          in: query
+          schema: { $ref: '#/components/schemas/GraphLevel' }
+          description: Defaults to `TABLE`.
+        - name: focusId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: Any asset. On a level above its own it stands for what holds it, below for what it holds.
+        - name: depth
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 5, default: 1 }
+        - name: linkKind
+          in: query
+          schema: { type: array, items: { $ref: '#/components/schemas/LinkKind' } }
+          style: form
+          explode: true
+          description: Only links of these kinds; all by default.
+        - name: linkedOnly
+          in: query
+          schema: { type: boolean, default: false }
+          description: Leave out nodes without any link to another shown node.
+        - $ref: '#/components/parameters/CatalogQuery'
+        - $ref: '#/components/parameters/AssetSearch'
+        - $ref: '#/components/parameters/DatabaseIdFilter'
+        - $ref: '#/components/parameters/SchemaIdFilter'
+        - $ref: '#/components/parameters/ClassificationFilter'
+        - $ref: '#/components/parameters/UnclassifiedFilter'
+        - $ref: '#/components/parameters/OriginFilter'
+        - $ref: '#/components/parameters/DescribedFilter'
+        - $ref: '#/components/parameters/TableTypeFilter'
+      responses:
+        '200':
+          description: Nodes and edges
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GraphResponse' }
+        '400':
+          description: A bad parameter, or a query that was refused (then with `diagnostics`)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/QueryProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/query:
+    post:
+      tags: [query]
+      operationId: runQuery
+      summary: Run a catalog query
+      description: |
+        Evaluates a read-only query over the catalog's metadata (an openCypher subset: `MATCH`, `WHERE`, `RETURN`,
+        `LIMIT`) and answers a page of the assets it returns, by path.
+        `MATCH (t:Table)-[:HAS]->(c:Column) WHERE c.name =~ '.*_id' AND c.byteLength < 16 RETURN t`.
+        A query over its five-second budget is a `400` with the diagnostic `TIMEOUT`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QueryRequest' }
+      responses:
+        '200':
+          description: A page of matching assets
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssetPage' }
+        '400':
+          description: The query was refused
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/QueryProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/query/check:
+    post:
+      tags: [query]
+      operationId: checkQuery
+      summary: Check a catalog query without running it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QueryCheckRequest' }
+      responses:
+        '200':
+          description: The verdict; an invalid query is `valid` false, not an error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueryCheckResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/query/vocabulary:
+    get:
+      tags: [query]
+      operationId: getQueryVocabulary
+      summary: What a catalog query may name
+      description: The labels, their properties and the relationships, for completion and reference.
+      responses:
+        '200':
+          description: The vocabulary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueryVocabulary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/saved-queries:
+    get:
+      tags: [query]
+      operationId: listSavedQueries
+      summary: List saved queries
+      description: The caller's own and every PUBLIC one, by name by default (sortable `id`, `name`, `updatedAt`).
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200':
+          description: A page of saved queries
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedQueryPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [query]
+      operationId: createSavedQuery
+      summary: Save a query
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SavedQueryRequest' }
+      responses:
+        '201':
+          description: Saved
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL of the saved query
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedQueryResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/saved-queries/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [query]
+      operationId: getSavedQuery
+      summary: Get one saved query
+      description: Somebody else's PRIVATE query is a `404`.
+      responses:
+        '200':
+          description: The saved query
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedQueryResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [query]
+      operationId: updateSavedQuery
+      summary: Replace a saved query
+      description: Creator only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SavedQueryRequest' }
+      responses:
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    delete:
+      tags: [query]
+      operationId: deleteSavedQuery
+      summary: Delete a saved query
+      description: Creator only.
+      responses:
+        '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/integration-clients:
+    get:
+      tags: [integration-clients]
+      operationId: listIntegrationClients
+      summary: List integration clients
+      description: |
+        Lists a page of integration clients — the technical identities holding API keys for the
+        MCP endpoint `POST /integration/mcp`. A key's immutable `scope` (`read` or `write`) decides
+        whether the MCP write tools are available. ADMIN only, reads included. Uses the standard page envelope, ordered by id
+        ascending by default (only `id` is sortable; `-id` reverses the order). Revoked clients stay listed (`revoked: true`) as the audit
+        trail; keys themselves are never returned (only the one-time create response carries
+        the plaintext key). Every client also owns its own service account (never listed under
+        `/users`) that its writes are attributed to.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Sort'
+      responses:
+        '200':
+          description: A page of integration clients, including revoked rows
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationClientList'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Caller is not ADMIN
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [integration-clients]
+      operationId: createIntegrationClient
+      summary: Create an integration client
+      description: |
+        ADMIN only. Generates the client's API key server-side (`hypatia_int_` + 43 URL-safe
+        characters, 256 bits) and returns it EXACTLY ONCE in this response — only its SHA-256
+        digest is stored, so the key cannot be retrieved again (the key is returned only here). The name is a trimmed single-line label (≤ 100
+        characters, control characters rejected). The key's `scope` defaults to `read` and is
+        immutable — rotate by creating a new client. Every client, regardless of scope, is also
+        given its own service account (never listed under `/users`) so a write made
+        through the client carries an ordinary `created_by`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IntegrationClientRequest'
+      responses:
+        '201':
+          description: Created — the ONLY response ever carrying the plaintext API key
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL of the new integration-client resource
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationClientCreateResponse'
+        '400':
+          description: Validation error (blank or over-long name, control characters)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Caller is not ADMIN
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/integration-clients/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [integration-clients]
+      operationId: getIntegrationClient
+      summary: Get one integration client
+      description: ADMIN only. The key is never included — see the create response.
+      responses:
+        '200':
+          description: The integration client
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationClientResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Caller is not ADMIN
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/integration-clients/{id}/revoke:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [integration-clients]
+      operationId: revokeIntegrationClient
+      summary: Revoke an integration client's key
+      description: |
+        ADMIN only. Terminal: the key stops authenticating immediately and can never be
+        re-enabled (create a new client instead) — keys are immutable, so there is no DELETE on this resource; revocation IS the
+        removal (the row stays listed as the audit trail). Repeating the action on an already-revoked client is `409`.
+      responses:
+        '204':
+          description: Revoked
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Caller is not ADMIN
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Client is already revoked
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Exchange credentials for a JWT
+      description: |
+        Rate-limited per client IP, and additionally throttled per account: after several
+        consecutive failures for one email (default 5, `LOGIN_LOCKOUT_THRESHOLD`), further
+        attempts for that account — even with the correct password — are rejected with `429`
+        for a lockout window (default 15 min, `LOGIN_LOCKOUT_DURATION_SECONDS`). A successful
+        login resets the counter. A passwordless (SSO-only) account answers the same `401` as a
+        wrong password for any submitted password, and counts toward the same lockout.
+
+        **Email MFA (opt-in via the `MFA` feature flag):** when the account has MFA enabled,
+        correct credentials answer `200` with an `MfaChallengeResponse` instead of tokens — a
+        6-digit code is emailed to the account, and the client exchanges it together with the
+        `challengeId` at `POST /api/v1/login/mfa` for the ordinary `LoginResponse`. On a
+        deployment without outbound email (`MAIL_TRANSPORT=disabled`) an MFA-enabled login
+        fails closed with `503`. Pending MFA challenges have an atomic per-instance ceiling
+        of 10,000 live entries. At capacity, login returns `429` without issuing a challenge
+        or queuing email; existing challenges remain usable and expiry/consumption frees space.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Token issued, or (MFA-enabled accounts) a second-factor challenge
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/LoginResponse'
+                  - $ref: '#/components/schemas/MfaChallengeResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '503':
+          description: MFA is enabled for the account but this deployment cannot send email
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+
+  /api/v1/login/mfa:
+    post:
+      tags: [auth]
+      operationId: verifyMfa
+      summary: Exchange an MFA challenge and emailed code for a JWT pair
+      description: |
+        Second login step for MFA-enabled accounts. The `challengeId` comes from the login
+        response, the 6-digit `code` from the email. Challenges are single-use, expire after
+        a short TTL (default 5 min, `MFA_CODE_TTL_SECONDS`), and allow a few attempts
+        (default 5, `MFA_MAX_ATTEMPTS`); every failure mode — unknown challenge, expired,
+        wrong code, attempts exhausted, user gone — answers the uniform `401`. A value longer
+        than anything the server issues (`challengeId` over 32, `code` over 6 characters) is a
+        plain `400` that never reaches the challenge. Rate-limited per client IP.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfaVerifyRequest'
+      responses:
+        '200':
+          description: Token issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/login/options:
+    get:
+      tags: [auth]
+      operationId: getLoginOptions
+      summary: What the sign-in page may offer besides the password form
+      description: |
+        Public. Always registered, so a deployment with single sign-on disabled
+        (`SSO_ENABLED=false`, the default) answers `{"sso": null}` instead of `404`. With SSO
+        enabled, `sso.label` is the provider name for the "Sign in with ..." button
+        (`SSO_LABEL`, default `Okta`). Never cached (`Cache-Control: no-store`); deliberately
+        outside the SSO rate-limit bucket, since the answer is a constant.
+      security: []
+      responses:
+        '200':
+          description: The sign-in options
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginOptionsResponse'
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/login/sso/start:
+    get:
+      tags: [auth]
+      operationId: startSsoLogin
+      summary: Begin an OIDC sign-in (browser navigation)
+      description: |
+        Registered only when `SSO_ENABLED=true` (otherwise `404`). A top-level browser
+        navigation, not an XHR: it sets the signed, HttpOnly, `SameSite=Lax` attempt cookie
+        (`__Host-hypatia_sso`, `Secure`, `Path=/`, no `Domain` in production; `hypatia_sso` over
+        plain http in development; ten minutes) and answers `302` to the identity
+        provider's authorization endpoint (authorization code flow with PKCE S256). A failure
+        before the redirect (the provider is unreachable) answers `302` to
+        `/login#sso_error=failed`. Never cached; rate-limited per client IP with the SSO bucket
+        (a throttled start answers `429`).
+      security: []
+      responses:
+        '302':
+          description: Redirect to the identity provider (or to `/login#sso_error=failed`)
+          headers:
+            Location:
+              schema: { type: string }
+              description: The authorization URL, or the login page's error location
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/login/sso/callback:
+    get:
+      tags: [auth]
+      operationId: completeSsoLogin
+      summary: The identity provider's redirect target (browser navigation)
+      description: |
+        Registered only when `SSO_ENABLED=true` (otherwise `404`). The registered redirect URI.
+        EVERY outcome is a `302`, including a throttled request: success redirects to
+        `/login/sso#code=<one-time code>` (the code travels in the fragment, so it reaches
+        neither server logs nor a Referer), and every failure redirects to
+        `/login#sso_error=<cancelled|expired|failed|not_allowed>`; the precise reason goes to
+        the audit trail only. The attempt cookie is kept on success (the exchange needs it) and
+        cleared on failure.
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: false
+          description: The authorization code (success redirect from the provider).
+          schema: { type: string }
+        - name: state
+          in: query
+          required: false
+          description: The opaque state echoed by the provider; must match the attempt cookie.
+          schema: { type: string }
+        - name: error
+          in: query
+          required: false
+          description: The provider's error code (for example `access_denied` when the user cancels).
+          schema: { type: string }
+      responses:
+        '302':
+          description: Redirect to `/login/sso#code=...` on success, or to `/login#sso_error=...`
+          headers:
+            Location:
+              schema: { type: string }
+              description: A relative login-page location
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/login/sso/exchange:
+    post:
+      tags: [auth]
+      operationId: exchangeSsoCode
+      summary: Exchange the one-time sign-in code for a JWT pair
+      description: |
+        Registered only when `SSO_ENABLED=true` (otherwise `404`). The second step of an SSO
+        sign-in: the SPA posts the code it read from the redirect fragment. The code is
+        single-use, expires after 60 seconds and is bound to the browser that started the
+        attempt: the request must carry that attempt's cookie (`__Host-hypatia_sso` in
+        production, `hypatia_sso` in development), so a code planted
+        into another browser is useless. Answers the ordinary `LoginResponse` (refresh, logout
+        and revocation then work as for a password session; email MFA is not applied, the
+        identity provider owns the second factor). Every failure (unknown, expired, replayed,
+        wrong browser, account changed or deleted since the callback) is the uniform `401`; a
+        code longer than any issued one (43 characters) is a plain `400` that never reaches the
+        hand-off. Never cached; rate-limited per client IP with the SSO bucket.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SsoExchangeRequest'
+      responses:
+        '200':
+          description: Token issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/refresh:
+    post:
+      tags: [auth]
+      operationId: refresh
+      summary: Exchange a refresh token for a fresh access + refresh pair
+      description: |
+        Pure-sliding session renewal. Accepts a valid, unexpired, non-revoked refresh token and
+        returns a brand-new access token and refresh token (each with a full TTL). The presented
+        refresh token is left valid until its own expiry — it is not rotated out. Requires no
+        `Authorization` header (the access token may already be expired). Returns `401` for a
+        missing/invalid/expired/revoked refresh token, if the user no longer exists, or if the
+        family has expired or been logged out, or the user's credential/identity version changed.
+        All pairs share a server-side session family: logout kills every generation, including
+        superseded refresh tokens. Password, email, and role changes invalidate all
+        of that user's families immediately. Pre-session-migration tokens require a new login.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: A fresh token pair
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End the current login session on the server
+      description: |
+        Ends the session family of the access token carried in the `Authorization` header.
+        Every access and refresh token issued for that login stops working, including older
+        pairs superseded by refresh. Other logins/devices remain active. The optional
+        `refreshToken` body is accepted for compatibility but is not required for full revocation;
+        a token belonging to another family or user cannot revoke that unrelated session.
+
+        The session is revoked FIRST, whatever follows. A session that came from single sign-on
+        and still holds its identity provider's ID token, on a deployment whose provider
+        advertises an `end_session_endpoint` (OIDC RP-initiated logout), answers `200` with the
+        provider location the client should navigate to so the provider's own session ends too
+        (`Cache-Control: no-store`; the URL carries the ID token as `id_token_hint`, so it is
+        never logged or cached). Every other logout — a password session, a provider without
+        an end-session endpoint, a discovery document that cannot be read right now, an ID token
+        that was not retained — answers `204`, exactly as before.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LogoutRequest'
+      responses:
+        '200':
+          description: Session revoked; the identity provider's sign-out location follows
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogoutResponse'
+        '204':
+          description: Session revoked
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/password-reset:
+    post:
+      tags: [auth]
+      operationId: requestPasswordReset
+      summary: Request a self-service password reset
+      description: |
+        Always answers `202` for a well-formed request, whether or not an account with that
+        email exists (no account enumeration; the actual work happens asynchronously). If the
+        account exists, a single-use reset link is emailed to its stored address. Requesting
+        or opening a link never changes the password or sessions. Links expire after 15 minutes
+        by default (`PASSWORD_RESET_TOKEN_TTL_SECONDS`, positive and at most 3600 seconds).
+        Only a SHA-256 digest of the 256-bit random token is persisted. The browser receives
+        the token in a URL fragment, never a server-visible path or query string.
+        Throttled per submitted email — one request per interval
+        (default 60 s, `PASSWORD_RESET_MIN_INTERVAL_SECONDS`) — uniformly for existing and
+        unknown addresses, and rate-limited per client IP. A soft-deleted account is unknown
+        here (no link is minted, no email sent; the `202` stays uniform), and so is a
+        passwordless (SSO-only) account: no link is minted and no email is sent, with the same
+        uniform `202`. Answers `503` on
+        deployments without outbound email or a valid `MAIL_APP_URL` (HTTPS in production;
+        HTTP is allowed in development; no subpath, userinfo, query, or fragment). The URL
+        is configured, never derived from Host headers. Responses are no-store.
+        Multiple requested links may coexist; completing one invalidates all of them.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+      responses:
+        '202':
+          description: Accepted — if the account exists, an email is on its way
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '503':
+          description: Outbound email or the reset-link URL is not configured
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+
+  /api/v1/password-reset/confirm:
+    post:
+      tags: [auth]
+      operationId: confirmPasswordReset
+      summary: Choose a new password using a single-use reset link
+      description: |
+        Public credential exchange: the reset token authorizes only this operation, never
+        bearer-authenticated API calls. Send it in the JSON body, not the URL. A valid token
+        is checked before password validation. Expired, used, malformed, and unknown tokens,
+        deleted accounts, or tokens predating a password/email/role change return uniform 401.
+        Consumption, password replacement, and credential-epoch advancement commit atomically;
+        concurrent confirmations cannot both succeed, including with different links for one
+        account. Password validation failures do not consume the token. Success invalidates
+        all access/refresh sessions and pending MFA challenges. No automatic login: sign in
+        normally, including MFA if enabled. A best-effort confirmation email contains no password
+        or token; delivery failure does not undo the reset. Rate-limited to 10 requests/minute per client IP.
+        Responses are no-store. A lost success response can make a retry return 401; try signing
+        in with the chosen password or request another link. Existing valid links can still be
+        confirmed when outbound mail is subsequently disabled.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordResetConfirmRequest' }
+      responses:
+        '204':
+          description: Password replaced and existing sessions revoked; sign in again
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      summary: List users (management view)
+      description: |
+        ADMIN only — the whole management surface is admin-gated; regular users keep only
+        their self password change.
+
+        Supports offset pagination, sorting and filtering.
+
+        - Sortable fields: `id`, `name`, `email` (deliberately not `roles` — a set has no
+          order). Default sort is `id` ascending; `id` ascending is always appended as a
+          deterministic tiebreaker.
+        - Filters (optional, whitelisted):
+          - `name` / `email` — case- and accent-insensitive substring matches.
+          - `role` — `ADMIN` (holders of the additional role) or `USER` (plain users).
+          - `feature` + `featureEnabled` — feature-flag state (the pair must come
+            together, `400` otherwise; `featureEnabled` is a strict boolean).
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Sort'
+        - name: name
+          in: query
+          required: false
+          schema: { type: string }
+        - name: email
+          in: query
+          required: false
+          schema: { type: string }
+        - name: role
+          in: query
+          required: false
+          schema: { type: string, enum: [ADMIN, USER] }
+        - name: feature
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/Feature' }
+          description: Feature-flag state filter — must be paired with `featureEnabled` (400 otherwise).
+        - name: featureEnabled
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: Strict boolean — only users with `feature` enabled (true) or disabled (false).
+      responses:
+        '200':
+          description: A page of users
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPage'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [users]
+      operationId: createUser
+      summary: Create a user
+      description: |
+        ADMIN only. The initial password is CLIENT-generated (the SPA's 96-bit generator) and
+        shown to the admin exactly once — the server stores only the bcrypt hash and no
+        response ever carries plaintext. The email is canonicalized (trimmed + lowercased);
+        a duplicate among active accounts is a `409` (a soft-deleted account frees its email).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCreateRequest'
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL of the new user resource
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '400':
+          description: Validation error (blank/too-long name or email, password rules)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/users/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [users]
+      operationId: getUser
+      summary: Fetch a user
+      description: Target user or ADMIN (guard-before-read — an unauthorized caller 403s uniformly).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [users]
+      operationId: updateUser
+      summary: Update a user's name, email, and roles
+      description: |
+        ADMIN only. The password is deliberately not writable here (it has its own endpoint).
+        Demoting the LAST active administrator is a `409` — the management surface must stay
+        reachable. An email already used by another active account is also a `409`.
+        An email or role change invalidates all of the target user's existing sessions,
+        including access tokens, so removed privileges cannot survive until token expiry.
+        Name-only edits and unchanged replacements preserve sessions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserUpdateRequest'
+      responses:
+        '204': { description: Updated }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    delete:
+      tags: [users]
+      operationId: deleteUser
+      summary: Delete a user
+      description: |
+        ADMIN only, soft delete: the account can no longer sign in, outstanding access and
+        refresh tokens are rejected, the email is freed for reuse, and the user's annotations
+        stay with a deleted-creator marker. Deleting YOURSELF is a `403`; deleting the LAST
+        active administrator is a `409`.
+      responses:
+        '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Caller is not ADMIN, or attempted to delete their own account
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/users/{id}/features:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    put:
+      tags: [users]
+      operationId: setUserDisabledFeatures
+      summary: Replace a user's disabled-feature set (ADMIN only)
+      description: |
+        Per-user feature flags: a **wholesale replace** of the target user's DISABLED set —
+        an empty array re-enables everything (idempotent, a same-set re-PUT is `204` again).
+        **ADMIN-only**; changing one's OWN flags is allowed (the users routes themselves are
+        never feature-gated, so an admin can always find their way back). `MFA` is the one
+        inverted-default flag: users start with it in the disabled set, and a set omitting it
+        — the empty "re-enable everything" array included — ENABLES the login second factor.
+        The set rides the JWT, so a change takes effect at the target's next token refresh
+        (≤15 min) or login. Audited as `user.features_changed` on an actual change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserFeaturesUpdateRequest'
+      responses:
+        '204': { description: Disabled-feature set replaced }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Caller is not ADMIN
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/users/{id}/language:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    put:
+      tags: [users]
+      operationId: setUserLanguage
+      summary: Set a user's language (target user or ADMIN)
+      description: |
+        The ONE synced per-user language: it drives the UI at sign-in (rides `LoginResponse`,
+        applied by the SPA on login/MFA/refresh) and the language of every email sent to the
+        user (read fresh at send time, so a change takes effect immediately for emails; the
+        UI picks it up at the next sign-in or token refresh). **Target user or ADMIN** — the
+        header language switcher is the self-service writer (switching while signed in also
+        saves here); an admin may fix a mis-set language. Idempotent (a same-value re-PUT is
+        `204` again); an unsupported code is `400`. Audited as `user.language_changed` on an
+        actual change. Set initially at create (`UserCreateRequest.language`, default `en`);
+        the whole-user PUT deliberately never touches it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserLanguageUpdateRequest'
+      responses:
+        '204': { description: Language set }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Caller is not the target user and not ADMIN
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/users/{id}/sso:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    delete:
+      tags: [users]
+      operationId: unlinkUserSso
+      summary: Unlink a user's single sign-on identity (ADMIN only)
+      description: |
+        ADMIN only. Clears the account's external identity (issuer + subject) and advances the
+        credential version in one step, so every outstanding session of the target ends and a
+        sign-in already past the callback can no longer exchange its code (one still at the
+        identity provider simply links again by email under the ordinary rule). The account
+        itself, its role and its password (if any) are untouched. Idempotence is deliberately not
+        offered: an account with no linked identity answers `404`, so a stale "Unlink" never looks
+        like a success.
+
+        **Re-linking.** Nothing is remembered: the next SSO sign-in whose verified email matches
+        the account links it again under the ordinary rule (never an ADMIN, never an account with
+        MFA enabled, never one linked to another identity). A new subject for the same email is
+        therefore "unlink, then sign in".
+
+        **A passwordless account** (`hasPassword` false, SSO-only) can be unlinked: until the
+        person signs in through the provider again, or an administrator sets a password, nobody
+        can sign in to it. The exception is a passwordless ADMIN or MFA-enabled account: those
+        never link again by email, so unlinking them would lock them out and is refused with
+        `409` (`urn:hypatia:password-not-set`) until a password is set.
+
+        **The one documented exception on `/users/{id}`:** the row may be SOFT-DELETED. A deleted
+        account keeps its link and so keeps refusing that identity at sign-in (`account_deleted`
+        in the `login.sso_failure` audit event, which carries the row's `userId`); unlinking it
+        releases the identity, which then signs in under the ordinary rule: it links to an
+        active same-email account if one exists, otherwise a new account is created. A deleted
+        row without a link, and a service account (never linked), are a plain `404`.
+
+        Unlinking YOUR OWN identity is a `403`, decided before any lookup. The route is available
+        whether or not SSO is currently enabled. Audited as `user.sso_unlinked`.
+      responses:
+        '204': { description: Unlinked }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Caller is not ADMIN, or attempted to unlink their own identity
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '404':
+          description: >-
+            No such user (or a service account, or a deleted user without a link), or the user
+            has no single sign-on identity linked.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '409':
+          description: >-
+            The account has no password and is an ADMIN or has MFA enabled, so it would never
+            link again by email and the unlink would lock it out — problem type
+            `urn:hypatia:password-not-set`.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/users/{id}/password:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    put:
+      tags: [users]
+      operationId: changeUserPassword
+      summary: Change a user's password
+      description: |
+        Sets a new password for the user (minimum 10 characters), advances the credential
+        version, and updates the password-change timestamp. Requires the caller to be the target user,
+        or to be ADMIN. When the caller changes their OWN password (even an admin),
+        `currentPassword` is required and must match; an admin resetting another user's
+        password omits it. A successful change invalidates all outstanding access and refresh
+        tokens on every device, even if minted in the same clock tick. The SPA clears its local
+        session and returns to login. A self-change checked against credentials concurrently
+        replaced by another request returns `403` without overwriting that newer password.
+
+        A passwordless account (SSO-only) has no current password to present, so its OWN
+        change answers `409` with problem type `urn:hypatia:password-not-set`. An admin setting
+        the password of such an account is the deliberate, audited break-glass: it is allowed,
+        and afterwards the account has a password (`hasPassword` is true).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordUpdateRequest'
+      responses:
+        '204': { description: Password updated }
+        '400':
+          description: New password shorter than 10 characters or longer than 71 UTF-8 bytes
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Caller is not the target user and not ADMIN, or the required current password is missing/incorrect
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: >-
+            The caller changes their OWN password but the account has none (SSO-only) — problem
+            type `urn:hypatia:password-not-set`.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      # int32: ids are 32-bit server-side; a non-numeric or out-of-range id is a 400.
+      schema: { type: integer, format: int32, minimum: 0 }
+    Page:
+      name: page
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, default: 1 }
+      description: 1-based page index. Defaults to 1.
+    PageSize:
+      name: pageSize
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      description: Rows per page. Defaults to 20, maximum 100.
+    Sort:
+      name: sort
+      in: query
+      required: false
+      schema: { type: string }
+      description: |
+        Sort spec. Format: `field` (ascending) or `-field` (descending). Multiple fields are
+        comma-separated, leftmost wins: `sort=-updatedAt,name`. The endpoint declares its
+        sortable-field whitelist; unknown fields are rejected with `400`. `id` ascending is
+        always appended as a deterministic tiebreaker.
+    NameSearch:
+      name: q
+      in: query
+      schema: { type: string, maxLength: 200 }
+      description: Case- and diacritics-insensitive substring of the name.
+    AssetSearch:
+      name: q
+      in: query
+      schema: { type: string, maxLength: 200 }
+      description: |
+        Case- and diacritics-insensitive substring of the name. Words separated by spaces must all occur, each in
+        the name or the description.
+    DatabaseIdFilter:
+      name: databaseId
+      in: query
+      schema: { type: integer, format: int32, minimum: 0 }
+    SchemaIdFilter:
+      name: schemaId
+      in: query
+      schema: { type: integer, format: int32, minimum: 0 }
+      description: The asset id of a schema.
+    ClassificationFilter:
+      name: classification
+      in: query
+      style: form
+      explode: true
+      schema: { type: array, maxItems: 50, items: { type: string, maxLength: 63 } }
+      description: |
+        Classification keys, any of them. An asset matches by its own classifications and by those it inherits from
+        its table, schema or database; a table also by its columns'.
+    UnclassifiedFilter:
+      name: unclassified
+      in: query
+      schema: { type: boolean, default: false }
+      description: Only assets with no classification, neither their own, inherited, nor (for a table) its columns'.
+    OriginFilter:
+      name: origin
+      in: query
+      schema: { $ref: '#/components/schemas/DataOrigin' }
+      description: The asset's own origin; a table also matches by its columns'.
+    DescribedFilter:
+      name: described
+      in: query
+      schema: { type: boolean }
+      description: Whether the asset has a description (Hypatia's own, or a comment in the database).
+    TableTypeFilter:
+      name: tableType
+      in: query
+      schema: { $ref: '#/components/schemas/TableType' }
+    LinkedFilter:
+      name: linked
+      in: query
+      schema: { $ref: '#/components/schemas/LinkKind' }
+      description: Only assets with a link of this kind, in either direction; a table also through its columns.
+    CatalogQuery:
+      name: query
+      in: query
+      schema: { type: string, maxLength: 2000 }
+      description: A catalog query; only what it returns is shown (a column by its table at level `TABLE`).
+  responses:
+    BadRequest:
+      description: Malformed request
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    Unauthorized:
+      description: Missing or invalid token
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    Forbidden:
+      description: Caller is not permitted to perform this action
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    NotFound:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    Conflict:
+      description: Conflict with an existing resource
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    TooManyRequests:
+      description: >-
+        Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on
+        /login), or too many imports or catalog queries are already running.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    InternalServerError:
+      description: Unexpected server error
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+  schemas:
+    DatabaseEngine:
+      type: string
+      description: The kind of database. Only POSTGRESQL and CLICKHOUSE can be imported over a connection.
+      enum: [POSTGRESQL, CLICKHOUSE, REDIS, MYSQL, MARIADB, SQL_SERVER, ORACLE, MONGODB, CASSANDRA, ELASTICSEARCH, SNOWFLAKE, BIGQUERY, OTHER]
+    AssetKind:
+      type: string
+      enum: [DATABASE, SCHEMA, TABLE, COLUMN]
+    AssetState:
+      type: string
+      description: REMOVED means the last import no longer found it in the database; its metadata is kept.
+      enum: [ACTIVE, REMOVED]
+    TableType:
+      type: string
+      description: KEY_PATTERN stands for a family of keys in a key-value store such as Redis.
+      enum: [TABLE, PARTITIONED_TABLE, VIEW, MATERIALIZED_VIEW, FOREIGN_TABLE, DICTIONARY, KEY_PATTERN, OTHER]
+    TableTypeOrNull:
+      type: string
+      nullable: true
+      description: '`TableType`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.'
+      enum: [TABLE, PARTITIONED_TABLE, VIEW, MATERIALIZED_VIEW, FOREIGN_TABLE, DICTIONARY, KEY_PATTERN, OTHER, null]
+    DataOrigin:
+      type: string
+      description: How the data gets there.
+      enum: [MANUAL_INPUT, API_IMPORT, FILE_IMPORT, EVENT_STREAM, CALCULATED, COPIED, SYSTEM_GENERATED, OTHER]
+    DataOriginOrNull:
+      type: string
+      nullable: true
+      description: '`DataOrigin`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.'
+      enum: [MANUAL_INPUT, API_IMPORT, FILE_IMPORT, EVENT_STREAM, CALCULATED, COPIED, SYSTEM_GENERATED, OTHER, null]
+    LinkKind:
+      type: string
+      enum: [REFERENCES, DERIVED_FROM, DUPLICATES]
+    LinkProvenance:
+      type: string
+      description: DATABASE links come with the schema import; USER and AGENT ones were entered in the UI or over MCP.
+      enum: [DATABASE, USER, AGENT]
+    LinkTransformation:
+      type: string
+      description: For DERIVED_FROM, what happens to the data on the way.
+      enum: [COPY, TRANSFORMED, AGGREGATED]
+    LinkTransformationOrNull:
+      type: string
+      nullable: true
+      description: '`LinkTransformation`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.'
+      enum: [COPY, TRANSFORMED, AGGREGATED, null]
+    ClassificationCategory:
+      type: string
+      enum: [CONFIDENTIALITY, REGULATION, OTHER]
+    TlsMode:
+      type: string
+      description: REQUIRED encrypts without checking the certificate; VERIFIED also checks certificate and host name.
+      enum: [DISABLED, REQUIRED, VERIFIED]
+    ConnectionProblem:
+      type: string
+      description: Why a database could not be read. The driver's own text is never returned.
+      enum: [UNREACHABLE, TLS_FAILED, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE, INVALID_DOCUMENT, INTERRUPTED, FAILED]
+    ConnectionProblemOrNull:
+      type: string
+      nullable: true
+      description: '`ConnectionProblem`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.'
+      enum: [UNREACHABLE, TLS_FAILED, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE, INVALID_DOCUMENT, INTERRUPTED, FAILED, null]
+    DatabaseConnectionRequest:
+      type: object
+      required: [host, port, databaseName, username, tls]
+      properties:
+        host: { type: string, minLength: 1, maxLength: 255, description: A host name or an IP address. }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        databaseName: { type: string, minLength: 1, maxLength: 255 }
+        username: { type: string, minLength: 1, maxLength: 255, description: 'For ClickHouse without a colon, which HTTP Basic ends the name at.' }
+        password:
+          type: string
+          nullable: true
+          maxLength: 1000
+          description: Required on create. On update, absent keeps the stored one (see the operation).
+        tls: { $ref: '#/components/schemas/TlsMode' }
+        schemas:
+          type: array
+          maxItems: 500
+          items: { type: string, minLength: 1, maxLength: 500 }
+          description: The schemas to import; empty means every schema that is not the engine's own.
+    DatabaseRequest:
+      type: object
+      required: [name, engine]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100, description: 'Unique in the catalog, ignoring case.' }
+        engine: { $ref: '#/components/schemas/DatabaseEngine' }
+        connection:
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/DatabaseConnectionRequest' }]
+    DatabaseConnection:
+      type: object
+      required: [host, port, databaseName, username, hasPassword, tls, schemas]
+      properties:
+        host: { type: string }
+        port: { type: integer }
+        databaseName: { type: string }
+        username: { type: string }
+        hasPassword: { type: boolean }
+        tls: { $ref: '#/components/schemas/TlsMode' }
+        schemas: { type: array, items: { type: string } }
+    AssetCounts:
+      type: object
+      required: [schemas, tables, columns]
+      properties:
+        schemas: { type: integer }
+        tables: { type: integer }
+        columns: { type: integer }
+    DatabaseResponse:
+      type: object
+      required: [id, assetId, name, engine, createdAt, counts, hasConnection, connection, lastSync]
+      properties:
+        id: { type: integer, format: int32 }
+        assetId: { type: integer, format: int32, description: 'The database''s own asset, the root of its tree.' }
+        name: { type: string }
+        engine: { $ref: '#/components/schemas/DatabaseEngine' }
+        createdAt: { type: integer, format: int64 }
+        counts: { $ref: '#/components/schemas/AssetCounts' }
+        hasConnection: { type: boolean }
+        connection:
+          nullable: true
+          description: Null without a connection, and for callers who are not ADMIN.
+          allOf: [{ $ref: '#/components/schemas/DatabaseConnection' }]
+        lastSync:
+          nullable: true
+          description: The latest applied import, whatever its outcome.
+          allOf: [{ $ref: '#/components/schemas/SyncRunResponse' }]
+    DatabasePage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/DatabaseResponse' } }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer, format: int64 }
+    ConnectionTestResponse:
+      type: object
+      required: [ok, problem, serverVersion, schemas]
+      properties:
+        ok: { type: boolean }
+        problem: { $ref: '#/components/schemas/ConnectionProblemOrNull' }
+        serverVersion: { type: string, nullable: true }
+        schemas: { type: array, items: { type: string }, description: The importable schemas the account can see. }
+    SyncRequest:
+      type: object
+      properties:
+        preview: { type: boolean, default: false }
+    SyncStatus:
+      type: string
+      enum: [RUNNING, SUCCEEDED, FAILED]
+    SyncSource:
+      type: string
+      enum: [CONNECTION, DOCUMENT]
+    SyncSummary:
+      type: object
+      required: [added, removed, restored, renamed, changed, linksAdded, linksRemoved]
+      properties:
+        added: { $ref: '#/components/schemas/AssetCounts' }
+        removed: { $ref: '#/components/schemas/AssetCounts' }
+        restored: { $ref: '#/components/schemas/AssetCounts' }
+        renamed: { $ref: '#/components/schemas/AssetCounts' }
+        changed: { $ref: '#/components/schemas/AssetCounts' }
+        linksAdded: { type: integer, description: Foreign keys (per column) and view dependencies. }
+        linksRemoved: { type: integer }
+    SyncRunResponse:
+      type: object
+      required: [id, databaseId, source, preview, status, startedAt, finishedAt, startedByName, startedByAgent, problem, problemDetail, summary]
+      properties:
+        id: { type: integer, format: int32 }
+        databaseId: { type: integer, format: int32 }
+        source: { $ref: '#/components/schemas/SyncSource' }
+        preview: { type: boolean }
+        status: { $ref: '#/components/schemas/SyncStatus' }
+        startedAt: { type: integer, format: int64 }
+        finishedAt: { type: integer, format: int64, nullable: true }
+        startedByName: { type: string }
+        startedByAgent: { type: boolean }
+        problem: { $ref: '#/components/schemas/ConnectionProblemOrNull' }
+        problemDetail: { type: string, nullable: true, description: 'What exactly was wrong: in the document, the limits or the selected schemas.' }
+        summary: { $ref: '#/components/schemas/SyncSummary' }
+    SyncRunPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SyncRunResponse' } }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer, format: int64 }
+    SyncChange:
+      type: object
+      required: [action, kind, path, details]
+      properties:
+        action: { type: string, enum: [ADDED, REMOVED, RESTORED, RENAMED, CHANGED] }
+        kind: { $ref: '#/components/schemas/AssetKind' }
+        path: { type: string }
+        details:
+          type: object
+          additionalProperties: { type: string }
+          description: |
+            For CHANGED and RENAMED the same keys as an `AssetEvent` of type `STRUCTURE_CHANGED` and `RENAMED`. For ADDED,
+            REMOVED and RESTORED, how many `tables` and `columns` came or went with it, when there are any.
+    SyncRunDetail:
+      type: object
+      required: [run, changes, changesTotal]
+      properties:
+        run: { $ref: '#/components/schemas/SyncRunResponse' }
+        changes: { type: array, items: { $ref: '#/components/schemas/SyncChange' } }
+        changesTotal: { type: integer, description: 'All changes, of which `changes` holds the first 1000.' }
+    SchemaDocumentRequest:
+      type: object
+      required: [schemas]
+      properties:
+        preview: { type: boolean, default: false }
+        complete:
+          type: boolean
+          default: false
+          description: The document describes the whole database, so a schema missing from it was removed.
+        schemas: { type: array, maxItems: 5000, items: { $ref: '#/components/schemas/SchemaDocument' } }
+    SchemaDocument:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 500 }
+        comment: { type: string, nullable: true }
+        tables: { type: array, items: { $ref: '#/components/schemas/TableDocument' } }
+    TableDocument:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 500 }
+        type: { $ref: '#/components/schemas/TableType' }
+        comment: { type: string, nullable: true }
+        rowEstimate: { type: integer, format: int64, minimum: 0, nullable: true }
+        columns: { type: array, items: { $ref: '#/components/schemas/ColumnDocument' } }
+        keys: { type: array, items: { $ref: '#/components/schemas/KeyDocument' } }
+        references: { type: array, items: { $ref: '#/components/schemas/ReferenceDocument' } }
+        derivedFrom:
+          type: array
+          description: For a view, the tables it reads.
+          items: { $ref: '#/components/schemas/TableNameDocument' }
+    ColumnDocument:
+      type: object
+      required: [name, dataType]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 500 }
+        dataType: { type: string, minLength: 1, maxLength: 500, description: 'As the engine writes it, e.g. `character varying(64)`.' }
+        comment: { type: string, nullable: true }
+        nullable: { type: boolean, default: true }
+        defaultExpression: { type: string, nullable: true }
+        generated: { type: boolean, default: false, description: Computed by the database from other columns. }
+        byteLength:
+          type: integer
+          format: int64
+          minimum: 0
+          nullable: true
+          description: The most bytes one value can take. Absent, Hypatia derives it from common type names.
+    KeyKind:
+      type: string
+      enum: [PRIMARY_KEY, UNIQUE, CHECK, INDEX, SORTING_KEY, PARTITION_KEY]
+    KeyDocument:
+      type: object
+      required: [kind, name, columns]
+      properties:
+        kind: { $ref: '#/components/schemas/KeyKind' }
+        name: { type: string, minLength: 1, maxLength: 500 }
+        columns: { type: array, items: { type: string } }
+        definition: { type: string, nullable: true }
+    ReferenceDocument:
+      type: object
+      required: [columns, targetTable, targetColumns]
+      description: A foreign key. `targetSchema` defaults to the table's own schema.
+      properties:
+        name: { type: string, nullable: true }
+        columns: { type: array, minItems: 1, items: { type: string } }
+        targetSchema: { type: string, nullable: true }
+        targetTable: { type: string }
+        targetColumns: { type: array, minItems: 1, items: { type: string } }
+    TableNameDocument:
+      type: object
+      required: [table]
+      properties:
+        schema: { type: string, nullable: true }
+        table: { type: string }
+    ClassificationRef:
+      type: object
+      required: [id, key, name, category, color]
+      properties:
+        id: { type: integer, format: int32 }
+        key: { type: string }
+        name: { type: string }
+        category: { $ref: '#/components/schemas/ClassificationCategory' }
+        color: { $ref: '#/components/schemas/ClassificationColor' }
+    ClassificationColor:
+      type: string
+      description: A Mantine palette name.
+      enum: [gray, red, pink, grape, violet, indigo, blue, cyan, teal, green, lime, yellow, orange, dark]
+    AssetRef:
+      type: object
+      required: [id, kind, name, path, state, databaseId, schemaId, tableId]
+      properties:
+        id: { type: integer, format: int32 }
+        kind: { $ref: '#/components/schemas/AssetKind' }
+        name: { type: string }
+        path: { type: string, description: 'Names joined with dots, from the database down; a name containing a dot or a quote is double-quoted.' }
+        state: { $ref: '#/components/schemas/AssetState' }
+        databaseId: { type: integer, format: int32 }
+        schemaId: { type: integer, format: int32, nullable: true }
+        tableId: { type: integer, format: int32, nullable: true }
+    AssetResponse:
+      type: object
+      required: [id, kind, name, path, state, databaseId, databaseName, engine, schemaId, schemaName, tableId, tableName, parentId, position, childCount, comment, tableType, rowEstimate, dataType, typeName, byteLength, charLength, numericPrecision, numericScale, nullable, defaultExpression, generated, inPrimaryKey, inUnique, inForeignKey, inIndex, description, origin, originNote, annotatedAt, annotatedByName, revision, classifications, inheritedClassifications, columnClassifications]
+      properties:
+        id: { type: integer, format: int32 }
+        kind: { $ref: '#/components/schemas/AssetKind' }
+        name: { type: string }
+        path: { type: string }
+        state: { $ref: '#/components/schemas/AssetState' }
+        databaseId: { type: integer, format: int32 }
+        databaseName: { type: string }
+        engine: { $ref: '#/components/schemas/DatabaseEngine' }
+        schemaId: { type: integer, format: int32, nullable: true }
+        schemaName: { type: string, nullable: true }
+        tableId: { type: integer, format: int32, nullable: true }
+        tableName: { type: string, nullable: true }
+        parentId: { type: integer, format: int32, nullable: true }
+        position: { type: integer, description: 'A column''s place in its table, from 0; 0 for anything else.' }
+        childCount: { type: integer, description: Active direct children. }
+        comment: { type: string, nullable: true, description: The comment stored in the database itself. }
+        tableType: { $ref: '#/components/schemas/TableTypeOrNull' }
+        rowEstimate: { type: integer, format: int64, nullable: true, description: 'The database''s own estimate at the last import.' }
+        dataType: { type: string, nullable: true, description: 'With modifiers, e.g. `numeric(10,2)`.' }
+        typeName: { type: string, nullable: true, description: 'Without modifiers, e.g. `numeric`.' }
+        byteLength: { type: integer, format: int64, nullable: true, description: The most bytes one value can take; null when unbounded or unknown. }
+        charLength: { type: integer, nullable: true }
+        numericPrecision: { type: integer, nullable: true }
+        numericScale: { type: integer, nullable: true }
+        nullable: { type: boolean, nullable: true }
+        defaultExpression: { type: string, nullable: true }
+        generated: { type: boolean }
+        inPrimaryKey: { type: boolean }
+        inUnique: { type: boolean }
+        inForeignKey: { type: boolean }
+        inIndex: { type: boolean }
+        description: { type: string, nullable: true }
+        origin: { $ref: '#/components/schemas/DataOriginOrNull' }
+        originNote: { type: string, nullable: true }
+        annotatedAt: { type: integer, format: int64, nullable: true }
+        annotatedByName: { type: string, nullable: true }
+        revision: { type: integer, format: int64 }
+        classifications: { type: array, items: { $ref: '#/components/schemas/ClassificationRef' }, description: The asset's own. }
+        inheritedClassifications: { type: array, items: { $ref: '#/components/schemas/ClassificationRef' }, description: 'From its table, schema and database.' }
+        columnClassifications: { type: array, items: { $ref: '#/components/schemas/ClassificationRef' }, description: 'For a table, those of its columns.' }
+    AssetPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AssetResponse' } }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer, format: int64 }
+    AssetList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AssetResponse' } }
+    TableKey:
+      type: object
+      required: [kind, name, columns, definition]
+      properties:
+        kind: { $ref: '#/components/schemas/KeyKind' }
+        name: { type: string }
+        columns: { type: array, items: { type: string } }
+        definition: { type: string, nullable: true }
+    LinkCounts:
+      type: object
+      required: [references, referencedBy, derivedFrom, feeds, duplicates]
+      properties:
+        references: { type: integer }
+        referencedBy: { type: integer }
+        derivedFrom: { type: integer }
+        feeds: { type: integer }
+        duplicates: { type: integer }
+    AssetDetailResponse:
+      type: object
+      required: [asset, keys, linkCounts]
+      properties:
+        asset: { $ref: '#/components/schemas/AssetResponse' }
+        keys: { type: array, items: { $ref: '#/components/schemas/TableKey' } }
+        linkCounts: { $ref: '#/components/schemas/LinkCounts' }
+    AssetMetadataRequest:
+      type: object
+      required: [classificationIds, revision]
+      properties:
+        description: { type: string, nullable: true, maxLength: 10000, description: Markdown. }
+        origin: { $ref: '#/components/schemas/DataOriginOrNull' }
+        originNote: { type: string, nullable: true, maxLength: 2000, description: 'Where exactly: the form, the API, the job.' }
+        classificationIds: { type: array, maxItems: 50, items: { type: integer, format: int32, minimum: 0 } }
+        revision: { type: integer, format: int64 }
+    AssetBulkMetadataRequest:
+      type: object
+      required: [assetIds]
+      properties:
+        assetIds: { type: array, minItems: 1, maxItems: 500, items: { type: integer, format: int32, minimum: 0 } }
+        addClassificationIds: { type: array, maxItems: 50, items: { type: integer, format: int32, minimum: 0 } }
+        removeClassificationIds: { type: array, maxItems: 50, items: { type: integer, format: int32, minimum: 0 } }
+        origin:
+          description: Absent leaves the origin alone.
+          allOf: [{ $ref: '#/components/schemas/DataOriginOrNull' }]
+    AssetBulkMetadataResponse:
+      type: object
+      required: [changed, unchanged]
+      properties:
+        changed: { type: integer }
+        unchanged: { type: integer }
+    AssetEvent:
+      type: object
+      required: [id, timestamp, userId, userName, userDeleted, byAgent, type, params]
+      properties:
+        id: { type: integer, format: int32 }
+        timestamp: { type: integer, format: int64 }
+        userId: { type: integer, format: int32 }
+        userName: { type: string }
+        userDeleted: { type: boolean }
+        byAgent: { type: boolean, description: Made over the MCP endpoint. }
+        type: { type: string, enum: [REMOVED, RESTORED, RENAMED, STRUCTURE_CHANGED, METADATA_CHANGED, LINK_ADDED, LINK_CHANGED, LINK_REMOVED] }
+        params:
+          type: object
+          additionalProperties: { type: string }
+          description: |
+            `RENAMED`: `name.from`, `name.to`; for a table that moved to another schema both are `schema.table`.
+            `STRUCTURE_CHANGED` and `METADATA_CHANGED`: `changed` names the fields, comma-separated, and
+            `<field>.from`/`.to` (or `.added`/`.removed`, comma-separated, for `classifications`, `keys`, `references`
+            and `derivedFrom`) hold their values; free text and long values are named only. Structure fields:
+            `comment`, `tableType`, `dataType`, `nullable`, `defaultExpression`, `generated`, `keys`, `references`
+            (foreign keys by name, or `column → table.column` without one), `derivedFrom` (the tables a view reads).
+            Metadata fields: `description`, `origin`, `originNote`, `classifications` (by key). `LINK_*`: `kind` (a
+            `LinkKind`), `direction` (`OUT` when this asset is the source, else `IN`), `other` and `otherId` (path and
+            id of the other end), `transformation` if set. `REMOVED` and `RESTORED`: none.
+    AssetEventPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AssetEvent' } }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer, format: int64 }
+    DuplicateCandidate:
+      type: object
+      required: [name, dataType, count, columns, linkedIds]
+      properties:
+        name: { type: string }
+        dataType: { type: string }
+        count: { type: integer }
+        columns:
+          type: array
+          description: The first 20, those without a link to another column of the group before the others.
+          items: { $ref: '#/components/schemas/AssetRef' }
+        linkedIds:
+          type: array
+          description: Which of `columns` are linked to another column of the group.
+          items: { type: integer, format: int32 }
+    DuplicateCandidatePage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/DuplicateCandidate' } }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer, format: int64 }
+    LinkRequest:
+      type: object
+      required: [kind, sourceId, targetId]
+      properties:
+        kind: { $ref: '#/components/schemas/LinkKind' }
+        sourceId: { type: integer, format: int32, minimum: 0 }
+        targetId: { type: integer, format: int32, minimum: 0 }
+        transformation:
+          description: DERIVED_FROM only.
+          allOf: [{ $ref: '#/components/schemas/LinkTransformationOrNull' }]
+        note: { type: string, nullable: true, maxLength: 2000 }
+    LinkUpdateRequest:
+      type: object
+      properties:
+        transformation: { $ref: '#/components/schemas/LinkTransformationOrNull' }
+        note: { type: string, nullable: true, maxLength: 2000 }
+    LinkResponse:
+      type: object
+      required: [id, kind, source, target, provenance, constraintName, transformation, note, createdAt, createdByName]
+      properties:
+        id: { type: integer, format: int32 }
+        kind: { $ref: '#/components/schemas/LinkKind' }
+        source: { $ref: '#/components/schemas/AssetRef' }
+        target: { $ref: '#/components/schemas/AssetRef' }
+        provenance: { $ref: '#/components/schemas/LinkProvenance' }
+        constraintName: { type: string, nullable: true }
+        transformation: { $ref: '#/components/schemas/LinkTransformationOrNull' }
+        note: { type: string, nullable: true }
+        createdAt: { type: integer, format: int64 }
+        createdByName: { type: string, nullable: true, description: Null for an imported link. }
+    LinkList:
+      type: object
+      required: [items, truncated]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/LinkResponse' } }
+        truncated: { type: boolean }
+    ClassificationRequest:
+      type: object
+      required: [key, name, category, color]
+      properties:
+        key: { type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$', description: The handle queries and agents use. }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        category: { $ref: '#/components/schemas/ClassificationCategory' }
+        description: { type: string, nullable: true, maxLength: 2000 }
+        color: { $ref: '#/components/schemas/ClassificationColor' }
+        position: { type: integer, minimum: 0, maximum: 10000, default: 0 }
+    ClassificationResponse:
+      type: object
+      required: [id, key, name, category, description, color, position, assetCount]
+      properties:
+        id: { type: integer, format: int32 }
+        key: { type: string }
+        name: { type: string }
+        category: { $ref: '#/components/schemas/ClassificationCategory' }
+        description: { type: string, nullable: true }
+        color: { $ref: '#/components/schemas/ClassificationColor' }
+        position: { type: integer }
+        assetCount: { type: integer, format: int64, description: Assets carrying it themselves. }
+    ClassificationList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ClassificationResponse' } }
+    GraphLevel:
+      type: string
+      enum: [SCHEMA, TABLE, COLUMN]
+    GraphNode:
+      type: object
+      required: [id, kind, name, databaseId, databaseName, engine, schemaId, schemaName, tableId, tableName, tableType, dataType, childCount, classifications]
+      properties:
+        id: { type: integer, format: int32 }
+        kind: { $ref: '#/components/schemas/AssetKind' }
+        name: { type: string }
+        databaseId: { type: integer, format: int32 }
+        databaseName: { type: string }
+        engine: { $ref: '#/components/schemas/DatabaseEngine' }
+        schemaId: { type: integer, format: int32, nullable: true }
+        schemaName: { type: string, nullable: true }
+        tableId: { type: integer, format: int32, nullable: true }
+        tableName: { type: string, nullable: true }
+        tableType: { $ref: '#/components/schemas/TableTypeOrNull' }
+        dataType: { type: string, nullable: true }
+        childCount: { type: integer }
+        classifications: { type: array, items: { $ref: '#/components/schemas/ClassificationRef' }, description: 'Own, inherited and, for a table, its columns''.' }
+    GraphEdge:
+      type: object
+      required: [sourceId, targetId, kind, count, labels]
+      properties:
+        sourceId: { type: integer, format: int32 }
+        targetId: { type: integer, format: int32 }
+        kind: { $ref: '#/components/schemas/LinkKind' }
+        count: { type: integer, description: How many links the edge stands for. }
+        labels: { type: array, items: { type: string }, description: 'The first 5, e.g. `customer_id → id`; empty at level SCHEMA.' }
+    GraphResponse:
+      type: object
+      required: [level, nodes, edges, total, truncated]
+      properties:
+        level: { $ref: '#/components/schemas/GraphLevel' }
+        nodes: { type: array, items: { $ref: '#/components/schemas/GraphNode' } }
+        edges: { type: array, items: { $ref: '#/components/schemas/GraphEdge' } }
+        total: { type: integer, description: Nodes that matched before the cap. }
+        truncated: { type: boolean }
+    QueryRequest:
+      type: object
+      required: [query]
+      properties:
+        query: { type: string, minLength: 1, maxLength: 2000 }
+        page: { type: integer, minimum: 1, default: 1 }
+        pageSize: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    QueryCheckRequest:
+      type: object
+      required: [query]
+      properties:
+        query: { type: string, maxLength: 2000 }
+    QueryDiagnostic:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        line: { type: integer, nullable: true, description: 1-based. }
+        column: { type: integer, nullable: true }
+        endLine: { type: integer, nullable: true }
+        endColumn: { type: integer, nullable: true, description: Exclusive. }
+    QueryCheckResponse:
+      type: object
+      required: [valid, diagnostics]
+      properties:
+        valid: { type: boolean }
+        diagnostics: { type: array, items: { $ref: '#/components/schemas/QueryDiagnostic' } }
+    QueryProblem:
+      type: object
+      description: A `ProblemDetail`, with `diagnostics` when a query was refused.
+      required: [title, status]
+      properties:
+        type: { type: string, default: about:blank }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        diagnostics: { type: array, items: { $ref: '#/components/schemas/QueryDiagnostic' } }
+    QueryProperty:
+      type: object
+      required: [name, type, description, values]
+      properties:
+        name: { type: string }
+        type: { type: string, enum: [STRING, NUMBER, BOOLEAN, LIST] }
+        description: { type: string }
+        values: { type: array, nullable: true, items: { type: string }, description: 'The only values it can take, if they are few.' }
+    QueryLabel:
+      type: object
+      required: [name, kind, properties]
+      properties:
+        name: { type: string }
+        kind: { $ref: '#/components/schemas/AssetKind' }
+        properties: { type: array, items: { $ref: '#/components/schemas/QueryProperty' } }
+    QueryRelationship:
+      type: object
+      required: [name, description, properties]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        properties: { type: array, items: { $ref: '#/components/schemas/QueryProperty' } }
+    QueryVocabulary:
+      type: object
+      required: [labels, relationships, examples]
+      properties:
+        labels: { type: array, items: { $ref: '#/components/schemas/QueryLabel' } }
+        relationships: { type: array, items: { $ref: '#/components/schemas/QueryRelationship' } }
+        examples:
+          type: array
+          items:
+            type: object
+            required: [key, query]
+            properties:
+              key: { type: string, description: A stable id the UI translates. }
+              query: { type: string }
+    QueryVisibility:
+      type: string
+      enum: [PRIVATE, PUBLIC]
+    SavedQueryRequest:
+      type: object
+      required: [name, visibility, query]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        visibility: { $ref: '#/components/schemas/QueryVisibility' }
+        query: { type: string, minLength: 1, maxLength: 2000 }
+    SavedQueryResponse:
+      type: object
+      required: [id, name, visibility, query, createdBy, createdByName, createdAt, updatedAt]
+      properties:
+        id: { type: integer, format: int32 }
+        name: { type: string }
+        visibility: { $ref: '#/components/schemas/QueryVisibility' }
+        query: { type: string }
+        createdBy: { type: integer, format: int32 }
+        createdByName: { type: string }
+        createdAt: { type: integer, format: int64 }
+        updatedAt: { type: integer, format: int64 }
+    SavedQueryPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SavedQueryResponse' } }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer, format: int64 }
+    ClassificationUsage:
+      type: object
+      required: [classification, tables, columns]
+      properties:
+        classification: { $ref: '#/components/schemas/ClassificationRef' }
+        tables: { type: integer, description: 'Tables that carry it: their own, inherited, or through a column.' }
+        columns: { type: integer, description: 'Columns that carry it, inherited included.' }
+    OverviewResponse:
+      type: object
+      required: [databases, counts, describedTables, describedColumns, classifiedColumns, columnsWithOrigin, references, lineage, duplicates, removed, classifications, recentSyncs]
+      properties:
+        databases: { type: integer }
+        counts: { $ref: '#/components/schemas/AssetCounts' }
+        describedTables: { type: integer }
+        describedColumns: { type: integer }
+        classifiedColumns: { type: integer, description: 'Columns with a classification, their own or inherited.' }
+        columnsWithOrigin: { type: integer }
+        references: { type: integer }
+        lineage: { type: integer }
+        duplicates: { type: integer }
+        removed: { type: integer, description: Tables and columns gone from their database that still have metadata. }
+        classifications: { type: array, items: { $ref: '#/components/schemas/ClassificationUsage' } }
+        recentSyncs:
+          type: array
+          items:
+            type: object
+            required: [databaseName, run]
+            properties:
+              databaseName: { type: string }
+              run: { $ref: '#/components/schemas/SyncRunResponse' }
+    IntegrationClientRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Single-line display label for the client (trimmed; control characters rejected; blank rejected).
+        scope:
+          type: string
+          enum: [read, write]
+          default: read
+          description: >
+            `read` grants the MCP read tools; `write` additionally grants the MCP write tools.
+            Immutable — rotate by creating a new client.
+
+    IntegrationClientResponse:
+      type: object
+      required: [id, name, createdAt, createdByName, revoked, scope]
+      properties:
+        id: { type: integer, format: int32, minimum: 0 }
+        name: { type: string }
+        createdAt: { type: integer, format: int64 }
+        createdByName:
+          type: string
+          description: Display name of the admin who created the client.
+        lastUsedAt:
+          type: integer
+          format: int64
+          nullable: true
+          description: Stamped on every authenticated integration request; null = never used.
+        revoked: { type: boolean }
+        revokedAt: { type: integer, format: int64, nullable: true }
+        scope:
+          type: string
+          enum: [read, write]
+          description: >
+            `read` grants the MCP read tools; `write` additionally grants the MCP write tools. Immutable.
+
+    IntegrationClientCreateResponse:
+      type: object
+      required: [client, apiKey]
+      properties:
+        client:
+          $ref: '#/components/schemas/IntegrationClientResponse'
+        apiKey:
+          type: string
+          pattern: "^hypatia_int_[A-Za-z0-9_-]{43}$"
+          description: >
+            The full API key (`hypatia_int_…`) — returned exactly once; only its SHA-256
+            digest is stored, so it cannot be retrieved again.
+
+    IntegrationClientList:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/IntegrationClientResponse'
+
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, format: int64, minimum: 0 }
+
+    PasswordResetConfirmRequest:
+      type: object
+      required: [token, password]
+      properties:
+        token:
+          type: string
+          minLength: 43
+          maxLength: 43
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: Single-use 256-bit reset credential from the email; never logged or returned.
+        password:
+          type: string
+          format: password
+          minLength: 10
+          maxLength: 71
+          description: New password; at most 71 UTF-8 bytes (bcrypt ceiling).
+
+    PasswordResetRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, maxLength: 254 }
+        password: { type: string }
+
+    LoginResponse:
+      type: object
+      required: [token, expiresAt, refreshToken, refreshExpiresAt, userId, roles, disabledFeatures, language, hasPassword]
+      properties:
+        token:
+          type: string
+          description: "Short-lived access token; send as the `Authorization: Bearer` value."
+        expiresAt:
+          type: integer
+          format: int64
+          description: Access-token expiry as Unix epoch milliseconds.
+        refreshToken:
+          type: string
+          description: Longer-lived token; POST to /api/v1/refresh to obtain a fresh pair.
+        refreshExpiresAt:
+          type: integer
+          format: int64
+          description: Refresh-token expiry as Unix epoch milliseconds.
+        userId: { type: integer, format: int32, minimum: 0 }
+        roles:
+          type: array
+          items: { $ref: '#/components/schemas/UserRole' }
+          description: Additional roles of the authenticated user — empty for a regular user.
+        disabledFeatures:
+          type: array
+          items: { $ref: '#/components/schemas/Feature' }
+          description: Per-user feature flags — the admin-disabled set; empty = full access.
+        language:
+          $ref: '#/components/schemas/Language'
+        hasPassword:
+          type: boolean
+          description: >-
+            False for a passwordless (SSO-only) account, which can neither sign in with nor
+            change a password; the SPA hides its password-change affordances.
+
+    LoginOptionsResponse:
+      type: object
+      required: [sso]
+      properties:
+        sso:
+          type: object
+          nullable: true
+          required: [label]
+          description: The single sign-on option; null when SSO is disabled on this deployment.
+          properties:
+            label:
+              type: string
+              description: The provider name for the "Sign in with ..." button.
+
+    SsoExchangeRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          maxLength: 43
+          description: The one-time code from the `/login/sso#code=` redirect fragment.
+
+    UserRole:
+      type: string
+      enum: [ADMIN]
+      description: >-
+        An additional role. Every user is implicitly a regular user; the array only ever
+        carries privileges added on top of that baseline. The wire `roles` array must never
+        name USER (the implicit baseline) — only additional roles beyond it may appear.
+
+    Feature:
+      type: string
+      enum: [MFA]
+      description: >-
+        A per-user gateable feature. Stored as the DISABLED set (no row = enabled).
+        MFA is the one inverted-default, login-scoped flag: users start with it disabled
+        (email MFA is opt-in), and it gates only the login flow.
+
+    Language:
+      type: string
+      enum: [en, pl]
+      description: >-
+        A supported UI/email language. The ONE synced per-user language — set at
+        create, changed only via PUT /users/{id}/language; drives the SPA at sign-in and
+        every email sent to the user.
+
+    UserLanguageUpdateRequest:
+      type: object
+      required: [language]
+      properties:
+        language:
+          $ref: '#/components/schemas/Language'
+
+    UserFeaturesUpdateRequest:
+      type: object
+      required: [disabledFeatures]
+      properties:
+        disabledFeatures:
+          type: array
+          items: { $ref: '#/components/schemas/Feature' }
+          description: The complete new DISABLED set — an empty array enables everything.
+
+    MfaChallengeResponse:
+      type: object
+      required: [mfaRequired, challengeId, expiresAt]
+      properties:
+        mfaRequired:
+          type: boolean
+          description: Always true — the discriminator against LoginResponse in the login 200.
+        challengeId:
+          type: string
+          description: Opaque single-use challenge id; send it back with the emailed code.
+        expiresAt:
+          type: integer
+          format: int64
+          description: Challenge (and code) expiry as Unix epoch milliseconds.
+
+    MfaVerifyRequest:
+      type: object
+      required: [challengeId, code]
+      properties:
+        challengeId: { type: string, maxLength: 32 }
+        code:
+          type: string
+          maxLength: 6
+          description: The 6-digit code from the sign-in email.
+
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken: { type: string }
+
+    LogoutRequest:
+      type: object
+      properties:
+        refreshToken:
+          type: string
+          description: Optional same-session refresh token; logout revokes the entire family even without it.
+
+    LogoutResponse:
+      type: object
+      required: [endSessionUrl]
+      properties:
+        endSessionUrl:
+          type: string
+          format: uri
+          description: |
+            The identity provider's end-session location (`id_token_hint` and `post_logout_redirect_uri`
+            already attached) the client navigates to. Contains the ID token: never store or log it.
+
+    UserCreateRequest:
+      type: object
+      required: [name, email, password]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 50 }
+        email:
+          type: string
+          maxLength: 254
+          description: The `hypatia.invalid` domain is reserved for service accounts (`400`).
+        password:
+          type: string
+          minLength: 10
+          description: >-
+            Client-generated; at most 71 UTF-8 bytes (the bcrypt ceiling). Stored only as a
+            hash and never returned.
+        roles:
+          type: array
+          items: { $ref: '#/components/schemas/UserRole' }
+          description: Additional roles; omitted/empty = a regular user.
+        language:
+          allOf: [{ $ref: '#/components/schemas/Language' }]
+          nullable: true
+          description: Create-only (the whole-user PUT never touches it); omitted = en.
+
+    UserUpdateRequest:
+      type: object
+      required: [name, email, roles]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 50 }
+        email:
+          type: string
+          maxLength: 254
+          description: The `hypatia.invalid` domain is reserved for service accounts (`400`).
+        roles:
+          type: array
+          items: { $ref: '#/components/schemas/UserRole' }
+
+    UserResponse:
+      type: object
+      required: [id, name, email, roles, disabledFeatures, language, sso, hasPassword]
+      properties:
+        id: { type: integer, format: int32, minimum: 0 }
+        name: { type: string }
+        email: { type: string }
+        roles:
+          type: array
+          items: { $ref: '#/components/schemas/UserRole' }
+          description: Additional roles only — empty for a regular user.
+        disabledFeatures:
+          type: array
+          items: { $ref: '#/components/schemas/Feature' }
+          description: Per-user feature flags — the admin-disabled set; empty = full access.
+        language:
+          $ref: '#/components/schemas/Language'
+        sso:
+          type: boolean
+          description: True when the account is linked to an external identity provider.
+        hasPassword:
+          type: boolean
+          description: >-
+            False for a passwordless (SSO-only) account; an admin can still set one through
+            `PUT /api/v1/users/{id}/password`.
+
+    UserPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserResponse'
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Row count after filters, before pagination.
+
+    PasswordUpdateRequest:
+      type: object
+      required: [password]
+      properties:
+        password:
+          type: string
+          minLength: 10
+          description: The new password (at least 10 characters, at most 71 UTF-8 bytes).
+        currentPassword:
+          type: string
+          description: >-
+            Required when the caller changes their OWN password (even an admin); omitted
+            for an admin resetting somebody else's.
+
+    ProblemDetail:
+      type: object
+      description: RFC 7807 problem detail. Served as `application/problem+json`.
+      required: [title, status]
+      properties:
+        type:
+          type: string
+          default: about:blank
+          description: A URI reference identifying the problem type.
+        title:
+          type: string
+          description: Short, human-readable summary of the problem type.
+        status:
+          type: integer
+          description: HTTP status code.
+        detail:
+          type: string
+          description: Human-readable explanation specific to this occurrence.
+        instance:
+          type: string
+          description: URI reference of the specific occurrence (the request path).

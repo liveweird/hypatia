@@ -1,0 +1,17 @@
+# Build outputs — rebuilt inside the image
+**/build/
+.gradle/
+**/node_modules/
+web/dist/
+e2e/test-results/
+e2e/playwright-report/
+
+# Local settings: Vite would bake them into the bundle
+**/.env
+**/.env.*
+**/*.local
+
+# IDE / local cruft (.git stays IN the context — the SPA build stage reads the
+# commit sha/timestamp from it for the version stamp)
+**/.idea/
+**/*.iml

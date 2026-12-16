@@ -1,0 +1,79 @@
+{
+  "kind": {
+    "DATABASE": "Baza danych",
+    "SCHEMA": "Schemat",
+    "TABLE": "Tabela",
+    "COLUMN": "Kolumna"
+  },
+  "engine": {
+    "POSTGRESQL": "PostgreSQL",
+    "CLICKHOUSE": "ClickHouse",
+    "REDIS": "Redis",
+    "MYSQL": "MySQL",
+    "MARIADB": "MariaDB",
+    "SQL_SERVER": "SQL Server",
+    "ORACLE": "Oracle",
+    "MONGODB": "MongoDB",
+    "CASSANDRA": "Cassandra",
+    "ELASTICSEARCH": "Elasticsearch",
+    "SNOWFLAKE": "Snowflake",
+    "BIGQUERY": "BigQuery",
+    "OTHER": "Inna"
+  },
+  "tableType": {
+    "TABLE": "Tabela",
+    "PARTITIONED_TABLE": "Tabela partycjonowana",
+    "VIEW": "Widok",
+    "MATERIALIZED_VIEW": "Widok zmaterializowany",
+    "FOREIGN_TABLE": "Tabela zewnętrzna",
+    "DICTIONARY": "Słownik",
+    "KEY_PATTERN": "Wzorzec kluczy",
+    "OTHER": "Inny"
+  },
+  "origin": {
+    "MANUAL_INPUT": "Wprowadzane ręcznie",
+    "API_IMPORT": "Import przez API",
+    "FILE_IMPORT": "Import z pliku",
+    "EVENT_STREAM": "Strumień zdarzeń",
+    "CALCULATED": "Wyliczane",
+    "COPIED": "Kopiowane",
+    "SYSTEM_GENERATED": "Generowane przez system",
+    "OTHER": "Inne"
+  },
+  "link": {
+    "REFERENCES": "Referencja",
+    "DERIVED_FROM": "Pochodzenie",
+    "DUPLICATES": "Duplikat"
+  },
+  "provenance": {
+    "DATABASE": "Z bazy danych",
+    "USER": "Wpisane przez osobę",
+    "AGENT": "Wpisane przez agenta"
+  },
+  "transformation": {
+    "COPY": "Kopia bez zmian",
+    "TRANSFORMED": "Przekształcone",
+    "AGGREGATED": "Zagregowane"
+  },
+  "state": {
+    "REMOVED": "Nie ma już w bazie"
+  },
+  "classification": {
+    "inherited": "Odziedziczone z wyższego poziomu",
+    "fromColumns": "Występuje w kolumnach"
+  },
+  "filter": {
+    "text": "Nazwa lub opis",
+    "clearText": "Wyczyść filtr tekstowy",
+    "pickDatabase": "Najpierw wybierz bazę",
+    "coverage": "Sklasyfikowane",
+    "unclassified": "Bez klasyfikacji",
+    "classification": "Klasyfikacja",
+    "origin": "Pochodzenie danych",
+    "described": "Opis",
+    "describedYes": "Jest",
+    "describedNo": "Brak",
+    "tableType": "Typ tabeli",
+    "clearAll": "Wyczyść filtry"
+  }
+}

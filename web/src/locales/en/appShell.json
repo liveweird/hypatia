@@ -1,0 +1,41 @@
+{
+  "brand": "Hypatia",
+  "skipToContent": "Skip to main content",
+  "nav": {
+    "overview": "Overview",
+    "databases": "Databases",
+    "explorer": "Explorer",
+    "tables": "Tables",
+    "columns": "Columns",
+    "graph": "Graph",
+    "query": "Query",
+    "duplicates": "Duplicates",
+    "classifications": "Classifications",
+    "users": "Users",
+    "changePassword": "Change password",
+    "featureFlags": "Feature flags",
+    "integrationClients": "Integration clients",
+    "changelog": "Changelog"
+  },
+  "section": {
+    "catalog": "Catalog",
+    "administration": "Administration"
+  },
+  "userMenu": {
+    "open": "Account menu",
+    "openNamed": "{{name}} – Account menu",
+    "language": "Language",
+    "theme": "Theme",
+    "themeLight": "Light",
+    "themeDark": "Dark",
+    "themeAuto": "System",
+    "signOut": "Sign out"
+  },
+  "palette": {
+    "open": "Search and jump to…",
+    "groupPages": "Pages",
+    "groupActions": "Actions",
+    "nothingFound": "Nothing found",
+    "placeholder": "Jump to a page…"
+  }
+}

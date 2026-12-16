@@ -1,0 +1,39 @@
+// The changelog is a build-time artifact: entries are authored here (newest first) and bundled
+// into the SPA, so it can only change with a deploy — never at runtime. The newest entry's
+// version must equal APP_VERSION in ./version.ts (the shell's eager import — this file stays
+// out of the main bundle): a release adds the entry AND bumps that literal; entries.test.ts
+// pins the pair. Bodies are markdown, one per language (content, not chrome — hence not in
+// locales/); keep the phrases tests assert on in plain text runs, and follow the Polish style
+// conventions (inclusive slash forms, active voice).
+interface ChangelogEntry {
+  version: string;
+  /** Release date, YYYY-MM-DD. Keep the array strictly descending by date. */
+  date: string;
+  /** Markdown body, English. */
+  en: string;
+  /** Markdown body, Polish. */
+  pl: string;
+}
+
+export const CHANGELOG: readonly ChangelogEntry[] = [
+  {
+    version: "0.1.0",
+    date: "2026-12-15",
+    en: `**The first version of Hypatia**, a catalog of your database schemas and of what they mean.
+
+- **Import** the structure of PostgreSQL and ClickHouse databases over a connection, or of any other, such as Redis, from a document. Import again after a change: what you added stays, also when a table or column was renamed.
+- **Describe** databases, schemas, tables and columns: what the data means, how it is classified (confidential, GDPR, PCI DSS or your own), where it comes from, what it is derived from and which columns hold the same data.
+- **Find your way** with the explorer, filters, a graph of schemas, tables and columns, and a query language for questions such as "which columns named like an identifier are shorter than 8 bytes".
+- **Connect an agent** over MCP, so it can fill in metadata from your documentation and code. Its changes are marked as such.
+
+Hypatia never shows or stores the data in your tables.`,
+    pl: `**Pierwsza wersja Hypatii**: katalogu schematów baz danych i tego, co one znaczą.
+
+- **Importuj** strukturę baz PostgreSQL i ClickHouse przez połączenie, a każdej innej, na przykład Redis, z dokumentu. Po zmianach zaimportuj ponownie: to, co zostało dodane w Hypatii, zostaje, także gdy tabela lub kolumna zmieniła nazwę.
+- **Opisuj** bazy, schematy, tabele i kolumny: co znaczą dane, jak są sklasyfikowane (poufne, RODO, PCI DSS lub własne klasyfikacje), skąd pochodzą, z czego powstają i które kolumny zawierają te same dane.
+- **Znajduj** to, czego szukasz: w eksploratorze, przez filtry, na grafie schematów, tabel i kolumn oraz w języku zapytań, który odpowiada na pytania typu „które kolumny z identyfikatorami są krótsze niż 8 bajtów”.
+- **Podłącz agenta** przez MCP, aby uzupełniał metadane na podstawie dokumentacji i kodu. Jego zmiany są odpowiednio oznaczone.
+
+Hypatia nigdy nie pokazuje ani nie przechowuje danych z Twoich tabel.`,
+  },
+]

@@ -1,0 +1,367 @@
+package ch.nokillswit.connectors
+
+import ch.nokillswit.catalog.DatabaseEngine
+import ch.nokillswit.catalog.KeyKind
+import ch.nokillswit.catalog.TableType
+import ch.nokillswit.catalog.TlsMode
+import java.net.SocketTimeoutException
+import java.net.URLEncoder
+import java.sql.Connection
+import java.sql.DriverManager
+import java.sql.ResultSet
+import java.sql.SQLException
+import java.util.Properties
+import javax.net.ssl.SSLException
+
+/**
+ * PostgreSQL over JDBC. Reads `pg_catalog` only (any role may, without a grant on the tables themselves), in one read-only
+ * REPEATABLE READ transaction so the parts agree with each other. Partitions are folded into their partitioned table, and objects an
+ * extension owns are left out.
+ */
+class PostgresConnector : SchemaConnector {
+    override val engine = DatabaseEngine.POSTGRESQL
+
+    override fun test(target: ConnectionTarget): ServerFacts = connected(target) { connection ->
+        val schemas = connection.schemas(target, ReadCounter())
+        ServerFacts(connection.version(), schemas.map { it.name })
+    }
+
+    override fun read(target: ConnectionTarget): List<SchemaSnapshot> = connected(target) { connection ->
+        val counter = ReadCounter()
+        PostgresCatalogReader(connection, connection.schemas(target, counter), counter).read()
+    }
+
+    private fun <T> connected(target: ConnectionTarget, block: (Connection) -> T): T {
+        requireConnectableHost(target.host)
+        return try {
+            open(target).use { connection ->
+                connection.autoCommit = false
+                connection.isReadOnly = true
+                connection.transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ
+                // Signed in: from here on an honest statement may take its time.
+                connection.setNetworkTimeout(Runnable::run, SOCKET_SECONDS * MILLIS)
+                connection.createStatement().use { it.execute("SET LOCAL statement_timeout = '${STATEMENT_SECONDS}s'") }
+                block(connection).also { connection.rollback() }
+            }
+        } catch (e: SQLException) {
+            throw ConnectorException(e.problem(), NEEDS_TLS.takeIf { e.sqlState == CONNECTION_REJECTED }, e)
+        }
+    }
+
+    private fun open(target: ConnectionTarget): Connection {
+        val properties = Properties().apply {
+            setProperty("user", target.username)
+            setProperty("password", target.password)
+            setProperty("ApplicationName", "hypatia")
+            setProperty("connectTimeout", CONNECT_SECONDS.toString())
+            // Not the driver's loginTimeout: it signs in on a platform thread of its own, which a server that answers a byte at a
+            // time would keep for ever. On this thread the time limit of the import or the test closes the socket.
+            setProperty("socketTimeout", LOGIN_SECONDS.toString())
+            setProperty("gssEncMode", "disable")
+            // What one fetch may bring into memory; honest rows are far below it, their long texts are cut by the server.
+            setProperty("maxResultBuffer", "32M")
+            // A server may ask for the password in clear text. Only one whose certificate was checked gets it that way (LDAP does).
+            if (target.tls != TlsMode.VERIFIED) setProperty("requireAuth", "!password")
+            when (target.tls) {
+                TlsMode.DISABLED -> setProperty("sslmode", "disable")
+                TlsMode.REQUIRED -> setProperty("sslmode", "require")
+                TlsMode.VERIFIED -> {
+                    setProperty("sslmode", "verify-full")
+                    // The JVM's trust store, not a file in the server account's home directory.
+                    setProperty("sslfactory", "org.postgresql.ssl.DefaultJavaSSLFactory")
+                }
+            }
+        }
+        val database = URLEncoder.encode(target.databaseName, Charsets.UTF_8)
+        return DriverManager.getConnection("jdbc:postgresql://${urlHost(target.host)}:${target.port}/$database", properties)
+    }
+
+    private fun Connection.version(): String = createStatement().use { statement ->
+        statement.executeQuery("SHOW server_version").use { rows ->
+            rows.next()
+            rows.getString(1).capped(SchemaLimits.MAX_NAME)
+        }
+    }
+
+    private fun Connection.schemas(target: ConnectionTarget, counter: ReadCounter): List<SchemaSnapshot> = buildList {
+        val wanted = target.schemas.toSet()
+        eachRow(SCHEMAS_SQL) { row ->
+            val name = row.getString("name")
+            if (wanted.isNotEmpty() && name !in wanted) return@eachRow
+            counter.count("schemas", SchemaLimits.MAX_SCHEMAS)
+            this += SchemaSnapshot(counter.name(name), counter.comment(row.getString("comment")))
+                .also { it.externalId = counter.name(row.getString("oid")) }
+        }
+    }
+
+    private companion object {
+        const val CONNECT_SECONDS = 10
+        const val LOGIN_SECONDS = 15
+        const val STATEMENT_SECONDS = 60
+        const val SOCKET_SECONDS = 75
+        const val MILLIS = 1_000
+        const val SCHEMAS_SQL = """
+            SELECT n.oid, n.nspname AS name, left(obj_description(n.oid, 'pg_namespace'), $SENT_COMMENT) AS comment
+              FROM pg_catalog.pg_namespace n
+             WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+             ORDER BY n.nspname"""
+    }
+}
+
+/** One character more than is kept shows that there was more. */
+private const val SENT_COMMENT = SchemaLimits.MAX_COMMENT + 1
+private const val SENT_EXPRESSION = SchemaLimits.MAX_EXPRESSION + 1
+
+private const val FETCH_SIZE = 500
+
+/** Keeps no row: how many there are is up to the server, so what stays has to be counted by [onRow]. */
+private fun Connection.eachRow(sql: String, onRow: (ResultSet) -> Unit) = createStatement().use { statement ->
+    statement.fetchSize = FETCH_SIZE
+    statement.executeQuery(sql).use { rows -> while (rows.next()) onRow(rows) }
+}
+
+/** The driver's state when the server has no TLS, or asks for a way to sign in that `requireAuth` forbids. */
+private const val CONNECTION_REJECTED = "08004"
+private const val NEEDS_TLS = "The server offers no TLS, or asks for the password in clear text, which only a verified connection allows"
+
+private fun SQLException.problem(): ConnectionProblem {
+    val causes = generateSequence<Throwable>(this) { it.cause }.toList()
+    val state = sqlState.orEmpty()
+    return when {
+        causes.any { it is SSLException } -> ConnectionProblem.TLS_FAILED
+        causes.any { it is SocketTimeoutException } || state == "57014" -> ConnectionProblem.TIMED_OUT
+        state.startsWith("28") -> ConnectionProblem.AUTHENTICATION_FAILED
+        state == CONNECTION_REJECTED -> ConnectionProblem.TLS_FAILED
+        state == "3D000" -> ConnectionProblem.DATABASE_NOT_FOUND
+        state == "42501" -> ConnectionProblem.PERMISSION_DENIED
+        state.startsWith("08") -> ConnectionProblem.UNREACHABLE
+        else -> ConnectionProblem.FAILED
+    }
+}
+
+/** Reads the tables of [schemas] and everything that hangs off them, keyed by the catalog's own oids. */
+private class PostgresCatalogReader(
+    private val connection: Connection,
+    private val schemas: List<SchemaSnapshot>,
+    private val counter: ReadCounter,
+) {
+    private class TableParts(val schema: String, val name: String) {
+        val columns = ArrayList<ColumnSnapshot>()
+        val keys = ArrayList<KeySnapshot>()
+        val references = ArrayList<ReferenceSnapshot>()
+        val derivedFrom = ArrayList<TableName>()
+        val columnsReferringOutside = HashSet<String>()
+    }
+
+    private val parts = LinkedHashMap<Long, TableParts>()
+    private val schemaOfOid = schemas.associateBy { it.externalId }
+
+    fun read(): List<SchemaSnapshot> {
+        val tables = ArrayList<TableRow>()
+        connection.eachRow(TABLES_SQL) { row ->
+            val schema = schemaOfOid[row.getString("schema_oid")] ?: return@eachRow
+            counter.count("tables", SchemaLimits.MAX_TABLES)
+            parts[row.getLong("oid")] = TableParts(schema.name, counter.name(row.getString("name")))
+            tables += TableRow(
+                oid = row.getLong("oid"),
+                schema = schema.name,
+                type = TABLE_TYPES[row.getString("relkind")] ?: TableType.OTHER,
+                comment = counter.comment(row.getString("comment")),
+                rowEstimate = row.getLong("row_estimate").takeUnless { row.wasNull() },
+            )
+        }
+        readColumns()
+        readConstraints()
+        readIndexes()
+        readViewSources()
+        val bySchema = tables.groupBy { it.schema }
+        return schemas.map { schema ->
+            schema.copy(tables = bySchema[schema.name].orEmpty().map { it.toSnapshot() }).also { it.externalId = schema.externalId }
+        }
+    }
+
+    private class TableRow(val oid: Long, val schema: String, val type: TableType, val comment: String?, val rowEstimate: Long?)
+
+    private fun TableRow.toSnapshot(): TableSnapshot {
+        val own = parts.getValue(oid)
+        return TableSnapshot(own.name, type, comment, rowEstimate, own.columns, own.keys, own.references, own.derivedFrom)
+            .also {
+                it.externalId = oid.toString()
+                it.columnsReferringOutside = own.columnsReferringOutside
+            }
+    }
+
+    private fun readColumns() {
+        connection.eachRow(COLUMNS_SQL) { row ->
+            val table = parts[row.getLong("table_oid")] ?: return@eachRow
+            counter.count("columns", SchemaLimits.MAX_COLUMNS)
+            val generated = !row.getString("generated").isNullOrBlank()
+            val identity = !row.getString("identity").isNullOrBlank()
+            table.columns += ColumnSnapshot(
+                name = counter.name(row.getString("name")),
+                dataType = counter.type(row.getString("data_type")),
+                comment = counter.comment(row.getString("comment")),
+                nullable = !row.getBoolean("not_null"),
+                defaultExpression = if (identity) "identity" else counter.expression(row.getString("default_expression")),
+                generated = generated,
+            ).also {
+                it.externalId = counter.name(row.getString("position"))
+                it.facts = postgresTypeFacts(
+                    typeName = counter.name(row.getString("type_name").capped(MAX_SHOWN_TYPE)),
+                    baseName = row.getString("base_name"),
+                    fixedLength = row.getInt("fixed_length"),
+                    modifier = row.getInt("modifier"),
+                    bytesPerChar = row.getLong("bytes_per_char"),
+                )
+            }
+        }
+    }
+
+    private fun readConstraints() {
+        connection.eachRow(CONSTRAINTS_SQL) { row ->
+            val table = parts[row.getLong("table_oid")] ?: return@eachRow
+            val name = counter.name(row.getString("name"))
+            val columns = row.names("columns")
+            if (row.getString("type") == "f") {
+                val target = parts[row.getLong("target_oid")]
+                if (target == null) {
+                    table.columnsReferringOutside += columns
+                    return@eachRow
+                }
+                columns.forEach { _ -> counter.count("foreign key columns and view dependencies", SchemaLimits.MAX_LINKS) }
+                table.references += ReferenceSnapshot(name, columns, target.schema, target.name, row.names("target_columns"))
+            } else {
+                counter.count("keys and indexes", SchemaLimits.MAX_KEYS)
+                val kind = KEY_KINDS.getValue(row.getString("type"))
+                table.keys += KeySnapshot(kind, name, columns, counter.expression(row.getString("definition")))
+            }
+        }
+    }
+
+    private fun readIndexes() {
+        connection.eachRow(INDEXES_SQL) { row ->
+            val table = parts[row.getLong("table_oid")] ?: return@eachRow
+            counter.count("keys and indexes", SchemaLimits.MAX_KEYS)
+            val kind = if (row.getBoolean("is_unique")) KeyKind.UNIQUE else KeyKind.INDEX
+            val definition = counter.expression(row.getString("definition"))
+            table.keys += KeySnapshot(kind, counter.name(row.getString("name")), row.names("columns"), definition)
+        }
+    }
+
+    private fun readViewSources() {
+        connection.eachRow(VIEW_SOURCES_SQL) { row ->
+            val view = parts[row.getLong("view_oid")] ?: return@eachRow
+            val source = parts[row.getLong("source_oid")] ?: return@eachRow
+            counter.count("foreign key columns and view dependencies", SchemaLimits.MAX_LINKS)
+            view.derivedFrom += TableName(source.schema, source.name)
+        }
+    }
+
+    private fun ResultSet.names(column: String): List<String> {
+        val array = getArray(column) ?: return emptyList()
+        return counter.keyColumns((array.array as Array<*>).map { it as String })
+    }
+
+    private companion object {
+        val TABLE_TYPES = mapOf(
+            "r" to TableType.TABLE, "p" to TableType.PARTITIONED_TABLE, "v" to TableType.VIEW,
+            "m" to TableType.MATERIALIZED_VIEW, "f" to TableType.FOREIGN_TABLE,
+        )
+        val KEY_KINDS = mapOf("p" to KeyKind.PRIMARY_KEY, "u" to KeyKind.UNIQUE, "c" to KeyKind.CHECK)
+
+        /** Relations people made: tables, views and foreign tables, without partitions and without an extension's own. */
+        const val OWN_RELATIONS = """
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+           WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition
+             AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
+                              WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')"""
+
+        const val TABLES_SQL = """
+          SELECT c.oid, c.relnamespace AS schema_oid, c.relname AS name, c.relkind::text AS relkind,
+                 left(obj_description(c.oid, 'pg_class'), $SENT_COMMENT) AS comment,
+                 CASE WHEN c.relkind IN ('r', 'p', 'm') AND c.reltuples >= 0 THEN c.reltuples::bigint END AS row_estimate
+          $OWN_RELATIONS
+           ORDER BY n.nspname, c.relname"""
+
+        // A domain is described by the type under it: `base` is the domain's base type, and its modifier when the column has none.
+        const val COLUMNS_SQL = """
+          SELECT a.attrelid AS table_oid, a.attnum AS position, a.attname AS name,
+                 format_type(a.atttypid, a.atttypmod) AS data_type, format_type(a.atttypid, NULL) AS type_name,
+                 base.typname AS base_name, base.typlen AS fixed_length,
+                 CASE WHEN a.atttypmod = -1 THEN t.typtypmod ELSE a.atttypmod END AS modifier,
+                 a.attnotnull AS not_null, a.attgenerated::text AS generated, a.attidentity::text AS identity,
+                 left(pg_get_expr(def.adbin, def.adrelid), $SENT_EXPRESSION) AS default_expression,
+                 left(col_description(a.attrelid, a.attnum), $SENT_COMMENT) AS comment,
+                 (SELECT pg_encoding_max_length(d.encoding) FROM pg_catalog.pg_database d WHERE d.datname = current_database())
+                   AS bytes_per_char
+            FROM pg_catalog.pg_attribute a
+            JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+            JOIN pg_catalog.pg_type base ON base.oid = CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.oid END
+            LEFT JOIN pg_catalog.pg_attrdef def ON def.adrelid = a.attrelid AND def.adnum = a.attnum
+           WHERE a.attnum > 0 AND NOT a.attisdropped AND a.attrelid IN (SELECT c.oid $OWN_RELATIONS)
+           ORDER BY a.attrelid, a.attnum"""
+
+        // conparentid = 0 leaves out the copies PostgreSQL makes of a partitioned table's constraints. NOT NULL constraints
+        // (contype n, PostgreSQL 18) are already on the column.
+        const val CONSTRAINTS_SQL = """
+          SELECT con.conrelid AS table_oid, con.conname AS name, con.contype::text AS type, con.confrelid AS target_oid,
+                 CASE WHEN con.contype = 'c' THEN left(pg_get_constraintdef(con.oid), $SENT_EXPRESSION) END AS definition,
+                 ARRAY(SELECT a.attname::text FROM unnest(con.conkey) WITH ORDINALITY k(num, n)
+                         JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.num ORDER BY k.n) AS columns,
+                 ARRAY(SELECT a.attname::text FROM unnest(con.confkey) WITH ORDINALITY k(num, n)
+                         JOIN pg_catalog.pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.num ORDER BY k.n)
+                   AS target_columns
+            FROM pg_catalog.pg_constraint con
+           WHERE con.contype IN ('p', 'u', 'c', 'f') AND con.conrelid <> 0 AND con.conparentid = 0
+           ORDER BY con.conrelid, con.conname"""
+
+        const val INDEXES_SQL = """
+          SELECT i.indrelid AS table_oid, ic.relname AS name, i.indisunique AS is_unique,
+                 -- From the access method on: the text before it repeats names that change when the table is renamed.
+                 left(regexp_replace(pg_get_indexdef(i.indexrelid), '^CREATE.*? USING ', ''), $SENT_EXPRESSION) AS definition,
+                 ARRAY(SELECT a.attname::text FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(num, n)
+                         JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.num
+                        WHERE k.n <= i.indnkeyatts ORDER BY k.n) AS columns
+            FROM pg_catalog.pg_index i
+            JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+           WHERE NOT i.indisprimary
+             AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint con WHERE con.conindid = i.indexrelid AND con.contype IN ('p', 'u'))
+           ORDER BY i.indrelid, ic.relname"""
+
+        const val VIEW_SOURCES_SQL = """
+          SELECT DISTINCT r.ev_class AS view_oid, d.refobjid AS source_oid
+            FROM pg_catalog.pg_rewrite r
+            JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_rewrite'::regclass AND d.objid = r.oid
+                                       AND d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid <> r.ev_class
+            JOIN pg_catalog.pg_class v ON v.oid = r.ev_class AND v.relkind IN ('v', 'm')
+           ORDER BY 1, 2"""
+    }
+}
+
+private const val HEADER = 4
+private const val PRECISION_SHIFT = 16
+private const val PRECISION_MASK = 0xFFFF
+private const val SCALE_MASK = 0x7FF
+private const val SCALE_SIGN = 0x400
+private const val BITS = 8
+
+/** Reads the sizes out of PostgreSQL's type modifier, whose encoding depends on the base type. */
+internal fun postgresTypeFacts(typeName: String, baseName: String, fixedLength: Int, modifier: Int, bytesPerChar: Long): TypeFacts {
+    val facts = TypeFacts(typeName.capped(MAX_SHOWN_TYPE))
+    if (fixedLength > 0) return facts.copy(byteLength = fixedLength.toLong())
+    if (modifier < 0) return facts
+    return when (baseName) {
+        "varchar", "bpchar" -> (modifier - HEADER).let { facts.copy(byteLength = it * bytesPerChar, charLength = it) }
+        "numeric" -> {
+            val packed = modifier - HEADER
+            val precision = (packed shr PRECISION_SHIFT) and PRECISION_MASK
+            val scale = ((packed and SCALE_MASK) xor SCALE_SIGN) - SCALE_SIGN
+            facts.copy(byteLength = numericBytes(precision), precision = precision, scale = scale)
+        }
+        "bit", "varbit" -> facts.copy(byteLength = ((modifier + BITS - 1) / BITS).toLong())
+        else -> facts
+    }
+}
+
+private const val MAX_SHOWN_TYPE = 200

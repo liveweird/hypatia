@@ -1,0 +1,102 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { screen, waitFor, within } from "@testing-library/react";
+import Columns from "./Columns";
+import { column, page } from "../test/assetFixtures";
+import { classificationRef } from "../test/databaseFixtures";
+import { jsonResponse, mockFetch } from "../test/http";
+import { renderWithProviders } from "../test/render";
+
+function setup() {
+  const fetchMock = mockFetch([
+    {
+      match: "/api/v1/assets",
+      respond: () =>
+        jsonResponse(
+          200,
+          page([
+            column({ inPrimaryKey: true, inIndex: true, nullable: false, origin: "MANUAL_INPUT", classifications: [classificationRef()] }),
+            column({ id: 21, name: "note", dataType: "text", byteLength: null, nullable: null, comment: "Free text" }),
+          ]),
+        ),
+    },
+    { match: "/api/v1/databases", respond: { status: 200, body: page([]) } },
+    { match: "/api/v1/classifications", respond: { status: 200, body: { items: [] } } },
+  ]);
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+const lastParams = (fetchMock: ReturnType<typeof setup>) =>
+  new URL(fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/assets?")).at(-1) ?? "", "http://x")
+    .searchParams;
+
+describe("Columns page", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("lists columns with their place, type, key marks, origin and the database comment as description", async () => {
+    const fetchMock = setup();
+    renderWithProviders(<Columns />, { route: "/columns" });
+    await screen.findByText("email");
+    const row = screen.getByText("email").closest("tr")!;
+    expect(within(row).getByText("billing / public / invoices")).toBeInTheDocument();
+    expect(within(row).getByText("varchar(200)")).toBeInTheDocument();
+    expect(within(row).getByText("800")).toBeInTheDocument();
+    expect(within(row).getByText("No")).toBeInTheDocument();
+    expect(within(row).getByText("Primary")).toBeInTheDocument();
+    // A primary key is an index already.
+    expect(within(row).queryByText("Indexed")).not.toBeInTheDocument();
+    expect(within(row).getByText("Manual input")).toBeInTheDocument();
+    expect(within(screen.getByText("note").closest("tr")!).getByText("Free text")).toBeInTheDocument();
+    expect(lastParams(fetchMock).get("kind")).toBe("COLUMN");
+  });
+
+  test("the data type and link filters are sent as dataType and linked", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup();
+    renderWithProviders(<Columns />, { route: "/columns" });
+    await screen.findByText("email");
+    await user.click(screen.getByRole("button", { name: /Filters/ }));
+    await user.type(screen.getByRole("textbox", { name: "Data type" }), "varchar");
+    await waitFor(() => expect(lastParams(fetchMock).get("dataType")).toBe("varchar"), { timeout: 2000 });
+    await user.click(screen.getByRole("combobox", { name: "Has a link of kind" }));
+    await user.click(await screen.findByRole("option", { name: "Duplicate" }));
+    await waitFor(() => expect(lastParams(fetchMock).get("linked")).toBe("DUPLICATES"));
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(lastParams(fetchMock).get("linked")).toBeNull());
+    await waitFor(() => expect(lastParams(fetchMock).get("dataType")).toBeNull(), { timeout: 2000 });
+  });
+
+  test("the text filters take at most the 200 characters the contract allows, and a longer remembered one is ignored", async () => {
+    localStorage.setItem("hypatia.viewSettings.columns.filter.q", JSON.stringify("q".repeat(201)));
+    localStorage.setItem("hypatia.viewSettings.columns.filter.dataType", JSON.stringify("d".repeat(201)));
+    const user = userEvent.setup();
+    const fetchMock = setup();
+    renderWithProviders(<Columns />, { route: "/columns" });
+    await screen.findByText("email");
+    expect(lastParams(fetchMock).has("q")).toBe(false);
+    expect(lastParams(fetchMock).has("dataType")).toBe(false);
+    await user.click(screen.getByRole("button", { name: /Filters/ }));
+    expect(screen.getByRole("textbox", { name: "Data type" })).toHaveAttribute("maxlength", "200");
+    expect(screen.getByRole("textbox", { name: "Name or description" })).toHaveAttribute("maxlength", "200");
+    expect(screen.getByRole("textbox", { name: "Name or description" })).toHaveValue("");
+
+    // A remembered value within the limit is kept.
+    localStorage.setItem("hypatia.viewSettings.columns.filter.q", JSON.stringify("q".repeat(200)));
+    renderWithProviders(<Columns />, { route: "/columns" });
+    await waitFor(() => expect(lastParams(fetchMock).get("q")).toBe("q".repeat(200)));
+  });
+
+  test("the table-type filter is offered for tables only", async () => {
+    const user = userEvent.setup();
+    setup();
+    renderWithProviders(<Columns />, { route: "/columns" });
+    await screen.findByText("email");
+    await user.click(screen.getByRole("button", { name: /Filters/ }));
+    expect(screen.queryByRole("combobox", { name: "Table type" })).not.toBeInTheDocument();
+  });
+});

@@ -1,0 +1,115 @@
+package ch.nokillswit.catalog
+
+import ch.nokillswit.connectors.isHostSyntax
+import ch.nokillswit.infra.paging.PageResponse
+import ch.nokillswit.infra.validation.requireNoDuplicates
+import ch.nokillswit.infra.validation.sanitizeSingleLine
+import ch.nokillswit.sync.SyncRunResponse
+import io.ktor.server.plugins.BadRequestException
+import kotlinx.serialization.Serializable
+
+private const val MAX_NAME_LENGTH = 100
+private const val MAX_CONNECTION_FIELD_LENGTH = 255
+private const val MAX_PASSWORD_LENGTH = 1_000
+private const val MAX_SCHEMAS = 500
+private const val MAX_SCHEMA_NAME_LENGTH = 500
+private const val MAX_PORT = 65_535
+
+/** The engines with a connector (`connectors/`); the others are imported from a document. */
+val CONNECTABLE_ENGINES: Set<DatabaseEngine> = setOf(DatabaseEngine.POSTGRESQL, DatabaseEngine.CLICKHOUSE)
+
+@Serializable
+data class DatabaseConnectionRequest(
+    val host: String,
+    val port: Int,
+    val databaseName: String,
+    val username: String,
+    val password: String? = null,
+    val tls: TlsMode,
+    val schemas: List<String> = emptyList(),
+) {
+    // The generated toString would print the password into whatever logs the request.
+    override fun toString(): String = "DatabaseConnectionRequest(***)"
+}
+
+@Serializable
+data class DatabaseRequest(val name: String, val engine: DatabaseEngine, val connection: DatabaseConnectionRequest? = null)
+
+@Serializable
+data class DatabaseConnection(
+    val host: String,
+    val port: Int,
+    val databaseName: String,
+    val username: String,
+    val hasPassword: Boolean,
+    val tls: TlsMode,
+    val schemas: List<String>,
+)
+
+@Serializable
+data class AssetCounts(val schemas: Int = 0, val tables: Int = 0, val columns: Int = 0) {
+    operator fun plus(other: AssetCounts) =
+        AssetCounts(schemas + other.schemas, tables + other.tables, columns + other.columns)
+}
+
+@Serializable
+data class DatabaseResponse(
+    val id: UInt,
+    val assetId: UInt,
+    val name: String,
+    val engine: DatabaseEngine,
+    val createdAt: Long,
+    val counts: AssetCounts,
+    val hasConnection: Boolean,
+    val connection: DatabaseConnection?,
+    val lastSync: SyncRunResponse?,
+) {
+    /** The response for a caller who may not see where the database lives. */
+    fun withoutConnection(): DatabaseResponse = copy(connection = null)
+}
+
+typealias DatabasePage = PageResponse<DatabaseResponse>
+
+fun DatabaseRequest.sanitized(): DatabaseRequest = copy(
+    name = sanitizeSingleLine(name, "name"),
+    connection = connection?.run {
+        copy(
+            host = host.trim().removeSurrounding("[", "]"),
+            databaseName = sanitizeSingleLine(databaseName, "databaseName"),
+            username = sanitizeSingleLine(username, "username"),
+            password = password?.takeIf { it.isNotEmpty() },
+            schemas = schemas.map { sanitizeSingleLine(it, "schemas") },
+        )
+    },
+)
+
+fun validateDatabase(request: DatabaseRequest) {
+    requireLength(request.name, "name", MAX_NAME_LENGTH)
+    val connection = request.connection ?: return
+    if (request.engine !in CONNECTABLE_ENGINES) {
+        throw BadRequestException("A ${request.engine} database has no connection: import its schema from a document")
+    }
+    requireLength(connection.host, "host", MAX_CONNECTION_FIELD_LENGTH)
+    if (!isHostSyntax(connection.host)) throw BadRequestException("host must be a host name or an IP address")
+    if (connection.port !in 1..MAX_PORT) throw BadRequestException("port must be between 1 and $MAX_PORT")
+    requireLength(connection.databaseName, "databaseName", MAX_CONNECTION_FIELD_LENGTH)
+    requireLength(connection.username, "username", MAX_CONNECTION_FIELD_LENGTH)
+    if (request.engine == DatabaseEngine.CLICKHOUSE && ':' in connection.username) {
+        throw BadRequestException("username must not contain a colon: HTTP Basic, which ClickHouse is read over, ends the name there")
+    }
+    validatePassword(connection.password)
+    if (connection.schemas.size > MAX_SCHEMAS) throw BadRequestException("schemas must contain at most $MAX_SCHEMAS names")
+    connection.schemas.forEach { requireLength(it, "schemas", MAX_SCHEMA_NAME_LENGTH) }
+    requireNoDuplicates(connection.schemas, "schemas must not repeat a name")
+}
+
+private fun validatePassword(password: String?) {
+    if (password == null) return
+    if (password.length > MAX_PASSWORD_LENGTH) throw BadRequestException("password must be at most $MAX_PASSWORD_LENGTH characters")
+    // No client could type one, so it is a slip of the clipboard, and better refused here than by the server later.
+    if (password.any { it.isISOControl() }) throw BadRequestException("password must not contain control characters")
+}
+
+private fun requireLength(value: String, field: String, limit: Int) {
+    if (value.isBlank() || value.length > limit) throw BadRequestException("$field must be between 1 and $limit characters")
+}

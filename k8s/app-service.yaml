@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    io.kompose.service: app
+  name: app
+  namespace: hypatia
+spec:
+  # ClusterIP: the Ingress (k8s/templates/app-ingress.yaml) fronts the app; for pod-direct
+  # debugging use `kubectl -n hypatia port-forward svc/app 8092:8092` (production mode then
+  # answers a 301 unless you send `X-Forwarded-Proto: https`). Switching a live LoadBalancer
+  # Service to ClusterIP can be rejected (allocated nodePort) — `kubectl -n hypatia delete svc app`
+  # first, then apply. Port 8092 (not 8080) so the app can share a cluster with other services on the common ports.
+  type: ClusterIP
+  ports:
+    - name: "8092"
+      port: 8092
+      targetPort: 8092
+  selector:
+    io.kompose.service: app

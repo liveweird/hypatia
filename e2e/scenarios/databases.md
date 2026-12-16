@@ -1,0 +1,62 @@
+# Databases: adding, testing, importing and re-importing
+
+- **Spec**: [tests/databases.spec.ts](../tests/databases.spec.ts)
+- **Actors**: the seed administrator; one throwaway regular user in the read-only journey
+- **Owns** (exclusive server-side state): the throwaway databases of its journeys (`e2e-db-…`,
+  `e2e-readonly-…`, `e2e-evolve-…`, `e2e-redis-…`), the source schemas they read in the stack's `e2e_shop`
+  PostgreSQL database (each created from `fixtures/shop.sql` under a unique name and dropped in `finally`) and the
+  one throwaway user. Everything is removed in `finally`.
+
+## Scenario: an administrator adds a PostgreSQL database, tests the connection, previews and runs the import, and sees the result
+
+1. The administrator opens **Databases**, chooses **New database**, names it and fills the connection
+   (host `postgres`, the source database, user, password, TLS **Off**, and the source schema under
+   **Schemas to import**), then **Create**.
+   - *Expected*: `201`; the list shows the database as **Never imported** with its connection address and no
+     password; its page says the password is stored and shows no schemas, tables or columns yet.
+2. They press **Test connection**.
+   - *Expected*: a **Connected** result with the server version and the one schema that can be imported.
+3. They press **Preview changes**.
+   - *Expected*: the Import drawer says it is a preview and nothing was changed, the summary counts six added
+     tables and the changes list the new schema; after closing it the database still has no content.
+4. They press **Import now**.
+   - *Expected*: the same summary is shown as applied (succeeded, 26 added columns); the page counts one schema,
+     six tables and 26 columns; the import history lists both runs, the preview marked as such; the Databases
+     list shows the outcome and the table count.
+
+## Scenario: a renamed column keeps its description and a dropped column is shown as removed after the schema changes and is imported again
+
+1. A database is seeded from the sample shop and two columns get a description. A developer then renames
+   `customers.full_name` and drops `customers.country` in the source database. The administrator opens the database
+   and presses **Import now**.
+   - *Expected*: the changes list a **Renamed** row for the new name (naming the old one) and a **Removed** row for
+     the dropped column.
+2. They open the renamed column's page.
+   - *Expected*: the same asset: its description is still there and its history says "Renamed from full_name to
+     display_name".
+3. They open the dropped column's page.
+   - *Expected*: it is marked **Gone from the database** and still shows what people wrote about it.
+4. They filter **Columns** to this database and to **Gone from the database**.
+   - *Expected*: the dropped column is listed and the renamed one is not.
+
+## Scenario: a regular user sees the databases but cannot add, change, test or import one
+
+1. A regular user opens **Databases**, filters to a seeded database and opens its page.
+   - *Expected*: there is no **New database** button or row menu; the page has no Edit, schema document, test or
+     import action; it says a connection is set and that only administrators see its details, and does not show
+     the host.
+2. The journey makes the same attempts over the API as that user.
+   - *Expected*: adding a database and starting an import are `403`; reading the database shows no connection.
+
+## Scenario: a database without a connection takes its schema from a document, here the key patterns of a Redis
+
+1. The administrator creates a database with the engine **Redis**.
+   - *Expected*: the form has no connection fields; the database page says it has no connection and offers no
+     **Import now**.
+2. They open **Import a schema document** and type something that is not JSON.
+   - *Expected*: the form says it is not a schema document and **Import** stays disabled.
+3. They paste a document with one logical database `db0` holding two key patterns and import it.
+   - *Expected*: the run is shown as coming from a schema document with the new schema as an added change; the
+     page counts one schema, two tables and three columns.
+4. They open **Tables** filtered to the database.
+   - *Expected*: the key patterns are listed with the type **Key pattern** and the comment from the document.

@@ -1,0 +1,323 @@
+package ch.nokillswit.sync
+
+import ch.nokillswit.catalog.AssetCounts
+import ch.nokillswit.catalog.AssetKind
+import ch.nokillswit.catalog.AssetPath
+import ch.nokillswit.catalog.AssetState
+import ch.nokillswit.catalog.DatabaseEngine
+import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.countOf
+import ch.nokillswit.connectors.KeySnapshot
+import ch.nokillswit.connectors.SchemaSnapshot
+import ch.nokillswit.connectors.TableSnapshot
+import ch.nokillswit.infra.db.FieldChange
+import ch.nokillswit.infra.db.Leaf
+import ch.nokillswit.infra.db.changeFor
+import ch.nokillswit.infra.db.encodeChanges
+import ch.nokillswit.infra.db.listChange
+
+/** A link the last import stored. */
+internal class StoredLink(
+    val id: UInt,
+    val kind: LinkKind,
+    val sourceId: UInt,
+    val targetId: UInt,
+    val constraintName: String,
+    val sourceTableId: UInt,
+)
+
+/** The catalog's picture of one database, the state an import is compared with. */
+internal class StoredCatalog(
+    val root: StoredAsset,
+    /** Everything under the root, removed assets included. */
+    val assets: List<StoredAsset>,
+    val keys: Map<UInt, List<KeySnapshot>>,
+    val links: List<StoredLink>,
+)
+
+/** What was done to an asset that has a history. */
+internal class PlannedEvent(val assetId: UInt, val action: SyncAction, val params: Map<String, String>)
+
+/**
+ * Everything an import will change, computed without touching the database. The lists say what to write (`SyncWrites.kt`);
+ * [changes] and [summary] say it to people.
+ */
+internal class SyncPlan {
+    val removed = ArrayList<StoredAsset>()
+    val renamed = ArrayList<Node>()
+    val updated = ArrayList<Node>()
+    val inserted = ArrayList<Node>()
+    val rekeyed = ArrayList<Node>()
+    val linksAdded = ArrayList<NodeLink>()
+    val linksRemoved = ArrayList<UInt>()
+    val events = ArrayList<PlannedEvent>()
+    val changes = ArrayList<SyncChange>()
+    var changesTotal = 0
+        private set
+    var summary = SyncSummary()
+
+    fun report(change: SyncChange) {
+        changesTotal++
+        if (changes.size < MAX_STORED_CHANGES) changes += change
+    }
+
+    companion object {
+        const val MAX_STORED_CHANGES = 1_000
+    }
+}
+
+/**
+ * Compares the [schemas] of an import with the [stored] catalog. `SyncMatch.kt` says which asset continues which; what nothing
+ * continues is gone, which marks it REMOVED and loses nothing.
+ *
+ * [complete] says that the import describes the whole database. Otherwise a schema it does not mention is left as it is.
+ * Throws a [ch.nokillswit.connectors.ConnectorException] when a reference leads nowhere.
+ */
+internal fun planSync(stored: StoredCatalog, schemas: List<SchemaSnapshot>, complete: Boolean, engine: DatabaseEngine): SyncPlan =
+    SyncPlanner(stored, complete, engine).plan(schemas)
+
+private class SyncPlanner(private val stored: StoredCatalog, private val complete: Boolean, private val engine: DatabaseEngine) {
+    private val plan = SyncPlan()
+    private val root = Node(AssetKind.DATABASE, stored.root.name, null, stored.root.structure).also {
+        it.stored = stored.root
+        it.id = stored.root.id
+    }
+    private val matcher = AssetMatcher(stored, root, complete)
+
+    /** How the links read from the database changed, by the table they start from. */
+    private lateinit var linkChanges: Map<UInt?, List<FieldChange>>
+
+    fun plan(schemas: List<SchemaSnapshot>): SyncPlan {
+        schemas.mapTo(root.children) { it.toNode(root, engine) }
+        matcher.match()
+        linkChanges = LinkPlanner().plan(schemas)
+        planChildren(root)
+        return plan
+    }
+
+    private fun planChildren(parent: Node) {
+        matcher.goneUnder(parent.id).filter { complete || it.kind != AssetKind.SCHEMA }.forEach(::remove)
+        parent.children.forEach(::visit)
+    }
+
+    private fun visit(node: Node) {
+        val before = node.stored
+        if (before == null) {
+            insert(node)
+            return
+        }
+        val restored = before.state == AssetState.REMOVED
+        val renamed = before.name != node.name || node.hasMoved()
+        if (renamed) rename(node, before)
+        if (restored) restore(node)
+        // The columns of a table that moved carry the schema they are in.
+        if (compare(node, before) || restored || renamed || node.parent?.hasMoved() == true) plan.updated += node
+        planChildren(node)
+    }
+
+    private fun rename(node: Node, before: StoredAsset) {
+        plan.renamed += node
+        val details = if (node.hasMoved()) {
+            val schemas = byId[before.parentId]?.name.orEmpty() to node.parent?.name.orEmpty()
+            mapOf(
+                "name.from" to AssetPath.format(listOf(schemas.first, before.name)),
+                "name.to" to AssetPath.format(listOf(schemas.second, node.name)),
+            )
+        } else {
+            mapOf("name.from" to before.name, "name.to" to node.name)
+        }
+        plan.summary = plan.summary.run { copy(renamed = renamed + countOf(node.kind)) }
+        plan.report(SyncChange(SyncAction.RENAMED, node.kind, node.path(), details))
+        plan.events += PlannedEvent(before.id, SyncAction.RENAMED, details)
+    }
+
+    private fun restore(node: Node) {
+        plan.summary = plan.summary.run { copy(restored = restored + countOf(node.kind)) }
+        // Under a parent that came back too, the parent's line says it.
+        if (node.parent?.stored?.state == AssetState.REMOVED) return
+        plan.report(SyncChange(SyncAction.RESTORED, node.kind, node.path(), node.children.size.details(node.kind)))
+        plan.events += PlannedEvent(checkNotNull(node.id), SyncAction.RESTORED, emptyMap())
+    }
+
+    /** Reports what people would call a change; returns whether the row must be rewritten at all. */
+    private fun compare(node: Node, before: StoredAsset): Boolean {
+        val keysBefore = stored.keys[before.id].orEmpty()
+        val rekeyed = node.kind == AssetKind.TABLE && keysBefore.toSet() != node.keys.toSet()
+        if (rekeyed) plan.rekeyed += node
+        val differences = structuralChanges(before.structure, node.structure) + listOfNotNull(
+            if (rekeyed) changeFor("keys", keysBefore.described(), node.keys.described()) ?: FieldChange("keys") else null,
+        ) + linkChanges[before.id].orEmpty()
+        if (differences.isNotEmpty()) {
+            val params = encodeChanges(differences)
+            plan.summary = plan.summary.run { copy(changed = changed + countOf(node.kind)) }
+            plan.report(SyncChange(SyncAction.CHANGED, node.kind, node.path(), params))
+            plan.events += PlannedEvent(before.id, SyncAction.CHANGED, params)
+        }
+        return before.structure != node.structure
+    }
+
+    private fun insert(node: Node) {
+        val counts = countsUnder(node)
+        plan.summary = plan.summary.run { copy(added = added + counts + countOf(node.kind)) }
+        plan.report(SyncChange(SyncAction.ADDED, node.kind, node.path(), counts.details()))
+        insertAll(node)
+    }
+
+    /** A new schema can hold tables that moved into it. */
+    private fun insertAll(node: Node) {
+        plan.inserted += node
+        if (node.keys.isNotEmpty()) plan.rekeyed += node
+        val (new, moved) = node.children.partition { it.stored == null }
+        new.forEach(::insertAll)
+        moved.forEach(::visit)
+    }
+
+    private fun countsUnder(node: Node): AssetCounts =
+        node.children.filter { it.stored == null }
+            .fold(AssetCounts()) { counts, child -> counts + countOf(child.kind) + countsUnder(child) }
+
+    private fun remove(asset: StoredAsset) {
+        val under = AssetTally()
+        markRemoved(asset, under)
+        plan.summary = plan.summary.run { copy(removed = removed + under.counts + countOf(asset.kind)) }
+        plan.report(SyncChange(SyncAction.REMOVED, asset.kind, pathOf(asset), under.counts.details()))
+        plan.events += PlannedEvent(asset.id, SyncAction.REMOVED, emptyMap())
+    }
+
+    private class AssetTally(var counts: AssetCounts = AssetCounts())
+
+    private fun markRemoved(asset: StoredAsset, under: AssetTally) {
+        plan.removed += asset
+        matcher.goneUnder(asset.id).forEach { child ->
+            under.counts += countOf(child.kind)
+            markRemoved(child, under)
+        }
+    }
+
+    private val byId by lazy { stored.assets.associateBy { it.id } }
+
+    private fun pathOf(asset: StoredAsset): String =
+        AssetPath.format(listOf(stored.root.name) + generateSequence(asset) { byId[it.parentId] }.map { it.name }.toList().asReversed())
+
+    private fun Node.path(): String = AssetPath.format(names())
+
+    /** Compares the links the import declares with those the last one stored. */
+    private inner class LinkPlanner {
+        private val resolver = TableResolver()
+
+        /** Plans the links and returns how they changed, by the id of the table they start from. */
+        fun plan(schemas: List<SchemaSnapshot>): Map<UInt?, List<FieldChange>> {
+            val wanted = LinkedHashMap<List<Any>, NodeLink>()
+            for ((schema, schemaNode) in schemas.zip(root.children)) {
+                for ((table, node) in schema.tables.zip(schemaNode.children)) {
+                    (node.references(table, schema.name) + node.origins(table, schema.name))
+                        // A key from a column to itself is legal SQL and says nothing.
+                        .filter { it.source !== it.target }
+                        .forEach { wanted.putIfAbsent(listOf(it.kind, it.source, it.target, it.constraintName), it) }
+                }
+            }
+            return diff(wanted.values)
+        }
+
+        /** The foreign keys of this table, one link per pair of columns. */
+        private fun Node.references(table: TableSnapshot, schema: String): List<NodeLink> = table.references.flatMap { reference ->
+            val target = resolver.table(reference.targetSchema ?: schema, reference.targetTable)
+                ?: invalid("${path()} refers to an unknown table: ${reference.targetTable}")
+            reference.columns.zip(reference.targetColumns).mapIndexed { index, (name, targetName) ->
+                val column = target.childByName[targetName]
+                    ?: invalid("${path()} refers to an unknown column: ${target.path()}.$targetName")
+                NodeLink(LinkKind.REFERENCES, childByName.getValue(name), column, reference.name.orEmpty(), index)
+            }
+        }
+
+        /** What this view reads. */
+        private fun Node.origins(table: TableSnapshot, schema: String): List<NodeLink> = table.derivedFrom.map { origin ->
+            val target = resolver.table(origin.schema ?: schema, origin.table)
+                ?: invalid("${path()} reads an unknown table: ${origin.table}")
+            NodeLink(LinkKind.DERIVED_FROM, this, target, "", 0)
+        }
+
+        private fun diff(wanted: Collection<NodeLink>): Map<UInt?, List<FieldChange>> {
+            // A table that is gone, or in a schema this import does not speak of, keeps its links.
+            val present = root.children.flatMapTo(HashSet()) { schema -> schema.children.mapNotNull { it.id } }
+            val before = stored.links.filter { it.sourceTableId in present }
+                .associateByTo(LinkedHashMap()) { listOf(it.kind, it.sourceId, it.targetId, it.constraintName) }
+            for (link in wanted) {
+                val known = link.source.id != null && link.target.id != null &&
+                    before.remove(listOf(link.kind, link.source.id, link.target.id, link.constraintName)) != null
+                if (!known) plan.linksAdded += link
+            }
+            plan.linksRemoved += before.values.map { it.id }
+            plan.summary = plan.summary.copy(linksAdded = plan.linksAdded.size, linksRemoved = plan.linksRemoved.size)
+            val added = plan.linksAdded.filter { it.source.table.id != null }
+                .groupBy({ it.source.table.id to it.kind }) { it.described() }
+            val removed = before.values.groupBy({ it.sourceTableId to it.kind }) { it.described() }
+            return (added.keys + removed.keys).groupBy({ it.first }) { table ->
+                val field = if (table.second == LinkKind.REFERENCES) "references" else "derivedFrom"
+                listChange(field, added[table].orEmpty().distinct(), removed[table].orEmpty().distinct())
+            }
+        }
+
+        private fun NodeLink.described(): String =
+            describe(kind, constraintName, source.name, AssetPath.format(target.names().drop(1)))
+
+        private fun StoredLink.described(): String = describe(
+            kind, constraintName, byId[sourceId]?.name.orEmpty(),
+            // The other end may be in another database, which is not loaded.
+            AssetPath.format(generateSequence(byId[targetId]) { byId[it.parentId] }.map { it.name }.toList().asReversed()),
+        )
+
+        private fun describe(kind: LinkKind, constraint: String, source: String, target: String): String = when {
+            kind == LinkKind.DERIVED_FROM -> target
+            constraint.isNotEmpty() -> constraint
+            else -> "$source → $target"
+        }
+    }
+
+    /** Finds a table the import describes or, outside its schemas, one the catalog already has. */
+    private inner class TableResolver {
+        private val kept = HashMap<Pair<String, String>, Node?>()
+
+        fun table(schema: String, table: String): Node? {
+            root.childByName[schema]?.let { return it.childByName[table] }
+            return if (complete) null else kept.getOrPut(schema to table) { storedTable(schema, table) }
+        }
+
+        private fun storedTable(schema: String, table: String): Node? {
+            val schemaAsset = matcher.activeChildrenOf(root.id).firstOrNull { it.name == schema } ?: return null
+            val tableAsset = matcher.activeChildrenOf(schemaAsset.id).firstOrNull { it.name == table } ?: return null
+            val node = tableAsset.toNode(schemaAsset.toNode(root))
+            matcher.activeChildrenOf(tableAsset.id).mapTo(node.children) { it.toNode(node) }
+            return node
+        }
+
+        private fun StoredAsset.toNode(parent: Node) = Node(kind, name, parent, structure).also {
+            it.stored = this
+            it.id = id
+        }
+    }
+}
+
+private fun structuralChanges(before: Structure, after: Structure): List<FieldChange> = listOfNotNull(
+    changeFor("comment", before.comment.leaf(), after.comment.leaf()),
+    changeFor("tableType", before.tableType?.name.leaf(), after.tableType?.name.leaf()),
+    changeFor("dataType", before.dataType.leaf(), after.dataType.leaf()),
+    changeFor("nullable", before.nullable?.toString().leaf(), after.nullable?.toString().leaf()),
+    changeFor("defaultExpression", before.defaultExpression.leaf(), after.defaultExpression.leaf()),
+    changeFor("generated", before.generated.toString().leaf(), after.generated.toString().leaf()),
+)
+
+private fun String?.leaf(): Leaf? = this?.let(Leaf::Scalar)
+
+private fun List<KeySnapshot>.described(): Leaf = Leaf.Items(map { "${it.kind} ${it.name}" })
+
+private fun AssetCounts.details(): Map<String, String> = buildMap {
+    if (tables > 0) put("tables", tables.toString())
+    if (columns > 0) put("columns", columns.toString())
+}
+
+private fun Int.details(parent: AssetKind): Map<String, String> = when {
+    this == 0 || parent == AssetKind.COLUMN -> emptyMap()
+    parent == AssetKind.TABLE -> mapOf("columns" to toString())
+    else -> mapOf("tables" to toString())
+}

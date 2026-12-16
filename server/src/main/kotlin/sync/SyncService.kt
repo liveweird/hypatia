@@ -1,0 +1,332 @@
+package ch.nokillswit.sync
+
+import ch.nokillswit.authz.ConflictException
+import ch.nokillswit.authz.NotFoundException
+import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.catalog.CONNECTABLE_ENGINES
+import ch.nokillswit.catalog.AssetKind
+import ch.nokillswit.catalog.AssetState
+import ch.nokillswit.catalog.DatabaseEngine
+import ch.nokillswit.catalog.DatabaseService
+import ch.nokillswit.connectors.ConnectionProblem
+import ch.nokillswit.connectors.ConnectionTarget
+import ch.nokillswit.connectors.ConnectorException
+import ch.nokillswit.connectors.SchemaConnector
+import ch.nokillswit.connectors.SchemaSnapshot
+import ch.nokillswit.infra.concurrency.awaitBounded
+import ch.nokillswit.infra.paging.PageRequest
+import ch.nokillswit.infra.paging.toPage
+import ch.nokillswit.infra.translatingFailures
+import ch.nokillswit.plugins.isUniqueViolation
+import ch.nokillswit.plugins.safeForLog
+import io.ktor.server.plugins.BadRequestException
+import io.ktor.util.AttributeKey
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.less
+import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
+import org.jetbrains.exposed.v1.r2dbc.insert
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import org.jetbrains.exposed.v1.r2dbc.update
+import org.slf4j.LoggerFactory
+
+val SyncServiceKey = AttributeKey<SyncService>("SyncService")
+
+val SYNC_RUN_SORT_FIELDS: Set<String> = setOf("id")
+
+/** Imports at once in the whole process: each holds what it read in memory. */
+private const val MAX_CONCURRENT_IMPORTS = 2
+
+/** Connection tests may queue behind imports, but only a few. */
+private const val MAX_WAITING_READS = 4
+internal val IMPORT_TIMEOUT = 10.minutes
+private val TEST_TIMEOUT = 1.minutes
+private const val INVALID_SCHEMA_DOCUMENT = "The document is not a valid schema"
+
+/**
+ * Imports schemas: reads them over a connection (`connectors/`) or takes them from a document, plans the difference with the
+ * stored catalog (`SyncPlan.kt`) and writes it (`SyncWrites.kt`). Every import leaves a `sync_runs` row, one that failed included.
+ */
+class SyncService(
+    private val database: R2dbcDatabase,
+    private val databases: DatabaseService,
+    private val connectors: Map<DatabaseEngine, SchemaConnector>,
+    private val importTimeout: Duration = IMPORT_TIMEOUT,
+) : AutoCloseable {
+    private val logger = LoggerFactory.getLogger(javaClass)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val permits = Semaphore(MAX_CONCURRENT_IMPORTS)
+
+    // Planning and writing hold the stored catalog of a database, the new one and the plan: the heap has room for one large set.
+    private val planning = Mutex()
+
+    // A connector blocks its thread. It gets its own few, so a database that does not answer can never starve the rest. They are
+    // virtual because interrupting one closes the socket it reads from: a server that answers a byte at a time never runs into a
+    // read timeout, and would keep a platform thread for ever.
+    private val readers = ThreadPoolExecutor(
+        MAX_CONCURRENT_IMPORTS, MAX_CONCURRENT_IMPORTS, 1, TimeUnit.MINUTES, ArrayBlockingQueue(MAX_WAITING_READS),
+        Thread.ofVirtual().name("schema-reader-", 1).factory(),
+    ).apply { allowCoreThreadTimeOut(true) }
+
+    init {
+        check(connectors.keys == CONNECTABLE_ENGINES) { "Every connectable engine needs a connector" }
+    }
+
+    override fun close() {
+        scope.cancel()
+        readers.shutdownNow()
+    }
+
+    /** Tries the stored connection; null when there is no such database, `409` when it has no connection. */
+    suspend fun testConnection(databaseId: UInt): ConnectionTestResponse? {
+        val (engine, target) = databases.connectionTarget(databaseId) ?: return null
+        return try {
+            val facts = withTimeout(TEST_TIMEOUT) { read { connectors.getValue(engine).test(target) } }
+            ConnectionTestResponse(ok = true, problem = null, serverVersion = facts.version, schemas = facts.schemas)
+        } catch (e: ConnectorException) {
+            logger.info("Connection test of database {} failed: {} ({})", databaseId, e.problem, e.cause?.origin())
+            ConnectionTestResponse(ok = false, problem = e.problem, serverVersion = null, schemas = emptyList())
+        } catch (_: TimeoutCancellationException) {
+            ConnectionTestResponse(ok = false, problem = ConnectionProblem.TIMED_OUT, serverVersion = null, schemas = emptyList())
+        }
+    }
+
+    private suspend fun <T> read(block: () -> T): T = try {
+        readers.awaitBounded { reading(block) }
+    } catch (_: RejectedExecutionException) {
+        throw TooManyRequestsException(BUSY)
+    }
+
+    /**
+     * Whatever a connector throws is made of what the server sent or of what was sent to it, the password included. Only its class and
+     * place leave this function; a nested answer deep enough to overflow the stack counts too.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun <T> reading(block: () -> T): T = try {
+        block()
+    } catch (e: ConnectorException) {
+        throw e
+    } catch (e: Exception) {
+        throw ConnectorException(ConnectionProblem.FAILED, cause = e)
+    } catch (e: StackOverflowError) {
+        throw ConnectorException(ConnectionProblem.FAILED, cause = e)
+    }
+
+    /** The class of a failure and the line of ours it came through, never its message. */
+    private fun Throwable.origin(): String {
+        val place = stackTrace.firstOrNull { it.className.startsWith(OUR_CODE) } ?: return javaClass.name
+        return "${javaClass.name} at ${place.fileName}:${place.lineNumber}"
+    }
+
+    /** Starts an import over the stored connection and returns its run while it still works in the background. */
+    suspend fun start(databaseId: UInt, preview: Boolean, startedBy: UInt): SyncRunResponse? {
+        databases.connectionTarget(databaseId) ?: return null
+        acquirePermit()
+        var launched = false
+        var run: Run? = null
+        try {
+            val recorded = Run(insertRun(databaseId, SyncSource.CONNECTION, preview, startedBy), databaseId, preview, startedBy)
+            run = recorded
+            val started = checkNotNull(detail(databaseId, recorded.id)) { "run ${recorded.id} must exist" }.run
+            scope.launch {
+                try {
+                    importOver(recorded)
+                } finally {
+                    permits.release()
+                }
+            }
+            launched = true
+            return started
+        } finally {
+            if (!launched) {
+                permits.release()
+                run?.let { fail(it, ConnectionProblem.INTERRUPTED, null) }
+            }
+        }
+    }
+
+    private suspend fun importOver(run: Run) = finishing(run) {
+        // Asked for again now that the run is on record: from here on nobody leads the database elsewhere.
+        val (engine, target) = databases.connectionTarget(run.databaseId) ?: throw NotFoundException("Database not found")
+        withTimeout(importTimeout) {
+            val schemas = read { connectors.getValue(engine).read(target) }
+            requireSeen(schemas, target)
+            apply(run, schemas, complete = true, engine)
+        }
+    }
+
+    /** A schema the account cannot see looks like one that is gone; saying so beats marking everything in it as removed. */
+    private fun requireSeen(schemas: List<SchemaSnapshot>, target: ConnectionTarget) {
+        if (schemas.isEmpty()) throw ConnectorException(ConnectionProblem.PERMISSION_DENIED, "The account sees no schema in this database")
+        val missing = target.schemas - schemas.mapTo(HashSet()) { it.name }
+        if (missing.isNotEmpty()) {
+            val detail = "The connection selects a schema that is not there or that the account cannot see: ${missing.first()}"
+            throw ConnectorException(ConnectionProblem.PERMISSION_DENIED, detail)
+        }
+    }
+
+    /** `400` when [request] could not become the new [engine] database [name], for a caller that has to create it first. */
+    fun requireImportable(request: SchemaDocumentRequest, name: String, engine: DatabaseEngine) = try {
+        validateSchemaDocument(request.schemas)
+        val nothing = StoredAsset(0u, AssetKind.DATABASE, null, name, AssetState.ACTIVE, 0, Structure())
+        planSync(StoredCatalog(nothing, emptyList(), emptyMap(), emptyList()), request.schemas, request.complete, engine)
+        Unit
+    } catch (e: ConnectorException) {
+        throw BadRequestException(e.detail ?: INVALID_SCHEMA_DOCUMENT, e)
+    }
+
+    /** Imports a document to the end and returns the finished run; `400` when the document contradicts itself. */
+    suspend fun importDocument(databaseId: UInt, request: SchemaDocumentRequest, startedBy: UInt): SyncRunDetail? {
+        val engine = databases.read(databaseId)?.engine ?: return null
+        acquirePermit()
+        try {
+            val run = Run(insertRun(databaseId, SyncSource.DOCUMENT, request.preview, startedBy), databaseId, request.preview, startedBy)
+            val problem = finishing(run) {
+                withTimeout(importTimeout) {
+                    validateSchemaDocument(request.schemas)
+                    apply(run, request.schemas, request.complete, engine)
+                }
+            }
+            val detail = checkNotNull(detail(databaseId, run.id)) { "run ${run.id} must exist" }
+            if (problem == ConnectionProblem.INVALID_DOCUMENT || problem == ConnectionProblem.TOO_LARGE) {
+                throw BadRequestException(detail.run.problemDetail ?: INVALID_SCHEMA_DOCUMENT)
+            }
+            return detail
+        } finally {
+            permits.release()
+        }
+    }
+
+    private class Run(val id: UInt, val databaseId: UInt, val preview: Boolean, val startedBy: UInt)
+
+    private fun acquirePermit() {
+        if (!permits.tryAcquire()) throw TooManyRequestsException(BUSY)
+    }
+
+    /** Not cancellable: a caller that left between the commit and the answer would leave a run nobody works on. */
+    private suspend fun insertRun(databaseId: UInt, source: SyncSource, preview: Boolean, startedBy: UInt) = withContext(NonCancellable) {
+        val now = System.currentTimeMillis()
+        suspendTransaction(database) {
+            SyncRuns.update({
+                (SyncRuns.databaseId eq databaseId) and (SyncRuns.status eq SyncStatus.RUNNING) and
+                    (SyncRuns.startedAt less now - RUN_LIFETIME.inWholeMilliseconds)
+            }) {
+                it[status] = SyncStatus.FAILED
+                it[problem] = ConnectionProblem.INTERRUPTED
+                it[finishedAt] = now
+            }
+        }
+        translatingFailures({ if (it.isUniqueViolation()) ConflictException(SYNC_RUNNING) else null }) {
+            suspendTransaction(database) {
+                SyncRuns.insert {
+                    it[SyncRuns.databaseId] = databaseId
+                    it[importSource] = source
+                    it[SyncRuns.preview] = preview
+                    it[status] = SyncStatus.RUNNING
+                    it[SyncRuns.startedBy] = startedBy
+                    it[startedAt] = now
+                    it[summary] = Json.encodeToString(SyncSummary())
+                    it[changes] = "[]"
+                    it[changesTotal] = 0
+                }[SyncRuns.id].value
+            }
+        }
+    }
+
+    /** Plans and writes in one transaction that also closes the run, so a run that says SUCCEEDED is exactly what is stored. */
+    private suspend fun apply(run: Run, schemas: List<SchemaSnapshot>, complete: Boolean, engine: DatabaseEngine) = planning.withLock {
+        suspendTransaction(database) {
+            if (!lockDatabase(run.databaseId)) throw NotFoundException("Database not found")
+            val plan = planSync(loadStoredCatalog(run.databaseId), schemas, complete, engine)
+            if (!run.preview) SyncWriter(run.databaseId, run.startedBy).write(plan)
+            SyncRuns.update({ SyncRuns.id eq run.id }) {
+                it[status] = SyncStatus.SUCCEEDED
+                it[finishedAt] = System.currentTimeMillis()
+                it[summary] = Json.encodeToString(plan.summary)
+                it[changes] = Json.encodeToString(plan.changes.toList())
+                it[changesTotal] = plan.changesTotal
+            }
+        }
+    }
+
+    /**
+     * Runs [block] and records why it failed, if it did: the problem, or null. Only when our own database is away at that moment does
+     * the run stay RUNNING, for [RUN_LIFETIME] at most.
+     */
+    // The boundary of a background job: whatever goes wrong has to end up in the run, there is nobody else to tell.
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun finishing(run: Run, block: suspend () -> Unit): ConnectionProblem? {
+        val (problem, detail) = try {
+            block()
+            return null
+        } catch (e: ConnectorException) {
+            logger.info("Import {} of database {} failed: {} ({})", run.id, run.databaseId, e.problem, e.cause?.origin())
+            e.problem to e.detail
+        } catch (_: TimeoutCancellationException) {
+            ConnectionProblem.TIMED_OUT to null
+        } catch (e: CancellationException) {
+            fail(run, ConnectionProblem.INTERRUPTED, null)
+            throw e
+        } catch (e: Exception) {
+            logger.error("Import {} of database {} failed", run.id, run.databaseId, e.safeForLog())
+            ConnectionProblem.FAILED to null
+        }
+        fail(run, problem, detail)
+        return problem
+    }
+
+    private suspend fun fail(run: Run, problem: ConnectionProblem, detail: String?) = withContext(NonCancellable) {
+        suspendTransaction(database) {
+            SyncRuns.update({ (SyncRuns.id eq run.id) and (SyncRuns.status eq SyncStatus.RUNNING) }) {
+                it[status] = SyncStatus.FAILED
+                it[finishedAt] = System.currentTimeMillis()
+                it[SyncRuns.problem] = problem
+                it[problemDetail] = detail
+            }
+        }
+    }
+
+    /** At boot nothing runs yet: whatever claims to was cut off by the last shutdown. */
+    suspend fun failInterruptedRuns(): Int = suspendTransaction(database) {
+        SyncRuns.update({ SyncRuns.status eq SyncStatus.RUNNING }) {
+            it[status] = SyncStatus.FAILED
+            it[finishedAt] = System.currentTimeMillis()
+            it[problem] = ConnectionProblem.INTERRUPTED
+        }
+    }
+
+    suspend fun list(databaseId: UInt, paging: PageRequest): SyncRunPage? {
+        databases.read(databaseId) ?: return null
+        return suspendTransaction(database) {
+            val (runs, total) = runPage(databaseId, paging)
+            paging.toPage(runs, total)
+        }
+    }
+
+    suspend fun detail(databaseId: UInt, runId: UInt): SyncRunDetail? = suspendTransaction(database) { runDetail(databaseId, runId) }
+
+    private companion object {
+        const val OUR_CODE = "ch.nokillswit."
+        const val BUSY = "Other schema imports are running: try again when they finish"
+    }
+}

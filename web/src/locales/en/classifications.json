@@ -1,0 +1,64 @@
+{
+  "title": "Classifications",
+  "subtitle": "The vocabulary for categorising data, such as confidentiality levels and regulations. Anyone can apply a classification; only administrators change this list.",
+  "new": "New classification",
+  "empty": "No classifications yet",
+  "loadFailed": "Failed to load classifications",
+  "usedBy_one": "{{count}} asset",
+  "usedBy_other": "{{count}} assets",
+  "deleteTitle": "Delete this classification?",
+  "deleteBody": "“{{name}}” will no longer be available for new classifications. This cannot be undone.",
+  "deleteFailed": "Failed to delete the classification",
+  "category": {
+    "CONFIDENTIALITY": "Confidentiality",
+    "REGULATION": "Regulation",
+    "OTHER": "Other"
+  },
+  "color": {
+    "gray": "Gray",
+    "red": "Red",
+    "pink": "Pink",
+    "grape": "Grape",
+    "violet": "Violet",
+    "indigo": "Indigo",
+    "blue": "Blue",
+    "cyan": "Cyan",
+    "teal": "Teal",
+    "green": "Green",
+    "lime": "Lime",
+    "yellow": "Yellow",
+    "orange": "Orange",
+    "dark": "Dark"
+  },
+  "column": {
+    "key": "Key",
+    "description": "Description",
+    "usedBy": "Used by"
+  },
+  "form": {
+    "createTitle": "New classification",
+    "editTitle": "Edit classification",
+    "key": "Key",
+    "keyHint": "The handle queries and agents use: lowercase letters and digits, words joined by single hyphens. Changing it breaks saved queries that name it.",
+    "keyInvalid": "Use lowercase letters and digits, with single hyphens between words.",
+    "category": "Category",
+    "description": "Description",
+    "color": "Colour",
+    "position": "Position",
+    "positionHint": "Lower comes first.",
+    "saveFailed": "Failed to save the classification",
+    "createFailed": "Failed to add the classification"
+  },
+  "toast": {
+    "created": "Classification added",
+    "saved": "Classification saved",
+    "deleted": "Classification deleted"
+  },
+  "error": {
+    "permission": "Only administrators can do this.",
+    "gone": "This classification no longer exists.",
+    "keyTaken": "Another classification already uses this key.",
+    "invalid": "Check the fields and try again.",
+    "inUse": "Assets still carry this classification, so it cannot be deleted. Remove it from them first."
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "kind": {
+    "DATABASE": "Database",
+    "SCHEMA": "Schema",
+    "TABLE": "Table",
+    "COLUMN": "Column"
+  },
+  "engine": {
+    "POSTGRESQL": "PostgreSQL",
+    "CLICKHOUSE": "ClickHouse",
+    "REDIS": "Redis",
+    "MYSQL": "MySQL",
+    "MARIADB": "MariaDB",
+    "SQL_SERVER": "SQL Server",
+    "ORACLE": "Oracle",
+    "MONGODB": "MongoDB",
+    "CASSANDRA": "Cassandra",
+    "ELASTICSEARCH": "Elasticsearch",
+    "SNOWFLAKE": "Snowflake",
+    "BIGQUERY": "BigQuery",
+    "OTHER": "Other"
+  },
+  "tableType": {
+    "TABLE": "Table",
+    "PARTITIONED_TABLE": "Partitioned table",
+    "VIEW": "View",
+    "MATERIALIZED_VIEW": "Materialized view",
+    "FOREIGN_TABLE": "Foreign table",
+    "DICTIONARY": "Dictionary",
+    "KEY_PATTERN": "Key pattern",
+    "OTHER": "Other"
+  },
+  "origin": {
+    "MANUAL_INPUT": "Manual input",
+    "API_IMPORT": "Import via API",
+    "FILE_IMPORT": "File import",
+    "EVENT_STREAM": "Event stream",
+    "CALCULATED": "Calculated",
+    "COPIED": "Copied",
+    "SYSTEM_GENERATED": "System generated",
+    "OTHER": "Other"
+  },
+  "link": {
+    "REFERENCES": "Reference",
+    "DERIVED_FROM": "Lineage",
+    "DUPLICATES": "Duplicate"
+  },
+  "provenance": {
+    "DATABASE": "From the database",
+    "USER": "Entered by a person",
+    "AGENT": "Entered by an agent"
+  },
+  "transformation": {
+    "COPY": "Copied as is",
+    "TRANSFORMED": "Transformed",
+    "AGGREGATED": "Aggregated"
+  },
+  "state": {
+    "REMOVED": "Gone from the database"
+  },
+  "classification": {
+    "inherited": "Inherited from a level above",
+    "fromColumns": "Found on its columns"
+  },
+  "filter": {
+    "text": "Name or description",
+    "clearText": "Clear text filter",
+    "pickDatabase": "Pick a database first",
+    "coverage": "Classified",
+    "unclassified": "Not classified",
+    "classification": "Classification",
+    "origin": "Origin",
+    "described": "Description",
+    "describedYes": "Has one",
+    "describedNo": "Missing",
+    "tableType": "Table type",
+    "clearAll": "Clear filters"
+  }
+}

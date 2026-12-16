@@ -1,0 +1,23 @@
+{
+  "name": "hypatia-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Browser blackbox E2E tests (Playwright) against the full Hypatia stack on http://localhost:8092",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "test:ui": "playwright test --ui",
+    "install:browsers": "playwright install chromium",
+    "typecheck": "tsc --noEmit",
+    "check:scenarios": "node scripts/check-scenarios.mjs",
+    "drill:backup-restore": "node scripts/backup-restore/drill.mjs"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

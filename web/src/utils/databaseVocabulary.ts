@@ -1,0 +1,88 @@
+import type { ParseKeys } from "i18next";
+import type { ConnectionProblem, SyncChange, SyncRun, TlsMode } from "../api/databases";
+
+/** Plain-language reasons a database could not be read; the driver's own text never reaches the page. */
+export const PROBLEM_KEYS: Record<ConnectionProblem, ParseKeys> = {
+  UNREACHABLE: "databases.problem.UNREACHABLE",
+  TLS_FAILED: "databases.problem.TLS_FAILED",
+  AUTHENTICATION_FAILED: "databases.problem.AUTHENTICATION_FAILED",
+  DATABASE_NOT_FOUND: "databases.problem.DATABASE_NOT_FOUND",
+  PERMISSION_DENIED: "databases.problem.PERMISSION_DENIED",
+  TIMED_OUT: "databases.problem.TIMED_OUT",
+  TOO_LARGE: "databases.problem.TOO_LARGE",
+  INVALID_DOCUMENT: "databases.problem.INVALID_DOCUMENT",
+  INTERRUPTED: "databases.problem.INTERRUPTED",
+  FAILED: "databases.problem.FAILED",
+};
+
+export const SYNC_STATUS: Record<SyncRun["status"], { label: ParseKeys; color: string }> = {
+  RUNNING: { label: "databases.status.RUNNING", color: "gray" },
+  SUCCEEDED: { label: "databases.status.SUCCEEDED", color: "teal" },
+  FAILED: { label: "databases.status.FAILED", color: "red" },
+};
+
+export const SYNC_SOURCE_KEYS: Record<SyncRun["source"], ParseKeys> = {
+  CONNECTION: "databases.source.CONNECTION",
+  DOCUMENT: "databases.source.DOCUMENT",
+};
+
+export const TLS_KEYS: Record<TlsMode, ParseKeys> = {
+  DISABLED: "databases.tls.DISABLED",
+  REQUIRED: "databases.tls.REQUIRED",
+  VERIFIED: "databases.tls.VERIFIED",
+};
+
+export const CHANGE_ACTIONS: Record<SyncChange["action"], { label: ParseKeys; color: string }> = {
+  ADDED: { label: "databases.change.ADDED", color: "teal" },
+  RESTORED: { label: "databases.change.RESTORED", color: "teal" },
+  REMOVED: { label: "databases.change.REMOVED", color: "orange" },
+  RENAMED: { label: "databases.change.RENAMED", color: "gray" },
+  CHANGED: { label: "databases.change.CHANGED", color: "gray" },
+};
+
+/** The fields a `CHANGED` change can name; an unknown future field falls back to its raw name. */
+export const CHANGED_FIELD_KEYS: Record<string, ParseKeys> = {
+  name: "databases.field.name",
+  comment: "databases.field.comment",
+  tableType: "databases.field.tableType",
+  dataType: "databases.field.dataType",
+  nullable: "databases.field.nullable",
+  defaultExpression: "databases.field.defaultExpression",
+  generated: "databases.field.generated",
+  keys: "databases.field.keys",
+  references: "databases.field.references",
+  derivedFrom: "databases.field.derivedFrom",
+};
+
+export type DetailEntry =
+  | { type: "change"; field: string; from?: string; to?: string }
+  | { type: "list"; field: string; added: string[]; removed: string[] }
+  // A field listed as changed whose values are too long to carry.
+  | { type: "named"; field: string };
+
+const splitList = (value: string | undefined) => (value ? value.split(",").map((part) => part.trim()).filter((part) => part !== "") : []);
+
+/**
+ * What a `RENAMED` or `CHANGED` change holds: `changed` lists the field names, and each field has `.from`/`.to`
+ * (or `.added`/`.removed` for `keys`, `references` and `derivedFrom`). A rename has no `changed`, only `name.from`/`name.to`.
+ */
+export function changeDetails(details: Record<string, string>): DetailEntry[] {
+  const fields =
+    details.changed !== undefined
+      ? splitList(details.changed)
+      : [...new Set(Object.keys(details).flatMap((key) => (/^(.+)\.(from|to)$/.exec(key) ?? []).slice(1, 2)))];
+  return fields.map((field): DetailEntry => {
+    if (`${field}.added` in details || `${field}.removed` in details) {
+      return {
+        type: "list",
+        field,
+        added: splitList(details[`${field}.added`]),
+        removed: splitList(details[`${field}.removed`]),
+      };
+    }
+    if (`${field}.from` in details || `${field}.to` in details) {
+      return { type: "change", field, from: details[`${field}.from`], to: details[`${field}.to`] };
+    }
+    return { type: "named", field };
+  });
+}

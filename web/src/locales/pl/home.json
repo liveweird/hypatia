@@ -1,0 +1,45 @@
+{
+  "title": "Przegląd",
+  "subtitle": "Co zawiera katalog i jak dużo z tego jest opisane.",
+  "loadFailed": "Nie udało się wczytać przeglądu",
+  "empty": {
+    "title": "Nie ma jeszcze baz danych",
+    "admin": "Dodaj bazę danych, aby zacząć. Hypatia czyta jej schemat przez połączenie lub z dokumentu schematu i nigdy nie czyta wierszy.",
+    "other": "Katalog jest pusty. Poproś administratora/kę o dodanie bazy danych.",
+    "action": "Dodaj bazę danych"
+  },
+  "tile": {
+    "databases": "Bazy danych",
+    "schemas": "Schematy",
+    "tables": "Tabele",
+    "columns": "Kolumny",
+    "references": "Referencje",
+    "duplicates": "Duplikaty"
+  },
+  "progress": {
+    "title": "Postęp opisywania",
+    "describedTables": "Tabele z opisem",
+    "describedColumns": "Kolumny z opisem",
+    "classifiedColumns": "Kolumny z klasyfikacją",
+    "originColumns": "Kolumny z pochodzeniem"
+  },
+  "share": "{{done}} z {{total}} ({{percent}}%)",
+  "removed_one": "{{total}} tabela lub kolumna zniknęła ze swojej bazy danych, ale zachowuje metadane.",
+  "removed_few": "{{total}} tabele i kolumny zniknęły ze swoich baz danych, ale zachowują metadane.",
+  "removed_many": "{{total}} tabel i kolumn zniknęło ze swoich baz danych, ale zachowują metadane.",
+  "removed_other": "{{total}} tabeli i kolumn zniknęło ze swoich baz danych, ale zachowują metadane.",
+  "classifications": {
+    "title": "Używane klasyfikacje",
+    "none": "Nie nadano jeszcze żadnej klasyfikacji.",
+    "name": "Klasyfikacja",
+    "tables": "Tabele",
+    "columns": "Kolumny"
+  },
+  "recent": {
+    "title": "Ostatnie importy",
+    "none": "Nic jeszcze nie zaimportowano.",
+    "database": "Baza danych",
+    "when": "Kiedy",
+    "outcome": "Wynik"
+  }
+}

@@ -1,0 +1,465 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { screen, waitFor, within } from "@testing-library/react";
+import { Route, Routes } from "react-router-dom";
+import DatabasePage from "./DatabasePage";
+import { classificationRef, database, syncRun, syncRunDetail } from "../test/databaseFixtures";
+import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
+import { renderWithProviders } from "../test/render";
+import { QueryClient } from "@tanstack/react-query";
+
+const TOKEN_KEY = "hypatia.auth.token";
+const ROLES_KEY = "hypatia.auth.roles";
+
+const ASSET = {
+  asset: { id: 100, description: "Invoices and payments.", classifications: [classificationRef()] },
+  keys: [],
+  linkCounts: {},
+};
+
+function runsPage(items: unknown[]) {
+  return { status: 200, body: { items, page: 1, pageSize: 10, total: items.length } };
+}
+
+function routes(extra: MockRoute[] = [], db = database(), runs: unknown[] = [syncRun()]): MockRoute[] {
+  return [
+    ...extra,
+    { match: "/api/v1/databases/1", respond: { status: 200, body: db } },
+    { match: "/api/v1/assets/100", respond: { status: 200, body: ASSET } },
+    { match: "/api/v1/databases/1/sync-runs", respond: runsPage(runs) },
+  ];
+}
+
+function renderPage(state?: unknown) {
+  return renderWithProviders(
+    <Routes>
+      <Route path="/databases/:id" element={<DatabasePage />} />
+    </Routes>,
+    { route: { pathname: "/databases/1", state } as never },
+  );
+}
+
+function signIn(admin: boolean) {
+  localStorage.setItem(TOKEN_KEY, "fake-token");
+  localStorage.setItem(ROLES_KEY, JSON.stringify(admin ? ["ADMIN"] : []));
+}
+
+describe("Database page", () => {
+  beforeEach(() => signIn(true));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  test("shows the header, the description, the connection without a password, and the history", async () => {
+    vi.stubGlobal("fetch", mockFetch(routes()));
+    renderPage();
+
+    expect(await screen.findByRole("heading", { name: "billing", level: 2 })).toBeInTheDocument();
+    expect(screen.getByText("PostgreSQL")).toBeInTheDocument();
+    expect(await screen.findByText("Invoices and payments.")).toBeInTheDocument();
+    expect(screen.getByText("GDPR")).toBeInTheDocument();
+    expect(screen.getByText("db.internal")).toBeInTheDocument();
+    expect(screen.getByText("hypatia_ro")).toBeInTheDocument();
+    expect(screen.getByText("Stored")).toBeInTheDocument();
+    expect(screen.getByText("Encrypted, certificate and host name checked")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open in explorer" })).toHaveAttribute("href", "/explorer");
+    expect(screen.getByRole("link", { name: "Description and classifications" })).toHaveAttribute("href", "/assets/100");
+    const history = await screen.findByRole("table", { name: "Import history" });
+    expect(within(history).getByText("Connection")).toBeInTheDocument();
+    expect(within(history).getByText("Succeeded")).toBeInTheDocument();
+  });
+
+  test("a regular user sees the page without actions or connection details", async () => {
+    signIn(false);
+    vi.stubGlobal("fetch", mockFetch(routes([], database({ connection: null }))));
+    renderPage();
+    await screen.findByRole("heading", { name: "billing" });
+    expect(screen.getByText(/Only administrators see its details/)).toBeInTheDocument();
+    for (const name of ["Edit", "Test connection", "Preview changes", "Import now", "Import a schema document"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    expect(screen.getByRole("table", { name: "Import history" })).toBeInTheDocument();
+  });
+
+  test("a database without a connection offers only the document import", async () => {
+    vi.stubGlobal("fetch", mockFetch(routes([], database({ hasConnection: false, connection: null }))));
+    renderPage();
+    await screen.findByRole("heading", { name: "billing" });
+    expect(screen.getByRole("button", { name: "Import a schema document" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Import now" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Test connection" })).not.toBeInTheDocument();
+    expect(screen.getByText(/No connection/)).toBeInTheDocument();
+  });
+
+  test("test connection reports the version and schemas, or the problem in plain words", async () => {
+    let ok = true;
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        routes([
+          {
+            method: "POST",
+            match: "/api/v1/databases/1/connection-test",
+            respond: () =>
+              jsonResponse(
+                200,
+                ok
+                  ? { ok: true, problem: null, serverVersion: "PostgreSQL 16.2", schemas: ["public", "sales"] }
+                  : { ok: false, problem: "AUTHENTICATION_FAILED", serverVersion: null, schemas: [] },
+              ),
+          },
+        ]),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText("Connected")).toBeInTheDocument();
+    expect(screen.getByText("Server version: PostgreSQL 16.2")).toBeInTheDocument();
+    expect(screen.getByText("2 schemas can be imported: public, sales")).toBeInTheDocument();
+
+    ok = false;
+    await user.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText("The connection failed")).toBeInTheDocument();
+    expect(screen.getByText("The server refused the user name or password.")).toBeInTheDocument();
+  });
+
+  test("a connection test on a database that lost its connection says so", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        routes([{ method: "POST", match: "/api/v1/databases/1/connection-test", respond: { status: 409, body: { status: 409 } } }]),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText("This database has no connection.")).toBeInTheDocument();
+  });
+
+  test("preview changes sends preview=true and opens the run with its changes", async () => {
+    let body: unknown = null;
+    const detail = syncRunDetail(
+      { id: 12, preview: true },
+      [
+        { action: "ADDED", kind: "TABLE", path: "billing.public.invoices", details: { tables: "1", columns: "8" } },
+        { action: "RENAMED", kind: "COLUMN", path: "billing.public.orders.total", details: { "name.from": "total", "name.to": "amount" } },
+        {
+          action: "CHANGED",
+          kind: "COLUMN",
+          path: "billing.public.orders.amount",
+          details: { changed: "dataType,comment", "dataType.from": "integer", "dataType.to": "bigint" },
+        },
+      ],
+      2500,
+    );
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        routes([
+          {
+            method: "POST",
+            match: "/api/v1/databases/1/sync-runs",
+            respond: (_url, init) => {
+              body = JSON.parse(String(init?.body));
+              return jsonResponse(202, detail.run);
+            },
+          },
+          { match: "/api/v1/databases/1/sync-runs/12", respond: { status: 200, body: detail } },
+        ]),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Preview changes" }));
+    const drawer = await screen.findByRole("dialog", { name: "Import" });
+    expect(body).toEqual({ preview: true });
+    expect(await within(drawer).findByText("billing.public.invoices")).toBeInTheDocument();
+    expect(within(drawer).getByText("A preview: nothing was changed.")).toBeInTheDocument();
+    expect(within(drawer).getByText("Tables: 1 · Columns: 8")).toBeInTheDocument();
+    expect(within(drawer).getByText("total")).toBeInTheDocument();
+    expect(within(drawer).getByText("amount", { selector: "code" })).toBeInTheDocument();
+    expect(within(drawer).getByText("integer")).toBeInTheDocument();
+    expect(within(drawer).getByText("bigint")).toBeInTheDocument();
+    expect(within(drawer).getByText(/changed \(too long to show\)/)).toBeInTheDocument();
+    expect(within(drawer).getByText("Showing the first 3 of 2,500 changes.")).toBeInTheDocument();
+  });
+
+  test("a started import is polled until it ends, then polling stops", async () => {
+    let reads = 0;
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        routes([
+          {
+            method: "POST",
+            match: "/api/v1/databases/1/sync-runs",
+            respond: { status: 202, body: syncRun({ id: 20, status: "RUNNING", finishedAt: null }) },
+          },
+          {
+            match: "/api/v1/databases/1/sync-runs/20",
+            respond: () => {
+              reads += 1;
+              return jsonResponse(
+                200,
+                reads < 2
+                  ? syncRunDetail({ id: 20, status: "RUNNING", finishedAt: null })
+                  : syncRunDetail({ id: 20 }),
+              );
+            },
+          },
+        ]),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Import now" }));
+    const drawer = await screen.findByRole("dialog", { name: "Import" });
+    expect(await within(drawer).findByText(/The import is running/)).toBeInTheDocument();
+    expect(await within(drawer).findByText("Nothing changed.", {}, { timeout: 5000 })).toBeInTheDocument();
+    // The end refreshes the catalog views once; after that the run is not read again.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const settled = reads;
+    await new Promise((resolve) => setTimeout(resolve, 1800));
+    expect(reads).toBe(settled);
+  }, 12000);
+
+  test("a failed run names its problem and detail", async () => {
+    const failed = syncRunDetail({ id: 7, status: "FAILED", problem: "PERMISSION_DENIED", problemDetail: "pg_catalog is not readable" });
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(routes([{ match: "/api/v1/databases/1/sync-runs/7", respond: { status: 200, body: failed } }], database(), [failed.run])),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Details of import 7" }));
+    const drawer = await screen.findByRole("dialog", { name: "Import" });
+    expect(await within(drawer).findByText("The import failed")).toBeInTheDocument();
+    expect(within(drawer).getByText("The account is not allowed to read the system catalog.")).toBeInTheDocument();
+    expect(within(drawer).getByText("pg_catalog is not readable")).toBeInTheDocument();
+  });
+
+  test("a change that lists keys added and removed, a restored table, and an unknown field read in words", async () => {
+    const detail = syncRunDetail({ id: 7, startedByAgent: true, preview: false }, [
+      {
+        action: "CHANGED",
+        kind: "TABLE",
+        path: "billing.public.orders",
+        details: { changed: "keys,mystery", "keys.added": "a_pkey", "keys.removed": "b_uq", "mystery.from": "1", "mystery.to": "2" },
+      },
+      { action: "RESTORED", kind: "SCHEMA", path: "billing.public", details: { tables: "1234" } },
+      { action: "REMOVED", kind: "COLUMN", path: "billing.public.orders.old", details: {} },
+      { action: "ADDED", kind: "SCHEMA", path: "billing.extra", details: { tables: "x1" } },
+    ]);
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(routes([{ match: "/api/v1/databases/1/sync-runs/7", respond: { status: 200, body: detail } }], database(), [detail.run])),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Details of import 7" }));
+    const drawer = await screen.findByRole("dialog", { name: "Import" });
+    expect(await within(drawer).findByText("added a_pkey")).toBeInTheDocument();
+    expect(within(drawer).getByText("removed b_uq")).toBeInTheDocument();
+    expect(within(drawer).getByText("mystery")).toBeInTheDocument();
+    expect(within(drawer).getByText("Tables: 1,234")).toBeInTheDocument();
+    expect(within(drawer).getByText("Tables: x1")).toBeInTheDocument();
+    expect(within(drawer).getByText(/Started by the agent/)).toBeInTheDocument();
+  });
+
+  test("a failed import without a stated problem says it failed, and a drawer that cannot load says so", async () => {
+    const failed = syncRunDetail({ id: 8, status: "FAILED", problem: null, problemDetail: null });
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        routes(
+          [
+            { match: "/api/v1/databases/1/sync-runs/8", respond: { status: 200, body: failed } },
+            { match: "/api/v1/databases/1/sync-runs/9", respond: { status: 500, body: { status: 500 } } },
+          ],
+          database(),
+          [failed.run, syncRun({ id: 9 })],
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Details of import 8" }));
+    const drawer = await screen.findByRole("dialog", { name: "Import" });
+    expect(await within(drawer).findByText("The import failed")).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Details of import 9" }));
+    expect(await screen.findByText("Failed to load the import")).toBeInTheDocument();
+  });
+
+  test("a database that does not exist reads as a load failure", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch([
+        { match: "/api/v1/databases/1", respond: { status: 404, body: { status: 404 } } },
+        { match: "/api/v1/databases/1/sync-runs", respond: runsPage([]) },
+      ]),
+    );
+    renderPage();
+    expect(await screen.findByText("Failed to load the database")).toBeInTheDocument();
+    expect(screen.getByText("Load failed (404)")).toBeInTheDocument();
+  });
+
+  test("the description is rendered as markdown, like on the asset page", async () => {
+    const markdown = { ...ASSET, asset: { ...ASSET.asset, description: "Invoices and **payments**." } };
+    vi.stubGlobal("fetch", mockFetch(routes([{ match: "/api/v1/assets/100", respond: { status: 200, body: markdown } }])));
+    renderPage();
+    expect(await screen.findByText("payments", { selector: "strong" })).toBeInTheDocument();
+  });
+
+  test("counts and the run summary read with the language's grouping", async () => {
+    const big = database({ counts: { schemas: 2, tables: 14000, columns: 1200345 } });
+    const run = syncRunDetail({ id: 7 }, [], 0);
+    run.run.summary.added.columns = 12345;
+    run.run.summary.linksAdded = 4321;
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(routes([{ match: "/api/v1/databases/1/sync-runs/7", respond: { status: 200, body: run } }], big, [run.run])),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText("Schemas: 2 · Tables: 14,000 · Columns: 1,200,345")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Details of import 7" }));
+    const drawer = await screen.findByRole("dialog", { name: "Import" });
+    expect(await within(drawer).findByText("12,345")).toBeInTheDocument();
+    expect(within(drawer).getByText("Foreign keys and view dependencies: 4,321 added, 0 removed.")).toBeInTheDocument();
+  });
+
+  test("the changes of a run name foreign keys, view sources and a move between schemas", async () => {
+    const detail = syncRunDetail({ id: 7 }, [
+      {
+        action: "CHANGED",
+        kind: "TABLE",
+        path: "billing.public.orders",
+        details: { changed: "references,derivedFrom", "references.added": "orders_customer_fk", "derivedFrom.removed": "public.old_orders" },
+      },
+      { action: "RENAMED", kind: "TABLE", path: "billing.archive.invoices", details: { "name.from": "public.bills", "name.to": "archive.invoices" } },
+    ]);
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(routes([{ match: "/api/v1/databases/1/sync-runs/7", respond: { status: 200, body: detail } }], database(), [detail.run])),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Details of import 7" }));
+    const drawer = await screen.findByRole("dialog", { name: "Import" });
+    expect(await within(drawer).findByText("Foreign keys")).toBeInTheDocument();
+    expect(within(drawer).getByText("added orders_customer_fk")).toBeInTheDocument();
+    expect(within(drawer).getByText("Reads from")).toBeInTheDocument();
+    expect(within(drawer).getByText("removed public.old_orders")).toBeInTheDocument();
+    expect(within(drawer).getByText("public.bills", { selector: "code" })).toBeInTheDocument();
+    expect(within(drawer).getByText("archive.invoices", { selector: "code" })).toBeInTheDocument();
+  });
+
+  describe("an import that ends refreshes the catalog views", () => {
+    const refreshes = (spy: { mock: { calls: unknown[][] } }, key: string) =>
+      spy.mock.calls.filter(([filters]) => (filters as { queryKey?: unknown[] })?.queryKey?.[0] === key).length;
+
+    test("when the polled history sees a run turn from running to finished, with no drawer open, once", async () => {
+      let reads = 0;
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const spy = vi.spyOn(queryClient, "invalidateQueries");
+      vi.stubGlobal(
+        "fetch",
+        mockFetch([
+          { match: "/api/v1/databases/1", respond: { status: 200, body: database() } },
+          { match: "/api/v1/assets/100", respond: { status: 200, body: ASSET } },
+          {
+            match: "/api/v1/databases/1/sync-runs",
+            respond: () => {
+              reads += 1;
+              const run = reads < 2 ? syncRun({ id: 30, status: "RUNNING", finishedAt: null }) : syncRun({ id: 30 });
+              return jsonResponse(200, { items: [run], page: 1, pageSize: 10, total: 1 });
+            },
+          },
+        ]),
+      );
+      renderWithProviders(
+        <Routes>
+          <Route path="/databases/:id" element={<DatabasePage />} />
+        </Routes>,
+        { route: "/databases/1", queryClient },
+      );
+      await waitFor(() => expect(refreshes(spy, "assets")).toBe(1), { timeout: 5000 });
+      for (const key of ["databases", "graph", "overview"]) expect(refreshes(spy, key)).toBe(1);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      // Polling has stopped with the run (the refresh itself read the history once more), and nothing refreshes again.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const settled = reads;
+      await new Promise((resolve) => setTimeout(resolve, 1800));
+      expect(reads).toBe(settled);
+      expect(refreshes(spy, "assets")).toBe(1);
+    }, 12000);
+
+    test("the run this person started refreshes once, however many places see it end", async () => {
+      let reads = 0;
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const spy = vi.spyOn(queryClient, "invalidateQueries");
+      const ended = () => reads >= 2;
+      vi.stubGlobal(
+        "fetch",
+        mockFetch([
+          { match: "/api/v1/databases/1", respond: { status: 200, body: database() } },
+          { match: "/api/v1/assets/100", respond: { status: 200, body: ASSET } },
+          {
+            method: "POST",
+            match: "/api/v1/databases/1/sync-runs",
+            respond: { status: 202, body: syncRun({ id: 31, status: "RUNNING", finishedAt: null }) },
+          },
+          {
+            match: "/api/v1/databases/1/sync-runs/31",
+            respond: () => {
+              reads += 1;
+              return jsonResponse(200, ended() ? syncRunDetail({ id: 31 }) : syncRunDetail({ id: 31, status: "RUNNING", finishedAt: null }));
+            },
+          },
+          {
+            match: "/api/v1/databases/1/sync-runs",
+            respond: () =>
+              jsonResponse(200, {
+                items: [ended() ? syncRun({ id: 31 }) : syncRun({ id: 31, status: "RUNNING", finishedAt: null })],
+                page: 1,
+                pageSize: 10,
+                total: 1,
+              }),
+          },
+        ]),
+      );
+      const user = userEvent.setup();
+      renderWithProviders(
+        <Routes>
+          <Route path="/databases/:id" element={<DatabasePage />} />
+        </Routes>,
+        { route: "/databases/1", queryClient },
+      );
+      await user.click(await screen.findByRole("button", { name: "Import now" }));
+      await waitFor(() => expect(refreshes(spy, "assets")).toBeGreaterThan(0), { timeout: 5000 });
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      expect(refreshes(spy, "assets")).toBe(1);
+    }, 12000);
+  });
+
+  test("closing the edit dialog returns the focus to the button that opened it", async () => {
+    vi.stubGlobal("fetch", mockFetch(routes()));
+    const user = userEvent.setup();
+    renderPage();
+    const edit = await screen.findByRole("button", { name: "Edit" });
+    await user.click(edit);
+    const dialog = await screen.findByRole("dialog", { name: "Edit database" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(edit).toHaveFocus());
+  });
+
+  test("an empty history says so", async () => {
+    vi.stubGlobal("fetch", mockFetch(routes([], database({ lastSync: null }), [])));
+    renderPage();
+    await waitFor(() => expect(screen.getByText("No imports yet")).toBeInTheDocument());
+  });
+});

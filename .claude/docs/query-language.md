@@ -1,0 +1,71 @@
+# The query language
+
+A read-only subset of openCypher over the catalog's metadata. It answers questions filters cannot: which tables contain a column like
+this, what refers to that, where personal data flows. Code: `query/`. The UI builds its reference from `GET /api/v1/query/vocabulary`, and
+agents get the same through the tool `describe_query_language`.
+
+```cypher
+MATCH (t:Table)-[:HAS]->(c:Column)
+WHERE c.name =~ '(?i).*email.*' AND NOT c.classifications STARTS WITH 'gdpr'
+RETURN t
+LIMIT 100
+```
+
+## Grammar
+
+```
+query      = { MATCH pattern {"," pattern} [WHERE condition] } RETURN variable {"," variable} [LIMIT n]
+pattern    = node { relationship node }
+node       = "(" [variable] [":" Label {"|" Label}] ["{" property ":" literal {"," …} "}"] ")"
+relationship = "-[" [variable] [":" TYPE {"|" TYPE}] ["*" [min] [".." [max]]] "]-" with "<" or ">" for a direction
+condition  = AND, OR, NOT, parentheses, comparisons, EXISTS { [MATCH] pattern {"," pattern} [WHERE condition] }
+comparison = operand (= <> < <= > >= =~ CONTAINS "STARTS WITH" "ENDS WITH" IN) operand
+           | operand IS [NOT] NULL | boolean property
+```
+
+- **Labels**: `Database`, `Schema`, `Table`, `Column`. **Types**: `HAS` (one level down), `REFERENCES`, `DERIVED_FROM`, `DUPLICATES`
+  (no direction: an arrow on it changes nothing). Case does not matter for either, nor for keywords.
+- **Properties** are exact. A label that is left out is inferred from the relationships; a property only some of the possible labels have
+  is null on the others.
+- `classifications` holds the effective keys, `ownClassifications` the asset's own. On a list, `'x' IN list` asks for one, a text operator
+  asks whether any item fits, and `IS NULL` whether it is empty.
+- Text comparison is exact. `=~` matches the whole text with a PostgreSQL regular expression; a leading `(?i)` ignores case.
+- **Table-level links**: between two tables, `REFERENCES`, `DERIVED_FROM` and `DUPLICATES` mean the table's own link or any of its
+  columns'. With a table at one end and a column at the other, the table stands for its own columns: `(t:Table)-[:REFERENCES]->(c:Column)`
+  finds the tables with a foreign key to `c`.
+- A chain (`*1..3`) goes up to 10 steps; `*` alone means 1 to 10.
+- Like in Cypher, a comparison with null is neither true nor false, and `NOT` keeps it so. Unlike in Cypher, two relationships of a
+  pattern may match the same link.
+- The result is a set of assets: every asset any returned variable can stand for, once, ordered by path. REMOVED assets are not matched.
+
+Left out, with a diagnostic that says so: `OPTIONAL MATCH`, `WITH`, `ORDER BY`, aggregation, functions, parameters, returning properties,
+path variables, writing of any kind.
+
+## How it runs
+
+Lexer, parser (`QueryAst.kt`), binder (`QueryBinder.kt`: labels, properties, types, connectivity), then one SQL statement
+(`QuerySql.kt`) in a read-only transaction. **Every literal is a bound parameter.** SQL identifiers come from the vocabulary in code,
+never from the text.
+
+Limits: 2,000 characters, 32 node patterns, 32 variables, conditions nested 64 deep, 5 seconds, 4 queries at a time (more is a `429`).
+
+Two patterns must be connected, by a shared variable or by an equality between their properties in `WHERE`. Otherwise every match of one
+would pair with every match of the other.
+
+## Diagnostics
+
+A refused query is a `400` problem with `diagnostics`: a code (`QueryCode`), a message and the place in the text. `POST …/query/check`
+returns the same without running anything; the editor underlines with it. Messages suggest the closest known name.
+
+A query that runs out of time is the diagnostic `TIMEOUT`. A regular expression PostgreSQL refuses is `INVALID_REGEX`, found before the
+query runs.
+
+## Saved queries
+
+Named, PRIVATE or PUBLIC (`saved_queries`). Others' private ones do not exist for anybody else, and only the creator changes one. The text
+must parse when it is saved; whether its classification keys still exist is judged when it runs.
+
+## Extending it
+
+A property is one entry in `QueryVocabulary.kt` (name, type, description, SQL over the asset's alias); binder, SQL, reference, completion
+and MCP follow from it. Anything in the grammar starts in `QueryAst.kt` and needs a parser test, a binder test and a result test.

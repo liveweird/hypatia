@@ -1,0 +1,457 @@
+package ch.nokillswit
+
+import ch.nokillswit.authz.ConflictException
+import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.catalog.AssetCounts
+import ch.nokillswit.catalog.DatabaseConnectionRequest
+import ch.nokillswit.catalog.DatabaseEngine
+import ch.nokillswit.catalog.DatabaseRequest
+import ch.nokillswit.catalog.DatabaseService
+import ch.nokillswit.catalog.TlsMode
+import ch.nokillswit.connectors.ConnectionProblem
+import ch.nokillswit.connectors.ConnectionTarget
+import ch.nokillswit.connectors.ConnectorException
+import ch.nokillswit.connectors.SchemaConnector
+import ch.nokillswit.connectors.SchemaSnapshot
+import ch.nokillswit.connectors.ServerFacts
+import ch.nokillswit.infra.crypto.FieldCipher
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.paging.PageRequest
+import ch.nokillswit.infra.paging.SortField
+import ch.nokillswit.sync.SyncRunDetail
+import ch.nokillswit.sync.SyncService
+import ch.nokillswit.sync.SyncStatus
+import io.ktor.server.testing.testApplication
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+
+/** The import service with connectors the test controls: what it does when a read ends, fails, hangs, or is one too many. */
+class SyncServiceTest {
+    private class FakeConnector(
+        override val engine: DatabaseEngine,
+        val reading: (ConnectionTarget) -> List<SchemaSnapshot> = { listOf(SchemaSnapshot("public")) },
+        val testing: (ConnectionTarget) -> ServerFacts = { ServerFacts("1.0", emptyList()) },
+    ) : SchemaConnector {
+        val reads = AtomicInteger()
+
+        override fun test(target: ConnectionTarget): ServerFacts = testing(target)
+
+        override fun read(target: ConnectionTarget): List<SchemaSnapshot> {
+            reads.incrementAndGet()
+            return reading(target)
+        }
+    }
+
+    /** Starts an application first: that is what migrates the shared database. */
+    private fun catalogTest(block: suspend () -> Unit) = testApplication {
+        usePostgresTestcontainer()
+        block()
+    }
+
+    private val database = sharedDatabaseForTests()
+    private val databases = DatabaseService(database, FieldCipher(strongEncryptionKey()))
+    private val services = mutableListOf<SyncService>()
+
+    @AfterTest
+    fun closeServices() = services.forEach { it.close() }
+
+    private fun service(
+        postgres: FakeConnector = FakeConnector(DatabaseEngine.POSTGRESQL),
+        timeout: Duration? = null,
+    ): SyncService {
+        val connectors = mapOf<DatabaseEngine, SchemaConnector>(
+            DatabaseEngine.POSTGRESQL to postgres,
+            DatabaseEngine.CLICKHOUSE to FakeConnector(DatabaseEngine.CLICKHOUSE),
+        )
+        return if (timeout == null) {
+            SyncService(database, databases, connectors)
+        } else {
+            SyncService(database, databases, connectors, timeout)
+        }
+            .also { services += it }
+    }
+
+    private suspend fun adminId(): UInt = TestUsers.seed(uniqueEmail("sync-service"), "pw")
+
+    private suspend fun newDatabase(userId: UInt, connected: Boolean = true): UInt = databases.create(
+        DatabaseRequest(
+            freshName("svc"),
+            DatabaseEngine.POSTGRESQL,
+            if (connected) DatabaseConnectionRequest(
+                "db.example.test",
+                5432,
+                "x",
+                "u",
+                "svc-password",
+                TlsMode.DISABLED,
+                listOf("public"),
+            ) else null,
+        ),
+        userId,
+    )
+
+    private suspend fun SyncService.finished(databaseId: UInt, runId: UInt): SyncRunDetail = withTimeout(30_000) {
+        var detail = checkNotNull(detail(databaseId, runId))
+        while (detail.run.status == SyncStatus.RUNNING) {
+            delay(25)
+            detail = checkNotNull(detail(databaseId, runId))
+        }
+        detail
+    }
+
+    private fun latched(latch: CountDownLatch): (ConnectionTarget) -> List<SchemaSnapshot> = { _ ->
+        check(latch.await(30, TimeUnit.SECONDS)) { "the test never released the connector" }
+        listOf(SchemaSnapshot("public"))
+    }
+
+    @Test
+    fun `an import over a connection runs in the background and ends as a run with its summary`() = catalogTest {
+        val seen = mutableListOf<ConnectionTarget>()
+        val connector = FakeConnector(DatabaseEngine.POSTGRESQL, reading = { seen += it; listOf(shopSchema()) })
+        val service = service(connector)
+        val user = adminId()
+        val id = newDatabase(user)
+
+        val started = checkNotNull(service.start(id, preview = false, startedBy = user))
+        val done = service.finished(id, started.id)
+
+        assertEquals(SyncStatus.SUCCEEDED, done.run.status)
+        assertEquals(AssetCounts(schemas = 1, tables = 3, columns = 8), done.run.summary.added)
+        assertEquals("db.example.test", seen.single().host)
+        assertEquals("svc-password", seen.single().password, "the stored password is decrypted for the connector, and only there")
+        assertEquals(listOf("public"), seen.single().schemas)
+        assertEquals("ConnectionTarget(***)", seen.single().toString())
+        assertNull(service.start(999_999_999u, false, user))
+    }
+
+    @Test
+    fun `a preview over a connection writes nothing`() = catalogTest {
+        val service = service(FakeConnector(DatabaseEngine.POSTGRESQL, reading = { listOf(shopSchema()) }))
+        val user = adminId()
+        val id = newDatabase(user)
+
+        val run = service.finished(id, checkNotNull(service.start(id, preview = true, startedBy = user)).id)
+
+        assertTrue(run.run.preview)
+        assertEquals(AssetCounts(schemas = 1, tables = 3, columns = 8), run.run.summary.added)
+        assertEquals(AssetCounts(), checkNotNull(databases.read(id)).counts)
+    }
+
+    @Test
+    fun `a connector that fails ends the run with its problem, and any other failure with FAILED and no text`() = catalogTest {
+        val user = adminId()
+        val root = LogCapture("ROOT")
+        for ((failure, expected, detail) in listOf(
+            Triple(ConnectorException(ConnectionProblem.AUTHENTICATION_FAILED, "ours"), ConnectionProblem.AUTHENTICATION_FAILED, "ours"),
+            Triple(ConnectorException(ConnectionProblem.TOO_LARGE), ConnectionProblem.TOO_LARGE, null),
+            Triple(IllegalStateException("password svc-password rejected by db.example.test"), ConnectionProblem.FAILED, null),
+        )) {
+            val service = service(FakeConnector(DatabaseEngine.POSTGRESQL, reading = { throw failure }))
+            val id = newDatabase(user)
+
+            val run = service.finished(id, checkNotNull(service.start(id, false, user)).id)
+
+            assertEquals(SyncStatus.FAILED, run.run.status)
+            assertEquals(expected, run.run.problem)
+            assertEquals(detail, run.run.problemDetail)
+            assertNotNull(run.run.finishedAt)
+            assertEquals(AssetCounts(), checkNotNull(databases.read(id)).counts)
+            assertFalse("svc-password" in run.toString())
+        }
+        root.detach()
+        assertFalse("svc-password" in root.text(), "what a connector throws can quote what it was given")
+        assertTrue("java.lang.IllegalStateException at SyncServiceTest.kt:" in root.text(), "but its class and place are known")
+    }
+
+    @Test
+    fun `a connection test that fails in any way is an answer, never an error`() = catalogTest {
+        val user = adminId()
+        for (failure in listOf(IllegalArgumentException("Unexpected char in header: svc-password"), StackOverflowError("svc-password"))) {
+            val root = LogCapture("ROOT")
+            val service = service(FakeConnector(DatabaseEngine.POSTGRESQL, testing = { throw failure }))
+
+            val answer = checkNotNull(service.testConnection(newDatabase(user)))
+
+            root.detach()
+            assertFalse(answer.ok)
+            assertEquals(ConnectionProblem.FAILED, answer.problem)
+            assertFalse("svc-password" in root.text())
+        }
+    }
+
+    @Test
+    fun `a server that answers a byte at a time does not keep a reader after the import ran out of time`() = catalogTest {
+        ServerSocket(0).use { server ->
+            val stop = AtomicBoolean()
+            val trickle = thread(isDaemon = true) {
+                val clients = List(2) { server.accept() }
+                while (!stop.get()) {
+                    clients.forEach { runCatching { it.getOutputStream().write(0) } }
+                    Thread.sleep(20)
+                }
+                clients.forEach { it.close() }
+            }
+            val hanging = AtomicInteger(2)
+            val connector = FakeConnector(DatabaseEngine.POSTGRESQL, reading = {
+                if (hanging.getAndDecrement() > 0) Socket("127.0.0.1", server.localPort).use { it.getInputStream().readAllBytes() }
+                listOf(SchemaSnapshot("public"))
+            })
+            val service = service(connector, timeout = 2_000.milliseconds)
+            val user = adminId()
+            val stuck = List(2) { newDatabase(user) }.map { id -> id to checkNotNull(service.start(id, false, user)).id }
+            for ((id, run) in stuck) assertEquals(ConnectionProblem.TIMED_OUT, service.finished(id, run).run.problem)
+
+            val next = newDatabase(user)
+            assertEquals(SyncStatus.SUCCEEDED, service.finished(next, checkNotNull(service.start(next, false, user)).id).run.status)
+            stop.set(true)
+            trickle.join()
+        }
+    }
+
+    @Test
+    fun `an import that outlasts its time is ended as timed out`() = catalogTest {
+        val release = CountDownLatch(1)
+        val service = service(FakeConnector(DatabaseEngine.POSTGRESQL, reading = latched(release)), timeout = 300.milliseconds)
+        val user = adminId()
+        val id = newDatabase(user)
+
+        val run = service.finished(id, checkNotNull(service.start(id, false, user)).id)
+        release.countDown()
+
+        assertEquals(SyncStatus.FAILED, run.run.status)
+        assertEquals(ConnectionProblem.TIMED_OUT, run.run.problem)
+    }
+
+    @Test
+    fun `an import cut off by a shutdown is ended as interrupted`() = catalogTest {
+        val release = CountDownLatch(1)
+        val service = service(FakeConnector(DatabaseEngine.POSTGRESQL, reading = latched(release)))
+        val user = adminId()
+        val id = newDatabase(user)
+        val started = checkNotNull(service.start(id, false, user))
+        awaitReader(service, id, started.id)
+
+        service.close()
+
+        val run = withTimeout(30_000) {
+            var detail = checkNotNull(service.detail(id, started.id))
+            while (detail.run.status == SyncStatus.RUNNING) {
+                delay(25)
+                detail = checkNotNull(service.detail(id, started.id))
+            }
+            detail
+        }
+        release.countDown()
+        assertEquals(ConnectionProblem.INTERRUPTED, run.run.problem)
+    }
+
+    private suspend fun awaitReader(service: SyncService, databaseId: UInt, runId: UInt) {
+        withTimeout(30_000) {
+            while (checkNotNull(service.detail(databaseId, runId)).run.status != SyncStatus.RUNNING) delay(10)
+            delay(100)
+        }
+    }
+
+    @Test
+    fun `a second import of one database is refused while one runs, and only two imports run at once`() = catalogTest {
+        val release = CountDownLatch(1)
+        val connector = FakeConnector(DatabaseEngine.POSTGRESQL, reading = latched(release))
+        val service = service(connector)
+        val user = adminId()
+        val first = newDatabase(user)
+        val second = newDatabase(user)
+        val third = newDatabase(user)
+
+        val running = mutableListOf(checkNotNull(service.start(first, false, user)))
+        val again = assertFailsWith<ConflictException> { service.start(first, false, user) }
+        running += checkNotNull(service.start(second, false, user))
+        val tooMany = assertFailsWith<TooManyRequestsException> { service.start(third, false, user) }
+        val documentRefused = assertFailsWith<TooManyRequestsException> {
+            service.importDocument(third, ch.nokillswit.sync.SchemaDocumentRequest(schemas = emptyList()), user)
+        }
+
+        assertEquals("An import of this database is already running", again.message)
+        assertEquals("Other schema imports are running: try again when they finish", tooMany.message)
+        assertEquals(tooMany.message, documentRefused.message)
+        release.countDown()
+        running.forEach { assertEquals(SyncStatus.SUCCEEDED, service.finished(it.databaseId, it.id).run.status) }
+        val afterwards = checkNotNull(service.start(third, false, user))
+        assertEquals(SyncStatus.SUCCEEDED, service.finished(third, afterwards.id).run.status)
+    }
+
+    @Test
+    fun `a caller that leaves while its import is being started leaves no run behind`() = catalogTest {
+        val service = service()
+        val user = adminId()
+        val id = newDatabase(user)
+
+        coroutineScope {
+            for (millis in 0L..40L) {
+                val caller = launch(Dispatchers.Default) { runCatching { service.start(id, false, user) } }
+                delay(millis)
+                caller.cancelAndJoin()
+            }
+        }
+
+        // Every run that was recorded ends, and both permits are back.
+        withTimeout(30_000) {
+            val page = PageRequest(1, 100, listOf(SortField("id", descending = false)))
+            while (checkNotNull(service.list(id, page)).items.any { it.status == SyncStatus.RUNNING }) delay(25)
+        }
+        val afterwards = listOf(id, newDatabase(user)).map { checkNotNull(service.start(it, false, user)) }
+        afterwards.forEach { assertEquals(SyncStatus.SUCCEEDED, service.finished(it.databaseId, it.id).run.status) }
+    }
+
+    @Test
+    fun `a database cannot be led elsewhere while an import reads it, but can be renamed`() = catalogTest {
+        val release = CountDownLatch(1)
+        val service = service(FakeConnector(DatabaseEngine.POSTGRESQL, reading = latched(release)))
+        val user = adminId()
+        val id = newDatabase(user)
+        val connection = DatabaseConnectionRequest("db.example.test", 5432, "x", "u", "svc-password", TlsMode.DISABLED, listOf("public"))
+        val run = checkNotNull(service.start(id, false, user))
+
+        val elsewhere = DatabaseRequest(freshName("svc"), DatabaseEngine.POSTGRESQL, connection.copy(databaseName = "y"))
+        assertFailsWith<ConflictException> { databases.update(id, elsewhere, user) }
+        assertEquals(1, databases.update(id, elsewhere.copy(connection = connection), user))
+
+        release.countDown()
+        assertEquals(SyncStatus.SUCCEEDED, service.finished(id, run.id).run.status)
+        assertEquals(1, databases.update(id, elsewhere, user))
+    }
+
+    @Test
+    fun `a database that left the catalog during its import ends the run as failed`() = catalogTest {
+        val user = adminId()
+        val id = newDatabase(user)
+        val connector = FakeConnector(
+            DatabaseEngine.POSTGRESQL,
+            reading = {
+                runBlocking {
+                    suspendTransaction(database) { SqlText("UPDATE databases SET marked_as_deleted = TRUE WHERE id = ").bind(id).execute() }
+                }
+                listOf(shopSchema())
+            },
+        )
+        val service = service(connector)
+
+        val run = service.finished(id, checkNotNull(service.start(id, false, user)).id)
+
+        assertEquals(ConnectionProblem.FAILED, run.run.problem)
+    }
+
+    @Test
+    fun `a read that misses what the connection selects fails instead of removing everything`() = catalogTest {
+        val user = adminId()
+        val id = newDatabase(user)
+        var answer = listOf(shopSchema())
+        val service = service(FakeConnector(DatabaseEngine.POSTGRESQL, reading = { answer }))
+        service.finished(id, checkNotNull(service.start(id, false, user)).id)
+
+        val misses = listOf(listOf(shopSchema("other")) to "cannot see: public", emptyList<SchemaSnapshot>() to "sees no schema")
+        for ((seen, detail) in misses) {
+            answer = seen
+            val run = service.finished(id, checkNotNull(service.start(id, false, user)).id).run
+            assertEquals(ConnectionProblem.PERMISSION_DENIED, run.problem)
+            assertTrue(detail in run.problemDetail.orEmpty(), run.problemDetail)
+        }
+        val removed = suspendTransaction(database) {
+            SqlText("SELECT count(*) FROM assets WHERE state <> 'ACTIVE' AND database_id = ").bind(id).long()
+        }
+        assertEquals(0, removed)
+    }
+
+    @Test
+    fun `a connection test reports the server or the problem, and a database without a connection is a conflict`() = catalogTest {
+        val user = adminId()
+        val id = newDatabase(user)
+        val ok = service(FakeConnector(DatabaseEngine.POSTGRESQL, testing = { ServerFacts("18.1", listOf("a", "b")) }))
+        val bad = service(
+            FakeConnector(DatabaseEngine.POSTGRESQL, testing = { throw ConnectorException(ConnectionProblem.PERMISSION_DENIED) }),
+        )
+
+        val good = checkNotNull(ok.testConnection(id))
+        val refused = checkNotNull(bad.testConnection(id))
+
+        assertTrue(good.ok)
+        assertEquals("18.1", good.serverVersion)
+        assertEquals(listOf("a", "b"), good.schemas)
+        assertNull(good.problem)
+        assertFalse(refused.ok)
+        assertEquals(ConnectionProblem.PERMISSION_DENIED, refused.problem)
+        assertNull(refused.serverVersion)
+        assertNull(ok.testConnection(999_999_999u))
+        assertFailsWith<ConflictException> { ok.testConnection(newDatabase(user, connected = false)) }
+        assertFailsWith<ConflictException> { ok.start(newDatabase(user, connected = false), false, user) }
+    }
+
+    @Test
+    fun `connection tests queue behind a few readers and the rest are turned away`() = catalogTest {
+        val release = CountDownLatch(1)
+        val service = service(
+            FakeConnector(
+                DatabaseEngine.POSTGRESQL,
+                testing = {
+                    check(release.await(30, TimeUnit.SECONDS))
+                    ServerFacts("1", emptyList())
+                },
+            ),
+        )
+        val user = adminId()
+        val id = newDatabase(user)
+
+        coroutineScope {
+            val waiting = (1..6).map { async(Dispatchers.Default) { service.testConnection(id) } }
+            delay(500)
+            val turnedAway = assertFailsWith<TooManyRequestsException> { service.testConnection(id) }
+            release.countDown()
+
+            assertEquals("Other schema imports are running: try again when they finish", turnedAway.message)
+            assertTrue(waiting.awaitAll().all { it?.ok == true })
+        }
+    }
+
+    @Test
+    fun `runs left running at boot are failed as interrupted, and the count is returned`() = catalogTest {
+        val service = service()
+        val user = adminId()
+        val one = newDatabase(user)
+        val two = newDatabase(user)
+        val runs = listOf(one, two).map { it to insertRunningRun(it, user) }
+
+        val failed = service.failInterruptedRuns()
+
+        assertTrue(failed >= 2)
+        for ((databaseId, runId) in runs) {
+            val run = checkNotNull(service.detail(databaseId, runId)).run
+            assertEquals(SyncStatus.FAILED, run.status)
+            assertEquals(ConnectionProblem.INTERRUPTED, run.problem)
+        }
+        assertEquals(0, service.failInterruptedRuns())
+    }
+}

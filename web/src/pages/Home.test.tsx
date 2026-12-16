@@ -1,0 +1,134 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Route, Routes } from "react-router-dom";
+import Home from "./Home";
+import { overview, syncRun } from "../test/databaseFixtures";
+import { mockFetch } from "../test/http";
+import { renderWithProviders } from "../test/render";
+
+const TOKEN_KEY = "hypatia.auth.token";
+const ROLES_KEY = "hypatia.auth.roles";
+
+function renderPage() {
+  return renderWithProviders(
+    <Routes>
+      <Route path="/" element={<Home />} />
+    </Routes>,
+  );
+}
+
+function serve(body: unknown, status = 200) {
+  vi.stubGlobal("fetch", mockFetch([{ match: "/api/v1/overview", respond: { status, body } }]));
+}
+
+describe("Home page", () => {
+  beforeEach(() => {
+    localStorage.setItem(TOKEN_KEY, "fake-token");
+    localStorage.setItem(ROLES_KEY, JSON.stringify(["ADMIN"]));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  test("shows tiles that link to the views, and the annotation shares", async () => {
+    serve(overview());
+    renderPage();
+    expect(await screen.findByRole("link", { name: "Tables" })).toHaveAttribute("href", "/tables");
+    expect(screen.getByRole("link", { name: "Databases" })).toHaveAttribute("href", "/databases");
+    expect(screen.getByRole("link", { name: "Columns" })).toHaveAttribute("href", "/columns");
+    expect(screen.getByRole("link", { name: "Duplicates" })).toHaveAttribute("href", "/duplicates");
+    expect(screen.getByText("20")).toBeInTheDocument();
+    expect(screen.getByText("50 of 200 (25%)")).toBeInTheDocument();
+    expect(screen.getByText("100 of 200 (50%)")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Columns with a classification" })).toBeInTheDocument();
+  });
+
+  test("lists classification usage and the latest imports with a link to the database", async () => {
+    serve(
+      overview({
+        recentSyncs: [{ databaseName: "billing", run: syncRun({ databaseId: 5, status: "FAILED", problem: "TIMED_OUT" }) }],
+      }),
+    );
+    renderPage();
+    const usage = await screen.findByRole("table", { name: "Classifications in use" });
+    expect(within(usage).getByText("GDPR")).toBeInTheDocument();
+    const recent = screen.getByRole("table", { name: "Latest imports" });
+    expect(within(recent).getByRole("link", { name: "billing" })).toHaveAttribute("href", "/databases/5");
+    expect(within(recent).getByText("Failed")).toBeInTheDocument();
+    localStorage.setItem("hypatia.viewSettings.columns.filter.q", '"left over"');
+    await userEvent.setup().click(within(usage).getByRole("link", { name: "9" }));
+    expect(localStorage.getItem("hypatia.viewSettings.columns.filter.q")).toBeNull();
+    expect(localStorage.getItem("hypatia.viewSettings.columns.filter.classification")).toBe('["gdpr"]');
+  });
+
+  test("zero shares do not divide by zero, and the removed note pluralises", async () => {
+    serve(
+      overview({
+        counts: { schemas: 1, tables: 1, columns: 0 },
+        describedColumns: 0,
+        classifiedColumns: 0,
+        columnsWithOrigin: 0,
+        removed: 1,
+        classifications: [],
+        recentSyncs: [],
+      }),
+    );
+    renderPage();
+    expect(await screen.findAllByText("0 of 0 (0%)")).toHaveLength(3);
+    expect(screen.getByText(/1 table or column is gone from its database/)).toBeInTheDocument();
+    expect(screen.getByText("No classification is applied yet.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing has been imported yet.")).toBeInTheDocument();
+  });
+
+  test("with no databases an administrator is pointed at adding one", async () => {
+    serve(overview({ databases: 0 }));
+    renderPage();
+    const add = await screen.findByRole("link", { name: "Add a database" });
+    expect(add).toHaveAttribute("href", "/databases");
+    expect(screen.queryByRole("link", { name: "Tables" })).not.toBeInTheDocument();
+  });
+
+  test("with no databases a regular user is told to ask an administrator", async () => {
+    localStorage.setItem(ROLES_KEY, "[]");
+    serve(overview({ databases: 0 }));
+    renderPage();
+    expect(await screen.findByText(/Ask an administrator to add a database/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Add a database" })).not.toBeInTheDocument();
+  });
+
+  test("a failed load is a red alert", async () => {
+    serve({}, 500);
+    renderPage();
+    expect(await screen.findByText("Failed to load the overview")).toBeInTheDocument();
+    expect(screen.getByText("Load failed (500)")).toBeInTheDocument();
+  });
+
+  test("a tile that shows a total forgets the remembered filters of the list it leads to", async () => {
+    serve(overview());
+    const user = userEvent.setup();
+    const kept = "hypatia.viewSettings.databases.filter.q";
+    localStorage.setItem(kept, '"keep"');
+    for (const [name, view] of [["Tables", "tables"], ["Columns", "columns"], ["Duplicates", "duplicates"]] as const) {
+      localStorage.setItem(`hypatia.viewSettings.${view}.filter.q`, '"left over"');
+      localStorage.setItem(`hypatia.viewSettings.${view}.filter.databaseId`, "3");
+      localStorage.setItem(`hypatia.viewSettings.${view}.paging`, '{"pageSize":40}');
+      const { unmount } = renderPage();
+      await user.click(await screen.findByRole("link", { name }));
+      unmount();
+      expect(localStorage.getItem(`hypatia.viewSettings.${view}.filter.q`)).toBeNull();
+      expect(localStorage.getItem(`hypatia.viewSettings.${view}.filter.databaseId`)).toBeNull();
+      // Only the filters go; the page size is the person's preference.
+      expect(localStorage.getItem(`hypatia.viewSettings.${view}.paging`)).not.toBeNull();
+    }
+    // Another list's filters are not touched.
+    expect(localStorage.getItem(kept)).toBe('"keep"');
+  });
+
+  test("the removed note counts with the language's grouping", async () => {
+    serve(overview({ removed: 12345 }));
+    renderPage();
+    expect(await screen.findByText(/12,345 tables and columns are gone from their databases/)).toBeInTheDocument();
+  });
+});

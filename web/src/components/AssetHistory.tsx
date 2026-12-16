@@ -1,0 +1,141 @@
+import { useState } from "react";
+import { Anchor } from "@mantine/core";
+import { useQuery } from "@tanstack/react-query";
+import type { ParseKeys, TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
+import { Link as RouterLink } from "react-router-dom";
+import { DATA_ORIGINS, TABLE_TYPES, listAssetEvents, type AssetEvent } from "../api/assets";
+import { RELATION_LABELS, relationOf } from "../utils/assetLinks";
+import EventTimeline from "./EventTimeline";
+
+const PAGE_SIZE = 10;
+
+/** The field names the server records, mapped to the labels the page already shows for them. */
+const FIELD_LABELS: Record<string, ParseKeys> = {
+  comment: "assets.history.field.comment",
+  tableType: "assets.field.tableType",
+  dataType: "assets.field.dataType",
+  nullable: "assets.field.nullable",
+  defaultExpression: "assets.history.field.defaultExpression",
+  generated: "assets.history.field.generated",
+  keys: "assets.field.keys",
+  references: "assets.history.field.references",
+  derivedFrom: "assets.history.field.derivedFrom",
+  description: "assets.field.description",
+  origin: "assets.field.origin",
+  originNote: "assets.metadata.originNote",
+  classifications: "assets.field.classifications",
+};
+
+/** A field this build does not know reads as the name the server sent: a newer server must not blank a line out. */
+function fieldLabel(field: string, t: TFunction): string {
+  const key = FIELD_LABELS[field];
+  return key ? t(key) : field;
+}
+
+function changedFields(params: Record<string, string>): string[] {
+  return (params.changed ?? "").split(",").filter(Boolean);
+}
+
+/** A recorded value in words: enum names and booleans read as the rest of the page does. */
+function valueText(field: string, value: string, t: TFunction): string {
+  if (field === "origin") return DATA_ORIGINS.find((o) => o === value) ? t(`catalog.origin.${value as (typeof DATA_ORIGINS)[number]}`) : value;
+  if (field === "tableType") return TABLE_TYPES.find((o) => o === value) ? t(`catalog.tableType.${value as (typeof TABLE_TYPES)[number]}`) : value;
+  if (value === "true") return t("assets.cell.yes");
+  if (value === "false") return t("assets.cell.no");
+  return value;
+}
+
+/** One line per changed field that has values; a field named without values (free text, long values) has none. */
+function changeLine(params: Record<string, string>, field: string, t: TFunction): string | null {
+  const label = fieldLabel(field, t);
+  const from = params[`${field}.from`];
+  const to = params[`${field}.to`];
+  const added = params[`${field}.added`];
+  const removed = params[`${field}.removed`];
+  if (added && removed) return t("assets.history.change.addedRemoved", { label, added, removed });
+  if (added) return t("assets.history.change.added", { label, added });
+  if (removed) return t("assets.history.change.removed", { label, removed });
+  if (from && to) return t("assets.history.change.fromTo", { label, from: valueText(field, from, t), to: valueText(field, to, t) });
+  if (to) return t("assets.history.change.set", { label, to: valueText(field, to, t) });
+  if (from) return t("assets.history.change.cleared", { label });
+  return null;
+}
+
+function describe(event: AssetEvent, t: TFunction): string {
+  const { params } = event;
+  const fields = changedFields(params)
+    .map((field) => fieldLabel(field, t))
+    .join(", ");
+  switch (event.type) {
+    case "REMOVED":
+      return t("assets.history.removed");
+    case "RESTORED":
+      return t("assets.history.restored");
+    case "RENAMED":
+      return t("assets.history.renamed", { from: params["name.from"] ?? "", to: params["name.to"] ?? "" });
+    case "STRUCTURE_CHANGED":
+      return t("assets.history.structureChanged", { fields });
+    case "METADATA_CHANGED":
+      return t("assets.history.metadataChanged", { fields });
+    case "LINK_ADDED":
+      return t("assets.history.linkAdded", { relation: linkRelation(event, t) });
+    case "LINK_CHANGED":
+      return t("assets.history.linkChanged", { relation: linkRelation(event, t) });
+    case "LINK_REMOVED":
+      return t("assets.history.linkRemoved", { relation: linkRelation(event, t) });
+    default:
+      return event.type;
+  }
+}
+
+function linkRelation(event: AssetEvent, t: TFunction): string {
+  const kind = event.params.kind;
+  if (kind !== "REFERENCES" && kind !== "DERIVED_FROM" && kind !== "DUPLICATES") return "";
+  return t(RELATION_LABELS[relationOf(kind, event.params.direction === "OUT")]).toLowerCase();
+}
+
+/**
+ * An asset's change history in the viewer's language, newest first as the server orders it. The events carry fields and
+ * values, never sentences, so each line is composed here.
+ */
+export default function AssetHistory({ assetId }: { assetId: number }) {
+  const { t } = useTranslation();
+  const [page, setPage] = useState(1);
+  const { data, isLoading, isError, error } = useQuery({
+    queryKey: ["assets", "events", assetId, page],
+    queryFn: () => listAssetEvents(assetId, page, PAGE_SIZE),
+  });
+
+  return (
+    <EventTimeline
+      items={data?.items.map((event) => ({
+        key: event.id,
+        title: describe(event, t),
+        lines: changedFields(event.params)
+          .map((field) => changeLine(event.params, field, t))
+          .filter((line): line is string => line !== null),
+        content:
+          event.params.other && event.params.otherId ? (
+            <Anchor component={RouterLink} to={`/assets/${event.params.otherId}`} size="sm" style={{ overflowWrap: "anywhere" }}>
+              {event.params.other}
+            </Anchor>
+          ) : undefined,
+        who: event.byAgent
+          ? t("assets.history.byAgent", { name: event.userName })
+          : event.userDeleted
+            ? t("assets.history.deletedUser", { name: event.userName })
+            : event.userName,
+        when: event.timestamp,
+      }))}
+      isLoading={isLoading}
+      isError={isError}
+      error={error}
+      emptyMessage={t("assets.history.empty")}
+      page={page}
+      pageSize={PAGE_SIZE}
+      total={data?.total ?? 0}
+      onPageChange={setPage}
+    />
+  );
+}

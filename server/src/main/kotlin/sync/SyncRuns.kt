@@ -1,0 +1,164 @@
+package ch.nokillswit.sync
+
+import ch.nokillswit.authz.ConflictException
+import ch.nokillswit.catalog.AssetCounts
+import ch.nokillswit.catalog.AssetKind
+import ch.nokillswit.catalog.Databases
+import ch.nokillswit.connectors.ConnectionProblem
+import ch.nokillswit.connectors.SchemaSnapshot
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.bool
+import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.int
+import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.longOrNull
+import ch.nokillswit.infra.db.text
+import ch.nokillswit.infra.db.textOrNull
+import ch.nokillswit.infra.paging.PageRequest
+import ch.nokillswit.infra.paging.PageResponse
+import ch.nokillswit.users.UserService
+import io.r2dbc.spi.Row
+import kotlin.time.Duration
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import org.jetbrains.exposed.v1.core.dao.id.UIntIdTable
+
+enum class SyncSource { CONNECTION, DOCUMENT }
+
+enum class SyncStatus { RUNNING, SUCCEEDED, FAILED }
+
+enum class SyncAction { ADDED, REMOVED, RESTORED, RENAMED, CHANGED }
+
+@Serializable
+data class SyncRequest(val preview: Boolean = false)
+
+@Serializable
+data class SchemaDocumentRequest(
+    val preview: Boolean = false,
+    val complete: Boolean = false,
+    val schemas: List<SchemaSnapshot>,
+)
+
+@Serializable
+data class SyncSummary(
+    val added: AssetCounts = AssetCounts(),
+    val removed: AssetCounts = AssetCounts(),
+    val restored: AssetCounts = AssetCounts(),
+    val renamed: AssetCounts = AssetCounts(),
+    val changed: AssetCounts = AssetCounts(),
+    val linksAdded: Int = 0,
+    val linksRemoved: Int = 0,
+)
+
+/** One line of what an import found different. [details] speaks the vocabulary of the asset history. */
+@Serializable
+data class SyncChange(val action: SyncAction, val kind: AssetKind, val path: String, val details: Map<String, String> = emptyMap())
+
+@Serializable
+data class SyncRunResponse(
+    val id: UInt,
+    val databaseId: UInt,
+    val source: SyncSource,
+    val preview: Boolean,
+    val status: SyncStatus,
+    val startedAt: Long,
+    val finishedAt: Long?,
+    val startedByName: String,
+    val startedByAgent: Boolean,
+    val problem: ConnectionProblem?,
+    val problemDetail: String?,
+    val summary: SyncSummary,
+)
+
+@Serializable
+data class SyncRunDetail(val run: SyncRunResponse, val changes: List<SyncChange>, val changesTotal: Int)
+
+typealias SyncRunPage = PageResponse<SyncRunResponse>
+
+@Serializable
+data class ConnectionTestResponse(
+    val ok: Boolean,
+    val problem: ConnectionProblem?,
+    val serverVersion: String?,
+    val schemas: List<String>,
+)
+
+object SyncRuns : UIntIdTable("sync_runs") {
+    val databaseId = reference("database_id", Databases)
+    val importSource = enumerationByName<SyncSource>("source", 12)
+    val preview = bool("preview")
+    val status = enumerationByName<SyncStatus>("status", 12)
+    val startedBy = reference("started_by", UserService.Users)
+    val startedAt = long("started_at")
+    val finishedAt = long("finished_at").nullable()
+    val problem = enumerationByName<ConnectionProblem>("problem", 30).nullable()
+    val problemDetail = text("problem_detail").nullable()
+    val summary = text("summary")
+    val changes = text("changes")
+    val changesTotal = integer("changes_total")
+}
+
+private const val SELECT_RUN = """
+    SELECT r.id, r.database_id, r.source, r.preview, r.status, r.started_at, r.finished_at, r.problem, r.problem_detail, r.summary,
+           u.name AS started_by_name, u.service_account AS started_by_agent
+      FROM sync_runs r JOIN users u ON u.id = r.started_by"""
+
+private fun Row.toRun() = SyncRunResponse(
+    id = id("id"),
+    databaseId = id("database_id"),
+    source = SyncSource.valueOf(text("source")),
+    preview = bool("preview"),
+    status = SyncStatus.valueOf(text("status")),
+    startedAt = long("started_at"),
+    finishedAt = longOrNull("finished_at"),
+    startedByName = text("started_by_name"),
+    startedByAgent = bool("started_by_agent"),
+    problem = textOrNull("problem")?.let(ConnectionProblem::valueOf),
+    problemDetail = textOrNull("problem_detail"),
+    summary = Json.decodeFromString<SyncSummary>(text("summary")),
+)
+
+/** The latest applied import of each database, whatever its outcome. */
+internal suspend fun latestRuns(databaseIds: List<UInt>): Map<UInt, SyncRunResponse> =
+    SqlText("$SELECT_RUN WHERE r.id IN (SELECT max(m.id) FROM sync_runs m WHERE NOT m.preview AND m.database_id = ").bindAnyId(databaseIds)
+        .sql(" GROUP BY m.database_id)").rows { it.toRun() }.associateBy { it.databaseId }
+
+/** The latest applied imports in the whole catalog, with the name of their database. */
+internal suspend fun recentRuns(limit: Int): List<Pair<String, SyncRunResponse>> {
+    val runs = SqlText("$SELECT_RUN JOIN databases d ON d.id = r.database_id WHERE NOT r.preview AND NOT d.marked_as_deleted")
+        .sql(" ORDER BY r.id DESC LIMIT $limit").rows { it.toRun() }
+    val names = SqlText("SELECT id, name FROM databases WHERE id = ").bindAnyId(runs.map { it.databaseId })
+        .rows { it.id("id") to it.text("name") }.toMap()
+    return runs.map { names.getValue(it.databaseId) to it }
+}
+
+internal suspend fun runPage(databaseId: UInt, paging: PageRequest): Pair<List<SyncRunResponse>, Long> {
+    val total = SqlText("SELECT count(*) FROM sync_runs WHERE database_id = ").bind(databaseId).long()
+    val direction = if (paging.sort.first().descending) "DESC" else "ASC"
+    val runs = SqlText("$SELECT_RUN WHERE r.database_id = ").bind(databaseId).sql(" ORDER BY r.id $direction LIMIT ")
+        .bind(paging.pageSize.toLong()).sql(" OFFSET ").bind((paging.page - 1L) * paging.pageSize).rows { it.toRun() }
+    return runs to total
+}
+
+internal suspend fun runDetail(databaseId: UInt, runId: UInt): SyncRunDetail? {
+    val run = SqlText("$SELECT_RUN WHERE r.id = ").bind(runId).sql(" AND r.database_id = ").bind(databaseId)
+        .rows { it.toRun() }.singleOrNull()
+        ?: return null
+    return SqlText("SELECT changes, changes_total FROM sync_runs WHERE id = ").bind(runId)
+        .rows { SyncRunDetail(run, Json.decodeFromString<List<SyncChange>>(it.text("changes")), it.int("changes_total")) }.single()
+}
+
+/**
+ * A run older than this is nobody's any more: it outlived the time of an import by half. One stays RUNNING when our own database was
+ * away at the moment it ended, and must not block its database until the next start.
+ */
+internal val RUN_LIFETIME: Duration = IMPORT_TIMEOUT * 3 / 2
+
+/** `409` while the database is being imported. The caller holds the database's row. */
+internal suspend fun requireNoRunningSync(databaseId: UInt) {
+    val running = SqlText("SELECT count(*) FROM sync_runs WHERE status = 'RUNNING' AND database_id = ").bind(databaseId)
+        .sql(" AND started_at >= ").bind(System.currentTimeMillis() - RUN_LIFETIME.inWholeMilliseconds).long()
+    if (running > 0) throw ConflictException(SYNC_RUNNING)
+}
+
+internal const val SYNC_RUNNING = "An import of this database is already running"

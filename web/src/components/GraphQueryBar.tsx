@@ -1,0 +1,82 @@
+import { useState } from "react";
+import { Badge, Button, Group, Stack, Tooltip } from "@mantine/core";
+import { IconPlayerPlay, IconTerminal2, IconX } from "@tabler/icons-react";
+import { useTranslation } from "react-i18next";
+import { MAX_QUERY_LENGTH } from "../api/queries";
+import type { QueryDiagnostic } from "../utils/queryDiagnostics";
+import CatalogQueryEditor from "./CatalogQueryEditor";
+import ToolbarToggle from "./ToolbarToggle";
+
+/**
+ * The graph's collapsible query section: the shared editor with Run and Clear. `applied` is the query now
+ * narrowing the graph; its badge shows on the toggle even while the section is closed.
+ */
+export default function GraphQueryBar({
+  draft,
+  onChange,
+  applied,
+  onRun,
+  onClear,
+  refused,
+}: {
+  draft: string;
+  onChange: (value: string) => void;
+  applied: string;
+  onRun: () => void;
+  onClear: () => void;
+  refused: QueryDiagnostic[];
+}) {
+  const { t } = useTranslation();
+  // A query that arrived in the address is shown, not hidden behind a toggle.
+  const [open, setOpen] = useState(applied !== "");
+  const canRun = draft.length <= MAX_QUERY_LENGTH;
+  return (
+    <Stack gap="xs">
+      <Group>
+        <ToolbarToggle
+          icon={<IconTerminal2 size={16} />}
+          label={t("graph.query.title")}
+          open={open}
+          onClick={() => setOpen(!open)}
+          controlsId={open ? "graph-query" : undefined}
+          extra={
+            applied !== "" && (
+              <Badge size="sm" variant="light" color="gray" tt="none">
+                {t("graph.query.applied")}
+              </Badge>
+            )
+          }
+        />
+      </Group>
+      {open && (
+        <div id="graph-query">
+          <CatalogQueryEditor
+            value={draft}
+            onChange={onChange}
+            onRun={() => canRun && onRun()}
+            refused={refused}
+            ariaLabel={t("queries.editorLabel")}
+            placeholder={t("queries.placeholder")}
+            actions={
+              <Group gap="xs" wrap="nowrap">
+                <Tooltip label={t("queries.runHint", { key: /Mac/.test(navigator.platform) ? "⌘" : "Ctrl" })}>
+                  <Button leftSection={<IconPlayerPlay size={14} />} onClick={onRun} disabled={!canRun}>
+                    {t("queries.run")}
+                  </Button>
+                </Tooltip>
+                <Button
+                  variant="default"
+                  leftSection={<IconX size={14} />}
+                  onClick={onClear}
+                  disabled={draft === "" && applied === ""}
+                >
+                  {t("graph.query.clear")}
+                </Button>
+              </Group>
+            }
+          />
+        </div>
+      )}
+    </Stack>
+  );
+}

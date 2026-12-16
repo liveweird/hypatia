@@ -1,0 +1,147 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { MantineProvider } from "@mantine/core";
+import { MemoryRouter } from "react-router-dom";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import App from "./App";
+import { APP_VERSION } from "./changelog/version";
+import { mockFetch } from "./test/http";
+
+const TOKEN_KEY = "hypatia.auth.token";
+
+function renderApp(route: string) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <MantineProvider env="test" theme={{ respectReducedMotion: true }}>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[route]}>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </MantineProvider>,
+  );
+}
+
+describe("App shell", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  describe("when authenticated", () => {
+    beforeEach(() => {
+      localStorage.setItem(TOKEN_KEY, "fake-token");
+      // The shell's own requests (the account menu's identity) answer an empty body.
+      vi.stubGlobal("fetch", mockFetch([]));
+    });
+
+    test("renders the brand and the Overview page at /", async () => {
+      renderApp("/");
+      expect(await screen.findByRole("heading", { level: 2, name: "Overview" })).toBeInTheDocument();
+      expect(screen.getByText("Hypatia")).toBeInTheDocument();
+    });
+
+    test("the brand link opens the home page", async () => {
+      renderApp("/changelog");
+      await screen.findByRole("heading", { level: 2, name: "Changelog" }, { timeout: 5000 });
+      expect(screen.getByRole("link", { name: "Hypatia" })).toHaveAttribute("href", "/");
+    });
+
+    test("the navbar shows the version stamp", async () => {
+      renderApp("/");
+      expect(await screen.findByText(new RegExp(`v${APP_VERSION.replace(/\./g, "\\.")}`))).toBeInTheDocument();
+    });
+
+    test("a regular session sees no Administration section, and account items live in the header menu", async () => {
+      renderApp("/");
+      await screen.findByRole("heading", { level: 2, name: "Overview" });
+      expect(screen.queryByRole("group", { name: "Administration" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Change password" })).not.toBeInTheDocument();
+    });
+
+    test("an admin session sees the Administration section with every leaf link addressable", async () => {
+      localStorage.setItem("hypatia.auth.roles", JSON.stringify(["ADMIN"]));
+      renderApp("/");
+      // Sections are labelled groups, never toggles — every leaf is in the DOM immediately.
+      const admin = await screen.findByRole("group", { name: "Administration" });
+      expect(within(admin).getByRole("link", { name: "Users" })).toHaveAttribute("href", "/users");
+      expect(within(admin).getByRole("link", { name: "Feature flags" })).toHaveAttribute("href", "/feature-flags");
+      expect(within(admin).getByRole("link", { name: "Integration clients" })).toHaveAttribute(
+        "href",
+        "/integration-clients",
+      );
+      expect(screen.queryByRole("button", { name: "Administration" })).not.toBeInTheDocument();
+    });
+
+    test("the account menu holds the Changelog link; the stamp links there and the trigger carries the dot", async () => {
+      const user = userEvent.setup();
+      renderApp("/");
+      expect(await screen.findByTitle("Build version")).toHaveAttribute("href", "/changelog");
+      // The what's-new dot rides the account-menu trigger while the version is unseen.
+      expect(screen.getByTitle("What's new")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /Account menu$/ }));
+      expect(await screen.findByRole("menuitem", { name: /Changelog/ })).toHaveAttribute("href", "/changelog");
+    });
+
+    test("opening the changelog clears the what's-new dot immediately", async () => {
+      const user = userEvent.setup();
+      renderApp("/");
+      await user.click(await screen.findByRole("button", { name: /Account menu$/ }));
+      await user.click(await screen.findByRole("menuitem", { name: /Changelog/ }));
+      // Explicit timeout — the Changelog chunk is lazy.
+      expect(
+        await screen.findByRole("heading", { level: 2, name: "Changelog" }, { timeout: 5000 }),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByTitle("What's new")).not.toBeInTheDocument());
+      expect(JSON.parse(localStorage.getItem("hypatia.changelog")!)).toEqual({
+        seenVersion: APP_VERSION,
+      });
+    });
+
+    test("shows no dot when the current version was already seen", async () => {
+      localStorage.setItem("hypatia.changelog", JSON.stringify({ seenVersion: APP_VERSION }));
+      renderApp("/");
+      await screen.findByRole("heading", { level: 2, name: "Overview" });
+      expect(screen.queryByTitle("What's new")).not.toBeInTheDocument();
+    });
+
+    test("an unmatched URL renders the not-found page inside the shell", async () => {
+      renderApp("/definitely/not-a-page");
+      expect(
+        await screen.findByRole("heading", { level: 2, name: "Page not found" }),
+      ).toBeInTheDocument();
+      // The Shell mounted around it — an unmatched URL must never render a blank document.
+      expect(screen.getByText("Hypatia")).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Back to home" })).toHaveAttribute("href", "/");
+    });
+
+    test("logout clears the session and lands on the login page", async () => {
+      const user = userEvent.setup();
+      renderApp("/");
+      await user.click(await screen.findByRole("button", { name: /Account menu$/ }));
+      await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));
+      await waitFor(() => expect(localStorage.getItem(TOKEN_KEY)).toBeNull());
+      expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+      // The signed-out banner rides the flagSignedOut() handoff.
+      expect(screen.getByText("You've been signed out.")).toBeInTheDocument();
+    });
+  });
+
+  describe("when not authenticated", () => {
+    test("a protected route redirects to the login page", async () => {
+      vi.stubGlobal("fetch", vi.fn());
+      renderApp("/");
+      expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    });
+
+    test("the login page renders directly at /login", async () => {
+      vi.stubGlobal("fetch", vi.fn());
+      renderApp("/login");
+      expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+      expect(screen.getByText("Hypatia")).toBeInTheDocument();
+    });
+  });
+});

@@ -1,0 +1,456 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { screen, waitFor, within } from "@testing-library/react";
+import { Route, Routes } from "react-router-dom";
+import AssetPage from "./AssetPage";
+import { asset, column, event, link, page, ref } from "../test/assetFixtures";
+import { classification, classificationRef } from "../test/databaseFixtures";
+import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
+import { renderWithProviders } from "../test/render";
+
+const COUNTS = { references: 0, referencedBy: 0, derivedFrom: 0, feeds: 0, duplicates: 0 };
+
+function detail(a = asset(), keys: Array<{ kind: "PRIMARY_KEY"; name: string; columns: string[]; definition: null }> = []) {
+  return jsonResponse(200, { asset: a, keys, linkCounts: COUNTS });
+}
+
+type Options = {
+  subject?: ReturnType<typeof asset>;
+  links?: ReturnType<typeof link>[];
+  events?: ReturnType<typeof event>[];
+  extra?: MockRoute[];
+};
+
+function setup({ subject = asset(), links = [], events = [], extra = [] }: Options = {}) {
+  const id = subject.id;
+  const fetchMock = mockFetch([
+    ...extra,
+    { match: `/api/v1/assets/${id}`, respond: () => detail(subject, [{ kind: "PRIMARY_KEY", name: "invoices_pkey", columns: ["id"], definition: null }]) },
+    { match: `/api/v1/assets/${id}/links`, respond: () => jsonResponse(200, { items: links, truncated: false }) },
+    { match: `/api/v1/assets/${id}/events`, respond: () => jsonResponse(200, page(events)) },
+    { match: `/api/v1/assets/${id}/duplicate-candidates`, respond: { status: 200, body: { items: [] } } },
+    { match: "/api/v1/assets", respond: () => jsonResponse(200, page([column({ name: "id", dataType: "bigint", inPrimaryKey: true })])) },
+    { match: "/api/v1/classifications", respond: { status: 200, body: { items: [classification(), classification({ id: 2, key: "pci", name: "PCI DSS" })] } } },
+  ]);
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function renderPage(id = 10) {
+  return renderWithProviders(
+    <Routes>
+      <Route path="/assets/:id" element={<AssetPage />} />
+    </Routes>,
+    { route: `/assets/${id}` },
+  );
+}
+const bodyOf = (fetchMock: ReturnType<typeof setup>, method: string, path: string) => {
+  const call = fetchMock.mock.calls.find(([url, init]) => String(url) === path && init?.method === method);
+  return call ? (JSON.parse(String(call[1]?.body)) as Record<string, unknown>) : undefined;
+};
+
+describe("Asset page", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("a table shows its breadcrumb, facts, columns, keys and a link to the graph", async () => {
+    setup({ subject: asset({ description: "All **invoices**" }) });
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 2, name: "invoices" })).toBeInTheDocument();
+    const crumbs = screen.getByRole("navigation", { name: "Where this asset sits" });
+    expect(within(crumbs).getByRole("link", { name: "billing" })).toHaveAttribute("href", "/databases/1");
+    expect(within(crumbs).getByRole("link", { name: "public" })).toHaveAttribute("href", "/assets/5");
+    expect(screen.getByRole("link", { name: "Show in graph" })).toHaveAttribute("href", "/graph?focusId=10");
+    expect(screen.getByText("invoices", { selector: "strong" })).toBeInTheDocument();
+    expect(await screen.findByRole("table", { name: "Columns" })).toBeInTheDocument();
+    expect(await screen.findByRole("table", { name: "Keys and indexes" })).toBeInTheDocument();
+    expect(screen.getByText("invoices_pkey")).toBeInTheDocument();
+  });
+
+  test("an asset that does not exist says so", async () => {
+    vi.stubGlobal("fetch", mockFetch([{ match: "/api/v1/assets/10", respond: { status: 404, body: { title: "Not found" } } }]));
+    renderPage();
+    expect(await screen.findByText(/does not exist/)).toBeInTheDocument();
+  });
+
+  test("a removed asset reads as such", async () => {
+    setup({ subject: asset({ state: "REMOVED" }) });
+    renderPage();
+    expect(await screen.findByText("Gone from the database")).toBeInTheDocument();
+  });
+
+  test("edit mode saves the fields with the revision it read, and leaves edit mode", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup({
+      subject: asset({ revision: 7, classifications: [classificationRef()], description: "old" }),
+      extra: [{ method: "PUT", match: "/api/v1/assets/10/metadata", respond: new Response(null, { status: 204 }) }],
+    });
+    renderPage();
+    await screen.findByText("old");
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const description = screen.getByRole("textbox", { name: "Description" });
+    await user.clear(description);
+    await user.type(description, "new text");
+    await user.click(screen.getByRole("combobox", { name: "Data origin" }));
+    await user.click(await screen.findByRole("option", { name: "File import" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")).toBeDefined());
+    expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")).toEqual({
+      description: "new text",
+      origin: "FILE_IMPORT",
+      originNote: null,
+      classificationIds: [1],
+      revision: 7,
+    });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument());
+  });
+
+  test("cancel leaves edit mode without saving", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  });
+
+  test("a 409 offers to load the latest version and keeps what was typed", async () => {
+    const user = userEvent.setup();
+    let latest = asset({ revision: 7, description: "old" });
+    const putBodies: Array<{ revision: number; description: string }> = [];
+    const fetchMock = setup({
+      subject: latest,
+      extra: [
+        {
+          method: "PUT",
+          match: "/api/v1/assets/10/metadata",
+          respond: (_url, init) => {
+            const body = JSON.parse(String(init?.body)) as { revision: number; description: string };
+            putBodies.push(body);
+            return body.revision === 7 ? jsonResponse(409, { title: "Conflict" }) : new Response(null, { status: 204 });
+          },
+        },
+        { match: "/api/v1/assets/10", respond: () => detail(latest) },
+      ],
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const description = screen.getByRole("textbox", { name: "Description" });
+    await user.clear(description);
+    await user.type(description, "mine");
+    latest = asset({ revision: 8, description: "theirs" });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Somebody saved this asset while you were editing it.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Load the latest version" }));
+    expect(await screen.findByText("Latest version loaded")).toBeInTheDocument();
+    expect(screen.getByText("theirs")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("mine");
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(putBodies).toHaveLength(2));
+    expect(putBodies[1]).toMatchObject({ revision: 8, description: "mine" });
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
+  test("links are grouped by how they read from this asset; those from the database cannot be edited", async () => {
+    setup({
+      links: [
+        link({ id: 1 }),
+        link({
+          id: 2,
+          source: ref({ id: 12, kind: "TABLE", name: "payments", path: "billing.public.payments", tableId: null }),
+          target: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }),
+          provenance: "DATABASE",
+          constraintName: "payments_invoice_fk",
+        }),
+        link({
+          id: 3,
+          kind: "DERIVED_FROM",
+          transformation: "AGGREGATED",
+          note: "Monthly roll-up",
+          source: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }),
+          target: ref({ id: 13, kind: "TABLE", name: "raw", path: "billing.raw.events", tableId: null }),
+        }),
+      ],
+    });
+    renderPage();
+    const card = (await screen.findByRole("heading", { name: "Relationships" })).closest("div[class*=Paper]") as HTMLElement;
+    expect(await within(card).findByText("References")).toBeInTheDocument();
+    expect(within(card).getByText("Referenced by")).toBeInTheDocument();
+    expect(within(card).getByText("Derives from")).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "billing.public.customers" })).toHaveAttribute("href", "/assets/11");
+    expect(within(card).getByText("Aggregated")).toBeInTheDocument();
+    expect(within(card).getByText("Monthly roll-up")).toBeInTheDocument();
+    expect(within(card).getByText(/constraint payments_invoice_fk/)).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Operations for billing.public.customers" })).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "Operations for billing.public.payments" })).not.toBeInTheDocument();
+  });
+
+  test("a link entered by a person can be deleted after confirming", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup({
+      links: [link({ id: 1 })],
+      extra: [{ method: "DELETE", match: "/api/v1/links/1", respond: new Response(null, { status: 204 }) }],
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Operations for billing.public.customers" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/billing.public.invoices and billing.public.customers/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url) === "/api/v1/links/1" && init?.method === "DELETE")).toBe(true));
+  });
+
+  test("adding a link sends its kind, direction and the other asset", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup({
+      extra: [
+        { method: "POST", match: "/api/v1/links", respond: { status: 201, body: link({ id: 5 }) } },
+        {
+          match: /\/api\/v1\/assets\?.*kind=TABLE.*q=cust/,
+          respond: { status: 200, body: page([asset({ id: 11, name: "customers", path: "billing.public.customers" })]) },
+        },
+      ],
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Add a link" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("combobox", { name: "This asset" }));
+    await user.click(await screen.findByRole("option", { name: "Feeds" }));
+    await user.click(within(dialog).getByRole("combobox", { name: /Other asset/ }));
+    await user.type(within(dialog).getByRole("combobox", { name: /Other asset/ }), "cust");
+    await user.click(await screen.findByRole("option", { name: "billing.public.customers" }, { timeout: 2000 }));
+    await user.click(within(dialog).getByRole("combobox", { name: "What happens to the data" }));
+    await user.click(await screen.findByRole("option", { name: "Transformed" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/v1/links")).toBeDefined());
+    expect(bodyOf(fetchMock, "POST", "/api/v1/links")).toEqual({
+      kind: "DERIVED_FROM",
+      sourceId: 11,
+      targetId: 10,
+      transformation: "TRANSFORMED",
+      note: null,
+    });
+  });
+
+  test("a column lists possible duplicates and marks one", async () => {
+    const user = userEvent.setup();
+    const subject = column({ id: 20 });
+    const fetchMock = setup({
+      subject,
+      extra: [
+        {
+          match: "/api/v1/assets/20/duplicate-candidates",
+          respond: {
+            status: 200,
+            body: { items: [column({ id: 31, path: "billing.public.customers.email", tableName: "customers" })] },
+          },
+        },
+        { method: "POST", match: "/api/v1/links", respond: { status: 201, body: link({ id: 6, kind: "DUPLICATES" }) } },
+      ],
+    });
+    renderPage(20);
+    await user.click(await screen.findByRole("button", { name: "Mark as duplicate: billing.public.customers.email" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/v1/links")).toBeDefined());
+    expect(bodyOf(fetchMock, "POST", "/api/v1/links")).toEqual({ kind: "DUPLICATES", sourceId: 20, targetId: 31 });
+  });
+
+  test("a duplicate that is already linked shows the conflict", async () => {
+    const user = userEvent.setup();
+    setup({
+      subject: column({ id: 20 }),
+      extra: [
+        {
+          match: "/api/v1/assets/20/duplicate-candidates",
+          respond: { status: 200, body: { items: [column({ id: 31, path: "billing.public.customers.email" })] } },
+        },
+        { method: "POST", match: "/api/v1/links", respond: { status: 409, body: { title: "Conflict" } } },
+      ],
+    });
+    renderPage(20);
+    await user.click(await screen.findByRole("button", { name: /^Mark as duplicate: / }));
+    expect(await screen.findByText(/already linked this way/)).toBeInTheDocument();
+  });
+
+  test("history names foreign keys and view sources, and a rename across schemas reads schema.table", async () => {
+    setup({
+      events: [
+        event({
+          id: 1,
+          type: "STRUCTURE_CHANGED",
+          params: {
+            changed: "keys,references,derivedFrom",
+            "keys.added": "orders_pkey",
+            "references.added": "orders_customer_fk",
+            "references.removed": "orders_old_fk",
+            "derivedFrom.added": "public.orders, public.customers",
+          },
+        }),
+        event({ id: 2, type: "RENAMED", params: { "name.from": "public.bills", "name.to": "archive.invoices" } }),
+      ],
+    });
+    renderPage();
+    expect(await screen.findByText("Structure changed: Keys, Foreign keys, Reads from")).toBeInTheDocument();
+    expect(screen.getByText("Keys: added orders_pkey")).toBeInTheDocument();
+    expect(screen.getByText("Foreign keys: added orders_customer_fk, removed orders_old_fk")).toBeInTheDocument();
+    expect(screen.getByText("Reads from: added public.orders, public.customers")).toBeInTheDocument();
+    expect(screen.getByText("Renamed from public.bills to archive.invoices")).toBeInTheDocument();
+  });
+
+  describe("unsaved edits", () => {
+    const beforeUnload = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    test("a reload or a closed tab is held while the typed values differ from what was read, and only then", async () => {
+      const user = userEvent.setup();
+      setup({ subject: asset({ description: "old" }) });
+      renderPage();
+      await screen.findByText("old");
+      expect(beforeUnload()).toBe(false);
+
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      expect(beforeUnload()).toBe(false);
+      await user.type(screen.getByRole("textbox", { name: "Description" }), "!");
+      expect(beforeUnload()).toBe(true);
+
+      await user.type(screen.getByRole("textbox", { name: "Description" }), "{Backspace}");
+      expect(beforeUnload()).toBe(false);
+
+      await user.type(screen.getByRole("textbox", { name: "Description" }), "?");
+      expect(beforeUnload()).toBe(true);
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(beforeUnload()).toBe(false);
+    });
+
+    test("after a save nothing is held", async () => {
+      const user = userEvent.setup();
+      setup({
+        subject: asset({ description: "old" }),
+        extra: [{ method: "PUT", match: "/api/v1/assets/10/metadata", respond: new Response(null, { status: 204 }) }],
+      });
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.type(screen.getByRole("textbox", { name: "Description" }), "!");
+      expect(beforeUnload()).toBe(true);
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument());
+      expect(beforeUnload()).toBe(false);
+    });
+  });
+
+  describe("the classification picker", () => {
+    test("is disabled with a loading state until the registry is there, and names the asset's own classifications meanwhile", async () => {
+      const user = userEvent.setup();
+      const pending: Array<(response: Response) => void> = [];
+      setup({
+        subject: asset({ classifications: [classificationRef()] }),
+        extra: [{ match: "/api/v1/classifications", respond: () => new Promise<Response>((resolve) => pending.push(resolve)) }],
+      });
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      const picker = screen.getByRole("combobox", { name: "Classifications" });
+      expect(picker).toBeDisabled();
+      expect(screen.getByRole("status", { name: "Loading…" })).toBeInTheDocument();
+      expect(screen.getByText("GDPR", { selector: ".mantine-MultiSelect-pill span, .mantine-Pill-label" })).toBeInTheDocument();
+
+      pending.forEach((resolve) => resolve(jsonResponse(200, { items: [classification()] })));
+      await waitFor(() => expect(screen.getByRole("combobox", { name: "Classifications" })).toBeEnabled());
+      expect(screen.queryByRole("status", { name: "Loading…" })).not.toBeInTheDocument();
+    });
+
+    test("stays disabled and shows the error when the registry cannot be loaded", async () => {
+      const user = userEvent.setup();
+      setup({
+        subject: asset({ classifications: [classificationRef()] }),
+        extra: [{ match: "/api/v1/classifications", respond: { status: 500, body: { title: "Boom", status: 500 } } }],
+      });
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      expect(await screen.findByText("The classifications could not be loaded")).toBeInTheDocument();
+      expect(screen.getByText("Load failed (500)")).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: "Classifications" })).toBeDisabled();
+      expect(screen.queryByRole("status", { name: "Loading…" })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("the children of an asset", () => {
+    const childRequests = (fetchMock: ReturnType<typeof setup>) =>
+      fetchMock.mock.calls.map(([url]) => new URL(String(url), "http://x")).filter((url) => url.pathname === "/api/v1/assets" && url.searchParams.has("parentId"));
+
+    test("an asset gone from its database lists its removed children, which read as removed", async () => {
+      const fetchMock = setup({
+        subject: asset({ state: "REMOVED" }),
+        extra: [
+          {
+            match: "/api/v1/assets",
+            respond: (url) =>
+              jsonResponse(200, page(new URL(url, "http://x").searchParams.get("state") === "REMOVED" ? [column({ id: 21, name: "email", state: "REMOVED" })] : [])),
+          },
+        ],
+      });
+      renderPage();
+      const row = (await screen.findByRole("link", { name: "email" })).closest("tr")!;
+      expect(within(row).getByText("Gone from the database")).toBeInTheDocument();
+      expect(childRequests(fetchMock).every((url) => url.searchParams.get("state") === "REMOVED")).toBe(true);
+    });
+
+    test("an active asset asks for the default (active) children", async () => {
+      const fetchMock = setup();
+      renderPage();
+      await screen.findByRole("table", { name: "Columns" });
+      expect(childRequests(fetchMock).length).toBeGreaterThan(0);
+      expect(childRequests(fetchMock).every((url) => !url.searchParams.has("state"))).toBe(true);
+    });
+  });
+
+  test("the operations of two links whose other ends share a name are told apart by the path", async () => {
+    setup({
+      links: [
+        link({ id: 1, target: ref({ id: 11, kind: "COLUMN", name: "id", path: "billing.public.customers.id", tableId: 5 }) }),
+        link({ id: 2, target: ref({ id: 12, kind: "COLUMN", name: "id", path: "billing.public.payments.id", tableId: 6 }) }),
+      ],
+    });
+    renderPage();
+    expect(await screen.findByRole("button", { name: "Operations for billing.public.customers.id" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Operations for billing.public.payments.id" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Operations for id" })).not.toBeInTheDocument();
+  });
+
+  test("history is rendered as sentences in the viewer's language", async () => {
+    setup({
+      events: [
+        event({ id: 1, type: "RENAMED", params: { "name.from": "bills", "name.to": "invoices" } }),
+        event({
+          id: 2,
+          type: "METADATA_CHANGED",
+          params: { changed: "origin,classifications,description", "origin.from": "", "origin.to": "FILE_IMPORT", "classifications.added": "gdpr" },
+        }),
+        event({
+          id: 3,
+          type: "LINK_ADDED",
+          byAgent: true,
+          params: { kind: "REFERENCES", direction: "OUT", other: "billing.public.customers", otherId: "11" },
+        }),
+        event({ id: 4, type: "REMOVED" }),
+      ],
+    });
+    renderPage();
+    expect(await screen.findByText("Renamed from bills to invoices")).toBeInTheDocument();
+    expect(screen.getByText("Metadata changed: Data origin, Classifications, Description")).toBeInTheDocument();
+    expect(screen.getByText("Data origin: File import")).toBeInTheDocument();
+    expect(screen.getByText("Classifications: added gdpr")).toBeInTheDocument();
+    expect(screen.getByText("Link added (references)")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "billing.public.customers" })).toHaveAttribute("href", "/assets/11");
+    expect(screen.getByText(/Alice Admin via an agent/)).toBeInTheDocument();
+    expect(screen.getByText("Gone from the database", { selector: ".mantine-Timeline-itemTitle" })).toBeInTheDocument();
+  });
+});

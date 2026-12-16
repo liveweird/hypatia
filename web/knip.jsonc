@@ -1,0 +1,5 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // Consumed by the Spectral CLI, which no source file imports.
+  "ignoreDependencies": ["ajv"]
+}

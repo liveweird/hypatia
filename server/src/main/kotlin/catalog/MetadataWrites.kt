@@ -1,0 +1,140 @@
+package ch.nokillswit.catalog
+
+import ch.nokillswit.authz.ConflictException
+import ch.nokillswit.authz.NotFoundException
+import ch.nokillswit.infra.db.EventLog
+import ch.nokillswit.infra.db.FieldChange
+import ch.nokillswit.infra.db.Leaf
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.changeFor
+import ch.nokillswit.infra.db.encodeChanges
+import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.insertRows
+import ch.nokillswit.infra.db.int
+import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.quantizedForInList
+import ch.nokillswit.infra.db.text
+import ch.nokillswit.infra.db.textOrNull
+import io.ktor.server.plugins.BadRequestException
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.r2dbc.deleteWhere
+import org.jetbrains.exposed.v1.r2dbc.update
+
+/**
+ * Keeps an import and everybody else apart: a schema import and the removal of a database hold the database's row FOR UPDATE, and
+ * every other write to its assets or their links holds it FOR SHARE, taken first and in id order. So an import never meets
+ * a half-made edit, two writers never deadlock on asset rows, and people still edit side by side.
+ */
+internal suspend fun shareDatabasesOf(assetIds: Collection<UInt>) {
+    SqlText("SELECT d.id FROM databases d WHERE d.id IN (SELECT a.database_id FROM assets a WHERE a.id = ").bindAnyId(assetIds)
+        .sql(") ORDER BY d.id FOR SHARE").rows { it.id("id") }
+}
+
+/**
+ * Taken to the end of the transaction, after the database's own row, by whoever changes links between databases without holding
+ * both of them: an import that settles which links are active, and the removal of a database.
+ */
+internal suspend fun lockCrossDatabaseLinks() {
+    SqlText("SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext('hypatia.asset_links'))").rows { it.int("locked") }
+}
+
+private class StoredMetadata(val metadata: AssetMetadata, val revision: Long)
+
+/**
+ * Applies [next] to the metadata of every asset in [assetIds], in the caller's transaction, and records one history event per
+ * asset that really changed. Returns the ids of those. `404` names an unknown asset, `400` an unknown classification, `409` an
+ * asset whose revision is no longer [expectedRevision].
+ */
+internal suspend fun changeMetadata(
+    events: EventLog,
+    assetIds: Collection<UInt>,
+    actingUserId: UInt,
+    expectedRevision: Long? = null,
+    next: (UInt, AssetMetadata) -> AssetMetadata,
+): Set<UInt> {
+    shareDatabasesOf(assetIds)
+    val stored = lockMetadata(assetIds)
+    assetIds.firstOrNull { it !in stored }?.let { throw NotFoundException("Asset $it not found") }
+    if (expectedRevision != null && stored.values.any { it.revision != expectedRevision }) {
+        throw ConflictException("Somebody changed this asset in the meantime")
+    }
+    val wanted = stored.mapValues { (id, before) -> next(id, before.metadata) }
+        .filter { (id, after) -> after != stored.getValue(id).metadata }
+    if (wanted.isEmpty()) return emptySet()
+    wanted.values.forEach { requireClassificationCount(it.classificationIds.size) }
+    val keys = classificationKeys(
+        wanted.flatMapTo(HashSet()) { (id, after) -> after.classificationIds + stored.getValue(id).metadata.classificationIds },
+    )
+    val now = System.currentTimeMillis()
+    for ((id, after) in wanted) {
+        val before = stored.getValue(id)
+        writeMetadata(id, before, after, actingUserId, now)
+        val changes = encodeChanges(changes(before.metadata, after, keys))
+        events.createInTransaction(id, actingUserId, AssetEventType.METADATA_CHANGED.name, changes)
+    }
+    return wanted.keys
+}
+
+private suspend fun lockMetadata(assetIds: Collection<UInt>): Map<UInt, StoredMetadata> {
+    val own = SqlText("SELECT asset_id, classification_id FROM asset_classifications WHERE asset_id = ").bindAnyId(assetIds)
+    // NO KEY, so that a link being added to one of them, which shares their keys in an order of its own, never waits for this.
+    val rows = SqlText("SELECT id, description, origin, origin_note, revision FROM assets WHERE state <> 'DELETED' AND id = ")
+        .bindAnyId(assetIds).sql(" ORDER BY id FOR NO KEY UPDATE").rows { row ->
+            row.id("id") to StoredMetadata(
+                AssetMetadata(
+                    description = row.textOrNull("description"),
+                    origin = row.textOrNull("origin")?.let(DataOrigin::valueOf),
+                    originNote = row.textOrNull("origin_note"),
+                    classificationIds = emptySet(),
+                ),
+                row.long("revision"),
+            )
+        }
+    // Read after the rows are locked: an edit that was ahead of this one has committed its classifications by now.
+    val classificationIds = own.rows { it.id("asset_id") to it.id("classification_id") }.groupBy({ it.first }, { it.second })
+    return rows.associate { (id, row) ->
+        id to StoredMetadata(row.metadata.copy(classificationIds = classificationIds[id].orEmpty().toSet()), row.revision)
+    }
+}
+
+/** The keys of [ids], which are held until commit so that no classification is deleted while it is being given out. */
+private suspend fun classificationKeys(ids: Set<UInt>): Map<UInt, String> {
+    if (ids.isEmpty()) return emptyMap()
+    val keys = SqlText("SELECT id, key FROM classifications WHERE NOT marked_as_deleted AND id = ").bindAnyId(ids)
+        .sql(" ORDER BY id FOR SHARE").rows { it.id("id") to it.text("key") }.toMap()
+    ids.firstOrNull { it !in keys }?.let { throw BadRequestException("Unknown classification: $it") }
+    return keys
+}
+
+private suspend fun writeMetadata(id: UInt, before: StoredMetadata, after: AssetMetadata, actingUserId: UInt, now: Long) {
+    Assets.update({ Assets.id eq id }) {
+        it[description] = after.description
+        it[origin] = after.origin
+        it[originNote] = after.originNote
+        it[annotatedBy] = actingUserId
+        it[annotatedAt] = now
+        it[Assets.revision] = before.revision + 1
+    }
+    val removed = before.metadata.classificationIds - after.classificationIds
+    if (removed.isNotEmpty()) {
+        AssetClassifications.deleteWhere { (assetId eq id) and (classificationId inList removed.quantizedForInList()) }
+    }
+    AssetClassifications.insertRows(after.classificationIds - before.metadata.classificationIds) {
+        this[AssetClassifications.assetId] = id
+        this[AssetClassifications.classificationId] = it
+        this[AssetClassifications.addedBy] = actingUserId
+        this[AssetClassifications.addedAt] = now
+    }
+}
+
+private fun changes(before: AssetMetadata, after: AssetMetadata, keys: Map<UInt, String>): List<FieldChange> {
+    fun classifications(metadata: AssetMetadata) = Leaf.Items(metadata.classificationIds.map(keys::getValue).sorted())
+    return listOfNotNull(
+        changeFor("description", before.description?.let(Leaf::Opaque), after.description?.let(Leaf::Opaque)),
+        changeFor("origin", before.origin?.let { Leaf.Scalar(it.name) }, after.origin?.let { Leaf.Scalar(it.name) }),
+        changeFor("originNote", before.originNote?.let(Leaf::Opaque), after.originNote?.let(Leaf::Opaque)),
+        changeFor("classifications", classifications(before), classifications(after)),
+    )
+}

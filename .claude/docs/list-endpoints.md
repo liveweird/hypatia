@@ -1,0 +1,60 @@
+### List endpoint conventions
+
+The generic rules are owned by `api-guidelines/API-GUIDELINES.md`; cite the rule IDs (API-LIST-*). The package that enforces them
+is `server/src/main/kotlin/infra/paging/` (`Paging.kt`, `QueryParams.kt`, `PageResponse.kt`). Summary of what the code does:
+
+- **Offset paging.** `page` (1-based, at least 1) and `pageSize` (default `DEFAULT_PAGE_SIZE` 20, at most `MAX_PAGE_SIZE` 100);
+  anything else is `400`. The response is `PageResponse`: `{items, page, pageSize, total}`. `total` counts after the filters and
+  before the page, and the count and the page rows are read on one predicate in one transaction, so they agree. A page past the
+  end is empty, never an error. Cursor paging is not used.
+- **Sorting.** `sort=field` or `sort=-field`, comma-separated, checked against a per-endpoint whitelist (`400` on an unknown field,
+  an empty field or a repeated `sort`). `id` ascending is always appended as the last tiebreaker unless `id` is already sorted on,
+  so a page boundary is deterministic. The sorting whitelist and the SQL ordering map are two lists in the same file and must
+  agree: a whitelisted field without an expression is a programming error, not a `400`.
+- **Filters.** Equality on the field's own name, camelCase. Booleans are strictly `true`/`false`, enums are exact constant names
+  (`400` lists the allowed values), ids are non-negative integers. A blank value counts as absent. A repeated key is a `400`
+  (`singleValue`), except for a parameter whose documented meaning is any-of, read through `repeatedValues` (today only the asset
+  `classification` filter). Dependent filters are decided together (`feature` and `featureEnabled` on the users list).
+- **Free text.** `q` is a case- and accent-insensitive substring, at most 200 characters (`searchText`). Both sides go through
+  PostgreSQL `unaccent` and `lower` (`containsNormalized`, `infra/db/Sql.kt`), and LIKE metacharacters are escaped, so the
+  folding rules cannot drift between the query and the stored text. The asset search splits on whitespace into at most ten words;
+  every word must match the name, the description or the database comment.
+- **Naming and contract.** `Page`, `PageSize` and `Sort` are shared `#/components/parameters` in `documentation.yaml`, referenced
+  from every list path; each list has one `*Page` schema. The sortable and filterable fields are documented on the path.
+
+**Implementation shape.** A route calls `call.parsePaging(sortable, defaultSort)`; a service runs `count(*)` and the page rows
+against one shared predicate (Exposed `applyPaging(paging, columns)` or, for hand-written SQL, `SqlText.page(paging)`), and returns
+`paging.toPage(items, total)`. Expensive per-row facts (child counts, inherited classifications) are computed for the page's ids
+only, after the page is chosen. Callers that already hold numbers (an MCP tool's arguments) use `validatedPage`, which speaks the
+same messages.
+
+#### Endpoints
+
+| Endpoint | Sortable (default) | Filters |
+|---|---|---|
+| `GET /api/v1/assets` | `path` (default), `id`, `name`, `position`, `rowEstimate`, `dataType`, `byteLength`, `annotatedAt` | `kind` (default `TABLE`), `state` (`ACTIVE` default or `REMOVED`), `q`, `databaseId`, `schemaId`, `tableId`, `parentId`, `classification` (repeatable, any-of), `unclassified`, `origin`, `described`, `tableType`, `linked`, `dataType` |
+| `GET /api/v1/databases` | `id`, `name` (default), `engine` | `q` (name), `engine` |
+| `GET /api/v1/databases/{id}/sync-runs` | `id` (default, descending) | none |
+| `GET /api/v1/assets/{id}/events` | `id`, `timestamp` (default, newest first with a descending `id` tiebreaker) | none |
+| `GET /api/v1/saved-queries` | `id`, `name` (default), `updatedAt` | none; the caller's own plus everyone's PUBLIC queries |
+| `GET /api/v1/users` (ADMIN) | `id`, `name`, `email` | `name`, `email`, `role`, `feature` with `featureEnabled` |
+| `GET /api/v1/integration-clients` (ADMIN) | `id` | none |
+| `GET /api/v1/duplicate-candidates` | none (a `sort` is `400`; largest group first) | `q`, `databaseId` |
+| `POST /api/v1/query` | none; always by path | `page` and `pageSize` travel in the request body |
+
+The asset filters are shared with the graph (`AssetFilter.kt`): the list and `GET /api/v1/graph` read the same
+`q`, `databaseId`, `schemaId`, `classification`, `unclassified`, `origin`, `described` and `tableType` parameters, and the graph's
+nodes are the rows the list would return for them. A classification filter matches an asset that carries the classification itself
+or inherits it from its table, schema or database, or, for a table, through one of its columns (`classified()`); `origin` matches
+likewise through a table's columns. Which of these facts exist and what they mean is in [catalog-model.md](catalog-model.md).
+
+Unpaged on purpose: `GET /api/v1/classifications` (a short curated registry), `GET /api/v1/assets/{id}/links`, `GET /api/v1/graph`
+(at most `MAX_GRAPH_NODES` nodes, depth at most `MAX_GRAPH_DEPTH`, and a `truncated` flag), `GET /api/v1/overview`, `GET /api/v1/query/vocabulary`. A new unpaged list states
+its bound in the contract; an unbounded one is paged.
+
+The query language filters through its own text, not through list parameters: [query-language.md](query-language.md).
+
+**A new list endpoint** declares its sort whitelist and default, its filters (each a typed parser from `QueryParams.kt`), reads
+count and rows in one transaction, registers the shared `Page`/`PageSize`/`Sort` parameters in the contract, and ships a test for
+the `400` paths (page 0, page size 101, unknown sort field, repeated scalar key, blank filter), the default order and a
+page boundary.

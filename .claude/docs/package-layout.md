@@ -1,0 +1,56 @@
+### Package layout
+
+The map of `server/src/main/kotlin/`. Read it before adding, splitting or moving a server feature. Files sit flat under `<area>/` but declare `package ch.nokillswit.<area>` (no `ch/nokillswit` directory nesting; `config/detekt/detekt.yml` switches `InvalidPackageDeclaration` off for it). The domain (assets, links, classifications, sync) is in `.claude/docs/catalog-model.md`; the query language is in `.claude/docs/query-language.md`.
+
+```
+main.kt            delegates to Ktor's EngineMain; the app is wired in server/src/main/resources/application.yaml
+plugins/           cross-cutting Ktor wiring, one configureXxx per concern: Http, JsonShapeLimit, SecurityHeaders,
+                   Monitoring, Serialization, Security (JWT, fail-closed secret check), ErrorHandling (RFC 7807),
+                   OpenTelemetry, AutoHeadResponse, Resources, Health (/healthz, /readyz), Routing (SPA catch-all),
+                   RequestPath (the one normalized path form), ResponseEncoding
+audit/             audit(event, fields...): AUDIT-marked structured logs (observability.md)
+authz/             CallerPrincipal, requireAdmin / requireSelfOrAdmin / requireFeatureEnabled, the typed exceptions
+                   the error handler maps to 401/403/404/409/429
+auth/              login, refresh, logout, MFA by email, password reset, login/reset throttles, token blocklist
+auth/sso/          optional OIDC sign-in (SSO_ENABLED); its own bounded HTTP client lives in infra/fetch
+users/             accounts: ADMIN user management, own password and language, feature flags, SSO links
+catalog/           the catalog domain, and the template for a new feature (below): databases, assets, links,
+                   classifications, graph, overview, duplicate candidates, metadata writes
+connectors/        read the STRUCTURE of a live database: PostgresConnector (JDBC), ClickHouseConnector (HTTP),
+                   the engine-neutral SchemaSnapshot, TypeFacts, limits (SchemaLimits)
+sync/              schema imports: SyncService (runs, permits, timeouts), SyncPlan (pure diff of a snapshot against the
+                   stored catalog), SyncWrites (the one write transaction), SchemaDocument (validation of an uploaded
+                   schema), SyncRuns (the run records)
+query/             the query language: lexer, parser, AST, binder, SQL compiler, vocabulary, suggestions,
+                   QueryService (read-only run under a budget), saved queries
+integration/       the machine API: MCP over HTTP at /integration/mcp, integration-client keys (admin routes under
+                   /api/v1/integration-clients), per-client limits, body scan, the read and write tools
+infra/Failures.kt  catchingFailures: the cancellation-safe catch
+infra/db/          Flyway bootstrap, the R2DBC pool and composition root (Database.kt publishes every service into
+                   Application.attributes), statement-timeout cache, response deadline, seed-admin bootstrap, Sql.kt /
+                   SqlText.kt (query builders and folding helpers), InListQuantization, MultiRowInsert, JsonParams,
+                   EventLog + EventChanges (history tables), Locking (lockingTransaction)
+infra/crypto/      FieldCipher (AES-256-GCM for stored secrets) and the key check at boot
+infra/mail/        Mailer (smtp / log / disabled transport) and localized text
+infra/paging/      PageRequest, parsePaging, PageResponse, strict query-parameter readers
+infra/validation/  sanitizeSingleLine and friends, InvalidPayloadException, JsonShapeScan
+infra/concurrency/ BoundedExecution (awaitBounded), BoundedTtlStore (instance-local TTL maps)
+infra/fetch/       OperatorHttp (operator-configured endpoints only: the SSO issuer), CappedBody, DirectSocketFactory
+```
+
+Module order in `application.yaml` is load-bearing: base plugins, then infrastructure (mail, crypto, Flyway, database, bootstrap), then health, then the feature route modules, then `RoutingKt.configureRouting` last (the SPA catch-all). A new cross-cutting concern is a `configureXxx()` extension under `plugins/` registered there, never called from `main.kt`. There is no DI framework: `infra/db/Database.kt` builds every service and publishes it under an `AttributeKey`; a route module reads it back from `attributes`.
+
+### Feature template
+
+Copy `catalog/` (classifications are the smallest complete example; links show an owned-by-the-creator write):
+
+1. `<Feature>.kt`: request and response DTOs, `sanitized()`, and the `validateX` function. The service enforces it always; the route may call it too.
+2. `<Feature>Routes.kt`: `@Resource` classes under `/api/v1/...` and `configureXRoutes()`. The guard comes first (`requireAdmin`, `authorization.md`), then the work, then `audit(...)` after success on every mutation, with its line in `observability.md`.
+3. `<Feature>Service.kt`: the Exposed table or raw `SqlText` reads, `suspendTransaction`, a lock where a write must not meet an import (`persistence.md`), history events inside the same transaction where the thing has a history.
+4. `V<n>__description.sql` in `server/src/main/resources/db/migration` (never edit an applied one) and the service registered in `Database.kt`.
+5. The paths and schemas in `server/src/main/resources/openapi/documentation.yaml`, then `cd web && npm run gen:api` in the same commit.
+6. A lazy page in `web/src/pages/`, its entry in `web/src/utils/navigation.ts`, EN and PL strings (`web/CLAUDE.md`).
+7. A Playwright spec with its scenario file and coverage-map line (`e2e/README.md`).
+8. Tests through `TestEnvironment.kt` (`testing.md`).
+
+Extract a helper only when two copies are byte-identical; copy when the feature differs where the docs say it does.

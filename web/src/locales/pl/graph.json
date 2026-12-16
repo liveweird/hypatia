@@ -1,0 +1,52 @@
+{
+  "title": "Graf",
+  "description": "Schematy, tabele i kolumny oraz powiązania między nimi. Ramki pokazują, gdzie zaczyna się i kończy baza danych i schemat.",
+  "level": {
+    "label": "Poziom",
+    "SCHEMA": "Schematy",
+    "TABLE": "Tabele",
+    "COLUMN": "Kolumny"
+  },
+  "focus": {
+    "chip": "Fokus: {{name}}",
+    "clear": "Usuń fokus",
+    "depth": "Głębokość sąsiedztwa",
+    "depthOption": "Głębokość {{depth}}",
+    "loadFailed": "Nie udało się wczytać zasobu w fokusie"
+  },
+  "filtersIgnored": "Filtry nie działają, gdy graf ma fokus.",
+  "linkKinds": "Rodzaje powiązań",
+  "allLinkKinds": "Wszystkie",
+  "onlyLinked": "Tylko powiązane",
+  "query": {
+    "title": "Zapytanie",
+    "applied": "Zastosowane",
+    "clear": "Wyczyść",
+    "refusedTitle": "Zapytanie zostało odrzucone",
+    "refused": "Popraw zapytanie widoczne powyżej i uruchom je ponownie."
+  },
+  "legend": {
+    "title": "Legenda",
+    "REFERENCES": "wskazuje zasób, do którego się odwołuje",
+    "DERIVED_FROM": "wskazuje kierunek przepływu danych",
+    "DUPLICATES": "zawiera te same dane"
+  },
+  "node": {
+    "tables_one": "{{count}} tabela",
+    "tables_few": "{{count}} tabele",
+    "tables_many": "{{count}} tabel",
+    "tables_other": "{{count}} tabeli",
+    "classifications": "Klasyfikacje: {{names}}",
+    "focused": "Fokus"
+  },
+  "panel": {
+    "title": "Szczegóły: {{name}}",
+    "close": "Zamknij szczegóły",
+    "focus": "Ustaw fokus",
+    "open": "Otwórz"
+  },
+  "loadFailed": "Nie udało się wczytać grafu",
+  "truncatedTitle": "Widać tylko część grafu",
+  "truncated": "Widać {{shown}} z {{total}} węzłów, tych z największą liczbą powiązań. Zawęź filtry, aby zobaczyć resztę.",
+  "empty": "Nic do pokazania dla tych filtrów."
+}

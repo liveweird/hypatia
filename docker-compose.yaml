@@ -1,0 +1,98 @@
+services:
+  postgres:
+    # Tag AND multi-arch digest, like the Dockerfile's base images; Dependabot's docker-compose
+    # ecosystem bumps the pair. Keep the tag equal to k8s/postgres-deployment.yaml's.
+    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    container_name: hypatia-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: hypatia
+      POSTGRES_USER: hypatia
+      POSTGRES_PASSWORD: hypatia
+    ports:
+      # Host port 5442 (not 5432) so the stack can run beside a PostgreSQL already on the
+      # machine; in-network consumers still use postgres:5432.
+      - "127.0.0.1:5442:5432"
+    volumes:
+      # postgres 18+ images keep data in a versioned subdir of /var/lib/postgresql;
+      # mounting the pre-18 /var/lib/postgresql/data path makes the container unhealthy.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hypatia -d hypatia"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  mailpit:
+    # Local mail catcher for the demo: password-reset and MFA email lands here.
+    # Read it at http://localhost:8032; the SMTP port (1025) stays inside the compose network.
+    image: axllent/mailpit:v1.34@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    container_name: hypatia-mailpit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8032:8025"
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: hypatia-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_JDBC_URL: jdbc:postgresql://postgres:5432/hypatia
+      POSTGRES_R2DBC_URL: r2dbc:postgresql://postgres:5432/hypatia
+      POSTGRES_USER: hypatia
+      POSTGRES_PASSWORD: hypatia
+      # This compose file is the LOCAL DEMO (clone & run over plain http://localhost:8092).
+      # Development mode keeps HSTS/HTTPS-redirect off and tolerates the demo credentials
+      # below. Any real deployment runs the image as shipped (KTOR_DEVELOPMENT=false), which
+      # fail-closes on this JWT key and on the seeded 'changeme' password.
+      KTOR_DEVELOPMENT: "true"
+      # The demo stack serves the MCP endpoint (/integration/mcp); other deployments must opt in explicitly.
+      INTEGRATION_ENABLED: "true"
+      # Field-encryption key for the stored connection passwords of catalogued databases. This value
+      # is committed to the repo and therefore BURNED: production mode refuses it (and an empty key).
+      # Set your own (`openssl rand -hex 32`) for any real deployment and keep it - losing it means
+      # re-entering every connection password.
+      DATA_ENCRYPTION_KEY: "${DATA_ENCRYPTION_KEY:-1d1bec6ec2a4695f8cfd0ec5fa84c3ba226ba73ceff6e24dd20fb9f12a819184}"
+      # Bundled-demo signing key so tokens can't be forged with the placeholder "secret".
+      # It is committed to the repo and therefore BURNED: production mode refuses to start
+      # with it. Set your own (e.g. `openssl rand -hex 32`) for any real deployment.
+      JWT_SECRET: "${JWT_SECRET:-dev-only-00366d050fa2c920f7efb9a880b8b9c60e693b1797e782a33ddbfb51f88ea9d0}"
+      # Real SMTP delivery into the bundled Mailpit (the image default is MAIL_TRANSPORT=disabled).
+      MAIL_TRANSPORT: smtp
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_STARTTLS: "false"
+      MAIL_FROM: hypatia@localhost
+      # The URL password-reset / MFA emails link to. localhost is right for the one-machine
+      # demo only — set MAIL_APP_URL to the address other people reach the stack at.
+      MAIL_APP_URL: "${MAIL_APP_URL:-http://localhost:8092}"
+      # OpenTelemetry passthrough. The defaults equal the code's own
+      # (core/.../OpenTelemetry.kt), so leaving these unset changes nothing. To ship to a collector,
+      # also set OTEL_EXPORTER_OTLP_ENDPOINT (and OTEL_EXPORTER_OTLP_PROTOCOL when not http/protobuf)
+      # — deliberately not defaulted here, a default endpoint is not neutral for gRPC.
+      OTEL_TRACES_EXPORTER: "${OTEL_TRACES_EXPORTER:-none}"
+      OTEL_METRICS_EXPORTER: "${OTEL_METRICS_EXPORTER:-none}"
+      OTEL_LOGS_EXPORTER: "${OTEL_LOGS_EXPORTER:-console}"
+    ports:
+      - "127.0.0.1:8092:8092"
+    # Ceiling for the tuned JVM (SerialGC + -Xmx256m + C1, baked into bin/server): ~270 MiB RSS
+    # under light load, so 512 MiB leaves comfortable headroom and bounds the container. The
+    # native-memory bound the image sets (malloc arena cap, Dockerfile) counts against it too.
+    mem_limit: 512m
+    healthcheck:
+      # eclipse-temurin's -jre base ships curl (verified: `docker run --rm eclipse-temurin:...-jre
+      # which curl`), so probe the same /readyz the k8s Deployment uses (see k8s/app-deployment.yaml)
+      # rather than reaching for a JVM-based check that would need its own JWT/DB wiring.
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "2", "http://localhost:8092/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  postgres-data:

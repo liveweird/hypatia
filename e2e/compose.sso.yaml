@@ -1,0 +1,66 @@
+# SSO e2e overlay. e2e/CI ONLY: the long-lived `hypatia` stack never uses it, and the client secret
+# below is a throwaway test value shared with the stub identity provider, not a credential.
+#
+# Invoke it from the REPO ROOT, beside the base file (the CI workflow does exactly this):
+#
+#   docker compose -p hypatia-sandbox -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build
+#
+# Compose resolves every relative path in every -f file against the project directory, which
+# defaults to the directory of the FIRST file (the repo root) - not against this file. That is
+# why the stub is mounted as ./e2e/stub-idp and not ./stub-idp. Passing --project-directory
+# would change it, so do not.
+#
+# The app already runs with KTOR_DEVELOPMENT=true in docker-compose.yaml, the only mode that
+# accepts the plain-http issuer below (production requires https for issuer and redirect URI).
+#
+# Two origins on purpose: the browser reaches the stub at http://localhost:${STUB_IDP_PORT} (the
+# published port, used for /authorize only); the app reaches it in-network at http://stub-idp:...
+# (discovery, /token, /jwks). The stub's issuer must equal the app's SSO_ISSUER byte for byte.
+#
+# SSO_REDIRECT_URI defaults to the compose app's own origin; a verification stack on other ports
+# (the `-p hypatia-sandbox` override) sets it, e.g. SSO_REDIRECT_URI=http://localhost:18092/api/v1/login/sso/callback.
+#
+# Sign-out: Hypatia ends the provider session too (RP-initiated logout), landing back on the post-logout
+# redirect URI, which the app derives as <origin of SSO_REDIRECT_URI>/login and the stub must have
+# registered. A stack on other ports therefore ALSO sets SSO_POST_LOGOUT_REDIRECT_URI to that same
+# value, e.g. SSO_POST_LOGOUT_REDIRECT_URI=http://localhost:18092/login; it feeds both services below
+# (the app: blank = derived; the stub: its registered list, default http://localhost:8092/login).
+services:
+  stub-idp:
+    # Tag AND digest pinned like compose's postgres/mailpit (its own pin, bumped by Dependabot's docker-compose
+    # ecosystem), on the Dockerfile's Node major (infrastructure.test.js pins the major, never the digest, so a
+    # Dockerfile-only bump never turns this red); busybox wget ships with it for the healthcheck, which must name 127.0.0.1: alpine
+    # resolves `localhost` to ::1 first, busybox wget does not fall back, and the stub listens on IPv4.
+    image: node:26-alpine@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797
+    command: ["node", "/stub/server.mjs"]
+    # No container_name: a fixed name would collide between the CI project and any other stack.
+    restart: unless-stopped
+    volumes:
+      - ./e2e/stub-idp:/stub:ro
+    environment:
+      STUB_IDP_PORT: "${STUB_IDP_PORT:-18090}"
+      STUB_IDP_ISSUER: "http://stub-idp:${STUB_IDP_PORT:-18090}"
+      STUB_IDP_PUBLIC_URL: "http://localhost:${STUB_IDP_PORT:-18090}"
+      STUB_IDP_CLIENT_ID: hypatia-e2e
+      STUB_IDP_CLIENT_SECRET: e2e-only-not-a-secret
+      STUB_IDP_POST_LOGOUT_REDIRECT_URIS: "${SSO_POST_LOGOUT_REDIRECT_URI:-http://localhost:8092/login}"
+    ports:
+      - "127.0.0.1:${STUB_IDP_PORT:-18090}:${STUB_IDP_PORT:-18090}"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:$${STUB_IDP_PORT}/healthz > /dev/null"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    depends_on:
+      stub-idp:
+        condition: service_healthy
+    environment:
+      SSO_ENABLED: "true"
+      SSO_LABEL: Okta
+      SSO_ISSUER: "http://stub-idp:${STUB_IDP_PORT:-18090}"
+      SSO_CLIENT_ID: hypatia-e2e
+      SSO_CLIENT_SECRET: e2e-only-not-a-secret
+      SSO_REDIRECT_URI: "${SSO_REDIRECT_URI:-http://localhost:8092/api/v1/login/sso/callback}"
+      SSO_POST_LOGOUT_REDIRECT_URI: "${SSO_POST_LOGOUT_REDIRECT_URI:-}"

@@ -1,0 +1,110 @@
+/* eslint-disable react-refresh/only-export-components */
+// -- test scaffolding: mocked helpers/components share one file; fast-refresh is irrelevant under vitest.
+import { useEffect, useRef, type ComponentType, type ReactNode } from "react";
+
+/**
+ * The `@xyflow/react` stand-in: React Flow needs real DOM measurement happy-dom cannot give, so the canvas is a
+ * plain list. Each node is drawn by the page's real node component (so its face is under test), each edge is
+ * a span exposing its dash, arrow and label, and clicks are forwarded. The real rendering is the e2e suite's job.
+ *
+ * Usage: `vi.mock("@xyflow/react", () => import("../test/reactFlowStub"));`
+ */
+
+type StubNode = {
+  id: string;
+  type?: string;
+  position: { x: number; y: number };
+  data: unknown;
+};
+
+type StubEdge = {
+  id: string;
+  source: string;
+  target: string;
+  label?: unknown;
+  style?: { strokeDasharray?: unknown };
+  markerEnd?: unknown;
+};
+
+/** The sorted node ids at every `fitBounds()` call: pins that a new layout is fitted. */
+export const fitBoundsCalls: string[][] = [];
+
+export const MarkerType = { ArrowClosed: "arrowclosed" };
+export const Position = { Left: "left", Right: "right" };
+
+export function Handle() {
+  return null;
+}
+export function BaseEdge() {
+  return null;
+}
+export function getBezierPath(): [string, number, number] {
+  return ["", 0, 0];
+}
+export function Background() {
+  return null;
+}
+export function Controls() {
+  return null;
+}
+export function ViewportPortal({ children }: { children: ReactNode }) {
+  return <div data-testid="viewport-portal">{children}</div>;
+}
+
+export function ReactFlow({
+  nodes,
+  edges,
+  nodeTypes,
+  onInit,
+  onNodeClick,
+  onPaneClick,
+  onlyRenderVisibleElements,
+  "data-drawn-nodes": drawnNodes,
+  children,
+}: {
+  nodes: StubNode[];
+  edges: StubEdge[];
+  nodeTypes: Record<string, ComponentType<{ data: unknown }>>;
+  onInit?: (instance: { fitBounds: () => void }) => void;
+  onNodeClick?: (event: unknown, node: StubNode) => void;
+  onPaneClick?: () => void;
+  onlyRenderVisibleElements?: boolean;
+  "data-drawn-nodes"?: number;
+  children?: ReactNode;
+}) {
+  const nodesRef = useRef(nodes);
+  useEffect(() => {
+    nodesRef.current = nodes;
+  });
+  useEffect(() => {
+    onInit?.({ fitBounds: () => void fitBoundsCalls.push(nodesRef.current.map((n) => n.id).sort()) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- React Flow calls onInit once, when the instance exists
+  }, []);
+
+  return (
+    <div data-testid="flow" data-virtualized={String(onlyRenderVisibleElements ?? false)} data-drawn-nodes={drawnNodes}>
+      <button type="button" data-testid="pane" onClick={onPaneClick}>
+        pane
+      </button>
+      {children}
+      {edges.map((edge) => (
+        <span
+          key={edge.id}
+          data-testid={`edge:${edge.source}>${edge.target}`}
+          data-dash={String(edge.style?.strokeDasharray ?? "")}
+          data-arrow={String(edge.markerEnd !== undefined)}
+        >
+          {String(edge.label ?? "")}
+        </span>
+      ))}
+      {nodes.map((node) => {
+        const Node = nodeTypes[node.type ?? ""];
+        return (
+          <div key={node.id} data-testid={`node:${node.id}`} onClick={(event) => onNodeClick?.(event, node)}>
+            <Node data={node.data} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}

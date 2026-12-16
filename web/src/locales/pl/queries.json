@@ -1,0 +1,79 @@
+{
+  "title": "Zapytania",
+  "description": "Zadaj katalogowi pytanie o jego tabele, kolumny i powiązania. Zapytania czytają tylko metadane, nigdy dane.",
+  "editorLabel": "Zapytanie do katalogu",
+  "placeholder": "MATCH (t:Table)-[:HAS]->(c:Column) WHERE c.name =~ '.*_id' RETURN t LIMIT 50",
+  "run": "Uruchom",
+  "runHint": "{{key}} + Enter",
+  "showAsGraph": "Pokaż jako graf",
+  "runFailed": "Nie udało się uruchomić zapytania",
+  "notRun": "Uruchom zapytanie, aby zobaczyć zwrócone zasoby.",
+  "empty": "Żaden zasób nie pasuje do tego zapytania.",
+  "diagnostics": "Diagnostyka",
+  "position": "Wiersz {{line}}, kolumna {{column}}",
+  "results": {
+    "title": "Wyniki zapytania",
+    "name": "Nazwa",
+    "place": "Miejsce",
+    "type": "Typ",
+    "classifications": "Klasyfikacje",
+    "description": "Opis"
+  },
+  "saved": {
+    "pick": "Zapisane zapytania",
+    "none": "Wybierz zapisane zapytanie",
+    "empty": "Brak zapisanych zapytań",
+    "mine": "Moje",
+    "shared": "Udostępnione przez innych",
+    "sharedLabel": "{{name}} ({{author}})",
+    "modified": "Zmienione",
+    "saveNew": "Zapisz jako nowe",
+    "update": "Zapisz zmiany",
+    "rename": "Zmień nazwę lub udostępnij",
+    "readOnly": "Zapisane przez: {{author}}. Tylko ta osoba może je zmienić.",
+    "name": "Nazwa",
+    "visibility": "Widoczne dla",
+    "PRIVATE": "Tylko dla mnie",
+    "PUBLIC": "Wszystkich",
+    "PRIVATEHint": "Tylko Ty widzisz to zapytanie i możesz go używać.",
+    "PUBLICHint": "Każdy może używać tego zapytania. Tylko Ty możesz je zmienić.",
+    "loadFailed": "Nie udało się wczytać zapisanych zapytań",
+    "saveFailed": "Nie udało się zapisać zapytania",
+    "invalid": "Nazwa lub zapytanie jest nieprawidłowe.",
+    "forbidden": "Tylko osoba, która zapisała to zapytanie, może je zmienić.",
+    "notFound": "To zapisane zapytanie już nie istnieje.",
+    "nameTaken": "Masz już zapisane zapytanie o tej nazwie.",
+    "deleteTitle": "Usunąć to zapisane zapytanie?",
+    "deleteBody": "Zapytanie „{{name}}” zostanie usunięte dla wszystkich, którzy je widzą.",
+    "deleteFailed": "Nie udało się usunąć zapytania"
+  },
+  "toast": {
+    "created": "Zapytanie zapisane",
+    "saved": "Zapytanie zaktualizowane",
+    "deleted": "Zapytanie usunięte"
+  },
+  "reference": {
+    "title": "Opis języka",
+    "loadFailed": "Nie udało się wczytać opisu języka",
+    "labels": "Etykiety",
+    "relationships": "Relacje",
+    "examples": "Przykłady",
+    "values": "(jedna z wartości: {{values}})",
+    "type": {
+      "STRING": "tekst",
+      "NUMBER": "liczba",
+      "BOOLEAN": "tak/nie",
+      "LIST": "lista"
+    }
+  },
+  "example": {
+    "tablesWithColumn": "Tabele z kolumną, której nazwa zawiera „email”",
+    "shortIdentifiers": "Kolumny z identyfikatorami krótsze niż 8 bajtów",
+    "referencingTables": "Tabele, które odwołują się do klientów",
+    "personalDataFlow": "Kolumny, do których trafiają dane osobowe",
+    "unclassifiedCopies": "Niesklasyfikowane kopie danych osobowych",
+    "sameNameOtherType": "Kolumny o tej samej nazwie, ale innym typie",
+    "tablesWithoutKey": "Tabele bez klucza głównego",
+    "undescribed": "Tabele bez opisu"
+  }
+}

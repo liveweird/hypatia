@@ -1,0 +1,72 @@
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { Route, Routes, useLocation } from "react-router-dom";
+import { renderWithProviders, screen } from "../test/render";
+import CommandPalette from "./CommandPalette";
+import { palette } from "../utils/commandPalette";
+
+function Probe() {
+  const { pathname } = useLocation();
+  return <p>at {pathname}</p>;
+}
+
+function renderPalette() {
+  return renderWithProviders(
+    <>
+      <CommandPalette />
+      <Routes>
+        <Route path="*" element={<Probe />} />
+      </Routes>
+    </>,
+  );
+}
+
+describe("CommandPalette", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+
+  afterEach(() => {
+    palette.close();
+    localStorage.clear();
+  });
+
+  test("the header trigger opens the palette listing the session's pages", async () => {
+    const user = userEvent.setup();
+    renderPalette();
+    await user.click(screen.getByRole("button", { name: /jump to a page/i }));
+    expect(await screen.findByRole("button", { name: /Change password/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Changelog/ })).toBeInTheDocument();
+    // A regular session never sees the admin pages or actions.
+    expect(screen.queryByRole("button", { name: /Users/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /New user/ })).not.toBeInTheDocument();
+  });
+
+  test("an admin session's palette includes the Administration pages and the new-user action, and a pick navigates", async () => {
+    localStorage.setItem("hypatia.auth.roles", JSON.stringify(["ADMIN"]));
+    const user = userEvent.setup();
+    renderPalette();
+    await user.click(screen.getByRole("button", { name: /jump to a page/i }));
+    expect(await screen.findByRole("button", { name: /Feature flags/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Integration clients/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /New user/ }));
+    expect(await screen.findByText("at /users/new")).toBeInTheDocument();
+  });
+
+  test("a page pick navigates and closes the palette", async () => {
+    const user = userEvent.setup();
+    renderPalette();
+    await user.click(screen.getByRole("button", { name: /jump to a page/i }));
+    await user.click(await screen.findByRole("button", { name: /Change password/ }));
+    expect(await screen.findByText("at /change-password")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Changelog/ })).not.toBeInTheDocument();
+  });
+
+  test("the palette says so when nothing matches", async () => {
+    const user = userEvent.setup();
+    renderPalette();
+    await user.click(screen.getByRole("button", { name: /jump to a page/i }));
+    await user.type(await screen.findByPlaceholderText(/jump to a page/i), "zzzzzz");
+    expect(await screen.findByText("Nothing found")).toBeInTheDocument();
+  });
+});

@@ -1,0 +1,57 @@
+package ch.nokillswit
+
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.zip.CRC32
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * Pins the Flyway checksum of every migration file. An APPLIED migration's bytes may never
+ * change — comments included: Flyway validates stored checksums against the files at startup
+ * (`validateOnMigrate`, the default), so any edit to an already-applied migration makes every
+ * existing database refuse to boot with a checksum mismatch. This gate turns that silent
+ * production-only failure into a red test: editing a listed file fails here, and the fix is
+ * to revert the edit (a comment clarification belongs in `.claude/docs/persistence.md`), never
+ * to update the pinned value. Adding a NEW migration adds one line — compute it with the same
+ * algorithm below, or read it from `flyway_schema_history` after the first local run.
+ */
+class MigrationChecksumTest {
+    private val pinned = mapOf(
+        "V1__init.sql" to -1680977979,
+        "V2__auth.sql" to 1208501831,
+        "V3__seed_admin.sql" to -1967275867,
+        "V4__enable_unaccent_extension.sql" to 371123057,
+        "V5__create_integration_clients.sql" to -1010308927,
+        "V6__create_catalog.sql" to -1561328666,
+        "V7__seed_classifications.sql" to 1020078569,
+        "V8__create_saved_queries.sql" to -1223879602,
+    )
+
+    @Test
+    fun `every migration file matches its applied Flyway checksum`() {
+        val dir = Path.of("src/main/resources/db/migration")
+        val files = dir.listDirectoryEntries("*.sql").associate { it.name to flywayChecksum(it) }
+        assertEquals(
+            pinned.keys.sorted(),
+            files.keys.sorted(),
+            "Migration files and the pinned manifest must list the same set — add the new file's checksum here",
+        )
+        for ((name, expected) in pinned) {
+            assertEquals(
+                expected,
+                files.getValue(name),
+                "$name changed after being applied — revert the edit; existing databases would fail Flyway validation",
+            )
+        }
+    }
+
+    // Flyway's algorithm: CRC32 over each line's UTF-8 bytes (terminators excluded), BOM stripped.
+    private fun flywayChecksum(file: Path): Int {
+        val crc = CRC32()
+        Files.readString(file).removePrefix("﻿").lineSequence().forEach { crc.update(it.toByteArray()) }
+        return crc.value.toInt()
+    }
+}

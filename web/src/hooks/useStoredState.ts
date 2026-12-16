@@ -1,0 +1,90 @@
+import { useState } from "react";
+
+const PREFIX = "hypatia.viewSettings.";
+
+/**
+ * Guarded localStorage JSON read for a view-settings key. Returns `undefined` when absent,
+ * unreadable, or corrupt — persistence is best-effort and must never break a page. Shared by
+ * [useStoredState] and `usePagedSort`'s paging persistence.
+ */
+export function readStoredJson(key: string): unknown {
+  try {
+    const raw = localStorage.getItem(PREFIX + key);
+    return raw == null ? undefined : (JSON.parse(raw) as unknown);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Guarded localStorage JSON write for a view-settings key (best-effort, errors swallowed). */
+export function writeStoredJson(key: string, value: unknown) {
+  try {
+    localStorage.setItem(PREFIX + key, JSON.stringify(value));
+  } catch {
+    // Best-effort persistence only.
+  }
+}
+
+/** Forgets every view setting whose key starts with [prefix] (best-effort, like the write). */
+export function removeStored(prefix: string) {
+  try {
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith(PREFIX + prefix))
+      .forEach((key) => localStorage.removeItem(key));
+  } catch {
+    // Best-effort persistence only.
+  }
+}
+
+/**
+ * A `useState` that persists to localStorage (under `hypatia.viewSettings.<key>`) and restores
+ * on mount, so a list view's filters/sort survive navigation and reloads. `isValid` guards
+ * against stale or corrupt stored values (e.g. an enum value that no longer exists) — anything
+ * failing it falls back to `initial`.
+ */
+export function useStoredState<T>(
+  key: string,
+  initial: T,
+  isValid: (v: unknown) => boolean,
+): [T, (next: T) => void] {
+  const [value, setValue] = useState<T>(() => {
+    const stored = readStoredJson(key);
+    return stored !== undefined && isValid(stored) ? (stored as T) : initial;
+  });
+
+  function set(next: T) {
+    setValue(next);
+    writeStoredJson(key, next);
+  }
+
+  return [value, set];
+}
+
+/** Validator for plain string state (the text filters). */
+export const isString = (v: unknown): v is string => typeof v === "string";
+
+/** The contract's `maxLength` of the text filters (`q`, `dataType`): the server answers a longer one with a 400. */
+export const FILTER_TEXT_MAX_LENGTH = 200;
+
+/**
+ * Validator for a remembered text filter: a string the server would accept. A longer one (typed before the input had a
+ * limit, or edited in storage) is ignored, because sending it would make the list fail on every visit.
+ */
+export const isFilterText = (v: unknown): v is string => typeof v === "string" && v.length <= FILTER_TEXT_MAX_LENGTH;
+
+/** Validator for plain boolean state (e.g. the FilterPanel open flag). */
+export const isBoolean = (v: unknown): v is boolean => typeof v === "boolean";
+
+/** Validator for string-array state (e.g. a persisted MultiSelect filter). */
+export const isStringArray = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((entry) => typeof entry === "string");
+
+/** Validator factory for single-select state persisted from a closed value list. */
+export function isOneOf<T extends string>(values: readonly T[]) {
+  return (v: unknown): v is T => values.includes(v as T);
+}
+
+/** Validator factory for nullable single-select state: null or one of the allowed values. */
+export function isOneOfOrNull<T extends string>(values: readonly T[]) {
+  return (v: unknown): v is T | null => v === null || values.includes(v as T);
+}

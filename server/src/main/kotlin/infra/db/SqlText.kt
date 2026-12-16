@@ -1,0 +1,110 @@
+package ch.nokillswit.infra.db
+
+import io.r2dbc.spi.Row
+import kotlinx.coroutines.flow.toList
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import org.jetbrains.exposed.v1.core.BooleanColumnType
+import org.jetbrains.exposed.v1.core.IColumnType
+import org.jetbrains.exposed.v1.core.LongColumnType
+import org.jetbrains.exposed.v1.core.TextColumnType
+import org.jetbrains.exposed.v1.core.statements.StatementType
+import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
+
+/**
+ * A SQL statement under construction: text with `?` placeholders and the values bound to them, in order. It exists for the
+ * catalog's reads, whose shape depends on the request (filters, the graph, the query language) and which the Exposed DSL
+ * cannot express. A VALUE only ever travels through [bind] and its siblings; [sql] takes text this codebase wrote.
+ */
+class SqlText(text: String = "") {
+    private val builder = StringBuilder(text)
+    private val args = ArrayList<Pair<IColumnType<*>, Any?>>()
+
+    fun sql(text: String): SqlText = apply { builder.append(text) }
+
+    fun bind(value: String): SqlText = bind(TextColumnType(), value)
+
+    fun bind(value: Long): SqlText = bind(LongColumnType(), value)
+
+    fun bind(value: UInt): SqlText = bind(value.toLong())
+
+    fun bind(value: Boolean): SqlText = bind(BooleanColumnType(), value)
+
+    /** A number literal of the query language: `numeric`, so it compares exactly with any integer column. */
+    fun bindNumber(value: String): SqlText = sql("CAST(").bind(value).sql(" AS numeric)")
+
+    /** `ANY(...)` over ids: one parameter whatever their number, so the statement text never depends on it. */
+    fun bindAnyId(ids: Collection<UInt>): SqlText =
+        sql("ANY(CAST(").bind(ids.joinToString(",", "{", "}")).sql(" AS bigint[]))")
+
+    /** `ANY(...)` over strings: one parameter whatever their number. */
+    fun bindAnyText(values: Collection<String>): SqlText =
+        sql("ANY(ARRAY(SELECT jsonb_array_elements_text(CAST(").bind(JsonArray(values.map(::JsonPrimitive)).toString())
+            .sql(" AS jsonb))))")
+
+    /** Case- and diacritics-insensitive substring match of [expression], the raw-SQL form of [containsNormalized]. */
+    fun containsNormalized(expression: String, value: String): SqlText =
+        sql("LOWER(public.unaccent($expression)) LIKE LOWER(public.unaccent(").bind(containsPattern(value).pattern)
+            .sql(")) ESCAPE '\\'")
+
+    fun add(other: SqlText): SqlText = apply {
+        builder.append(other.builder)
+        args.addAll(other.args)
+    }
+
+    private fun bind(type: IColumnType<*>, value: Any?): SqlText = apply {
+        builder.append('?')
+        args += type to value
+    }
+
+    /** Runs the statement in the caller's transaction and maps every row. */
+    suspend fun <T : Any> rows(map: (Row) -> T): List<T> =
+        TransactionManager.current().exec(builder.toString(), args, StatementType.SELECT) { row -> map(row) }
+            ?.toList().orEmpty().filterNotNull()
+
+    /** The single value of a one-row, one-column statement (a `count(*)`). */
+    suspend fun long(): Long = rows { it.long(0) }.single()
+
+    /** Runs an INSERT, UPDATE or DELETE in the caller's transaction. */
+    suspend fun execute() {
+        val transaction = TransactionManager.current()
+        transaction.exec(builder.toString(), args, StatementType.UPDATE)
+        // Exposed keeps every statement with its parameters until the commit; those of a large import would fill the heap.
+        transaction.clearExecutedStatements()
+    }
+
+    override fun toString(): String = builder.toString()
+}
+
+/** Joins conditions with [separator], each in parentheses; `TRUE` when there are none. */
+fun List<SqlText>.joined(separator: String): SqlText {
+    if (isEmpty()) return SqlText("TRUE")
+    val result = SqlText()
+    forEachIndexed { index, part ->
+        if (index > 0) result.sql(separator)
+        result.sql("(").add(part).sql(")")
+    }
+    return result
+}
+
+fun Row.long(index: Int): Long = checkNotNull(get(index, java.lang.Long::class.java)).toLong()
+
+fun Row.long(name: String): Long = checkNotNull(longOrNull(name)) { "$name is NULL" }
+
+fun Row.longOrNull(name: String): Long? = get(name, java.lang.Long::class.java)?.toLong()
+
+fun Row.int(name: String): Int = long(name).toInt()
+
+fun Row.intOrNull(name: String): Int? = longOrNull(name)?.toInt()
+
+fun Row.id(name: String): UInt = long(name).toUInt()
+
+fun Row.idOrNull(name: String): UInt? = longOrNull(name)?.toUInt()
+
+fun Row.text(name: String): String = checkNotNull(textOrNull(name)) { "$name is NULL" }
+
+fun Row.textOrNull(name: String): String? = get(name, String::class.java)
+
+fun Row.bool(name: String): Boolean = checkNotNull(boolOrNull(name)) { "$name is NULL" }
+
+fun Row.boolOrNull(name: String): Boolean? = get(name, java.lang.Boolean::class.java)?.booleanValue()

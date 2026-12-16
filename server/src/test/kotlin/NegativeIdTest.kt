@@ -1,0 +1,47 @@
+package ch.nokillswit
+
+import ch.nokillswit.plugins.ProblemDetail
+import ch.nokillswit.users.PasswordUpdateRequest
+import ch.nokillswit.users.UserFeaturesUpdateRequest
+import ch.nokillswit.users.UserLanguageUpdateRequest
+import ch.nokillswit.users.UserRole
+import ch.nokillswit.users.UserUpdateRequest
+import io.ktor.client.call.body
+import io.ktor.client.request.delete
+import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.statement.HttpResponse
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.testing.testApplication
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * `plugins/ErrorHandling.kt`'s pre-routing negative-id interceptor rejects EVERY `/api/` path segment that looks like a
+ * negative integer, on every verb, before routing/auth ever runs (kotlinx's `UInt` decoding would otherwise silently WRAP a
+ * negative segment via `toInt().toUInt()`). The OpenAPI spec advertises the `400` on each by-id operation; this test pins the
+ * interceptor across all of them.
+ */
+class NegativeIdTest {
+
+    @Test
+    fun `a negative id segment answers 400 on every by-id operation`() = testApplication {
+        usePostgresTestcontainer()
+        val client = jsonClient()
+
+        assertNegative400(client.get("/api/v1/users/-1"))
+        assertNegative400(client.putJson("/api/v1/users/-1", UserUpdateRequest("n", "n@test", listOf(UserRole.USER))))
+        assertNegative400(client.delete("/api/v1/users/-1"))
+        assertNegative400(client.putJson("/api/v1/users/-1/features", UserFeaturesUpdateRequest(emptyList())))
+        assertNegative400(client.putJson("/api/v1/users/-1/language", UserLanguageUpdateRequest("en")))
+        assertNegative400(client.putJson("/api/v1/users/-1/password", PasswordUpdateRequest("a-new-password-123")))
+        assertNegative400(client.delete("/api/v1/users/-1/sso"))
+        assertNegative400(client.get("/api/v1/integration-clients/-1"))
+        assertNegative400(client.post("/api/v1/integration-clients/-1/revoke"))
+    }
+
+    private suspend fun assertNegative400(response: HttpResponse) {
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        assertEquals("Path id must be a non-negative integer", response.body<ProblemDetail>().detail)
+    }
+}

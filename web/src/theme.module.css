@@ -1,0 +1,249 @@
+/* Theme-wide classNames, wired via the component extensions in theme.ts. Everything here is
+   scheme-aware via light-dark(). */
+
+/* Every data table becomes a quiet card on the tinted canvas: own surface, hairline frame,
+   rounded corners. border-collapse must be separate for the radius to clip; the frame then
+   owns the outer edge, so the last row drops its own border. */
+.table {
+  background-color: var(--mantine-color-body);
+  border: 1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4));
+  border-radius: var(--mantine-radius-md);
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* Neutral, compact table headers: dimmed 600-weight labels on a faint surface tint, with a
+   crisper rule under the header row (replaces the former brand-green wash). */
+.tableHead {
+  background-color: light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-6));
+}
+
+.tableHead th {
+  font-size: var(--mantine-font-size-xs);
+  font-weight: 600;
+  color: var(--mantine-color-dimmed);
+  white-space: nowrap;
+  border-bottom: 1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4));
+}
+
+/* The shell: white (dark: dark-7) header + navbar surfaces over a faintly tinted main canvas,
+   separated by hairlines — surfaces (Papers, tables) lift off the canvas instead of blending. */
+.appMain {
+  background-color: light-dark(#f5f6f8, var(--mantine-color-dark-8));
+}
+
+.appHeader {
+  background-color: light-dark(var(--mantine-color-white), var(--mantine-color-dark-7));
+  border-bottom: 1px solid light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-4));
+}
+
+.brandText {
+  letter-spacing: -0.01em;
+}
+
+.appNavbar {
+  background-color: light-dark(var(--mantine-color-white), var(--mantine-color-dark-7));
+  border-right: 1px solid light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-4));
+}
+
+/* Navbar items: compact, rounded, with the icon following the text colour. The active
+   state is the sidebar's ONLY brand colour — a light tint plus a 3px accent bar on the left edge,
+   the LoB "you are here" marker — so the brand reads as a precise pointer, not a wash. */
+.navLink {
+  border-radius: var(--mantine-radius-sm);
+  margin-bottom: 1px;
+  padding-block: 6px;
+  font-size: var(--mantine-font-size-sm);
+}
+
+.navLinkSection {
+  color: inherit;
+}
+
+.navLink[data-active] {
+  font-weight: 600;
+  background-color: var(--mantine-color-hypatia-light);
+  color: var(--mantine-color-hypatia-light-color);
+  box-shadow: inset 3px 0 0 var(--mantine-primary-color-filled);
+}
+
+/* The sidebar's section labels (Administration, and the sections that join it): a static
+   caption, never a toggle — every leaf stays in the DOM. */
+.navSectionLabel {
+  padding: 14px 12px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mantine-color-dimmed);
+}
+
+/* Links are text, not accent: dark by default, the brand colour only as the hover
+   underline. Every Anchor in the app inherits this through the theme. */
+.anchor {
+  color: var(--mantine-color-text);
+}
+
+.anchor:hover {
+  text-decoration-color: var(--mantine-primary-color-filled);
+}
+
+/* The header's command-palette trigger: reads as a search field (hairline, hover-tinted,
+   dimmed placeholder text, the shortcut as a Kbd on the right) but is a button. */
+.paletteTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  height: 32px;
+  min-width: 260px;
+  padding: 0 var(--mantine-spacing-sm);
+  border: 1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4));
+  border-radius: var(--mantine-radius-md);
+  background-color: light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-6));
+  color: var(--mantine-color-dimmed);
+  font-size: var(--mantine-font-size-sm);
+}
+
+.paletteTrigger:hover {
+  border-color: light-dark(var(--mantine-color-gray-4), var(--mantine-color-dark-3));
+}
+
+.paletteTrigger > span:first-of-type {
+  flex: 1;
+  text-align: start;
+}
+
+/* The account avatar's initials, as CSS content for the same reason: a DOM text node would be
+   visible text the menu button's accessible name must contain (WCAG 2.5.3). */
+.avatarInitials::before {
+  content: attr(data-initials);
+}
+
+/* One flat tree row (VirtualTreeList): indentation is depth × step, and the branch guides —
+   one hairline per ancestor level — are a repeating gradient over exactly that indent, so the
+   rows can be windowed without a nested box per branch. */
+.treeLine {
+  --tree-step: 35px;
+  --tree-guide-x: 13px;
+  --tree-guide-color: light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-5));
+  padding-left: calc(var(--tree-depth, 0) * var(--tree-step));
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0 var(--tree-guide-x),
+    var(--tree-guide-color) var(--tree-guide-x) calc(var(--tree-guide-x) + 1px),
+    transparent calc(var(--tree-guide-x) + 1px) var(--tree-step)
+  );
+  background-size: calc(var(--tree-depth, 0) * var(--tree-step)) 100%;
+  background-repeat: no-repeat;
+  /* Keep a row scrolled into view clear of the 48px shell header. */
+  scroll-margin-top: 56px;
+}
+
+/* A windowed list: a box as tall as every row, the mounted rows positioned inside it. */
+.virtualList {
+  position: relative;
+  width: 100%;
+}
+
+.virtualRow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+/* Form sections: a flat block under a small-caps legend on a hairline —
+   `Fieldset variant="unstyled"` keeps the fieldset/legend semantics without the frame. */
+.formSection {
+  padding: 0;
+  scroll-margin-top: 80px;
+}
+
+.formSection + .formSection {
+  margin-top: var(--mantine-spacing-lg);
+}
+
+.formSectionLegend {
+  width: 100%;
+  padding: 0 0 6px;
+  margin-bottom: var(--mantine-spacing-sm);
+  font-size: var(--mantine-font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mantine-color-dimmed);
+  border-bottom: 1px solid light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-4));
+}
+
+/* The query editor's CodeMirror host (components/QueryEditor.tsx): CM
+   ships no border of its own, so this mimics Mantine's TextInput frame and focus ring. */
+.queryEditor {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid light-dark(var(--mantine-color-gray-4), var(--mantine-color-dark-4));
+  border-radius: var(--mantine-radius-sm);
+  font-family: var(--mantine-font-family-monospace);
+  font-size: var(--mantine-font-size-sm);
+}
+
+.queryEditor :global(.cm-editor) {
+  outline: none;
+}
+
+.queryEditor:focus-within {
+  border-color: var(--mantine-primary-color-filled);
+}
+
+.queryEditor :global(.cm-content) {
+  padding: 6px 8px;
+  min-height: 2.25rem;
+}
+
+.queryEditor :global(.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]) {
+  background: var(--mantine-primary-color-filled);
+  color: var(--mantine-color-white);
+}
+
+.queryEditor :global(.cm-scroller) {
+  overflow-x: auto;
+}
+
+/* Release prose and inline code from their min-content width without changing the
+   whitespace contract of fenced code blocks, which remain locally scrollable. */
+.changelog {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.changelog :global(.mantine-Timeline-itemBody),
+.changelog :global(.mantine-Typography-root) {
+  min-width: 0;
+}
+
+.changelog code {
+  white-space: normal;
+}
+
+.changelog pre {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
+
+.changelog pre code {
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+@media (max-width: 48em) {
+  .treeLine {
+    --tree-step: 13px;
+    --tree-guide-x: 5px;
+  }
+}

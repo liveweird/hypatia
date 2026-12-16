@@ -1,0 +1,115 @@
+import type { Asset, AssetEvent, AssetRef, Link } from "../api/assets";
+
+export function asset(overrides: Partial<Asset> = {}): Asset {
+  return {
+    id: 10,
+    kind: "TABLE",
+    name: "invoices",
+    path: "billing.public.invoices",
+    state: "ACTIVE",
+    databaseId: 1,
+    databaseName: "billing",
+    engine: "POSTGRESQL",
+    schemaId: 5,
+    schemaName: "public",
+    tableId: null,
+    tableName: null,
+    parentId: 5,
+    position: 0,
+    childCount: 3,
+    comment: null,
+    tableType: "TABLE",
+    rowEstimate: 12000,
+    dataType: null,
+    typeName: null,
+    byteLength: null,
+    charLength: null,
+    numericPrecision: null,
+    numericScale: null,
+    nullable: null,
+    defaultExpression: null,
+    generated: false,
+    inPrimaryKey: false,
+    inUnique: false,
+    inForeignKey: false,
+    inIndex: false,
+    description: null,
+    origin: null,
+    originNote: null,
+    annotatedAt: null,
+    annotatedByName: null,
+    revision: 4,
+    classifications: [],
+    inheritedClassifications: [],
+    columnClassifications: [],
+    ...overrides,
+  };
+}
+
+export function column(overrides: Partial<Asset> = {}): Asset {
+  return asset({
+    id: 20,
+    kind: "COLUMN",
+    name: "email",
+    path: "billing.public.invoices.email",
+    tableId: 10,
+    tableName: "invoices",
+    parentId: 10,
+    childCount: 0,
+    tableType: null,
+    rowEstimate: null,
+    dataType: "varchar(200)",
+    typeName: "varchar",
+    byteLength: 800,
+    nullable: true,
+    ...overrides,
+  });
+}
+
+export function ref(overrides: Partial<AssetRef> = {}): AssetRef {
+  return {
+    id: 30,
+    kind: "COLUMN",
+    name: "email",
+    path: "billing.public.customers.email",
+    state: "ACTIVE",
+    databaseId: 1,
+    schemaId: 5,
+    tableId: 11,
+    ...overrides,
+  };
+}
+
+export function link(overrides: Partial<Link> = {}): Link {
+  return {
+    id: 90,
+    kind: "REFERENCES",
+    source: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }),
+    target: ref({ id: 11, kind: "TABLE", name: "customers", path: "billing.public.customers", tableId: null }),
+    provenance: "USER",
+    constraintName: null,
+    transformation: null,
+    note: null,
+    createdAt: 1_700_000_000_000,
+    createdByName: "Alice Admin",
+    ...overrides,
+  };
+}
+
+export function event(overrides: Partial<AssetEvent> = {}): AssetEvent {
+  return {
+    id: 1,
+    timestamp: 1_700_000_000_000,
+    userId: 1,
+    userName: "Alice Admin",
+    userDeleted: false,
+    byAgent: false,
+    type: "REMOVED",
+    params: {},
+    ...overrides,
+  };
+}
+
+export function page<T>(items: T[], total = items.length) {
+  return { items, page: 1, pageSize: 20, total };
+}

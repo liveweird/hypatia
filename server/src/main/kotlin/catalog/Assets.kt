@@ -1,0 +1,165 @@
+package ch.nokillswit.catalog
+
+import ch.nokillswit.infra.paging.PageResponse
+import ch.nokillswit.infra.validation.sanitizeMultiLine
+import io.ktor.server.plugins.BadRequestException
+import kotlinx.serialization.Serializable
+
+const val MAX_DESCRIPTION_LENGTH = 10_000
+const val MAX_NOTE_LENGTH = 2_000
+const val MAX_CLASSIFICATIONS_PER_ASSET = 50
+const val MAX_BULK_ASSETS = 500
+
+@Serializable
+data class ClassificationRef(
+    val id: UInt,
+    val key: String,
+    val name: String,
+    val category: ClassificationCategory,
+    val color: String,
+)
+
+/** The least that names and locates an asset. */
+@Serializable
+data class AssetRef(
+    val id: UInt,
+    val kind: AssetKind,
+    val name: String,
+    val path: String,
+    val state: AssetState,
+    val databaseId: UInt,
+    val schemaId: UInt?,
+    val tableId: UInt?,
+)
+
+@Serializable
+data class AssetResponse(
+    val id: UInt,
+    val kind: AssetKind,
+    val name: String,
+    val path: String,
+    val state: AssetState,
+    val databaseId: UInt,
+    val databaseName: String,
+    val engine: DatabaseEngine,
+    val schemaId: UInt?,
+    val schemaName: String?,
+    val tableId: UInt?,
+    val tableName: String?,
+    val parentId: UInt?,
+    val position: Int,
+    val childCount: Int,
+    val comment: String?,
+    val tableType: TableType?,
+    val rowEstimate: Long?,
+    val dataType: String?,
+    val typeName: String?,
+    val byteLength: Long?,
+    val charLength: Int?,
+    val numericPrecision: Int?,
+    val numericScale: Int?,
+    val nullable: Boolean?,
+    val defaultExpression: String?,
+    val generated: Boolean,
+    val inPrimaryKey: Boolean,
+    val inUnique: Boolean,
+    val inForeignKey: Boolean,
+    val inIndex: Boolean,
+    val description: String?,
+    val origin: DataOrigin?,
+    val originNote: String?,
+    val annotatedAt: Long?,
+    val annotatedByName: String?,
+    val revision: Long,
+    val classifications: List<ClassificationRef>,
+    val inheritedClassifications: List<ClassificationRef>,
+    val columnClassifications: List<ClassificationRef>,
+)
+
+typealias AssetPage = PageResponse<AssetResponse>
+
+@Serializable
+data class AssetList(val items: List<AssetResponse>)
+
+@Serializable
+data class TableKey(val kind: KeyKind, val name: String, val columns: List<String>, val definition: String?)
+
+@Serializable
+data class LinkCounts(val references: Int, val referencedBy: Int, val derivedFrom: Int, val feeds: Int, val duplicates: Int)
+
+@Serializable
+data class AssetDetailResponse(val asset: AssetResponse, val keys: List<TableKey>, val linkCounts: LinkCounts)
+
+@Serializable
+data class AssetMetadataRequest(
+    val description: String? = null,
+    val origin: DataOrigin? = null,
+    val originNote: String? = null,
+    val classificationIds: List<UInt>,
+    val revision: Long,
+)
+
+@Serializable
+data class AssetBulkMetadataRequest(
+    val assetIds: List<UInt>,
+    val addClassificationIds: List<UInt> = emptyList(),
+    val removeClassificationIds: List<UInt> = emptyList(),
+    val origin: DataOrigin? = null,
+)
+
+@Serializable
+data class AssetBulkMetadataResponse(val changed: Int, val unchanged: Int)
+
+@Serializable
+data class AssetEventResponse(
+    val id: UInt,
+    val timestamp: Long,
+    val userId: UInt,
+    val userName: String,
+    val userDeleted: Boolean,
+    val byAgent: Boolean,
+    val type: AssetEventType,
+    val params: Map<String, String>,
+)
+
+/** What people and agents say about an asset, as opposed to what its database says. */
+data class AssetMetadata(
+    val description: String?,
+    val origin: DataOrigin?,
+    val originNote: String?,
+    val classificationIds: Set<UInt>,
+)
+
+/** Trimmed free text of at most [limit] characters; blank is null. */
+fun optionalText(value: String?, field: String, limit: Int): String? {
+    val text = value?.let { sanitizeMultiLine(it, field) }?.takeIf { it.isNotBlank() } ?: return null
+    if (text.length > limit) throw BadRequestException("$field must be at most $limit characters")
+    return text
+}
+
+fun AssetMetadataRequest.toMetadata(): AssetMetadata {
+    requireClassificationCount(classificationIds.size)
+    return AssetMetadata(
+        description = optionalText(description, "description", MAX_DESCRIPTION_LENGTH),
+        origin = origin,
+        originNote = optionalText(originNote, "originNote", MAX_NOTE_LENGTH),
+        classificationIds = classificationIds.toSet(),
+    )
+}
+
+fun validateBulkMetadata(request: AssetBulkMetadataRequest) {
+    if (request.assetIds.isEmpty() || request.assetIds.size > MAX_BULK_ASSETS) {
+        throw BadRequestException("assetIds must contain between 1 and $MAX_BULK_ASSETS ids")
+    }
+    requireClassificationCount(request.addClassificationIds.size)
+    requireClassificationCount(request.removeClassificationIds.size)
+    if (request.addClassificationIds.any { it in request.removeClassificationIds }) {
+        throw BadRequestException("A classification cannot be both added and removed")
+    }
+}
+
+internal fun requireClassificationCount(count: Int) {
+    if (count > MAX_CLASSIFICATIONS_PER_ASSET) {
+        throw BadRequestException("An asset can have at most $MAX_CLASSIFICATIONS_PER_ASSET classifications")
+    }
+}

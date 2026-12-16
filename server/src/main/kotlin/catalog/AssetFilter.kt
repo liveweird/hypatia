@@ -1,0 +1,140 @@
+package ch.nokillswit.catalog
+
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.paging.optionalBoolean
+import ch.nokillswit.infra.paging.optionalEnum
+import ch.nokillswit.infra.paging.optionalString
+import ch.nokillswit.infra.paging.repeatedValues
+import ch.nokillswit.infra.paging.singleValue
+import io.ktor.http.Parameters
+import io.ktor.server.plugins.BadRequestException
+
+/** The filters the asset list and the graph share; every one set must hold. */
+data class AssetFilter(
+    val kind: AssetKind,
+    val state: AssetState = AssetState.ACTIVE,
+    val search: String? = null,
+    val databaseId: UInt? = null,
+    val schemaId: UInt? = null,
+    val tableId: UInt? = null,
+    val parentId: UInt? = null,
+    val classificationKeys: List<String> = emptyList(),
+    val unclassified: Boolean = false,
+    val origin: DataOrigin? = null,
+    val described: Boolean? = null,
+    val tableType: TableType? = null,
+    val linked: LinkKind? = null,
+    val dataType: String? = null,
+)
+
+private const val MAX_SEARCH_LENGTH = 200
+private const val MAX_SEARCH_WORDS = 10
+private val WHITESPACE = Regex("\\s+")
+
+/** The filters both endpoints read from the query string. */
+fun Parameters.assetFilter(kind: AssetKind): AssetFilter {
+    val keys = repeatedValues("classification")
+    if (keys.size > MAX_CLASSIFICATIONS_PER_ASSET) throw BadRequestException("Too many classification values")
+    return AssetFilter(
+        kind = kind,
+        search = searchText("q"),
+        databaseId = optionalId("databaseId"),
+        schemaId = optionalId("schemaId"),
+        classificationKeys = keys,
+        unclassified = optionalBoolean("unclassified") ?: false,
+        origin = optionalEnum<DataOrigin>("origin"),
+        described = optionalBoolean("described"),
+        tableType = optionalEnum<TableType>("tableType"),
+    )
+}
+
+/** The asset list's own filters on top of the shared ones. */
+fun Parameters.assetListFilter(): AssetFilter {
+    val state = optionalEnum<AssetState>("state") ?: AssetState.ACTIVE
+    if (state == AssetState.DELETED) throw BadRequestException("Unknown state: DELETED (allowed: ACTIVE, REMOVED)")
+    return assetFilter(optionalEnum<AssetKind>("kind") ?: AssetKind.TABLE).copy(
+        state = state,
+        tableId = optionalId("tableId"),
+        parentId = optionalId("parentId"),
+        linked = optionalEnum<LinkKind>("linked"),
+        dataType = searchText("dataType"),
+    )
+}
+
+fun Parameters.optionalId(name: String): UInt? {
+    val raw = singleValue(name)?.takeIf { it.isNotBlank() } ?: return null
+    return raw.toUIntOrNull() ?: throw BadRequestException("$name must be a non-negative integer")
+}
+
+fun Parameters.searchText(name: String): String? = optionalString(name)?.trim()?.also {
+    if (it.length > MAX_SEARCH_LENGTH) throw BadRequestException("$name must be at most $MAX_SEARCH_LENGTH characters")
+}
+
+/** The filter as conditions over `assets` aliased [a]. */
+fun AssetFilter.conditions(a: String): List<SqlText> = buildList {
+    add(SqlText("$a.kind = ").bind(kind.name))
+    add(SqlText("$a.state = ").bind(state.name))
+    parentId?.let { add(SqlText("$a.parent_id = ").bind(it)) }
+    databaseId?.let { add(SqlText("$a.database_id = ").bind(it)) }
+    schemaId?.let { add(if (kind == AssetKind.SCHEMA) SqlText("$a.id = ").bind(it) else SqlText("$a.schema_id = ").bind(it)) }
+    tableId?.let { add(if (kind == AssetKind.TABLE) SqlText("$a.id = ").bind(it) else SqlText("$a.table_id = ").bind(it)) }
+    tableType?.let { add(SqlText("$a.table_type = ").bind(it.name)) }
+    search?.let { addAll(searchConditions(a, it)) }
+    dataType?.let { add(SqlText().containsNormalized("$a.data_type", it)) }
+    if (classificationKeys.isNotEmpty()) {
+        add(classified(a) { SqlText("c.key = ").bindAnyText(classificationKeys) })
+    }
+    if (unclassified) add(SqlText("NOT ").add(classified(a) { SqlText("TRUE") }))
+    origin?.let { add(originCondition(a, it)) }
+    described?.let { add(SqlText(if (it) "${description(a)} IS NOT NULL" else "${description(a)} IS NULL")) }
+    linked?.let { add(linkedCondition(a, kind, it)) }
+}
+
+/** Hypatia's own description, or the comment in the database. Both are NULL rather than blank. */
+fun description(a: String): String = "COALESCE($a.description, $a.db_comment)"
+
+private fun searchConditions(a: String, search: String): List<SqlText> =
+    search.split(WHITESPACE).filter { it.isNotEmpty() }.take(MAX_SEARCH_WORDS).map { word ->
+        SqlText().containsNormalized("$a.name", word).sql(" OR ")
+            .containsNormalized("$a.description", word).sql(" OR ").containsNormalized("$a.db_comment", word)
+    }
+
+/**
+ * Whether the asset [a] carries a classification for which [matching] (a condition over `classifications c`) holds: its own, one
+ * inherited from its table, schema or database, or, for a table, one of its columns'. The subqueries do not depend on [a], so
+ * PostgreSQL evaluates each once and hashes it however many assets are tested. Never NULL, so it can be negated.
+ */
+fun classified(a: String, matching: () -> SqlText): SqlText {
+    fun carriers() = ownClassified(matching)
+    return SqlText("COALESCE($a.id IN (").add(carriers())
+        .sql(") OR $a.table_id IN (").add(carriers())
+        .sql(") OR $a.schema_id IN (").add(carriers())
+        .sql(") OR $a.database_id IN (SELECT r.database_id FROM assets r WHERE r.kind = 'DATABASE' AND r.id IN (").add(carriers())
+        .sql(")) OR $a.id IN (SELECT k.table_id FROM assets k WHERE k.table_id IS NOT NULL AND k.state = 'ACTIVE' AND k.id IN (")
+        .add(carriers()).sql(")), FALSE)")
+}
+
+/** The ids of the assets that carry a classification themselves for which [matching] holds. */
+fun ownClassified(matching: () -> SqlText): SqlText =
+    SqlText("SELECT ac.asset_id FROM asset_classifications ac JOIN classifications c ON c.id = ac.classification_id WHERE ")
+        .add(matching())
+
+private fun originCondition(a: String, origin: DataOrigin): SqlText =
+    SqlText("$a.origin = ").bind(origin.name)
+        .sql(" OR $a.id IN (SELECT k.table_id FROM assets k WHERE k.table_id IS NOT NULL AND k.state = 'ACTIVE' AND k.origin = ")
+        .bind(origin.name).sql(")")
+
+private fun linkedCondition(a: String, kind: AssetKind, link: LinkKind): SqlText {
+    fun end(column: String) =
+        SqlText("SELECT l.$column FROM asset_links l WHERE l.active AND l.kind = ").bind(link.name)
+    return when (kind) {
+        AssetKind.COLUMN -> SqlText("$a.id IN (").add(end("source_id")).sql(") OR $a.id IN (").add(end("target_id")).sql(")")
+        AssetKind.TABLE ->
+            SqlText("$a.id IN (").add(end("source_table_id")).sql(") OR $a.id IN (").add(end("target_table_id")).sql(")")
+        else -> {
+            val level = if (kind == AssetKind.SCHEMA) "$a.id = t.schema_id" else "$a.database_id = t.database_id"
+            SqlText("EXISTS (SELECT 1 FROM assets t WHERE $level AND (t.id IN (").add(end("source_table_id"))
+                .sql(") OR t.id IN (").add(end("target_table_id")).sql(")))")
+        }
+    }
+}

@@ -1,0 +1,186 @@
+import { lazy, Suspense } from "react";
+import { Anchor, AppShell, Box, Burger, Group, NavLink, ScrollArea, Text } from "@mantine/core";
+import { useDisclosure } from "@mantine/hooks";
+import { Link as RouterLink, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { isAdmin } from "./api/session";
+import { RedirectIfAuthed, RequireAuth } from "./auth";
+import BrandLogo from "./components/BrandLogo";
+import CommandPalette from "./components/CommandPalette";
+import LoadingBlock from "./components/LoadingBlock";
+import UserMenu from "./components/UserMenu";
+import VersionStamp from "./components/VersionStamp";
+import { RouteErrorBoundary } from "./components/ErrorBoundary";
+import { activeNavPath, sectionsFor, type NavLeaf } from "./utils/navigation";
+import classes from "./theme.module.css";
+
+const Home = lazy(() => import("./pages/Home"));
+const Databases = lazy(() => import("./pages/Databases"));
+const DatabasePage = lazy(() => import("./pages/DatabasePage"));
+const Explorer = lazy(() => import("./pages/Explorer"));
+const Tables = lazy(() => import("./pages/Tables"));
+const Columns = lazy(() => import("./pages/Columns"));
+const AssetPage = lazy(() => import("./pages/AssetPage"));
+const Duplicates = lazy(() => import("./pages/Duplicates"));
+const Graph = lazy(() => import("./pages/Graph"));
+const Query = lazy(() => import("./pages/Query"));
+const Classifications = lazy(() => import("./pages/Classifications"));
+const Login = lazy(() => import("./pages/Login"));
+const SsoCallback = lazy(() => import("./pages/SsoCallback"));
+const ResetPassword = lazy(() => import("./pages/ResetPassword"));
+const ConfirmPasswordReset = lazy(() => import("./pages/ConfirmPasswordReset"));
+const Users = lazy(() => import("./pages/Users"));
+const UserFeatures = lazy(() => import("./pages/UserFeatures"));
+const FeatureFlags = lazy(() => import("./pages/FeatureFlags"));
+const IntegrationClients = lazy(() => import("./pages/IntegrationClients"));
+const CreateUser = lazy(() => import("./pages/CreateUser"));
+const EditUser = lazy(() => import("./pages/EditUser"));
+const ChangePassword = lazy(() => import("./pages/ChangePassword"));
+const Changelog = lazy(() => import("./pages/Changelog"));
+const NotFound = lazy(() => import("./pages/NotFound"));
+
+function RouteFallback() {
+  return (
+    <LoadingBlock mih={200} />
+  );
+}
+
+function Shell() {
+  const { t } = useTranslation();
+  const [opened, { toggle, close }] = useDisclosure();
+  const { pathname } = useLocation();
+
+  // The nav model lives in utils/navigation.ts (shared with the command palette): admin-only
+  // leaves filtered per session (the routes are guarded too), an empty section disappearing
+  // with them.
+  const sections = sectionsFor(isAdmin());
+  const activeTo = activeNavPath(
+    pathname,
+    sections.flatMap((section) => section.items),
+  );
+
+  const renderLeaf = (leaf: NavLeaf) => {
+    const active = leaf.to === activeTo;
+    const Icon = leaf.icon;
+    return (
+      <NavLink
+        key={leaf.to}
+        component={RouterLink}
+        to={leaf.to}
+        active={active}
+        aria-current={active ? "page" : undefined}
+        label={t(leaf.label)}
+        leftSection={<Icon size={18} stroke={1.5} />}
+        onClick={close}
+      />
+    );
+  };
+
+  return (
+    <AppShell
+      header={{ height: 48 }}
+      navbar={{ width: 240, breakpoint: "sm", collapsed: { mobile: !opened } }}
+      padding="md"
+    >
+      <AppShell.Header>
+        <a href="#main-content" className="skip-link">
+          {t("appShell.skipToContent")}
+        </a>
+        <Group h={48} px="md" justify="space-between" wrap="nowrap">
+          <Group gap="sm" wrap="nowrap">
+            <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
+            <Anchor component={RouterLink} to="/" underline="never" c="inherit">
+              <Group gap="sm" wrap="nowrap">
+                <BrandLogo />
+                <Text fw={600} size="md" className={classes.brandText}>
+                  {t("appShell.brand")}
+                </Text>
+              </Group>
+            </Anchor>
+          </Group>
+          <Group gap="sm" wrap="nowrap">
+            <CommandPalette />
+            <UserMenu />
+          </Group>
+        </Group>
+      </AppShell.Header>
+
+      <AppShell.Navbar p="xs">
+        {/* The link list scrolls when it outgrows the viewport; the version stamp stays pinned. */}
+        <AppShell.Section grow component={ScrollArea} type="hover" scrollbarSize={6} offsetScrollbars>
+          {sections.map((section) => (
+            // A labelled, always-open block — never a toggle, so every leaf stays in the DOM
+            // for tests and deep links.
+            <Box key={section.label} role="group" aria-label={t(section.label)}>
+              <Text component="div" className={classes.navSectionLabel}>
+                {t(section.label)}
+              </Text>
+              {section.items.map(renderLeaf)}
+            </Box>
+          ))}
+        </AppShell.Section>
+        <AppShell.Section pt="xs" style={{ borderTop: "1px solid var(--mantine-color-default-border)" }}>
+          <VersionStamp to="/changelog" ta="center" pt={4} />
+        </AppShell.Section>
+      </AppShell.Navbar>
+
+      <AppShell.Main id="main-content" tabIndex={-1}>
+        {/* A page crash stays inside the main area — header/nav keep working, and navigating
+            anywhere remounts the boundary (see components/ErrorBoundary.tsx). The inner
+            Suspense keeps the shell mounted while a lazy page chunk loads. */}
+        <RouteErrorBoundary>
+          <Suspense fallback={<RouteFallback />}>
+            <Outlet />
+          </Suspense>
+        </RouteErrorBoundary>
+      </AppShell.Main>
+    </AppShell>
+  );
+}
+
+export default function App() {
+  return (
+    <Suspense fallback={<RouteFallback />}>
+      <Routes>
+        <Route
+          path="/login"
+          element={
+            <RedirectIfAuthed>
+              <Login />
+            </RedirectIfAuthed>
+          }
+        />
+        {/* Public and deliberately NOT inside RedirectIfAuthed: a signed-in browser finishing an SSO
+            attempt must still consume its one-time code (switching accounts, or replacing a stale session). */}
+        <Route path="/login/sso" element={<SsoCallback />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/reset-password/confirm" element={<ConfirmPasswordReset />} />
+        <Route element={<RequireAuth />}>
+          <Route element={<Shell />}>
+            <Route index element={<Home />} />
+            <Route path="databases" element={<Databases />} />
+            <Route path="databases/:id" element={<DatabasePage />} />
+            <Route path="explorer" element={<Explorer />} />
+            <Route path="tables" element={<Tables />} />
+            <Route path="columns" element={<Columns />} />
+            <Route path="assets/:id" element={<AssetPage />} />
+            <Route path="duplicates" element={<Duplicates />} />
+            <Route path="graph" element={<Graph />} />
+            <Route path="query" element={<Query />} />
+            <Route path="classifications" element={<Classifications />} />
+            <Route path="users" element={<Users />} />
+            <Route path="users/new" element={<CreateUser />} />
+            <Route path="users/:id/edit" element={<EditUser />} />
+            <Route path="users/:id/features" element={<UserFeatures />} />
+            <Route path="feature-flags" element={<FeatureFlags />} />
+            <Route path="integration-clients" element={<IntegrationClients />} />
+            <Route path="change-password" element={<ChangePassword />} />
+            <Route path="changelog" element={<Changelog />} />
+            {/* The authenticated catch-all — LAST child, never feature-gated. */}
+            <Route path="*" element={<NotFound />} />
+          </Route>
+        </Route>
+      </Routes>
+    </Suspense>
+  );
+}

@@ -1,0 +1,43 @@
+{
+  "title": "Overview",
+  "subtitle": "What the catalog holds and how much of it is described.",
+  "loadFailed": "Failed to load the overview",
+  "empty": {
+    "title": "No databases yet",
+    "admin": "Add a database to start. Hypatia reads its schema over a connection, or from a schema document, and never reads rows.",
+    "other": "The catalog is empty. Ask an administrator to add a database.",
+    "action": "Add a database"
+  },
+  "tile": {
+    "databases": "Databases",
+    "schemas": "Schemas",
+    "tables": "Tables",
+    "columns": "Columns",
+    "references": "References",
+    "duplicates": "Duplicates"
+  },
+  "progress": {
+    "title": "Annotation progress",
+    "describedTables": "Tables with a description",
+    "describedColumns": "Columns with a description",
+    "classifiedColumns": "Columns with a classification",
+    "originColumns": "Columns with an origin"
+  },
+  "share": "{{done}} of {{total}} ({{percent}}%)",
+  "removed_one": "{{total}} table or column is gone from its database but keeps its metadata.",
+  "removed_other": "{{total}} tables and columns are gone from their databases but keep their metadata.",
+  "classifications": {
+    "title": "Classifications in use",
+    "none": "No classification is applied yet.",
+    "name": "Classification",
+    "tables": "Tables",
+    "columns": "Columns"
+  },
+  "recent": {
+    "title": "Latest imports",
+    "none": "Nothing has been imported yet.",
+    "database": "Database",
+    "when": "When",
+    "outcome": "Outcome"
+  }
+}

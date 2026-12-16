@@ -1,0 +1,128 @@
+# The catalog model
+
+What Hypatia stores about databases and the rules that keep it true. Tables: `V6__create_catalog.sql`. Code: `catalog/`, `connectors/`,
+`sync/`.
+
+## Assets
+
+A catalogued **database** (`databases`: name, engine, description, optional connection) has a tree of **assets** in one table, `assets`:
+
+```
+DATABASE > SCHEMA > TABLE > COLUMN
+```
+
+All four levels carry the same metadata, history and classifications, which is why they share a table. A TABLE is anything with columns: a
+table, view, materialized view, foreign or partitioned table, or a Redis key pattern (`session:{id}`). An engine without schemas has one
+named `default`; a Redis logical database is a schema (`db0`).
+
+An asset's **state** is ACTIVE (in its database), REMOVED (an import no longer found it) or DELETED (its whole database was deleted from
+the catalog; invisible everywhere). REMOVED assets keep all metadata, are hidden unless asked for, and become ACTIVE again when the
+database has them again.
+
+An asset is addressed by id in the API and by **path** for people and agents: `shop.sales.customers.email`. A name with a dot, a quote or
+outer whitespace is written in double quotes (`catalog/AssetPath.kt`).
+
+## Two owners
+
+| Written by imports only | Written by people and agents only |
+|---|---|
+| names, kinds, order of columns | description |
+| data type, sizes, nullability, default, generated | origin and origin note |
+| comment in the database, row estimate | classifications |
+| keys and indexes (`table_keys`) | links with provenance USER or AGENT |
+| links with provenance DATABASE | |
+
+The database's comment (`db_comment`) and the description are separate on purpose: the first follows the database, the second survives it.
+
+Sizes make types comparable across engines: `byteLength` is exact for a fixed-size type and the most a limited text can take; it is null
+when there is no limit. `connectors/TypeFacts.kt` derives them from the type's text when the engine's catalog does not say.
+
+## Links
+
+A row of `asset_links` joins two tables or two columns, across databases if need be:
+
+- `REFERENCES`: from the referring column to the one it refers to. Foreign keys arrive as one link per column pair, sharing the
+  constraint's name.
+- `DERIVED_FROM`: **from the copy or result to its source**, with an optional transformation (COPY, TRANSFORMED, AGGREGATED). Views bring
+  table-level ones.
+- `DUPLICATES`: the same data kept twice. It has no direction; it is stored once, smaller id first.
+
+Provenance says who claims it: DATABASE (only an import changes it), USER, AGENT. When a database starts declaring what a person had
+entered, both stay, because the person's may carry a note. A link to a REMOVED asset is kept but inactive.
+
+**Duplicate candidates** are computed, not stored: columns of different tables with the same folded name and type, not keys, not yet
+linked. A group is listed whole until each of its columns is linked to another one of it. Hypatia never compares values, so a candidate
+stays a question until somebody links it.
+
+## Classifications
+
+A classification has a key (what queries and agents use), a name, a category (confidentiality, regulation, other) and a colour. They are
+managed by administrators; `V7` seeds the usual ones.
+
+An asset **effectively** carries its own classifications and those of everything above it; a table also shows what its columns carry. The
+filters and the query language use the effective set, so classifying a schema `gdpr-personal` covers every column in it. Only the asset's
+own ones are stored.
+
+## Imports
+
+An import brings a whole snapshot (`connectors/SchemaSnapshot.kt`) from one of two sources and treats both the same:
+
+- **Connection**: a `SchemaConnector` per engine reads the system catalog. It reads structure only, in a read-only session with time limits.
+- **Document**: the same structure as JSON, over REST or the MCP tool `import_schema`. It speaks for the schemas it contains; with
+  `complete` it speaks for the whole database, and what it leaves out becomes REMOVED.
+
+Steps (`sync/SyncService.kt`): start a run (one per database at a time, a unique index enforces it), read the source without holding a
+transaction, then in **one transaction** lock the database, plan (`SyncPlan.kt`, pure) and write (`SyncWrites.kt`), closing the run. A
+preview does everything but write. A run that fails changes nothing and says why in one of the `ConnectionProblem` codes; a run
+interrupted by a restart is marked failed at the next start.
+
+**Matching** (`SyncMatch.kt`) decides which stored asset an imported one continues; that asset keeps its id, metadata, links and history.
+The evidence is the name and the engine's own id of the object (PostgreSQL's oid and column number, ClickHouse's uuid):
+
+| | First | Then | Last |
+|---|---|---|---|
+| Schema, table | an active one of that name | an active one with that id that kept half of its children; a table also from another schema | a removed one of that name |
+| Column | the one with that id, when its table's id is unchanged | an active one of that name | a removed one of that name |
+
+- Tables go by name first because people document "the orders table": after `orders_new` took its place, the documentation belongs to what
+  is called `orders` now. Columns go by id first because after `RENAME email TO email_old; ADD email` the old data is in `email_old`.
+- A new column that takes the name of one that is gone for good (`id_new` becomes `id`) takes over what was known of that one.
+- Documents have no ids, and ClickHouse columns have none either: there a renamed column reads as one removed and one added. Ids known
+  from a connection are kept, and forgotten when the connection is pointed at another server, where they would mean something else.
+- A connection that shows no schema at all, or not every schema it selects, fails the run, and the run names the first one missing: it is
+  far more often a missing grant than a dropped schema, and everything in it would be marked REMOVED. Whoever did drop one takes it out
+  of the selection.
+
+Limits are in `SchemaLimits`; a database beyond them is refused whole, never cut.
+
+## Locks
+
+- An import, and an update or deletion of a database, lock its `databases` row `FOR UPDATE`.
+- While an import runs, the database can neither be deleted nor be pointed at another server (`409`): what is read from the old one would
+  come back with the old numbers.
+- Everything else that writes to assets or links locks the rows of the databases involved `FOR SHARE`, in id order
+  (`shareDatabasesOf`). So metadata edits run side by side but never interleave with an import of that database.
+- Locked ids are re-read after the lock: what was read before it may be gone.
+- An import settles which links are active, and a deleted database takes its links along, also where the other end is in a database
+  they did not lock. Both first take one advisory lock (`lockCrossDatabaseLinks`), after their database's row.
+
+Metadata edits also carry a **revision**. The UI sends the one it showed and a stale one is a `409`, so two people never overwrite each
+other silently. Bulk edits and agents add and remove instead of replacing, so they need none.
+
+## History
+
+`asset_events` gets one row per asset and change, in the transaction of the change: who, when, whether an agent, and the fields with
+their old and new values. Long text is recorded as changed, without its content. An asset's first import is not an event, and an import
+that changes nothing writes none. What happened to a whole table or schema (removed, restored, moved) is one event on it, not one on each
+thing in it. A foreign key or a view's source that comes or goes is a change of the table that declares it. Deleting a database leaves
+a line at the other end of the links people and agents had drawn to it.
+
+Imports as a whole are in `sync_runs` with a summary and the first 1,000 changes.
+
+## Adding an engine
+
+1. Add it to `DatabaseEngine` and a connector implementing `SchemaConnector`, registered in `infra/db/Database.kt`. Reuse `ReadCounter`
+   for the limits and map failures to `ConnectionProblem`; a driver's own message may hold credentials and is never passed on.
+2. Teach `TypeFacts` its types.
+3. The contract's enum, the UI's label in both languages, and an icon.
+4. Tests against the real engine where a container exists, else against its protocol.

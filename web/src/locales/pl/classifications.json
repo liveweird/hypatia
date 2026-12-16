@@ -1,0 +1,66 @@
+{
+  "title": "Klasyfikacje",
+  "subtitle": "Słownik do kategoryzowania danych, np. poziomy poufności i regulacje. Klasyfikację może nadać każdy/a; tę listę zmieniają tylko administratorzy/ki.",
+  "new": "Nowa klasyfikacja",
+  "empty": "Nie ma jeszcze klasyfikacji",
+  "loadFailed": "Nie udało się wczytać klasyfikacji",
+  "usedBy_one": "{{count}} zasób",
+  "usedBy_few": "{{count}} zasoby",
+  "usedBy_many": "{{count}} zasobów",
+  "usedBy_other": "{{count}} zasobu",
+  "deleteTitle": "Usunąć tę klasyfikację?",
+  "deleteBody": "Klasyfikacja „{{name}}” nie będzie już dostępna do nadawania. Tej operacji nie można cofnąć.",
+  "deleteFailed": "Nie udało się usunąć klasyfikacji",
+  "category": {
+    "CONFIDENTIALITY": "Poufność",
+    "REGULATION": "Regulacje",
+    "OTHER": "Inne"
+  },
+  "color": {
+    "gray": "Szary",
+    "red": "Czerwony",
+    "pink": "Różowy",
+    "grape": "Winogronowy",
+    "violet": "Fioletowy",
+    "indigo": "Indygo",
+    "blue": "Niebieski",
+    "cyan": "Cyjan",
+    "teal": "Morski",
+    "green": "Zielony",
+    "lime": "Limonkowy",
+    "yellow": "Żółty",
+    "orange": "Pomarańczowy",
+    "dark": "Ciemny"
+  },
+  "column": {
+    "key": "Klucz",
+    "description": "Opis",
+    "usedBy": "Używana przez"
+  },
+  "form": {
+    "createTitle": "Nowa klasyfikacja",
+    "editTitle": "Edytuj klasyfikację",
+    "key": "Klucz",
+    "keyHint": "Uchwyt używany w zapytaniach i przez agentów: małe litery i cyfry, słowa łączone pojedynczymi myślnikami. Zmiana klucza psuje zapisane zapytania, które go używają.",
+    "keyInvalid": "Użyj małych liter i cyfr, a między słowami pojedynczych myślników.",
+    "category": "Kategoria",
+    "description": "Opis",
+    "color": "Kolor",
+    "position": "Pozycja",
+    "positionHint": "Niższa wartość jest wcześniej.",
+    "saveFailed": "Nie udało się zapisać klasyfikacji",
+    "createFailed": "Nie udało się dodać klasyfikacji"
+  },
+  "toast": {
+    "created": "Dodano klasyfikację",
+    "saved": "Zapisano klasyfikację",
+    "deleted": "Usunięto klasyfikację"
+  },
+  "error": {
+    "permission": "Tylko administratorzy/ki mogą to zrobić.",
+    "gone": "Ta klasyfikacja już nie istnieje.",
+    "keyTaken": "Inna klasyfikacja ma już ten klucz.",
+    "invalid": "Sprawdź pola i spróbuj ponownie.",
+    "inUse": "Zasoby nadal mają tę klasyfikację, więc nie można jej usunąć. Najpierw zdejmij ją z nich."
+  }
+}

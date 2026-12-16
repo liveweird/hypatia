@@ -1,0 +1,59 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { BASE_URL } from "./playwright.config";
+import { COMPOSE_FILE, ensureSourceDatabase, PROJECT, REPO_ROOT } from "./stack";
+
+const here = dirname(fileURLToPath(import.meta.url));
+export const STARTED_MARKER = resolve(here, ".playwright", "stack-started");
+
+async function responds(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, { redirect: "manual" });
+    // Any HTTP response (the SPA index or a redirect) means the server is accepting connections.
+    return res.status > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function waitForReady(url: string, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      if ((await fetch(`${url}/readyz`)).ok) return;
+    } catch {
+      // not up yet
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  throw new Error(`Timed out waiting for the app at ${url}`);
+}
+
+export default async function globalSetup(): Promise<void> {
+  // Reuse a stack that is already up (fast local iteration); never tear it down afterwards.
+  if (await responds(BASE_URL)) {
+    console.log(`[e2e] Reusing the app already running at ${BASE_URL} (Compose project ${PROJECT})`);
+  } else {
+    console.log(`[e2e] Starting the stack: docker compose -p ${PROJECT} up -d --build …`);
+    execFileSync("docker", ["compose", "-p", PROJECT, "-f", COMPOSE_FILE, "up", "-d", "--build"], {
+      cwd: REPO_ROOT,
+      stdio: "inherit",
+    });
+    console.log(`[e2e] Waiting for ${BASE_URL} …`);
+    await waitForReady(BASE_URL, 240_000);
+    mkdirSync(dirname(STARTED_MARKER), { recursive: true });
+    writeFileSync(STARTED_MARKER, "started-by-e2e");
+    console.log("[e2e] Stack is up.");
+  }
+  // The sample databases the journeys catalogue live in the stack's own PostgreSQL.
+  try {
+    ensureSourceDatabase();
+  } catch (error) {
+    throw new Error(
+      `[e2e] Cannot reach the PostgreSQL service of Compose project "${PROJECT}" (set E2E_COMPOSE_PROJECT to the ` +
+        `project the running stack belongs to): ${(error as Error).message}`,
+    );
+  }
+}

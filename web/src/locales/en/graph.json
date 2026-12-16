@@ -1,0 +1,50 @@
+{
+  "title": "Graph",
+  "description": "Tables, columns and schemas, and the links between them. Boundaries mark where a database and a schema begin.",
+  "level": {
+    "label": "Level",
+    "SCHEMA": "Schemas",
+    "TABLE": "Tables",
+    "COLUMN": "Columns"
+  },
+  "focus": {
+    "chip": "Focus: {{name}}",
+    "clear": "Clear focus",
+    "depth": "Depth of the neighbourhood",
+    "depthOption": "Depth {{depth}}",
+    "loadFailed": "The focused asset could not be loaded"
+  },
+  "filtersIgnored": "Filters do not apply while the graph is focused.",
+  "linkKinds": "Link kinds",
+  "allLinkKinds": "All",
+  "onlyLinked": "Only linked",
+  "query": {
+    "title": "Query",
+    "applied": "Applied",
+    "clear": "Clear",
+    "refusedTitle": "The query was refused",
+    "refused": "Fix the query shown above and run it again."
+  },
+  "legend": {
+    "title": "Legend",
+    "REFERENCES": "points to the referenced asset",
+    "DERIVED_FROM": "points in the direction the data flows",
+    "DUPLICATES": "holds the same data"
+  },
+  "node": {
+    "tables_one": "{{count}} table",
+    "tables_other": "{{count}} tables",
+    "classifications": "Classifications: {{names}}",
+    "focused": "Focus"
+  },
+  "panel": {
+    "title": "Details of {{name}}",
+    "close": "Close details",
+    "focus": "Focus here",
+    "open": "Open"
+  },
+  "loadFailed": "The graph could not be loaded",
+  "truncatedTitle": "Part of the graph is shown",
+  "truncated": "Showing {{shown}} of {{total}} nodes, the ones with the most links. Narrow the filters to see the rest.",
+  "empty": "Nothing to show for these filters."
+}

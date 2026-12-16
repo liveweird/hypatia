@@ -1,0 +1,79 @@
+# End-to-end tests
+
+Playwright drives a real browser against the full stack (SPA, server, PostgreSQL, Mailpit) at `http://localhost:8092`.
+Each spec is one person's journey through Hypatia; its steps and expectations are written down in
+[`scenarios/`](scenarios/README.md).
+
+## Run
+
+```sh
+export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock   # OrbStack only
+cd e2e
+npm ci
+npx playwright install chromium
+npm test                    # starts the stack if nothing answers on :8092, removes it afterwards
+npm run typecheck
+npm run check:scenarios
+node --test scripts/backup-restore/*.test.mjs
+```
+
+- **The stack.** `global-setup.ts` reuses an app that already answers at `E2E_BASE_URL` (default `http://localhost:8092`) and
+  otherwise runs `docker compose up -d --build` for the Compose project `hypatia-e2e` (override with `E2E_COMPOSE_PROJECT`; a
+  stack that is already running is used under the project that owns it). Only a stack the suite started is taken down
+  afterwards, with its volume (`down -v`), and never the project `hypatia`.
+- **The source databases.** The journeys catalogue real schemas. `stack.ts` creates a database `e2e_shop` inside the stack's own
+  PostgreSQL (through `docker compose exec`) and, per journey, a schema of its own from `fixtures/shop.sql` under a unique name.
+  The app reaches it at the Compose-internal host `postgres`. Every journey drops its schema and deletes its catalogued database
+  in `finally`, so a run does not depend on the leftovers of another.
+- **Mailpit** at `E2E_MAILPIT_URL` (default `http://localhost:8032`) holds the password-reset and MFA mail the journeys read.
+- `E2E_WORKERS` (default 4) sets how many spec files run in parallel. `CI` turns on two retries and fails a flaky test anyway.
+- **SSO.** `sso.spec.ts` needs the stub identity provider: start the stack with the overlay, from the repository root,
+  `docker compose -p hypatia-e2e -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build`. Without it the journeys skip
+  locally and fail under `CI`.
+
+## Recovery drill
+
+`npm run drill:backup-restore` creates a throwaway PostgreSQL pair under a random `hypatia-backup-drill-*` project, backs one up,
+restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTORE.md`). Its unit tests run with
+`node --test scripts/backup-restore/*.test.mjs`.
+
+## Rules for a spec
+
+- **One file, one journey owner.** Files run in parallel, tests inside a file in order. A file owns exactly what its scenario's
+  **Owns** line lists: throwaway databases named `e2e-<topic>-…`, a source schema of its own, throwaway users and keys, all
+  removed at the end. Never assert shared state absolutely (the seed admin, the seeded classifications, workspace-wide
+  counts); scope a query or list to the journey's own database.
+- **Locators by role and label**, the English labels of `web/src/locales/en`. A Mantine dialog is entered with `readyDialog` /
+  `readyFormDialog` (it waits for the entrance transition); no sleeps, no click retries, no disabled animations.
+- **Assert a status outside the wait.** `waitForApi` matches method and exact path; the test then checks the status.
+- **Seeding by API, the journey itself through the UI.** `tests/catalog.ts` creates and imports a sample database for the
+  journeys that start from one; the journeys about adding or importing do it in the browser.
+- **Cleanup that survives a timeout** uses `withOwnApi` / `shop.cleanup()`, which open an API client of their own.
+- A new or changed `test()` comes with its `## Scenario:` section (title verbatim) and a coverage-map line below, in the same
+  commit; `npm run check:scenarios` enforces both.
+
+## Coverage map
+
+- [`auth.spec.ts`](scenarios/auth.md): sign in and out, invalid credentials, a guarded deep link returns after sign-in.
+- [`mfa.spec.ts`](scenarios/mfa.md): TOTP setup, challenge at sign-in, recovery by mail.
+- [`password-reset.spec.ts`](scenarios/password-reset.md): reset by mailed link, single use, no account enumeration.
+- [`password-reveal-readiness.spec.ts`](scenarios/password-reveal-readiness.md): the one-time password is captured only once its dialog is ready.
+- [`users.spec.ts`](scenarios/users.md): an administrator manages users; a regular user has no management surface.
+- [`sso.spec.ts`](scenarios/sso.md): single sign-on through the stub identity provider (needs the overlay).
+- [`i18n.spec.ts`](scenarios/i18n.md): the language choice persists across reload and a fresh device.
+- [`integration-clients.spec.ts`](scenarios/integration-clients.md): an MCP key is created, used, hidden from non-admins and revoked.
+- [`changelog.spec.ts`](scenarios/changelog.md): the what's-new dot leads to the changelog and clears.
+- [`command-palette.spec.ts`](scenarios/command-palette.md): Ctrl K jumps to pages and offers the administrator's quick action.
+- [`dialog-readiness.spec.ts`](scenarios/dialog-readiness.md): `readyDialog` waits for the entrance transition.
+- [`accessibility.spec.ts`](scenarios/accessibility.md): axe scans of every page, empty and populated.
+- [`responsive-layout.spec.ts`](scenarios/responsive-layout.md): lists, tree, graph and query editor stay usable at 390 px.
+- [`query-account-boundary.spec.ts`](scenarios/query-account-boundary.md): a private saved query stays with its author, a public one is read-only for others.
+- [`databases.spec.ts`](scenarios/databases.md): add a PostgreSQL database, test, preview and import; rename and drop a column and re-import; read-only for non-admins; a Redis by schema document.
+- [`explorer-and-lists.spec.ts`](scenarios/explorer-and-lists.md): the tree and its search, list filters that survive a reload, bulk classification.
+- [`asset-page.spec.ts`](scenarios/asset-page.md): description, origin, classifications and inheritance; lineage and duplicate links; history; edit conflicts.
+- [`graph.spec.ts`](scenarios/graph.md): levels, filters, focus and depth, following a node to its page.
+- [`query.spec.ts`](scenarios/query.md): the product-brief questions, marked mistakes, saved queries.
+- [`duplicates.spec.ts`](scenarios/duplicates.md): candidate groups are confirmed and leave the list.
+- [`classifications.spec.ts`](scenarios/classifications.md): create, apply, rename and delete a classification; what a regular user may do.
+- [`overview.spec.ts`](scenarios/overview.md): the overview's tiles and classification counts lead to the filtered lists.
+- [`mcp.spec.ts`](scenarios/mcp.md): an agent with a write key annotates, links and imports; a read key cannot; the page shows the agent.

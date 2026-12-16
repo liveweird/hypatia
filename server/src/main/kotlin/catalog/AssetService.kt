@@ -1,0 +1,93 @@
+package ch.nokillswit.catalog
+
+import ch.nokillswit.authz.NotFoundException
+import ch.nokillswit.infra.db.EventLog
+import ch.nokillswit.infra.paging.PageRequest
+import ch.nokillswit.infra.paging.PageResponse
+import ch.nokillswit.infra.paging.toPage
+import io.ktor.util.AttributeKey
+import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+
+val AssetServiceKey = AttributeKey<AssetService>("AssetService")
+
+/** One asset's metadata edit out of a batch, addressed by id; [change] turns the stored metadata into the wanted one. */
+class MetadataEdit(val assetId: UInt, val change: (AssetMetadata) -> AssetMetadata)
+
+class AssetService(private val database: R2dbcDatabase) {
+    private val events = EventLog(database, AssetEvents)
+
+    suspend fun list(filter: AssetFilter, paging: PageRequest): AssetPage = suspendTransaction(database) {
+        val (items, total) = assetPage(filter, paging)
+        paging.toPage(items, total)
+    }
+
+    suspend fun read(id: UInt): AssetDetailResponse? = suspendTransaction(database) {
+        val asset = assets(listOf(id)).singleOrNull() ?: return@suspendTransaction null
+        val keys = if (asset.kind == AssetKind.TABLE) tableKeys(id) else emptyList()
+        AssetDetailResponse(asset, keys, linkCounts(asset))
+    }
+
+    /** The ids of the active assets at [paths] (`AssetPath`), in order; `404` names the first that does not exist. */
+    suspend fun resolve(paths: List<String>): List<UInt> {
+        val names = paths.map(AssetPath::parse)
+        return suspendTransaction(database) {
+            names.map { assetIdAt(it) ?: throw NotFoundException("No asset at ${AssetPath.format(it)}") }
+        }
+    }
+
+    /** Replaces the metadata of one asset; false when it already was as wanted. */
+    suspend fun updateMetadata(id: UInt, wanted: AssetMetadata, revision: Long, actingUserId: UInt): Boolean =
+        suspendTransaction(database) {
+            changeMetadata(events, listOf(id), actingUserId, revision) { _, _ -> wanted }.isNotEmpty()
+        }
+
+    /** Applies every edit or none; returns how many assets changed. Edits of one asset apply in order. */
+    suspend fun editMetadata(edits: List<MetadataEdit>, actingUserId: UInt): Int {
+        val byAsset = edits.groupBy { it.assetId }
+        return suspendTransaction(database) {
+            changeMetadata(events, byAsset.keys, actingUserId) { id, metadata ->
+                byAsset.getValue(id).fold(metadata) { current, edit -> edit.change(current) }
+            }.size
+        }
+    }
+
+    suspend fun bulkUpdate(request: AssetBulkMetadataRequest, actingUserId: UInt): AssetBulkMetadataResponse {
+        validateBulkMetadata(request)
+        val ids = request.assetIds.distinct()
+        val removed = request.removeClassificationIds.toSet()
+        val changed = editMetadata(
+            ids.map { id ->
+                MetadataEdit(id) { current ->
+                    current.copy(
+                        origin = request.origin ?: current.origin,
+                        classificationIds = current.classificationIds + request.addClassificationIds - removed,
+                    )
+                }
+            },
+            actingUserId,
+        )
+        return AssetBulkMetadataResponse(changed, ids.size - changed)
+    }
+
+    /** The asset's history, or null when there is no such asset. */
+    suspend fun events(id: UInt, paging: PageRequest): PageResponse<AssetEventResponse>? {
+        suspendTransaction(database) { assetRefs(listOf(id)) }[id] ?: return null
+        val page = events.listFor(id, paging)
+        return paging.toPage(
+            page.items.map {
+                AssetEventResponse(
+                    id = it.id,
+                    timestamp = it.timestamp,
+                    userId = it.userId,
+                    userName = it.userName,
+                    userDeleted = it.userDeleted,
+                    byAgent = it.userServiceAccount,
+                    type = AssetEventType.valueOf(it.type),
+                    params = it.params,
+                )
+            },
+            page.total,
+        )
+    }
+}

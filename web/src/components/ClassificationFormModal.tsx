@@ -1,0 +1,192 @@
+import { useState, type FormEvent } from "react";
+import { Alert, Button, ColorSwatch, Group, Modal, NumberInput, Select, Stack, Textarea, TextInput } from "@mantine/core";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import {
+  CLASSIFICATION_CATEGORIES,
+  CLASSIFICATION_COLORS,
+  createClassification,
+  updateClassification,
+  type Classification,
+  type ClassificationCategory,
+  type ClassificationColor,
+  type ClassificationRequest,
+} from "../api/classifications";
+import { charCountDescription } from "../utils/charCount";
+import { invalidateAfterClassificationChange } from "../utils/classificationInvalidation";
+import { CATEGORY_KEYS } from "../utils/classificationVocabulary";
+import { saveErrorMessage } from "../utils/saveError";
+import { showSuccessToast } from "../utils/toast";
+
+const MAX_KEY = 63;
+const MAX_NAME = 100;
+const MAX_DESCRIPTION = 2000;
+const MAX_POSITION = 10000;
+const KEY_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+const swatch = (color: string) => <ColorSwatch size={14} color={`var(--mantine-color-${color}-6)`} />;
+
+/** One form for adding and editing a classification; `classification` null means add. */
+export default function ClassificationFormModal({
+  opened,
+  onClose,
+  classification,
+  nextPosition,
+}: {
+  opened: boolean;
+  onClose: () => void;
+  classification: Classification | null;
+  nextPosition: number;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      title={t(classification ? "classifications.form.editTitle" : "classifications.form.createTitle")}
+      centered
+    >
+      <ClassificationForm classification={classification} nextPosition={nextPosition} onClose={onClose} />
+    </Modal>
+  );
+}
+
+function ClassificationForm({
+  classification,
+  nextPosition,
+  onClose,
+}: {
+  classification: Classification | null;
+  nextPosition: number;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [key, setKey] = useState(classification?.key ?? "");
+  const [name, setName] = useState(classification?.name ?? "");
+  const [category, setCategory] = useState<ClassificationCategory>(classification?.category ?? "OTHER");
+  const [description, setDescription] = useState(classification?.description ?? "");
+  const [color, setColor] = useState<ClassificationColor>(classification?.color ?? "gray");
+  const [position, setPosition] = useState<number | string>(classification?.position ?? nextPosition);
+
+  const keyValid = KEY_PATTERN.test(key);
+  const positionValid = typeof position === "number" && position >= 0 && position <= MAX_POSITION;
+  const valid = keyValid && name.trim() !== "" && positionValid;
+
+  const mutation = useMutation({
+    mutationFn: async () => {
+      const body: ClassificationRequest = {
+        key,
+        name: name.trim(),
+        category,
+        description: description.trim() === "" ? null : description.trim(),
+        color,
+        position: position as number,
+      };
+      if (classification) await updateClassification(classification.id, body);
+      else await createClassification(body);
+    },
+    onSuccess: async () => {
+      showSuccessToast(t(classification ? "classifications.toast.saved" : "classifications.toast.created"));
+      onClose();
+      await invalidateAfterClassificationChange(queryClient);
+    },
+  });
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (valid && !mutation.isPending) mutation.mutate();
+  }
+
+  return (
+    <form onSubmit={submit} noValidate>
+      <Stack gap="md">
+        <TextInput
+          label={t("classifications.form.key")}
+          description={t("classifications.form.keyHint")}
+          value={key}
+          onChange={(e) => setKey(e.currentTarget.value)}
+          maxLength={MAX_KEY}
+          error={key !== "" && !keyValid ? t("classifications.form.keyInvalid") : undefined}
+          required
+          data-autofocus
+        />
+        <TextInput
+          label={t("common.field.name")}
+          value={name}
+          onChange={(e) => setName(e.currentTarget.value)}
+          maxLength={MAX_NAME}
+          description={charCountDescription(name.length, MAX_NAME)}
+          required
+        />
+        <Select
+          label={t("classifications.form.category")}
+          data={CLASSIFICATION_CATEGORIES.map((value) => ({ value, label: t(CATEGORY_KEYS[value]) }))}
+          value={category}
+          onChange={(value) => value && setCategory(value as ClassificationCategory)}
+          allowDeselect={false}
+        />
+        <Textarea
+          label={t("classifications.form.description")}
+          value={description}
+          onChange={(e) => setDescription(e.currentTarget.value)}
+          maxLength={MAX_DESCRIPTION}
+          description={charCountDescription(description.length, MAX_DESCRIPTION)}
+          autosize
+          minRows={2}
+          maxRows={6}
+        />
+        <Group align="flex-start" grow wrap="wrap">
+          <Select
+            label={t("classifications.form.color")}
+            data={CLASSIFICATION_COLORS.map((value) => ({ value, label: t(`classifications.color.${value}`) }))}
+            value={color}
+            onChange={(value) => value && setColor(value as ClassificationColor)}
+            allowDeselect={false}
+            leftSection={swatch(color)}
+            renderOption={({ option }) => (
+              <Group gap="xs" wrap="nowrap">
+                {swatch(option.value)}
+                {option.label}
+              </Group>
+            )}
+          />
+          <NumberInput
+            label={t("classifications.form.position")}
+            description={t("classifications.form.positionHint")}
+            value={position}
+            onChange={setPosition}
+            min={0}
+            max={MAX_POSITION}
+            allowDecimal={false}
+            allowNegative={false}
+          />
+        </Group>
+        {mutation.isError && (
+          <Alert
+            color="red"
+            variant="light"
+            title={t(classification ? "classifications.form.saveFailed" : "classifications.form.createFailed")}
+          >
+            {saveErrorMessage(mutation.error, t, {
+              forbidden: "classifications.error.permission",
+              notFound: "classifications.error.gone",
+              conflict: "classifications.error.keyTaken",
+              invalid: "classifications.error.invalid",
+              failedStatus: classification ? "common.error.saveFailedStatus" : "common.error.createFailedStatus",
+              failed: classification ? "common.error.saveFailedNetwork" : "common.error.createFailedNetwork",
+            })}
+          </Alert>
+        )}
+        <Group justify="flex-end" gap="sm">
+          <Button variant="default" onClick={onClose} disabled={mutation.isPending}>
+            {t("common.action.cancel")}
+          </Button>
+          <Button type="submit" loading={mutation.isPending} disabled={!valid}>
+            {t(classification ? "common.action.save" : "common.action.create")}
+          </Button>
+        </Group>
+      </Stack>
+    </form>
+  );
+}
