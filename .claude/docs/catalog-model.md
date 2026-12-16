@@ -147,6 +147,28 @@ looks confirmed. `SuggestionSeparationTest` keeps the table out of all other cod
   until the step that suggests links approves them. `decided` counts the rows marked approved, `changed` the assets that changed. An
   approval and a hand edit of one field meet at the asset row lock: whoever is second sees the other (the approval then finds
   `CHANGED_SINCE`; the hand edit with the revision it read gets `409`).
+- **Approving one** (`POST /api/v1/suggestions/{id}/approve`, `SuggestionService.approveOne`, `SuggestionApproveOne.kt`; any signed-in person):
+  what the bulk approval cannot do. The same locks in the same order and the same condition fragment, read in a statement of its own
+  after them; the same `changeMetadata` call, with the approver as the author. Unlike the bulk approval a refusal is an error, and its
+  vocabulary is the bulk approval's: `SuggestionSkipReason` carries the message and the problem `type`
+  `urn:hypatia:suggestion-<why>` (stable, listed in the contract), and `SuggestionCondition.skipReason()` is the ONE mapping from a
+  condition to it, so a new condition (links) is added in those two places and the single approval has it. **The edit**: `text`
+  (a description or an origin note, judged as when typed by hand, never blank) or `origin` (an origin) replaces the agent's value; an
+  absent or null field keeps it; a field that does not fit the kind is `400` (a classification takes none, a link none until links can
+  be approved; `transformation` is for links). A value equal to the agent's is no edit. The row keeps the agent's content; `edited` is
+  true only when the applied value differs, and then the history line also has `suggestionEdited` = `true` beside `suggestedBy` (the
+  words are the person's). An edited value the catalog already says is approved and changes nothing, whatever the condition of the
+  agent's row (a rival is not picked, nothing is overwritten); an agent's value that is already so, replaced by an edit, counts as
+  `CHANGED_SINCE` (the person replaces what somebody typed). **`revision`**, the asset's as the person saw it, is checked whenever it
+  is sent (`409` `revision-changed`); **`force`** needs it (`400` otherwise) and carries over `CHANGED_SINCE`, `RIVAL` and
+  `ASSET_REMOVED` and nothing else: never `CLASSIFICATION_GONE` (also under a removed asset), the limit of 50 classifications, a
+  link, a suggestion that is not pending, or an asset that is DELETED. Without `force` only `OK` and `ALREADY_SO` go through. **The
+  order of the answers**: `400` for a request wrong on its face (`force` without `revision`, a blank or malformed `text`; no row is
+  looked at); `404` (never existed, replaced, taken back, or its asset DELETED: all alike, whatever the body); `409` not pending; `400`
+  for an edit that does not fit the kind; `409` link; `409` for what `force` cannot pass (classification gone, limit); `409` revision
+  changed; `409` for the conditions `force` passes. Approving one of two rivals leaves the other pending, and it then reads
+  `CHANGED_SINCE` (the field it would replace is another now). An approval with `edited = true` is not an approval of the agent's
+  content for what was rejected (below).
 - **A service account never decides**: `requireHumanDecider` runs first in the service, for whoever calls and before anything is read or the
   request is judged, so a service account calling the service gets `403` even for a request that is a `400` for a person. Over HTTP only
   people arrive (no route a key can reach calls it), so the route's `400`s are the ones for a request body.

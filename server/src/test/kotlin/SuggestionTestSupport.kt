@@ -1,0 +1,103 @@
+package ch.nokillswit
+
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.long
+import ch.nokillswit.integration.IntegrationScope
+import ch.nokillswit.suggestions.SuggestedFact
+import ch.nokillswit.users.UserRole
+import io.ktor.client.HttpClient
+import io.ktor.server.testing.ApplicationTestBuilder
+import java.util.UUID
+import kotlinx.coroutines.delay
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+
+/*
+ * What the tests that approve suggestions share: an agent's key, a person who reviews, the helpers that read an asset's revision
+ * and history, and the clock.
+ */
+
+/** A write key and its service account, as an agent suggests with them. */
+internal class SuggestingKey(val clientId: UInt, val serviceUserId: UInt, val name: String)
+
+/** A person (a plain USER) signed in, who decides. */
+internal class ReviewerUser(val client: HttpClient, val id: UInt, val name: String)
+
+/** Runs [block] with a fresh key and revokes it afterwards. */
+internal suspend fun withSuggestingKey(block: suspend (SuggestingKey) -> Unit) {
+    val owner = TestUsers.seed(uniqueEmail("suggesting-owner"), "pw", role = UserRole.ADMIN)
+    val name = "suggesting-${UUID.randomUUID().toString().take(8)}"
+    val created = TestIntegrationClients.service.create(name, owner, IntegrationScope.WRITE)
+    try {
+        block(SuggestingKey(created.id, created.serviceUserId, name))
+    } finally {
+        TestIntegrationClients.service.revoke(created.id)
+    }
+}
+
+internal suspend fun ApplicationTestBuilder.reviewer(): ReviewerUser {
+    val email = uniqueEmail("approver")
+    val name = "Reviewer ${UUID.randomUUID().toString().take(8)}"
+    val id = TestUsers.seed(email, "pw", name = name, role = UserRole.USER)
+    return ReviewerUser(authedClient(email, "pw"), id, name)
+}
+
+internal suspend fun SuggestingKey.suggest(vararg facts: SuggestedFact) =
+    TestSuggestions.service.suggest(clientId, serviceUserId, facts.toList())
+
+/** The ids of the key's suggestions, oldest first, whatever their status. */
+internal suspend fun SuggestingKey.ids(): List<UInt> = suspendTransaction(sharedDatabaseForTests()) {
+    SqlText("SELECT id FROM suggestions WHERE client_id = ").bind(clientId).sql(" ORDER BY id").rows { it.id("id") }
+}
+
+internal suspend fun executeSql(sql: String) = suspendTransaction(sharedDatabaseForTests()) { SqlText(sql).execute() }
+
+internal suspend fun HttpClient.revision(asset: UInt) = assetDetail(asset).asset.revision
+
+internal suspend fun HttpClient.eventCount(asset: UInt) = assetEvents(asset).size
+
+/** The newest history line of [asset]. */
+internal suspend fun HttpClient.lastEvent(asset: UInt) = assetEvents(asset).first()
+
+/**
+ * Waits until the clock has passed the millisecond of the newest history event, so that what is done next is strictly later. A
+ * classification suggestion is judged by the events at or after it (same millisecond included, to fail closed), so a test that edits
+ * by hand and then suggests must not do both within one millisecond. Polls the clock; nothing is slept for a fixed time.
+ */
+internal suspend fun settle() {
+    val newest = suspendTransaction(sharedDatabaseForTests()) {
+        SqlText("SELECT COALESCE(max(created_at), 0) AS newest FROM asset_events").rows { it.long("newest") }.single()
+    }
+    while (System.currentTimeMillis() <= newest) delay(1)
+}
+
+/**
+ * [count] classifications inserted by SQL, so that the registry of a hundred, which every test of the suite shares, is not used
+ * up through the route, with keys [keyLength] characters long (a long key makes a short list of them too long for a history
+ * line). They are removed again with everything that names them, which no route does for a suggestion.
+ */
+internal suspend fun <T> withFillers(count: Int, keyLength: Int = 20, block: suspend (List<UInt>) -> T): T {
+    val prefix = "appr-${UUID.randomUUID().toString().take(8)}-"
+    try {
+        suspendTransaction(sharedDatabaseForTests()) {
+            for (n in 0 until count) {
+                val key = (prefix + "n$n").padEnd(keyLength, 'x')
+                SqlText("INSERT INTO classifications (key, name, category, color) VALUES (").bind(key).sql(", ")
+                    .bind("Filler $n").sql(", 'OTHER', 'gray')").execute()
+            }
+        }
+        val ids = suspendTransaction(sharedDatabaseForTests()) {
+            SqlText("SELECT id FROM classifications WHERE key LIKE ").bind("$prefix%").sql(" ORDER BY id").rows { it.id("id") }
+        }
+        return block(ids)
+    } finally {
+        suspendTransaction(sharedDatabaseForTests()) {
+            val named = SqlText("SELECT id FROM classifications WHERE key LIKE ").bind("$prefix%").rows { it.id("id") }
+            if (named.isNotEmpty()) {
+                SqlText("DELETE FROM suggestions WHERE classification_id = ").bindAnyId(named).execute()
+                SqlText("DELETE FROM asset_classifications WHERE classification_id = ").bindAnyId(named).execute()
+                SqlText("DELETE FROM classifications WHERE id = ").bindAnyId(named).execute()
+            }
+        }
+    }
+}

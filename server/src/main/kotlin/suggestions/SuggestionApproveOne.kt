@@ -1,0 +1,164 @@
+package ch.nokillswit.suggestions
+
+import ch.nokillswit.authz.NotFoundException
+import ch.nokillswit.authz.TypedConflictException
+import ch.nokillswit.catalog.AssetMetadata
+import ch.nokillswit.catalog.DataOrigin
+import ch.nokillswit.catalog.MAX_DESCRIPTION_LENGTH
+import ch.nokillswit.catalog.MAX_NOTE_LENGTH
+import ch.nokillswit.catalog.optionalText
+import ch.nokillswit.infra.db.EventLog
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.bool
+import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.text
+import ch.nokillswit.infra.db.textOrNull
+import io.ktor.server.plugins.BadRequestException
+
+/*
+ * Approving ONE suggestion, in the caller's transaction (`SuggestionService` opens it): what the bulk approval does not do. A person
+ * may change the value first, and may approve over a newer value, once, knowingly. The locks and the order are the bulk approval's
+ * (`SuggestionApproval.kt`: databases, the row, the asset, the classification, and only THEN the condition, in a statement of its
+ * own), and so are its steps, which are reused here. The text of a suggestion or of an edit is never in a message or an event param.
+ *
+ * What is refused, with `409` and a problem type that names why (`SuggestionSkipReason.problemType`, the bulk approval's vocabulary),
+ * where the bulk approval would have skipped the row and said so: without `force` every condition but `OK` and `ALREADY_SO`; with
+ * `force` (which needs the asset's revision as the person saw it) still what no `force` passes: `CLASSIFICATION_GONE`, the asset's
+ * limit of classifications (`LIMIT`), a link (until links are suggested) and a suggestion that is not pending.
+ *
+ * The order of the answers, every one before the next: `400` for a request wrong on its face (`force` without `revision`, a text
+ * that is blank or has a control character), `404` (no such suggestion, one replaced, one whose asset is DELETED: all alike, whatever
+ * the body), `409` not pending, `400` for an edit that does not fit the kind, `409` link, `409` for what `force` cannot pass (as far
+ * as it is known before the write), `409` for a `revision` that is not the asset's, and last `409` for the conditions `force` passes.
+ */
+
+/** The fields of an approval that say something: absent means keep. */
+private class Edit(val text: String?, val origin: DataOrigin?)
+
+private fun SuggestionSkipReason.conflict() = TypedConflictException(message, problemType)
+
+/**
+ * What a request says that no row is needed to judge: `400` for `force` without `revision`, and for a text that is blank, has a
+ * control character or an emoji cut in two (the limit is the description's here; the row's kind may make it shorter, [requireEdit]).
+ * Returns the text as it would be typed by hand.
+ */
+private fun requireFace(request: SuggestionApproveOneRequest): String? {
+    if (request.force && request.revision == null) throw BadRequestException("revision is required with force")
+    return request.text?.let { optionalText(it, "text", MAX_DESCRIPTION_LENGTH) ?: throw BadRequestException("text must not be blank") }
+}
+
+/**
+ * What the person said, judged for the kind of [row] as it would be when typed by hand: a text ([text], from [requireFace]) fits a
+ * description or an origin note (its limit), an origin fits an origin, and nothing fits a classification or, until the step that
+ * suggests links, a link (so a transformation is refused). A value that is the agent's own is no edit, and is dropped here.
+ */
+private fun requireEdit(row: Ready, request: SuggestionApproveOneRequest, text: String?): Edit {
+    if (request.transformation != null) throw BadRequestException("transformation does not fit a ${row.kind} suggestion")
+    val limit = when (row.kind) {
+        SuggestionKind.DESCRIPTION -> MAX_DESCRIPTION_LENGTH
+        SuggestionKind.ORIGIN_NOTE -> MAX_NOTE_LENGTH
+        else -> null
+    }
+    if (text != null && limit == null) throw BadRequestException("text does not fit a ${row.kind} suggestion")
+    if (text != null && text.length > checkNotNull(limit)) throw BadRequestException("text must be at most $limit characters")
+    if (request.origin != null && row.kind != SuggestionKind.ORIGIN) {
+        throw BadRequestException("origin does not fit a ${row.kind} suggestion")
+    }
+    return Edit(text?.takeIf { it != row.text }, request.origin?.takeIf { it != row.origin })
+}
+
+private fun Ready.withEdit(edit: Edit) = copy(text = edit.text ?: text, origin = edit.origin ?: origin)
+
+/** The confirmed metadata of the asset and its revision, read after its row is locked. */
+private class Current(val metadata: AssetMetadata, val revision: Long)
+
+private suspend fun readCurrent(assetId: UInt): Current {
+    val classifications = SqlText("SELECT classification_id FROM asset_classifications WHERE asset_id = ").bind(assetId)
+        .rows { it.id("classification_id") }.toSet()
+    return SqlText("SELECT description, origin, origin_note, revision FROM assets WHERE id = ").bind(assetId).rows {
+        val origin = it.textOrNull("origin")?.let(DataOrigin::valueOf)
+        Current(AssetMetadata(it.textOrNull("description"), origin, it.textOrNull("origin_note"), classifications), it.long("revision"))
+    }.single()
+}
+
+/** True when the classification [id] (its row is locked) was deleted: the condition names it only when the asset is still active. */
+private suspend fun classificationDeleted(id: UInt): Boolean =
+    SqlText("SELECT marked_as_deleted FROM classifications WHERE id = ").bind(id).rows { it.bool("marked_as_deleted") }.single()
+
+/** True when the catalog already says what [row] (as it will be applied) would make it say; false for every other kind. */
+private fun Current.says(row: Ready): Boolean = when (row.kind) {
+    SuggestionKind.DESCRIPTION -> metadata.description == row.text
+    SuggestionKind.ORIGIN_NOTE -> metadata.originNote == row.text
+    SuggestionKind.ORIGIN -> metadata.origin == row.origin
+    SuggestionKind.CLASSIFICATION, SuggestionKind.LINK -> false
+}
+
+/**
+ * The condition that governs [applied], the row with the person's edit in it. Without an edit it is [raw], the condition of the
+ * agent's row. With one: `ASSET_REMOVED` and `CLASSIFICATION_GONE` stay; a value the catalog already says is `ALREADY_SO` (nothing is
+ * overwritten, so nothing was changed since that matters, and a rival is not picked); and an agent's value that the catalog already
+ * says is no longer so, because the person's value would replace it: a text typed since is what `CHANGED_SINCE` means.
+ */
+private fun effectiveCondition(raw: SuggestionCondition, row: Ready, applied: Ready, current: Current): SuggestionCondition = when {
+    applied == row || raw == SuggestionCondition.ASSET_REMOVED || raw == SuggestionCondition.CLASSIFICATION_GONE -> raw
+    current.says(applied) -> SuggestionCondition.ALREADY_SO
+    raw == SuggestionCondition.ALREADY_SO -> SuggestionCondition.CHANGED_SINCE
+    else -> raw
+}
+
+/** The conditions `force` carries a person over: they know what is there now, by the revision they saw. */
+private val FORCEABLE = setOf(SuggestionCondition.CHANGED_SINCE, SuggestionCondition.RIVAL, SuggestionCondition.ASSET_REMOVED)
+
+/** `404` for a suggestion that is not there or whose asset is DELETED (as no list shows it), `409` for one that was decided. */
+private suspend fun notPendingOrGone(id: UInt): Nothing {
+    val state = SqlText("SELECT a.state FROM suggestions sg JOIN assets a ON a.id = sg.asset_id WHERE sg.id = ").bind(id)
+        .rows { it.text("state") }.singleOrNull()
+    if (state == null || state == "DELETED") throw NotFoundException("Suggestion $id not found")
+    throw SuggestionSkipReason.NOT_PENDING.conflict()
+}
+
+/**
+ * Approves suggestion [id] as the person [actingUserId], with the person's edit if there is one: the answers in the order the file
+ * header gives, the locks as the bulk approval takes them, the condition in a statement of its own after them, then the write
+ * (nothing is written for `ALREADY_SO`, nor when it is refused: the transaction rolls back whatever was). The row keeps the agent's
+ * content; `edited` says the applied value is another, and the history line says so (`suggestionEdited`).
+ */
+internal suspend fun approveOneSuggestion(
+    id: UInt,
+    request: SuggestionApproveOneRequest,
+    actingUserId: UInt,
+    events: EventLog,
+): SingleApproval {
+    requireHumanDecider(actingUserId)
+    val text = requireFace(request)
+    val row = readRows(listOf(id)).singleOrNull() ?: throw NotFoundException("Suggestion $id not found")
+    if (id !in lockPendingForDecision(listOf(id))) notPendingOrGone(id)
+    val applied = row.withEdit(requireEdit(row, request, text))
+    if (row.kind == SuggestionKind.LINK) throw SuggestionSkipReason.LINK_REFUSED.conflict()
+    val raw = judge(listOf(row))[id] ?: SuggestionCondition.ASSET_REMOVED
+    val current = readCurrent(row.assetId)
+    val condition = effectiveCondition(raw, row, applied, current)
+    requireWhatForceCannotPass(row, applied, condition, current)
+    if (request.revision != null && current.revision != request.revision) {
+        throw TypedConflictException("Somebody changed this asset in the meantime", REVISION_CHANGED_PROBLEM_TYPE)
+    }
+    val forced = request.force && condition in FORCEABLE
+    condition.skipReason()?.takeUnless { forced }?.let { throw it.conflict() }
+    val edited = applied != row
+    val written = if (condition == SuggestionCondition.ALREADY_SO) null else write(events, listOf(applied), actingUserId, edited)
+    markDecided(setOf(id), SuggestionStatus.APPROVED, actingUserId, reason = null, edited = edited)
+    return SingleApproval(row.assetId, written?.changed?.isNotEmpty() == true, edited, forced)
+}
+
+/**
+ * The refusals no `force` and no revision changes, all known before anything is written: a classification that was deleted (also
+ * under a removed asset, which the condition ranks first), and one the asset has no room for. They are answered before a stale
+ * revision, so a person is not told to look again at what they could not approve in any case.
+ */
+private suspend fun requireWhatForceCannotPass(row: Ready, applied: Ready, condition: SuggestionCondition, current: Current) {
+    if (row.classificationId?.let { classificationDeleted(it) } == true) throw SuggestionSkipReason.CLASSIFICATION_GONE.conflict()
+    if (condition != SuggestionCondition.ALREADY_SO && fold(current.metadata, listOf(applied)).limited.isNotEmpty()) {
+        throw SuggestionSkipReason.LIMIT.conflict()
+    }
+}

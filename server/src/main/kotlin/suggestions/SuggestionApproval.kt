@@ -26,8 +26,11 @@ import ch.nokillswit.infra.db.textOrNull
  * Nothing here puts the text of a suggestion in a message or an event param.
  */
 
-/** A locked, pending row as an approval needs it; its content never changes, so this read needs no lock of its own. */
-private class Ready(
+/**
+ * A pending row as an approval needs it; its content never changes, so this read needs no lock of its own. Shared with
+ * `SuggestionApproveOne.kt`, which approves one row, perhaps with another value than the agent's.
+ */
+internal data class Ready(
     val id: UInt,
     val assetId: UInt,
     val kind: SuggestionKind,
@@ -38,7 +41,7 @@ private class Ready(
     val keyName: String,
 )
 
-private suspend fun readRows(ids: Collection<UInt>): List<Ready> = SqlText(
+internal suspend fun readRows(ids: Collection<UInt>): List<Ready> = SqlText(
     """SELECT sg.id, sg.asset_id, sg.kind, sg.action, sg.text_value, sg.origin, sg.classification_id, ic.name AS key_name
          FROM suggestions sg JOIN integration_clients ic ON ic.id = sg.client_id WHERE sg.id = """,
 ).bindAnyId(ids).sql(" ORDER BY sg.id").rows { row ->
@@ -59,7 +62,7 @@ private suspend fun readRows(ids: Collection<UInt>): List<Ready> = SqlText(
  * is what makes the answer hold for the write that follows. All rows are read in this ONE statement, before any is marked, so two
  * rival rows of one request see each other pending.
  */
-private suspend fun judge(rows: List<Ready>): Map<UInt, SuggestionCondition> {
+internal suspend fun judge(rows: List<Ready>): Map<UInt, SuggestionCondition> {
     if (rows.isEmpty()) return emptyMap()
     lockAssetsAndClassifications(rows.mapTo(HashSet()) { it.assetId }, rows.mapNotNullTo(HashSet()) { it.classificationId })
     return SqlText("SELECT sg.id, $SUGGESTION_CONDITION AS suggestion_condition FROM assets a $SUGGESTION_JOINS WHERE sg.id = ")
@@ -67,14 +70,14 @@ private suspend fun judge(rows: List<Ready>): Map<UInt, SuggestionCondition> {
 }
 
 /** What folding the ready rows of one asset into its metadata left: the new metadata, and which rows went in and which did not fit. */
-private class Folded(val metadata: AssetMetadata, val applied: List<Ready>, val limited: List<Ready>)
+internal class Folded(val metadata: AssetMetadata, val applied: List<Ready>, val limited: List<Ready>)
 
 /**
  * [rows] (about one asset, in id order) applied to [current]. Texts and origins replace; the classifications are applied removals
  * first and then additions in the order of their ids, each only while the asset has fewer than [MAX_CLASSIFICATIONS_PER_ASSET], so
  * the result is the same whichever of two rows came first and an addition that does not fit is skipped, never the whole call refused.
  */
-private fun fold(current: AssetMetadata, rows: List<Ready>): Folded {
+internal fun fold(current: AssetMetadata, rows: List<Ready>): Folded {
     val (marks, texts) = rows.partition { it.kind == SuggestionKind.CLASSIFICATION }
     var metadata = texts.fold(current) { next, row -> next.with(row) }
     val removals = marks.filter { it.action == SuggestionAction.REMOVE }
@@ -98,14 +101,15 @@ private fun AssetMetadata.with(row: Ready): AssetMetadata = when (row.kind) {
 }
 
 /** What was written: the assets that really changed, the rows that went in and the ones that did not fit. */
-private class Written(val changed: Set<UInt>, val applied: List<Ready>, val limited: List<Ready>)
+internal class Written(val changed: Set<UInt>, val applied: List<Ready>, val limited: List<Ready>)
 
 /**
  * Writes [ready] with ONE `changeMetadata` call, as [actingUserId]: the approver is the author of what was entered and of the
  * history line, and the line names the keys whose suggestions it applied (`suggestedBy`, each key once, in the order of its first
- * suggestion, comma and space apart: one event covers every row of its asset, whoever made it).
+ * suggestion, comma and space apart: one event covers every row of its asset, whoever made it). [edited] adds `suggestionEdited`
+ * = `true`: the words are then the person's, not the agent's.
  */
-private suspend fun write(events: EventLog, ready: List<Ready>, actingUserId: UInt): Written {
+internal suspend fun write(events: EventLog, ready: List<Ready>, actingUserId: UInt, edited: Boolean = false): Written {
     if (ready.isEmpty()) return Written(emptySet(), emptyList(), emptyList())
     val byAsset = ready.groupBy { it.assetId }
     val folded = HashMap<UInt, Folded>()
@@ -113,7 +117,10 @@ private suspend fun write(events: EventLog, ready: List<Ready>, actingUserId: UI
         events,
         byAsset.keys.sorted(),
         actingUserId,
-        eventParams = { asset -> mapOf("suggestedBy" to folded.getValue(asset).applied.map { it.keyName }.distinct().joinToString(", ")) },
+        eventParams = { asset ->
+            val keys = folded.getValue(asset).applied.map { it.keyName }.distinct().joinToString(", ")
+            if (edited) mapOf("suggestedBy" to keys, "suggestionEdited" to "true") else mapOf("suggestedBy" to keys)
+        },
     ) { asset, current ->
         fold(current, byAsset.getValue(asset)).also { folded[asset] = it }.metadata
     }
@@ -121,7 +128,7 @@ private suspend fun write(events: EventLog, ready: List<Ready>, actingUserId: UI
     return Written(changed, results.flatMap { it.applied }.sortedBy { it.id }, results.flatMap { it.limited }.sortedBy { it.id })
 }
 
-private fun SuggestionCondition.skipReason(): SuggestionSkipReason? = when (this) {
+internal fun SuggestionCondition.skipReason(): SuggestionSkipReason? = when (this) {
     SuggestionCondition.OK, SuggestionCondition.ALREADY_SO -> null
     SuggestionCondition.ASSET_REMOVED -> SuggestionSkipReason.ASSET_REMOVED
     SuggestionCondition.CLASSIFICATION_GONE -> SuggestionSkipReason.CLASSIFICATION_GONE

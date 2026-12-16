@@ -6,6 +6,7 @@ import ch.nokillswit.authz.ForbiddenException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.PasswordNotSetException
 import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.authz.TypedConflictException
 import ch.nokillswit.authz.UnauthorizedException
 import ch.nokillswit.auth.sso.SSO_CALLBACK_PATH
 import ch.nokillswit.auth.sso.SSO_ERROR_FAILED
@@ -393,6 +394,9 @@ fun Application.configureErrorHandling() {
         }
         exception<ConflictException> { call, cause ->
             call.respondProblem(HttpStatusCode.Conflict, cause.message ?: "Conflict")
+        }
+        exception<TypedConflictException> { call, cause ->
+            call.respondProblem(HttpStatusCode.Conflict, cause.message, type = cause.problemType)
         }
         exception<PasswordNotSetException> { call, cause ->
             call.respondProblem(

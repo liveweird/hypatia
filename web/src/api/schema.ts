@@ -687,11 +687,61 @@ export interface paths {
          *
          *     A partial outcome is a `200` that lists what was skipped, never an error. `NOT_PENDING` covers a suggestion that
          *     was decided, taken back, replaced or closed, one whose asset left the catalog with its database, and an id that
-         *     never existed; the answer does not say which. `LINK_REFUSED`: a suggested link cannot be approved yet.
+         *     never existed; the answer does not say which. `LINK_REFUSED`: a suggested link cannot be approved yet. A person who has seen
+         *     what is there can approve one suggestion over it, or with another value, with `approveSuggestion`.
          *     The newest decision wins: content that was rejected and later approved is no longer refused to an agent that
          *     suggests it again (see `rejectSuggestions` for the other order).
          */
         post: operations["approveSuggestions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/suggestions/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve one suggestion, edited or over a newer value
+         * @description Any signed-in person; an integration key cannot call this endpoint. What `approveSuggestions` cannot do, one suggestion
+         *     at a time: the person may change the value first, and may approve over what somebody wrote since. Everything else is
+         *     as there: what is approved becomes the catalog's metadata as if the approver had typed it (they are the author), the
+         *     asset's history carries `suggestedBy`, the locks are the same and the condition is judged under them. Success is `204`.
+         *
+         *     **The edit.** An absent field keeps what the agent suggested, and so does `null`. `text` is for a description or an origin
+         *     note and is judged as when typed by hand (the limits, no control characters); a blank `text` is `400`, because clearing
+         *     a field is for an agent to suggest and for a person to reject. `origin` is for an origin. A field that does not fit the
+         *     suggestion's kind is `400`, a classification takes none, and so does a link until links can be approved (`transformation`
+         *     is for those). A value equal to the agent's is no edit. The suggestion keeps what the agent suggested and its `edited`
+         *     becomes true only when the value applied is another; the asset's history line then also has `suggestionEdited`. A value the
+         *     catalog already says is approved and changes nothing (no history, no revision), also over a newer value or a rival; an agent's
+         *     value that is already so, replaced by an edit of the person's, is `CHANGED_SINCE`.
+         *
+         *     **`revision`** is the asset's revision as the person saw it (`assetRevision` of the suggestion, `revision` of the asset). One
+         *     that is sent is always checked, with or without `force`: if it is not the asset's any more the answer is `409` and nothing
+         *     changes. **Without `force`** only a suggestion whose condition is `OK` is applied, and one that is `ALREADY_SO` is marked
+         *     approved and changes nothing; every other condition is `409`. **With `force`** (which needs `revision`: `400` without it) a
+         *     person approves over `CHANGED_SINCE`, `RIVAL` (the other suggestion stays pending and is then judged on its own, usually
+         *     `CHANGED_SINCE`) and `ASSET_REMOVED` (the metadata of a removed asset is kept like any other), so a person overwrites only
+         *     what they have seen. `force` never carries over `CLASSIFICATION_GONE`, the limit of 50 classifications of an asset, a link, a
+         *     suggestion that is not pending, or an asset that is DELETED (`404`).
+         *
+         *     **The order of the answers**, each before the next: `400` for a request wrong on its face (`force` without `revision`, a
+         *     blank or malformed `text`); `404` (no such suggestion, one that was replaced or taken back, or one about an asset that is
+         *     DELETED, all alike whatever the body); `409` not pending (decided already); `400` for an edit that does not fit the kind;
+         *     `409` link refused; `409` for what `force` cannot pass (classification gone, limit); `409` revision changed; `409` for the
+         *     conditions `force` passes. The problem `type` of a `409` names which, see the response.
+         */
+        post: operations["approveSuggestion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1773,7 +1823,9 @@ export interface components {
              *     id of the other end), `transformation` if set. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED` that applied
              *     suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
              *     once, in the order of their suggestions, joined with a comma and a space; a key's name may itself contain
-             *     commas, so it is not a list to split); the event's user is the person who approved them.
+             *     commas, so it is not a list to split); the event's user is the person who approved them. When that person
+             *     changed the value of a suggestion first (`approveSuggestion`), the event also has `suggestionEdited` = `true`:
+             *     the words are then the person's, not the agent's.
              */
             params: {
                 [key: string]: string;
@@ -2106,6 +2158,23 @@ export interface components {
         };
         SuggestionApproveRequest: {
             ids: number[];
+        };
+        /** @description Every field is optional; an empty object approves the suggestion as it is. */
+        SuggestionApproveOneRequest: {
+            /** @description Another description (up to 10000 characters) or origin note (up to 2000) than the agent suggested; never blank. Absent or null keeps the agent's. */
+            text?: string | null;
+            origin?: components["schemas"]["DataOriginOrNull"];
+            transformation?: components["schemas"]["LinkTransformationOrNull"];
+            /**
+             * @description Approve over `CHANGED_SINCE`, `RIVAL` and `ASSET_REMOVED`; needs `revision`.
+             * @default false
+             */
+            force: boolean;
+            /**
+             * Format: int64
+             * @description The asset's revision as the person saw it; required with `force`, and checked whenever it is sent: `409` when it is not the asset's any more.
+             */
+            revision?: number | null;
         };
         /**
          * @description Why a suggestion of a decision was left as it was (pending ones stay pending). `NOT_PENDING`: it is not waiting
@@ -3740,6 +3809,50 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    approveSuggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestionApproveOneRequest"];
+            };
+        };
+        responses: {
+            /** @description Approved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description The suggestion cannot be approved as asked; nothing changed. The problem `type` is one of
+             *     `urn:hypatia:suggestion-not-pending` (decided already), `urn:hypatia:suggestion-changed-since`,
+             *     `urn:hypatia:suggestion-rival`, `urn:hypatia:suggestion-asset-removed` (these three can be approved with `force`),
+             *     `urn:hypatia:suggestion-classification-gone`, `urn:hypatia:suggestion-limit` (the asset would have more than 50
+             *     classifications), `urn:hypatia:suggestion-link-refused` (a suggested link cannot be approved yet) or
+             *     `urn:hypatia:suggestion-revision-changed` (`force` with a revision that is not the asset's any more).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             500: components["responses"]["InternalServerError"];
         };
     };

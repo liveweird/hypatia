@@ -138,11 +138,29 @@ data class SuggestionApproveRequest(val ids: List<UInt>)
 
 /**
  * Why a suggestion of a decision was left as it was; a person never learns which of the ways it stopped waiting ([NOT_PENDING]).
- * The next four are the [SuggestionCondition] that kept an approval from applying it; [LIMIT] is the asset's 50 classifications;
- * [LINK_REFUSED] is every suggested link, which no step can approve yet (the step that suggests links replaces it with the reasons a
- * link is refused for).
+ * The next four are the [SuggestionCondition] that kept an approval from applying it (`SuggestionCondition.skipReason()` is the ONE
+ * mapping); [LIMIT] is the asset's 50 classifications; [LINK_REFUSED] is every suggested link, which no step can approve yet (the step
+ * that suggests links replaces it with the reasons a link is refused for).
+ *
+ * The same words are what approving ONE suggestion refuses with, as a `409` whose problem `type` is [problemType]
+ * (`urn:hypatia:suggestion-<name in lower case, with dashes>`) and whose text is [message]: a new reason is therefore added here and
+ * nowhere else. The one more `409` of that route, a stale revision, is `REVISION_CHANGED_PROBLEM_TYPE`.
  */
-enum class SuggestionSkipReason { NOT_PENDING, CHANGED_SINCE, RIVAL, ASSET_REMOVED, CLASSIFICATION_GONE, LIMIT, LINK_REFUSED }
+enum class SuggestionSkipReason(val message: String) {
+    NOT_PENDING("This suggestion is not pending any more"),
+    CHANGED_SINCE("What this suggestion would replace changed since it was made; approve it over the new value with force"),
+    RIVAL("Another suggestion is pending about the same fact; approve this one over it with force"),
+    ASSET_REMOVED("The asset is no longer in its database; approve over it with force"),
+    CLASSIFICATION_GONE("The classification was deleted"),
+    LIMIT("The asset would have more classifications than it may"),
+    LINK_REFUSED("A suggested link cannot be approved yet"),
+    ;
+
+    val problemType: String get() = "urn:hypatia:suggestion-" + name.lowercase().replace('_', '-')
+}
+
+/** The problem `type` of approving one suggestion with a `revision` that is not the asset's any more. */
+const val REVISION_CHANGED_PROBLEM_TYPE = "urn:hypatia:suggestion-revision-changed"
 
 @Serializable
 data class SuggestionSkip(val id: UInt, val why: SuggestionSkipReason)
@@ -153,3 +171,23 @@ data class SuggestionSkip(val id: UInt, val why: SuggestionSkipReason)
  */
 @Serializable
 data class SuggestionDecisionResponse(val decided: Int, val changed: Int, val skipped: List<SuggestionSkip>)
+
+/**
+ * What a person says to approve ONE suggestion, perhaps changing it first. A field left out (or null) keeps what the agent suggested;
+ * [text] is for a description or an origin note, [origin] for an origin (a [transformation] is for a link, which cannot be approved
+ * yet), and one that does not fit the suggestion's kind is a `400`. A [text] that is blank is a `400` too: clearing a field is the
+ * agent's to suggest, a person rejects that. A value equal to the agent's is no edit. [force] approves over `CHANGED_SINCE`, `RIVAL`
+ * and `ASSET_REMOVED` and needs the asset's [revision] as the person saw it; a [revision] that is sent is checked with or without it.
+ */
+@Serializable
+data class SuggestionApproveOneRequest(
+    val text: String? = null,
+    val origin: DataOrigin? = null,
+    val transformation: LinkTransformation? = null,
+    val force: Boolean = false,
+    val revision: Long? = null,
+)
+
+/** What approving one suggestion did, for its audit event: whether the asset [changed], whether the value was [edited] by the person,
+ * and whether [forced] carried it over a condition that would have refused it. */
+data class SingleApproval(val assetId: UInt, val changed: Boolean, val edited: Boolean, val forced: Boolean)

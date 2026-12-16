@@ -38,6 +38,13 @@ class SuggestionService(private val database: R2dbcDatabase, private val maxPend
     suspend fun approve(ids: List<UInt>, actingUserId: UInt): SuggestionDecisionResponse =
         suspendTransaction(database) { approveSuggestions(ids, actingUserId, events) }
 
+    /**
+     * Approves suggestion [id] as the person [actingUserId], perhaps with another value than the agent's, perhaps over a newer one
+     * (`SuggestionApproveOne.kt` says when each is allowed). Unlike [approve] an id that cannot be approved is an error: `404`, `409`.
+     */
+    suspend fun approveOne(id: UInt, request: SuggestionApproveOneRequest, actingUserId: UInt): SingleApproval =
+        suspendTransaction(database) { approveOneSuggestion(id, request, actingUserId, events) }
+
     /** One page of the suggestions matching [filter]; the count and the rows are read together, on one predicate. */
     suspend fun list(filter: SuggestionFilter, paging: PageRequest): SuggestionPage = suspendTransaction(database) {
         val (items, total) = suggestionPage(filter, paging)

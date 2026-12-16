@@ -3,6 +3,7 @@ package ch.nokillswit.suggestions
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.caller
 import ch.nokillswit.infra.paging.parsePaging
+import io.ktor.http.HttpStatusCode
 import io.ktor.resources.Resource
 import io.ktor.server.application.Application
 import io.ktor.server.auth.authenticate
@@ -23,6 +24,14 @@ class SuggestionsResource {
     @Serializable
     @Resource("approve")
     class Approve(val parent: SuggestionsResource = SuggestionsResource())
+
+    @Serializable
+    @Resource("{id}")
+    class Id(val parent: SuggestionsResource = SuggestionsResource(), val id: UInt) {
+        @Serializable
+        @Resource("approve")
+        class Approve(val parent: Id)
+    }
 }
 
 /**
@@ -73,6 +82,26 @@ fun Application.configureSuggestionRoutes() {
                     )
                 }
                 call.respond(response)
+            }
+            post<SuggestionsResource.Id.Approve> { route ->
+                val caller = call.caller()
+                val request = call.receive<SuggestionApproveOneRequest>()
+                val approval = suggestions.approveOne(route.parent.id, request, caller.userId)
+                // Counts and ids only: neither what was suggested nor what the person changed it to is ever in an event.
+                audit(
+                    "suggestion.approved",
+                    "byUserId" to caller.userId.toLong(),
+                    "suggestions" to 1,
+                    "changed" to if (approval.changed) 1 else 0,
+                    "skipped" to 0,
+                    "suggestionId" to route.parent.id.toLong(),
+                    "edited" to approval.edited,
+                    "forced" to approval.forced,
+                )
+                if (approval.changed) {
+                    audit("asset.metadata_updated", "byUserId" to caller.userId.toLong(), "assetId" to approval.assetId.toLong())
+                }
+                call.respond(HttpStatusCode.NoContent)
             }
             get<SuggestionsResource> {
                 val paging = call.parsePaging(SUGGESTION_SORT_FIELDS, SUGGESTION_DEFAULT_SORT)

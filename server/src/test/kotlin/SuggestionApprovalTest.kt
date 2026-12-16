@@ -16,7 +16,6 @@ import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.suggestions.SuggestedClassification
 import ch.nokillswit.suggestions.SuggestedDescription
-import ch.nokillswit.suggestions.SuggestedFact
 import ch.nokillswit.suggestions.SuggestedOrigin
 import ch.nokillswit.suggestions.SuggestedOriginNote
 import ch.nokillswit.suggestions.SuggestionApproveRequest
@@ -24,7 +23,6 @@ import ch.nokillswit.suggestions.SuggestionDecisionResponse
 import ch.nokillswit.suggestions.SuggestionPage
 import ch.nokillswit.suggestions.SuggestionSkip
 import ch.nokillswit.suggestions.SuggestionSkipReason
-import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.delete
@@ -50,7 +48,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
@@ -62,10 +59,6 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
  * later) and decided through the route.
  */
 class SuggestionApprovalTest {
-    private class Key(val clientId: UInt, val serviceUserId: UInt, val name: String)
-
-    private class Reviewer(val client: HttpClient, val id: UInt, val name: String)
-
     private class Stored(
         val id: UInt,
         val status: String,
@@ -94,35 +87,11 @@ class SuggestionApprovalTest {
         block(Shop(admin, admin.shopDatabase()))
     }
 
-    private suspend fun ApplicationTestBuilder.reviewer(): Reviewer {
-        val email = uniqueEmail("approver")
-        val name = "Reviewer ${UUID.randomUUID().toString().take(8)}"
-        val id = TestUsers.seed(email, "pw", name = name, role = UserRole.USER)
-        return Reviewer(authedClient(email, "pw"), id, name)
-    }
-
-    private suspend fun key(block: suspend (Key) -> Unit) {
-        val owner = TestUsers.seed(uniqueEmail("approval-owner"), "pw", role = UserRole.ADMIN)
-        val name = "approval-${UUID.randomUUID().toString().take(8)}"
-        val created = TestIntegrationClients.service.create(name, owner, IntegrationScope.WRITE)
-        try {
-            block(Key(created.id, created.serviceUserId, name))
-        } finally {
-            TestIntegrationClients.service.revoke(created.id)
-        }
-    }
-
-    private suspend fun Key.suggest(vararg facts: SuggestedFact) = TestSuggestions.service.suggest(clientId, serviceUserId, facts.toList())
-
-    private suspend fun stored(key: Key): List<Stored> = suspendTransaction(sharedDatabaseForTests()) {
+    private suspend fun stored(key: SuggestingKey): List<Stored> = suspendTransaction(sharedDatabaseForTests()) {
         SqlText("SELECT * FROM suggestions WHERE client_id = ").bind(key.clientId).sql(" ORDER BY id").rows {
             Stored(it.id("id"), it.text("status"), it.idOrNull("decided_by"), it.longOrNull("decided_at"), it.textOrNull("reason"))
         }
     }
-
-    private suspend fun Key.ids(): List<UInt> = stored(this).map { it.id }
-
-    private suspend fun execute(sql: String) = suspendTransaction(sharedDatabaseForTests()) { SqlText(sql).execute() }
 
     private suspend fun HttpClient.approve(ids: List<UInt>): HttpResponse =
         postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(ids))
@@ -143,50 +112,6 @@ class SuggestionApprovalTest {
 
     private fun notPending(ids: List<UInt>) = ids.map { SuggestionSkip(it, SuggestionSkipReason.NOT_PENDING) }
 
-    /**
-     * What a hand edit leaves behind is its event, which a classification suggestion is judged by when the event is at or after the
-     * suggestion (same millisecond included, to fail closed); so a test lets a millisecond pass between its setup and its suggestions.
-     */
-    private suspend fun settle() = delay(5)
-
-    /**
-     * [count] classifications inserted by SQL, so that the registry of a hundred, which every test of the suite shares, is not used
-     * up through the route, with keys [keyLength] characters long (a long key makes a short list of them too long for a history
-     * line). They are removed again with everything that names them, which no route does for a suggestion.
-     */
-    private suspend fun <T> withFillers(count: Int, keyLength: Int = 20, block: suspend (List<UInt>) -> T): T {
-        val prefix = "appr-${UUID.randomUUID().toString().take(8)}-"
-        try {
-            suspendTransaction(sharedDatabaseForTests()) {
-                for (n in 0 until count) {
-                    val key = (prefix + "n$n").padEnd(keyLength, 'x')
-                    SqlText("INSERT INTO classifications (key, name, category, color) VALUES (").bind(key).sql(", ")
-                        .bind("Filler $n").sql(", 'OTHER', 'gray')").execute()
-                }
-            }
-            val ids = suspendTransaction(sharedDatabaseForTests()) {
-                SqlText("SELECT id FROM classifications WHERE key LIKE ").bind("$prefix%").sql(" ORDER BY id").rows { it.id("id") }
-            }
-            return block(ids)
-        } finally {
-            suspendTransaction(sharedDatabaseForTests()) {
-                val named = SqlText("SELECT id FROM classifications WHERE key LIKE ").bind("$prefix%").rows { it.id("id") }
-                if (named.isNotEmpty()) {
-                    SqlText("DELETE FROM suggestions WHERE classification_id = ").bindAnyId(named).execute()
-                    SqlText("DELETE FROM asset_classifications WHERE classification_id = ").bindAnyId(named).execute()
-                    SqlText("DELETE FROM classifications WHERE id = ").bindAnyId(named).execute()
-                }
-            }
-        }
-    }
-
-    private suspend fun HttpClient.revision(asset: UInt) = assetDetail(asset).asset.revision
-
-    private suspend fun HttpClient.eventCount(asset: UInt) = assetEvents(asset).size
-
-    /** The newest history line of [asset]. */
-    private suspend fun HttpClient.lastEvent(asset: UInt) = assetEvents(asset).first()
-
     private suspend fun status(id: UInt): String = suspendTransaction(sharedDatabaseForTests()) {
         SqlText("SELECT status FROM suggestions WHERE id = ").bind(id).rows { it.text("status") }.single()
     }
@@ -195,8 +120,8 @@ class SuggestionApprovalTest {
     fun `a person approves many at once, ready rows become metadata under the approver's name, one event per asset names the keys`() =
         testApplication {
             shop { shop ->
-                key { first ->
-                    key { second ->
+                withSuggestingKey { first ->
+                    withSuggestingKey { second ->
                         val email = shop.asset("customers.email")
                         val name = shop.asset("customers.name")
                         val total = shop.asset("orders.total")
@@ -266,7 +191,7 @@ class SuggestionApprovalTest {
     @Test
     fun `what the catalog already says is marked approved with no event and no revision`() = testApplication {
         shop { shop ->
-            key { key ->
+            withSuggestingKey { key ->
                 val email = shop.asset("customers.email")
                 val total = shop.asset("orders.total")
                 val classification = shop.admin.addClassification()
@@ -294,8 +219,8 @@ class SuggestionApprovalTest {
     @Test
     fun `every other condition is skipped with its reason and stays pending, while the ready rows still apply`() = testApplication {
         shop { shop ->
-            key { first ->
-                key { second ->
+            withSuggestingKey { first ->
+                withSuggestingKey { second ->
                     val changed = shop.asset("customers.email")
                     val rival = shop.asset("customers.name")
                     val removed = shop.asset("orders.total")
@@ -311,7 +236,7 @@ class SuggestionApprovalTest {
                     )
                     second.suggest(SuggestedDescription(rival.id, "From the second"))
                     shop.admin.annotateAsset(changed, description = "By hand, afterwards")
-                    execute("UPDATE assets SET state = 'REMOVED' WHERE id = ${removed.id}")
+                    executeSql("UPDATE assets SET state = 'REMOVED' WHERE id = ${removed.id}")
                     assertEquals(HttpStatusCode.NoContent, shop.admin.delete("/api/v1/classifications/${goneClassification.id}").status)
                     val (stale, firstRival, leftColumn) = first.ids()
                     val (mark, fine) = first.ids().drop(3)
@@ -351,12 +276,12 @@ class SuggestionApprovalTest {
     @Test
     fun `a suggested link is skipped with its own reason and nothing else of the batch is held back`() = testApplication {
         shop { shop ->
-            key { key ->
+            withSuggestingKey { key ->
                 val email = shop.id("customers.email")
                 val name = shop.id("customers.name")
                 key.suggest(SuggestedDescription(email, "Fine"))
                 // A link suggestion cannot be made yet; the row is what a later step will store.
-                execute(
+                executeSql(
                     """INSERT INTO suggestions (client_id, suggested_by, asset_id, asset_path, kind, action, subject, link_kind, target_id,
                            target_path, status, created_at)
                        VALUES (${key.clientId}, ${key.serviceUserId}, $email, 'p', 'LINK', 'ADD', 'link:DUPLICATES:$name', 'DUPLICATES',
@@ -376,8 +301,8 @@ class SuggestionApprovalTest {
     @Test
     fun `the same id twice counts once, and two rivals sent together are both skipped`() = testApplication {
         shop { shop ->
-            key { first ->
-                key { second ->
+            withSuggestingKey { first ->
+                withSuggestingKey { second ->
                     val email = shop.asset("customers.email")
                     val name = shop.asset("customers.name")
                     first.suggest(SuggestedDescription(email.id, "Once"), SuggestedDescription(name.id, "From the first"))
@@ -409,7 +334,7 @@ class SuggestionApprovalTest {
     fun `classifications that pass the limit of 50 only together, the first fits, the second is skipped, a removal makes room`() =
         testApplication {
             shop { shop ->
-                key { key ->
+                withSuggestingKey { key ->
                     withFillers(51) { classifications ->
                         val column = shop.asset("customers.email")
                         val held = classifications.take(49)
@@ -454,8 +379,8 @@ class SuggestionApprovalTest {
     @Test
     fun `the newest decision wins, an approval outweighs an earlier rejection and a rejection an earlier approval`() = testApplication {
         shop { shop ->
-            key { first ->
-                key { second ->
+            withSuggestingKey { first ->
+                withSuggestingKey { second ->
                     val email = shop.asset("customers.email")
                     val person = reviewer()
                     // Both keys have the same words pending; the person turns the first down and takes the second.
@@ -485,8 +410,8 @@ class SuggestionApprovalTest {
     @Test
     fun `an approval that a person edited is not an approval of the content, so it outweighs no rejection`() = testApplication {
         shop { shop ->
-            key { first ->
-                key { second ->
+            withSuggestingKey { first ->
+                withSuggestingKey { second ->
                     val email = shop.asset("customers.email")
                     val person = reviewer()
                     first.suggest(SuggestedDescription(email.id, "Edited later"))
@@ -494,7 +419,7 @@ class SuggestionApprovalTest {
                     person.client.rejected(first.ids())
                     person.client.approved(second.ids())
                     // The step that edits before approving marks the row so; nothing makes such a row yet.
-                    execute("UPDATE suggestions SET edited = TRUE WHERE id = ${second.ids().single()}")
+                    executeSql("UPDATE suggestions SET edited = TRUE WHERE id = ${second.ids().single()}")
                     shop.admin.annotateAsset(email, description = "Changed by hand")
 
                     val again = first.suggest(SuggestedDescription(email.id, "Edited later"))
@@ -508,8 +433,8 @@ class SuggestionApprovalTest {
     @Test
     fun `a service account never approves, whoever calls, and the refusal wins over a bad request`() = testApplication {
         shop { shop ->
-            key { key ->
-                key { other ->
+            withSuggestingKey { key ->
+                withSuggestingKey { other ->
                     val email = shop.id("customers.email")
                     key.suggest(SuggestedDescription(email, "Mine"))
                     val id = key.ids().single()
@@ -527,7 +452,7 @@ class SuggestionApprovalTest {
     @Test
     fun `an anonymous caller and an integration key may not approve, and a plain user may`() = testApplication {
         shop { shop ->
-            key { key ->
+            withSuggestingKey { key ->
                 key.suggest(SuggestedDescription(shop.id("customers.email"), "Mine"))
                 val request = SuggestionApproveRequest(key.ids())
                 assertEquals(HttpStatusCode.Unauthorized, jsonClient().postJson("/api/v1/suggestions/approve", request).status)
@@ -552,7 +477,7 @@ class SuggestionApprovalTest {
     @Test
     fun `a bad request decides nothing`() = testApplication {
         shop { shop ->
-            key { key ->
+            withSuggestingKey { key ->
                 key.suggest(SuggestedDescription(shop.id("customers.email"), "About it"))
                 val person = reviewer().client
                 for (bad in listOf(SuggestionApproveRequest(emptyList()), SuggestionApproveRequest(List(501) { 1u + it.toUInt() }))) {
@@ -576,7 +501,7 @@ class SuggestionApprovalTest {
     @Test
     fun `an approval is counted in the audit trail, with the change it made, and the text is not in it`() = testApplication {
         shop { shop ->
-            key { key ->
+            withSuggestingKey { key ->
                 val columns = listOf("customers.email", "customers.name", "orders.total").map { shop.id(it) }
                 val secret = "secret-${UUID.randomUUID()}"
                 key.suggest(*columns.map { SuggestedDescription(it, "Suggested $secret wording $it") }.toTypedArray())
@@ -620,7 +545,7 @@ class SuggestionApprovalTest {
     @Test
     fun `a hand edit that commits while an approval waits for the asset is not overwritten`() = testApplication {
         shop { shop ->
-            key { key ->
+            withSuggestingKey { key ->
                 val column = shop.asset("customers.email")
                 val classification = shop.admin.addClassification()
                 key.suggest(SuggestedDescription(column.id, "The agent's words"))
@@ -656,7 +581,7 @@ class SuggestionApprovalTest {
     @Test
     fun `an approval that is ahead of a hand edit of the same field makes the hand edit's revision stale`() = testApplication {
         shop { shop ->
-            key { key ->
+            withSuggestingKey { key ->
                 val column = shop.asset("customers.email")
                 val classification = shop.admin.addClassification()
                 key.suggest(
@@ -698,7 +623,7 @@ class SuggestionApprovalTest {
     @Test
     fun `two approvers of overlapping ids, the second waits for the row, then skips it, and the asset gets one event`() = testApplication {
         shop { shop ->
-            key { key ->
+            withSuggestingKey { key ->
                 val email = shop.asset("customers.email")
                 val name = shop.asset("customers.name")
                 val total = shop.asset("orders.total")
@@ -743,7 +668,7 @@ class SuggestionApprovalTest {
     @Test
     fun `a suggestion about an asset of a deleted database is told not pending, and nothing is applied`() = testApplication {
         shop { shop ->
-            key { key ->
+            withSuggestingKey { key ->
                 val column = shop.id("customers.email")
                 key.suggest(SuggestedDescription(column, "Too late"))
                 val id = key.ids().single()
@@ -759,7 +684,7 @@ class SuggestionApprovalTest {
     fun `a mark that somebody took off and put back is not taken off in bulk, and another classification's change does not matter`() =
         testApplication {
             shop { shop ->
-                key { key ->
+                withSuggestingKey { key ->
                     val column = shop.asset("customers.email")
                     val (x, y, z) = (1..3).map { shop.admin.addClassification().id }
                     shop.admin.annotateAsset(column, classificationIds = listOf(x, y))
@@ -785,7 +710,7 @@ class SuggestionApprovalTest {
     @Test
     fun `a mark that somebody put on and took off again is not put on in bulk`() = testApplication {
         shop { shop ->
-            key { key ->
+            withSuggestingKey { key ->
                 val column = shop.asset("customers.email")
                 val (x, y) = (1..2).map { shop.admin.addClassification().id }
                 key.suggest(SuggestedClassification(column.id, x, add = true), SuggestedClassification(column.id, y, add = true))
@@ -806,7 +731,7 @@ class SuggestionApprovalTest {
     @Test
     fun `a history line that withholds its classifications counts as touching every classification suggestion`() = testApplication {
         shop { shop ->
-            key { key ->
+            withSuggestingKey { key ->
                 withFillers(8, keyLength = 40) { fillers ->
                     val column = shop.asset("customers.email")
                     val own = shop.admin.addClassification().id
@@ -828,8 +753,8 @@ class SuggestionApprovalTest {
     @Test
     fun `two keys that suggest the same are no rivals and one approval takes both as one change, naming both`() = testApplication {
         shop { shop ->
-            key { first ->
-                key { second ->
+            withSuggestingKey { first ->
+                withSuggestingKey { second ->
                     val column = shop.asset("customers.email")
                     val classification = shop.admin.addClassification()
                     for (suggesting in listOf(first, second)) {
@@ -860,8 +785,8 @@ class SuggestionApprovalTest {
     fun `of two contradicting suggestions the one that is already so is marked, the other waits and is then judged on its own`() =
         testApplication {
             shop { shop ->
-                key { first ->
-                    key { second ->
+                withSuggestingKey { first ->
+                    withSuggestingKey { second ->
                         val column = shop.asset("customers.email")
                         val classification = shop.admin.addClassification()
                         shop.admin.annotateAsset(column, classificationIds = listOf(classification.id))
@@ -893,7 +818,7 @@ class SuggestionApprovalTest {
     @Test
     fun `a classification that is deleted while an approval waits for it is gone, and the rest of the batch goes in`() = testApplication {
         shop { shop ->
-            key { key ->
+            withSuggestingKey { key ->
                 val column = shop.asset("customers.email")
                 val classification = shop.admin.addClassification()
                 key.suggest(SuggestedDescription(column.id, "The words"), SuggestedClassification(column.id, classification.id, add = true))
@@ -925,7 +850,7 @@ class SuggestionApprovalTest {
     @Test
     fun `an approval can clear a description, an origin and an origin note`() = testApplication {
         shop { shop ->
-            key { key ->
+            withSuggestingKey { key ->
                 val column = shop.asset("customers.email")
                 shop.admin.annotateAsset(column, "Old words", DataOrigin.CALCULATED, "Old note")
                 settle()
