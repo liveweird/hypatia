@@ -80,6 +80,7 @@
     "dataType": "Typ danych",
     "nullable": "Dopuszcza null",
     "defaultExpression": "Wartość domyślna",
+    "allowedValues": "Dozwolone wartości",
     "generated": "Generowana",
     "keys": "Klucze",
     "references": "Klucze obce",

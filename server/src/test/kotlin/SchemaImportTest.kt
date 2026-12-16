@@ -13,6 +13,7 @@ import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkUpdateRequest
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.connectors.ConnectionProblem
+import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableName
 import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.plugins.ProblemDetail
@@ -113,6 +114,56 @@ class SchemaImportTest {
         assertEquals(listOf("customers_pkey", "customers_email_key"), keys.map { it.name })
         assertEquals(listOf("id"), keys.first().columns)
         assertEquals("Test", run.run.startedByName)
+    }
+
+    @Test
+    fun `the values of an enumeration are imported, queried and compared`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val db = admin.addDatabase()
+        fun states(vararg states: String) = SchemaSnapshot(
+            "public",
+            tables = listOf(
+                TableSnapshot(
+                    "t",
+                    columns = listOf(
+                        columnOf("state", "public.state", allowedValues = states.toList()),
+                        columnOf("size", "enum('s','m')"),
+                        columnOf("plain", "text", allowedValues = emptyList()),
+                    ),
+                ),
+            ),
+        )
+        admin.importSchemas(db.id, states("new", "paid", "lost"))
+
+        val state = admin.assetsByPath(db.id).getValue("${db.name}.public.t.state")
+        assertEquals(listOf("new", "paid", "lost"), state.allowedValues)
+        assertEquals(listOf("s", "m"), admin.assetsByPath(db.id).getValue("${db.name}.public.t.size").allowedValues)
+        assertNull(admin.assetsByPath(db.id).getValue("${db.name}.public.t.plain").allowedValues)
+        suspend fun found(condition: String) =
+            admin.queryPage("MATCH (c) WHERE c.database = '${db.name}' AND $condition RETURN c").items.map { it.name }.sorted()
+        assertEquals(listOf("state"), found("'paid' IN c.allowedValues"))
+        assertEquals(listOf("size", "state"), found("c.allowedValues IS NOT NULL"))
+        assertEquals(listOf("plain"), found("c.allowedValues IS NULL AND c.dataType = 'text'"))
+        assertEquals(listOf("state"), found("c.allowedValues =~ 'n.w'"))
+        assertEquals(emptyList(), found("'PAID' IN c.allowedValues"))
+
+        val changed = admin.importSchemas(db.id, states("new", "lost", "sent")).changes.single()
+        assertEquals(
+            mapOf("changed" to "allowedValues", "allowedValues.added" to "sent", "allowedValues.removed" to "paid"),
+            changed.details,
+        )
+        assertEquals(0, admin.importSchemas(db.id, states("sent", "new", "lost")).changesTotal, "a new order is not worth a line")
+        assertEquals(listOf("sent", "new", "lost"), admin.assetsByPath(db.id).getValue(state.path).allowedValues, "but it is kept")
+
+        val unclear = admin.importSchemas(db.id, states("yes,no", "new")).changes.single()
+        assertEquals(mapOf("changed" to "allowedValues"), unclear.details, "a comma would read as two values")
+        val twice = admin.postJson("/api/v1/databases/${db.id}/schema-document", SchemaDocumentRequest(schemas = listOf(states("a", "a"))))
+        assertEquals(HttpStatusCode.BadRequest, twice.status)
+
+        val tooMany = states(*Array(501) { "v$it" })
+        val response = admin.postJson("/api/v1/databases/${db.id}/schema-document", SchemaDocumentRequest(schemas = listOf(tooMany)))
+        assertEquals(HttpStatusCode.BadRequest, response.status)
     }
 
     @Test

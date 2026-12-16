@@ -346,11 +346,18 @@ internal fun AssetResponse.summary() = buildJsonObject {
     if (kind == AssetKind.COLUMN) column(this@summary) else put("children", childCount)
 }
 
+/** An agent reads a page of columns at once; the rest of a long enumeration can be queried (`allowedValues`). */
+private const val MAX_SHOWN_VALUES = 50
+
 private fun JsonObjectBuilder.column(asset: AssetResponse) {
     text("dataType", asset.dataType)
     asset.byteLength?.let { put("byteLength", it) }
     asset.nullable?.let { put("nullable", it) }
     text("default", asset.defaultExpression)
+    asset.allowedValues?.let { values ->
+        val shown = if (values.size > MAX_SHOWN_VALUES) values.take(MAX_SHOWN_VALUES) + "…" else values
+        put("allowedValues", JsonArray(shown.map(::JsonPrimitive)))
+    }
     if (asset.generated) put("generated", true)
     if (asset.inPrimaryKey) put("primaryKey", true)
     if (asset.inForeignKey) put("foreignKey", true)

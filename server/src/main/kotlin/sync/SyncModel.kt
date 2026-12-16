@@ -11,6 +11,7 @@ import ch.nokillswit.connectors.KeySnapshot
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.connectors.deriveTypeFacts
+import ch.nokillswit.connectors.jsonTexts
 
 /** The structural half of an `assets` row: what an import may write. Only a column has a [position]. */
 internal data class Structure(
@@ -32,6 +33,8 @@ internal data class Structure(
     val inUnique: Boolean = false,
     val inForeignKey: Boolean = false,
     val inIndex: Boolean = false,
+    /** A JSON array, the way it is stored (`TypeFacts.allowedValues`). */
+    val allowedValues: String? = null,
 )
 
 /** An asset as the catalog has it. */
@@ -116,6 +119,7 @@ private fun ColumnSnapshot.toNode(table: Node, position: Int, engine: DatabaseEn
             inUnique = name in roles.unique,
             inForeignKey = name in roles.foreignKey,
             inIndex = name in roles.indexed,
+            allowedValues = allowedValues?.takeIf { it.isNotEmpty() }?.let(::jsonTexts) ?: type.allowedValues,
         ),
     )
 }

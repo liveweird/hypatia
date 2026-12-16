@@ -1,6 +1,7 @@
 package ch.nokillswit.connectors
 
 import ch.nokillswit.catalog.DatabaseEngine
+import kotlinx.serialization.json.Json
 
 /**
  * What a column type says about its values: the bare type name and the sizes people ask about. [byteLength] is the most bytes
@@ -12,6 +13,8 @@ data class TypeFacts(
     val charLength: Int? = null,
     val precision: Int? = null,
     val scale: Int? = null,
+    /** The values of an enumeration as [jsonTexts]; null for every other type. */
+    val allowedValues: String? = null,
 )
 
 private const val MAX_BYTES_PER_CHAR = 4L
@@ -46,6 +49,7 @@ fun deriveTypeFacts(engine: DatabaseEngine, dataType: String): TypeFacts =
     if (engine == DatabaseEngine.CLICKHOUSE) clickHouseTypeFacts(dataType) else sqlTypeFacts(dataType)
 
 private fun sqlTypeFacts(dataType: String): TypeFacts {
+    declaredValues(dataType, backslash = false)?.let { return TypeFacts(dataType.trim().substringBefore('(').trim(), allowedValues = it) }
     val match = MODIFIERS.matchEntire(dataType.trim())
     if (match == null) {
         val name = dataType.trim()
@@ -106,6 +110,63 @@ fun clickHouseTypeFacts(dataType: String): TypeFacts {
                 precision = first,
                 scale = arguments.getOrNull(1) ?: 0,
             )
-        else -> TypeFacts(name, byteLength = CLICKHOUSE_BYTES[name])
+        else -> TypeFacts(
+            name, byteLength = CLICKHOUSE_BYTES[name], allowedValues = declaredValues(innermost(type), backslash = true),
+        )
     }
+}
+
+/** What an array is made of, however deep. */
+private fun innermost(type: String): String =
+    if (type.startsWith("Array(") && type.endsWith(")")) innermost(unwrapClickHouseType(type.removePrefix("Array(").dropLast(1))) else type
+
+private val ENUMERATION = Regex("""^\s*(enum8|enum16|enum|set)\s*\(""", RegexOption.IGNORE_CASE)
+
+/**
+ * The values in the text of a type that lists them, `enum('a','b')` or `Enum8('a' = 1, 'b' = 2)`, as [jsonTexts]. A quote inside a
+ * value is doubled, or escaped with a backslash when [backslash].
+ */
+private fun declaredValues(dataType: String, backslash: Boolean): String? {
+    val start = ENUMERATION.find(dataType) ?: return null
+    val values = ArrayList<String>()
+    var at = start.range.last + 1
+    while (at < dataType.length) {
+        val next = dataType[at++]
+        if (next == ')') break // whatever follows, a default or a collation, is no value
+        if (next != QUOTE) continue
+        val value = StringBuilder()
+        while (at < dataType.length) {
+            val c = dataType[at++]
+            val escapes = c == QUOTE && dataType.getOrNull(at) == QUOTE || c == '\\' && backslash
+            if (c == QUOTE && !escapes) break
+            value.append(if (escapes) unescaped(dataType.getOrElse(at++) { c }) else c)
+        }
+        values += value.toString()
+    }
+    return values.takeIf { it.isNotEmpty() }?.let(::jsonTexts)
+}
+
+private fun unescaped(c: Char): Char = when (c) {
+    'n' -> '\n'
+    't' -> '\t'
+    'r' -> '\r'
+    'b' -> '\b'
+    'f' -> '\u000C'
+    '0' -> '\u0000'
+    else -> c
+}
+
+private const val QUOTE = '\''
+
+/**
+ * An enumeration's values as they are stored: a JSON array, cut at the limits of [SchemaLimits] and marked when it is. Without NUL,
+ * which PostgreSQL's JSON functions refuse.
+ */
+internal fun jsonTexts(values: List<String>): String {
+    var room = SchemaLimits.MAX_ALLOWED_TEXT
+    val kept = values.asSequence().take(SchemaLimits.MAX_ALLOWED_VALUES)
+        .map { it.replace("\u0000", "").capped(SchemaLimits.MAX_ALLOWED_VALUE) }
+        .takeWhile { room -= it.length; room >= 0 }
+        .toList()
+    return Json.encodeToString((if (kept.size < values.size) kept + "…" else kept).distinct())
 }

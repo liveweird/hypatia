@@ -19,7 +19,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   read and kept. Until then Redis comes in as a document.
 - [new] **More connectors**: MySQL or MariaDB, SQL Server, Oracle, MongoDB.
 - [new] **Column lineage of views.** Views bring lineage between tables; the columns would have to come from the view's query.
-- [new] **Values of enum types**, as part of the structure.
 
 ## Metadata
 

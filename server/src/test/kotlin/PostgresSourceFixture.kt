@@ -81,6 +81,11 @@ fun PostgresSource.buildStore() = execute(
     "CREATE SCHEMA hr",
     "CREATE DOMAIN sales.email AS varchar(120) CHECK (VALUE LIKE '%@%')",
     "CREATE TYPE sales.mood AS ENUM ('happy', 'sad')",
+    "ALTER TYPE sales.mood ADD VALUE 'so-so' BEFORE 'sad'",
+    "CREATE DOMAIN sales.good_mood AS sales.mood CHECK (VALUE <> 'sad')",
+    "CREATE DOMAIN sales.better_mood AS sales.good_mood",
+    """CREATE TABLE sales.moods (
+         one sales.mood, many sales.mood[], good sales.good_mood, goods sales.good_mood[], better sales.better_mood, words text[])""",
     """CREATE TABLE sales.customers (
          id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
          email sales.email NOT NULL UNIQUE,

@@ -204,6 +204,7 @@ class ClickHouseStub(
             row("shop", "events", "price", "Decimal(18, 4)", "DEFAULT", "0", "", 0, 0, 0),
             row("shop", "events", "tag", "FixedString(16)", "", "", "", 0, 0, 0),
             row("shop", "events", "ts", "DateTime64(3, 'UTC')", "MATERIALIZED", "now64(3)", "", 0, 0, 0),
+            row("shop", "events", "state", "Enum8('new' = 1, 'paid' = 2)", "", "", "", 0, 0, 0),
             row("shop", "events", "doubled", "UInt64", "ALIAS", "id * 2", "", 0, 0, 0),
             row("shop", "events_daily", "day", "Date", "", "", "", 0, 0, 0),
             row("shop", "events_daily", "n", "UInt64", "", "", "", 0, 0, 0),

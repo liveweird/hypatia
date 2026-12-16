@@ -9,7 +9,7 @@ PostgreSQL is the only database. Settings come from the `postgres:` block of `se
 
 ### Schema and soft delete
 
-The tables are in `V1`..`V8`: accounts and sessions (V1, V2), the seed admin (V3), `unaccent` (V4), integration clients (V5), the catalog (V6: `databases`, `assets`, `table_keys`, `asset_links`, `classifications`, `asset_classifications`, `asset_events`, `sync_runs`), seed classifications (V7) and `saved_queries` (V8). The comments in those files say what each column means.
+The tables are in `V1`..`V9`: accounts and sessions (V1, V2), the seed admin (V3), `unaccent` (V4), integration clients (V5), the catalog (V6: `databases`, `assets`, `table_keys`, `asset_links`, `classifications`, `asset_classifications`, `asset_events`, `sync_runs`), seed classifications (V7) and `saved_queries` (V8); V9 adds `assets.allowed_values`. The comments in those files say what each column means.
 
 Closed vocabularies owned by the application (engines, event types, features, languages) carry no CHECK: the Kotlin enum is the whitelist, so a new value needs no migration. The two deliberate CHECKs on accounts are the role and the SSO issuer/subject pair.
 

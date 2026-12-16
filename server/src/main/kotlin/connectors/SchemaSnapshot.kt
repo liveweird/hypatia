@@ -45,6 +45,8 @@ data class ColumnSnapshot(
     val defaultExpression: String? = null,
     val generated: Boolean = false,
     val byteLength: Long? = null,
+    /** What an enumeration allows. Absent, it is taken from a [dataType] that lists its values, as ClickHouse's and MySQL's do. */
+    val allowedValues: List<String>? = null,
 ) {
     @Transient
     var externalId: String? = null

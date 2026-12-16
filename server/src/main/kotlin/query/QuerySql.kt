@@ -158,7 +158,7 @@ private fun SqlText.value(literal: Literal): SqlText {
 
 private fun BoundBlock.membership(expr: Expr.In): SqlText {
     val right = expr.right
-    if (right is Operand.Property) return classifiedAs(right) { SqlText("c.key = ").add(operand(expr.left)) }
+    if (right is Operand.Property) return anyItem(right) { it.sql(" = ").add(operand(expr.left)) }
     val items = ((right as Operand.Value).literal.value as JsonArray).map { it as JsonPrimitive }
     return when {
         items.isEmpty() -> SqlText("FALSE")
@@ -167,12 +167,15 @@ private fun BoundBlock.membership(expr: Expr.In): SqlText {
     }
 }
 
-private fun BoundBlock.classifiedAs(list: Operand.Property, matching: () -> SqlText): SqlText {
+/** Whether [matching] is true of any item of [list]. */
+private fun BoundBlock.anyItem(list: Operand.Property, matching: (item: SqlText) -> SqlText): SqlText {
     val (alias, property) = propertyOf(list)
-    return if (property.name == OWN_CLASSIFICATIONS) {
-        SqlText("$alias.id IN (").add(ownClassified(matching)).sql(")")
-    } else {
-        classified(alias, matching)
+    fun ofKey() = matching(SqlText("c.key"))
+    return when {
+        property.items != null ->
+            SqlText("EXISTS (SELECT 1 FROM ${property.items(alias)} WHERE ").add(matching(SqlText("v.item"))).sql(")")
+        property.name == OWN_CLASSIFICATIONS -> SqlText("$alias.id IN (").add(ownClassified(::ofKey)).sql(")")
+        else -> classified(alias, ::ofKey)
     }
 }
 
@@ -180,7 +183,7 @@ private fun BoundBlock.classifiedAs(list: Operand.Property, matching: () -> SqlT
 private fun BoundBlock.nullCondition(expr: Expr.IsNull): SqlText {
     val operand = expr.operand as Operand.Property
     if (propertyOf(operand).second.type == PropertyType.LIST) {
-        val any = classifiedAs(operand) { SqlText("TRUE") }
+        val any = anyItem(operand) { SqlText("TRUE") }
         return if (expr.negated) any else SqlText("NOT (").add(any).sql(")")
     }
     return operand(operand).sql(if (expr.negated) " IS NOT NULL" else " IS NULL")
@@ -189,7 +192,7 @@ private fun BoundBlock.nullCondition(expr: Expr.IsNull): SqlText {
 private fun BoundBlock.stringCondition(expr: Expr.StringOp): SqlText {
     val left = expr.left
     if (left is Operand.Property && propertyOf(left).second.type == PropertyType.LIST) {
-        return classifiedAs(left) { matches(SqlText("c.key"), expr) }
+        return anyItem(left) { matches(it, expr) }
     }
     return matches(operand(left), expr)
 }

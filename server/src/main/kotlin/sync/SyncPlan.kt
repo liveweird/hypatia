@@ -15,6 +15,7 @@ import ch.nokillswit.infra.db.Leaf
 import ch.nokillswit.infra.db.changeFor
 import ch.nokillswit.infra.db.encodeChanges
 import ch.nokillswit.infra.db.listChange
+import kotlinx.serialization.json.Json
 
 /** A link the last import stored. */
 internal class StoredLink(
@@ -304,10 +305,25 @@ private fun structuralChanges(before: Structure, after: Structure): List<FieldCh
     changeFor("dataType", before.dataType.leaf(), after.dataType.leaf()),
     changeFor("nullable", before.nullable?.toString().leaf(), after.nullable?.toString().leaf()),
     changeFor("defaultExpression", before.defaultExpression.leaf(), after.defaultExpression.leaf()),
+    allowedValuesChange(before, after),
     changeFor("generated", before.generated.toString().leaf(), after.generated.toString().leaf()),
 )
 
 private fun String?.leaf(): Leaf? = this?.let(Leaf::Scalar)
+
+/**
+ * The values that came and went; a new order alone says nothing. Values first seen on a type that stayed the same are something an
+ * import learned, as after an update of Hypatia, and not something that changed in the database.
+ */
+private fun allowedValuesChange(before: Structure, after: Structure): FieldChange? {
+    if (before.allowedValues == null && before.dataType == after.dataType) return null
+    val change = changeFor("allowedValues", before.allowedValues.items(), after.allowedValues.items()) ?: return null
+    // History joins the items of a list with commas; values that would read as others are left to the asset itself.
+    val unclear = (change.added + change.removed).any { it.isBlank() || ',' in it }
+    return if (unclear) FieldChange(change.field) else change
+}
+
+private fun String?.items(): Leaf? = this?.let { Leaf.Items(Json.decodeFromString<List<String>>(it)) }
 
 private fun List<KeySnapshot>.described(): Leaf = Leaf.Items(map { "${it.kind} ${it.name}" })
 

@@ -306,7 +306,10 @@ private fun Session.columns(tables: Map<QualifiedName, ClickHouseTable>, counter
             nullable = isNullableClickHouseType(type),
             defaultExpression = counter.expression(row.textOrNull(5)),
             generated = row.text(4) in COMPUTED_KINDS,
-        ).also { it.facts = clickHouseTypeFacts(type) }
+        ).also {
+            val facts = clickHouseTypeFacts(type)
+            it.facts = facts.copy(allowedValues = counter.allowedValues(facts.allowedValues))
+        }
         if (row.flag(7)) table.primaryKey += name
         if (row.flag(8)) table.sorting += name
         if (row.flag(9)) table.partitioning += name

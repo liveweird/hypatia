@@ -64,6 +64,12 @@ private class TableDocumentCheck(private val place: String, private val table: T
         requireText(column.dataType, SchemaLimits.MAX_NAME, "dataType of $name")
         requireText(column.comment, SchemaLimits.MAX_COMMENT, "The comment of $name")
         requireText(column.defaultExpression, SchemaLimits.MAX_EXPRESSION, "defaultExpression of $name")
+        column.allowedValues?.let { values ->
+            val limit = SchemaLimits.MAX_ALLOWED_VALUES
+            if (values.size > limit) invalid("allowedValues of $name are more than $limit")
+            requireUnique(values, "value in allowedValues of $name")
+            values.forEach { requireText(it, SchemaLimits.MAX_ALLOWED_VALUE, "A value in allowedValues of $name") }
+        }
         if ((column.byteLength ?: 0) < 0) invalid("byteLength of $name is negative")
     }
 

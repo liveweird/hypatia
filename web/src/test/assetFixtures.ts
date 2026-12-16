@@ -33,6 +33,7 @@ export function asset(overrides: Partial<Asset> = {}): Asset {
     inUnique: false,
     inForeignKey: false,
     inIndex: false,
+    allowedValues: null,
     description: null,
     origin: null,
     originNote: null,

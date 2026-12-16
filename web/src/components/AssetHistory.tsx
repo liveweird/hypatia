@@ -17,6 +17,7 @@ const FIELD_LABELS: Record<string, ParseKeys> = {
   dataType: "assets.field.dataType",
   nullable: "assets.field.nullable",
   defaultExpression: "assets.history.field.defaultExpression",
+  allowedValues: "assets.field.allowedValues",
   generated: "assets.history.field.generated",
   keys: "assets.field.keys",
   references: "assets.history.field.references",

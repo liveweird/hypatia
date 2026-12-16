@@ -63,6 +63,11 @@ object SchemaLimits {
     const val MAX_COMMENT = 10_000
     const val MAX_EXPRESSION = 2_000
 
+    /** Values one enumeration shows, characters of each and of all; a longer list is cut and says so. */
+    const val MAX_ALLOWED_VALUES = 500
+    const val MAX_ALLOWED_VALUE = 200
+    const val MAX_ALLOWED_TEXT = 10_000
+
     /** Characters of names, comments and expressions in one database, equal names and expressions counted once. */
     const val MAX_TEXT = 8_000_000
 }
@@ -103,6 +108,9 @@ internal class ReadCounter {
 
     fun expression(text: String?): String? = text?.capped(SchemaLimits.MAX_EXPRESSION)?.let(::once)
 
+    /** The values of an enumeration as [jsonTexts], kept once for all its columns. */
+    fun allowedValues(json: String?): String? = json?.let(::once)
+
     private fun once(text: String): String = texts.shared(text).also { if (it === text) hold(text) }
 
     private fun hold(text: String) {
@@ -115,7 +123,12 @@ internal class ReadCounter {
 }
 
 /** Long text is cut, marked with an ellipsis: a comment or an expression is shown to people, never executed. */
-internal fun String.capped(limit: Int): String = if (length <= limit) this else take(limit - 1) + "…"
+internal fun String.capped(limit: Int): String {
+    if (length <= limit) return this
+    val kept = take(limit - 1)
+    // Half of a character that takes two would be stored as a question mark, and differ from what the next import brings.
+    return (if (kept.last().isHighSurrogate()) kept.dropLast(1) else kept) + "…"
+}
 
 /**
  * An administrator names the host, and a private address is the normal case, so the only refusals are addresses no database

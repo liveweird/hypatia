@@ -43,6 +43,7 @@
     "origin": "Data origin",
     "description": "Description",
     "defaultExpression": "Default",
+    "allowedValues": "Allowed values",
     "generated": "Generated"
   },
   "cell": {

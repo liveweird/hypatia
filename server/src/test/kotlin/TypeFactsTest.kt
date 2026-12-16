@@ -10,15 +10,18 @@ import ch.nokillswit.connectors.clickHouseTypeFacts
 import ch.nokillswit.connectors.deriveTypeFacts
 import ch.nokillswit.connectors.isHostSyntax
 import ch.nokillswit.connectors.isNullableClickHouseType
+import ch.nokillswit.connectors.jsonTexts
 import ch.nokillswit.connectors.numericBytes
 import ch.nokillswit.connectors.postgresTypeFacts
 import ch.nokillswit.connectors.requireConnectableHost
 import ch.nokillswit.connectors.urlHost
 import ch.nokillswit.catalog.TlsMode
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** What a column type says about its values (`connectors/TypeFacts.kt`) and the small pure helpers of `connectors/`. */
@@ -117,6 +120,47 @@ class TypeFactsTest {
         assertEquals(TypeFacts("Decimal", byteLength = 16, precision = 38, scale = 4), clickHouseTypeFacts("Decimal(38,4)"))
         assertEquals(TypeFacts("Decimal", byteLength = 32, precision = 76, scale = 0), clickHouseTypeFacts("Decimal(76, 0)"))
         assertEquals(TypeFacts("Decimal", byteLength = null, precision = 77, scale = 0), clickHouseTypeFacts("Decimal(77, 0)"))
+    }
+
+    @Test
+    fun `a type that lists its values gives them, quotes and all`() {
+        fun values(engine: DatabaseEngine, type: String) =
+            deriveTypeFacts(engine, type).allowedValues?.let { Json.decodeFromString<List<String>>(it) }
+        val clickHouse = DatabaseEngine.CLICKHOUSE
+        assertEquals(listOf("new", "paid"), values(clickHouse, "Enum8('new' = 1, 'paid' = 2)"))
+        assertEquals(
+            listOf("a'b", "c\\d", "e,f = (1)", "x\ny"),
+            values(clickHouse, """Enum16('a\'b' = -1, 'c\\d' = 2, 'e,f = (1)' = 3, 'x\ny' = 4)"""),
+        )
+        assertEquals(listOf("a"), values(clickHouse, "LowCardinality(Nullable(Enum8('a' = 1)))"))
+        assertEquals(listOf("a"), values(clickHouse, "Array(Enum8('a' = 1))"))
+        assertEquals(listOf("a"), values(clickHouse, "Array(Array(Nullable(Enum8('a' = 1))))"))
+        assertNull(values(clickHouse, "DateTime64(3, 'UTC')"), "a time zone is no value")
+        assertNull(values(clickHouse, "Map(String, Enum8('a' = 1))"), "a map is more than its values")
+
+        val other = DatabaseEngine.OTHER
+        assertEquals(listOf("new", "it's", "", "a\\b"), values(other, """enum('new','it''s','','a\b')"""))
+        assertEquals(TypeFacts("SET", allowedValues = """["a","b"]"""), deriveTypeFacts(other, "SET ('a','b')"))
+        assertEquals(listOf("new", "paid"), values(other, "enum('new','paid') COLLATE 'utf8mb4_bin' DEFAULT 'new'"), "only the list")
+        assertEquals(listOf("a)", "b"), values(other, "enum('a)','b')"))
+        assertNull(values(other, "enum"))
+        assertNull(values(other, "enum()"))
+        assertNull(values(other, "varchar(20)"))
+    }
+
+    @Test
+    fun `a long enumeration is cut and says so, and NUL never gets through`() {
+        val long = Json.decodeFromString<List<String>>(jsonTexts(List(501) { "v$it" }))
+        assertEquals(501, long.size)
+        assertEquals(listOf("v499", "…"), long.takeLast(2))
+        assertEquals(500, Json.decodeFromString<List<String>>(jsonTexts(List(500) { "v$it" })).size)
+        assertEquals("""["ab"]""", jsonTexts(listOf("a\u0000b")))
+        assertEquals("""["a"]""", jsonTexts(listOf("a", "a")), "one name for one value")
+        val wide = Json.decodeFromString<List<String>>(jsonTexts(List(100) { "$it".padEnd(150, 'x') }))
+        assertEquals(67, wide.size, "ten thousand characters and the mark")
+        assertEquals("…", wide.last())
+        assertEquals("x".repeat(198) + "…", Json.decodeFromString<List<String>>(jsonTexts(listOf("x".repeat(198) + "😀😀"))).single())
+        assertEquals(200, Json.decodeFromString<List<String>>(jsonTexts(listOf("x".repeat(300)))).single().length)
     }
 
     @Test

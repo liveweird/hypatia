@@ -65,6 +65,7 @@ data class AssetResponse(
     val inUnique: Boolean,
     val inForeignKey: Boolean,
     val inIndex: Boolean,
+    val allowedValues: List<String>?,
     val description: String?,
     val origin: DataOrigin?,
     val originNote: String?,

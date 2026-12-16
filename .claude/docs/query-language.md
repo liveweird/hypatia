@@ -27,7 +27,8 @@ comparison = operand (= <> < <= > >= =~ CONTAINS "STARTS WITH" "ENDS WITH" IN) o
   (no direction: an arrow on it changes nothing). Case does not matter for either, nor for keywords.
 - **Properties** are exact. A label that is left out is inferred from the relationships; a property only some of the possible labels have
   is null on the others.
-- `classifications` holds the effective keys, `ownClassifications` the asset's own. On a list, `'x' IN list` asks for one, a text operator
+- `classifications` holds the effective keys, `ownClassifications` the asset's own, `allowedValues` what an enumeration
+  allows (of a long one, only the part that is kept). On a list, `'x' IN list` asks for one, a text operator
   asks whether any item fits, and `IS NULL` whether it is empty.
 - Text comparison is exact. `=~` matches the whole text with a PostgreSQL regular expression; a leading `(?i)` ignores case.
 - **Table-level links**: between two tables, `REFERENCES`, `DERIVED_FROM` and `DUPLICATES` mean the table's own link or any of its

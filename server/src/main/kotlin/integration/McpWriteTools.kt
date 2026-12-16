@@ -296,6 +296,8 @@ private val SCHEMA_PROP = objectProp(
                                 "nullable" to boolProp("Default true"),
                                 "defaultExpression" to stringProp("Default value expression"),
                                 "generated" to boolProp("The database computes it"),
+                                "allowedValues" to
+                                    arrayProp("Values of an enumeration, when the type does not list them", stringProp("A value"), 0, 500),
                                 "byteLength" to intProp("Bytes per value, when the type does not say", 0, Int.MAX_VALUE),
                             ),
                             required = listOf("name", "dataType"),

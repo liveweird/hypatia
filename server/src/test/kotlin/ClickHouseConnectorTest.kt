@@ -92,7 +92,7 @@ class ClickHouseConnectorTest {
 
         val columns = events.columns.associateBy { it.name }
 
-        assertEquals(listOf("id", "day", "payload", "tags", "price", "tag", "ts", "doubled"), events.columns.map { it.name })
+        assertEquals(listOf("id", "day", "payload", "tags", "price", "tag", "ts", "state", "doubled"), events.columns.map { it.name })
         assertEquals("Row id", columns.getValue("id").comment)
         assertFalse(columns.getValue("id").nullable)
         assertTrue(columns.getValue("payload").nullable)
@@ -106,6 +106,8 @@ class ClickHouseConnectorTest {
         assertEquals(16L, columns.getValue("tag").facts?.byteLength)
         assertTrue(columns.getValue("ts").generated)
         assertEquals("now64(3)", columns.getValue("ts").defaultExpression)
+        assertEquals("""["new","paid"]""", columns.getValue("state").facts?.allowedValues)
+        assertNull(columns.getValue("tags").facts?.allowedValues)
         assertTrue(columns.getValue("doubled").generated)
         assertNull(columns.getValue("id").defaultExpression)
     }

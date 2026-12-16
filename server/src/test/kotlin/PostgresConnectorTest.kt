@@ -74,7 +74,7 @@ class PostgresConnectorTest {
         assertNotNull(all.getValue("sales").externalId)
         assertEquals(setOf("sales"), read(listOf("sales")).keys)
         assertEquals(
-            setOf("customers", "orders", "events", "big_orders", "order_counts", "remote_items"),
+            setOf("customers", "orders", "events", "big_orders", "order_counts", "remote_items", "moods"),
             all.getValue("sales").tables.map { it.name }.toSet(),
         )
         assertEquals(setOf("staff", "badge"), all.getValue("hr").tables.map { it.name }.toSet())
@@ -100,6 +100,16 @@ class PostgresConnectorTest {
         assertNull(sales.getValue("orders").rowEstimate, "never analyzed: unknown, not zero")
         assertNull(sales.getValue("remote_items").rowEstimate)
         assertNull(sales.getValue("big_orders").rowEstimate)
+    }
+
+    @Test
+    fun `a column of an enumeration, an array or a domain of one carries its values in their declared order`() {
+        source.buildStore()
+        val moods = read().table("sales", "moods")
+        for (name in listOf("one", "many", "good", "goods", "better")) {
+            assertEquals("""["happy","so-so","sad"]""", moods.column(name).facts?.allowedValues, name)
+        }
+        assertNull(moods.column("words").facts?.allowedValues)
     }
 
     @Test

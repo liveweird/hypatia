@@ -1434,6 +1434,11 @@ export interface components {
              * @description The most bytes one value can take. Absent, Hypatia derives it from common type names.
              */
             byteLength?: number | null;
+            /**
+             * @description What an enumeration allows, in order. Absent, Hypatia takes them from a `dataType` that lists them, such as
+             *     `enum('new','paid')`.
+             */
+            allowedValues?: string[] | null;
         };
         /** @enum {string} */
         KeyKind: "PRIMARY_KEY" | "UNIQUE" | "CHECK" | "INDEX" | "SORTING_KEY" | "PARTITION_KEY";
@@ -1533,6 +1538,11 @@ export interface components {
             inUnique: boolean;
             inForeignKey: boolean;
             inIndex: boolean;
+            /**
+             * @description What an enumeration allows, in its declared order; `null` for every other type. A list of more than 500 values
+             *     or 10,000 characters is cut and ends with `…`.
+             */
+            allowedValues: string[] | null;
             description: string | null;
             origin: components["schemas"]["DataOriginOrNull"];
             originNote: string | null;
@@ -1613,9 +1623,9 @@ export interface components {
             /**
              * @description `RENAMED`: `name.from`, `name.to`; for a table that moved to another schema both are `schema.table`.
              *     `STRUCTURE_CHANGED` and `METADATA_CHANGED`: `changed` names the fields, comma-separated, and
-             *     `<field>.from`/`.to` (or `.added`/`.removed`, comma-separated, for `classifications`, `keys`, `references`
-             *     and `derivedFrom`) hold their values; free text and long values are named only. Structure fields:
-             *     `comment`, `tableType`, `dataType`, `nullable`, `defaultExpression`, `generated`, `keys`, `references`
+             *     `<field>.from`/`.to` (or `.added`/`.removed`, comma-separated, for `classifications`, `keys`, `references`,
+             *     `allowedValues` and `derivedFrom`) hold their values; free text and long values are named only. Structure fields:
+             *     `comment`, `tableType`, `dataType`, `nullable`, `defaultExpression`, `allowedValues`, `generated`, `keys`, `references`
              *     (foreign keys by name, or `column → table.column` without one), `derivedFrom` (the tables a view reads).
              *     Metadata fields: `description`, `origin`, `originNote`, `classifications` (by key). `LINK_*`: `kind` (a
              *     `LinkKind`), `direction` (`OUT` when this asset is the source, else `IN`), `other` and `otherId` (path and

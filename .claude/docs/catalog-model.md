@@ -27,7 +27,7 @@ outer whitespace is written in double quotes (`catalog/AssetPath.kt`).
 | Written by imports only | Written by people and agents only |
 |---|---|
 | names, kinds, order of columns | description |
-| data type, sizes, nullability, default, generated | origin and origin note |
+| data type, sizes, allowed values, nullability, default, generated | origin and origin note |
 | comment in the database, row estimate | classifications |
 | keys and indexes (`table_keys`) | links with provenance USER or AGENT |
 | links with provenance DATABASE | |
@@ -36,6 +36,10 @@ The database's comment (`db_comment`) and the description are separate on purpos
 
 Sizes make types comparable across engines: `byteLength` is exact for a fixed-size type and the most a limited text can take; it is null
 when there is no limit. `connectors/TypeFacts.kt` derives them from the type's text when the engine's catalog does not say.
+
+`allowedValues` are the values of an enumeration type: part of the type's definition, never read from rows. They come from the engine's
+catalog or from a type text that lists them (`enum('a','b')`), as a JSON array in the declared order, cut after 500 values or 10,000
+characters. A new order alone, and values first learned about an unchanged type, are stored without a line in the history.
 
 ## Links
 

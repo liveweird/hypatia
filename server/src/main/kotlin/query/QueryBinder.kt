@@ -352,7 +352,7 @@ internal class QueryBinder(private val classificationKeys: List<String>) {
                 report(QueryCode.TYPE_MISMATCH, expr.right.span, "IN needs a list on its right: ['a', 'b'] or a list property")
             left.type == PropertyType.LIST || left.type == PropertyType.BOOLEAN || left.type == null ->
                 report(QueryCode.TYPE_MISMATCH, expr.left.span, "IN looks for one text or number")
-            list == null -> checkMember(expr.left, left)
+            list == null -> checkMember(expr.left, left, right.property)
             else -> list.forEach { item ->
                 val type = typeOf(item)
                 if (type != left.type) reportTypes(expr.right.span, left.type, type) else checkValue(left.property, item, expr.right.span)
@@ -360,9 +360,10 @@ internal class QueryBinder(private val classificationKeys: List<String>) {
         }
     }
 
-    /** `'gdpr' IN c.classifications`: a key no classification has is a typo, not an empty answer. */
-    private fun checkMember(operand: Operand, typed: Typed) {
+    /** `'gdpr' IN c.classifications`: a key no classification has is a typo, not an empty answer. The items of other lists are open. */
+    private fun checkMember(operand: Operand, typed: Typed, list: QueryProperty?) {
         if (typed.type != PropertyType.STRING) return reportTypes(operand.span, PropertyType.STRING, typed.type)
+        if (list?.items != null) return
         val key = ((operand as? Operand.Value)?.literal?.value as? JsonPrimitive)?.content ?: return
         if (key !in classificationKeys) {
             report(QueryCode.UNKNOWN_VALUE, operand.span, "There is no classification '$key'${didYouMean(key, classificationKeys)}")

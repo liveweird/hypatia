@@ -1,8 +1,10 @@
-import { type ReactNode } from "react";
-import { Paper, SimpleGrid, Stack, Text, Title } from "@mantine/core";
+import { useState, type ReactNode } from "react";
+import { Button, Code, Group, Paper, SimpleGrid, Stack, Text, Title } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { Asset } from "../api/assets";
 import KeyMarks from "./KeyMarks";
+
+const FIRST_VALUES = 20;
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -14,6 +16,27 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
         {children}
       </Text>
     </Stack>
+  );
+}
+
+/** As many values as fit a glance; the rest, which can be hundreds, on request. */
+function AllowedValues({ values }: { values: string[] }) {
+  const { t } = useTranslation();
+  const [all, setAll] = useState(false);
+  const shown = all ? values : values.slice(0, FIRST_VALUES);
+  return (
+    <Group gap={6} mt={4} mah={320} style={{ overflowY: "auto" }}>
+      {shown.map((value) => (
+        <Code key={value} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          {value}
+        </Code>
+      ))}
+      {shown.length < values.length && (
+        <Button variant="subtle" size="compact-xs" onClick={() => setAll(true)}>
+          {t("assets.explorer.showMore", { count: values.length - shown.length })}
+        </Button>
+      )}
+    </Group>
   );
 }
 
@@ -65,6 +88,11 @@ export default function AssetFacts({ asset }: { asset: Asset }) {
             </>
           )}
         </SimpleGrid>
+        {asset.allowedValues && (
+          <Fact label={t("assets.field.allowedValues")}>
+            <AllowedValues values={asset.allowedValues} />
+          </Fact>
+        )}
       </Stack>
     </Paper>
   );

@@ -41,6 +41,26 @@ import org.jetbrains.exposed.v1.core.Table
 
 private const val CHUNK = 2_000
 
+/** A chunk of assets ends earlier once it has this many characters: an enumeration is repeated for every column that has it. */
+private const val CHUNK_TEXT = 2_000_000
+
+private fun Structure.weight(): Int = (comment?.length ?: 0) + (defaultExpression?.length ?: 0) + (allowedValues?.length ?: 0)
+
+internal fun List<Node>.chunks(): Sequence<List<Node>> = sequence {
+    var from = 0
+    var text = 0
+    for ((index, node) in this@chunks.withIndex()) {
+        val weight = node.structure.weight()
+        if (index > from && (index - from == CHUNK || text + weight > CHUNK_TEXT)) {
+            yield(subList(from, index))
+            from = index
+            text = 0
+        }
+        text += weight
+    }
+    if (from < size) yield(subList(from, size))
+}
+
 /** From this many new assets on, the planner's statistics are refreshed at once instead of whenever autovacuum comes by. */
 private const val ANALYZE_FROM = 5_000
 
@@ -62,7 +82,7 @@ internal suspend fun loadStoredCatalog(databaseId: UInt): StoredCatalog {
     val assets = SqlText(
         """SELECT id, kind, parent_id, name, state, state_changed_at, position, external_id, db_comment, table_type, row_estimate,
                   data_type, type_name, byte_length, char_length, numeric_precision, numeric_scale, nullable, default_expression,
-                  generated, in_primary_key, in_unique, in_foreign_key, in_index
+                  generated, in_primary_key, in_unique, in_foreign_key, in_index, allowed_values
              FROM assets WHERE state <> 'DELETED' AND database_id = """,
     ).bind(databaseId).sql(" ORDER BY id").rows { it.toStoredAsset(texts) }
     val keys = SqlText(
@@ -115,6 +135,7 @@ private fun Row.toStoredAsset(texts: StringPool) = StoredAsset(
         inUnique = bool("in_unique"),
         inForeignKey = bool("in_foreign_key"),
         inIndex = bool("in_index"),
+        allowedValues = texts.shared(textOrNull("allowed_values")),
     ),
 )
 
@@ -149,7 +170,7 @@ internal class SyncWriter(private val databaseId: UInt, private val actingUserId
         SqlText("UPDATE assets SET state = 'REMOVED', state_changed_at = ").bind(now).sql(" WHERE id = ").bindAnyId(ids).execute()
     }
 
-    private suspend fun update(nodes: List<Node>) = nodes.chunked(CHUNK).forEach { chunk ->
+    private suspend fun update(nodes: List<Node>) = nodes.chunks().forEach { chunk ->
         SqlText(
             """UPDATE assets a SET name = r.name, parent_id = r.parent_id, schema_id = r.schema_id, state = 'ACTIVE',
                       state_changed_at = CASE WHEN a.state = 'ACTIVE' THEN a.state_changed_at ELSE """,
@@ -167,7 +188,7 @@ internal class SyncWriter(private val databaseId: UInt, private val actingUserId
 
     private suspend fun insert(nodes: List<Node>) {
         allocateIds(nodes)
-        nodes.chunked(CHUNK).forEach { chunk ->
+        nodes.chunks().forEach { chunk ->
             SqlText(
                 """INSERT INTO assets (id, kind, database_id, parent_id, schema_id, table_id, name, state, state_changed_at, created_at,
                                        $STRUCTURE_COLUMNS)
@@ -215,6 +236,7 @@ internal class SyncWriter(private val databaseId: UInt, private val actingUserId
         put("in_unique", structure.inUnique)
         put("in_foreign_key", structure.inForeignKey)
         put("in_index", structure.inIndex)
+        put("allowed_values", structure.allowedValues)
     }
 
     private suspend fun replaceKeys(tables: List<Node>) {
@@ -285,6 +307,7 @@ internal class SyncWriter(private val databaseId: UInt, private val actingUserId
             "in_unique" to "boolean",
             "in_foreign_key" to "boolean",
             "in_index" to "boolean",
+            "allowed_values" to "text",
         )
         val STRUCTURE_COLUMNS = STRUCTURE.keys.joinToString(", ")
         val STRUCTURE_VALUES = STRUCTURE.keys.joinToString(", ") { "r.$it" }

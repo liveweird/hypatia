@@ -170,7 +170,7 @@ private class PostgresCatalogReader(
                 rowEstimate = row.getLong("row_estimate").takeUnless { row.wasNull() },
             )
         }
-        readColumns()
+        readEnumerations(readColumns())
         readConstraints()
         readIndexes()
         readViewSources()
@@ -191,7 +191,9 @@ private class PostgresCatalogReader(
             }
     }
 
-    private fun readColumns() {
+    /** The columns that are read, by the oid of their type. */
+    private fun readColumns(): Map<Long, List<ColumnSnapshot>> {
+        val byType = HashMap<Long, ArrayList<ColumnSnapshot>>()
         connection.eachRow(COLUMNS_SQL) { row ->
             val table = parts[row.getLong("table_oid")] ?: return@eachRow
             counter.count("columns", SchemaLimits.MAX_COLUMNS)
@@ -213,8 +215,30 @@ private class PostgresCatalogReader(
                     modifier = row.getInt("modifier"),
                     bytesPerChar = row.getLong("bytes_per_char"),
                 )
+                byType.getOrPut(row.getLong("type_oid")) { ArrayList() } += it
             }
         }
+        return byType
+    }
+
+    /** The rows come one type after the other, so the values of one are all that is held. Types no column has are passed over. */
+    private fun readEnumerations(columns: Map<Long, List<ColumnSnapshot>>) {
+        var type = 0L
+        val values = ArrayList<String>()
+        fun finish() {
+            if (values.isEmpty()) return
+            val allowed = counter.allowedValues(jsonTexts(values))
+            columns.getValue(type).forEach { it.facts = it.facts?.copy(allowedValues = allowed) }
+            values.clear()
+        }
+        connection.eachRow(ENUMERATIONS_SQL) { row ->
+            val next = row.getLong("type_oid")
+            if (next != type) finish()
+            type = next
+            // One more than is kept, which is how the list knows that it was cut.
+            if (next in columns && values.size <= SchemaLimits.MAX_ALLOWED_VALUES) values += row.getString("value")
+        }
+        finish()
     }
 
     private fun readConstraints() {
@@ -284,9 +308,20 @@ private class PostgresCatalogReader(
           $OWN_RELATIONS
            ORDER BY n.nspname, c.relname"""
 
+        /** The values of every type that comes down to an enumeration: itself, an array or a domain of it, or any mix of these. */
+        const val ENUMERATIONS_SQL = """
+          WITH RECURSIVE under (type_oid, oid) AS (
+            SELECT t.oid, t.oid FROM pg_catalog.pg_type t WHERE t.typtype IN ('e', 'd') OR t.typcategory = 'A'
+            UNION ALL
+            SELECT u.type_oid, CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.typelem END
+              FROM under u JOIN pg_catalog.pg_type t ON t.oid = u.oid
+             WHERE t.typtype = 'd' OR (t.typcategory = 'A' AND t.typelem <> 0))
+          SELECT u.type_oid, e.enumlabel::text AS value FROM under u JOIN pg_catalog.pg_enum e ON e.enumtypid = u.oid
+           ORDER BY u.type_oid, e.enumsortorder"""
+
         // A domain is described by the type under it: `base` is the domain's base type, and its modifier when the column has none.
         const val COLUMNS_SQL = """
-          SELECT a.attrelid AS table_oid, a.attnum AS position, a.attname AS name,
+          SELECT a.attrelid AS table_oid, a.attnum AS position, a.attname AS name, a.atttypid AS type_oid,
                  format_type(a.atttypid, a.atttypmod) AS data_type, format_type(a.atttypid, NULL) AS type_name,
                  base.typname AS base_name, base.typlen AS fixed_length,
                  CASE WHEN a.atttypmod = -1 THEN t.typtypmod ELSE a.atttypmod END AS modifier,

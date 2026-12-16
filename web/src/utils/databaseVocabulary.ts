@@ -48,6 +48,7 @@ export const CHANGED_FIELD_KEYS: Record<string, ParseKeys> = {
   dataType: "databases.field.dataType",
   nullable: "databases.field.nullable",
   defaultExpression: "databases.field.defaultExpression",
+  allowedValues: "databases.field.allowedValues",
   generated: "databases.field.generated",
   keys: "databases.field.keys",
   references: "databases.field.references",

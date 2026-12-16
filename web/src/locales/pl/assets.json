@@ -51,6 +51,7 @@
     "origin": "Pochodzenie danych",
     "description": "Opis",
     "defaultExpression": "Wartość domyślna",
+    "allowedValues": "Dozwolone wartości",
     "generated": "Generowana"
   },
   "cell": {

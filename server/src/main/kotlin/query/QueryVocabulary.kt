@@ -13,25 +13,29 @@ import ch.nokillswit.catalog.TableType
  * declaration serves the binder, the compiler, completion in the editor and the MCP tool that explains the language.
  */
 
-/** [sql] reads the property from the row the alias names. [values] are the only ones it can have, when they are few and fixed. */
+/**
+ * [sql] reads the property from the row the alias names. [values] are the only ones it can have, when they are few and fixed. [items]
+ * is for a list that is not one of classifications: the rows to look through, each with its text in `v.item`.
+ */
 internal class QueryProperty(
     val name: String,
     val type: PropertyType,
     val description: String,
     val values: List<String>? = null,
+    val items: ((alias: String) -> String)? = null,
     val sql: (alias: String) -> String,
 )
 
 private inline fun <reified E : Enum<E>> names(): List<String> = enumValues<E>().map { it.name }
 
 private fun text(name: String, description: String, values: List<String>? = null, sql: (String) -> String) =
-    QueryProperty(name, PropertyType.STRING, description, values, sql)
+    QueryProperty(name, PropertyType.STRING, description, values, sql = sql)
 
 private fun number(name: String, description: String, sql: (String) -> String) =
-    QueryProperty(name, PropertyType.NUMBER, description, null, sql)
+    QueryProperty(name, PropertyType.NUMBER, description, sql = sql)
 
 private fun flag(name: String, description: String, column: String) =
-    QueryProperty(name, PropertyType.BOOLEAN, description, null) { "$it.$column" }
+    QueryProperty(name, PropertyType.BOOLEAN, description) { "$it.$column" }
 
 /** How many active children an asset has. */
 private fun children(name: String, description: String) = number(name, description) {
@@ -103,6 +107,10 @@ private val PROPERTIES: Map<AssetKind, List<QueryProperty>> = mapOf(
         number("scale", "Digits after the decimal point.") { "$it.numeric_scale" },
         flag("nullable", "Whether it may be NULL.", "nullable"),
         text("default", "Default value expression.") { "$it.default_expression" },
+        QueryProperty(
+            "allowedValues", PropertyType.LIST, "The values an enumeration allows.",
+            items = { "jsonb_array_elements_text(CAST($it.allowed_values AS jsonb)) AS v(item)" },
+        ) { error("A list is read through its IN condition") },
         flag("generated", "Whether the database computes it.", "generated"),
         flag("primaryKey", "Whether it is in the primary key.", "in_primary_key"),
         flag("foreignKey", "Whether it is in a foreign key.", "in_foreign_key"),
@@ -122,7 +130,7 @@ internal fun property(kinds: Set<AssetKind>, name: String): QueryProperty? {
     val having = kinds.filter { kind -> PROPERTIES.getValue(kind).any { it.name == name } }
     val property = having.firstOrNull()?.let(PROPERTIES::getValue)?.first { it.name == name } ?: return null
     if (having.size == kinds.size) return property
-    return QueryProperty(property.name, property.type, property.description, property.values) { alias ->
+    return QueryProperty(property.name, property.type, property.description, property.values, property.items) { alias ->
         "CASE WHEN $alias.kind IN (${having.joinToString { "'$it'" }}) THEN ${property.sql(alias)} END"
     }
 }
@@ -180,7 +188,7 @@ internal val EXAMPLES: List<QueryExample> = listOf(
 )
 
 private fun QueryProperty.toResponse(classificationKeys: List<String>) =
-    QueryPropertyResponse(name, type, description, if (type == PropertyType.LIST) classificationKeys else values)
+    QueryPropertyResponse(name, type, description, if (type == PropertyType.LIST && items == null) classificationKeys else values)
 
 internal fun vocabulary(classificationKeys: List<String>) = QueryVocabularyResponse(
     labels = AssetKind.entries.map { kind ->

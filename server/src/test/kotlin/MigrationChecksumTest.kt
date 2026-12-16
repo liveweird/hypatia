@@ -28,6 +28,7 @@ class MigrationChecksumTest {
         "V6__create_catalog.sql" to -1561328666,
         "V7__seed_classifications.sql" to 1020078569,
         "V8__create_saved_queries.sql" to -1223879602,
+        "V9__add_allowed_values.sql" to 641845450,
     )
 
     @Test

@@ -216,7 +216,8 @@ fun columnOf(
     comment: String? = null,
     defaultExpression: String? = null,
     generated: Boolean = false,
-) = ColumnSnapshot(name, dataType, comment, nullable, defaultExpression, generated)
+    allowedValues: List<String>? = null,
+) = ColumnSnapshot(name, dataType, comment, nullable, defaultExpression, generated, allowedValues = allowedValues)
 
 fun pkOf(table: String, vararg columns: String) = KeySnapshot(KeyKind.PRIMARY_KEY, "${table}_pkey", columns.toList())
 

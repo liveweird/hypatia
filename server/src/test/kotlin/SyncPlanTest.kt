@@ -14,10 +14,13 @@ import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableName
 import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.connectors.TypeFacts
+import ch.nokillswit.sync.Node
+import ch.nokillswit.sync.Structure
 import ch.nokillswit.sync.SyncAction
 import ch.nokillswit.sync.SyncChange
 import ch.nokillswit.sync.SyncPlan
 import ch.nokillswit.sync.SyncSummary
+import ch.nokillswit.sync.chunks
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -584,6 +587,34 @@ class SyncPlanTest {
         val plan = catalog.plan(listOf(shopSchema().copy(tables = listOf(CUSTOMERS_TABLE, ORDERS_TABLE, view))))
         assertEquals(listOf(LinkKind.DERIVED_FROM), plan.linksAdded.map { it.kind })
         assertEquals("customers", plan.linksAdded.single().target.name)
+    }
+
+    @Test
+    fun `values learned about an unchanged type are written and not reported as a change`() {
+        fun table(values: List<String>?, type: String = "state") =
+            shop(TableSnapshot("t", columns = listOf(columnOf("state", type, allowedValues = values))))
+        val catalog = FakeCatalog()
+        catalog.import(table(null))
+
+        val learned = catalog.plan(listOf(table(listOf("new"))))
+        assertEquals(emptyList(), learned.changes)
+        assertEquals(emptyList(), learned.events)
+        assertEquals("""["new"]""", learned.updated.single().structure.allowedValues)
+
+        val retyped = catalog.plan(listOf(table(listOf("new"), "other")))
+        assertEquals("dataType,allowedValues", retyped.changes.single().details["changed"])
+    }
+
+    @Test
+    fun `assets are written in chunks of so many rows or so much text`() {
+        fun nodes(number: Int, text: String? = null) =
+            List(number) { Node(AssetKind.COLUMN, "c$it", null, Structure(allowedValues = text)) }
+        fun sizes(nodes: List<Node>) = nodes.chunks().map { it.size }.toList()
+        assertEquals(emptyList(), sizes(emptyList()))
+        assertEquals(listOf(2_000, 2_000, 1), sizes(nodes(4_001)))
+        assertEquals(listOf(200, 200, 100), sizes(nodes(500, "x".repeat(10_000))), "a long enumeration many columns share")
+        assertEquals(listOf(1, 1), sizes(nodes(2, "x".repeat(3_000_000))))
+        assertEquals(nodes(4_001).map { it.name }, nodes(4_001).chunks().flatten().map { it.name }.toList())
     }
 
     // --- the cap on listed changes -------------------------------------------------------------------------------------------

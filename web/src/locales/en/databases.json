@@ -80,6 +80,7 @@
     "dataType": "Data type",
     "nullable": "Nullable",
     "defaultExpression": "Default",
+    "allowedValues": "Allowed values",
     "generated": "Generated",
     "keys": "Keys",
     "references": "Foreign keys",

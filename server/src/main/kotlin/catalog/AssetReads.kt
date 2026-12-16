@@ -127,6 +127,7 @@ private fun Row.toAsset(classifications: AssetClassificationRefs) = AssetRespons
     inUnique = bool("in_unique"),
     inForeignKey = bool("in_foreign_key"),
     inIndex = bool("in_index"),
+    allowedValues = textOrNull("allowed_values")?.let { Json.decodeFromString<List<String>>(it) },
     description = textOrNull("description"),
     origin = textOrNull("origin")?.let(DataOrigin::valueOf),
     originNote = textOrNull("origin_note"),
