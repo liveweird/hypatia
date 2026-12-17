@@ -19,6 +19,8 @@ import ch.nokillswit.catalog.KeyKind
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkResponse
+import ch.nokillswit.catalog.OwnerRequest
+import ch.nokillswit.catalog.OwnerResponse
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.connectors.ColumnSnapshot
@@ -41,6 +43,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.post
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -162,8 +165,33 @@ suspend fun HttpClient.annotateAsset(
     val current = assetDetail(asset.id).asset
     val response = putJson(
         "/api/v1/assets/${asset.id}/metadata",
-        AssetMetadataRequest(description, origin, originNote, classificationIds, current.revision),
+        AssetMetadataRequest(description, origin, originNote, classificationIds, current.revision, current.owner?.id),
     )
+    assertEquals(HttpStatusCode.NoContent, response.status, response.bodyAsText())
+}
+
+suspend fun HttpClient.createOwner(key: String = freshName("own"), contact: String? = "$key@example.test"): OwnerResponse {
+    val response = postJson("/api/v1/owners", OwnerRequest(key, "Name of $key", contact, null))
+    assertEquals(HttpStatusCode.Created, response.status, response.bodyAsText())
+    return response.body()
+}
+
+/** Gives [asset] the owner [ownerId] (none for null) and keeps the rest of its metadata, against the revision it has now. */
+suspend fun HttpClient.putOwner(asset: UInt, ownerId: UInt?, revision: Long? = null): HttpResponse {
+    val current = assetDetail(asset).asset
+    val request = AssetMetadataRequest(
+        current.description,
+        current.origin,
+        current.originNote,
+        current.classifications.map { it.id },
+        revision ?: current.revision,
+        ownerId,
+    )
+    return putJson("/api/v1/assets/$asset/metadata", request)
+}
+
+suspend fun HttpClient.setOwner(asset: UInt, ownerId: UInt?) {
+    val response = putOwner(asset, ownerId)
     assertEquals(HttpStatusCode.NoContent, response.status, response.bodyAsText())
 }
 

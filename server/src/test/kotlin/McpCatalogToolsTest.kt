@@ -455,6 +455,30 @@ class McpCatalogToolsTest {
     }
 
     @Test
+    fun `annotate_assets keeps the owner of an asset, and the read tools say nothing of owners`() = testApplication {
+        enabled()
+        val admin = catalogAdmin()
+        val db = admin.shopDatabase()
+        val table = admin.assetAt(db.id, "${db.name}.public.customers")
+        val owner = admin.createOwner()
+        admin.setOwner(table.id, owner.id)
+        val path = "${db.name}.public.customers"
+        trusted { agent ->
+            val outcome = agent.annotate(annotation(path, "description" to "The people"))
+
+            assertFalse(outcome.isError, outcome.message)
+            val after = admin.assetDetail(table.id).asset
+            assertEquals(listOf("The people", owner.key), listOf(after.description, after.owner?.key))
+            val shown = listOf(
+                agent.call("get_asset", args("path" to path)).data,
+                agent.call("get_asset", args("path" to "$path.email")).data,
+                agent.call("search_assets", args("within" to db.name)).data,
+            )
+            assertTrue(shown.none { "owner" in it.toString().lowercase() }, "owners are for a later step: $shown")
+        }
+    }
+
+    @Test
     fun `annotate_assets clears with empty text and an empty origin, and annotates a database itself`() = testApplication {
         enabled()
         val admin = catalogAdmin()

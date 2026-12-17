@@ -284,9 +284,10 @@ export interface paths {
         get?: never;
         /**
          * Replace an asset's metadata
-         * @description Any authenticated user. Replaces description, origin and own classifications as a whole. `revision` must be
+         * @description Any authenticated user. Replaces description, origin, own classifications and owner as a whole. `revision` must be
          *     the one the caller read: if somebody saved in between, the answer is `409` and nothing changes. A save
-         *     that changes nothing records no history.
+         *     that changes nothing records no history. An owner is for a database, schema or table: on a column, or one that is
+         *     not in the list, the answer is `400`.
          */
         put: operations["updateAssetMetadata"];
         post?: never;
@@ -1871,6 +1872,24 @@ export interface components {
             category: components["schemas"]["ClassificationCategory"];
             color: components["schemas"]["ClassificationColor"];
         };
+        OwnerRef: {
+            /** Format: int32 */
+            id: number;
+            key: string;
+            name: string;
+            contact: string | null;
+        };
+        OwnerHolder: {
+            /** Format: int32 */
+            id: number;
+            kind: components["schemas"]["AssetKind"];
+            name: string;
+        };
+        InheritedOwner: {
+            owner: components["schemas"]["OwnerRef"];
+            /** @description The asset that has it. */
+            from: components["schemas"]["OwnerHolder"];
+        };
         /**
          * @description A Mantine palette name.
          * @enum {string}
@@ -1960,6 +1979,10 @@ export interface components {
             inheritedClassifications: components["schemas"]["ClassificationRef"][];
             /** @description For a table, those of its columns. */
             columnClassifications: components["schemas"]["ClassificationRef"][];
+            /** @description The asset's own. A column has none. */
+            owner: components["schemas"]["OwnerRef"] | null;
+            /** @description The nearest owner above the asset (table, schema, database), whether or not it has its own. In effect is `owner`, else this. */
+            inheritedOwner: components["schemas"]["InheritedOwner"] | null;
         };
         AssetPage: {
             items: components["schemas"]["AssetResponse"][];
@@ -1998,6 +2021,11 @@ export interface components {
             classificationIds: number[];
             /** Format: int64 */
             revision: number;
+            /**
+             * Format: int32
+             * @description The owner of a database, schema or table; null is none. Required, so that a client that does not know owners cannot clear one by leaving it out.
+             */
+            ownerId: number | null;
         };
         AssetBulkMetadataRequest: {
             assetIds: number[];

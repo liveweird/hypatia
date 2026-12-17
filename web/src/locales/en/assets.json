@@ -42,6 +42,7 @@
     "columnCount": "Columns",
     "rowEstimate": "Rows (estimate)",
     "classifications": "Classifications",
+    "owner": "Owner",
     "origin": "Data origin",
     "description": "Description",
     "defaultExpression": "Default",
@@ -117,6 +118,7 @@
     "databaseComment": "Comment in the database: {{comment}}",
     "noClassifications": "Not classified.",
     "noOrigin": "Not set",
+    "clearOrigin": "Clear the data origin",
     "annotated": "Last edited by {{name}}, {{when}}",
     "markdownHint": "Markdown.",
     "classificationsFailed": "The classifications could not be loaded",
@@ -127,11 +129,20 @@
     "saveFailedTitle": "The metadata was not saved",
     "conflict": "Somebody saved this asset while you were editing it.",
     "gone": "This asset no longer exists.",
-    "invalid": "The values were refused. Check the classifications and try again.",
+    "invalid": "The values were refused. Check the classifications and the owner, and try again.",
     "reload": "Load the latest version",
     "reloadedTitle": "Latest version loaded",
     "reloadedBody": "What you typed is still in the form. Saving applies it on top of the other person's change.",
     "theirDescription": "Their description"
+  },
+  "owner": {
+    "none": "No owner",
+    "hint": "The team that answers for this. Left empty, the owner of the level above applies, if there is one.",
+    "fallsBackTo": "Left empty, the inherited owner applies: {{name}}.",
+    "placeholderInherited": "None of its own ({{name}})",
+    "inheritedFrom": "Inherited from {{kind}}",
+    "loadFailed": "The owners could not be loaded",
+    "clear": "Clear the owner"
   },
   "links": {
     "title": "Relationships",

@@ -52,7 +52,7 @@ class OverviewService(private val database: R2dbcDatabase) {
             .add(classified("a") { SqlText("TRUE") }).long()
         val removed = SqlText(
             """SELECT count(*) FROM assets a WHERE a.state = 'REMOVED' AND (a.description IS NOT NULL OR a.origin IS NOT NULL
-                  OR a.id IN (SELECT asset_id FROM asset_classifications))""",
+                  OR a.owner_id IS NOT NULL OR a.id IN (SELECT asset_id FROM asset_classifications))""",
         ).long()
         OverviewResponse(
             databases = kinds[AssetKind.DATABASE]?.total ?: 0,

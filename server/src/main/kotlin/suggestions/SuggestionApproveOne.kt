@@ -13,6 +13,7 @@ import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.idOrNull
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
@@ -94,9 +95,16 @@ private class Current(val metadata: AssetMetadata, val revision: Long)
 private suspend fun readCurrent(assetId: UInt): Current {
     val classifications = SqlText("SELECT classification_id FROM asset_classifications WHERE asset_id = ").bind(assetId)
         .rows { it.id("classification_id") }.toSet()
-    return SqlText("SELECT description, origin, origin_note, revision FROM assets WHERE id = ").bind(assetId).rows {
+    return SqlText("SELECT description, origin, origin_note, owner_id, revision FROM assets WHERE id = ").bind(assetId).rows {
         val origin = it.textOrNull("origin")?.let(DataOrigin::valueOf)
-        Current(AssetMetadata(it.textOrNull("description"), origin, it.textOrNull("origin_note"), classifications), it.long("revision"))
+        val metadata = AssetMetadata(
+            it.textOrNull("description"),
+            origin,
+            it.textOrNull("origin_note"),
+            classifications,
+            it.idOrNull("owner_id"),
+        )
+        Current(metadata, it.long("revision"))
     }.single()
 }
 

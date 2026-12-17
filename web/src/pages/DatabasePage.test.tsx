@@ -514,6 +514,17 @@ describe("Database page", () => {
     expect(await screen.findByText("payments", { selector: "strong" })).toBeInTheDocument();
   });
 
+  test("the owner of the database is shown beside its description", async () => {
+    const owned = {
+      ...ASSET,
+      asset: { ...ASSET.asset, owner: { id: 3, key: "payments", name: "Payments squad", contact: "#payments" }, inheritedOwner: null },
+    };
+    vi.stubGlobal("fetch", mockFetch(routes([{ match: "/api/v1/assets/100", respond: { status: 200, body: owned } }])));
+    renderPage();
+    expect(await screen.findByText("Payments squad")).toBeInTheDocument();
+    expect(screen.getByText("#payments")).toBeInTheDocument();
+  });
+
   test("counts and the run summary read with the language's grouping", async () => {
     const big = database({ counts: { schemas: 2, tables: 14000, columns: 1200345 } });
     const run = syncRunDetail({ id: 7 }, [], 0);

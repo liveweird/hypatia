@@ -23,6 +23,7 @@ export type Asset = {
   description: string | null;
   origin: string | null;
   classifications: { id: number; key: string; name: string }[];
+  owner: { id: number; key: string; name: string } | null;
 };
 export type Classification = { id: number; key: string; name: string };
 
@@ -120,6 +121,11 @@ export async function tableOf(request: APIRequestContext, seeded: Pick<Seeded, "
   return assetOf(request, seeded, "TABLE", name);
 }
 
+/** The schema of a seeded database, by the name of its source schema. */
+export async function schemaOf(request: APIRequestContext, seeded: Pick<Seeded, "databaseId" | "token" | "schema">): Promise<Asset> {
+  return assetOf(request, seeded, "SCHEMA", seeded.schema);
+}
+
 /** One column of a seeded database, by table and name. */
 export async function columnOf(
   request: APIRequestContext,
@@ -137,7 +143,7 @@ export async function columnOf(
 async function assetOf(
   request: APIRequestContext,
   seeded: Pick<Seeded, "databaseId" | "token">,
-  kind: "TABLE" | "COLUMN",
+  kind: "SCHEMA" | "TABLE" | "COLUMN",
   name: string,
 ): Promise<Asset> {
   const response = await request.get(
@@ -172,6 +178,7 @@ export async function annotate(
       origin: metadata.origin ?? read.origin,
       classificationIds: metadata.classificationIds ?? read.classifications.map((c) => c.id),
       revision: read.revision,
+      ownerId: read.owner?.id ?? null,
     },
   });
   expect(saved.status(), "save the metadata").toBe(204);

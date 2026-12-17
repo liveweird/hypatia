@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
-import type { QueryClient } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import Owners from "./Owners";
 import type { Owner } from "../api/owners";
 import { jsonResponse, mockFetch } from "../test/http";
@@ -193,6 +193,23 @@ describe("Owners page", () => {
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(screen.queryByText("Payments squad")).not.toBeInTheDocument());
     expect(screen.getByText("Retail tribe")).toBeInTheDocument();
+  });
+
+  test("a deleted owner makes the cached assets stale, since their pages show the owner", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch([
+        { match: "/api/v1/owners", respond: { status: 200, body: { items: [PAYMENTS] } } },
+        { method: "DELETE", match: "/api/v1/owners/1", respond: new Response(null, { status: 204 }) },
+      ]),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(["assets", "detail", 10], { asset: { owner: { id: 1 } } });
+    const user = userEvent.setup();
+    renderPage(queryClient);
+    await user.click(await screen.findByRole("button", { name: "Delete Payments squad" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(queryClient.getQueryState(["assets", "detail", 10])?.isInvalidated).toBe(true));
   });
 
   test("closing the form returns the focus to the button that opened it, and a new opening starts fresh", async () => {

@@ -373,7 +373,7 @@ class AssetCatalogTest {
 
         val response = admin.putMetadata(
             column.id,
-            AssetMetadataRequest("  Gross total  ", DataOrigin.CALCULATED, "nightly job", listOf(first.id, second.id), revision = 0),
+            AssetMetadataRequest("  Gross total  ", DataOrigin.CALCULATED, "nightly job", listOf(first.id, second.id), revision = 0, null),
         )
 
         assertEquals(HttpStatusCode.NoContent, response.status)
@@ -397,7 +397,7 @@ class AssetCatalogTest {
         assertEquals("CALCULATED", event.params["origin.to"])
         assertEquals(setOf(first.key, second.key), event.params.getValue("classifications.added").split(",").toSet())
 
-        admin.putMetadata(column.id, AssetMetadataRequest(null, null, null, listOf(second.id), revision = 1))
+        admin.putMetadata(column.id, AssetMetadataRequest(null, null, null, listOf(second.id), revision = 1, null))
         val cleared = admin.assetDetail(column.id).asset
         assertNull(cleared.description, "what is left out is cleared")
         assertNull(cleared.origin)
@@ -419,7 +419,7 @@ class AssetCatalogTest {
 
         // A description cut in the middle of an emoji: JSON can carry the lone half as an escape; the database would store a "?".
         val body = io.ktor.http.content.TextContent(
-            """{"description":"visible-text-\ud83d","classificationIds":[],"revision":0}""",
+            """{"description":"visible-text-\ud83d","classificationIds":[],"revision":0,"ownerId":null}""",
             io.ktor.http.ContentType.Application.Json,
         )
         val response = admin.put("/api/v1/assets/${column.id}/metadata") { setBody(body) }
@@ -429,7 +429,10 @@ class AssetCatalogTest {
         assertContains(detail, "description")
         assertFalse("visible-text" in detail)
         assertEquals(0L, admin.assetDetail(column.id).asset.revision)
-        val whole = admin.putMetadata(column.id, AssetMetadataRequest("whole \uD83D\uDE00 emoji", null, null, emptyList(), revision = 0))
+        val whole = admin.putMetadata(
+            column.id,
+            AssetMetadataRequest("whole \uD83D\uDE00 emoji", null, null, emptyList(), revision = 0, ownerId = null),
+        )
         assertEquals(HttpStatusCode.NoContent, whole.status)
         assertEquals("whole \uD83D\uDE00 emoji", admin.assetDetail(column.id).asset.description)
     }
@@ -443,9 +446,9 @@ class AssetCatalogTest {
         admin.annotateAsset(column, "Stays")
 
         withAuditCapture { capture ->
-            val same = admin.putMetadata(column.id, AssetMetadataRequest("Stays", null, null, emptyList(), revision = 1))
+            val same = admin.putMetadata(column.id, AssetMetadataRequest("Stays", null, null, emptyList(), revision = 1, null))
             assertEquals(HttpStatusCode.NoContent, same.status)
-            val blank = admin.putMetadata(column.id, AssetMetadataRequest(" Stays ", null, "   ", emptyList(), revision = 1))
+            val blank = admin.putMetadata(column.id, AssetMetadataRequest(" Stays ", null, "   ", emptyList(), revision = 1, null))
             assertEquals(HttpStatusCode.NoContent, blank.status)
             assertTrue(capture.events.none { it.message == "asset.metadata_updated" && it.hasKeyValue("assetId", column.id.toLong()) })
         }
@@ -461,19 +464,19 @@ class AssetCatalogTest {
         val column = admin.assetAt(db.id, "${db.name}.public.orders.total")
         admin.annotateAsset(column, "Version one")
 
-        val stale = admin.putMetadata(column.id, AssetMetadataRequest("Version two", null, null, emptyList(), revision = 0))
+        val stale = admin.putMetadata(column.id, AssetMetadataRequest("Version two", null, null, emptyList(), revision = 0, null))
         assertEquals(HttpStatusCode.Conflict, stale.status)
         assertEquals("Somebody changed this asset in the meantime", stale.body<ProblemDetail>().detail)
         assertEquals("Version one", admin.assetDetail(column.id).asset.description)
 
-        val unknownAndStale = admin.putMetadata(column.id, AssetMetadataRequest(null, null, null, listOf(999_999_999u), revision = 0))
+        val unknownAndStale = admin.putMetadata(column.id, AssetMetadataRequest(null, null, null, listOf(999_999_999u), revision = 0, null))
         assertEquals(HttpStatusCode.Conflict, unknownAndStale.status)
-        val unknown = admin.putMetadata(column.id, AssetMetadataRequest(null, null, null, listOf(999_999_999u), revision = 1))
+        val unknown = admin.putMetadata(column.id, AssetMetadataRequest(null, null, null, listOf(999_999_999u), revision = 1, null))
         assertEquals(HttpStatusCode.BadRequest, unknown.status)
         assertEquals("Unknown classification: 999999999", unknown.body<ProblemDetail>().detail)
         assertEquals(
             HttpStatusCode.NotFound,
-            admin.putMetadata(999_999_999u, AssetMetadataRequest(null, null, null, listOf(999_999_999u), revision = 5)).status,
+            admin.putMetadata(999_999_999u, AssetMetadataRequest(null, null, null, listOf(999_999_999u), revision = 5, null)).status,
         )
         assertEquals(1L, admin.assetDetail(column.id).asset.revision)
     }
@@ -492,14 +495,14 @@ class AssetCatalogTest {
             assertContains(response.body<ProblemDetail>().detail.orEmpty(), message)
         }
 
-        refused(AssetMetadataRequest(null, null, null, listOf(gone.id), 0), "Unknown classification")
-        refused(AssetMetadataRequest("d".repeat(10_001), null, null, emptyList(), 0), "description must be at most 10000")
-        refused(AssetMetadataRequest(null, null, "n".repeat(2_001), emptyList(), 0), "originNote must be at most 2000")
-        refused(AssetMetadataRequest("bad\u0000text", null, null, emptyList(), 0), "description")
-        refused(AssetMetadataRequest(null, null, null, (1u..51u).toList(), 0), "at most 50 classifications")
+        refused(AssetMetadataRequest(null, null, null, listOf(gone.id), 0, null), "Unknown classification")
+        refused(AssetMetadataRequest("d".repeat(10_001), null, null, emptyList(), 0, null), "description must be at most 10000")
+        refused(AssetMetadataRequest(null, null, "n".repeat(2_001), emptyList(), 0, null), "originNote must be at most 2000")
+        refused(AssetMetadataRequest("bad\u0000text", null, null, emptyList(), 0, null), "description")
+        refused(AssetMetadataRequest(null, null, null, (1u..51u).toList(), 0, null), "at most 50 classifications")
         assertEquals(
             HttpStatusCode.NoContent,
-            admin.putMetadata(column.id, AssetMetadataRequest("d".repeat(10_000), null, "n".repeat(2_000), emptyList(), 0)).status,
+            admin.putMetadata(column.id, AssetMetadataRequest("d".repeat(10_000), null, "n".repeat(2_000), emptyList(), 0, null)).status,
         )
         assertEquals(10_000, admin.assetDetail(column.id).asset.description?.length)
         assertEquals(1L, admin.assetDetail(column.id).asset.revision)
@@ -515,11 +518,12 @@ class AssetCatalogTest {
 
         assertEquals(
             HttpStatusCode.NoContent,
-            admin.putMetadata(view.id, AssetMetadataRequest("Retired view", null, null, emptyList(), 0)).status,
+            admin.putMetadata(view.id, AssetMetadataRequest("Retired view", null, null, emptyList(), 0, null)).status,
         )
         assertEquals(AssetState.REMOVED, admin.assetDetail(view.id).asset.state)
         admin.delete("/api/v1/databases/${db.id}")
-        assertEquals(HttpStatusCode.NotFound, admin.putMetadata(view.id, AssetMetadataRequest("Again", null, null, emptyList(), 1)).status)
+        val again = admin.putMetadata(view.id, AssetMetadataRequest("Again", null, null, emptyList(), 1, null))
+        assertEquals(HttpStatusCode.NotFound, again.status)
     }
 
     @Test
@@ -530,14 +534,15 @@ class AssetCatalogTest {
         val db = admin.shopDatabase()
         val column = admin.assetAt(db.id, "${db.name}.public.orders.total")
 
-        val response = user.putMetadata(column.id, AssetMetadataRequest("From a user", null, null, emptyList(), 0))
+        val response = user.putMetadata(column.id, AssetMetadataRequest("From a user", null, null, emptyList(), 0, null))
 
         assertEquals(HttpStatusCode.NoContent, response.status)
         assertEquals("From a user", user.assetDetail(column.id).asset.description)
         assertEquals(1, user.eventsPage(column.id).total)
         assertEquals(
             HttpStatusCode.Unauthorized,
-            jsonClient().putJson("/api/v1/assets/${column.id}/metadata", AssetMetadataRequest(null, null, null, emptyList(), 0)).status,
+            jsonClient()
+                .putJson("/api/v1/assets/${column.id}/metadata", AssetMetadataRequest(null, null, null, emptyList(), 0, null)).status,
         )
     }
 

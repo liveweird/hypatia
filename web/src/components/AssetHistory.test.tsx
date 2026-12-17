@@ -55,6 +55,18 @@ describe("AssetHistory lines", () => {
     expect(screen.getByText("SOMETHING_ELSE")).toBeInTheDocument();
   });
 
+  test("an owner reads by its key: set, replaced and cleared", async () => {
+    renderHistory([
+      event({ id: 1, type: "METADATA_CHANGED", params: { changed: "owner", "owner.to": "payments" } }),
+      event({ id: 2, type: "METADATA_CHANGED", params: { changed: "owner", "owner.from": "payments", "owner.to": "retail" } }),
+      event({ id: 3, type: "METADATA_CHANGED", params: { changed: "owner", "owner.from": "retail" } }),
+    ]);
+    expect(await screen.findByText("Owner: payments")).toBeInTheDocument();
+    expect(screen.getByText("Owner: payments → retail")).toBeInTheDocument();
+    expect(screen.getByText("Owner: cleared")).toBeInTheDocument();
+    expect(screen.getAllByText("Metadata changed: Owner")).toHaveLength(3);
+  });
+
   test("an entry that applied a suggestion says by which key, and that the approver changed it first", async () => {
     renderHistory([
       event({ id: 1, type: "METADATA_CHANGED", params: { changed: "description", suggestedBy: "profiler" } }),

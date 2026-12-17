@@ -7,6 +7,7 @@ import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.DatabaseResponse
+import ch.nokillswit.catalog.OwnerResponse
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.idOrNull
@@ -194,6 +195,31 @@ class SuggestionApprovalTest {
                 }
             }
         }
+
+    @Test
+    fun `approving a suggestion one at a time and in bulk leaves the owner of the asset as it was`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { key ->
+                val table = shop.asset("customers")
+                val owner = shop.admin.createOwner()
+                shop.admin.setOwner(table.id, owner.id)
+                val person = reviewer()
+                key.suggest(SuggestedDescription(table.id, "The people"), SuggestedOriginNote(table.id, "Imported nightly"))
+                val (description, note) = key.ids()
+
+                val one = person.client.postJson("/api/v1/suggestions/$description/approve", SuggestionApproveOneRequest())
+                assertEquals(HttpStatusCode.NoContent, one.status, one.bodyAsText())
+                assertEquals(owner.key, shop.admin.assetDetail(table.id).asset.owner?.key, "one at a time")
+                assertEquals(SuggestionDecisionResponse(1, 1, emptyList()), person.client.approved(listOf(note)))
+
+                val after = shop.admin.assetDetail(table.id).asset
+                assertEquals(listOf("The people", "Imported nightly"), listOf(after.description, after.originNote))
+                assertEquals(owner.key, after.owner?.key, "in bulk")
+                assertNull(shop.admin.lastEvent(table.id).params["owner.from"], "no line says the owner went")
+                assertEquals(1L, shop.admin.get("/api/v1/owners/${owner.id}").body<OwnerResponse>().assetCount)
+            }
+        }
+    }
 
     @Test
     fun `what the catalog already says is marked approved with no event and no revision`() = testApplication {
@@ -588,7 +614,7 @@ class SuggestionApprovalTest {
                         val handEdit = async(Dispatchers.IO) {
                             shop.admin.putJson(
                                 "/api/v1/assets/${column.id}/metadata",
-                                AssetMetadataRequest("By hand", null, null, emptyList(), revision),
+                                AssetMetadataRequest("By hand", null, null, emptyList(), revision, null),
                             )
                         }
                         try {

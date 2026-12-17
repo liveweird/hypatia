@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Alert, Button, Group, Loader, MultiSelect, Paper, Select, Stack, Text, Textarea, Title } from "@mantine/core";
 import { IconPencil } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -9,58 +9,30 @@ import {
   updateAssetMetadata,
   type Asset,
   type AssetMetadataRequest,
-  type DataOrigin,
 } from "../api/assets";
 import { ApiError } from "../api/http";
 import { CLASSIFICATIONS_KEY, listClassifications } from "../api/classifications";
 import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
 import { ASSET_DESCRIPTION_MAX, ORIGIN_NOTE_MAX } from "../utils/limits";
+import { changed, draftOf, rebase, type Draft } from "../utils/metadataDraft";
 import { formatDateTime } from "../utils/relativeTime";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
+import { AssetOwnerSelect, AssetOwnerView } from "./AssetOwner";
 import ClassificationBadges from "./ClassificationBadges";
 import DiscardGuard from "./DiscardGuard";
 import MarkdownView from "./MarkdownView";
 
-type Draft = {
-  /** The revision the draft was started from: what the save claims to have read. */
-  revision: number;
-  description: string;
-  classificationIds: string[];
-  origin: DataOrigin | null;
-  originNote: string;
-};
-
-function draftOf(asset: Asset): Draft {
-  return {
-    revision: asset.revision,
-    description: asset.description ?? "",
-    classificationIds: asset.classifications.map((c) => String(c.id)),
-    origin: asset.origin,
-    originNote: asset.originNote ?? "",
-  };
-}
-
-/** Whether the typed values differ from the ones the edit started from (the revision is not typed). */
-function changed(draft: Draft, baseline: Draft): boolean {
-  return (
-    draft.description !== baseline.description ||
-    draft.origin !== baseline.origin ||
-    draft.originNote !== baseline.originNote ||
-    draft.classificationIds.length !== baseline.classificationIds.length ||
-    draft.classificationIds.some((id, index) => id !== baseline.classificationIds[index])
-  );
-}
-
 /**
- * What is known about an asset beyond the database's own structure: description, classifications and data origin. One edit
- * mode saves them together against the revision it read; when somebody saved first, the typed values stay in the form and
- * only the revision (and a look at their version) is refreshed. Leaving with typed values that were not saved asks
+ * What is known about an asset beyond the database's own structure: description, classifications, owner and data origin. One edit
+ * mode saves them together against the revision it read; when somebody saved first, the typed values stay in the form, every
+ * other field takes their version, and a look at their description is shown. Leaving with typed values that were not saved asks
  * first (`DiscardGuard`).
  */
 export default function AssetMetadataCard({ asset }: { asset: Asset }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
+  const originField = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [baseline, setBaseline] = useState<Draft | null>(null);
   const [latest, setLatest] = useState<Asset | null>(null);
@@ -78,6 +50,7 @@ export default function AssetMetadataCard({ asset }: { asset: Asset }) {
         originNote: current.originNote.trim() || null,
         classificationIds: current.classificationIds.map(Number),
         revision: current.revision,
+        ownerId: current.ownerId === null ? null : Number(current.ownerId),
       };
       return updateAssetMetadata(asset.id, body);
     },
@@ -93,7 +66,9 @@ export default function AssetMetadataCard({ asset }: { asset: Asset }) {
     mutationFn: () => getAsset(asset.id),
     onSuccess: async (fresh) => {
       setLatest(fresh.asset);
-      setDraft((current) => (current ? { ...current, revision: fresh.asset.revision } : current));
+      const newer = draftOf(fresh.asset);
+      setDraft((current) => (current && baseline ? rebase(current, baseline, newer) : current));
+      setBaseline(newer);
       save.reset();
       await queryClient.invalidateQueries({ queryKey: ["assets"] });
     },
@@ -165,6 +140,7 @@ export default function AssetMetadataCard({ asset }: { asset: Asset }) {
                 />
               )}
             </Stack>
+            <AssetOwnerView asset={asset} />
             <Stack gap={2}>
               <Text size="sm" fw={600}>
                 {t("assets.field.origin")}
@@ -225,14 +201,21 @@ export default function AssetMetadataCard({ asset }: { asset: Asset }) {
                   {loadErrorMessage(classifications.error, t)}
                 </Alert>
               )}
+              {asset.kind !== "COLUMN" && (
+                <AssetOwnerSelect asset={asset} value={draft.ownerId} onChange={(ownerId) => update({ ownerId })} />
+              )}
               <Group align="flex-start" grow>
                 <Select
+                  ref={originField}
                   label={t("assets.field.origin")}
                   placeholder={t("assets.metadata.noOrigin")}
                   data={DATA_ORIGINS.map((o) => ({ value: o, label: t(`catalog.origin.${o}`) }))}
                   value={draft.origin}
                   onChange={(value) => update({ origin: DATA_ORIGINS.find((o) => o === value) ?? null })}
                   clearable
+                  allowDeselect={false}
+                  onClear={() => originField.current?.focus()}
+                  clearButtonProps={{ "aria-label": t("assets.metadata.clearOrigin"), tabIndex: 0, "aria-hidden": false }}
                 />
                 <Textarea
                   label={t("assets.metadata.originNote")}

@@ -48,7 +48,7 @@ class OwnerCatalogTest {
         return response.body()
     }
 
-    private suspend fun setOwner(assetId: UInt, ownerId: UInt) = suspendTransaction(sharedDatabaseForTests()) {
+    private suspend fun setOwnerInSql(assetId: UInt, ownerId: UInt) = suspendTransaction(sharedDatabaseForTests()) {
         SqlText("UPDATE assets SET owner_id = ").bind(ownerId).sql(" WHERE id = ").bind(assetId).execute()
     }
 
@@ -204,7 +204,7 @@ class OwnerCatalogTest {
         val db = admin.shopDatabase()
         val owner = admin.addOwner()
         val tables = listOf("orders", "customers").map { admin.assetAt(db.id, "${db.name}.public.$it") }
-        tables.forEach { setOwner(it.id, owner.id) }
+        tables.forEach { admin.setOwner(it.id, owner.id) }
 
         assertEquals(2L, admin.get("/api/v1/owners/${owner.id}").body<OwnerResponse>().assetCount)
         val refused = admin.delete("/api/v1/owners/${owner.id}")
@@ -226,7 +226,7 @@ class OwnerCatalogTest {
         val owner = admin.addOwner()
         val column = admin.assetsByPath(db.id).values.first { it.kind == AssetKind.COLUMN }
 
-        val failure = runCatching { setOwner(column.id, owner.id) }.exceptionOrNull()
+        val failure = runCatching { setOwnerInSql(column.id, owner.id) }.exceptionOrNull()
 
         assertNotNull(failure)
         assertContains(generateSequence(failure) { it.cause }.mapNotNull { it.message }.joinToString(), "ck_assets_owner_not_column")

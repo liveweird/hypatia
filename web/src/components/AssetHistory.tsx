@@ -27,6 +27,7 @@ const FIELD_LABELS: Record<string, ParseKeys> = {
   origin: "assets.field.origin",
   originNote: "assets.metadata.originNote",
   classifications: "assets.field.classifications",
+  owner: "assets.field.owner",
 };
 
 /** A field this build does not know reads as the name the server sent: a newer server must not blank a line out. */

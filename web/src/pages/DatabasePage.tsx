@@ -23,6 +23,7 @@ import {
   type TrustedCertificate,
 } from "../api/databases";
 import { isAdmin } from "../api/session";
+import { AssetOwnerView } from "../components/AssetOwner";
 import ClassificationBadges from "../components/ClassificationBadges";
 import DataTable from "../components/DataTable";
 import DatabaseFormModal from "../components/DatabaseFormModal";
@@ -214,6 +215,7 @@ export default function DatabasePage() {
             </Text>
           )}
           {asset.data && <ClassificationBadges own={asset.data.asset.classifications} />}
+          {asset.data && <AssetOwnerView asset={asset.data.asset} />}
           <Text size="sm" c="dimmed">
             {t("databases.page.counts", {
               schemas: db.counts.schemas.toLocaleString(i18n.language),

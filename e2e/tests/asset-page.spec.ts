@@ -189,7 +189,7 @@ test("two people editing the same description: the second is told, sees the firs
     const { asset } = (await current.json()) as { asset: { revision: number } };
     const theirs = await request.put(`/api/v1/assets/${column.id}/metadata`, {
       headers: bearer(theirToken),
-      data: { description: "Their wording for the product name", classificationIds: [], origin: null, revision: asset.revision },
+      data: { description: "Their wording for the product name", classificationIds: [], origin: null, ownerId: null, revision: asset.revision },
     });
     expect(theirs.status()).toBe(204);
 

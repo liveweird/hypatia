@@ -435,9 +435,10 @@ paths:
       operationId: updateAssetMetadata
       summary: Replace an asset's metadata
       description: |
-        Any authenticated user. Replaces description, origin and own classifications as a whole. `revision` must be
+        Any authenticated user. Replaces description, origin, own classifications and owner as a whole. `revision` must be
         the one the caller read: if somebody saved in between, the answer is `409` and nothing changes. A save
-        that changes nothing records no history.
+        that changes nothing records no history. An owner is for a database, schema or table: on a column, or one that is
+        not in the list, the answer is `400`.
       requestBody:
         required: true
         content:
@@ -2654,6 +2655,27 @@ components:
         name: { type: string }
         category: { $ref: '#/components/schemas/ClassificationCategory' }
         color: { $ref: '#/components/schemas/ClassificationColor' }
+    OwnerRef:
+      type: object
+      required: [id, key, name, contact]
+      properties:
+        id: { type: integer, format: int32 }
+        key: { type: string }
+        name: { type: string }
+        contact: { type: string, nullable: true }
+    OwnerHolder:
+      type: object
+      required: [id, kind, name]
+      properties:
+        id: { type: integer, format: int32 }
+        kind: { $ref: '#/components/schemas/AssetKind' }
+        name: { type: string }
+    InheritedOwner:
+      type: object
+      required: [owner, from]
+      properties:
+        owner: { $ref: '#/components/schemas/OwnerRef' }
+        from: { allOf: [{ $ref: '#/components/schemas/OwnerHolder' }], description: The asset that has it. }
     ClassificationColor:
       type: string
       description: A Mantine palette name.
@@ -2672,7 +2694,7 @@ components:
         tableId: { type: integer, format: int32, nullable: true }
     AssetResponse:
       type: object
-      required: [id, kind, name, path, state, databaseId, databaseName, engine, schemaId, schemaName, tableId, tableName, parentId, position, childCount, comment, tableType, rowEstimate, dataType, typeName, byteLength, charLength, numericPrecision, numericScale, nullable, defaultExpression, generated, inPrimaryKey, inUnique, inForeignKey, inIndex, allowedValues, description, origin, originNote, annotatedAt, annotatedByName, revision, classifications, inheritedClassifications, columnClassifications]
+      required: [id, kind, name, path, state, databaseId, databaseName, engine, schemaId, schemaName, tableId, tableName, parentId, position, childCount, comment, tableType, rowEstimate, dataType, typeName, byteLength, charLength, numericPrecision, numericScale, nullable, defaultExpression, generated, inPrimaryKey, inUnique, inForeignKey, inIndex, allowedValues, description, origin, originNote, annotatedAt, annotatedByName, revision, classifications, inheritedClassifications, columnClassifications, owner, inheritedOwner]
       properties:
         id: { type: integer, format: int32 }
         kind: { $ref: '#/components/schemas/AssetKind' }
@@ -2721,6 +2743,11 @@ components:
         classifications: { type: array, items: { $ref: '#/components/schemas/ClassificationRef' }, description: The asset's own. }
         inheritedClassifications: { type: array, items: { $ref: '#/components/schemas/ClassificationRef' }, description: 'From its table, schema and database.' }
         columnClassifications: { type: array, items: { $ref: '#/components/schemas/ClassificationRef' }, description: 'For a table, those of its columns.' }
+        owner: { allOf: [{ $ref: '#/components/schemas/OwnerRef' }], nullable: true, description: The asset's own. A column has none. }
+        inheritedOwner:
+          allOf: [{ $ref: '#/components/schemas/InheritedOwner' }]
+          nullable: true
+          description: 'The nearest owner above the asset (table, schema, database), whether or not it has its own. In effect is `owner`, else this.'
     AssetPage:
       type: object
       required: [items, page, pageSize, total]
@@ -2760,13 +2787,14 @@ components:
         linkCounts: { $ref: '#/components/schemas/LinkCounts' }
     AssetMetadataRequest:
       type: object
-      required: [classificationIds, revision]
+      required: [classificationIds, revision, ownerId]
       properties:
         description: { type: string, nullable: true, maxLength: 10000, description: Markdown. }
         origin: { $ref: '#/components/schemas/DataOriginOrNull' }
         originNote: { type: string, nullable: true, maxLength: 2000, description: 'Where exactly: the form, the API, the job.' }
         classificationIds: { type: array, maxItems: 50, items: { type: integer, format: int32, minimum: 0 } }
         revision: { type: integer, format: int64 }
+        ownerId: { type: integer, format: int32, nullable: true, minimum: 0, description: 'The owner of a database, schema or table; null is none. Required, so that a client that does not know owners cannot clear one by leaving it out.' }
     AssetBulkMetadataRequest:
       type: object
       required: [assetIds]

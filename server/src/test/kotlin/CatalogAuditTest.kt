@@ -55,7 +55,7 @@ class CatalogAuditTest {
 
             val column = admin.assetAt(db.id, "${db.name}.public.orders.total")
             val other = admin.assetAt(db.id, "${db.name}.public.customers.name")
-            admin.putJson("/api/v1/assets/${column.id}/metadata", AssetMetadataRequest("Described", null, null, emptyList(), 0))
+            admin.putJson("/api/v1/assets/${column.id}/metadata", AssetMetadataRequest("Described", null, null, emptyList(), 0, null))
             event("asset.metadata_updated", "assetId", column.id.toLong()).also { assertTrue(it.hasKeyValue("byUserId", adminId.toLong())) }
             admin.postJson("/api/v1/assets/metadata", AssetBulkMetadataRequest(listOf(column.id, other.id), listOf(classification.id)))
             event("asset.metadata_bulk_updated", "byUserId", adminId.toLong()).also {

@@ -22,7 +22,7 @@ database has them again.
 An asset is addressed by id in the API and by **path** for people and agents: `shop.sales.customers.email`. A name with a dot, a quote or
 outer whitespace is written in double quotes (`catalog/AssetPath.kt`).
 
-## Two owners
+## Who writes what
 
 | Written by imports only | Written by people and agents only |
 |---|---|
@@ -30,7 +30,7 @@ outer whitespace is written in double quotes (`catalog/AssetPath.kt`).
 | data type, sizes, allowed values, nullability, default, generated | origin and origin note |
 | comment in the database, row estimate | classifications |
 | keys and indexes (`table_keys`) | links with provenance USER or AGENT |
-| links with provenance DATABASE | |
+| links with provenance DATABASE | owner of a database, schema or table (people only: no agent tool sets one) |
 
 The database's comment (`db_comment`) and the description are separate on purpose: the first follows the database, the second survives it.
 
@@ -76,9 +76,15 @@ own ones are stored.
 
 An owner is a team that answers for a database, schema or table: a key (as a classification's), a name, a contact (one line, a mailbox or a
 channel) and a description. Administrators keep the list (`/api/v1/owners`, at most 500). It informs and never limits who may edit. An owner in
-use cannot be deleted (`409`). This is the list only: `assets.owner_id` (nullable, with a CHECK that a column never has one) is there so that
-"in use" is right from the start, and nothing sets it through the API yet. `assetCount` is the assets that are not `DELETED` whose own
-`owner_id` it is. Code: `catalog/Owners.kt`, `OwnerService.kt`, `OwnerRoutes.kt`.
+use cannot be deleted (`409`); `assetCount` is the assets that are not `DELETED` whose own `owner_id` it is.
+
+A database, schema or table has at most one owner of its own (`assets.owner_id`); a column has none (`400`, and a CHECK behind it). Anybody
+who may edit metadata sets it with `ownerId` of the metadata `PUT`, under the asset's revision, and the history line says `owner.from` and
+`owner.to` as the owners' keys. An asset **shows** two: `owner`, its own, and `inheritedOwner`, the nearest one above it (table, then schema,
+then database) whether or not it has its own, with the asset it is set on (`from`). In effect is `owner`, else `inheritedOwner`: unlike
+classifications, owners do not add up, the nearest replaces. Both are read once for a page of assets (`ownersOf` in `AssetReads.kt`). An
+import never touches `owner_id`, and an asset that is REMOVED keeps it. The owner is no part of what an agent reads yet. Code:
+`catalog/Owners.kt`, `OwnerService.kt`, `OwnerRoutes.kt`; the write is in `MetadataWrites.kt`.
 
 ## Suggestions
 

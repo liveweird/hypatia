@@ -43,8 +43,22 @@ export function asset(overrides: Partial<Asset> = {}): Asset {
     classifications: [],
     inheritedClassifications: [],
     columnClassifications: [],
+    owner: null,
+    inheritedOwner: null,
     ...overrides,
   };
+}
+
+export function ownerRef(overrides: Partial<NonNullable<Asset["owner"]>> = {}): NonNullable<Asset["owner"]> {
+  return { id: 3, key: "payments", name: "Payments squad", contact: "#payments", ...overrides };
+}
+
+/** The nearest owner above an asset: by default the one on its schema `billing`. */
+export function inheritedOwner(
+  overrides: Partial<NonNullable<Asset["inheritedOwner"]>> = {},
+  owner: Partial<NonNullable<Asset["owner"]>> = {},
+): NonNullable<Asset["inheritedOwner"]> {
+  return { owner: ownerRef(owner), from: { id: 5, kind: "SCHEMA", name: "billing" }, ...overrides };
 }
 
 export function column(overrides: Partial<Asset> = {}): Asset {

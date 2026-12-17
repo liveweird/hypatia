@@ -50,6 +50,7 @@
     "columnCount": "Kolumny",
     "rowEstimate": "Wiersze (szacunek)",
     "classifications": "Klasyfikacje",
+    "owner": "Właściciel",
     "origin": "Pochodzenie danych",
     "description": "Opis",
     "defaultExpression": "Wartość domyślna",
@@ -129,6 +130,7 @@
     "databaseComment": "Komentarz w bazie danych: {{comment}}",
     "noClassifications": "Bez klasyfikacji.",
     "noOrigin": "Nieustawione",
+    "clearOrigin": "Usuń pochodzenie danych",
     "annotated": "Ostatnia zmiana: {{name}}, {{when}}",
     "markdownHint": "Markdown.",
     "classificationsFailed": "Nie udało się wczytać klasyfikacji",
@@ -139,11 +141,20 @@
     "saveFailedTitle": "Metadane nie zostały zapisane",
     "conflict": "Ktoś zapisał ten zasób, gdy go edytowałeś/aś.",
     "gone": "Ten zasób już nie istnieje.",
-    "invalid": "Wartości zostały odrzucone. Sprawdź klasyfikacje i spróbuj ponownie.",
+    "invalid": "Wartości zostały odrzucone. Sprawdź klasyfikacje i właściciela, a potem spróbuj ponownie.",
     "reload": "Wczytaj najnowszą wersję",
     "reloadedTitle": "Wczytano najnowszą wersję",
     "reloadedBody": "To, co wpisałeś/aś, nadal jest w formularzu. Zapis nałoży to na zmianę drugiej osoby.",
     "theirDescription": "Opis drugiej osoby"
+  },
+  "owner": {
+    "none": "Bez właściciela",
+    "hint": "Zespół, który za to odpowiada. Gdy pole jest puste, obowiązuje właściciel z wyższego poziomu, jeśli jest.",
+    "fallsBackTo": "Gdy pole jest puste, obowiązuje odziedziczony właściciel: {{name}}.",
+    "placeholderInherited": "Brak własnego ({{name}})",
+    "inheritedFrom": "Odziedziczony, źródło: {{kind}}",
+    "loadFailed": "Nie udało się wczytać właścicieli",
+    "clear": "Usuń właściciela"
   },
   "links": {
     "title": "Powiązania",

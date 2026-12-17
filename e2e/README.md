@@ -75,7 +75,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`query.spec.ts`](scenarios/query.md): the product-brief questions, marked mistakes, saved queries, a question built in a form.
 - [`duplicates.spec.ts`](scenarios/duplicates.md): candidate groups are confirmed and leave the list.
 - [`classifications.spec.ts`](scenarios/classifications.md): create, apply, rename and delete a classification; what a regular user may do.
-- [`owners.spec.ts`](scenarios/owners.md): add, edit and delete an owner; what a regular user may do.
+- [`owners.spec.ts`](scenarios/owners.md): add, edit and delete an owner; what a regular user may do; an owner on a schema, inherited by its table, replaced and cleared.
 - [`overview.spec.ts`](scenarios/overview.md): the overview's tiles and classification counts lead to the filtered lists.
 - [`suggestions.spec.ts`](scenarios/suggestions.md): a write key's suggestions wait and look unconfirmed, are approved in bulk, rejected from the keyboard with a reason the agent reads, approved over a change by hand or edited, decided by a regular user; a trusted key applies at once and a write key's import leaves comments out.
 - [`mcp.spec.ts`](scenarios/mcp.md): an agent with a trusted key annotates, links and imports; a read key cannot; the page shows the agent; a write key only suggests, and no key approves.

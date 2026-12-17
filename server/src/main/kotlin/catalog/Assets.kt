@@ -20,6 +20,17 @@ data class ClassificationRef(
     val color: String,
 )
 
+@Serializable
+data class OwnerRef(val id: UInt, val key: String, val name: String, val contact: String?)
+
+/** The asset that holds an inherited owner. */
+@Serializable
+data class OwnerHolder(val id: UInt, val kind: AssetKind, val name: String)
+
+/** The nearest owner above an asset, and where it is set. */
+@Serializable
+data class InheritedOwner(val owner: OwnerRef, val from: OwnerHolder)
+
 /** The least that names and locates an asset. */
 @Serializable
 data class AssetRef(
@@ -76,6 +87,8 @@ data class AssetResponse(
     val classifications: List<ClassificationRef>,
     val inheritedClassifications: List<ClassificationRef>,
     val columnClassifications: List<ClassificationRef>,
+    val owner: OwnerRef?,
+    val inheritedOwner: InheritedOwner?,
 )
 
 typealias AssetPage = PageResponse<AssetResponse>
@@ -99,6 +112,7 @@ data class AssetMetadataRequest(
     val originNote: String? = null,
     val classificationIds: List<UInt>,
     val revision: Long,
+    val ownerId: UInt?,
 )
 
 @Serializable
@@ -130,6 +144,7 @@ data class AssetMetadata(
     val origin: DataOrigin?,
     val originNote: String?,
     val classificationIds: Set<UInt>,
+    val ownerId: UInt?,
 )
 
 /** A half of a character outside the basic plane (an emoji cut in the middle); the database would store it as "?". */
@@ -171,6 +186,7 @@ fun AssetMetadataRequest.toMetadata(): AssetMetadata {
         origin = origin,
         originNote = optionalText(originNote, "originNote", MAX_NOTE_LENGTH),
         classificationIds = classificationIds.toSet(),
+        ownerId = ownerId,
     )
 }
 

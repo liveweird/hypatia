@@ -46,7 +46,7 @@ answers a uniform `401` without a bearer.
 | `GET /api/v1/owners[/{id}]` | any user |
 | `POST`, `PUT`, `DELETE /api/v1/owners[/{id}]` | ADMIN, guard before body and before id lookup |
 | `GET /api/v1/assets`, `…/{id}`, `…/{id}/links`, `…/{id}/events`, `…/{id}/duplicate-candidates`, `GET /api/v1/duplicate-candidates` | any user |
-| `PUT …/assets/{id}/metadata`, `POST …/assets/metadata` (bulk) | any user: the descriptions and classifications of an asset belong to everyone; each edit is a history event |
+| `PUT …/assets/{id}/metadata`, `POST …/assets/metadata` (bulk) | any user: the descriptions, classifications and owner of an asset belong to everyone (the list of owners is the administrators'); each edit is a history event |
 | `POST /api/v1/links`, `GET`/`PUT`/`DELETE …/links/{id}` | any user. A link imported from a database (`DATABASE` provenance) is `409` on change or delete: change it in the database and import again |
 | `POST /api/v1/query`, `…/query/check`, `GET …/query/vocabulary` | any user (read-only; see [query-language.md](query-language.md)) |
 | `/api/v1/saved-queries` | any user, per-user content as above: the list holds the caller's own queries plus everyone's PUBLIC ones; `PUT`/`DELETE` are creator-only; the name is unique per owner, case-insensitively (`409`) |
