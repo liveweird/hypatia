@@ -40,6 +40,13 @@ RUN ./gradlew --version --no-daemon
 COPY gradle.lockfile settings-gradle.lockfile buildscript-gradle.lockfile ./
 COPY core/build.gradle.kts core/gradle.lockfile core/buildscript-gradle.lockfile core/
 COPY server/build.gradle.kts server/gradle.lockfile server/buildscript-gradle.lockfile server/
+# The plugins of the build, in a layer of their own. Gradle's plugin server now and then does not answer, and one refused download
+# ended a whole build: this step alone tries again. Nothing of ours is compiled here, so no error of ours is hidden, and what
+# arrives is held to gradle/verification-metadata.xml as everywhere.
+RUN for wait in 15 45 0; do \
+        ./gradlew help --quiet --no-daemon && exit 0; \
+        [ "$wait" = 0 ] || { echo "The build plugins did not load, trying again in ${wait}s" >&2; sleep "$wait"; }; \
+    done; exit 1
 COPY core/src/ core/src/
 COPY server/src/ server/src/
 # installDist keeps every dependency as its own JAR, so Flyway's ServiceLoader

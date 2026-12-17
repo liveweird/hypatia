@@ -86,23 +86,28 @@ export function persistSignedOutFlag(): void {
 }
 
 /**
- * One-shot read of the signed-out banner flag. The in-memory flag is this page's own; the stored
- * one belongs to the NEXT document. The SPA's redirect to /login renders (possibly more than once)
- * before the navigation to the provider unloads the page, so a stored flag this same page wrote is
- * never consumed here — only the page the provider returns to reads and removes it.
+ * Whether the page is shown after a sign-out. The in-memory flag is this page's own; the stored one belongs to the NEXT document: the
+ * SPA's redirect to /login renders before the navigation to the provider unloads the page, so a stored flag this same page wrote does
+ * not count here. Only reads, so it may be called while rendering: React can throw a first render away and start again, and a flag
+ * that the first one had removed would be lost. [forgetSignedOut] removes it once the page is there.
  */
-export function consumeSignedOut(): boolean {
-  if (pendingSignedOutBanner) {
-    pendingSignedOutBanner = false;
-    return true;
-  }
+export function isSignedOutFlagged(): boolean {
+  if (pendingSignedOutBanner) return true;
   try {
     const stored = sessionStorage.getItem(SIGNED_OUT_KEY);
-    if (stored === null || stored === THIS_PAGE) return false;
-    sessionStorage.removeItem(SIGNED_OUT_KEY);
-    return true;
+    return stored !== null && stored !== THIS_PAGE;
   } catch {
     return false;
+  }
+}
+
+/** The banner was shown: it is not shown again. What this page stored for the next one stays. */
+export function forgetSignedOut(): void {
+  pendingSignedOutBanner = false;
+  try {
+    if (sessionStorage.getItem(SIGNED_OUT_KEY) !== THIS_PAGE) sessionStorage.removeItem(SIGNED_OUT_KEY);
+  } catch {
+    // Storage blocked: there was no stored flag to show.
   }
 }
 
