@@ -10,6 +10,9 @@ import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.infra.paging.toPage
 import io.ktor.util.AttributeKey
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
@@ -57,7 +60,7 @@ class DuplicateCandidateService(private val database: R2dbcDatabase) {
             val groups = groups(search, databaseId)
                 .sql(" ORDER BY members DESC, folded, a.data_type").page(paging)
                 .rows { Triple(it.text("folded"), it.text("data_type"), it.int("members")) }
-            paging.toPage(groups.map { (folded, dataType, members) -> group(folded, dataType, members, search, databaseId) }, total)
+            paging.toPage(describe(groups, search, databaseId), total)
         }
 
     private fun candidates(search: String?, databaseId: UInt?): SqlText {
@@ -73,15 +76,51 @@ class DuplicateCandidateService(private val database: R2dbcDatabase) {
             .sql(" GROUP BY folded, a.data_type HAVING count(DISTINCT a.table_id) > 1")
             .sql(" AND count(*) FILTER (WHERE a.id NOT IN ($LINKED)) > 0")
 
-    private suspend fun group(folded: String, dataType: String, members: Int, search: String?, databaseId: UInt?): DuplicateCandidate {
-        val listed = SqlText("SELECT a.id, a.id IN ($LINKED) AS linked FROM $ASSET_WITH_PARENTS WHERE ${foldedName("a")} = ").bind(folded)
-            .sql(" AND a.data_type = ").bind(dataType).sql(" AND ").add(candidates(search, databaseId))
-            .sql(" ORDER BY linked, $BY_PATH LIMIT $MAX_LISTED_PER_GROUP").rows { it.id("id") to it.bool("linked") }
-        val refs = assetRefs(listed.map { it.first })
-        val columns = listed.mapNotNull { refs[it.first] }
-        return DuplicateCandidate(
-            columns.firstOrNull()?.name ?: folded, dataType, members, columns, listed.filter { it.second }.map { it.first },
+    /** The groups of one page with their first columns: two statements whatever the number of groups, not two for each. */
+    private suspend fun describe(groups: List<Triple<String, String, Int>>, search: String?, databaseId: UInt?): List<DuplicateCandidate> {
+        if (groups.isEmpty()) return emptyList()
+        val listed = listed(groups, search, databaseId)
+        val refs = assetRefs(listed.values.flatMap { members -> members.map { it.first } })
+        return groups.mapIndexed { place, (folded, dataType, members) ->
+            val own = listed[place].orEmpty()
+            val columns = own.mapNotNull { refs[it.first] }
+            DuplicateCandidate(columns.firstOrNull()?.name ?: folded, dataType, members, columns, own.filter { it.second }.map { it.first })
+        }
+    }
+
+    /**
+     * For each group of the page (by its place in it) the first [MAX_LISTED_PER_GROUP] of its columns, those nobody has linked yet
+     * first, then by path, and whether each is linked. The groups travel as one JSON parameter and the columns of all of them are
+     * read once and ranked within their group, so the cost of a page does not grow with its number of groups. [BY_PATH] ends with the
+     * id, so which columns are the first is always the same.
+     */
+    private suspend fun listed(
+        groups: List<Triple<String, String, Int>>,
+        search: String?,
+        databaseId: UInt?,
+    ): Map<Int, List<Pair<UInt, Boolean>>> {
+        val page = JsonArray(
+            groups.mapIndexed { place, (folded, dataType, _) ->
+                buildJsonObject {
+                    put("place", place)
+                    put("folded", folded)
+                    put("data_type", dataType)
+                }
+            },
         )
+        val members = SqlText(
+            """SELECT x.place, x.id, x.linked FROM (
+                 SELECT m.place, m.id, m.linked, row_number() OVER (PARTITION BY m.place ORDER BY m.linked, $BY_PATH) AS nth
+                   FROM (SELECT g.place, a.id, a.id IN ($LINKED) AS linked
+                           FROM jsonb_to_recordset(CAST(""",
+        ).bind(page.toString()).sql(
+            """ AS jsonb)) AS g(place bigint, folded text, data_type text)
+                           JOIN assets a ON ${foldedName("a")} = g.folded AND a.data_type = g.data_type AND """,
+        ).add(candidates(search, databaseId)).sql(
+            """) m, $ASSET_WITH_PARENTS WHERE a.id = m.id) x
+               WHERE x.nth <= $MAX_LISTED_PER_GROUP ORDER BY x.place, x.nth""",
+        ).rows { Triple(it.int("place"), it.id("id"), it.bool("linked")) }
+        return members.groupBy({ it.first }, { it.second to it.third })
     }
 
     /** Columns of other tables that may hold the same data as the column [id]; null when there is no such asset. */
