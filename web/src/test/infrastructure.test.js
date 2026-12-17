@@ -128,6 +128,17 @@ describe("deployment and verification safety defaults", () => {
     expect(secretTemplateSource).not.toContain(composeKey);
   });
 
+  it("lets the k8s Deployment carry the previous field-encryption key for a rotation, optional so that no rotation leaves it unset", () => {
+    // Without this entry the key reaches the pod only by editing the manifest, and a rotation boots with every password unreadable.
+    const env = parse(appDeploymentSource).spec.template.spec.containers[0].env;
+    const previous = env.find((entry) => entry.name === "DATA_ENCRYPTION_KEY_PREVIOUS");
+    expect(previous?.valueFrom.secretKeyRef).toEqual({
+      name: "hypatia-secrets",
+      key: "DATA_ENCRYPTION_KEY_PREVIOUS",
+      optional: true,
+    });
+  });
+
   it("runs every quality gate on pushes, pull requests, and merge queues", () => {
     const ci = parse(ciSource);
     for (const event of ["push", "pull_request", "merge_group"]) {
