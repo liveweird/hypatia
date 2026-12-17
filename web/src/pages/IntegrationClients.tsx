@@ -35,7 +35,6 @@ import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
 import RevealablePassword from "../components/RevealablePassword";
 import TableLoadingRow from "../components/TableLoadingRow";
-import { BADGE_TEXT } from "../utils/badgeText";
 import { charCountDescription } from "../utils/charCount";
 import { INTEGRATION_CLIENT_NAME_MAX } from "../utils/limits";
 import { formatDateTime } from "../utils/relativeTime";
@@ -334,7 +333,7 @@ function ScopeBadge({ scope }: { scope: string }) {
   const known = Object.hasOwn(SCOPE_BADGES, scope) ? SCOPE_BADGES[scope as IntegrationScope] : undefined;
   const color = known?.color ?? "gray";
   return (
-    <Badge color={color} size="sm" tt="none" miw="max-content" c={BADGE_TEXT[color]}>
+    <Badge color={color} size="sm" tt="none" miw="max-content">
       {known ? t(known.label) : scope}
     </Badge>
   );
@@ -345,7 +344,7 @@ function StatusBadge({ revoked }: { revoked: boolean }) {
   const { t } = useTranslation();
   const color = revoked ? "gray" : "teal";
   return (
-    <Badge color={color} size="sm" tt="none" miw="max-content" c={BADGE_TEXT[color]}>
+    <Badge color={color} size="sm" tt="none" miw="max-content">
       {t(revoked ? "integration.status.revoked" : "integration.status.active")}
     </Badge>
   );

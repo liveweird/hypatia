@@ -1,6 +1,5 @@
 import { useId } from "react";
 import { Badge, Tooltip, VisuallyHidden, type BadgeProps, type MantineColor } from "@mantine/core";
-import { BADGE_TEXT } from "../utils/badgeText";
 
 /**
  * A badge that explains itself. The hint is a tooltip for the pointer, a long press and the keyboard focus (the badge takes the
@@ -26,12 +25,11 @@ export default function HintedBadge({
   tabStop?: boolean;
 }) {
   const hintId = useId();
-  const textColor = variant === "outline" ? undefined : BADGE_TEXT[color];
   if (!tabStop) {
     return (
       <>
         <Tooltip label={hint} multiline maw={300} events={{ hover: true, focus: false, touch: true }}>
-          <Badge color={color} variant={variant} size={size} tt="none" c={textColor}>
+          <Badge color={color} variant={variant} size={size} tt="none">
             {label}
           </Badge>
         </Tooltip>
@@ -42,7 +40,7 @@ export default function HintedBadge({
   return (
     <>
       <Tooltip label={hint} multiline maw={300} events={{ hover: true, focus: true, touch: true }}>
-        <Badge color={color} variant={variant} size={size} tt="none" tabIndex={0} aria-describedby={hintId} c={textColor}>
+        <Badge color={color} variant={variant} size={size} tt="none" tabIndex={0} aria-describedby={hintId}>
           {label}
         </Badge>
       </Tooltip>
