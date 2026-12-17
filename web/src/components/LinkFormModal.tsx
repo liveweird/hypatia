@@ -13,6 +13,7 @@ import {
   type LinkRequest,
   type LinkTransformation,
 } from "../api/assets";
+import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
 import { LINK_RELATIONS, RELATION_LABELS, linkOfRelation, relationOf, startsAt, type LinkRelation } from "../utils/assetLinks";
 import { saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
@@ -96,11 +97,7 @@ function LinkForm({ asset, link, onClose }: { asset: Asset; link: Link | null; o
     onSuccess: async () => {
       showSuccessToast(t(editing ? "assets.links.saved" : "assets.links.created"));
       onClose();
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["assets"] }),
-        queryClient.invalidateQueries({ queryKey: ["graph"] }),
-        queryClient.invalidateQueries({ queryKey: ["overview"] }),
-      ]);
+      await invalidateAfterAssetChange(queryClient);
     },
   });
 

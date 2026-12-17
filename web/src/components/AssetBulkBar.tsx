@@ -9,6 +9,7 @@ import {
   type DataOrigin,
 } from "../api/assets";
 import { CLASSIFICATIONS_KEY, listClassifications } from "../api/classifications";
+import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
 import { saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 
@@ -44,11 +45,7 @@ export default function AssetBulkBar({
       showSuccessToast(t("assets.bulk.saved"));
       close();
       onDone();
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["assets"] }),
-        queryClient.invalidateQueries({ queryKey: ["graph"] }),
-        queryClient.invalidateQueries({ queryKey: ["overview"] }),
-      ]);
+      await invalidateAfterAssetChange(queryClient);
     },
   });
 

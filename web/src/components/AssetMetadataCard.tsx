@@ -13,6 +13,7 @@ import {
 } from "../api/assets";
 import { ApiError } from "../api/http";
 import { CLASSIFICATIONS_KEY, listClassifications } from "../api/classifications";
+import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
 import { formatDateTime } from "../utils/relativeTime";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
@@ -87,11 +88,7 @@ export default function AssetMetadataCard({ asset }: { asset: Asset }) {
       setDraft(null);
       setBaseline(null);
       setLatest(null);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["assets"] }),
-        queryClient.invalidateQueries({ queryKey: ["graph"] }),
-        queryClient.invalidateQueries({ queryKey: ["overview"] }),
-      ]);
+      await invalidateAfterAssetChange(queryClient);
     },
   });
   const reload = useMutation({

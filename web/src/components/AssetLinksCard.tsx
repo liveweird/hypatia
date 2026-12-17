@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import { deleteLink, listAssetLinks, type Asset, type Link } from "../api/assets";
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
+import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
 import { LINK_RELATIONS, RELATION_LABELS, relationOf, startsAt } from "../utils/assetLinks";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import ConfirmDeleteModal from "./ConfirmDeleteModal";
@@ -26,11 +27,7 @@ export default function AssetLinksCard({ asset }: { asset: Asset }) {
     mutationFn: (link) => deleteLink(link.id),
     successMessage: t("assets.links.deleted"),
     onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["assets"] }),
-        queryClient.invalidateQueries({ queryKey: ["graph"] }),
-        queryClient.invalidateQueries({ queryKey: ["overview"] }),
-      ]);
+      await invalidateAfterAssetChange(queryClient);
     },
   });
 

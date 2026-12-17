@@ -2,6 +2,7 @@ import { Alert, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { createLink, listAssetDuplicateCandidates, type Asset } from "../api/assets";
+import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
 import { assetPlace } from "../utils/assetPlace";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
@@ -20,11 +21,7 @@ export default function AssetDuplicateCandidates({ column }: { column: Asset }) 
     mutationFn: (other: Asset) => createLink({ kind: "DUPLICATES", sourceId: column.id, targetId: other.id }),
     onSuccess: async () => {
       showSuccessToast(t("assets.duplicates.marked"));
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["assets"] }),
-        queryClient.invalidateQueries({ queryKey: ["graph"] }),
-        queryClient.invalidateQueries({ queryKey: ["overview"] }),
-      ]);
+      await invalidateAfterAssetChange(queryClient);
     },
   });
   const items = candidates.data?.items ?? [];
