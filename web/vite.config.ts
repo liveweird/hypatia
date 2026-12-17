@@ -29,6 +29,11 @@ export default defineConfig({
   server: {
     // 5183 (not Vite's 5173 default) so Hypatia's dev server can run beside Lettuce's.
     port: 5183,
+    fs: {
+      // Besides this folder only the contract, which `src/utils/limits.test.ts` reads. Vite lets an import through by itself only when
+      // it has just processed the importing file, and Vitest keeps processed files: without this a changed contract is refused.
+      allow: ['.', '../server/src/main/resources/openapi'],
+    },
     proxy: {
       '/api': 'http://localhost:8092',
     },
