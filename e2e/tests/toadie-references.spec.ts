@@ -53,7 +53,7 @@ test("a table is said to be the same as an entity of Toadie and used by another,
     ]);
     expect(created.status()).toBe(201);
     const same = ((await created.json()) as { id: number }).id;
-    await expect(page.getByText("Reference added")).toBeVisible();
+    await expect(page.getByText("Reference added", { exact: true })).toBeVisible();
     const sameLink = toadie.getByRole("link", { name: "Open resource / customers-db in Toadie (Same as)" });
     await expect(sameLink).toHaveAttribute("href", `${address}/entities/resource/customers-db`);
     await expect(sameLink).toHaveAttribute("target", "_blank");
@@ -115,7 +115,7 @@ test("a table is said to be the same as an entity of Toadie and used by another,
       page.getByRole("dialog", { name: "Remove this reference?" }).getByRole("button", { name: "Delete", exact: true }).click(),
     ]);
     expect(removed.status()).toBe(204);
-    await expect(page.getByText("Reference removed")).toBeVisible();
+    await expect(page.getByText("Reference removed", { exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "Open resource / customers-db in Toadie (Same as)" })).toHaveCount(0);
     await expect(cardOf(page, "History")).toContainText("Toadie reference removed: the same as resource / customers-db");
   } finally {

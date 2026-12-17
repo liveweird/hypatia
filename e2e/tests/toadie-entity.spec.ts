@@ -1,5 +1,5 @@
 import { bearer, classificationByKey, createOwner, deleteOwner, schemaOf, seedShop, tableOf, toadieAddress } from "./catalog";
-import { accountMenu, expect, login, readyFormDialog, test, waitForApi } from "./helpers";
+import { accountMenu, expect, login, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
 
 // Owns: one throwaway database per journey (e2e-entity-…, e2e-link-it-…) with a source schema of its own, in the first one a throwaway owner,
 // and identifiers of entities of Toadie that are unique to the run. Hypatia never calls Toadie; the address of its pages is checked, never followed.
@@ -12,9 +12,8 @@ test("an entity that tables are linked to opens a page that shows them in two gr
   request,
 }) => {
   const address = await toadieAddress(request);
-  const stamp = Date.now().toString(36);
-  const entity = `e2e-entity-${stamp}`;
-  const owner = { key: `e2e-ent-owner-${stamp}`, name: `E2E entity owner ${stamp}` };
+  const entity = uniqueText("e2e-entity");
+  const owner = { key: uniqueText("e2e-ent-owner"), name: uniqueText("E2E entity owner") };
   const shop = await seedShop(request, "entity");
   const ownerId = (await createOwner(request, shop.token, owner)).id;
   try {
@@ -81,7 +80,7 @@ test("an entity with nothing linked says so, and a table is linked to it from th
   if (process.env.CI) expect(address, "CI must run the stack with TOADIE_BROWSER_URL (.github/workflows/e2e.yml sets it)").not.toBeNull();
   test.skip(!address, "TOADIE_BROWSER_URL is not set on this stack, so the page cannot link");
 
-  const entity = `e2e-link-it-${Date.now().toString(36)}`;
+  const entity = uniqueText("e2e-link-it");
   const shop = await seedShop(request, "link-it");
   try {
     const table = await tableOf(request, shop, "customers");
@@ -105,7 +104,7 @@ test("an entity with nothing linked says so, and a table is linked to it from th
       form.getByRole("button", { name: "Save", exact: true }).click(),
     ]);
     expect(created.status()).toBe(201);
-    await expect(page.getByText("Reference added")).toBeVisible();
+    await expect(page.getByText("Reference added", { exact: true })).toBeVisible();
 
     // The page reads again and shows it, with the entity unchanged; the asset's own page shows it too.
     const same = page.getByRole("table", { name: "Same as" });
@@ -126,7 +125,7 @@ test("an address of Toadie survives the sign-in round trip with its percent-enco
   page,
   request,
 }) => {
-  const entity = `team/e2e-${Date.now().toString(36)}`;
+  const entity = uniqueText("team/e2e");
   const encoded = encodeURIComponent(entity);
 
   // Somebody following the link from Toadie with no session: the sign-in comes first, and the same address after it.
