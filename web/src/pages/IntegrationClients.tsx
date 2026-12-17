@@ -6,8 +6,6 @@ import {
   Badge,
   Button,
   Group,
-  Menu,
-  Modal,
   Paper,
   Select,
   Stack,
@@ -27,30 +25,34 @@ import {
   listIntegrationClients,
   revokeIntegrationClient,
 } from "../api/integrationClients";
-import { ownsCurrentSession, sessionBoundary } from "../api/http";
+import { ApiError, ownsCurrentSession, sessionBoundary } from "../api/http";
 import { isAdmin } from "../api/session";
 import { subscribeAuthLifecycle } from "../auth";
+import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
+import ConfirmActionModal from "../components/ConfirmActionModal";
 import EmptyState from "../components/EmptyState";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
 import RevealablePassword from "../components/RevealablePassword";
-import RowActionsMenu from "../components/RowActionsMenu";
 import TableLoadingRow from "../components/TableLoadingRow";
+import { BADGE_TEXT } from "../utils/badgeText";
 import { charCountDescription } from "../utils/charCount";
+import { INTEGRATION_CLIENT_NAME_MAX } from "../utils/limits";
 import { formatDateTime } from "../utils/relativeTime";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 
-const MAX_NAME = 100;
+const SETTINGS_KEY = "integrationClients";
 
 /**
  * One label, hint and colour per stored scope, in the order of what they may do — literal keys (`unusedKeys.test.ts`), and a record
  * over the whole scope union so a further scope cannot compile without its own entry (a key of an unlisted scope must never read
- * as "Read"). Orange marks the key whose entries need no approval: a soft finding, as the colour vocabulary has it.
+ * as "Read"). Orange marks the key whose entries need no approval: a soft finding, as the colour vocabulary has it; the two that
+ * change nothing or wait for a person are neutral gray (the label tells them apart).
  */
 const SCOPE_BADGES: Record<IntegrationScope, { label: ParseKeys; hint: ParseKeys; color: string }> = {
   read: { label: "integration.scopeRead", hint: "integration.scopeReadHint", color: "gray" },
-  write: { label: "integration.scopeWrite", hint: "integration.scopeWriteHint", color: "violet" },
+  write: { label: "integration.scopeWrite", hint: "integration.scopeWriteHint", color: "gray" },
   trusted: { label: "integration.scopeTrusted", hint: "integration.scopeTrustedHint", color: "orange" },
 };
 const SCOPES = Object.keys(SCOPE_BADGES) as IntegrationScope[];
@@ -59,8 +61,9 @@ const COLUMN_COUNT = 6;
 export default function IntegrationClients() {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  // The server orders the list by id (the one sort the contract has: the oldest key first), and no column is that sort; the hook
+  // is used for the page, the remembered page size and the reset of the page.
+  const { page, setPage, pageSize, setPageSize } = usePagedSort<"id">("id", [], { key: SETTINGS_KEY, sortFields: ["id"] });
   const [name, setName] = useState("");
   const [scope, setScope] = useState<IntegrationScope>("read");
   const [created, setCreated] = useState<IntegrationClientCreated | null>(null);
@@ -75,7 +78,6 @@ export default function IntegrationClients() {
     // The one-time key and every pending form/modal belong to the login family that created
     // them. The shell may stay mounted across a cross-tab admin-to-admin replacement.
     setPage(1);
-    setPageSize(20);
     setName("");
     setScope("read");
     setCreated(null);
@@ -84,7 +86,7 @@ export default function IntegrationClients() {
     setRevokeTarget(null);
     setRevokeError(null);
     setRevoking(false);
-  }), []);
+  }), [setPage]);
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ["integrationClients", page, pageSize],
@@ -93,10 +95,12 @@ export default function IntegrationClients() {
     enabled: admin,
   });
 
+  useLastPageFallback(data, { page, pageSize, setPage });
+
   if (!admin) return <Navigate to="/" replace />;
 
   const trimmedName = name.trim();
-  const nameValid = trimmedName.length > 0 && trimmedName.length <= MAX_NAME && !/[\r\n]/.test(trimmedName);
+  const nameValid = trimmedName.length > 0 && trimmedName.length <= INTEGRATION_CLIENT_NAME_MAX && !/[\r\n]/.test(trimmedName);
 
   async function addClient() {
     const owner = sessionBoundary();
@@ -144,6 +148,12 @@ export default function IntegrationClients() {
       setRevokeTarget(null);
     } catch (err) {
       if (!ownsCurrentSession(owner)) return;
+      if (err instanceof ApiError && (err.status === 404 || err.status === 409)) {
+        // The server knows more than the page: the key is revoked already (409) or the client is gone (404), so its one-time
+        // key is dead. Read the list again and drop the key; the dialog stays with its message.
+        setCreated((current) => (current?.client.id === target.id ? null : current));
+        void queryClient.invalidateQueries({ queryKey: ["integrationClients"] });
+      }
       setRevokeError(
         saveErrorMessage(err, t, {
           forbidden: "integration.error.permission",
@@ -181,8 +191,8 @@ export default function IntegrationClients() {
                   setName(event.currentTarget.value);
                   setCreateError(null);
                 }}
-                maxLength={MAX_NAME}
-                description={charCountDescription(name.length, MAX_NAME)}
+                maxLength={INTEGRATION_CLIENT_NAME_MAX}
+                description={charCountDescription(name.length, INTEGRATION_CLIENT_NAME_MAX)}
                 w={280}
               />
               <Select
@@ -248,9 +258,7 @@ export default function IntegrationClients() {
                   <Table.Td><Text size="sm" fw={500}>{client.name}</Text></Table.Td>
                   <Table.Td>
                     <Group gap={4} wrap="wrap">
-                      <Badge variant="light" color={client.revoked ? "gray" : "teal"} size="sm">
-                        {t(client.revoked ? "integration.status.revoked" : "integration.status.active")}
-                      </Badge>
+                      <StatusBadge revoked={client.revoked} />
                     </Group>
                   </Table.Td>
                   <Table.Td>
@@ -269,19 +277,19 @@ export default function IntegrationClients() {
                   </Table.Td>
                   <Table.Td style={{ width: 1 }} ta="right">
                     {!client.revoked && (
-                      <RowActionsMenu label={t("common.table.operationsAria", { name: client.name })}>
-                        <Menu.Item
-                          color="red"
-                          leftSection={<IconKeyOff size={14} />}
-                          aria-label={t("integration.revokeAria", { name: client.name })}
-                          onClick={() => {
-                            setRevokeError(null);
-                            setRevokeTarget(client);
-                          }}
-                        >
-                          {t("integration.revoke")}
-                        </Menu.Item>
-                      </RowActionsMenu>
+                      <Button
+                        size="compact-xs"
+                        color="red"
+                        variant="light"
+                        leftSection={<IconKeyOff size={14} />}
+                        aria-label={t("integration.revokeAria", { name: client.name })}
+                        onClick={() => {
+                          setRevokeError(null);
+                          setRevokeTarget(client);
+                        }}
+                      >
+                        {t("integration.revoke")}
+                      </Button>
                     )}
                   </Table.Td>
                 </Table.Tr>
@@ -302,30 +310,20 @@ export default function IntegrationClients() {
         page={page}
         pageSize={pageSize}
         onPageChange={setPage}
-        onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
+        onPageSizeChange={setPageSize}
       />
 
-      <Modal
+      <ConfirmActionModal
         opened={revokeTarget !== null}
-        onClose={() => { if (!revoking) setRevokeTarget(null); }}
+        onClose={() => setRevokeTarget(null)}
         title={t("integration.revokeTitle")}
-        centered
-      >
-        <Stack gap="md">
-          {revokeTarget && <Text>{t("integration.revokeMessage", { name: revokeTarget.name })}</Text>}
-          {revokeError && (
-            <Alert color="red" variant="light" title={t("integration.revokeFailed")}>{revokeError}</Alert>
-          )}
-          <Group justify="flex-end" gap="sm">
-            <Button variant="default" onClick={() => setRevokeTarget(null)} disabled={revoking}>
-              {t("common.action.cancel")}
-            </Button>
-            <Button color="red" onClick={() => void revokeClient()} loading={revoking}>
-              {t("integration.revoke")}
-            </Button>
-          </Group>
-        </Stack>
-      </Modal>
+        message={revokeTarget ? t("integration.revokeMessage", { name: revokeTarget.name }) : ""}
+        cancelLabel={t("common.action.cancel")}
+        confirmLabel={t("integration.revoke")}
+        onConfirm={() => void revokeClient()}
+        loading={revoking}
+        error={revokeError ? { title: t("integration.revokeFailed"), message: revokeError } : null}
+      />
     </Stack>
   );
 }
@@ -334,9 +332,21 @@ export default function IntegrationClients() {
 function ScopeBadge({ scope }: { scope: string }) {
   const { t } = useTranslation();
   const known = Object.hasOwn(SCOPE_BADGES, scope) ? SCOPE_BADGES[scope as IntegrationScope] : undefined;
+  const color = known?.color ?? "gray";
   return (
-    <Badge variant="light" color={known?.color ?? "gray"} size="sm">
+    <Badge color={color} size="sm" tt="none" miw="max-content" c={BADGE_TEXT[color]}>
       {known ? t(known.label) : scope}
+    </Badge>
+  );
+}
+
+/** Active (teal) or revoked (gray). */
+function StatusBadge({ revoked }: { revoked: boolean }) {
+  const { t } = useTranslation();
+  const color = revoked ? "gray" : "teal";
+  return (
+    <Badge color={color} size="sm" tt="none" miw="max-content" c={BADGE_TEXT[color]}>
+      {t(revoked ? "integration.status.revoked" : "integration.status.active")}
     </Badge>
   );
 }

@@ -15,10 +15,10 @@ import {
 } from "../api/assets";
 import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
 import { LINK_RELATIONS, RELATION_LABELS, linkOfRelation, relationOf, startsAt, type LinkRelation } from "../utils/assetLinks";
+import { LINK_NOTE_MAX } from "../utils/limits";
 import { saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 
-const NOTE_MAX = 2000;
 const OPTION_LIMIT = 20;
 
 /**
@@ -158,7 +158,7 @@ function LinkForm({ asset, link, onClose }: { asset: Asset; link: Link | null; o
           autosize
           minRows={2}
           maxRows={6}
-          maxLength={NOTE_MAX}
+          maxLength={LINK_NOTE_MAX}
         />
         {save.isError && (
           <Alert color="red" variant="light" title={t("assets.links.saveFailedTitle")}>

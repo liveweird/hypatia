@@ -260,7 +260,7 @@ export default function DatabasePage() {
                       <Text size="sm">{t(SYNC_SOURCE_KEYS[run.source])}</Text>
                     </Table.Td>
                     <Table.Td>
-                      <SyncRunBadge run={run} />
+                      <SyncRunBadge run={run} tabStop={false} />
                     </Table.Td>
                     <Table.Td>
                       <Text size="sm">{run.scheduled ? t("databases.history.scheduledBy", { name: run.startedByName }) : run.startedByName}</Text>

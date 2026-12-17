@@ -3,6 +3,7 @@ package ch.nokillswit.plugins
 import ch.nokillswit.getOpenTelemetry
 import io.ktor.http.*
 import io.ktor.server.application.*
+import io.ktor.server.plugins.callid.callId
 import io.ktor.util.AttributeKey
 import io.opentelemetry.api.OpenTelemetry
 import io.opentelemetry.instrumentation.api.config.IncludeExclude
@@ -29,8 +30,8 @@ fun Application.configureOpenTelemetry() {
 
 /**
  * The HTTP server instrumentation's settings, extracted so `KtorServerTelemetryTest` can run the very same configuration against an
- * in-memory span exporter: `User-Agent` is the ONLY request header recorded (a glob list, so every other header, `Authorization`
- * included, stays out of the spans).
+ * in-memory span exporter: the call id is an attribute of the span, and `User-Agent` is the ONLY request header recorded (a glob list,
+ * so every other header, `Authorization` included, stays out of the spans).
  */
 internal fun KtorServerTelemetryBuilder.configureHypatiaTelemetry(openTelemetry: OpenTelemetry) {
     setOpenTelemetry(openTelemetry)
@@ -44,6 +45,8 @@ internal fun KtorServerTelemetryBuilder.configureHypatiaTelemetry(openTelemetry:
         }
         onEnd {
             attributes.put("end-time", System.currentTimeMillis())
+            // The call id, as in the MDC of the request's log lines; settled by CallId, which is installed before this plugin.
+            request.call.callId?.let { attributes.put(CALL_ID_MDC_KEY, it) }
         }
     }
 }

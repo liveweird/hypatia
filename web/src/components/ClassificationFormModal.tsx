@@ -15,13 +15,15 @@ import {
 import { charCountDescription } from "../utils/charCount";
 import { invalidateAfterClassificationChange } from "../utils/classificationInvalidation";
 import { CATEGORY_KEYS } from "../utils/classificationVocabulary";
+import {
+  CLASSIFICATION_DESCRIPTION_MAX,
+  CLASSIFICATION_KEY_MAX,
+  CLASSIFICATION_NAME_MAX,
+  CLASSIFICATION_POSITION_MAX,
+} from "../utils/limits";
 import { saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 
-const MAX_KEY = 63;
-const MAX_NAME = 100;
-const MAX_DESCRIPTION = 2000;
-const MAX_POSITION = 10000;
 const KEY_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 const swatch = (color: string) => <ColorSwatch size={14} color={`var(--mantine-color-${color}-6)`} />;
@@ -70,7 +72,7 @@ function ClassificationForm({
   const [position, setPosition] = useState<number | string>(classification?.position ?? nextPosition);
 
   const keyValid = KEY_PATTERN.test(key);
-  const positionValid = typeof position === "number" && position >= 0 && position <= MAX_POSITION;
+  const positionValid = typeof position === "number" && position >= 0 && position <= CLASSIFICATION_POSITION_MAX;
   const valid = keyValid && name.trim() !== "" && positionValid;
 
   const mutation = useMutation({
@@ -106,7 +108,7 @@ function ClassificationForm({
           description={t("classifications.form.keyHint")}
           value={key}
           onChange={(e) => setKey(e.currentTarget.value)}
-          maxLength={MAX_KEY}
+          maxLength={CLASSIFICATION_KEY_MAX}
           error={key !== "" && !keyValid ? t("classifications.form.keyInvalid") : undefined}
           required
           data-autofocus
@@ -115,8 +117,8 @@ function ClassificationForm({
           label={t("common.field.name")}
           value={name}
           onChange={(e) => setName(e.currentTarget.value)}
-          maxLength={MAX_NAME}
-          description={charCountDescription(name.length, MAX_NAME)}
+          maxLength={CLASSIFICATION_NAME_MAX}
+          description={charCountDescription(name.length, CLASSIFICATION_NAME_MAX)}
           required
         />
         <Select
@@ -130,8 +132,8 @@ function ClassificationForm({
           label={t("classifications.form.description")}
           value={description}
           onChange={(e) => setDescription(e.currentTarget.value)}
-          maxLength={MAX_DESCRIPTION}
-          description={charCountDescription(description.length, MAX_DESCRIPTION)}
+          maxLength={CLASSIFICATION_DESCRIPTION_MAX}
+          description={charCountDescription(description.length, CLASSIFICATION_DESCRIPTION_MAX)}
           autosize
           minRows={2}
           maxRows={6}
@@ -157,7 +159,7 @@ function ClassificationForm({
             value={position}
             onChange={setPosition}
             min={0}
-            max={MAX_POSITION}
+            max={CLASSIFICATION_POSITION_MAX}
             allowDecimal={false}
             allowNegative={false}
           />

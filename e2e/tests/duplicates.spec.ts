@@ -70,11 +70,11 @@ test("candidate groups of same-named columns are confirmed as duplicates and lea
     ]);
     expect(markedThird.status()).toBe(201);
     await expect(page.getByRole("region", { name: `${trio} integer` })).toHaveCount(0);
-    await expect(page.getByText("No candidates found.")).toBeVisible();
+    await expect(page.getByText("No candidates match these filters.")).toBeVisible();
 
     // The confirmed pair is a link on both columns, from a person.
     await page.reload();
-    await expect(page.getByText("No candidates found.")).toBeVisible();
+    await expect(page.getByText("No candidates match these filters.")).toBeVisible();
     const linked = await request.get(`/api/v1/assets?kind=COLUMN&databaseId=${shop.databaseId}&q=${pair}&pageSize=100`, {
       headers: { Authorization: `Bearer ${shop.token}` },
     });

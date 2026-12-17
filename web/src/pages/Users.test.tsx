@@ -72,12 +72,71 @@ describe("Users page", () => {
   test("shows the empty state spanning every column when there are no users", async () => {
     setupMocks(mockFetch, () => usersPage([], 0));
     renderPage();
-    const empty = await screen.findByText("No users");
+    const empty = await screen.findByText("No users yet");
     // The empty-state cell spans every column — pins the page's columnCount literal.
     expect(empty.closest("td")).toHaveAttribute(
       "colspan",
       String(screen.getAllByRole("columnheader").length),
     );
+  });
+
+  test("with a filter set, an empty list says that nothing matches it, not that there are no users yet", async () => {
+    localStorage.setItem("hypatia.viewSettings.users.filter.name", JSON.stringify("zed"));
+    setupMocks(mockFetch, () => usersPage([], 0));
+    renderPage();
+    expect(await screen.findByText("No users match these filters")).toBeInTheDocument();
+    expect(screen.queryByText("No users yet")).not.toBeInTheDocument();
+  });
+
+  describe("an empty list says what its answer was asked with, not what the filter box holds now", () => {
+    function serveByName(answer: (name: string | null) => Response | Promise<Response>) {
+      mockFetch.mockImplementation((url: string) =>
+        url.startsWith("/api/v1/users") ? Promise.resolve(answer(new URL(url, "http://x").searchParams.get("name"))) : Promise.resolve(jsonResponse(404, {})),
+      );
+    }
+    const asked = () => mockFetch.mock.calls.map(([url]) => new URL(String(url), "http://x").searchParams.get("name"));
+
+    test("a filter just cleared: the empty answer of the filter stays 'nothing matches' until the unfiltered one is there", async () => {
+      localStorage.setItem("hypatia.viewSettings.users.filter.name", JSON.stringify("zed"));
+      localStorage.setItem("hypatia.viewSettings.users.filtersOpen", "true");
+      let release!: () => void;
+      const unfiltered = new Promise<Response>((resolve) => {
+        release = () => resolve(usersPage([], 0));
+      });
+      serveByName((name) => (name === "zed" ? usersPage([], 0) : unfiltered));
+      const user = userEvent.setup();
+      renderPage();
+      expect(await screen.findByText("No users match these filters")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Clear name filter" }));
+      expect(screen.queryByText("No users yet")).not.toBeInTheDocument();
+      await waitFor(() => expect(asked()).toContain(null));
+      expect(screen.getByText("No users match these filters")).toBeInTheDocument();
+      expect(screen.queryByText("No users yet")).not.toBeInTheDocument();
+
+      release();
+      expect(await screen.findByText("No users yet")).toBeInTheDocument();
+    });
+
+    test("a filter just typed: the empty answer of no filter stays 'none yet' until the filtered one is there", async () => {
+      localStorage.setItem("hypatia.viewSettings.users.filtersOpen", "true");
+      let release!: () => void;
+      const filtered = new Promise<Response>((resolve) => {
+        release = () => resolve(usersPage([], 0));
+      });
+      serveByName((name) => (name === "zed" ? filtered : usersPage([], 0)));
+      const user = userEvent.setup();
+      renderPage();
+      expect(await screen.findByText("No users yet")).toBeInTheDocument();
+
+      await user.type(screen.getByRole("textbox", { name: "Name" }), "zed");
+      expect(screen.queryByText("No users match these filters")).not.toBeInTheDocument();
+      await waitFor(() => expect(asked()).toContain("zed"));
+      expect(screen.getByText("No users yet")).toBeInTheDocument();
+
+      release();
+      expect(await screen.findByText("No users match these filters")).toBeInTheDocument();
+    });
   });
 
   test("renders rows with the admin badge and the own-row You marker", async () => {

@@ -422,6 +422,36 @@ describe("Database page", () => {
     expect(reads).toBe(settled);
   }, 12000);
 
+  test("in the history why an import failed is no tab stop of its row (its Open button writes it out), and nor is it in the drawer", async () => {
+    const failed = syncRunDetail({ id: 7, status: "FAILED", problem: "PERMISSION_DENIED", problemDetail: null });
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(routes([{ match: "/api/v1/databases/1/sync-runs/7", respond: { status: 200, body: failed } }], database(), [failed.run])),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    const history = await screen.findByRole("table", { name: "Import history" });
+    const reason = "The account is not allowed to read the system catalog.";
+    const inHistory = within(history).getByText("Failed").closest<HTMLElement>(".mantine-Badge-root")!;
+    expect(inHistory).not.toHaveAttribute("tabindex");
+    expect(within(history).getByText(`(${reason})`)).toBeInTheDocument();
+    const open = within(history).getByRole("button", { name: "Details of import 7" });
+    const visited = new Set<Element | null>();
+    for (let stop = 0; stop < 40 && !visited.has(open); stop += 1) {
+      await user.tab();
+      visited.add(document.activeElement);
+    }
+    expect(visited).toContain(open);
+    expect(visited).not.toContain(inHistory);
+
+    await user.click(within(history).getByRole("button", { name: "Details of import 7" }));
+    const drawer = await screen.findByRole("dialog", { name: "Import" });
+    await within(drawer).findByText("The import failed");
+    const inDrawer = within(drawer).getByText("Failed").closest<HTMLElement>(".mantine-Badge-root")!;
+    expect(inDrawer).not.toHaveAttribute("tabindex");
+    expect(inDrawer).not.toHaveAccessibleDescription();
+  });
+
   test("a failed run names its problem and detail", async () => {
     const failed = syncRunDetail({ id: 7, status: "FAILED", problem: "PERMISSION_DENIED", problemDetail: "pg_catalog is not readable" });
     vi.stubGlobal(

@@ -8,7 +8,10 @@ import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -31,6 +34,15 @@ sealed interface StubFault {
 
     /** [lines] rows of [lineLength] characters each. */
     class Huge(val lines: Int, val lineLength: Int) : StubFault
+
+    /**
+     * Answers properly, but only once [release] has opened: every statement waits for it, and [held] counts the statements
+     * that have arrived and waited, cumulatively (it never goes down when they are released), so a test can hold the reader of an
+     * import for as long as it needs and know that it is held.
+     */
+    class Holds(val release: CountDownLatch) : StubFault {
+        val held = AtomicInteger()
+    }
 }
 
 private fun row(vararg cells: Any?): JsonArray = JsonArray(
@@ -118,6 +130,12 @@ class ClickHouseStub(
                         repeat(planned.lines) { index -> out.write("[\"d$index\",\"${"x".repeat(planned.lineLength)}\",\"$NO_UUID\"]\n") }
                     }
                 }
+                planned is StubFault.Holds -> {
+                    planned.held.incrementAndGet()
+                    // An outer bound so that a test that never releases fails and does not hang the suite.
+                    check(planned.release.await(HOLD_LIMIT_SECONDS, TimeUnit.SECONDS)) { "a held statement was never released" }
+                    answer(it, sql)
+                }
                 else -> answer(it, sql)
             }
         }
@@ -141,6 +159,8 @@ class ClickHouseStub(
     }
 
     companion object {
+        private const val HOLD_LIMIT_SECONDS = 60L
+
         const val EVENTS_UUID = "11111111-1111-1111-1111-111111111111"
         const val NO_UUID = "00000000-0000-0000-0000-000000000000"
 

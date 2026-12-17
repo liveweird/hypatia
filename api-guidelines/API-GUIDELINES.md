@@ -357,8 +357,9 @@ sensitive.
 ### API-ERR-004 — Correlation id on every response `[both]`
 **MUST** echo a correlation/request id on **every** response via `X-Request-Id`, generating
 one when the client didn't send it, and **SHOULD** surface it in problem bodies so logs and
-reports can be tied to a call. *(Registered gap: the reference implementation reads the
-header but does not yet echo/generate — see the appendix.)*
+reports can be tied to a call. *(Registered gap: the reference implementation echoes and
+generates it on every response, and puts it in logs and spans, but the spec does not yet
+declare it — see the appendix.)*
 **Check (spectral, hint):** responses declare an `X-Request-Id` header. **Check (review):**
 it is echoed/generated at runtime.
 
@@ -665,7 +666,7 @@ prioritized. Reviewers cite these as "registered gap"; the Spectral ruleset carr
 | Rule | Gap | Adoption pointer |
 |---|---|---|
 | API-ERR-002 | Semantically invalid, well-formed bodies answer `400` (the `InvalidPayloadException` family, which includes the query language's diagnostics), never `422` | Deliberate: one "fix your request" branch for the SPA, no `422` declared anywhere in `documentation.yaml`; adopting `422` is a public-response change requiring a coordinated SPA/e2e/spec change, never a prose fix |
-| API-ERR-004 | `X-Request-Id` is read but not echoed or generated | `CallId` config in `plugins/Monitoring.kt`: add `replyToHeader(HttpHeaders.XRequestId)` + `generate { ... }`; declare the header on responses in the spec |
+| API-ERR-004 | `X-Request-Id` is echoed and generated on every response (`CallId` in `plugins/Monitoring.kt`) but no response declares it in the spec, and problem bodies do not carry it | Declare the header on responses in `documentation.yaml` (a contract change with `npm run gen:api`); surface it in `ProblemDetail` if wanted |
 | API-ERR-007 | Generic unique-violation `409`s carry no `instance` URI | `ConflictException` rides `ProblemDetail` (`plugins/ErrorHandling.kt`); no conflict site populates `instance` yet. Adopt it where the service knows the conflicting row's id (the last-admin and running-import `409`s could; the generic 23505 handler never can, and the existence-disclosure rules of API-ERR-006 apply) |
 | API-RATE-001 | No `Retry-After` / `RateLimit-*` headers on `429`s | `TooManyRequestsException.retryAfterSeconds` already makes the error handler send `Retry-After`; no throw site sets it yet. Set it where the wait is known (the login lockout knows its window) |
 | API-CACHE-001/002 | No `ETag`/`304`; `Cache-Control` only on CSS | Install `ConditionalHeaders`; extend the `CachingHeaders` config in `plugins/Http.kt` with deliberate per-class policies (`no-store` on API responses) |

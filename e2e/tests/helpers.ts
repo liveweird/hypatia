@@ -198,8 +198,8 @@ export async function pickOption(page: Page, combobox: Locator, label: string, {
 }
 
 /**
- * Drive a list row's action through its "Operations for <name>" kebab menu (Databases, Users, Integration
- * clients and the classification rows). The menu item names are the interpolated aria labels.
+ * Drive a list row's action through its "Operations for <name>" kebab menu (Databases, Users and
+ * the classification rows). The menu item names are the interpolated aria labels.
  */
 export async function rowOperation(page: Page, name: string, operation: string): Promise<void> {
   const trigger = page.getByRole("button", { name: `Operations for ${name}`, exact: true });

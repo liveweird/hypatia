@@ -34,6 +34,7 @@ test("a column's description, origin and classifications are edited on its page 
     // The inherited classification is shown, outlined, and says where it comes from.
     const inherited = badgeIn(metadata, "Confidential");
     await expect(inherited).toHaveAttribute("data-variant", "outline");
+    await expect(inherited).toHaveAccessibleDescription("Inherited from a level above");
     await inherited.hover();
     await expect(page.getByRole("tooltip", { name: "Inherited from a level above" })).toBeVisible();
 

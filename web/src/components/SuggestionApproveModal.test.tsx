@@ -1,0 +1,471 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import SuggestionApproveModal from "./SuggestionApproveModal";
+import type { Link } from "../api/assets";
+import type { Suggestion, SuggestionCondition } from "../api/suggestions";
+import { asset, link, page, ref } from "../test/assetFixtures";
+import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
+import { renderWithProviders } from "../test/render";
+import { suggestion } from "../test/suggestionFixtures";
+
+// The dialog of "Approve anyway" and "Edit and approve" by itself. The page's tests (SuggestionsDecisions.test.tsx) go through it for
+// the one path that matters most (force with the revision of a fresh read, the revision conflict and Look again, the text edit); this
+// file holds the rest: every kind of refusal, a read that fails, a suggestion that does not wait any more, what is sent, and when.
+
+const approvedOk = () => new Response(null, { status: 204 });
+const problem = (status: number, type?: string, detail?: string) => jsonResponse(status, { type, title: "Problem", status, detail });
+
+type Setup = {
+  /** What the list of what waits on the asset says now; default the row itself, still waiting. */
+  waiting?: Suggestion[];
+  /** The asset as it is now. */
+  revision?: number;
+  links?: Link[];
+  approve?: MockRoute["respond"];
+  /** Replaces the route that reads the asset, e.g. to fail it. */
+  readAsset?: MockRoute["respond"];
+};
+
+function serve(row: Suggestion, { waiting = [row], revision = 9, links = [], approve = approvedOk, readAsset }: Setup = {}) {
+  const fetchMock = mockFetch([
+    { method: "POST", match: /\/api\/v1\/suggestions\/\d+\/approve$/, respond: approve },
+    { match: "/api/v1/suggestions", respond: () => jsonResponse(200, page(waiting)) },
+    { match: /\/api\/v1\/assets\/\d+\/links$/, respond: () => jsonResponse(200, { items: links, total: links.length }) },
+    {
+      match: /\/api\/v1\/assets\/\d+$/,
+      respond:
+        readAsset ??
+        (() =>
+          jsonResponse(200, {
+            asset: asset({ id: row.asset.id, kind: "COLUMN", name: "email", revision, description: "What a person typed." }),
+            keys: [],
+            linkCounts: { incoming: 0, outgoing: 0 },
+          })),
+    },
+  ]);
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+/** The bodies sent to approve the suggestion. */
+const sentBodies = (fetchMock: ReturnType<typeof serve>) =>
+  fetchMock.mock.calls
+    .filter(([url, init]) => init?.method === "POST" && /\/suggestions\/\d+\/approve$/.test(url))
+    .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+
+function open(row: Suggestion, mode: "force" | "edit", queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+  const onClose = vi.fn();
+  renderWithProviders(<SuggestionApproveModal suggestion={row} mode={mode} onClose={onClose} />, { queryClient });
+  return { onClose, queryClient, user: userEvent.setup() };
+}
+
+const dialogOf = async (name: string) => screen.findByRole("dialog", { name });
+
+beforeEach(() => {
+  localStorage.setItem("hypatia.auth.token", "fake-token");
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+describe("what is sent", () => {
+  test("a suggestion that is ready is approved with the revision of the fresh read, and nothing else", async () => {
+    const fetchMock = serve(suggestion({ id: 1 }), { revision: 12 });
+    const { user, onClose } = open(suggestion({ id: 1 }), "edit");
+    const dialog = await dialogOf("Edit and approve");
+    await within(dialog).findByText("What a person typed.");
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 12 }]);
+  });
+
+  test.each<SuggestionCondition>(["CHANGED_SINCE", "REJECTED_BEFORE", "RIVAL", "ASSET_REMOVED"])(
+    "a %s suggestion is approved with force, and the button says so",
+    async (condition) => {
+      const row = suggestion({ id: 2, condition });
+      const fetchMock = serve(row, { waiting: [row] });
+      const { user, onClose } = open(row, "force");
+      const dialog = await dialogOf("Approve anyway");
+      await user.click(await within(dialog).findByRole("button", { name: "Approve anyway" }));
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true }]);
+    },
+  );
+
+  test("the condition is the one of the fresh read, not the one the list had", async () => {
+    // The list said it was ready; asked again it has been changed since.
+    const stale = suggestion({ id: 3, condition: "OK" });
+    const fetchMock = serve(stale, { waiting: [{ ...stale, condition: "CHANGED_SINCE" }] });
+    const { user, onClose } = open(stale, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    // the notice shows the condition of the fresh read, though the row of the list was ready
+    expect((await within(dialog).findAllByText(/Somebody changed this after the agent made its suggestion/)).length).toBeGreaterThan(0);
+    await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true }]);
+  });
+
+  test("an agent's value that is already so is approved as it is, without force", async () => {
+    const row = suggestion({ id: 4, condition: "ALREADY_SO" });
+    const plain = serve(row);
+    const first = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    expect((await within(dialog).findAllByText(/The catalog already says this/)).length).toBeGreaterThan(0);
+    await first.user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(first.onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(plain)).toEqual([{ revision: 9 }]);
+  });
+
+  test("an edit over a value that is already so is sent with force", async () => {
+    const row = suggestion({ id: 5, condition: "ALREADY_SO" });
+    const fetchMock = serve(row);
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    const field = await within(dialog).findByRole("textbox", { name: /What would replace it/ });
+    await user.clear(field);
+    await user.type(field, "Another text.");
+    await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ text: "Another text.", revision: 9, force: true }]);
+  });
+
+  test("only the origin is sent when an origin is changed", async () => {
+    const row = suggestion({ id: 6, kind: "ORIGIN", text: null, origin: "CALCULATED" });
+    const fetchMock = serve(row);
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    const select = await within(dialog).findByDisplayValue("Calculated");
+    await user.click(select);
+    await user.click(await screen.findByRole("option", { name: "Copied" }));
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ origin: "COPIED", revision: 9 }]);
+  });
+
+  test("the transformation of a derived link is sent when it is changed, and the link as it is now is shown", async () => {
+    const target = ref({ id: 50, kind: "COLUMN", name: "total", path: "billing.public.orders.total" });
+    const row = suggestion({
+      id: 7,
+      kind: "LINK",
+      action: "ADD",
+      text: null,
+      linkKind: "DERIVED_FROM",
+      target,
+      transformation: "COPY",
+    });
+    const fetchMock = serve(row, { links: [link({ kind: "DERIVED_FROM", target, transformation: "AGGREGATED" })] });
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    expect(await within(dialog).findByText(/The link exists\. Aggregated/)).toBeInTheDocument();
+    const select = within(dialog).getByDisplayValue("Copied as is");
+    await user.click(select);
+    await user.click(await screen.findByRole("option", { name: "Transformed" }));
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ transformation: "TRANSFORMED", revision: 9 }]);
+  });
+
+  test("a link that is not there yet says so", async () => {
+    const row = suggestion({ id: 8, kind: "LINK", action: "ADD", text: null, linkKind: "REFERENCES", target: ref({ id: 50, name: "id" }) });
+    serve(row, { links: [] });
+    open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("No such link")).toBeInTheDocument();
+  });
+});
+
+describe("hidden characters", () => {
+  const ZERO_WIDTH = "\u200b";
+  const text = `Name${ZERO_WIDTH} shown${ZERO_WIDTH} in${"\u202e"} the shop.`;
+
+  test("they are counted, kept when the person edits around them, and gone from what is sent once removed", async () => {
+    const row = suggestion({ id: 9, text });
+    const fetchMock = serve(row);
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    const field = await within(dialog).findByRole("textbox", { name: /What would replace it/ });
+    expect(within(dialog).getByText("The text holds 3 characters you cannot see")).toBeInTheDocument();
+    // one kind twice, one once: the repeated one carries its count
+    expect(within(dialog).getByText("\u00d72")).toBeInTheDocument();
+
+    await user.type(field, "!");
+    await user.click(within(dialog).getByRole("button", { name: "Remove them" }));
+    expect(field).toHaveValue("Name shown in the shop.!");
+    expect(within(dialog).queryByText(/characters you cannot see/)).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ text: "Name shown in the shop.!", revision: 9 }]);
+  });
+
+  test("an edit that leaves them in sends the text as it was typed", async () => {
+    const row = suggestion({ id: 10, text });
+    const fetchMock = serve(row);
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    await user.type(await within(dialog).findByRole("textbox", { name: /What would replace it/ }), "!");
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ text: `${text}!`, revision: 9 }]);
+  });
+
+  test("a suggestion that is not edited shows no warning about them", async () => {
+    const row = suggestion({ id: 11, text });
+    serve(row);
+    open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    await within(dialog).findByText("What a person typed.");
+    expect(within(dialog).queryByText(/characters you cannot see/)).not.toBeInTheDocument();
+  });
+});
+
+describe("a refusal of the approval", () => {
+  const CONFLICTS: ReadonlyArray<[string, string | RegExp]> = [
+    ["urn:hypatia:suggestion-revision-changed", /The asset changed after you opened this/],
+    ["urn:hypatia:suggestion-classification-gone", "The classification was deleted, so this cannot be approved."],
+    ["urn:hypatia:suggestion-limit", "The asset would have more than 50 classifications."],
+    ["urn:hypatia:suggestion-already-so", "The link is there already. To change it, edit the link itself."],
+    ["urn:hypatia:suggestion-changed-since", /Somebody changed this after the agent made its suggestion/],
+    ["urn:hypatia:suggestion-rejected-before", /A person rejected this same suggestion before/],
+    ["urn:hypatia:suggestion-rival", /Another key suggests something different for the same thing/],
+    ["urn:hypatia:suggestion-asset-removed", /The table or column, or an end of the link, is no longer in its database/],
+    ["urn:hypatia:something-new", "It changed in the meantime. Nothing was changed; look again."],
+  ];
+
+  test.each(CONFLICTS)("a 409 of %s says what it is, offers Look again, and cannot be repeated until then", async (type, words) => {
+    const row = suggestion({ id: 12 });
+    const fetchMock = serve(row, { approve: () => problem(409, type) });
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    await within(dialog).findByText("What a person typed.");
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+
+    const failure = await within(dialog).findByText("Not approved");
+    expect(failure).toBeInTheDocument();
+    expect(within(dialog).getByText(words)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Look again" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(sentBodies(fetchMock)).toHaveLength(1);
+  });
+
+  test("a 409 without a type is the general one", async () => {
+    const row = suggestion({ id: 13 });
+    serve(row, { approve: () => jsonResponse(409, { title: "Conflict", status: 409 }) });
+    const { user } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    await within(dialog).findByText("What a person typed.");
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    expect(await within(dialog).findByText("It changed in the meantime. Nothing was changed; look again.")).toBeInTheDocument();
+  });
+
+  test("Look again reads the asset and what waits anew, and the approval can be repeated with what was read", async () => {
+    const row = suggestion({ id: 14 });
+    let revision = 9;
+    let refused = true;
+    const fetchMock = serve(row, {
+      approve: () => (refused ? problem(409, "urn:hypatia:suggestion-revision-changed") : approvedOk()),
+      readAsset: () =>
+        jsonResponse(200, {
+          asset: asset({ id: 30, kind: "COLUMN", name: "email", revision, description: `Revision ${revision}.` }),
+          keys: [],
+          linkCounts: { incoming: 0, outgoing: 0 },
+        }),
+    });
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    await within(dialog).findByText("Revision 9.");
+    revision = 10;
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await user.click(await within(dialog).findByRole("button", { name: "Look again" }));
+    expect(await within(dialog).findByText("Revision 10.")).toBeInTheDocument();
+    refused = false;
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9 }, { revision: 10 }]);
+  });
+
+  test.each<[string, number]>([
+    ["a 500", 500],
+    ["a 403", 403],
+  ])("%s says only that saving failed, with the status", async (_name, status) => {
+    const row = suggestion({ id: 15 });
+    serve(row, { approve: () => problem(status) });
+    const { user } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    await within(dialog).findByText("What a person typed.");
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    expect(await within(dialog).findByText(`Save failed (${status})`)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Look again" })).not.toBeInTheDocument();
+    // A failure that is not a conflict can be tried again.
+    expect(within(dialog).getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
+  test("a 400 shows the server's own words", async () => {
+    const row = suggestion({ id: 16 });
+    serve(row, { approve: () => problem(400, undefined, "text must not contain the invisible character U+200B") });
+    const { user } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    await within(dialog).findByText("What a person typed.");
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    expect(await within(dialog).findByText("text must not contain the invisible character U+200B")).toBeInTheDocument();
+  });
+
+  test("a network failure says so", async () => {
+    const row = suggestion({ id: 17 });
+    serve(row, {
+      approve: () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    const { user } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    await within(dialog).findByText("What a person typed.");
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    expect(await within(dialog).findByText("Save failed. Check your connection and try again.")).toBeInTheDocument();
+  });
+
+  test.each<[string, Response]>([
+    ["a 404", problem(404)],
+    ["a 409 that it is no longer pending", problem(409, "urn:hypatia:suggestion-not-pending")],
+  ])("%s means it waits no more: there is nothing left to do but close, and the lists are refreshed", async (_name, answer) => {
+    const row = suggestion({ id: 18 });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidated = vi.spyOn(queryClient, "invalidateQueries");
+    serve(row, { approve: () => answer.clone() });
+    const { user, onClose } = open(row, "edit", queryClient);
+    const dialog = await dialogOf("Edit and approve");
+    await within(dialog).findByText("What a person typed.");
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+
+    expect(await within(dialog).findByText(/This suggestion no longer waits/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Look again" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Cancel")).not.toBeInTheDocument();
+    await waitFor(() => expect(invalidated).toHaveBeenCalled());
+    // Both the lists and the count of suggestions hang on this key.
+    expect(invalidated.mock.calls.some(([filters]) => JSON.stringify(filters?.queryKey).includes("suggestions"))).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the fresh read", () => {
+  test("a suggestion that no longer waits is said so at once, with nothing to approve", async () => {
+    const row = suggestion({ id: 19 });
+    const fetchMock = serve(row, { waiting: [] });
+    const { user, onClose } = open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText(/This suggestion no longer waits/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Approve anyway" })).not.toBeInTheDocument();
+    expect(sentBodies(fetchMock)).toEqual([]);
+    await user.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test("a read that fails says so and Look again tries it once more", async () => {
+    const row = suggestion({ id: 20 });
+    let failing = true;
+    serve(row, {
+      readAsset: () =>
+        failing
+          ? problem(500)
+          : jsonResponse(200, {
+              asset: asset({ id: 30, kind: "COLUMN", name: "email", revision: 9, description: "Read at last." }),
+              keys: [],
+              linkCounts: { incoming: 0, outgoing: 0 },
+            }),
+    });
+    const { user } = open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("Could not read what is there now")).toBeInTheDocument();
+    // Nothing can be approved over a read that failed: there is no revision to send.
+    expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
+    failing = false;
+    await user.click(within(dialog).getByRole("button", { name: "Look again" }));
+    expect(await within(dialog).findByText("Read at last.")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Could not read what is there now")).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
+  test("the whole of what waits on the asset is looked through for the suggestion, page by page", async () => {
+    const row = suggestion({ id: 250 });
+    const others = Array.from({ length: 100 }, (_, index) => suggestion({ id: 1000 + index }));
+    const asked: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      mockFetch([
+        {
+          match: "/api/v1/suggestions",
+          respond: (url) => {
+            asked.push(url);
+            const pageNumber = Number(new URL(url, "http://x").searchParams.get("page"));
+            return jsonResponse(200, { items: pageNumber === 1 ? others : [row], page: pageNumber, pageSize: 100, total: 101 });
+          },
+        },
+        {
+          match: /\/api\/v1\/assets\/\d+$/,
+          respond: () =>
+            jsonResponse(200, {
+              asset: asset({ id: 30, kind: "COLUMN", name: "email", revision: 9, description: "What a person typed." }),
+              keys: [],
+              linkCounts: { incoming: 0, outgoing: 0 },
+            }),
+        },
+      ]),
+    );
+    open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("What a person typed.")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/no longer waits/)).not.toBeInTheDocument();
+    expect(asked).toHaveLength(2);
+  });
+});
+
+describe("what cannot be approved", () => {
+  test("a deleted classification can only be rejected: the notice says so and the button is off", async () => {
+    const row = suggestion({ id: 21, kind: "CLASSIFICATION", action: "ADD", text: null, condition: "CLASSIFICATION_GONE" });
+    const fetchMock = serve(row);
+    open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("This cannot be approved, only rejected.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(sentBodies(fetchMock)).toEqual([]);
+  });
+
+  test("a link to a removed end cannot be forced, only rejected", async () => {
+    const link = suggestion({ id: 22, kind: "LINK", action: "ADD", text: null, linkKind: "REFERENCES", target: ref({ id: 50 }), condition: "ASSET_REMOVED" });
+    serve(link);
+    const first = open(link, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("This cannot be approved, only rejected.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
+    await first.user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(first.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test("a suggestion whose condition the server did not judge cannot be approved", async () => {
+    const row = suggestion({ id: 23 });
+    serve(row, { waiting: [{ ...row, condition: null }] });
+    open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    await within(dialog).findByText("What a person typed.");
+    expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
+  });
+
+  test("a blank text is refused before anything is sent", async () => {
+    const row = suggestion({ id: 24 });
+    const fetchMock = serve(row);
+    const { user } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    const field = await within(dialog).findByRole("textbox", { name: /What would replace it/ });
+    await user.clear(field);
+    await user.type(field, "   ");
+    expect(within(dialog).getByText(/A text cannot be blank/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(sentBodies(fetchMock)).toEqual([]);
+  });
+});

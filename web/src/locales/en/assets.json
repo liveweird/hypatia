@@ -21,11 +21,13 @@
   },
   "tables": {
     "title": "Tables",
-    "empty": "No tables match."
+    "empty": "No active tables.",
+    "noMatches": "No tables match these filters."
   },
   "columns": {
     "title": "Columns",
-    "empty": "No columns match."
+    "empty": "No active columns.",
+    "noMatches": "No columns match these filters."
   },
   "field": {
     "kind": "Level",
@@ -171,6 +173,7 @@
     "title": "Duplicates",
     "how": "Columns in different tables that have the same name (ignoring case and underscores) and the same type, without keys. A group stays until each of its columns is linked to another one. Hypatia compares names and types, never data, so this is a hint to check.",
     "empty": "No candidates found.",
+    "noMatches": "No candidates match these filters.",
     "filterText": "Name or description",
     "clearText": "Clear text filter",
     "columnCount_one": "{{count}} column",

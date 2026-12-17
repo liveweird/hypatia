@@ -5,6 +5,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { LINK_KINDS, listAssets, type AssetState, type LinkKind } from "../api/assets";
 import { useAssetFilters } from "../hooks/useAssetFilters";
+import { useAskedWithFilter } from "../hooks/useAskedWithFilter";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
 import { FILTER_TEXT_MAX_LENGTH, isFilterText, isOneOfOrNull, useStoredState } from "../hooks/useStoredState";
 import { loadErrorMessage } from "../utils/saveError";
@@ -59,7 +60,7 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
     { key: settingsKey, sortFields: SORT_FIELDS[kind] },
   );
 
-  const { data, isLoading, isError, error } = useQuery({
+  const { data, isLoading, isError, error, isPlaceholderData } = useQuery({
     queryKey: ["assets", "list", kind, page, pageSize, sortParam, filterState.filters, extraFilters],
     queryFn: () =>
       listAssets({ page, pageSize, sort: sortParam, kind, ...filterState.filters, ...extraFilters }),
@@ -67,6 +68,12 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
   });
 
   useLastPageFallback(data, { page, pageSize, setPage });
+  // The text of an empty list follows the filters its answer was asked with, not the box: see `useAskedWithFilter`. The default
+  // state (the assets still in their database) is no filter, which is why the unfiltered text says "active".
+  const askedWithFilter = useAskedWithFilter(
+    Object.values({ ...filterState.filters, ...extraFilters }).some((value) => value !== undefined),
+    isPlaceholderData,
+  );
 
   // A selection belongs to the list it was made in: the rows of another filter are not on screen, so they must not be
   // changed unseen. Comparing the scope while rendering needs no effect.
@@ -136,7 +143,11 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
         rows={data?.items}
         isLoading={isLoading && !data}
         isError={isError}
-        emptyLabel={t(isColumns ? "assets.columns.empty" : "assets.tables.empty")}
+        emptyLabel={
+          askedWithFilter
+            ? t(isColumns ? "assets.columns.noMatches" : "assets.tables.noMatches")
+            : t(isColumns ? "assets.columns.empty" : "assets.tables.empty")
+        }
         sort={{ field: sortField, dir: sortDir, onToggle: toggleSort }}
         selection={{
           ids: selected,

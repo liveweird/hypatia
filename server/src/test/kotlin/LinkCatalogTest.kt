@@ -5,6 +5,7 @@ import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetList
 import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.DuplicateCandidate
+import ch.nokillswit.catalog.DuplicateCandidateServiceKey
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkList
 import ch.nokillswit.catalog.LinkProvenance
@@ -14,6 +15,8 @@ import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.LinkUpdateRequest
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
+import ch.nokillswit.infra.db.DatabaseKey
+import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.plugins.ProblemDetail
 import io.ktor.client.HttpClient
@@ -29,6 +32,8 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /** Links people enter between tables and columns, the links a database declares, and the duplicate candidates they settle. */
 class LinkCatalogTest {
@@ -402,6 +407,73 @@ class LinkCatalogTest {
         val rest = admin.candidates(db.id).items.single { it.dataType == "text" }
         assertEquals(setOf(bEmail.id, cEmail.id), rest.columns.map { it.id }.toSet(), "linked only to a column that is gone")
         assertEquals(emptyList(), rest.linkedIds)
+    }
+
+    @Test
+    fun `a group lists the columns that were counted, and no other database's or spelling's`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val tag = newTag()
+        fun tables(vararg columns: String) =
+            SchemaSnapshot(
+                "public",
+                tables = columns.mapIndexed { n, name -> TableSnapshot("t$n", columns = listOf(columnOf(name, "text"))) },
+            )
+        val (here, there) = admin.addDatabase() to admin.addDatabase()
+        admin.importSchemas(here.id, tables("zip_code$tag", "zip_code$tag", "zipcode$tag"))
+        admin.importSchemas(there.id, tables("zip_code$tag", "zip_code$tag"))
+
+        val inDatabase = admin.candidates(here.id).items.single()
+        assertEquals(3, inDatabase.count)
+        val tables = inDatabase.columns.map { it.path.substringBeforeLast('.') }
+        assertEquals(listOf("t0", "t1", "t2").map { "${here.name}.public.$it" }, tables)
+
+        val searched = admin.candidates(here.id, "&q=zip_code$tag").items.single()
+        assertEquals(2, searched.count)
+        assertEquals(listOf("zip_code$tag", "zip_code$tag"), searched.columns.map { it.name })
+    }
+
+    @Test
+    fun `a page of groups costs the statements of a page of one, and a group lists twenty columns at most`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val db = admin.addDatabase()
+        val tag = newTag()
+        // One group wider than a group lists, and three of two columns.
+        val tables = (1..23).map { n ->
+            val pairs = if (n <= 2) listOf("pair1", "pair2", "pair3").map { columnOf("${it}_$tag", "text") } else emptyList()
+            val columns = listOf(columnOf("wide_$tag", "text"), columnOf("id", "integer", false)) + pairs
+            TableSnapshot("t$n", columns = columns, keys = listOf(pkOf("t$n", "id")))
+        }
+        admin.importSchemas(db.id, SchemaSnapshot("public", tables = tables))
+        val wide = admin.assetAt(db.id, "${db.name}.public.t1.wide_$tag")
+        admin.addLink(LinkKind.DUPLICATES, wide.id, admin.assetAt(db.id, "${db.name}.public.t2.wide_$tag").id)
+
+        val page = admin.candidates(db.id)
+
+        assertEquals(listOf(23, 2, 2, 2), page.items.map { it.count })
+        assertEquals(listOf("wide_$tag"), page.items.take(1).map { it.name })
+        val listed = page.items.first().columns.map { it.path.split(".")[2] }
+        // The open columns come first, by path, and there are more than twenty of them: the linked pair is not listed.
+        val open = (3..23).map { "t$it" }.sorted()
+        assertEquals(open.take(20), listed)
+        assertEquals(emptyList(), page.items.first().linkedIds)
+        assertEquals(2, page.items[1].columns.size)
+
+        val service = application.attributes[DuplicateCandidateServiceKey]
+        val database = application.attributes[DatabaseKey]
+        suspend fun statements(pageSize: Int) = suspendTransaction(database) {
+            val transaction = TransactionManager.current()
+            val before = transaction.statementCount
+            val groups = service.list(null, db.id, PageRequest(1, pageSize, emptyList())).items.size
+            groups to transaction.statementCount - before
+        }
+        val (one, forOne) = statements(1)
+        val (four, forFour) = statements(4)
+        assertEquals(1, one)
+        assertEquals(4, four)
+        assertTrue(forOne > 0, "the statements of the page are counted")
+        assertEquals(forOne, forFour, "the number of statements does not grow with the number of groups")
     }
 
     @Test

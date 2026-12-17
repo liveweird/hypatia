@@ -68,11 +68,50 @@ describe("Tables page", () => {
     expect(within(row).getByText("PCI DSS")).toBeInTheDocument();
   });
 
+  test("an inherited classification is no tab stop of its row, and why it is outlined is text for a screen reader", async () => {
+    const user = userEvent.setup();
+    setup();
+    renderWithProviders(<Tables />, { route: "/tables" });
+    const row = (await screen.findByText("customers")).closest("tr")!;
+    expect(within(row).getByText("PCI DSS").closest(".mantine-Badge-root")).not.toHaveAttribute("tabindex");
+    expect(within(row).getByText("(Inherited from a level above)")).toBeInTheDocument();
+    // Tabbing through the page reaches the row's own link and goes on past the badge, and never stops on the badge.
+    const link = within(row).getByRole("link", { name: "customers" });
+    const badge = within(row).getByText("PCI DSS").closest(".mantine-Badge-root");
+    const visited: Element[] = [];
+    for (let stop = 0; stop < 60 && !visited.includes(link); stop += 1) {
+      await user.tab();
+      if (document.activeElement) visited.push(document.activeElement);
+    }
+    expect(visited).toContain(link);
+    await user.tab();
+    const after = document.activeElement!;
+    expect(after).not.toBe(link);
+    expect(after).not.toBe(badge);
+    expect(link.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(visited).not.toContain(badge);
+  });
+
   test("shows a spinner first, then the empty state when nothing matches", async () => {
     setup([], []);
     renderWithProviders(<Tables />, { route: "/tables" });
     expect(screen.getByRole("status")).toBeInTheDocument();
-    expect(await screen.findByText("No tables match.")).toBeInTheDocument();
+    expect(await screen.findByText("No active tables.")).toBeInTheDocument();
+  });
+
+  test("with a filter set, an empty list says that nothing matches it, not that there are no tables yet", async () => {
+    localStorage.setItem("hypatia.viewSettings.tables.filter.q", JSON.stringify("zed"));
+    setup([], []);
+    renderWithProviders(<Tables />, { route: "/tables" });
+    expect(await screen.findByText("No tables match these filters.")).toBeInTheDocument();
+    expect(screen.queryByText("No active tables.")).not.toBeInTheDocument();
+  });
+
+  test("a list of removed tables only is a filter too", async () => {
+    localStorage.setItem("hypatia.viewSettings.tables.filter.state", JSON.stringify("REMOVED"));
+    setup([], []);
+    renderWithProviders(<Tables />, { route: "/tables" });
+    expect(await screen.findByText("No tables match these filters.")).toBeInTheDocument();
   });
 
   test("a failed load shows the status in a red alert and no empty state", async () => {
@@ -82,7 +121,8 @@ describe("Tables page", () => {
     );
     renderWithProviders(<Tables />, { route: "/tables" });
     expect(await screen.findByText("Load failed (500)")).toBeInTheDocument();
-    expect(screen.queryByText("No tables match.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No active tables.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No tables match these filters.")).not.toBeInTheDocument();
   });
 
   test("clicking a header sorts by it, and again reverses", async () => {
@@ -197,5 +237,59 @@ describe("Tables page", () => {
     expect(await within(dialog).findByText(/no longer exists/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.getByText("1 selected")).toBeInTheDocument();
+  });
+  describe("an empty list says what its answer was asked with, not what the filter box holds now", () => {
+    function serveByText(answer: (q: string | null) => Response | Promise<Response>) {
+      const fetchMock = mockFetch([
+        { match: "/api/v1/assets", respond: (url) => answer(new URL(url, "http://x").searchParams.get("q")) },
+        { match: "/api/v1/databases", respond: { status: 200, body: page([]) } },
+        { match: "/api/v1/classifications", respond: { status: 200, body: { items: [] } } },
+      ]);
+      vi.stubGlobal("fetch", fetchMock);
+      return fetchMock;
+    }
+    const asked = (fetchMock: ReturnType<typeof serveByText>) =>
+      fetchMock.mock.calls.map(([url]) => new URL(String(url), "http://x")).filter((url) => url.pathname === "/api/v1/assets").map((url) => url.searchParams.get("q"));
+
+    test("a filter just cleared: the empty answer of the filter stays 'nothing matches' until the unfiltered one is there", async () => {
+      localStorage.setItem("hypatia.viewSettings.tables.filter.q", JSON.stringify("zed"));
+      localStorage.setItem("hypatia.viewSettings.tables.filtersOpen", "true");
+      let release!: () => void;
+      const unfiltered = new Promise<Response>((resolve) => {
+        release = () => resolve(jsonResponse(200, page([])));
+      });
+      const fetchMock = serveByText((q) => (q === "zed" ? jsonResponse(200, page([])) : unfiltered));
+      const user = userEvent.setup();
+      renderWithProviders(<Tables />, { route: "/tables" });
+      expect(await screen.findByText("No tables match these filters.")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Clear text filter" }));
+      expect(screen.queryByText("No active tables.")).not.toBeInTheDocument();
+      await waitFor(() => expect(asked(fetchMock)).toContain(null));
+      expect(screen.getByText("No tables match these filters.")).toBeInTheDocument();
+
+      release();
+      expect(await screen.findByText("No active tables.")).toBeInTheDocument();
+    });
+
+    test("a filter just typed: the empty answer of no filter stays as it was until the filtered one is there", async () => {
+      localStorage.setItem("hypatia.viewSettings.tables.filtersOpen", "true");
+      let release!: () => void;
+      const filtered = new Promise<Response>((resolve) => {
+        release = () => resolve(jsonResponse(200, page([])));
+      });
+      const fetchMock = serveByText((q) => (q === "zed" ? filtered : jsonResponse(200, page([]))));
+      const user = userEvent.setup();
+      renderWithProviders(<Tables />, { route: "/tables" });
+      expect(await screen.findByText("No active tables.")).toBeInTheDocument();
+
+      await user.type(screen.getByRole("textbox", { name: "Name or description" }), "zed");
+      expect(screen.queryByText("No tables match these filters.")).not.toBeInTheDocument();
+      await waitFor(() => expect(asked(fetchMock)).toContain("zed"));
+      expect(screen.getByText("No active tables.")).toBeInTheDocument();
+
+      release();
+      expect(await screen.findByText("No tables match these filters.")).toBeInTheDocument();
+    });
   });
 });

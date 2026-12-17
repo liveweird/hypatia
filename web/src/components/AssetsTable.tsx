@@ -164,6 +164,7 @@ export default function AssetsTable({
                     own={row.classifications}
                     inherited={row.inheritedClassifications}
                     fromColumns={row.columnClassifications}
+                    tabStops={false}
                   />
                 </Table.Td>
                 {isColumns && (

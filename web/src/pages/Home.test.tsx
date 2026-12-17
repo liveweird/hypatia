@@ -73,6 +73,19 @@ describe("Home page", () => {
     expect(localStorage.getItem("hypatia.viewSettings.columns.filter.classification")).toBe('["gdpr"]');
   });
 
+  test("why the latest import failed is reached with the keyboard, not only with the pointer", async () => {
+    serve(
+      overview({
+        recentSyncs: [{ databaseName: "billing", run: syncRun({ databaseId: 5, status: "FAILED", problem: "TIMED_OUT" }) }],
+      }),
+    );
+    renderPage();
+    const recent = await screen.findByRole("table", { name: "Latest imports" });
+    const badge = within(recent).getByText("Failed").closest<HTMLElement>(".mantine-Badge-root")!;
+    expect(badge).toHaveAttribute("tabindex", "0");
+    expect(badge).toHaveAccessibleDescription("The server did not answer in time.");
+  });
+
   test("zero shares do not divide by zero, and the removed note pluralises", async () => {
     serve(
       overview({
