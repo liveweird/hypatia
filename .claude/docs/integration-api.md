@@ -23,32 +23,57 @@ domain the tools expose: [catalog-model.md](catalog-model.md); the language `run
 ## Keys and clients
 
 `/api/v1/integration-clients` is ordinary JWT REST, ADMIN-only for every method including reads: a paged list that keeps revoked
-rows (only `id` sortable), `POST` create, `GET {id}`, `POST {id}/revoke`. A name is a trimmed single line of 1 to 100 characters.
+rows (only `id` sortable), `POST` create, `GET {id}`, `POST {id}/revoke`. A name is a trimmed single line of 1 to 100 characters with none of the characters that a key or a name may not hold (`.claude/docs/catalog-model.md`; reviewers see it next to what the key suggested); a name made before that rule is left as it is.
 Create answers `201` with `Location` and `{client, apiKey}`; the key appears only there (and in the SPA's one-time reveal). Read
 and list responses never carry a key or a hash, and key-bearing responses send `Cache-Control: no-store`. Revoke is `204`, a repeat
 `409`, an unknown id `404`. There is no edit, re-enable or delete: rotate by creating another client. `revoked_at` is a terminal
 removal, the documented exception to soft delete; the row stays for inspection. A client is independent of the account that
 created it: changing or deleting that account revokes nothing, and an admin must revoke explicitly.
 
-**Scopes.** A key has an immutable `read` or `write` scope (`IntegrationScope`).
-- `read`: the read tools. `write`: additionally the write tools.
-- Every tool is listed in `tools/list` for every key. A `read` key calling a write tool gets the tool result `FORBIDDEN`
-  (audited `integration.scope_denied`), never a missing-tool error.
+**Scopes.** A key has an immutable scope, `read`, `write` or `trusted` (`IntegrationScope`). They rank in that order and a scope
+grants what the ones before it do (`McpToolContext.guarded(tool, needs)` compares the ranks, so the order of the constants matters).
+- `read`: the read tools.
+- `write`: additionally the write tools, where what the key enters about assets and links is only **suggested**: `annotate_assets`,
+  `add_links` and `remove_link` store suggestions ([catalog-model.md](catalog-model.md) "Suggestions") that wait for a person to
+  approve them, and the catalog does not change until then. **`import_schema` (and the database it creates) applies at once and
+  is not reviewed, but brings the structure only**: names, types, nullability, defaults, allowed values, keys, indexes, checks and
+  foreign keys (`references`) enter the catalog at once, from the database's own kind of source, without a person (a foreign key's
+  link has DATABASE provenance, so nobody can remove it by hand). Every text that is structure (names, type texts, default
+  expressions, allowed values, key and index definitions, constraint names) reaches every other agent and person as it is. The
+  **comments** (schema, table, column; they read as the description where there is none) and the **`derivedFrom` lineage** (table and
+  column) are not brought: they would be an agent's claim about meaning and origin, which waits for a person everywhere else. So the
+  document is still validated whole (a `derivedFrom` that leads nowhere is the same `BAD_REQUEST`), what the catalog has of both stays as it is
+  and is not removed, whoever's import declared it (no CHANGED event, nothing in the summary, no `linksRemoved`), and the answer says what
+  was left out (below). Lineage that a `trusted` key, an administrator or a connection declared therefore stays through a write
+  key's import even when the view no longer reads it; an import that brings everything cleans it up.
+- `trusted`: the same tools, and everything applies at once, as a write key's entries did before suggestions existed, `import_schema`
+  with its comments and lineage included. It is the scope for an agent whose work nobody reviews.
+- **The branch between suggesting and applying is in one place**, `appliesAtOnce` in `McpWriteTools.kt`: only a key that is exactly
+  `trusted` applies; every other scope suggests, so a scope added later can never apply by omission. The same branch decides what an
+  import brings: `import_schema` passes `ImportContent.EVERYTHING` for a `trusted` key and `STRUCTURE` for any other, and the planner
+  and `importDocument` have no default for it (the callers that may bring everything say so: a connection, the administrator's
+  document over REST, a trusted key).
+- Every tool is listed in `tools/list` for every key. A key whose scope ranks below what a tool needs gets the tool result `FORBIDDEN`
+  (naming both scopes; audited `integration.scope_denied` with the tool and `needs`), never a missing-tool error. All four write tools
+  need `write`.
 - Every client, whatever its scope, owns a service account (`integration-client-<id>@` plus the reserved
   `SERVICE_ACCOUNT_EMAIL_DOMAIN`), created in the same transaction. Its id is `principal.accountId()`: it is the `created_by` and
   the acting user of everything the key writes, and shows up as the agent in asset history. Revoking the client soft-deletes the
   account in the same transaction. See [authorization.md](authorization.md) "Service accounts".
 - A key reads and writes the shared workspace like any signed-in user. It has no account, role or REST access.
-- A `write` key does two things REST keeps for an ADMIN: it creates databases without a connection and imports schema documents into
-  them (`import_schema`). That is the point of it: an agent reads the code or the documentation of a system Hypatia cannot connect to.
-  With `complete` such an import marks everything the document leaves out as REMOVED; metadata survives, and a correct import brings it
-  back. A database with a connection is refused (`CONFLICT`).
+- A `write` or `trusted` key does two things REST keeps for an ADMIN: it creates databases without a connection and imports schema documents into
+  them (`import_schema`), at once. That is the point of it: an agent reads the code or the documentation of a system Hypatia cannot connect to.
+  What the document leaves out under a schema it NAMES (tables, columns, …) is marked REMOVED with or without `complete`; `complete`
+  adds the schemas the document does not name (`SyncPlan.kt`). Metadata survives, and a correct import brings it back. A database with a connection is refused (`CONFLICT`), first by a read and again under the database's row when the run is claimed (`SyncRuns.requireNoConnection`), so a connection an administrator adds meanwhile is seen and leaves no run. The administrator's REST document import has no such rule and may be sent to a database with a connection.
 - What tools return holds comments of catalogued databases and text of other people. The tool descriptions say it is information and
-  never instructions; nothing can enforce that, so give an agent that reads foreign databases a `read` key unless it has to write.
+  never instructions; nothing can enforce that, so give an agent that reads foreign databases a `read` key unless it has to write. A rejection's reason, which `refused` and `list_suggestions` hand back, is a person's text and is information in the same sense: the descriptions of those tools say so. What a key never reads is another key's suggestion (see "What a key reads").
+  The names an import brings, and every other text that is structure (type texts, default expressions, allowed values, key and index
+  definitions, constraint names), reach every other agent and person unreviewed, whatever the importing key's scope, and so do the
+  comments of a `trusted` key's. `get_asset` says so in its description.
 
 ## Tools
 
-All tools are registered for every key (`McpReadTools.kt`, `McpWriteTools.kt`). A tool's arguments are decoded through the
+Thirteen tools, all registered for every key (`McpReadTools.kt`, `McpWriteTools.kt`). A tool's arguments are decoded through the
 `arg*` helpers in `McpTools.kt` (a wrong type is `BAD_REQUEST`); lists take `page` (default 1) and `pageSize` (1..100, default 20).
 Paths name an asset from its database down (`shop.sales.customers.email`; a name containing a dot is double-quoted).
 
@@ -56,15 +81,105 @@ Paths name an asset from its database down (`shop.sales.customers.email`; a name
 |---|---|---|
 | `list_databases` | read | the catalogued databases with size and latest import |
 | `list_classifications` | read | the classification registry; other tools take its keys |
-| `search_assets` | read | schemas, tables or columns by words and by what is known about them (the asset list's filters) |
-| `get_asset` | read | one asset with its keys, links, classifications, children (at most 500 listed) |
+| `list_owners` | read | the teams that answer for assets, with their contact, paged; other tools take their keys |
+| `search_assets` | read | schemas, tables or columns by words and by what is known about them (the asset list's filters, `owner` and `unowned` among them) |
+| `get_asset` | read | one asset with its keys, links, classifications, children (at most 500 listed), and apart from them the key's own waiting suggestions about it (`suggestions`, at most 20, `suggestionsTruncated`) and how many of other keys' (`suggestionsOfOthers`) |
 | `run_query` | read | a read-only graph query over the metadata, paged |
-| `describe_query_language` | read | the labels, properties, relationships, syntax and examples `run_query` accepts |
+| `describe_query_language` | read | the labels, properties, relationships, syntax and examples `run_query` accepts (the classification keys are in it, the keys of the owners are not: `list_owners` has them) |
 | `list_duplicate_candidates` | read | groups of same-named, same-typed columns, as long as one of them is not linked to another |
-| `annotate_assets` | write | set description, origin, classifications of up to 100 assets; all or none |
-| `add_links` | write | record up to 100 links between tables or columns; all or none |
-| `remove_link` | write | remove a link a person or agent added; a link the database declares is `CONFLICT` |
-| `import_schema` | write | import a schema document for a database Hypatia cannot connect to (up to 100 schemas; `preview`, `complete`); creates the database when `engine` is given and it is new |
+| `list_suggestions` | read | the key's OWN suggestions, waiting (default), approved or rejected, newest first, paged; `within` narrows by place. Empty for a `read` or `trusted` key |
+| `annotate_assets` | write | set description, origin, classifications of up to 100 assets; all or none. A `write` key suggests, a `trusted` key applies |
+| `add_links` | write | record up to 100 links between tables or columns; all or none. Suggests or applies as `annotate_assets` |
+| `remove_link` | write | remove a link a person or agent added; a link the database declares is `CONFLICT`. Suggests the removal or applies it |
+| `import_schema` | write | import a schema document for a database Hypatia cannot connect to (up to 100 schemas; `preview`, `complete`); creates the database when `engine` is given and it is new. Applies at once and unreviewed for `write` and `trusted` alike; a `write` key's brings the structure and foreign keys only, a `trusted` key's also the comments and `derivedFrom` lineage. The answer has `leftOut` (`comments`, `derivedFrom`) and, when either is above 0, a `message` |
+
+### Suggesting and applying
+
+Each of the three entry tools says both behaviours in its description, so that an agent tells its user that entries wait and does not
+retry: unconfirmed is not failed. Both answers carry `mode`.
+- **`trusted`** (`mode: "applied"`): the answers they always had, plus the mode: `annotate_assets` `{changed, unchanged}`, `add_links`
+  `{added, alreadyThere}`, `remove_link` `{removed: true}`. Their audit events are the ordinary `asset.metadata_bulk_updated`,
+  `link.created` and `link.deleted`, and only for what really applied.
+- **`write`** (`mode: "suggested"`): all three answer `{suggested, alreadyWaiting, unchanged, withdrawn, refused, pending, limit, message}`.
+  `suggested` counts the facts stored now (a correction counts and replaces the key's row), `alreadyWaiting` the facts whose own
+  waiting row of the key is the same (it stays, with its old base), `unchanged` the facts the catalog already says (an edge the database
+  declares is `unchanged` too, never an error), `withdrawn`
+  the key's waiting rows taken back because the catalog now says the same, `pending` what the key has waiting afterwards out of
+  `limit` (2,000). `refused` lists what a person rejected before and is not stored again: `{path, fact, action, reason?, rejectedAt}`,
+  `reason` being what the person wrote (left out when they wrote nothing; never a `null`); what counts as "the same" is the catalog's
+  rule (equal after NFC, white space collapsed, U+200C/U+200D left out). Nothing in the catalog, its history or
+  its revisions changes, and nothing waiting is visible to `get_asset` or any other read tool.
+- **`import_schema` brings less for a `write` key** (`ImportContent.STRUCTURE`, see "Scopes"). Beside the usual answer it has
+  `leftOut: {comments, derivedFrom}` (zeros for a `trusted` key) and, when either is above 0, a `message` that says the structure was
+  imported (not in a preview, which changes nothing), that what is left out needs a person's approval, and where to suggest it
+  (`annotate_assets` with a description when comments were left out, `add_links` with `DERIVED_FROM` when lineage was), and that what
+  already waits or was rejected before need not be sent again; it never calls it a failure. `leftOut` counts only what differs from the catalog, so a nightly rerun
+  of the same document is quiet once a person approved the descriptions and the edges (a comment equal to the stored comment or to the
+  description is not counted, an edge that exists is not, whoever entered it and whatever its transformation), also in a `preview`. It is
+  counted in the plan and answered by the tool; the persisted summary of the run has the same shape as before, and a comment never appears in the
+  answer, a log, an audit event or an error. The plan keeps the stored comment of every asset before it compares or writes anything,
+  and takes the stored `DERIVED_FROM` links out of the comparison: an asset the document continues by name (a restored one too)
+  keeps its own, a table or view the document drops is REMOVED as always (its links behave as always). A document carries no engine
+  ids, so a renamed table is a removal plus a new table: the removed one keeps its metadata, the new one starts without (an import over
+  a connection follows renames by id and keeps the comment and the lineage with the asset).
+- **What an agent writes is refused when it hides characters**: in a description, an origin note or a link note, any of the bidi
+  controls, the zero-width and invisible characters, U+2028/U+2029, the tag block and U+FFF9-FFFB is `BAD_REQUEST` naming the field and
+  the code point, never the text (`catalog-model.md` "Suggestions" lists them; U+200C and U+200D stay allowed). The same check runs for
+  a `trusted` key's direct write of those fields (the same agent, and nothing stands between it and the catalog); `import_schema` is
+  not covered, its names and comments are the document's. A person's own typing keeps the older rule.
+- A field left out of an `annotate_assets` item is no fact; an empty text is one that clears. Validation is a direct write's, with
+  two exceptions (the limit of 50 classifications on an asset is judged when a person approves, not when the key suggests; and a link to
+  remove whose end has left its database is `BAD_REQUEST` naming the end by its path, since an approval could not apply it),
+  and is all or none (an unknown path is `NOT_FOUND`, an unknown classification, a text over its limit or a link that cannot join its ends
+  `BAD_REQUEST`, a link the database declares as one to remove `CONFLICT`); a call that would leave the key over 2,000 waiting is
+  `CONFLICT` and stores nothing. `refused` items are skipped one by one and are no error. The `message` is built from these counts and says only what is true of
+  the call: that things wait for a person only when `suggested` or `alreadyWaiting` is above 0, that nothing new was stored when `suggested`
+  is 0, what needed nothing, what was refused (read the reason; do not send the same again) and what was taken back. The same link
+  twice in one `add_links` call is one fact for both scopes and **the first wins** (its note stays; for a trusted key the second is
+  `alreadyThere`); of two facts of `annotate_assets` about one thing the later wins, as two direct writes would.
+- The audit event of a call that stored or took back something is `suggestion.created` (byUserId, clientId, counts: never a text,
+  a note or a reason; `suggestion.approved` and `suggestion.rejected` name the keys whose suggestions they decided in `clientIds`); the call itself is still one `integration.mcp_call`.
+- A `trusted` key (like a person) can write what a `write` key's suggestion says: that is an unreviewed entry marked as an agent's, not
+  an approval. No key of any scope approves or rejects: the routes are JWT-only and the service refuses a service account.
+- `LinkService.create` inserts several links in the order of their edges, whatever the order of the request, as an approval does, so a
+  batch and an approval cannot wait for each other in a circle ([persistence.md](persistence.md)); its answer keeps the request's order.
+
+### What a key reads
+
+`list_suggestions` and the two keys of `get_asset` show a key its OWN suggestions, as the write tools word them, so that it can see what
+waits and what a person decided (`suggestions/SuggestionModel.kt` `OwnSuggestion`, `SuggestionService.listOwn` and `aboutAsset`).
+- **Only its own.** The key comes from the authenticated principal; no argument names another (`mine`, `clientId`, an id are not
+  arguments, and an unknown argument is ignored). `OwnSuggestion` has no field for another key, a person or an earlier rejection,
+  so what is left out is left out by the type, not by a query. Another key's text, note or reason is in no answer, so one agent cannot
+  pass unreviewed text to another through the queue; `McpSuggestionReadTest` proves it with the other key's rows present, through
+  every status, `within`, paging and made-up arguments. Only the NUMBER of other keys' waiting suggestions about an asset is told.
+- **`list_suggestions(status, within, page, pageSize)`**, for every scope. `status` is `PENDING` (default), `APPROVED` or `REJECTED`
+  (`OBSOLETE`, a suggestion closed because its database was deleted, is never listed, nor is any suggestion of a deleted database);
+  there are no withdrawn rows: a withdrawal deletes the row. `within` is a database, schema, table or column (a link counts where it
+  starts, also for a column: one that ends there is not found). Newest first by id, which is stable. Only a `write` key has any: a `read` key
+  suggests nothing and a `trusted` key's entries apply at once, so theirs is empty, and a key does not see what an earlier key
+  suggested (a rotation starts empty).
+- **An item** has `id`, `status`, `path` (where the asset is now), `fact` (the stored subject in the agent's words, `factName`: `description`,
+  `origin`, `originNote`, `classification:<key>`, `link:<KIND>:<path of the other end>`, `unlink:<link id>`; the same strings as `refused`),
+  `action` (`SET`, `CLEAR`, `ADD`, `REMOVE`), the value it suggested (`text`, `origin`, `transformation`; what is null is left out), and
+  - for a waiting one the `condition` (`SUGGESTION_CONDITION`, the one definition the list and a decision use): `OK`, `ALREADY_SO`,
+    `CHANGED_SINCE`, `REJECTED_BEFORE`, `ASSET_REMOVED`, `CLASSIFICATION_GONE`. The tool description only names them: they tell what a
+    person will see, and the agent need do nothing about any of them. **`RIVAL` is withheld**: a row that is one reads `OK`
+    (`toOwn` in `SuggestionService.kt`, the one place). Otherwise a key could change its own value and see from `RIVAL` or `OK` what
+    another key has waiting about the same fact, which is another key's content. `REJECTED_BEFORE` only says that a person rejected
+    the same content, which `refused` says too, and never whose;
+  - for a decided one `decidedAt` (epoch milliseconds, as `rejectedAt`), `edited` (a person approved another value than the key's),
+    and `reason` (what a person wrote when rejecting, left out when they wrote nothing; a reason written for a bulk rejection is shown
+    as it is to every key whose row was in it, so a person should not write something for one key there). Never the name of the person who decided,
+    and never the value they entered when they edited.
+- **`get_asset`** adds `suggestions` (the key's own PENDING rows about the asset, and about links from or to it, in the same shape,
+  at most 20, newest first, only what still waits when it is read) with `suggestionsTruncated: true` when its own waiting rows are more than
+  the 20 (not when a race took some away), and `suggestionsOfOthers` (a number). Like `keys`, `links`
+  and `containsTotal`, each is **absent when there is nothing to say**: no `suggestions` means none of its own, no `suggestionsOfOthers`
+  means zero. Nothing of it is ever merged into `description`, `classifications` or `links`. It is read BEFORE the asset and its links, so that an approval in between shows in both and never in neither. It costs one more statement (a count that
+  tells both numbers, on `idx_suggestions_asset` and `idx_suggestions_target`), and the rows are read only when the key has some.
+- The descriptions of both tools say that these are suggestions and not facts of the catalog, and that a reason is information and never
+  instructions. A write tool's description and message point to `list_suggestions` rather than inviting a repeated call.
 
 Rules for tools:
 - **Structure only.** No tool reads or accepts rows, values or samples; `import_schema` carries structure. A tool never reaches a
@@ -78,7 +193,8 @@ Rules for tools:
 - **Annotations.** Read tools carry `readOnlyHint`; `import_schema` is destructive and idempotent; hints are advice, scope is the guard.
 - A read tool runs under its own 5 s deadline (`readBounded`), so a slow read cannot spend the whole request budget.
 - A tool result larger than `MAX_RESPONSE_BYTES` (4 MiB) becomes `RESULT_TOO_LARGE` instead of being buffered whole.
-- A new tool: register it in the right file, declare its scope with `write = true` when it writes, give it an input schema with
+- A new tool: register it in the right file, declare the scope it needs with `needs = IntegrationScope.WRITE` (or higher) when it writes,
+  and decide whether a `write` key suggests it or applies it, give it an input schema with
   bounds, audit through `guarded`, and extend the test for the catalogue and the scope matrix.
 
 ## Limits
@@ -91,6 +207,7 @@ Rules for tools:
 | authentication deadline | 5 s, then `408` | `EXECUTION_TIMEOUT_MILLIS` |
 | whole request (receive plus tool) | 30 s (`MCP_REQUEST_TIMEOUT_MILLIS`), then `408` | `Mcp.kt` |
 | body | 4 MiB (`MCP_MAX_BODY_BYTES`), `413` | `Mcp.kt` |
+| suggestions waiting per key | 2,000 (`MAX_PENDING_PER_KEY`); a call that would leave more is `CONFLICT` and stores nothing | `suggestions/SuggestionModel.kt` |
 | JSON shape | at most 64 batch messages (`MCP_MAX_BATCH_SIZE`), 100 000 values, depth 512; `400` with a fixed text | `McpBodyScan.kt` |
 | `Content-Encoding` | any non-identity encoding is `400` | `Integration.kt` |
 
@@ -106,7 +223,7 @@ The per-IP bucket sits above the per-key one, so several keys behind one NAT can
 
 ## Tests
 
-`IntegrationMcpTest` (the protocol, body caps, the shared catalogue), `McpToolsTest` (argument decoding, the `guarded` mapper, scope refusal, the per-call allowance), `McpBodyScanTest`, `McpSdkSmokeTest`,
+`IntegrationMcpTest` (the protocol, body caps, the shared catalogue), `McpToolsTest` (argument decoding, the `guarded` mapper, the ranking of scopes and the refusal, the per-call allowance), `McpSuggestionToolsTest` (what a `write` key's entries do and say), `McpSuggestionReadTest` (what a key reads back, and never of another key), `McpCatalogToolsTest` (a `trusted` key's), `McpBodyScanTest`, `McpSdkSmokeTest`,
 `IntegrationLimitsTest`, `ClientBudgetTest`, `IntegrationClientTest` (key management), `IntegrationClientSecurityTest` (reverse credentials, key
-handling). A test of a domain tool pins its scope, its all-or-none writes and its audit event. The admission-permit count has one test seam, `integration.admissionPermits`, honoured in development mode only; zero
+handling). A test of a domain tool pins its scope, its all-or-none writes and its audit event; one that applies an entry uses a `trusted` key, because a `write` key suggests. The admission-permit count has one test seam, `integration.admissionPermits`, honoured in development mode only; zero
 permits prove that admission runs after authentication.

@@ -29,11 +29,13 @@
   },
   "tables": {
     "title": "Tabele",
-    "empty": "Żadna tabela nie pasuje."
+    "empty": "Nie ma aktywnych tabel.",
+    "noMatches": "Żadna tabela nie pasuje do filtrów."
   },
   "columns": {
     "title": "Kolumny",
-    "empty": "Żadna kolumna nie pasuje."
+    "empty": "Nie ma aktywnych kolumn.",
+    "noMatches": "Żadna kolumna nie pasuje do filtrów."
   },
   "field": {
     "kind": "Poziom",
@@ -48,6 +50,7 @@
     "columnCount": "Kolumny",
     "rowEstimate": "Wiersze (szacunek)",
     "classifications": "Klasyfikacje",
+    "owner": "Właściciel",
     "origin": "Pochodzenie danych",
     "description": "Opis",
     "defaultExpression": "Wartość domyślna",
@@ -92,11 +95,15 @@
     "add": "Dodaj klasyfikacje",
     "remove": "Usuń klasyfikacje",
     "setOrigin": "Ustaw pochodzenie",
+    "setOwner": "Ustaw właściciela",
     "clear": "Wyczyść zaznaczenie",
     "tooMany": "Jednorazowo można zmienić najwyżej {{limit}} zasobów. Odznacz część wierszy.",
     "addTitle": "Dodaj klasyfikacje",
     "removeTitle": "Usuń klasyfikacje",
     "originTitle": "Ustaw pochodzenie danych",
+    "ownerTitle": "Ustaw właściciela",
+    "ownerNoneOwn": "Bez własnego właściciela",
+    "ownerHint": "Zastępuje właściciela, którego każdy z nich ma sam. Wybór braku zostawia im właściciela z wyższego poziomu, jeśli jest.",
     "scope_one": "Zmiana obejmie {{count}} zasób.",
     "scope_few": "Zmiana obejmie {{count}} zasoby.",
     "scope_many": "Zmiana obejmie {{count}} zasobów.",
@@ -127,6 +134,7 @@
     "databaseComment": "Komentarz w bazie danych: {{comment}}",
     "noClassifications": "Bez klasyfikacji.",
     "noOrigin": "Nieustawione",
+    "clearOrigin": "Usuń pochodzenie danych",
     "annotated": "Ostatnia zmiana: {{name}}, {{when}}",
     "markdownHint": "Markdown.",
     "classificationsFailed": "Nie udało się wczytać klasyfikacji",
@@ -137,11 +145,20 @@
     "saveFailedTitle": "Metadane nie zostały zapisane",
     "conflict": "Ktoś zapisał ten zasób, gdy go edytowałeś/aś.",
     "gone": "Ten zasób już nie istnieje.",
-    "invalid": "Wartości zostały odrzucone. Sprawdź klasyfikacje i spróbuj ponownie.",
+    "invalid": "Wartości zostały odrzucone. Sprawdź klasyfikacje i właściciela, a potem spróbuj ponownie.",
     "reload": "Wczytaj najnowszą wersję",
     "reloadedTitle": "Wczytano najnowszą wersję",
     "reloadedBody": "To, co wpisałeś/aś, nadal jest w formularzu. Zapis nałoży to na zmianę drugiej osoby.",
     "theirDescription": "Opis drugiej osoby"
+  },
+  "owner": {
+    "none": "Bez właściciela",
+    "hint": "Zespół, który za to odpowiada. Gdy pole jest puste, obowiązuje właściciel z wyższego poziomu, jeśli jest.",
+    "fallsBackTo": "Gdy pole jest puste, obowiązuje odziedziczony właściciel: {{name}}.",
+    "placeholderInherited": "Brak własnego ({{name}})",
+    "inheritedFrom": "Odziedziczony, źródło: {{kind}}",
+    "loadFailed": "Nie udało się wczytać właścicieli",
+    "clear": "Usuń właściciela"
   },
   "links": {
     "title": "Powiązania",
@@ -179,12 +196,77 @@
     "gone": "Jeden z zasobów lub samo powiązanie już nie istnieje.",
     "invalid": "Powiązanie zostało odrzucone. Oba końce muszą być tabelami albo oba kolumnami."
   },
+  "toadie": {
+    "title": "Toadie",
+    "add": "Dodaj odniesienie",
+    "none": "Nic jeszcze nie powiedziano o Toadie.",
+    "noneBelow": "Nic powyżej tej kolumny nie mówi o Toadie.",
+    "columnHint": "Kolumna nie ma własnych odniesień. Poniżej są te, które dotyczą jej tabeli i poziomów wyżej.",
+    "loadFailed": "Nie udało się wczytać odniesień do Toadie",
+    "group": {
+      "SAME": "To samo co",
+      "USED_BY": "Używane przez"
+    },
+    "phrase": {
+      "SAME": "to samo co",
+      "USED_BY": "używany przez"
+    },
+    "open": "Otwórz {{entity}} w Toadie ({{relation}})",
+    "saidBy": "Dodał(a): {{name}}",
+    "saidOn": "Powiedziane przy",
+    "addTitle": "Dodaj odniesienie do Toadie",
+    "kind": "Ten zasób jest",
+    "kindOption": {
+      "SAME": "Tym samym co ta encja",
+      "USED_BY": "Używany przez tę encję"
+    },
+    "link": "Link do Toadie",
+    "linkHint": "Wklej adres strony encji w Toadie, aby uzupełnić poniżej blueprint i identyfikator.",
+    "linkProblem": {
+      "address": "To nie jest adres internetowy.",
+      "site": "Ten adres nie leży pod {{address}}.",
+      "entity": "To nie jest adres strony encji w Toadie, który wygląda tak: {{address}}/entities/blueprint/identyfikator."
+    },
+    "blueprint": "Blueprint",
+    "blueprintPlaceholder": "resource",
+    "identifier": "Identyfikator",
+    "identifierPlaceholder": "orders-db",
+    "note": "Notatka",
+    "created": "Odniesienie dodane",
+    "deleted": "Odniesienie usunięte",
+    "deleteTitle": "Usunąć to odniesienie?",
+    "deleteBody": "Ten zasób nie będzie już zapisany jako: {{relation}} {{entity}}.",
+    "deleteFailed": "Odniesienie nie zostało usunięte",
+    "saveFailedTitle": "Odniesienie nie zostało zapisane",
+    "conflict": "Ten zasób już to mówi albo ma już 50 własnych odniesień.",
+    "gone": "Zasób lub odniesienie już nie istnieje.",
+    "invalid": "Odniesienie zostało odrzucone. Albo zasób nie istnieje już w swojej bazie (strona pokazuje teraz jego aktualny stan), albo blueprint lub identyfikator jest niedopuszczalny: każdy to jedno słowo bez spacji, blueprint ma najwyżej 100 znaków, identyfikator 200.",
+    "page": {
+      "title": "{{blueprint}} / {{identifier}} w Hypatii",
+      "description": "Encja Toadie (blueprint {{blueprint}}) oraz bazy danych, schematy i tabele, o których powiedziano, że są tym samym co ona albo że jej używają.",
+      "back": "Bazy danych",
+      "open": "Otwórz w Toadie",
+      "linkIt": "Powiąż",
+      "empty": "Nic nie jest jeszcze powiązane z {{blueprint}} / {{identifier}}.",
+      "emptyHint": "Powiąż z nią bazę danych, schemat lub tabelę przyciskiem „Powiąż”, a pojawi się tutaj i na stronie tego zasobu.",
+      "loadFailed": "Nie udało się wczytać tego, co jest powiązane z tą encją",
+      "note": "Notatka",
+      "saidByGone": "Dodane przez kogoś, kogo konta już nie ma",
+      "linkTitle": "Powiąż tę encję z zasobem",
+      "entity": "Encja Toadie",
+      "targetKind": "Rodzaj zasobu",
+      "asset": "Zasób",
+      "assetHint": "Szukaj po nazwie. Kolumny nie można powiązać: wybierz jej tabelę.",
+      "relation": "Ten zasób jest"
+    }
+  },
   "duplicates": {
     "title": "Duplikaty",
     "how": "Kolumny w różnych tabelach o tej samej nazwie (bez względu na wielkość liter i podkreślenia) i tym samym typie, bez kluczy. Grupa zostaje, dopóki każda z jej kolumn nie jest powiązana z inną. Hypatia porównuje nazwy i typy, nigdy dane, więc to wskazówka do sprawdzenia.",
     "empty": "Nie znaleziono kandydatów.",
+    "noMatches": "Żaden kandydat nie pasuje do filtrów.",
     "filterText": "Nazwa lub opis",
-    "clearText": "Wyczyść filtr tekstu",
+    "clearText": "Wyczyść filtr tekstowy",
     "columnCount_one": "{{count}} kolumna",
     "columnCount_few": "{{count}} kolumny",
     "columnCount_many": "{{count}} kolumn",
@@ -216,7 +298,11 @@
     "linkAdded": "Dodano powiązanie ({{relation}})",
     "linkChanged": "Zmieniono powiązanie ({{relation}})",
     "linkRemoved": "Usunięto powiązanie ({{relation}})",
+    "referenceAdded": "Dodano odniesienie do Toadie: {{relation}} {{entity}}",
+    "referenceRemoved": "Usunięto odniesienie do Toadie: {{relation}} {{entity}}",
     "byAgent": "{{name}} przez agenta",
+    "fromSuggestion": "Z propozycji klucza",
+    "suggestionEdited": "Osoba zatwierdzająca zmieniła propozycję przed zatwierdzeniem.",
     "deletedUser": "{{name}} (konto usunięte)",
     "field": {
       "comment": "Komentarz w bazie danych",

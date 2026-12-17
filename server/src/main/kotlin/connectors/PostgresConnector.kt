@@ -4,7 +4,11 @@ import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.KeyKind
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.catalog.TlsMode
+import org.postgresql.util.GT
+import org.postgresql.util.PSQLException
+import org.postgresql.util.PSQLState
 import org.slf4j.LoggerFactory
+import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.sql.Connection
@@ -12,6 +16,8 @@ import java.sql.DriverManager
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.util.Properties
+import java.util.logging.Level
+import java.util.logging.Logger
 import javax.net.ssl.SSLException
 
 /**
@@ -22,6 +28,11 @@ import javax.net.ssl.SSLException
 class PostgresConnector : SchemaConnector {
     private val logger = LoggerFactory.getLogger(javaClass)
     override val engine = DatabaseEngine.POSTGRESQL
+
+    init {
+        // Through java.util.logging, which nothing here reads, the driver writes the host of a certificate it refused to stderr.
+        DRIVER_LOG.level = Level.OFF
+    }
 
     override fun test(target: ConnectionTarget): ServerFacts = connected(target) { connection ->
         val schemas = connection.schemas(target, ReadCounter())
@@ -62,11 +73,18 @@ class PostgresConnector : SchemaConnector {
                 block(connection).also { connection.rollback() }
             }
         } catch (e: SQLException) {
-            throw ConnectorException(e.problem(), NEEDS_TLS.takeIf { e.sqlState == CONNECTION_REJECTED }, e)
+            throw e.toConnectorException(target)
         }
     }
 
     private fun open(target: ConnectionTarget): Connection {
+        val database = URLEncoder.encode(target.databaseName, Charsets.UTF_8)
+        val url = "jdbc:postgresql://${urlHost(driverHost(target.host))}:${target.port}/$database"
+        return DriverManager.getConnection(url, properties(target))
+    }
+
+    /** What the driver is given, apart from the address: internal so that a test can see what reaches it. */
+    internal fun properties(target: ConnectionTarget): Properties {
         val properties = Properties().apply {
             setProperty("user", target.username)
             setProperty("password", target.password)
@@ -78,20 +96,24 @@ class PostgresConnector : SchemaConnector {
             setProperty("gssEncMode", "disable")
             // What one fetch may bring into memory; honest rows are far below it, their long texts are cut by the server.
             setProperty("maxResultBuffer", "32M")
-            // A server may ask for the password in clear text. Only one whose certificate was checked gets it that way (LDAP does).
-            if (target.tls != TlsMode.VERIFIED) setProperty("requireAuth", "!password")
+            // Only the ways to sign in that use the password, and no other the driver knows (GSS and SSPI would use what this machine
+            // happens to hold). A server may ask for the password in clear text (LDAP does): only one whose certificate was checked gets
+            // it that way, or one an administrator allowed it for; the others only get a proof (SCRAM, MD5).
+            setProperty("requireAuth", if (target.mayHandOverPassword) "$PROVING_AUTH,password" else PROVING_AUTH)
             when (target.tls) {
                 TlsMode.DISABLED -> setProperty("sslmode", "disable")
                 TlsMode.REQUIRED -> setProperty("sslmode", "require")
                 TlsMode.VERIFIED -> {
+                    // The driver checks the name after the handshake too, and ServerTrust already asked for it during it.
                     setProperty("sslmode", "verify-full")
-                    // The JVM's trust store, not a file in the server account's home directory.
-                    setProperty("sslfactory", "org.postgresql.ssl.DefaultJavaSSLFactory")
+                    // ServerTrust judges the certificate, not a file in the server account's home directory. The one text of its
+                    // argument is all the factory is given: a class that took the properties would be given the password.
+                    setProperty("sslfactory", PostgresTrustFactory::class.java.name)
+                    setProperty("sslfactoryarg", ServerTrust.handOver(target.trustedCertificates))
                 }
             }
         }
-        val database = URLEncoder.encode(target.databaseName, Charsets.UTF_8)
-        return DriverManager.getConnection("jdbc:postgresql://${urlHost(target.host)}:${target.port}/$database", properties)
+        return properties
     }
 
     private fun Connection.version(): String = createStatement().use { statement ->
@@ -113,6 +135,8 @@ class PostgresConnector : SchemaConnector {
     }
 
     private companion object {
+        /** Held: java.util.logging keeps a logger only weakly, and the level of one that is collected is lost. */
+        val DRIVER_LOG: Logger = Logger.getLogger("org.postgresql")
         const val ATTEMPTS = 3
         const val INTERNAL_ERROR = "XX000"
         const val CONNECT_SECONDS = 10
@@ -135,14 +159,73 @@ private const val SENT_EXPRESSION = SchemaLimits.MAX_EXPRESSION + 1
 /** A view's query of more characters is left alone. */
 private const val MAX_RULE = 1_000_000
 
-/** The driver's state when the server has no TLS, or asks for a way to sign in that `requireAuth` forbids. */
+/** The driver's state when it turns a server away: no TLS where asked for, a way to sign in `requireAuth` forbids, a failed proof. */
 private const val CONNECTION_REJECTED = "08004"
-private const val NEEDS_TLS = "The server offers no TLS, or asks for the password in clear text, which only a verified connection allows"
+private const val NO_TLS = "The server offers no TLS"
+private const val SERVER_PROOF_FAILED =
+    "The server could not prove that it knows the password, which is what a server in the place of the right one would do"
+private const val SIGN_IN_REFUSED = "The server did not go on with signing in: what it answered is not what Hypatia can use"
+private const val UNSUPPORTED_SIGN_IN = "The server asks for a way of signing in with a password that Hypatia does not use"
 
-private fun SQLException.problem(): ConnectionProblem {
+/** What `requireAuth` lets through without handing the password over: SCRAM and MD5 prove it, and `none` is a server that asks for none. */
+private const val PROVING_AUTH = "scram-sha-256,md5,none"
+
+/**
+ * Whether the driver itself turned a server away, with this of its own sentences. The driver translates them, so they are the
+ * driver's translation of its key and never English. Only the whole message counts, and only where no server's error is behind it
+ * (that one carries the server's words): a server can put its words in a SCRAM message, in an error, anywhere, but not in a sentence
+ * that is compared whole.
+ */
+private fun SQLException.isDriverSentence(key: String) =
+    this is PSQLException && serverErrorMessage == null && cause == null && sqlState == CONNECTION_REJECTED && message == GT.tr(key)
+
+private fun SQLException.refusedByRequireAuth() = isDriverSentence("Authentication method is not allowed by requireAuth")
+
+private fun SQLException.refusedForNoTls() = isDriverSentence("The server does not support SSL.")
+
+/** The driver checked what the server sent as the proof of the password and it was not right: the strongest sign of an impostor. */
+private fun SQLException.failedServerProof() =
+    this is PSQLException && sqlState == CONNECTION_REJECTED && serverErrorMessage == null &&
+        cause?.javaClass?.simpleName == "ScramInvalidServerSignatureException"
+
+private fun SQLException.rejectionDetail(): String? = when {
+    sqlState != CONNECTION_REJECTED -> null
+    refusedForNoTls() -> NO_TLS
+    failedServerProof() -> SERVER_PROOF_FAILED
+    else -> SIGN_IN_REFUSED
+}
+
+/**
+ * The driver's own check of the host name, which comes after the handshake and has no cause: its whole sentence, as it translates it.
+ * It names its verifier by the literal `PgjdbcHostnameVerifier` (what it writes when none was chosen), which is not the name of the class,
+ * `PGjdbcHostnameVerifier`: comparing with the class never matches.
+ */
+internal fun SQLException.refusedItsHostName(host: String) =
+    this is PSQLException && serverErrorMessage == null && cause == null && sqlState == PSQLState.CONNECTION_FAILURE.state &&
+        message == GT.tr("The hostname {0} could not be verified by hostnameverifier {1}.", host, DRIVER_VERIFIER)
+
+private const val DRIVER_VERIFIER = "PgjdbcHostnameVerifier"
+
+/**
+ * [host] as the driver has to be told it. It compares an IPv6 address as text with the long form that Java writes the certificate's in,
+ * so `::1` would never be the host of any certificate. A literal is not looked up, and the address stays the same one.
+ */
+internal fun driverHost(host: String): String = if (':' in host) InetAddress.getByName(host).hostAddress else host
+
+private fun SQLException.toConnectorException(target: ConnectionTarget): ConnectorException = when {
+    !refusedByRequireAuth() -> ConnectorException(problem(target), rejectionDetail(), this)
+    // The password was asked for as it is.
+    !target.mayHandOverPassword -> ConnectorException(ConnectionProblem.PASSWORD_WITHHELD, cause = this)
+    else -> ConnectorException(ConnectionProblem.AUTHENTICATION_FAILED, UNSUPPORTED_SIGN_IN, this)
+}
+
+private fun SQLException.problem(target: ConnectionTarget): ConnectionProblem {
     val causes = generateSequence<Throwable>(this) { it.cause }.toList()
     val state = sqlState.orEmpty()
+    val certificate = certificateProblem()
     return when {
+        certificate != null -> certificate
+        refusedItsHostName(driverHost(target.host)) -> ConnectionProblem.CERTIFICATE_OTHER_HOST
         causes.any { it is SSLException } -> ConnectionProblem.TLS_FAILED
         causes.any { it is SocketTimeoutException } || state == "57014" -> ConnectionProblem.TIMED_OUT
         state.startsWith("28") -> ConnectionProblem.AUTHENTICATION_FAILED

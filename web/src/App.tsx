@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components -- the route tree lives beside the shell it mounts, and tests build a router from it */
 import { lazy, Suspense, useState } from "react";
-import { Anchor, AppShell, Box, Burger, Group, NavLink, ScrollArea, Text } from "@mantine/core";
+import { Anchor, AppShell, Badge, Box, Burger, Group, NavLink, ScrollArea, Text } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import {
   createBrowserRouter,
@@ -20,6 +20,7 @@ import LoadingBlock from "./components/LoadingBlock";
 import UserMenu from "./components/UserMenu";
 import VersionStamp from "./components/VersionStamp";
 import ErrorBoundary, { RouteErrorBoundary } from "./components/ErrorBoundary";
+import { usePendingSuggestionCount } from "./hooks/usePendingSuggestionCount";
 import { activeNavPath, sectionsFor, type NavLeaf } from "./utils/navigation";
 import classes from "./theme.module.css";
 
@@ -31,9 +32,12 @@ const Tables = lazy(() => import("./pages/Tables"));
 const Columns = lazy(() => import("./pages/Columns"));
 const AssetPage = lazy(() => import("./pages/AssetPage"));
 const Duplicates = lazy(() => import("./pages/Duplicates"));
+const Suggestions = lazy(() => import("./pages/Suggestions"));
 const Graph = lazy(() => import("./pages/Graph"));
 const Query = lazy(() => import("./pages/Query"));
 const Classifications = lazy(() => import("./pages/Classifications"));
+const Owners = lazy(() => import("./pages/Owners"));
+const ToadieEntity = lazy(() => import("./pages/ToadieEntity"));
 const Login = lazy(() => import("./pages/Login"));
 const SsoCallback = lazy(() => import("./pages/SsoCallback"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
@@ -68,9 +72,16 @@ function Shell() {
     sections.flatMap((section) => section.items),
   );
 
+  // What waits for a decision: no badge at zero, and none while it is unknown (a failed count is never an error).
+  const pendingSuggestions = usePendingSuggestionCount();
+  const countOf = (leaf: NavLeaf) => (leaf.badge === "pendingSuggestions" ? pendingSuggestions : 0);
+
   const renderLeaf = (leaf: NavLeaf) => {
     const active = leaf.to === activeTo;
     const Icon = leaf.icon;
+    const count = countOf(leaf);
+    // What the badge says: a hundred and more read 99+. The name of the link says the same, so that what is seen is in what is heard.
+    const shown = count > 99 ? "99+" : String(count);
     return (
       <NavLink
         key={leaf.to}
@@ -78,7 +89,18 @@ function Shell() {
         to={leaf.to}
         active={active}
         aria-current={active ? "page" : undefined}
-        label={t(leaf.label)}
+        // WCAG 2.5.3 (axe: label-content-name-mismatch): the words of the visible text, "Suggestions 12", are in the name in that order,
+        // so the name is the label, the number the badge shows, and what the number counts. The space after the label is there because
+        // the label and the badge are two boxes: without it the visible text reads "Suggestions12", one word that no name contains.
+        aria-label={count > 0 ? t("appShell.nav.waiting", { label: t(leaf.label), n: shown }) : undefined}
+        label={count > 0 ? `${t(leaf.label)} ` : t(leaf.label)}
+        rightSection={
+          count > 0 ? (
+            <Badge size="sm" color="orange" circle={count < 10} aria-hidden>
+              {shown}
+            </Badge>
+          ) : undefined
+        }
         leftSection={<Icon size={18} stroke={1.5} />}
         onClick={close}
       />
@@ -97,7 +119,15 @@ function Shell() {
         </a>
         <Group h={48} px="md" justify="space-between" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
-            <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
+            <Burger
+              opened={opened}
+              onClick={toggle}
+              hiddenFrom="sm"
+              size="sm"
+              aria-label={t("appShell.menu")}
+              aria-expanded={opened}
+              aria-controls="app-menu"
+            />
             <Anchor component={RouterLink} to="/" underline="never" c="inherit">
               <Group gap="sm" wrap="nowrap">
                 <BrandLogo />
@@ -114,7 +144,7 @@ function Shell() {
         </Group>
       </AppShell.Header>
 
-      <AppShell.Navbar p="xs">
+      <AppShell.Navbar id="app-menu" p="xs" data-closed={!opened || undefined}>
         {/* The link list scrolls when it outgrows the viewport; the version stamp stays pinned. */}
         <AppShell.Section grow component={ScrollArea} type="hover" scrollbarSize={6} offsetScrollbars>
           {sections.map((section) => (
@@ -184,9 +214,15 @@ export const appRoutes = createRoutesFromElements(
         <Route path="columns" element={<Columns />} />
         <Route path="assets/:id" element={<AssetPage />} />
         <Route path="duplicates" element={<Duplicates />} />
+        <Route path="suggestions" element={<Suggestions />} />
         <Route path="graph" element={<Graph />} />
         <Route path="query" element={<Query />} />
         <Route path="classifications" element={<Classifications />} />
+        <Route path="owners" element={<Owners />} />
+        {/* A PUBLIC, STABLE ADDRESS: Toadie shows `<hypatia>/toadie/<blueprint>/<identifier>` on its own entity pages (a calculated
+            property), so renaming this path breaks every one of them. Guarded by e2e/tests/toadie-entity.spec.ts; web/CLAUDE.md
+            "The page Toadie opens". The page decodes the two parts itself, once (toadieEntityOfPath). */}
+        <Route path="toadie/:blueprint/:identifier" element={<ToadieEntity />} />
         <Route path="users" element={<Users />} />
         <Route path="users/new" element={<CreateUser />} />
         <Route path="users/:id/edit" element={<EditUser />} />

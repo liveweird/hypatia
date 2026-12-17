@@ -6,6 +6,7 @@ import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.authz.requireAdmin
 import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.catalog.DatabasesResource
+import ch.nokillswit.catalog.auditedWhenUnreadable
 import ch.nokillswit.infra.paging.SortField
 import ch.nokillswit.infra.paging.parsePaging
 import io.ktor.http.HttpHeaders
@@ -34,7 +35,9 @@ fun Application.configureSyncRoutes() {
                 val caller = call.caller()
                 requireAdmin(caller)
                 val request = call.receive<SyncRequest>()
-                val run = sync.start(route.parent.id, request.preview, caller.userId).orNotFound("Database")
+                val run = auditedWhenUnreadable(caller.userId, route.parent.id) {
+                    sync.start(route.parent.id, request.preview, caller.userId)
+                }.orNotFound("Database")
                 auditImport(caller.userId, run)
                 call.response.header(
                     HttpHeaders.Location,
@@ -50,9 +53,13 @@ fun Application.configureSyncRoutes() {
             post<DatabasesResource.Id.SchemaDocument> { route ->
                 val caller = call.caller()
                 requireAdmin(caller)
-                val detail = sync.importDocument(route.parent.id, call.receive(), caller.userId).orNotFound("Database")
-                auditImport(caller.userId, detail.run)
-                call.respond(detail)
+                // An administrator is a person: nothing waits for approval from them.
+                // It may also be for a database that has a connection (the contract does not refuse it): only an agent's is refused there.
+                val imported = sync.importDocument(
+                    route.parent.id, call.receive(), caller.userId, ImportContent.EVERYTHING, refuseConnection = false,
+                ).orNotFound("Database")
+                auditImport(caller.userId, imported.detail.run)
+                call.respond(imported.detail)
             }
         }
     }

@@ -68,13 +68,14 @@ The Gradle wrapper is `./gradlew`. JDK 21 comes through foojay; the local JDK an
 | Vite | 5183 |
 | Mailpit | 8032 |
 
-The ports leave room for the sister apps and bind to 127.0.0.1 only: the demo keys and passwords must not be reachable from a network.
+The ports leave room for the sister apps and bind to 127.0.0.1 only: the demo passwords and the keys the stack generates must not be reachable from a network.
 Kubernetes (OrbStack, namespace `hypatia`): `.claude/skills/run-stack/SKILL.md`.
 
 Settings are environment variables read in `server/src/main/resources/application.yaml`, each with its default and reason. The ones a
 deployment must set: `POSTGRES_PASSWORD`, `JWT_SECRET`, `DATA_ENCRYPTION_KEY` (encrypts the passwords of catalogued databases; rotate it with
-`DATA_ENCRYPTION_KEY_PREVIOUS`), `ADMIN_INITIAL_PASSWORD`, `MAIL_TRANSPORT`. Production mode refuses to start on a demo value of any of
-them. `INTEGRATION_ENABLED=true` turns the MCP endpoint on.
+`DATA_ENCRYPTION_KEY_PREVIOUS`), `ADMIN_INITIAL_PASSWORD`, `MAIL_TRANSPORT`. Production mode refuses to start on a blank or demo value of any of
+them. No key is committed: in development mode (compose, `:server:run`) a blank `DATA_ENCRYPTION_KEY` and `JWT_SECRET` are generated on the first
+start and kept in a volume or `.local/keys` (`.claude/docs/security.md` "Local keys"). `INTEGRATION_ENABLED=true` turns the MCP endpoint on.
 
 ## Architecture
 
@@ -95,12 +96,17 @@ when Hypatia needs something a sister app has, take that implementation.
 
 - **Applied migrations never change**, comments included. `MigrationChecksumTest` pins every file; a red pin means revert the edit. Schema
   comes from Flyway only.
-- **An import owns structure, people and agents own metadata.** An import never touches descriptions, origins, classifications or links
-  somebody added, and nothing else writes names, types or foreign keys.
+- **An import owns structure, people and agents own metadata.** An import never touches descriptions, origins, classifications, owners,
+  references to Toadie or links somebody added, and nothing else writes names, types or foreign keys.
 - **Nothing known is thrown away because a database changed.** What disappears from a database becomes REMOVED and keeps its metadata;
   what is renamed keeps its identity.
 - **Every change goes through the lock on its database** (`.claude/docs/catalog-model.md` "Locks") and writes its history in the same
   transaction.
+- **A suggestion is not metadata**: nothing that reads confirmed metadata reads `suggestions`, and only a person's approval turns one into metadata.
+  What a `write` key enters through `annotate_assets`, `add_links` and `remove_link` is only suggested; no key of any scope approves.
+  `import_schema` applies at once for both and is not reviewed, but what it brings depends on the key: a `trusted` key's brings everything
+  (comments, shown as the description where there is none, foreign keys and `derivedFrom` lineage, which nobody can remove by hand), a
+  `write` key's only the structure, foreign keys included; its comments and lineage need a person, so the answer counts them as `leftOut`.
 - **Stored connection passwords never leave the server**: not in a response, log, audit event, history entry or error message.
 - **403 wins over 400**: guards run before the body is judged.
 - **Every mutation and denial a security review would ask about emits an `audit(...)` event** and has its line in `observability.md`.

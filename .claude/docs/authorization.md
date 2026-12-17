@@ -9,7 +9,7 @@ Layered RBAC in `server/src/main/kotlin/authz/` (`Guards.kt`, `Principal.kt`, `E
   (`[]` = regular user). `isAdmin()` = `ADMIN` in `roles`. Storage is the single `users.role` column with a CHECK (V1);
   because the wire shape is already a set, a second role never changes issued tokens or clients. A request that names
   `USER` in `roles` is a `400` (`validateRoles`). ADMIN is the management role: it owns user management, the connections
-  of databases, the classification registry, imports and integration keys. It gets no special access to anyone's content: the
+  of databases, the classification registry, the list of owners, imports and integration keys. It gets no special access to anyone's content: the
   catalog is a shared workspace, and there an admin is an ordinary user.
 - **Guards** are plain function calls at the top of a route handler, not a Ktor plugin: `call.caller()` parses the JWT
   claims into a `CallerPrincipal` (a missing or unknown claim is a `401`), then `requireAdmin(caller)`,
@@ -37,28 +37,35 @@ answers a uniform `401` without a bearer.
 
 | Route | Who |
 |---|---|
-| `GET /api/v1/databases`, `GET …/{id}` | any user; the `connection` object (host, port, database, user, schemas, TLS, schedule) is returned to ADMIN only (`withoutConnection()` for everyone else; `hasConnection` stays visible). A failed import may name a selected schema it did not find |
+| `GET /api/v1/databases`, `GET …/{id}` | any user; the `connection` object (host, port, database, user, schemas, TLS, schedule, trusted certificates) is returned to ADMIN only (`withoutConnection()` for everyone else; `hasConnection` stays visible). A failed import may name a selected schema it did not find |
 | `POST`, `PUT`, `DELETE /api/v1/databases[/{id}]` | ADMIN |
 | `POST …/databases/{id}/connection-test`, `POST …/sync-runs`, `POST …/schema-document` | ADMIN (they reach out to the database or rewrite its structure) |
 | `GET …/databases/{id}/sync-runs`, `GET …/sync-runs/{runId}` | any user |
 | `GET /api/v1/classifications[/{id}]` | any user |
 | `POST`, `PUT`, `DELETE /api/v1/classifications[/{id}]` | ADMIN, guard before body and before id lookup |
+| `GET /api/v1/owners[/{id}]` | any user |
+| `POST`, `PUT`, `DELETE /api/v1/owners[/{id}]` | ADMIN, guard before body and before id lookup |
 | `GET /api/v1/assets`, `…/{id}`, `…/{id}/links`, `…/{id}/events`, `…/{id}/duplicate-candidates`, `GET /api/v1/duplicate-candidates` | any user |
-| `PUT …/assets/{id}/metadata`, `POST …/assets/metadata` (bulk) | any user: the descriptions and classifications of an asset belong to everyone; each edit is a history event |
+| `PUT …/assets/{id}/metadata`, `POST …/assets/metadata` (bulk) | any user: the descriptions, classifications and owner of an asset belong to everyone (the list of owners is the administrators'); each edit is a history event |
+| `GET`/`POST …/assets/{id}/toadie-references`, `GET`/`DELETE /api/v1/toadie-references/{id}`, `GET /api/v1/toadie`, `GET /api/v1/toadie-references?blueprint=&identifier=` (what is linked to one entity, for the page Toadie opens) | any user, as links: what people say about an asset and an entity of Toadie belongs to everyone, and deleting one is deleting what anybody may enter. There is no update. A reference on a column is `400`; nothing here calls Toadie |
 | `POST /api/v1/links`, `GET`/`PUT`/`DELETE …/links/{id}` | any user. A link imported from a database (`DATABASE` provenance) is `409` on change or delete: change it in the database and import again |
 | `POST /api/v1/query`, `…/query/check`, `GET …/query/vocabulary` | any user (read-only; see [query-language.md](query-language.md)) |
 | `/api/v1/saved-queries` | any user, per-user content as above: the list holds the caller's own queries plus everyone's PUBLIC ones; `PUT`/`DELETE` are creator-only; the name is unique per owner, case-insensitively (`409`) |
 | `GET /api/v1/graph`, `GET /api/v1/overview` | any user |
+| `GET /api/v1/suggestions` | any user: what an agent suggested is read like the catalog it is about. Every signed-in user therefore sees the key's name and id, the names of those who decided and their reasons; on purpose, as the history of an asset already names keys ("via an agent"). An integration key never reaches it (`authenticate` takes login tokens only) |
+| `POST /api/v1/suggestions/reject` | any user: rejecting is judging, as approving is, and any signed-in person may edit the metadata it concerns. The service refuses a service account for whoever calls it (`requireHumanDecider`, first in the service, so `403` wins over what the service judges as `400`; the route decodes the body before that, so a body that cannot be decoded is a `400` for whoever sent it, and only people send it: an integration key never reaches the route). The reason is shown to every signed-in user who reads the list, to the key whose suggestion it was (`list_suggestions`, never another key's), and to the agent that suggests the same again (`refused`) |
+| `POST /api/v1/suggestions/approve` | any user: approving a description is the same act as typing it, which any signed-in person may do. The approver, not the agent, is the author of what is entered (`annotated_by`, `added_by`, a link's `created_by` with provenance `USER`, the event's user), and the history names the key (`suggestedBy`). Adding or removing a link is the same act as through `/api/v1/links`, which any signed-in person may do. The service refuses a service account for whoever calls it (`requireHumanDecider`, first in the service, so `403` wins over what the service judges as `400`; the route decodes the body before that); an integration key never reaches the route |
+| `POST /api/v1/suggestions/{id}/approve` | any user, as the bulk approval, whose guard it has (`requireHumanDecider` first in the service, the route having decoded the body before; no route for a key). A person may change the value while approving it, and may approve over a newer value with `force` and the revision they saw: both are things they could have typed by hand, so neither needs more than a signed-in person |
 | `/api/v1/users` list, create, `PUT`/`DELETE {id}`, `DELETE {id}/sso`, `PUT {id}/features` | ADMIN, reads included |
 | `GET /api/v1/users/{id}`, `PUT {id}/password`, `PUT {id}/language` | the target user or ADMIN (`requireSelfOrAdmin`, guard before read) |
 | `/api/v1/integration-clients` (list, create, `GET {id}`, `POST {id}/revoke`) | ADMIN, reads included |
-| `/integration/mcp` | an integration key, never a login JWT ([integration-api.md](integration-api.md)). A `write` key may do two things a USER may not: create a database without a connection and import a schema document into one. An ADMIN decides that by minting the key |
-| `login`, `login/mfa`, `login/options`, `login/sso/start`, `login/sso/callback`, `login/sso/exchange`, `refresh`, `password-reset`, `password-reset/confirm` | public, each behind its own rate limit (`.claude/docs/security.md`); `/healthz` and `/readyz` are public too |
+| `/integration/mcp` | an integration key, never a login JWT ([integration-api.md](integration-api.md)). A `write` or `trusted` key may do two things a USER may not: create a database without a connection and import a schema document into one, at once. An ADMIN decides that by minting the key. What a `write` key enters through `annotate_assets`, `add_links` and `remove_link` is only suggested, and no key of any scope can approve or reject it (the routes take login tokens only). Its imports are not suggestions: they apply at once and unreviewed, but bring the structure only (names, types, default expressions, allowed values, keys, foreign keys): its comments and `derivedFrom` lineage are left out and counted (`leftOut`), since they wait for a person everywhere else. A `trusted` key's import brings those too (comments shown as the description where there is none; the links cannot be removed by hand). Every text that is structure (names, type texts, default expressions, allowed values, key definitions, constraint names), and a `trusted` key's comments, reach other agents as they are. Whether a `write` key may keep doing that is a decision of the product, not a property of the guard |
+| `login`, `login/mfa`, `login/options`, `login/sso/start`, `login/sso/callback`, `login/sso/exchange`, `refresh`, `password-reset`, `password-reset/confirm` | public; their rate limits, and the one route without, are in `.claude/docs/security.md`; `/healthz` and `/readyz` are public too |
 | `POST /api/v1/logout` | the signed-in principal, its own session family only |
 
 Why the split: reading the catalog and curating what is known about it is a shared job, so any user may write descriptions,
 classifications and links. Whatever makes the server reach outside (a connection, an import) or defines shared vocabulary
-(classifications) is an administrator's decision. A person who can edit a connection could otherwise point it at a server
+(classifications, owners) is an administrator's decision. A person who can edit a connection could otherwise point it at a server
 of their own and read the stored password there, so changing the host, port or user of a connection requires the password again
 (`DatabaseService.passwordFor`). The engine of a database never changes.
 
@@ -71,7 +78,7 @@ of their own and read the stored password there, so changing the host, port or u
   ceiling), else `400`. A self-change, an admin's included, requires a correct `currentPassword` (else `403`, audited
   `password.change_denied`), checked BEFORE the length validation. An admin setting another user's password does not. Passwords
   are generated client-side and stored only as bcrypt hashes; no response carries plaintext.
-- **Credential epoch.** `users.auth_version` is advanced in the same transaction by every password change, role change and SSO
+- **Credential epoch.** `users.auth_version` is advanced in the same transaction by every password change, role change, e-mail change and SSO
   unlink. Login registers a session family (`auth_sessions`, shared `sid` in both tokens) against the epoch read while verifying
   the password. The bearer verifier requires a live family and the user's current `auth_version` on EVERY request, besides
   signature, issuer, audience, expiry, token type and blocklist. `POST /refresh` renews the same family under a user-row lock;
@@ -137,7 +144,10 @@ after the guard. The whole-user `PUT` never touches it.
 #### Machine clients
 
 Integration keys authenticate only `/integration/*`; a login JWT cannot, and a key cannot call `/api/v1`. A key has an immutable
-`read` or `write` scope; a `read` key calling a write tool gets the tool result `FORBIDDEN` (audited `integration.scope_denied`).
+`read`, `write` or `trusted` scope, ranked in that order. A key whose scope ranks below what a tool needs gets the tool result `FORBIDDEN`
+(audited `integration.scope_denied`, with the tool and the scope it `needs`; all four write tools need `write`). A `write` key's entries through
+`annotate_assets`, `add_links` and `remove_link` are suggestions that a person approves, a `trusted` key's apply at once; an agent never
+approves. A `write` key's `import_schema` applies at once and unreviewed but brings the structure and foreign keys only (comments and `derivedFrom` lineage are left out); a `trusted` key's brings those too, as an administrator's document over REST and an import over a connection do.
 Writes made through a key are attributed to the client's service account. Key management is ADMIN-only and works while the
 endpoint is disabled. Details: [integration-api.md](integration-api.md).
 

@@ -1,0 +1,103 @@
+# Agents suggest, people approve
+
+- **Spec**: [tests/suggestions.spec.ts](../tests/suggestions.spec.ts)
+- **Actors**: the seed administrator, write-scope and trusted-scope integration keys (always more than one in the second journey),
+  and in the fourth journey a throwaway regular user
+- **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-suggest-…`, `e2e-suggest-no-…`,
+  `e2e-suggest-edit-…`, `e2e-suggest-user-…`, `e2e-suggest-trusted-…`, each from a source schema of its own; `e2e-suggest-doc-…`
+  for the import, which has no source), the keys (revoked in `finally`), in the first journey one classification of its own
+  (`e2e-sug-…`, deleted after its database) and in the fourth the regular user (deleted in `finally`). The Suggestions page and the
+  badge of the navigation are workspace-wide and other files keep suggestions of their own, so every journey narrows the page to
+  its own database and none asserts the number on the badge.
+
+## Scenario: an agent with a write key proposes, nothing looks confirmed, and a person approves a whole table at once
+
+1. An agent with a write key proposes through `annotate_assets` the descriptions of the table `orders` and of its columns `total`
+   and `status`, a classification of `total` (one that the journey created) and the description of a column of another table
+   (`products.name`), and through `add_links` a derived-from link from `total`.
+   - *Expected*: both answers have `mode: "suggested"`; five and then six are pending.
+2. Nothing looks confirmed: the agent reads the column back with `get_asset`, the administrator reads it through the API, opens its
+   page and the Columns list filtered by the classification.
+   - *Expected*: no description and no classification in the agent's answer (only its own three waiting suggestions) or in the API; on the
+     page the Suggestions card says "3 waiting for a decision" and shows the text and the classification, while the Metadata card says
+     "No description yet." and shows neither, and the History says "Nothing recorded yet."; the Columns list says "No columns match these filters.".
+3. The administrator opens Suggestions narrowed to the database, ticks the group of the table `orders` and approves it.
+   - *Expected*: the group has five rows and the other table's one; the bar says "5 suggestions selected"; the report says "5 suggestions
+     approved." and "The catalog changed on 4 assets." (the table, its two columns and the column the link leads to); the other
+     table's suggestion still waits.
+4. The administrator opens the column again and the Columns list.
+   - *Expected*: the Metadata card shows the description and the badge, the Suggestions card is gone, the History says "From a
+     suggestion by <key>" and "Admin" and not "via an agent", the link is "Entered by a person", the list finds the column and the
+     agent now reads the description and the classification as the catalog's.
+
+## Scenario: a rejection with a reason from the keyboard is read by the agent, refused when it asks again and shown on another key's row
+
+1. Two write keys propose the same description of a column.
+   - *Expected*: both rows wait, the second one "Ready".
+2. The administrator opens Suggestions narrowed to the database, gives the first key's row the focus, presses `r`, types a reason
+   and presses Enter.
+   - *Expected*: the dialog names the first key only; the report says "1 suggestion rejected." and the row is gone.
+3. The first key reads its rejected suggestions and proposes the same again.
+   - *Expected*: `list_suggestions` gives the row as REJECTED with the reason; the second `annotate_assets` stores nothing and
+     answers `refused` with the path, the fact, the action and the reason.
+4. The second key's row, which was waiting when the other was rejected, is looked at.
+   - *Expected*: it says "Rejected before", "Rejected before: Admin," and the reason; selecting it says that one of them needs a
+     closer look and will be skipped and that nothing selected is ready, and "Approve 0" is disabled.
+5. "Approve anyway…" on that row, then Cancel.
+   - *Expected*: the dialog tells who rejected it and why, and that nothing is entered; the column still has no description.
+6. The list is switched to Rejected.
+   - *Expected*: the first key's row says "Rejected", who decided and the reason.
+
+## Scenario: a description somebody changed meanwhile is left out of bulk approval, approved over by hand, and an edit is told in the history
+
+1. A write key proposes the descriptions of two columns of one table and of a column of another; a person describes the first
+   column of the first table by hand afterwards.
+   - *Expected*: that row says "Changed since" and "Now:" with the person's text; the other says "Ready".
+2. The administrator ticks the first table's group and approves.
+   - *Expected*: the bar says "2 suggestions selected" and that one needs a closer look and will be skipped; the report says "1
+     suggestion approved." and "1 suggestion was left as it was:" with a link to the column and "It needs a closer look, so it was
+     not sent."; the person's text is still the column's description.
+3. "Approve anyway…" on the left-out row.
+   - *Expected*: the dialog shows "What is there now (read just now)" with the person's text and "What would replace it" with the
+     agent's; approving answers `204` and the column has the agent's text.
+4. "Edit and approve…" (from the row's menu) on the third suggestion, with other words in the field.
+   - *Expected*: the field starts with the agent's text; approving answers `204`.
+5. The administrator opens both columns.
+   - *Expected*: both histories say "From a suggestion by <key>" and "Admin", neither "via an agent"; only the edited one says "The
+     approver changed the suggestion before approving it." and its description is the changed words.
+
+## Scenario: a person who is not an administrator approves and rejects suggestions too
+
+1. A write key proposes the descriptions of two columns; a regular user (no administration) signs in.
+   - *Expected*: there is no Users link and there is a Suggestions link.
+2. The user opens Suggestions narrowed to the database, approves one row with its button and rejects the other with a reason.
+   - *Expected*: the reports say "1 suggestion approved." and "1 suggestion rejected.".
+3. The user opens the approved column; the key lists what it suggested.
+   - *Expected*: the description is shown and the History says "From a suggestion by <key>" and names the user, not "via an agent";
+     `list_suggestions` gives one APPROVED and one REJECTED row with the reason.
+
+## Scenario: a trusted key applies at once and nothing of it waits for a person
+
+1. A trusted key annotates a column with a description and a classification.
+   - *Expected*: the answer has `mode: "applied"` and `changed: 1`.
+2. The administrator opens the column and Suggestions narrowed to the database.
+   - *Expected*: the page shows the description and the badge and the History says "<key> via an agent"; the list says "No
+     suggestions match these filters."; the API counts none waiting; the key's own `list_suggestions` is empty for every status.
+
+## Scenario: an import with a write key brings the structure and leaves the comments for a person to approve
+
+1. A write key imports a schema document for a new database with a comment on the schema, the table and the column.
+   - *Expected*: the import succeeds, `leftOut.comments` is 3 and the message says that what a write key enters needs a person's
+     approval.
+2. The API is asked for the schema, the table and the column; the administrator opens the column.
+   - *Expected*: each has no description and no comment; the page shows the structure and "No description yet." and none of the
+     three texts anywhere.
+3. The administrator opens Suggestions narrowed to the new database.
+   - *Expected*: "No suggestions match these filters.": the comments were left out and not queued, and the key has none waiting.
+
+## Not covered here (and why)
+
+- Link suggestions of a removal (`remove_link`), origin and origin-note suggestions and the rival of two keys with different texts:
+  their rules are pinned by the server tests (`SuggestionApprovalTest`, `SuggestionLinkTest`); the browser journeys keep to what a
+  reviewer does about descriptions, a classification and a link.
+- The page of the same suggestions in Polish: `i18n.spec.ts` owns the language switch and the unit tests pin key parity.

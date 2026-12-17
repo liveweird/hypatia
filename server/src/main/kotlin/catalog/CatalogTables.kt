@@ -35,10 +35,14 @@ enum class LinkProvenance { DATABASE, USER, AGENT }
 
 enum class LinkTransformation { COPY, TRANSFORMED, AGGREGATED }
 
+/** What a person says about an asset and an entity of Toadie: it is the same thing, or the entity uses it. */
+enum class ToadieReferenceKind { SAME, USED_BY }
+
 enum class ClassificationCategory { CONFIDENTIALITY, REGULATION, OTHER }
 
 enum class AssetEventType {
-    REMOVED, RESTORED, RENAMED, STRUCTURE_CHANGED, METADATA_CHANGED, LINK_ADDED, LINK_CHANGED, LINK_REMOVED
+    REMOVED, RESTORED, RENAMED, STRUCTURE_CHANGED, METADATA_CHANGED, LINK_ADDED, LINK_CHANGED, LINK_REMOVED, REFERENCE_ADDED,
+    REFERENCE_REMOVED
 }
 
 object Databases : UIntIdTable("databases") {
@@ -50,10 +54,14 @@ object Databases : UIntIdTable("databases") {
     val username = varchar("username", 255).nullable()
     val passwordEnc = text("password_enc").nullable()
     val tls = enumerationByName<TlsMode>("tls", 12).nullable()
+    val passwordToUnverified = bool("password_to_unverified").default(false)
+    val trustedCertificates = text("trusted_certificates").nullable()
     val schemas = text("schemas")
     val importEveryHours = integer("import_every_hours").nullable()
     val importMail = bool("import_mail").default(false)
     val importSetBy = reference("import_set_by", UserService.Users).nullable()
+    val importAnchorAt = long("import_anchor_at").nullable()
+    val importTimeZone = varchar("import_time_zone", 64).nullable()
     val nextImportAt = long("next_import_at").nullable()
     val importRetryAt = long("import_retry_at").nullable()
     val importFailureMailed = bool("import_failure_mailed").default(false)
@@ -71,6 +79,7 @@ object Assets : UIntIdTable("assets") {
     val stateChangedAt = long("state_changed_at")
     val createdAt = long("created_at")
     val tableId = reference("table_id", Assets).nullable()
+    val ownerId = reference("owner_id", Owners).nullable()
     val description = text("description").nullable()
     val origin = enumerationByName<DataOrigin>("origin", 20).nullable()
     val originNote = text("origin_note").nullable()
@@ -102,6 +111,14 @@ object Classifications : UIntIdTable("classifications") {
     val description = text("description").nullable()
     val color = varchar("color", 20)
     val position = integer("position")
+    val markedAsDeleted = bool("marked_as_deleted").default(false)
+}
+
+object Owners : UIntIdTable("owners") {
+    val key = varchar("key", 63)
+    val name = varchar("name", 100)
+    val contact = varchar("contact", 200).nullable()
+    val description = text("description").nullable()
     val markedAsDeleted = bool("marked_as_deleted").default(false)
 }
 

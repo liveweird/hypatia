@@ -85,7 +85,7 @@ class IntegrationClientService(val database: R2dbcDatabase) {
      * Inserts the client AND its paired service account in one transaction — three statements, since the service account's
      * email embeds the client's own id: the client row (inserted as `read` with `service_user_id` NULL, the one state the
      * CHECK permits without a service user), the service account, then ONE update setting the requested scope and
-     * `service_user_id` together, so `write` never exists without its service user.
+     * `service_user_id` together, so neither `write` nor `trusted` ever exists without its service user (every client has one).
      * The discarded password is hashed BEFORE the transaction opens ([discardedServiceAccountPasswordHash]'s own contract),
      * so the CPU-bound hash never runs while this create holds a pooled connection.
      */

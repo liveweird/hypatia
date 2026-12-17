@@ -5,6 +5,8 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.install
+import io.ktor.server.plugins.callid.CallId
+import io.ktor.server.plugins.callid.generate
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
@@ -40,6 +42,35 @@ class KtorServerTelemetryTest {
         }
         override fun flush(): CompletableResultCode = CompletableResultCode.ofSuccess()
         override fun shutdown(): CompletableResultCode = CompletableResultCode.ofSuccess()
+    }
+
+    @Test
+    fun `a server span carries the call id`() = testApplication {
+        val exporter = CollectingExporter()
+        val sdk = OpenTelemetrySdk.builder()
+            .setTracerProvider(SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build())
+            .build()
+        application {
+            // As in the application: the call id is settled before the instrumentation (`configureMonitoring`, then
+            // `configureOpenTelemetry`).
+            install(CallId) {
+                header(HttpHeaders.XRequestId)
+                generate(24, "abcdefghijklmnopqrstuvwxyz")
+            }
+            install(KtorServerTelemetry) { configureHypatiaTelemetry(sdk) }
+            routing { get("/ping") { call.respondText("pong") } }
+        }
+        val given = client.get("/ping") { header(HttpHeaders.XRequestId, "span-id-1") }
+        val generated = client.get("/ping")
+        val spans = withTimeoutOrNull(5_000) {
+            while (exporter.spans.size < 2) delay(25)
+            exporter.spans.toList()
+        }
+        assertNotNull(spans, "two server spans were expected: ${exporter.spans.map { it.name }}")
+        val ids = spans.map { it.attributes.get(AttributeKey.stringKey("callId")) }
+        assertEquals(setOf("span-id-1", generated.headers[HttpHeaders.XRequestId]), ids.toSet())
+        assertEquals("span-id-1", given.headers[HttpHeaders.XRequestId])
+        sdk.shutdown()
     }
 
     @Test

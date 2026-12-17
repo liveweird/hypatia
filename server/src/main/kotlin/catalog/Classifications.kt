@@ -46,13 +46,18 @@ fun ClassificationRequest.sanitized(): ClassificationRequest = copy(
     description = optionalText(description, "description", MAX_NOTE_LENGTH),
 )
 
-fun validateClassification(request: ClassificationRequest) {
-    if (request.key.length > MAX_KEY_LENGTH || !KEY_PATTERN.matches(request.key)) {
+/** The key and name of a registry entry (classifications, owners). */
+internal fun requireKeyAndName(key: String, name: String) {
+    if (key.length > MAX_KEY_LENGTH || !KEY_PATTERN.matches(key)) {
         throw BadRequestException("key must be lower-case letters, digits and single hyphens, at most $MAX_KEY_LENGTH characters")
     }
-    if (request.name.isBlank() || request.name.length > MAX_NAME_LENGTH) {
+    if (name.isBlank() || name.length > MAX_NAME_LENGTH) {
         throw BadRequestException("name must be between 1 and $MAX_NAME_LENGTH characters")
     }
+}
+
+fun validateClassification(request: ClassificationRequest) {
+    requireKeyAndName(request.key, request.name)
     if (request.color !in COLORS) throw BadRequestException("Unknown color (allowed: ${COLORS.joinToString()})")
     if (request.position !in 0..MAX_POSITION) throw BadRequestException("position must be between 0 and $MAX_POSITION")
 }

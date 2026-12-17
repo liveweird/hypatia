@@ -1,6 +1,7 @@
+import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor } from "../test/render";
+import { act, renderWithProviders, screen, waitFor } from "../test/render";
 import { useLocation } from "react-router-dom";
 import { jsonResponse } from "../test/http";
 import Login from "./Login";
@@ -61,6 +62,34 @@ describe("Login", () => {
 
     renderWithProviders(<Login />, { route: "/login" });
     expect(screen.queryByText("You've been signed out.")).not.toBeInTheDocument();
+  });
+
+  test("the signed-out banner survives a first drawing that React throws away", async () => {
+    sessionStorage.setItem("hypatia.signedOut", "1");
+    // A neighbour that is not ready: React drops what it drew of the page so far and draws all of it again later. A busy machine
+    // does the same by interrupting.
+    let ready = () => {};
+    let waiting: Promise<void> | null = new Promise((resolve) => {
+      ready = () => {
+        waiting = null;
+        resolve();
+      };
+    });
+    function Late() {
+      if (waiting !== null) throw waiting; // how a component suspends
+      return null;
+    }
+    renderWithProviders(
+      <Suspense fallback="loading">
+        <Login />
+        <Late />
+      </Suspense>,
+      { route: "/login" },
+    );
+    expect(screen.getByText("loading")).toBeInTheDocument();
+    await act(async () => ready());
+    expect(await screen.findByText("You've been signed out.")).toBeInTheDocument();
+    expect(sessionStorage.getItem("hypatia.signedOut")).toBeNull();
   });
 
   test("client-side validation blocks an empty submit without a request", async () => {

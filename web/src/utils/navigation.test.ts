@@ -14,6 +14,14 @@ describe("sectionsFor", () => {
       "/graph",
       "/query",
       "/duplicates",
+      "/suggestions",
+    ]);
+  });
+
+  test("the suggestions leaf carries the count of what waits, no other leaf carries a count", () => {
+    const leaves = sectionsFor(true).flatMap((s) => s.items);
+    expect(leaves.filter((leaf) => leaf.badge).map((leaf) => [leaf.to, leaf.badge])).toEqual([
+      ["/suggestions", "pendingSuggestions"],
     ]);
   });
 
@@ -22,6 +30,7 @@ describe("sectionsFor", () => {
     expect(sections.map((s) => s.label)).toEqual(["appShell.section.catalog", "appShell.section.administration"]);
     expect(sections[1].items.map((l) => l.to)).toEqual([
       "/classifications",
+      "/owners",
       "/users",
       "/feature-flags",
       "/integration-clients",

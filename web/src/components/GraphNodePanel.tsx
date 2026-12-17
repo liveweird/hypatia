@@ -47,6 +47,9 @@ export default function GraphNodePanel({
         <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
           {[assetPlace(node), detail].filter((part) => part).join(" · ")}
         </Text>
+        <Text size="xs" c={node.owner ? undefined : "dimmed"} style={{ overflowWrap: "anywhere" }}>
+          {node.owner ? t("graph.panel.owner", { name: node.owner.name }) : t("assets.owner.none")}
+        </Text>
         <ClassificationBadges own={node.classifications} />
         <Group gap="xs">
           <Button size="xs" leftSection={<IconFocus2 size={14} />} onClick={onFocus} disabled={isFocus}>

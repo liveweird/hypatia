@@ -44,7 +44,10 @@ class AuditCatalogTest {
         "asset.",
         "link.",
         "classification.",
+        "owner.",
+        "toadie_reference.",
         "saved_query.",
+        "suggestion.",
     )
 
     private fun codeEvents(): Set<String> {

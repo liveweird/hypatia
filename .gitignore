@@ -61,7 +61,11 @@ server/docs/
 # e.g. vitest run from the repo root once left node_modules/.vite here, and it got committed)
 node_modules/
 
-# Local compose overrides (machine-specific env, e.g. the harmonized dev encryption key)
+# Keys development mode generated for `./gradlew :server:run` (server/build.gradle.kts, LOCAL_KEYS_DIR); `gradlew clean` does not lose them,
+# but `git clean -fdx` DELETES them (and with them every stored connection password): copy them out first (README "Keys").
+/.local/
+
+# Local compose overrides (machine-specific env, e.g. your own DATA_ENCRYPTION_KEY)
 docker-compose.override.yaml
 
 # Claude Code agent worktrees (isolation: worktree)

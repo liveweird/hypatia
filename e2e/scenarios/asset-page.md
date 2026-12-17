@@ -9,7 +9,8 @@
 
 1. A table is classified "Confidential" through the API; the administrator opens one of its columns.
    - *Expected*: the page shows the breadcrumb, the data type, no description yet, the comment held in the database,
-     "Not set" for the origin, and "Confidential" as an outlined badge with the tooltip "Inherited from a level above".
+     "Not set" for the origin, and "Confidential" as an outlined badge with the tooltip "Inherited from a level above"
+     (shown on hover, and the badge's accessible description, so the keyboard and a screen reader reach it too).
 2. They press **Edit**, write a description, add "GDPR: personal data", choose the origin Manual input with a note and
    **Save**.
    - *Expected*: `204`, a "Metadata saved" toast; the card shows the description, the origin with its note, the new

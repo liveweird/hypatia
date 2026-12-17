@@ -5,6 +5,7 @@ import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import { getSyncRun, type SyncChange, type SyncRunDetail } from "../api/databases";
 import { loadErrorMessage } from "../utils/saveError";
+import { keyboardScroll } from "../utils/keyboardScroll";
 import {
   CHANGE_ACTIONS,
   CHANGED_FIELD_KEYS,
@@ -22,7 +23,8 @@ const SUMMARY_ROWS = ["added", "removed", "restored", "renamed", "changed"] as c
 const SUMMARY_COLUMNS = ["schemas", "tables", "columns"] as const;
 
 /**
- * One import: its outcome, what it counted and the changes it made. A run that is still going is read again every
+ * One import: its outcome and, once it succeeded, what it counted and the changes it made. One that is still going or failed
+ * has nothing to say about the schema, so only its state and its problem show. A run that is still going is read again every
  * 1.5 s until it ends; `justStarted` marks the run this person began, whose end is reported to `onImportFinished` (the
  * page refreshes the catalog views, once per run).
  */
@@ -78,7 +80,7 @@ function RunBody({ detail }: { detail: SyncRunDetail }) {
   return (
     <Stack gap="md">
       <Group gap="sm" wrap="wrap">
-        <SyncRunBadge run={run} />
+        <SyncRunBadge run={run} explained />
         <Text size="sm" c="dimmed">
           {t(SYNC_SOURCE_KEYS[run.source])}
         </Text>
@@ -111,7 +113,7 @@ function RunBody({ detail }: { detail: SyncRunDetail }) {
         </Text>
       )}
 
-      {run.status !== "RUNNING" && (
+      {run.status === "SUCCEEDED" && (
         <>
           <DataTable label={t("databases.run.summary")}>
             <Table.Thead>
@@ -151,7 +153,7 @@ function RunBody({ detail }: { detail: SyncRunDetail }) {
                 {t("databases.run.noChanges")}
               </Text>
             ) : (
-              <Table.ScrollContainer minWidth={560}>
+              <Table.ScrollContainer minWidth={560} scrollAreaProps={keyboardScroll(t("databases.run.changes"))}>
                 <DataTable label={t("databases.run.changes")}>
                   <Table.Thead>
                     <Table.Tr>

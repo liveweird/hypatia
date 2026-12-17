@@ -20,7 +20,9 @@ node --test scripts/backup-restore/*.test.mjs
 - **The stack.** `global-setup.ts` reuses an app that already answers at `E2E_BASE_URL` (default `http://localhost:8092`) and
   otherwise runs `docker compose up -d --build` for the Compose project `hypatia-e2e` (override with `E2E_COMPOSE_PROJECT`; a
   stack that is already running is used under the project that owns it). Only a stack the suite started is taken down
-  afterwards, with its volume (`down -v`), and never the project `hypatia`.
+  afterwards, with its volume (`down -v`). A project named `hypatia` is stopped the same way but keeps its volume (no `-v`).
+  The app makes its own keys on the first start into the `app-keys` volume of the project (no setup step), so `down -v` removes
+  them with the database and a kept `hypatia` volume keeps both.
 - **The source databases.** The journeys catalogue real schemas. `stack.ts` creates a database `e2e_shop` inside the stack's own
   PostgreSQL (through `docker compose exec`) and, per journey, a schema of its own from `fixtures/shop.sql` under a unique name.
   The app reaches it at the Compose-internal host `postgres`. Every journey drops its schema and deletes its catalogued database
@@ -30,6 +32,8 @@ node --test scripts/backup-restore/*.test.mjs
 - **SSO.** `sso.spec.ts` needs the stub identity provider: start the stack with the overlay, from the repository root,
   `docker compose -p hypatia-e2e -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build`. Without it the journeys skip
   locally and fail under `CI`.
+- **Toadie.** The journeys on references check links that start at `TOADIE_BROWSER_URL` and follow none. A stack the suite starts has a
+  host that does not exist; one you start yourself needs the variable, or those journeys skip.
 
 ## Recovery drill
 
@@ -55,7 +59,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 ## Coverage map
 
 - [`auth.spec.ts`](scenarios/auth.md): sign in and out, invalid credentials, a guarded deep link returns after sign-in.
-- [`mfa.spec.ts`](scenarios/mfa.md): TOTP setup, challenge at sign-in, recovery by mail.
+- [`mfa.spec.ts`](scenarios/mfa.md): e-mail MFA: the code at sign-in, and the feature-flag surfaces.
 - [`password-reset.spec.ts`](scenarios/password-reset.md): reset by mailed link, single use, no account enumeration.
 - [`password-reveal-readiness.spec.ts`](scenarios/password-reveal-readiness.md): the one-time password is captured only once its dialog is ready.
 - [`users.spec.ts`](scenarios/users.md): an administrator manages users; a regular user has no management surface.
@@ -65,15 +69,19 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`changelog.spec.ts`](scenarios/changelog.md): the what's-new dot leads to the changelog and clears.
 - [`command-palette.spec.ts`](scenarios/command-palette.md): Ctrl K jumps to pages and offers the administrator's quick action.
 - [`dialog-readiness.spec.ts`](scenarios/dialog-readiness.md): `readyDialog` waits for the entrance transition.
-- [`accessibility.spec.ts`](scenarios/accessibility.md): axe scans of every page, empty and populated.
-- [`responsive-layout.spec.ts`](scenarios/responsive-layout.md): lists, tree, graph and query editor stay usable at 390 px.
+- [`accessibility.spec.ts`](scenarios/accessibility.md): axe scans of every page, empty and populated; classifications of every colour in both colour schemes.
+- [`responsive-layout.spec.ts`](scenarios/responsive-layout.md): lists, tree, graph and query editor stay usable at 390 px; every page fits a phone and passes axe there, in both languages.
 - [`query-account-boundary.spec.ts`](scenarios/query-account-boundary.md): a private saved query stays with its author, a public one is read-only for others.
-- [`databases.spec.ts`](scenarios/databases.md): add a PostgreSQL database, test, preview and import; rename and drop a column and re-import; read-only for non-admins; a Redis by schema document; a scheduled import and its email.
+- [`databases.spec.ts`](scenarios/databases.md): add a PostgreSQL database, test, preview and import; rename and drop a column and re-import; read-only for non-admins; a Redis by schema document; a scheduled import at a chosen time and its email; an administrator adds a server's certificate to a connection and sees whom it trusts.
 - [`explorer-and-lists.spec.ts`](scenarios/explorer-and-lists.md): the tree and its search, list filters that survive a reload, bulk classification.
 - [`asset-page.spec.ts`](scenarios/asset-page.md): description, origin, classifications and inheritance; lineage and duplicate links; history; edit conflicts; unsaved text.
 - [`graph.spec.ts`](scenarios/graph.md): levels, filters, focus and depth, following a node to its page.
 - [`query.spec.ts`](scenarios/query.md): the product-brief questions, marked mistakes, saved queries, a question built in a form.
 - [`duplicates.spec.ts`](scenarios/duplicates.md): candidate groups are confirmed and leave the list.
 - [`classifications.spec.ts`](scenarios/classifications.md): create, apply, rename and delete a classification; what a regular user may do.
+- [`owners.spec.ts`](scenarios/owners.md): add, edit and delete an owner; what a regular user may do; an owner on a schema, inherited by its table, replaced and cleared; tables found by an inherited owner or by having none, owners set in bulk, the query for tables nobody answers for.
+- [`toadie-references.spec.ts`](scenarios/toadie-references.md): a table is said to be the same as, or used by, an entity of Toadie by a pasted link or by typing it; the links open Toadie in a new tab; the schema's reference shows on its table and column; removing asks first.
+- [`toadie-entity.spec.ts`](scenarios/toadie-entity.md): the page Toadie opens (`/toadie/<blueprint>/<identifier>`, a public address): what is linked to an entity in two groups, with classifications and owners, never redirecting; nothing linked yet, then a table linked from there; the sign-in round trip with an encoded slash, and a hard load.
 - [`overview.spec.ts`](scenarios/overview.md): the overview's tiles and classification counts lead to the filtered lists.
-- [`mcp.spec.ts`](scenarios/mcp.md): an agent with a write key annotates, links and imports; a read key cannot; the page shows the agent.
+- [`suggestions.spec.ts`](scenarios/suggestions.md): a write key's suggestions wait and look unconfirmed, are approved in bulk, rejected from the keyboard with a reason the agent reads, approved over a change by hand or edited, decided by a regular user; a trusted key applies at once and a write key's import leaves comments out.
+- [`mcp.spec.ts`](scenarios/mcp.md): an agent with a trusted key annotates, links and imports; a read key cannot; the page shows the agent; a write key only suggests, and no key approves.

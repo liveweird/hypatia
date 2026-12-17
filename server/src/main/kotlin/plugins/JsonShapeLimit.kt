@@ -50,7 +50,7 @@ const val JSON_CHARSET_REFUSAL = "JSON request bodies must be UTF-8"
 /** Any failure reading or decoding the body stream (a truncated or invalid `Content-Encoding` stream, an aborted upload). */
 const val BODY_UNREADABLE = "Request body could not be read"
 
-/** Receive types that stream the body to a caller that bounds its OWN read (the integration readers, `receiveBoundedBytes`). */
+/** Receive types that stream the body to a caller that bounds its OWN read (the integration readers, `admitMcpBody`). */
 private val RAW_STREAM_TYPES = setOf(ByteReadChannel::class, InputStream::class, Source::class)
 
 /**
@@ -62,7 +62,7 @@ private val RAW_STREAM_TYPES = setOf(ByteReadChannel::class, InputStream::class,
  * a UTF-16 decoder. UTF-8 only is a decision: `US-ASCII` and `ISO-8859-1` are refused too. Non-JSON content types are not scanned.
  *
  * Raw-stream receivers (`receiveChannel`, `receiveStream`) are skipped on purpose: they cap and count what they buffer
- * themselves, with their own answer order (the integration readers' `receiveBoundedBytes`).
+ * themselves, with their own answer order (the integration readers' `admitMcpBody`).
  *
  * It runs in the receive pipeline, so it is reached exactly where `call.receive` is: after authentication and the handler's own
  * guards (401 and 403 keep winning) and at the position a malformed body's `400` already has (before a PUT's 404, as that `400`

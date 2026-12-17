@@ -1,6 +1,7 @@
 import type { ParseKeys } from "i18next";
 import {
   IconBinaryTree,
+  IconChecklist,
   IconColumns3,
   IconCopy,
   IconDatabase,
@@ -13,6 +14,7 @@ import {
   IconTerminal2,
   IconToggleLeft,
   IconUsers,
+  IconUsersGroup,
   type Icon,
 } from "@tabler/icons-react";
 
@@ -23,6 +25,8 @@ export type NavLeaf = {
   icon: Icon;
   /** When set, the leaf renders only for ADMIN sessions. */
   adminOnly?: boolean;
+  /** A count the sidebar shows beside the label while it is above zero. */
+  badge?: "pendingSuggestions";
 };
 
 /** A labelled, always-open block of leaves — a section, never a collapsible group. */
@@ -50,12 +54,14 @@ const NAV_SECTIONS: ReadonlyArray<NavSection> = [
       { to: "/graph", label: "appShell.nav.graph", icon: IconSchema },
       { to: "/query", label: "appShell.nav.query", icon: IconTerminal2 },
       { to: "/duplicates", label: "appShell.nav.duplicates", icon: IconCopy },
+      { to: "/suggestions", label: "appShell.nav.suggestions", icon: IconChecklist, badge: "pendingSuggestions" },
     ],
   },
   {
     label: "appShell.section.administration",
     items: [
       { to: "/classifications", label: "appShell.nav.classifications", icon: IconTags, adminOnly: true },
+      { to: "/owners", label: "appShell.nav.owners", icon: IconUsersGroup, adminOnly: true },
       { to: "/users", label: "appShell.nav.users", icon: IconUsers, adminOnly: true },
       { to: "/feature-flags", label: "appShell.nav.featureFlags", icon: IconToggleLeft, adminOnly: true },
       { to: "/integration-clients", label: "appShell.nav.integrationClients", icon: IconKey, adminOnly: true },

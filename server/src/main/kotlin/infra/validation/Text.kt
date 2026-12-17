@@ -39,3 +39,31 @@ fun requireNoDuplicates(values: Collection<String>, message: String, fold: (Stri
         throw BadRequestException(message)
     }
 }
+
+/**
+ * Whether [codePoint] is invisible or changes how the text around it is shown, so that a reviewer reads something else than what is
+ * stored: the bidirectional controls (U+202A-202E, U+2066-2069, U+200E, U+200F, U+061C), the zero-width and other invisible
+ * characters (U+200B, U+2060-2064, U+FEFF, U+180E, U+00AD), the line and paragraph separators (U+2028, U+2029), the tag block
+ * (U+E0000-E007F) and the interlinear annotation marks (U+FFF9-FFFB). U+200C and U+200D are NOT in it: Persian and emoji need them.
+ */
+fun isInvisibleCodePoint(codePoint: Int): Boolean = when (codePoint) {
+    in 0x202A..0x202E, in 0x2066..0x2069, 0x200E, 0x200F, 0x061C -> true
+    0x200B, in 0x2060..0x2064, 0xFEFF, 0x180E, 0x00AD -> true
+    0x2028, 0x2029 -> true
+    in 0xE0000..0xE007F -> true
+    in 0xFFF9..0xFFFB -> true
+    else -> false
+}
+
+/**
+ * For text an AGENT wrote (what it suggests, and a reviewer's reason for rejecting it, which an agent reads): refuses an invisible
+ * or direction-changing character as a clean 400 that names the [field] and the code point, never the text. Judges the text as it
+ * came, before it is trimmed, so one at its edge is seen too. Text a person types or edits keeps the rule of [sanitizeMultiLine]
+ * alone: people paste from other programs.
+ */
+fun requireNoInvisibleCharacters(value: String?, field: String) {
+    val found = value?.codePoints()?.filter(::isInvisibleCodePoint)?.findFirst() ?: return
+    if (found.isPresent) {
+        throw BadRequestException("$field must not contain the invisible character U+%04X".format(found.asInt))
+    }
+}

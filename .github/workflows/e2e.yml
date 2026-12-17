@@ -53,6 +53,8 @@ jobs:
       # overlay (e2e/compose.sso.yaml) adds the stub identity provider and turns SSO on; every
       # compose call below carries the same -f pair so the stub is started, logged and removed.
       - name: Start isolated stack
+        env:
+          TOADIE_BROWSER_URL: https://toadie.example.test # no such host: the journeys check links into Toadie and follow none
         run: docker compose -p hypatia-ci -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build
 
       - name: Wait for the API, mail catcher and stub identity provider

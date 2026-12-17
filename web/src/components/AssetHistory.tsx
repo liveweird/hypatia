@@ -1,12 +1,15 @@
 import { useState } from "react";
-import { Anchor } from "@mantine/core";
+import { Anchor, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import type { ParseKeys, TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import { DATA_ORIGINS, TABLE_TYPES, listAssetEvents, type AssetEvent } from "../api/assets";
+import { TOADIE_REFERENCE_KINDS } from "../api/toadie";
 import { RELATION_LABELS, relationOf } from "../utils/assetLinks";
+import { TOADIE_PHRASES } from "../utils/toadieKinds";
 import EventTimeline from "./EventTimeline";
+import MarkedName from "./MarkedName";
 
 const PAGE_SIZE = 10;
 
@@ -26,6 +29,7 @@ const FIELD_LABELS: Record<string, ParseKeys> = {
   origin: "assets.field.origin",
   originNote: "assets.metadata.originNote",
   classifications: "assets.field.classifications",
+  owner: "assets.field.owner",
 };
 
 /** A field this build does not know reads as the name the server sent: a newer server must not blank a line out. */
@@ -85,15 +89,48 @@ function describe(event: AssetEvent, t: TFunction): string {
       return t("assets.history.linkChanged", { relation: linkRelation(event, t) });
     case "LINK_REMOVED":
       return t("assets.history.linkRemoved", { relation: linkRelation(event, t) });
+    case "REFERENCE_ADDED":
+      return t("assets.history.referenceAdded", referenceWords(params, t));
+    case "REFERENCE_REMOVED":
+      return t("assets.history.referenceRemoved", referenceWords(params, t));
     default:
       return event.type;
   }
+}
+
+/** What a reference line says: how the asset relates to an entity of Toadie, and the entity as its blueprint and identifier. */
+function referenceWords(params: Record<string, string>, t: TFunction): { relation: string; entity: string } {
+  const kind = TOADIE_REFERENCE_KINDS.find((k) => k === params.kind);
+  return { relation: kind ? t(TOADIE_PHRASES[kind]) : "", entity: `${params.blueprint ?? ""} / ${params.identifier ?? ""}` };
 }
 
 function linkRelation(event: AssetEvent, t: TFunction): string {
   const kind = event.params.kind;
   if (kind !== "REFERENCES" && kind !== "DERIVED_FROM" && kind !== "DUPLICATES") return "";
   return t(RELATION_LABELS[relationOf(kind, event.params.direction === "OUT")]).toLowerCase();
+}
+
+/**
+ * Where an entry came from, when it came from suggestions: the keys whose suggestions it applied (the server's display text, which is
+ * not a list to split: a key's name may hold a comma) and, when the person who approved it changed the value first, that. The param
+ * does not say which value (a text, an origin, the transformation of a link), so the words do not either.
+ */
+function SuggestionOrigin({ event }: { event: AssetEvent }) {
+  const { t } = useTranslation();
+  const { suggestedBy, suggestionEdited } = event.params;
+  if (!suggestedBy) return null;
+  return (
+    <Stack gap={0}>
+      <Text size="sm" c="dimmed">
+        {t("assets.history.fromSuggestion")} <MarkedName text={suggestedBy} />
+      </Text>
+      {suggestionEdited === "true" && (
+        <Text size="sm" c="dimmed">
+          {t("assets.history.suggestionEdited")}
+        </Text>
+      )}
+    </Stack>
+  );
 }
 
 /**
@@ -116,12 +153,16 @@ export default function AssetHistory({ assetId }: { assetId: number }) {
         lines: changedFields(event.params)
           .map((field) => changeLine(event.params, field, t))
           .filter((line): line is string => line !== null),
-        content:
-          event.params.other && event.params.otherId ? (
-            <Anchor component={RouterLink} to={`/assets/${event.params.otherId}`} size="sm" style={{ overflowWrap: "anywhere" }}>
-              {event.params.other}
-            </Anchor>
-          ) : undefined,
+        content: (
+          <>
+            <SuggestionOrigin event={event} />
+            {event.params.other && event.params.otherId && (
+              <Anchor component={RouterLink} to={`/assets/${event.params.otherId}`} size="sm" style={{ overflowWrap: "anywhere" }}>
+                {event.params.other}
+              </Anchor>
+            )}
+          </>
+        ),
         who: event.byAgent
           ? t("assets.history.byAgent", { name: event.userName })
           : event.userDeleted

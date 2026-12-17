@@ -15,6 +15,7 @@ import java.security.cert.X509Certificate
 import java.time.Duration
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.X509TrustManager
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -61,23 +62,19 @@ class ClickHouseConnector : SchemaConnector {
     }
 
     private fun <T> connected(target: ConnectionTarget, block: (Session) -> T): T {
+        // HTTP Basic puts the password in every request, whatever the mode: a server that may not have it is not asked anything at all.
+        if (!target.mayHandOverPassword) throw ConnectorException(ConnectionProblem.PASSWORD_WITHHELD)
         requireConnectableHost(target.host)
         val pool = ConnectionPool()
         return try {
             block(Session(client(target, pool), target))
         } catch (e: IOException) {
-            throw ConnectorException(e.problem(), cause = e)
+            throw ConnectorException(e.connectionProblem(), cause = e)
         } catch (e: SerializationException) {
             throw ConnectorException(ConnectionProblem.FAILED, "The server did not answer like ClickHouse", e)
         } finally {
             pool.evictAll()
         }
-    }
-
-    private fun IOException.problem(): ConnectionProblem = when (this) {
-        is SSLException -> ConnectionProblem.TLS_FAILED
-        is InterruptedIOException -> ConnectionProblem.TIMED_OUT
-        else -> ConnectionProblem.UNREACHABLE
     }
 
     private fun client(target: ConnectionTarget, pool: ConnectionPool): OkHttpClient {
@@ -92,9 +89,14 @@ class ClickHouseConnector : SchemaConnector {
             .connectTimeout(CONNECT_TIMEOUT)
             .readTimeout(CALL_TIMEOUT)
             .callTimeout(CALL_TIMEOUT)
-        if (target.tls == TlsMode.REQUIRED) {
-            val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(UncheckedCertificates), SecureRandom()) }
-            builder.sslSocketFactory(context.socketFactory, UncheckedCertificates).hostnameVerifier { _, _ -> true }
+        when (target.tls) {
+            TlsMode.REQUIRED -> {
+                val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(UncheckedCertificates), SecureRandom()) }
+                builder.sslSocketFactory(context.socketFactory, UncheckedCertificates).hostnameVerifier { _, _ -> true }
+            }
+            // The host name is asked for during the handshake, and OkHttp's own check of it, which stays, comes after.
+            TlsMode.VERIFIED -> ServerTrust(target.trustedCertificates).let { builder.sslSocketFactory(it.socketFactory(), it.manager) }
+            TlsMode.DISABLED -> Unit
         }
         return builder.build()
     }
@@ -111,6 +113,24 @@ class ClickHouseConnector : SchemaConnector {
     private companion object {
         val CONNECT_TIMEOUT: Duration = Duration.ofSeconds(10)
         val CALL_TIMEOUT: Duration = Duration.ofSeconds(60)
+    }
+}
+
+/**
+ * What a failure to reach the server comes to. A host with several addresses is tried address by address, and OkHttp throws the
+ * last failure with the earlier ones suppressed: a certificate that was refused at the first, and a refused connection at the second,
+ * is a certificate that was refused.
+ */
+internal fun IOException.connectionProblem(): ConnectionProblem {
+    val certificate = certificateProblem()
+    val related = related()
+    return when {
+        certificate != null -> certificate
+        // OkHttp's own check of the host name, which comes after the handshake.
+        related.any { it is SSLPeerUnverifiedException } -> ConnectionProblem.CERTIFICATE_OTHER_HOST
+        related.any { it is SSLException } -> ConnectionProblem.TLS_FAILED
+        this is InterruptedIOException -> ConnectionProblem.TIMED_OUT
+        else -> ConnectionProblem.UNREACHABLE
     }
 }
 

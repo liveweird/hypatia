@@ -17,6 +17,78 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.6.0",
+    date: "2026-12-17",
+    en: `- **Links to Toadie.** Say that a database, a schema or a table is the same as an entity of Toadie, or is used by one. Paste the address of the entity's page and Hypatia fills in the rest. The links open Toadie in a new tab, and what is below shows the links of what is above it.
+- **A page for each entity of Toadie.** Toadie can link every resource, dataset and service to its page in Hypatia. The page lists the databases, schemas and tables linked to the entity, with their classifications and owners, and lets you link more.
+- **Your own keys on a local start.** A local stack now makes its own encryption key and signing secret on its first start and keeps them in a volume of their own. No key is in the code any more. You sign in again once. A backup of a local stack now needs its keys too: the README says how to copy them.
+
+**Before you update**
+- Take a backup of the database first.
+- To show the links, an administrator sets \`TOADIE_BROWSER_URL\` to the address of Toadie.
+- If a local stack stored connection passwords with the key that used to be built in, start it once with that key as \`DATA_ENCRYPTION_KEY_PREVIOUS\`, as the README section "Keys" shows. Otherwise those passwords have to be entered again. A deployment with its own keys is not affected.`,
+    pl: `- **Linki do Toadie.** Zaznacz, że baza danych, schemat lub tabela jest tym samym co encja Toadie albo że encja jej używa. Wklej adres strony encji, a Hypatia uzupełni resztę. Linki otwierają Toadie w nowej karcie, a to, co jest niżej, pokazuje linki tego, co jest wyżej.
+- **Strona każdej encji Toadie.** Toadie może podlinkować każdy zasób, zbiór danych i usługę do jego strony w Hypatii. Strona wymienia bazy danych, schematy i tabele powiązane z encją, z ich klasyfikacjami i właścicielami, i pozwala dodać kolejne.
+- **Własne klucze przy lokalnym uruchomieniu.** Lokalna instalacja przy pierwszym starcie tworzy teraz własny klucz szyfrowania i sekret do podpisywania i trzyma je we własnym wolumenie. W kodzie nie ma już żadnego klucza. Raz zalogujesz się ponownie. Kopia zapasowa lokalnej instalacji potrzebuje teraz także jej kluczy: README mówi, jak je skopiować.
+
+**Przed aktualizacją**
+- Najpierw zrób kopię zapasową bazy danych.
+- Aby linki były widoczne, administrator ustawia \`TOADIE_BROWSER_URL\` na adres Toadie.
+- Jeśli lokalna instalacja zapisała hasła połączeń kluczem, który był dawniej wbudowany, uruchom ją raz z tym kluczem jako \`DATA_ENCRYPTION_KEY_PREVIOUS\`, tak jak pokazuje sekcja „Keys” w README. W przeciwnym razie te hasła trzeba wpisać ponownie. Nie dotyczy to wdrożenia z własnymi kluczami.`,
+  },
+  {
+    version: "0.5.0",
+    date: "2026-12-17",
+    en: `- **Owners.** A database, a schema or a table can have an owner: the team that answers for it. What is below inherits the owner, and the nearest one wins. An owner does not limit who may edit.
+- **A list of owners.** Administrators keep the teams, each with a contact and a description. Everybody sees the contact next to what the team owns.
+- **Find by owner.** The lists and the graph filter by owner or show what has none, and the home page counts the tables with an owner. Queries know \`owner\` and \`ownOwner\`.
+- **Many tables at once.** Choose tables in the list and set or clear their owner together.
+- **Agents read owners.** An agent can list the teams, find what a team answers for and see who answers for a table. It cannot change an owner.
+- **A refreshed logo.**`,
+    pl: `- **Właściciele.** Baza, schemat lub tabela może mieć właściciela: zespół, który za nią odpowiada. To, co jest poniżej, dziedziczy właściciela, a wygrywa najbliższy. Właściciel nie ogranicza tego, kto może edytować.
+- **Lista właścicieli.** Administratorzy prowadzą listę zespołów, każdy z kontaktem i opisem. Kontakt widzą wszyscy przy tym, co należy do zespołu.
+- **Szukanie po właścicielu.** Listy i graf filtrują po właścicielu albo pokazują to, co go nie ma, a strona główna liczy tabele z właścicielem. Zapytania znają \`owner\` i \`ownOwner\`.
+- **Wiele tabel naraz.** Zaznacz tabele na liście i razem ustaw lub usuń ich właściciela.
+- **Agenci czytają właścicieli.** Agent może wypisać zespoły, znaleźć to, za co zespół odpowiada, i zobaczyć, kto odpowiada za tabelę. Nie może zmienić właściciela.
+- **Odświeżone logo.**`,
+  },
+  {
+    version: "0.4.0",
+    date: "2026-12-17",
+    en: `- **Enter the passwords of your connections again.** Passwords stored by an older version can no longer be read, and imports over those connections wait until an administrator enters them again. Administrators see on the page of each database whether its password is needed. Nothing else is lost.
+- **A password stays with its connection.** A stored password now works only with the exact settings it was entered for. If somebody changes the server of a connection outside Hypatia, the password is not sent there.
+- **Trusted certificates.** An administrator can say which certificates a connection trusts, for a server with its own certificate or its own authority. The page of the database lists them and warns before they expire.
+- **Clearer reasons.** When a certificate is the reason a connection fails, Hypatia says what is wrong: nobody vouches for it, it is for another name, or it has expired.
+- **Better on a phone and with the keyboard.** Labels wrap and are no longer cut off, wide tables can be scrolled with the keyboard, hints open without a mouse, and the menu button has a name for screen readers.
+- **Easier to read.** Labels and the titles of notices have enough contrast in every colour, in the light and the dark theme.
+- **Faster.** The graph around a table or a column and the Duplicates page open sooner in large catalogs.
+- **Small repairs.** One damaged import schedule no longer stops the others, the import history shows how many rows a page has, and the message that you have been signed out no longer gets lost.`,
+    pl: `- **Wpisz ponownie hasła swoich połączeń.** Haseł zapisanych przez starszą wersję nie da się już odczytać, a importy przez te połączenia czekają, aż administrator wpisze je ponownie. Administratorzy widzą na stronie każdej bazy, czy trzeba wpisać hasło. Nic innego nie ginie.
+- **Hasło zostaje przy swoim połączeniu.** Zapisane hasło działa teraz tylko z dokładnie tymi ustawieniami, z którymi je wpisano. Jeśli ktoś zmieni serwer połączenia poza Hypatią, hasło tam nie trafi.
+- **Zaufane certyfikaty.** Administrator może wskazać, którym certyfikatom ufa połączenie, gdy serwer ma własny certyfikat albo własny urząd certyfikacji. Strona bazy wymienia je i ostrzega, zanim wygasną.
+- **Jaśniejsze powody.** Gdy połączenie nie udaje się przez certyfikat, Hypatia mówi, co jest nie tak: nikt za niego nie poręcza, jest wystawiony na inną nazwę albo wygasł.
+- **Wygodniej na telefonie i z klawiatury.** Etykiety zawijają się i nie są już ucinane, szerokie tabele można przewijać klawiaturą, podpowiedzi otwierają się bez myszy, a przycisk menu ma nazwę dla czytników ekranu.
+- **Czytelniej.** Etykiety i tytuły komunikatów mają wystarczający kontrast w każdym kolorze, w jasnym i ciemnym motywie.
+- **Szybciej.** Graf wokół tabeli lub kolumny oraz strona Duplikaty otwierają się szybciej w dużych katalogach.
+- **Drobne poprawki.** Jeden uszkodzony harmonogram importu nie zatrzymuje już pozostałych, historia importów pokazuje, ile wierszy ma strona, a komunikat o wylogowaniu już nie ginie.`,
+  },
+  {
+    version: "0.3.0",
+    date: "2026-12-17",
+    en: `- **Agents suggest, people approve.** What an agent enters about your tables and columns now waits on the new Suggestions page until somebody approves it. Decide on one or on a whole table at once, change the words first, or reject with a reason the agent can read. What waits is also shown on the page of each table and column.
+- **Two kinds of write keys.** A key with "Write, with approval" only suggests, and so do the write keys you already have. Create a key with "Write, without approval" for an agent you trust to change the catalog at once.
+- **A time for scheduled imports.** Choose the date and time of the next import. Later imports keep that time by your clock, also when the clocks change. Schedules you already have go on in UTC until you let them follow your time zone.
+- **Passwords only for servers that were checked.** Hypatia no longer sends a database password to a server whose certificate it did not check, unless an administrator allows it for that connection. Imports from ClickHouse without a checked certificate, and from many MySQL 8 servers, stop until you choose a checked certificate or allow it.
+- **Certificates of MySQL and MariaDB.** A connection to an IP address with a checked certificate now needs that address in the certificate's alternative names.
+- **Small repairs.** A failed import says what went wrong and no longer shows a table of zeros. The tables on the graph no longer blink or stay hidden.`,
+    pl: `- **Agenci proponują, ludzie zatwierdzają.** To, co agent wpisuje o tabelach i kolumnach, czeka teraz na nowej stronie Propozycje, aż ktoś to zatwierdzi. Można zdecydować o jednej propozycji albo o całej tabeli naraz, najpierw poprawić treść albo odrzucić propozycję z powodem, który agent przeczyta. Czekające propozycje widać też na stronie każdej tabeli i kolumny.
+- **Dwa rodzaje kluczy do zapisu.** Klucz „Zapis z zatwierdzeniem” tylko proponuje zmiany, podobnie jak dotychczasowe klucze do zapisu. Dla zaufanego agenta, który ma od razu zmieniać katalog, utwórz klucz „Zapis bez zatwierdzenia”.
+- **Pora zaplanowanych importów.** Wybierz datę i godzinę następnego importu. Kolejne importy trzymają się tej godziny według Twojego zegara, także po zmianie czasu. Dotychczasowe harmonogramy działają w UTC, dopóki nie wybierzesz dla nich swojej strefy czasowej.
+- **Hasła tylko dla sprawdzonych serwerów.** Hypatia nie wysyła już hasła do bazy na serwer, którego certyfikatu nie sprawdziła, chyba że administrator zezwoli na to dla danego połączenia. Importy z ClickHouse bez sprawdzonego certyfikatu oraz z wielu serwerów MySQL 8 zatrzymają się, dopóki nie wybierzesz sprawdzania certyfikatu albo nie wydasz takiej zgody.
+- **Certyfikaty MySQL i MariaDB.** Połączenie z adresem IP ze sprawdzaniem certyfikatu wymaga teraz tego adresu wśród alternatywnych nazw w certyfikacie.
+- **Drobne poprawki.** Nieudany import mówi, co poszło nie tak, i nie pokazuje już tabeli z zerami. Tabele na grafie nie migają i nie pozostają ukryte.`,
+  },
+  {
     version: "0.2.0",
     date: "2026-12-16",
     en: `- **Unsaved text is safe.** Leaving a page with a description you have not saved now asks first, also when you click a link or go back.

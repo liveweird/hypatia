@@ -2,19 +2,21 @@ import { useTranslation } from "react-i18next";
 import { Group, Pagination, Select, Text } from "@mantine/core";
 import { PAGE_SIZE_OPTIONS } from "../hooks/usePagedSort";
 
-/** The shared list footer: total count, rows-per-page picker, and the pager. */
+/** The shared list footer: total count, rows-per-page picker, and the pager. A list with other sizes than the usual gives its `pageSizes`. */
 export default function PaginationBar({
   total,
   page,
   pageSize,
   onPageChange,
   onPageSizeChange,
+  pageSizes = PAGE_SIZE_OPTIONS,
 }: {
   total: number;
   page: number;
   pageSize: number;
   onPageChange: (page: number) => void;
   onPageSizeChange: (size: number) => void;
+  pageSizes?: readonly number[];
 }) {
   const { t } = useTranslation();
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -27,7 +29,7 @@ export default function PaginationBar({
         <Select
           size="xs"
           aria-label={t("common.table.rowsPerPage")}
-          data={PAGE_SIZE_OPTIONS.map((n) => ({
+          data={pageSizes.map((n) => ({
             value: String(n),
             label: t("common.table.perPage", { count: n }),
           }))}

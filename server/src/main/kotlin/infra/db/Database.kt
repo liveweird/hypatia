@@ -19,6 +19,10 @@ import ch.nokillswit.catalog.GraphService
 import ch.nokillswit.catalog.GraphServiceKey
 import ch.nokillswit.catalog.LinkService
 import ch.nokillswit.catalog.LinkServiceKey
+import ch.nokillswit.catalog.ToadieReferenceService
+import ch.nokillswit.catalog.ToadieReferenceServiceKey
+import ch.nokillswit.catalog.OwnerService
+import ch.nokillswit.catalog.OwnerServiceKey
 import ch.nokillswit.catalog.OverviewService
 import ch.nokillswit.catalog.OverviewServiceKey
 import ch.nokillswit.connectors.ClickHouseConnector
@@ -31,6 +35,8 @@ import ch.nokillswit.query.QueryService
 import ch.nokillswit.query.QueryServiceKey
 import ch.nokillswit.query.SavedQueryService
 import ch.nokillswit.query.SavedQueryServiceKey
+import ch.nokillswit.suggestions.SuggestionService
+import ch.nokillswit.suggestions.SuggestionServiceKey
 import ch.nokillswit.sync.SyncService
 import ch.nokillswit.sync.SyncServiceKey
 import ch.nokillswit.users.UserService
@@ -317,11 +323,14 @@ private fun Application.publishCatalog(database: R2dbcDatabase) {
     attributes.put(DatabaseServiceKey, databases)
     attributes.put(AssetServiceKey, AssetService(database))
     attributes.put(LinkServiceKey, LinkService(database))
+    attributes.put(ToadieReferenceServiceKey, ToadieReferenceService(database))
     attributes.put(ClassificationServiceKey, ClassificationService(database))
+    attributes.put(OwnerServiceKey, OwnerService(database))
     attributes.put(DuplicateCandidateServiceKey, DuplicateCandidateService(database))
     attributes.put(OverviewServiceKey, OverviewService(database))
     attributes.put(QueryServiceKey, queries)
     attributes.put(SavedQueryServiceKey, SavedQueryService(database))
     attributes.put(GraphServiceKey, GraphService(database, queries))
+    attributes.put(SuggestionServiceKey, SuggestionService(database))
     attributes.put(SyncServiceKey, sync)
 }

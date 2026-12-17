@@ -74,7 +74,8 @@
     "unclassifiedCopies": "Niesklasyfikowane kopie danych osobowych",
     "sameNameOtherType": "Kolumny o tej samej nazwie, ale innym typie",
     "tablesWithoutKey": "Tabele bez klucza głównego",
-    "undescribed": "Tabele bez opisu"
+    "undescribed": "Tabele bez opisu",
+    "unowned": "Tabele, za które nikt nie odpowiada"
   },
   "builder": {
     "open": "Zbuduj zapytanie",
@@ -142,6 +143,8 @@
       "originNote": "Uwaga o pochodzeniu",
       "classifications": "Klasyfikacje",
       "ownClassifications": "Własne klasyfikacje",
+      "owner": "Właściciel (własny lub odziedziczony)",
+      "ownOwner": "Własny właściciel",
       "engine": "Silnik",
       "database": "Baza danych",
       "schema": "Schemat",

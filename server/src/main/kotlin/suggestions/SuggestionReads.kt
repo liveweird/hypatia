@@ -1,0 +1,298 @@
+package ch.nokillswit.suggestions
+
+import ch.nokillswit.catalog.ASSET_WITH_PARENTS
+import ch.nokillswit.catalog.AssetRef
+import ch.nokillswit.catalog.BY_PATH
+import ch.nokillswit.catalog.BY_PATH_DESC
+import ch.nokillswit.catalog.ClassificationRef
+import ch.nokillswit.catalog.DataOrigin
+import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.LinkTransformation
+import ch.nokillswit.catalog.assetRefs
+import ch.nokillswit.catalog.page
+import ch.nokillswit.catalog.toClassificationRef
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.bool
+import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.idOrNull
+import ch.nokillswit.infra.db.joined
+import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.longOrNull
+import ch.nokillswit.infra.db.text
+import ch.nokillswit.infra.db.textOrNull
+import ch.nokillswit.infra.paging.PageRequest
+import ch.nokillswit.infra.paging.SortField
+import io.r2dbc.spi.Row
+
+/*
+ * The reads of the suggestions table, all in the caller's transaction. A list first picks the ids of its page, then reads those rows
+ * with everything the response needs, so what costs something per row (the condition, the references) is paid for one page only.
+ */
+
+/**
+ * What a suggestion is read with, appended to a FROM that starts at `assets a` (a plain `FROM assets a` or [ASSET_WITH_PARENTS]):
+ * `sg` the suggestion about `a`, `ta` the other end of a link, `c` the classification. [SUGGESTION_CONDITION] needs exactly these.
+ */
+internal const val SUGGESTION_JOINS =
+    "JOIN suggestions sg ON sg.asset_id = a.id " +
+        "LEFT JOIN assets ta ON ta.id = sg.target_id " +
+        "LEFT JOIN classifications c ON c.id = sg.classification_id"
+
+/**
+ * Whether the catalog already says what the suggestion `sg` would make it say. A classification is judged by the asset's OWN marks,
+ * never by those it inherits. A link to add is already so when the edge (kind, source, target) is there, whoever entered or declared
+ * it and whatever its note or transformation say: a suggestion never changes a link that exists, that is what editing it is for. A
+ * link to remove is already so when the link (by its id, which is never used again) is gone.
+ */
+private const val SAYS_ALREADY = """CASE sg.kind
+    WHEN 'DESCRIPTION' THEN a.description IS NOT DISTINCT FROM sg.text_value
+    WHEN 'ORIGIN_NOTE' THEN a.origin_note IS NOT DISTINCT FROM sg.text_value
+    WHEN 'ORIGIN' THEN a.origin IS NOT DISTINCT FROM sg.origin
+    WHEN 'CLASSIFICATION' THEN EXISTS (SELECT 1 FROM asset_classifications ac
+        WHERE ac.asset_id = sg.asset_id AND ac.classification_id = sg.classification_id) = (sg.action = 'ADD')
+    WHEN 'LINK' THEN CASE sg.action
+        WHEN 'ADD' THEN EXISTS (SELECT 1 FROM asset_links al
+            WHERE al.kind = sg.link_kind AND al.source_id = sg.asset_id AND al.target_id = sg.target_id)
+        ELSE NOT EXISTS (SELECT 1 FROM asset_links al WHERE al.id = sg.link_id)
+    END
+    ELSE FALSE
+END"""
+
+/**
+ * Somebody gave or took THIS classification after `sg` was suggested, even if it is now as it
+ * was: the asset's history has a `METADATA_CHANGED` event, at or after `sg.created_at`, whose `classifications.added` or
+ * `classifications.removed` names the classification's key. So a REMOVE that somebody undid is not carried out in bulk, nor an ADD
+ * that somebody took off. A change of ANOTHER classification does not count. An event that names `classifications` among its changed
+ * fields but lists neither (the lists are withheld when they are long) counts as touching it: fail closed.
+ *
+ * COUPLED TO THE EVENT ENCODING: the param names and the comma-joined keys are `encodeChanges` in `infra/db/EventChanges.kt` (field
+ * `classifications`, written by `MetadataWrites.kt`), a classification key never contains a comma (`KEY_PATTERN`), and the name-only
+ * rule is `listChange`. `SuggestionApprovalTest` pins this through the real edit path, so a change of the encoding fails there.
+ * Uses `idx_asset_events_asset (asset_id, created_at DESC)`. The two text tests before the JSON ones are a cheap superset (the key is
+ * in the text, or neither list is) that keeps the JSON parse to the few events that can matter: with them, an asset with a long history
+ * costs a text scan per event, not a parse.
+ */
+private const val CLASSIFICATION_TOUCHED = """sg.kind = 'CLASSIFICATION' AND EXISTS (
+    SELECT 1 FROM asset_events ev CROSS JOIN LATERAL (SELECT CAST(ev.params AS jsonb) AS p) j
+    WHERE ev.asset_id = sg.asset_id AND ev.event_type = 'METADATA_CHANGED' AND ev.created_at >= sg.created_at
+      AND (position(c.key IN ev.params) > 0
+        OR (ev.params NOT LIKE '%"classifications.added"%' AND ev.params NOT LIKE '%"classifications.removed"%'))
+      AND 'classifications' = ANY(string_to_array(j.p ->> 'changed', ','))
+      AND ((j.p ->> 'classifications.added') IS NULL AND (j.p ->> 'classifications.removed') IS NULL
+        OR c.key = ANY(string_to_array(concat_ws(',', j.p ->> 'classifications.added', j.p ->> 'classifications.removed'), ',')))
+)"""
+
+/**
+ * Somebody did something to this very link after `sg` was suggested, even if it is as it was now: the history of the link's source
+ * (`direction` OUT) has a `LINK_ADDED`, `LINK_REMOVED` or `LINK_CHANGED` event, at or after `sg.created_at`, for the same kind and
+ * the same other end (`otherId`). So an addition that somebody made and took back again is not carried out in bulk, and a removal
+ * of a link whose note or transformation somebody changed (the agent judged another link) is not either. For a removal also: the
+ * database declared the same edge since (a `DATABASE` link created at or after `sg.created_at`), so taking the person's link away
+ * would not make the edge go. Fail closed, as [CLASSIFICATION_TOUCHED]: the same millisecond counts.
+ *
+ * COUPLED TO THE EVENT ENCODING: the params `kind`, `direction` and `otherId` are `linkEventParams` in `catalog/LinkService.kt`, the
+ * events are written by `recordLink` in `catalog/LinkWrites.kt`, and `SuggestionLinkTest` pins both through the real write path. An
+ * import that removes a link a database declared leaves no event; none is needed, because a database's link is never suggested.
+ * The first text test is a cheap superset of the JSON ones, as in [CLASSIFICATION_TOUCHED]: the other end's id as the encoding writes
+ * it (`"otherId":"<id>"`, a string, no space, from `encodeParams` of `infra/db/JsonParams.kt`) must be in the text, which keeps the
+ * parse to the few events of this edge (about ten times faster on an asset with a long history). It is coupled to the same
+ * encoding, so a change of it (the quoting of the id, a space after the colon) turns every link suggestion into one that is never
+ * changed since: `SuggestionLinkTest` ("a link added and taken back ...") fails then.
+ */
+private const val LINK_TOUCHED = """sg.kind = 'LINK' AND (
+    EXISTS (SELECT 1 FROM asset_events ev CROSS JOIN LATERAL (SELECT CAST(ev.params AS jsonb) AS p) j
+        WHERE ev.asset_id = sg.asset_id AND ev.event_type IN ('LINK_ADDED', 'LINK_REMOVED', 'LINK_CHANGED')
+          AND ev.created_at >= sg.created_at AND position('"otherId":"' || sg.target_id || '"' IN ev.params) > 0
+          AND j.p ->> 'direction' = 'OUT' AND j.p ->> 'kind' = sg.link_kind
+          AND j.p ->> 'otherId' = CAST(sg.target_id AS text))
+    OR (sg.action = 'REMOVE' AND EXISTS (SELECT 1 FROM asset_links dl
+        WHERE dl.provenance = 'DATABASE' AND dl.kind = sg.link_kind AND dl.source_id = sg.asset_id AND dl.target_id = sg.target_id
+          AND dl.created_at >= sg.created_at)))"""
+
+/**
+ * Whether what `sg` would change is no longer what it was when it was suggested. A text or origin: its md5 is not `base_hash` (fails
+ * closed: one without a base, which no step stores, counts as changed). A classification has no base; it is judged by the asset's
+ * history, [CLASSIFICATION_TOUCHED]. A link has none either: [LINK_TOUCHED].
+ */
+private const val CHANGED = """(sg.kind IN ('DESCRIPTION', 'ORIGIN', 'ORIGIN_NOTE') AND (sg.base_hash IS NULL OR sg.base_hash <> md5(COALESCE(
+    CASE sg.kind WHEN 'DESCRIPTION' THEN a.description WHEN 'ORIGIN_NOTE' THEN a.origin_note WHEN 'ORIGIN' THEN a.origin END, ''))))
+    OR ($CLASSIFICATION_TOUCHED) OR ($LINK_TOUCHED)"""
+
+/**
+ * A person rejected the same CONTENT as `sg` (the same fact of the same asset, action, origin, transformation and a text that looks
+ * the same, whichever key suggested it), and no person approved that content, unedited, after that: what was said no to stays refused
+ * until a person says yes to it (`standingRejection` in `SuggestionMemory.kt`, the one definition, which the check of a repeat
+ * suggestion uses too). Uses `idx_suggestions_asset (asset_id, subject)`: the texts are compared only for the rows of the same
+ * asset and subject.
+ */
+private val REJECTED_BEFORE = "EXISTS (SELECT 1 FROM suggestions rj WHERE ${standingRejection("rj", "sg")})"
+
+/**
+ * Another pending suggestion about the same fact of the same asset that says something else (another action, text, origin or link
+ * detail, NULL equal to NULL): of another key, since a key has one. Two keys that suggest the SAME content are not rivals, and a
+ * revoked key's row counts. A link has a second kind of rival, because "add this edge" and "remove that link" have different subjects:
+ * a pending suggestion to add the edge (kind, source, target) that a pending one to remove a link of that edge would take away, or
+ * the reverse, whatever key made it (a key may hold both, once somebody entered the link in between). A pending removal counts only
+ * while its link is still there: once it is gone the removal is already so, and an addition of the edge is nobody's rival.
+ */
+private const val HAS_RIVAL = """(EXISTS (SELECT 1 FROM suggestions r
+    WHERE r.status = 'PENDING' AND r.asset_id = sg.asset_id AND r.subject = sg.subject AND r.id <> sg.id
+      AND NOT (r.action = sg.action AND r.text_value IS NOT DISTINCT FROM sg.text_value AND r.origin IS NOT DISTINCT FROM sg.origin
+        AND r.link_kind IS NOT DISTINCT FROM sg.link_kind AND r.target_id IS NOT DISTINCT FROM sg.target_id
+        AND r.transformation IS NOT DISTINCT FROM sg.transformation AND r.link_id IS NOT DISTINCT FROM sg.link_id))
+    OR (sg.kind = 'LINK' AND EXISTS (SELECT 1 FROM suggestions r
+        WHERE r.status = 'PENDING' AND r.kind = 'LINK' AND r.asset_id = sg.asset_id AND r.target_id = sg.target_id
+          AND r.link_kind = sg.link_kind AND r.action <> sg.action
+          AND (r.action = 'ADD' OR EXISTS (SELECT 1 FROM asset_links rl WHERE rl.id = r.link_id)))))"""
+
+/**
+ * THE definition of a pending suggestion's [SuggestionCondition], as a SQL expression over the joins of [SUGGESTION_JOINS]: the
+ * first that holds wins. The list filters and shows with it, and a decision judges with the same text, so a suggestion shown as
+ * ready is the one a decision finds ready. A decision evaluates it in its own transaction in a SEPARATE statement AFTER it took its
+ * locks (databases, suggestion rows, asset rows, classifications), which is what makes the answer hold for the write; the rival
+ * check, and the one of a rejection (another row's, which a decision does not lock), read other rows nobody locked, so they are
+ * advisory. It says nothing about the suggestion's own status.
+ */
+internal val SUGGESTION_CONDITION = """CASE
+    WHEN a.state <> 'ACTIVE' OR (sg.target_id IS NOT NULL AND ta.state <> 'ACTIVE') THEN 'ASSET_REMOVED'
+    WHEN sg.kind = 'CLASSIFICATION' AND c.marked_as_deleted THEN 'CLASSIFICATION_GONE'
+    WHEN ($SAYS_ALREADY) THEN 'ALREADY_SO'
+    WHEN ($CHANGED) THEN 'CHANGED_SINCE'
+    WHEN ($REJECTED_BEFORE) THEN 'REJECTED_BEFORE'
+    WHEN ($HAS_RIVAL) THEN 'RIVAL'
+    ELSE 'OK'
+END"""
+
+private val SORT_EXPRESSIONS = mapOf(
+    "id" to "sg.id",
+    "createdAt" to "sg.created_at",
+    "decidedAt" to "sg.decided_at",
+)
+private const val PATH_SORT = "path"
+val SUGGESTION_SORT_FIELDS: Set<String> = SORT_EXPRESSIONS.keys + PATH_SORT
+val SUGGESTION_DEFAULT_SORT: List<SortField> = listOf(SortField(PATH_SORT, descending = false))
+
+private fun orderBy(sort: List<SortField>): String = sort.joinToString(", ") { field ->
+    when {
+        field.name != PATH_SORT -> "${SORT_EXPRESSIONS.getValue(field.name)} ${if (field.descending) "DESC" else "ASC"} NULLS LAST"
+        // The asset's id before the suggestion's, whichever way: names that differ only in case must not interleave an asset's rows.
+        // Then the fact, so that what several keys suggest about one field stands together and can be compared.
+        field.descending -> "$BY_PATH_DESC, a.id, sg.subject"
+        else -> "$BY_PATH, sg.subject"
+    }
+}
+
+/** One page of the suggestions matching [filter], and how many match. */
+internal suspend fun suggestionPage(filter: SuggestionFilter, paging: PageRequest): Pair<List<SuggestionResponse>, Long> {
+    val (rows, total) = listedPage(filter, paging)
+    return rows.map { it.response } to total
+}
+
+/** [suggestionPage] with each row's stored subject beside it, for what words the fact itself (`OwnSuggestion.fact`). */
+internal suspend fun listedPage(filter: SuggestionFilter, paging: PageRequest): Pair<List<ListedSuggestion>, Long> {
+    val total = SqlText("SELECT count(*) FROM assets a $SUGGESTION_JOINS WHERE ").add(filter.where()).long()
+    return if (total == 0L) emptyList<ListedSuggestion>() to 0L else listedRows(filter, paging) to total
+}
+
+private fun SuggestionFilter.where() = conditions().joined(" AND ")
+
+/** The rows of one page, found by their ids and read with everything a response needs, without counting what matches. */
+private suspend fun listedRows(filter: SuggestionFilter, paging: PageRequest): List<ListedSuggestion> {
+    val ids = SqlText("SELECT sg.id FROM $ASSET_WITH_PARENTS $SUGGESTION_JOINS WHERE ").add(filter.where())
+        .sql(" ORDER BY ${orderBy(paging.sort)}").page(paging).rows { it.id("id") }
+    return listed(ids)
+}
+
+/**
+ * What a key may know of the pending suggestions about one asset or a link from or to it: how many of its OWN and of OTHER keys'
+ * wait (two counts in one statement, judged as the list judges them), and its own newest [limit]. Of the others' only the count is
+ * ever read out of the table. The counts are the whole of the pending ones, not of what [own] holds.
+ */
+internal class PendingAbout(val own: List<ListedSuggestion>, val ownTotal: Long, val ofOthers: Long)
+
+internal suspend fun pendingAbout(clientId: UInt, assetId: UInt, limit: Int): PendingAbout {
+    val filter = SuggestionFilter(assetId = assetId)
+    val counts = SqlText("SELECT count(*) FILTER (WHERE sg.client_id = ").bind(clientId)
+        .sql(") AS own, count(*) FILTER (WHERE sg.client_id <> ").bind(clientId)
+        .sql(") AS others FROM assets a $SUGGESTION_JOINS WHERE ").add(filter.where()).rows { it.long("own") to it.long("others") }.single()
+    val (own, others) = counts
+    if (own == 0L) return PendingAbout(emptyList(), 0L, others)
+    val newestFirst = PageRequest(1, limit, listOf(SortField("id", descending = true)))
+    return PendingAbout(listedRows(filter.copy(clientId = clientId), newestFirst), own, others)
+}
+
+/** A suggestion as the list answers, with its stored `subject` (which `SuggestionResponse` does not carry) beside it. */
+internal class ListedSuggestion(val response: SuggestionResponse, val subject: String)
+
+/** The references of the suggestions of a page, found before their rows are read. */
+private class Ends(val assetId: UInt, val tableId: UInt?, val targetId: UInt?, val classificationId: UInt?)
+
+/** The suggestions with [ids], in that order; one whose asset left the catalog meanwhile is skipped. */
+private suspend fun listed(ids: List<UInt>): List<ListedSuggestion> {
+    val ends = SqlText(
+        "SELECT sg.id, sg.asset_id, a.table_id, sg.target_id, sg.classification_id FROM assets a $SUGGESTION_JOINS " +
+            "WHERE a.state <> 'DELETED' AND sg.id = ",
+    ).bindAnyId(ids).rows {
+        it.id("id") to Ends(it.id("asset_id"), it.idOrNull("table_id"), it.idOrNull("target_id"), it.idOrNull("classification_id"))
+    }.toMap()
+    val refs = assetRefs(ends.values.flatMapTo(HashSet()) { listOfNotNull(it.assetId, it.tableId, it.targetId) })
+    val classifications = classificationRefs(ends.values.mapNotNullTo(HashSet()) { it.classificationId })
+    val byId = SqlText(
+        """SELECT sg.id, sg.status, sg.kind, sg.action, sg.subject, sg.asset_id, sg.asset_path, sg.target_id, sg.target_path, sg.text_value,
+                  sg.origin, sg.classification_id, sg.link_kind, sg.transformation, sg.link_id, sg.client_id, sg.created_at,
+                  sg.decided_at, sg.reason, sg.edited, a.table_id AS asset_table_id, a.revision AS asset_revision,
+                  CASE sg.kind WHEN 'DESCRIPTION' THEN a.description WHEN 'ORIGIN_NOTE' THEN a.origin_note END AS current_text,
+                  CASE WHEN sg.kind = 'ORIGIN' THEN a.origin END AS current_origin,
+                  CASE WHEN sg.status = 'PENDING' THEN $SUGGESTION_CONDITION END AS suggestion_condition,
+                  ic.name AS client_name, ic.revoked_at IS NOT NULL AS client_revoked, du.name AS decided_by_name,
+                  eb.decided_at AS earlier_at, eb.reason AS earlier_reason, eu.name AS earlier_by_name
+             FROM assets a $SUGGESTION_JOINS
+             JOIN integration_clients ic ON ic.id = sg.client_id
+             LEFT JOIN users du ON du.id = sg.decided_by
+             LEFT JOIN LATERAL (SELECT rj.decided_at, rj.reason, rj.decided_by FROM suggestions rj
+                 WHERE sg.status = 'PENDING' AND ${standingRejection("rj", "sg")}
+                 ORDER BY rj.decided_at DESC, rj.id DESC LIMIT 1) eb ON TRUE
+             LEFT JOIN users eu ON eu.id = eb.decided_by
+            WHERE a.state <> 'DELETED' AND sg.id = """,
+    ).bindAnyId(ends.keys).rows {
+        ListedSuggestion(it.toResponse(refs, classifications), it.text("subject"))
+    }.associateBy { it.response.id }
+    return ids.mapNotNull(byId::get)
+}
+
+private suspend fun classificationRefs(ids: Collection<UInt>): Map<UInt, ClassificationRef> {
+    if (ids.isEmpty()) return emptyMap()
+    return SqlText("SELECT c.* FROM classifications c WHERE c.id = ").bindAnyId(ids).rows { it.toClassificationRef() }.associateBy { it.id }
+}
+
+/**
+ * The asset is in [refs] because the statement that read it saw it not DELETED and DELETED never reverts; the other end is not when
+ * it is gone, and then only the path the row remembers says where it was.
+ */
+private fun Row.toResponse(refs: Map<UInt, AssetRef>, classifications: Map<UInt, ClassificationRef>) = SuggestionResponse(
+    id = id("id"),
+    status = SuggestionStatus.valueOf(text("status")),
+    kind = SuggestionKind.valueOf(text("kind")),
+    action = SuggestionAction.valueOf(text("action")),
+    asset = refs.getValue(id("asset_id")),
+    table = idOrNull("asset_table_id")?.let(refs::get),
+    suggestedPath = text("asset_path"),
+    suggestedTargetPath = textOrNull("target_path"),
+    text = textOrNull("text_value"),
+    origin = textOrNull("origin")?.let(DataOrigin::valueOf),
+    classification = idOrNull("classification_id")?.let(classifications::get),
+    linkKind = textOrNull("link_kind")?.let(LinkKind::valueOf),
+    target = idOrNull("target_id")?.let(refs::get),
+    transformation = textOrNull("transformation")?.let(LinkTransformation::valueOf),
+    linkId = idOrNull("link_id"),
+    current = SuggestionCurrent(textOrNull("current_text"), textOrNull("current_origin")?.let(DataOrigin::valueOf)),
+    condition = textOrNull("suggestion_condition")?.let(SuggestionCondition::valueOf),
+    assetRevision = long("asset_revision"),
+    client = SuggestionClient(id("client_id"), text("client_name"), bool("client_revoked")),
+    createdAt = long("created_at"),
+    earlierRejection = longOrNull("earlier_at")?.let { EarlierRejection(textOrNull("earlier_reason"), it, text("earlier_by_name")) },
+    decidedByName = textOrNull("decided_by_name"),
+    decidedAt = longOrNull("decided_at"),
+    reason = textOrNull("reason"),
+    edited = bool("edited"),
+)

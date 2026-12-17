@@ -21,7 +21,9 @@
     "describedTables": "Tabele z opisem",
     "describedColumns": "Kolumny z opisem",
     "classifiedColumns": "Kolumny z klasyfikacją",
-    "originColumns": "Kolumny z pochodzeniem"
+    "originColumns": "Kolumny z pochodzeniem",
+    "ownedTables": "Tabele z właścicielem",
+    "withoutOwner": "Tabele bez właściciela: {{formatted}}"
   },
   "share": "{{done}} z {{total}} ({{percent}}%)",
   "removed_one": "{{total}} tabela lub kolumna zniknęła ze swojej bazy danych, ale zachowuje metadane.",
@@ -41,5 +43,12 @@
     "database": "Baza danych",
     "when": "Kiedy",
     "outcome": "Wynik"
+  },
+  "suggestions": {
+    "banner_one": "{{formatted}} propozycja agenta czeka na decyzję.",
+    "banner_few": "{{formatted}} propozycje agentów czekają na decyzję.",
+    "banner_many": "{{formatted}} propozycji agentów czeka na decyzję.",
+    "banner_other": "{{formatted}} propozycji agentów czeka na decyzję.",
+    "review": "Przejrzyj je"
   }
 }

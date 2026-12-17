@@ -34,6 +34,7 @@ test("a column's description, origin and classifications are edited on its page 
     // The inherited classification is shown, outlined, and says where it comes from.
     const inherited = badgeIn(metadata, "Confidential");
     await expect(inherited).toHaveAttribute("data-variant", "outline");
+    await expect(inherited).toHaveAccessibleDescription("Inherited from a level above");
     await inherited.hover();
     await expect(page.getByRole("tooltip", { name: "Inherited from a level above" })).toBeVisible();
 
@@ -188,7 +189,7 @@ test("two people editing the same description: the second is told, sees the firs
     const { asset } = (await current.json()) as { asset: { revision: number } };
     const theirs = await request.put(`/api/v1/assets/${column.id}/metadata`, {
       headers: bearer(theirToken),
-      data: { description: "Their wording for the product name", classificationIds: [], origin: null, revision: asset.revision },
+      data: { description: "Their wording for the product name", classificationIds: [], origin: null, ownerId: null, revision: asset.revision },
     });
     expect(theirs.status()).toBe(204);
 

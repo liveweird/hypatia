@@ -7,8 +7,9 @@ import {
   RedirectIfAuthed,
   RequireAuth,
   bindQueryCacheToAuthBoundary,
-  consumeSignedOut,
   flagSignedOut,
+  forgetSignedOut,
+  isSignedOutFlagged,
   persistSignedOutFlag,
   notifyAuthChange,
 } from "./auth";
@@ -58,6 +59,8 @@ describe("route guards", () => {
   test.each([
     ["the encoded path form", "/items/service/it%27s%2B1%3D2%3A3%40x"],
     ["a trailing-dot name", "/items/service/v1%2E"],
+    ["a name with an encoded slash, as the page Toadie opens has it", "/items/service/team%2Fpayments"],
+    ["a trailing dot as Toadie writes it", "/items/service/v1."],
     ["the query form", "/items/view?group=repository&name=org%2Frepo%5Cx%27s"],
   ])("restores %s verbatim after authentication", (_name, link) => {
     renderWithProviders(<TestRoutes />, { route: link });
@@ -90,29 +93,41 @@ describe("route guards", () => {
     expect(screen.getByText("home page")).toBeInTheDocument();
   });
 
-  test("the signed-out flag is one-shot", () => {
+  test("the signed-out flag can be read again until it is forgotten", () => {
     flagSignedOut();
-    expect(consumeSignedOut()).toBe(true);
-    expect(consumeSignedOut()).toBe(false);
+    expect(isSignedOutFlagged()).toBe(true);
+    expect(isSignedOutFlagged()).toBe(true);
+    forgetSignedOut();
+    expect(isSignedOutFlagged()).toBe(false);
   });
 
-  test("a flag persisted by an earlier page is read and removed once", () => {
+  test("a flag persisted by an earlier page counts until it is forgotten, and is removed then", () => {
     // The page that left for the provider wrote its own mark; this document's differs.
     sessionStorage.setItem("hypatia.signedOut", "an-earlier-page");
-    expect(consumeSignedOut()).toBe(true);
+    expect(isSignedOutFlagged()).toBe(true);
+    forgetSignedOut();
     expect(sessionStorage.getItem("hypatia.signedOut")).toBeNull();
-    expect(consumeSignedOut()).toBe(false);
+    expect(isSignedOutFlagged()).toBe(false);
   });
 
   test("the leaving page never eats the flag it persisted for the returning one", () => {
     flagSignedOut();
     persistSignedOutFlag();
     // The SPA's own redirect to /login may render Login more than once before the page unloads.
-    expect(consumeSignedOut()).toBe(true);
-    expect(consumeSignedOut()).toBe(false);
-    expect(consumeSignedOut()).toBe(false);
+    expect(isSignedOutFlagged()).toBe(true);
+    forgetSignedOut();
+    expect(isSignedOutFlagged()).toBe(false);
+    forgetSignedOut();
     expect(sessionStorage.getItem("hypatia.signedOut")).not.toBeNull();
     sessionStorage.removeItem("hypatia.signedOut");
+  });
+
+  test("forgetting removes the page's own flag and an earlier page's together, so that no second banner follows", () => {
+    flagSignedOut();
+    sessionStorage.setItem("hypatia.signedOut", "an-earlier-page");
+    forgetSignedOut();
+    expect(isSignedOutFlagged()).toBe(false);
+    expect(sessionStorage.getItem("hypatia.signedOut")).toBeNull();
   });
 
   test("blocked storage reads as no flag and never throws", () => {
@@ -122,7 +137,8 @@ describe("route guards", () => {
     vi.stubGlobal("sessionStorage", { getItem: blocked, setItem: blocked, removeItem: blocked });
     try {
       expect(() => persistSignedOutFlag()).not.toThrow();
-      expect(consumeSignedOut()).toBe(false);
+      expect(isSignedOutFlagged()).toBe(false);
+      expect(() => forgetSignedOut()).not.toThrow();
     } finally {
       vi.unstubAllGlobals();
     }

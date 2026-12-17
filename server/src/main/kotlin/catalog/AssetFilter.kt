@@ -20,6 +20,8 @@ data class AssetFilter(
     val parentId: UInt? = null,
     val classificationKeys: List<String> = emptyList(),
     val unclassified: Boolean = false,
+    val ownerKeys: List<String> = emptyList(),
+    val unowned: Boolean = false,
     val origin: DataOrigin? = null,
     val described: Boolean? = null,
     val tableType: TableType? = null,
@@ -27,6 +29,8 @@ data class AssetFilter(
     val dataType: String? = null,
 )
 
+/** As many owner keys as an asset has classifications: more is a request that was not thought through. */
+private const val MAX_OWNER_FILTER_KEYS = 50
 private const val MAX_SEARCH_LENGTH = 200
 private const val MAX_SEARCH_WORDS = 10
 private val WHITESPACE = Regex("\\s+")
@@ -35,6 +39,8 @@ private val WHITESPACE = Regex("\\s+")
 fun Parameters.assetFilter(kind: AssetKind): AssetFilter {
     val keys = repeatedValues("classification")
     if (keys.size > MAX_CLASSIFICATIONS_PER_ASSET) throw BadRequestException("Too many classification values")
+    val owners = repeatedValues("owner")
+    if (owners.size > MAX_OWNER_FILTER_KEYS) throw BadRequestException("Too many owner values")
     return AssetFilter(
         kind = kind,
         search = searchText("q"),
@@ -42,6 +48,8 @@ fun Parameters.assetFilter(kind: AssetKind): AssetFilter {
         schemaId = optionalId("schemaId"),
         classificationKeys = keys,
         unclassified = optionalBoolean("unclassified") ?: false,
+        ownerKeys = owners,
+        unowned = optionalBoolean("unowned") ?: false,
         origin = optionalEnum<DataOrigin>("origin"),
         described = optionalBoolean("described"),
         tableType = optionalEnum<TableType>("tableType"),
@@ -85,6 +93,8 @@ fun AssetFilter.conditions(a: String): List<SqlText> = buildList {
         add(classified(a) { SqlText("c.key = ").bindAnyText(classificationKeys) })
     }
     if (unclassified) add(SqlText("NOT ").add(classified(a) { SqlText("TRUE") }))
+    if (ownerKeys.isNotEmpty()) add(ownedBy(a) { SqlText("o.key = ").bindAnyText(ownerKeys) })
+    if (unowned) add(unowned(a))
     origin?.let { add(originCondition(a, it)) }
     described?.let { add(SqlText(if (it) "${description(a)} IS NOT NULL" else "${description(a)} IS NULL")) }
     linked?.let { add(linkedCondition(a, kind, it)) }
@@ -118,6 +128,34 @@ fun classified(a: String, matching: () -> SqlText): SqlText {
 fun ownClassified(matching: () -> SqlText): SqlText =
     SqlText("SELECT ac.asset_id FROM asset_classifications ac JOIN classifications c ON c.id = ac.classification_id WHERE ")
         .add(matching())
+
+/**
+ * The id of the owner in effect for the asset [a], whatever its kind: its own, else its table's, its schema's, its database's. The
+ * nearest replaces the ones above (unlike classifications, which add up), and a column has none of its own. NULL when there is none.
+ * The one definition of "in effect" in SQL: the filters, the overview and the query language all read it.
+ */
+fun ownerInEffect(a: String): String {
+    fun owner(where: String) = "(SELECT h.owner_id FROM assets h WHERE $where)"
+    return "COALESCE($a.owner_id, ${owner("h.id = $a.table_id")}, ${owner("h.id = $a.schema_id")}, " +
+        owner("h.database_id = $a.database_id AND h.kind = 'DATABASE'") + ")"
+}
+
+/**
+ * Whether the asset [a], or for a column its table, has an owner in effect for which [matching] (a condition over `owners o`) holds.
+ * A column has the owner of its table, so only the assets above columns are asked; the subquery does not depend on [a], so
+ * PostgreSQL evaluates it once and hashes it however many assets are tested. For the opposite see [unowned].
+ */
+fun ownedBy(a: String, matching: () -> SqlText): SqlText =
+    SqlText("COALESCE($a.table_id, $a.id) IN (SELECT x.id FROM assets x WHERE x.kind <> 'COLUMN' AND ${ownerInEffect("x")} IN (")
+        .sql("SELECT o.id FROM owners o WHERE ").add(matching()).sql("))")
+
+/**
+ * Whether nobody answers for the asset [a]. Not a negated [ownedBy]: PostgreSQL cannot join a `NOT IN`, and once most tables have an
+ * owner its list may no longer fit in memory, when it is read again for every asset.
+ */
+private fun unowned(a: String): SqlText = SqlText(
+    "NOT EXISTS (SELECT 1 FROM assets x WHERE x.id = COALESCE($a.table_id, $a.id) AND ${ownerInEffect("x")} IS NOT NULL)",
+)
 
 private fun originCondition(a: String, origin: DataOrigin): SqlText =
     SqlText("$a.origin = ").bind(origin.name)

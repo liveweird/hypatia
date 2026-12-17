@@ -198,8 +198,8 @@ export async function pickOption(page: Page, combobox: Locator, label: string, {
 }
 
 /**
- * Drive a list row's action through its "Operations for <name>" kebab menu (Databases, Users, Integration
- * clients and the classification rows). The menu item names are the interpolated aria labels.
+ * Drive a list row's action through its "Operations for <name>" kebab menu (Databases, Users and
+ * the classification rows). The menu item names are the interpolated aria labels.
  */
 export async function rowOperation(page: Page, name: string, operation: string): Promise<void> {
   const trigger = page.getByRole("button", { name: `Operations for ${name}`, exact: true });
@@ -215,7 +215,25 @@ export async function rowOperation(page: Page, name: string, operation: string):
 }
 
 /**
- * The accessibility spec's axe scan (WCAG 2.0/2.1 A+AA, its documented `color-contrast` waiver),
+ * The part of `color-contrast` that is not waived: the text of every badge and the title of every alert reads at 4.5:1 or better (the
+ * theme sees to it, `web/src/utils/readableColor.ts`). One that axe cannot judge (something lies over it) fails too. Answers how many
+ * were judged, for a journey that counts on them being there.
+ */
+export async function expectReadableBadges(page: Page, { include = ["body"] }: { include?: string[] } = {}): Promise<number> {
+  const judged = include.flatMap((scope) => [`${scope} .mantine-Badge-root`, `${scope} .mantine-Alert-title`]);
+  const present: string[] = [];
+  for (const selector of judged) if ((await page.locator(selector).count()) > 0) present.push(selector); // axe refuses one that matches nothing
+  if (present.length === 0) return 0;
+  const builder = new AxeBuilder({ page }).withRules(["color-contrast"]);
+  for (const selector of present) builder.include(selector);
+  const { violations, incomplete, passes } = await builder.analyze();
+  const pale = [...violations, ...incomplete].flatMap((v) => v.nodes.map((n) => `${n.target.join(" ")}: ${n.any.map((a) => a.message).join(" ")}`));
+  expect(pale).toEqual([]);
+  return passes.reduce((sum, rule) => sum + rule.nodes.length, 0);
+}
+
+/**
+ * The accessibility spec's axe scan (WCAG 2.0/2.1 A+AA, its documented `color-contrast` waiver and what is left of that rule),
  * scoped to `<main>` by default and asserted in place — for journeys that REACH a state the
  * page-level scan cannot count on seeing.
  */
@@ -229,6 +247,7 @@ export async function expectNoAccessibilityViolations(
   for (const selector of include) builder.include(selector);
   const scan = await builder.analyze();
   expect(scan.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+  await expectReadableBadges(page, { include });
 }
 
 /** The bordered card of an asset page that carries the given heading (Metadata, Relationships, History, …). */
@@ -241,4 +260,21 @@ export function cardOf(page: Page, heading: string) {
 /** A classification badge by its text inside a scope; the variant (`outline` = inherited) is on the badge root, not its label. */
 export function badgeIn(scope: Locator, text: string) {
   return scope.locator(".mantine-Badge-root").filter({ hasText: new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) });
+}
+
+/** The Suggestions page narrowed to one database; resolves once the list of that database (not the one before it) is on screen. */
+export async function openSuggestionsOf(page: Page, database: { databaseId: number; name: string }): Promise<Locator> {
+  await page.goto("/suggestions");
+  await expect(page.getByRole("heading", { name: "Suggestions", exact: true })).toBeVisible();
+  await openFilters(page);
+  const narrowed = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/suggestions" && url.searchParams.get("databaseId") === String(database.databaseId);
+  });
+  await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), database.name, { type: true });
+  expect((await narrowed).status()).toBe(200);
+  const table = page.getByRole("table", { name: "Suggestions", exact: true });
+  // While the list of the other filter is kept on screen as a picture, the table says it is busy.
+  await expect(table).toHaveAttribute("aria-busy", "false");
+  return table;
 }

@@ -33,6 +33,12 @@ private const val PATH_ORDER =
 /** Sorts by place: database, schema, table, then a column by its position and anything else by name. */
 internal const val BY_PATH = "$PATH_ORDER, CASE WHEN a.kind = 'COLUMN' THEN a.position END, LOWER(a.name), a.id"
 
+/** [BY_PATH] backwards. */
+internal const val BY_PATH_DESC =
+    "LOWER(d.name) DESC, d.id DESC, LOWER(s.name) DESC NULLS LAST, s.id DESC NULLS LAST, " +
+        "LOWER(t.name) DESC NULLS LAST, t.id DESC NULLS LAST, " +
+        "CASE WHEN a.kind = 'COLUMN' THEN a.position END DESC, LOWER(a.name) DESC"
+
 private val SORT_EXPRESSIONS = mapOf(
     "id" to "a.id",
     "name" to "LOWER(a.name)",
@@ -50,10 +56,7 @@ private fun orderBy(sort: List<SortField>): String {
     val keys = sort.map { field ->
         val direction = if (field.descending) "DESC NULLS LAST" else "ASC NULLS LAST"
         if (field.name == PATH_SORT) {
-            BY_PATH.takeUnless { field.descending }
-                ?: "LOWER(d.name) DESC, d.id DESC, LOWER(s.name) DESC NULLS LAST, s.id DESC NULLS LAST, " +
-                "LOWER(t.name) DESC NULLS LAST, t.id DESC NULLS LAST, " +
-                "CASE WHEN a.kind = 'COLUMN' THEN a.position END DESC, LOWER(a.name) DESC"
+            if (field.descending) BY_PATH_DESC else BY_PATH
         } else {
             "${SORT_EXPRESSIONS.getValue(field.name)} $direction"
         }
@@ -74,18 +77,34 @@ internal suspend fun assetPage(filter: AssetFilter, paging: PageRequest): Pair<L
 internal fun SqlText.page(paging: PageRequest): SqlText =
     sql(" LIMIT ").bind(paging.pageSize.toLong()).sql(" OFFSET ").bind((paging.page - 1L) * paging.pageSize)
 
-/** The assets with [ids], in that order; ids of assets that left the catalog are skipped. */
+/**
+ * The assets with [ids], in that order; ids of assets that left the catalog are skipped. The rows are read FIRST and what hangs on
+ * them after: every statement has its own snapshot, so a revision read after the owner could pair a new revision with an older
+ * owner, and an edit based on it would pass the revision check; read this way the worst is an older revision with newer metadata,
+ * which ends in a harmless `409`.
+ */
 internal suspend fun assets(ids: List<UInt>): List<AssetResponse> {
     if (ids.isEmpty()) return emptyList()
-    val classifications = classificationsOf(ids)
-    val byId = SqlText(
+    val rows = SqlText(
         """SELECT a.*, d.name AS database_name, d.engine, s.name AS schema_name, t.name AS table_name, u.name AS annotated_by_name,
                   (SELECT count(*) FROM assets k WHERE k.parent_id = a.id AND k.state = 'ACTIVE') AS child_count
              FROM $ASSET_WITH_PARENTS LEFT JOIN users u ON u.id = a.annotated_by
             WHERE a.state <> 'DELETED' AND a.id = """,
-    ).bindAnyId(ids).rows { row -> row.toAsset(classifications[row.id("id")] ?: NO_CLASSIFICATIONS) }.associateBy { it.id }
-    return ids.mapNotNull(byId::get)
+    ).bindAnyId(ids).rows { it.toAsset() }.associateBy { it.id }
+    val classifications = classificationsOf(rows.keys.toList())
+    val owners = ownersOf(rows.keys.toList())
+    return ids.mapNotNull { id ->
+        rows[id]?.withMetadata(classifications[id] ?: NO_CLASSIFICATIONS, owners[id] ?: NO_OWNERS)
+    }
 }
+
+private fun AssetResponse.withMetadata(classifications: AssetClassificationRefs, owners: AssetOwners) = copy(
+    classifications = classifications.own,
+    inheritedClassifications = classifications.inherited,
+    columnClassifications = classifications.ofColumns,
+    owner = owners.own,
+    inheritedOwner = owners.inherited,
+)
 
 internal fun Row.pathOf(): String = AssetPath.format(
     if (text("kind") == AssetKind.DATABASE.name) {
@@ -95,7 +114,8 @@ internal fun Row.pathOf(): String = AssetPath.format(
     },
 )
 
-private fun Row.toAsset(classifications: AssetClassificationRefs) = AssetResponse(
+/** The asset's own row; what hangs on it (classifications, owners) is read after it, see [assets]. */
+private fun Row.toAsset() = AssetResponse(
     id = id("id"),
     kind = AssetKind.valueOf(text("kind")),
     name = text("name"),
@@ -134,9 +154,11 @@ private fun Row.toAsset(classifications: AssetClassificationRefs) = AssetRespons
     annotatedAt = longOrNull("annotated_at"),
     annotatedByName = textOrNull("annotated_by_name"),
     revision = long("revision"),
-    classifications = classifications.own,
-    inheritedClassifications = classifications.inherited,
-    columnClassifications = classifications.ofColumns,
+    classifications = emptyList(),
+    inheritedClassifications = emptyList(),
+    columnClassifications = emptyList(),
+    owner = null,
+    inheritedOwner = null,
 )
 
 /** The classifications that bear on one asset. [inherited] and [ofColumns] leave out what the asset already carries itself. */
@@ -182,6 +204,37 @@ internal fun Row.toClassificationRef() = ClassificationRef(
     category = ClassificationCategory.valueOf(text("category")),
     color = text("color"),
 )
+
+/** The owner an asset has itself and the nearest one above it. */
+internal class AssetOwners(val own: OwnerRef?, val inherited: InheritedOwner?)
+
+internal val NO_OWNERS = AssetOwners(null, null)
+
+/** The owners of every asset in [ids] that has one or sits below one: its own, and the nearest above (table, schema, database). */
+internal suspend fun ownersOf(ids: List<UInt>): Map<UInt, AssetOwners> {
+    if (ids.isEmpty()) return emptyMap()
+    val rows = SqlText("WITH p AS (SELECT id, database_id, schema_id, table_id FROM assets WHERE id = ").bindAnyId(ids).sql(
+        """)
+           SELECT DISTINCT ON (p.id, (h.id = p.id)) p.id AS asset_id, (h.id = p.id) AS own,
+                  h.id AS holder_id, h.kind AS holder_kind, h.name AS holder_name, o.id, o.key, o.name, o.contact
+             FROM p JOIN assets r ON r.database_id = p.database_id AND r.kind = 'DATABASE'
+             JOIN assets h ON h.id IN (p.id, p.table_id, p.schema_id, r.id) AND h.owner_id IS NOT NULL
+             JOIN owners o ON o.id = h.owner_id
+            ORDER BY p.id, (h.id = p.id), CASE h.kind WHEN 'TABLE' THEN 1 WHEN 'SCHEMA' THEN 2 ELSE 3 END""",
+    ).rows { row ->
+        val owner = OwnerRef(row.id("id"), row.text("key"), row.text("name"), row.textOrNull("contact"))
+        val holder = OwnerHolder(row.id("holder_id"), AssetKind.valueOf(row.text("holder_kind")), row.text("holder_name"))
+        OwnerRow(row.id("asset_id"), row.bool("own"), owner, holder)
+    }
+    return rows.groupBy { it.assetId }.mapValues { (_, found) ->
+        AssetOwners(
+            own = found.firstOrNull { it.own }?.owner,
+            inherited = found.firstOrNull { !it.own }?.let { InheritedOwner(it.owner, it.holder) },
+        )
+    }
+}
+
+private class OwnerRow(val assetId: UInt, val own: Boolean, val owner: OwnerRef, val holder: OwnerHolder)
 
 /** The assets with [ids] by name and place. */
 internal suspend fun assetRefs(ids: Collection<UInt>): Map<UInt, AssetRef> {

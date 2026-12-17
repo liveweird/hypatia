@@ -142,6 +142,8 @@ non-canonical path reaches the same scan, a non-UTF-8 charset is refused, guards
 `%`-encoded paths reach the same handlers; `no-store` and the CSP exemption), `NegativeIdTest`, `CatchingFailuresTest`,
 `ForwardedHeadersTest`, `RawForwardedForLinesTest`, `ProductionHttpTest` (the real Netty engine
 in production mode: redirect, security headers, `X-Forwarded-Proto`), `ResponseEncodingTest`, `RateLimitResponseTest`.
+`ClientDisconnectTest` pins a browser that leaves mid-answer on the real Netty engine (a raw socket closing with RST or FIN): a DEBUG line,
+no ERROR and no answer attempt; an outbound failure or a Ktor channel exception with the client still connected stays a logged 500.
 
 **Outbound HTTP.** `OperatorHttpTest` runs against local HTTP and TLS fixtures: the single total deadline, a stalled server, caller
 cancellation, the exact body cap and one byte more (declared and chunked), a full worker pool and queue, no redirect following, no
@@ -217,7 +219,7 @@ every journey:
 - **Gradle advisory scan** (below), **Container image** (`.github/scripts/image-check.sh`: builds the Dockerfile for amd64 and arm64
   without pushing, then a blocking Trivy scan of the amd64 OS layer for fixed HIGH/CRITICAL findings; see
   `.claude/docs/dependency-reproducibility.md` "Rule: the image's OS layer") and the reusable E2E workflow (a disposable Compose
-  project on a fresh hosted runner; it waits for `/readyz` and Mailpit and removes only its own volume; never move it to a shared
+  project on a fresh hosted runner; it waits for `/readyz`, Mailpit and the stub identity provider and removes only its own volume; never move it to a shared
   Docker daemon).
 - **Quality gate** needs all of them to succeed (a skipped or cancelled dependency fails it); it is a required status only if the
   repository ruleset says so, which YAML cannot enforce.
@@ -243,11 +245,12 @@ Requirements for the tests of the catalog, the sync and the query language (the 
   `ConnectionProblem`, so no live database is needed. The real `PostgresConnector` is exercised against the Testcontainers PostgreSQL
   itself (read-only transaction, `pg_catalog` only, size limits in `SchemaLimits` refuse the whole import); `ClickHouseConnector`
   against a local HTTP fixture; `MySqlConnector` against a MySQL and a MariaDB container, started by the first test that needs them
-  (`MySqlSourceFixture.kt`), and against a server that answers as none should (`FakeMySqlServer.kt`). A connector test pins that no statement touches a user table and that failures map to the closed
+  (`MySqlSourceFixture.kt`), and against a server that answers as none should (`FakeMySqlServer.kt`, which also offers TLS with a certificate nobody vouches for, so that a server which asks for the password itself can be played inside it, once without and once with the administrator's word: the second is the canary that shows the test sees a leak; PostgreSQL and ClickHouse have the same pair). A connector test pins that no statement touches a user table and that failures map to the closed
   `ConnectionProblem` vocabulary with no driver text.
-- **Sync plan purity.** `planSync(stored, snapshots, complete, engine)` is a pure function: test it without a database, one case per
+- **Certificates.** `TlsTestSupport.kt` has what a test of who vouches for a server needs: `TestCertificates` (authorities, intermediates and server certificates for chosen names and dates, so expired and not-yet-valid ones are real), `FakeTlsServer` (does TLS, and for PostgreSQL the request for it, with a given certificate, and records per connection what arrived before TLS and inside it: the canary that tells that nothing of an account went to a server whose certificate was refused) and `withJvmTrust` (the JVM's trust store property for the length of a block, and what it was is what it is again afterwards; tests of one fork run one after another). `TestNameResolver.kt` (found by the JDK through `META-INF/services/java.net.spi.InetAddressResolverProvider`) makes a few host names mean this machine, for every test of the process and for no other name: an underscore name and `localhost.` cannot be relied on to resolve, and a hosts file would replace the lookup of every name. `WeakSignatureCertificates.kt` makes a certificate that only the JDK's algorithm constraints refuse (SHA224withRSA) and one with names the JDK cannot parse. A test of `ServerTrust` or of a connector with `VERIFIED` is a real handshake, never a mock of the trust manager, and every certificate the JDK would take by itself has a control that says so, so that a JDK that changes is seen there.
+- **Sync plan purity.** `planSync(stored, snapshots, complete, engine, brings)` (`brings` has no default: say `ImportContent.EVERYTHING`, or `STRUCTURE` for what a write key brings) is a pure function: test it without a database, one case per
   action (`ADDED`, `REMOVED`, `RESTORED`, `RENAMED`, `CHANGED`), a rename told from a drop plus an add by the engine's external id, a
-  partial import that removes nothing, and that curated metadata (description, origin, classifications, links entered by people or
+  partial import that removes nothing, and that curated metadata (description, origin, classifications, owner, links entered by people or
   agents) is never in the plan. A preview run computes the same plan and writes nothing.
 - **Sync writes and runs.** An import writes in one transaction that also closes its run, so a run that says `SUCCEEDED` is exactly
   what is stored; a failing import leaves a `FAILED` run with a problem code and no partial structure. Test the one-running-import
@@ -263,7 +266,7 @@ Requirements for the tests of the catalog, the sync and the query language (the 
   assert the asset row is unchanged. Events are structural (type plus JSON params), never rendered text.
 - **Connection secrets.** A password is encrypted before it is stored (`enc:v1:` envelope), never appears in a response (only
   `hasPassword`), a log line or an audit event, and is returned to ADMIN callers as part of `connection` without the secret. Key
-  rotation: with `security.encryption.previousKey` set, boot re-encrypts every stored password under the current key; a wrong key
+  rotation: with `security.encryption.previousKey` set, boot re-encrypts every stored password under the current key (also under a key development mode generated, `LocalKeysBootTest`); a wrong key
   stops the start, and a single password that does not open is reported, never skipped silently. Changing the host, port or username without a new password is `400`.
 - **Query language.** The parser, binder and SQL builder are pure: test each diagnostic code (`QueryCode`) with its position, every
   cap (`MAX_QUERY_LENGTH`, `MAX_QUERY_NODE_PATTERNS`, `MAX_QUERY_VARIABLES`, `MAX_QUERY_HOPS`, `MAX_QUERY_LIMIT`), and that a refused
@@ -273,7 +276,7 @@ Requirements for the tests of the catalog, the sync and the query language (the 
 - **Authorization.** Each route of the domain ships the guard-order test described in [authorization.md](authorization.md): `401`
   without a token, `403` before `400` for a non-admin on an admin route, `404` after the guard, and the saved-query hybrid
   (private row of another user is `404`, public row is `403`).
-- **MCP tools.** Each tool test pins its scope (a `read` key is `FORBIDDEN` on a write tool), that a write is attributed to the
+- **MCP tools.** Each tool test pins its scope (a `read` key is `FORBIDDEN` on a write tool; a test that applies an entry mints a `trusted` key, a `write` key suggests), that a write is attributed to the
   service account, its all-or-none behaviour and its audit events ([integration-api.md](integration-api.md)).
 - **Contract.** A route change edits `documentation.yaml` and regenerates `web/src/api/schema.ts` in the same commit; the conformance
   plugin fails the test that exercises a route the contract does not describe.

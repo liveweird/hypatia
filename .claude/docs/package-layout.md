@@ -15,23 +15,35 @@ auth/              login, refresh, logout, MFA by email, password reset, login/r
 auth/sso/          optional OIDC sign-in (SSO_ENABLED); its own bounded HTTP client lives in infra/fetch
 users/             accounts: ADMIN user management, own password and language, feature flags, SSO links
 catalog/           the catalog domain, and the template for a new feature (below): databases, assets, links,
-                   classifications, graph, overview, duplicate candidates, metadata writes
+                   classifications, owners, references to Toadie (`ToadieReference*`, and `ToadieBrowserUrl`: the address of its links), graph, overview, duplicate candidates, metadata writes, ImportTimes (when a schedule's imports fall)
 connectors/        read the STRUCTURE of a live database: PostgresConnector and MySqlConnector (JDBC; the latter
                    for MariaDB too), ClickHouseConnector (HTTP), the readers of view queries (*ViewColumns),
-                   the engine-neutral SchemaSnapshot, TypeFacts, limits (SchemaLimits)
-sync/              schema imports: SyncService (runs, permits, timeouts), SyncPlan (pure diff of a snapshot against the
-                   stored catalog), SyncWrites (the one write transaction), SchemaDocument (validation of an uploaded
-                   schema), SyncRuns (the run records)
+                   the engine-neutral SchemaSnapshot, TypeFacts, limits (SchemaLimits), and who vouches for a server's
+                   certificate for all three (ServerTrust, the strict PEM reader CertificateText, PostgresTrustFactory)
+suggestions/       what agents propose and a person decides: the model, the table, SuggestionService (suggest, list, listOwn and aboutAsset for an agent, reject, approve, approveOne), its writes,
+                   its decisions (SuggestionDecisions: the lock/mark steps a decision shares, and the closing of a deleted database's rows;
+                   SuggestionApproval: what an approval locks, judges and writes; SuggestionApproveOne: approveOne, the single approval
+                   with an edit or over a newer value, whose `409`s are the skip reasons of the bulk one; SuggestionLinkWrites: what `suggest()`
+                   does for links; SuggestionLinkApproval: how approved links are written), its reads and the one definition of a suggestion's
+                   condition (SuggestionReads), SuggestionMemory (what a person rejected before: the SQL its readers and writers share),
+                   the list, reject and approve routes and the list's filter;
+                   nothing outside it reads the table
+sync/              schema imports: SyncService (runs, permits, timeouts), SyncMatch (which stored asset each imported one
+                   continues), SyncPlan (pure diff of a snapshot against the stored catalog), SyncModel (what an import
+                   brings and the structure it writes), SyncWrites (the one write transaction), SchemaDocument (validation
+                   of an uploaded schema), SyncRuns (the run records), ImportSchedule (the clock that starts due imports,
+                   `configureImportSchedule`) and ImportNotices (mail to whoever scheduled an import)
 query/             the query language: lexer, parser, AST, binder, SQL compiler, vocabulary, suggestions,
                    QueryService (read-only run under a budget), saved queries
 integration/       the machine API: MCP over HTTP at /integration/mcp, integration-client keys (admin routes under
-                   /api/v1/integration-clients), per-client limits, body scan, the read and write tools
+                   /api/v1/integration-clients), per-client limits, body scan, the read and write tools and McpSchemas
+                   (the builders of their JSON schemas)
 infra/Failures.kt  catchingFailures: the cancellation-safe catch
 infra/db/          Flyway bootstrap, the R2DBC pool and composition root (Database.kt publishes every service into
                    Application.attributes), statement-timeout cache, response deadline, seed-admin bootstrap, Sql.kt /
                    SqlText.kt (query builders and folding helpers), InListQuantization, MultiRowInsert, JsonParams,
                    EventLog + EventChanges (history tables), Locking (lockingTransaction)
-infra/crypto/      FieldCipher (AES-256-GCM for stored secrets) and the key check at boot
+infra/crypto/      FieldCipher (AES-256-GCM for stored secrets), the key check at boot and the local keys development mode generates
 infra/mail/        Mailer (smtp / log / disabled transport) and localized text
 infra/paging/      PageRequest, parsePaging, PageResponse, strict query-parameter readers
 infra/validation/  sanitizeSingleLine and friends, InvalidPayloadException, JsonShapeScan

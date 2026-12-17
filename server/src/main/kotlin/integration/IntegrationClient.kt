@@ -1,12 +1,16 @@
 package ch.nokillswit.integration
 
 import ch.nokillswit.infra.paging.PageResponse
+import ch.nokillswit.infra.validation.requireNoInvisibleCharacters
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * A key's scope: `read` grants the MCP read tools; `write` additionally grants the MCP write tools.
+ * A key's scope, in the order of what it may do (a scope grants what the ones before it do): `read` grants the MCP read tools;
+ * `write` additionally the write tools, where what an agent enters about assets and links is only SUGGESTED and a person approves
+ * it (`suggestions/`), while importing a schema and creating a database apply at once; `trusted` is the same tools with everything
+ * applying at once. The order of the constants IS the ranking (`guarded` compares them), so a new scope goes where it belongs.
  * Immutable once created — rotate by creating a new client. Every client, regardless of scope, is paired with its own
  * service account, so a write made through the MCP endpoint carries an ordinary user id.
  */
@@ -14,6 +18,7 @@ import kotlinx.serialization.Serializable
 enum class IntegrationScope {
     @SerialName("read") READ,
     @SerialName("write") WRITE,
+    @SerialName("trusted") TRUSTED,
 }
 
 @Serializable
@@ -48,9 +53,15 @@ typealias IntegrationClientListResponse = PageResponse<IntegrationClientResponse
 // 403-before-400 ordering, and the service re-checks so direct service callers stay guarded.
 internal const val MAX_INTEGRATION_CLIENT_NAME_LENGTH = 100
 
+/**
+ * A client's name is shown to every reviewer next to what the key suggested, so it may hide nothing: no control character and none
+ * of [ch.nokillswit.infra.validation.isInvisibleCodePoint]. Names that exist already are left as they are.
+ */
 internal fun validateIntegrationClientName(name: String) {
     if (name.isBlank()) throw BadRequestException("Client name must not be blank")
     if (name.length > MAX_INTEGRATION_CLIENT_NAME_LENGTH) {
         throw BadRequestException("Client name must be at most $MAX_INTEGRATION_CLIENT_NAME_LENGTH characters")
     }
+    if (name.any { it.isISOControl() }) throw BadRequestException("Client name must not contain control characters")
+    requireNoInvisibleCharacters(name, "Client name")
 }

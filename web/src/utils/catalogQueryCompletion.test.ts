@@ -10,6 +10,7 @@ const VOCABULARY: QueryVocabulary = {
       properties: [
         { name: "name", type: "STRING", description: "", values: null },
         { name: "tableType", type: "STRING", description: "", values: ["TABLE", "VIEW"] },
+        { name: "owner", type: "STRING", description: "", values: ["payments-squad", "retail"] },
       ],
     },
     {
@@ -44,7 +45,7 @@ describe("queryCompletions", () => {
 
   test("properties after `variable.` come from the variable's own label", () => {
     expect(labels("MATCH (t:Table)-[:HAS]->(c:Column) WHERE c.")).toEqual(["name", "byteLength", "data type"]);
-    expect(labels("MATCH (t:Table) WHERE t.")).toEqual(["name", "tableType"]);
+    expect(labels("MATCH (t:Table) WHERE t.")).toEqual(["name", "tableType", "owner"]);
     expect(labels("MATCH (t:Table) WHERE t.ta")).toEqual(["tableType"]);
   });
 
@@ -61,6 +62,10 @@ describe("queryCompletions", () => {
     expect(labels("MATCH (t:Table) WHERE t.tableType = ")).toEqual(["'TABLE'", "'VIEW'"]);
     expect(labels("MATCH (t:Table) WHERE t.tableType <> ")).toEqual(["'TABLE'", "'VIEW'"]);
     expect(labels("MATCH (t:Table) WHERE t.name = ")).toBeUndefined();
+  });
+
+  test("the keys of the owners are offered the same way, as they are what the server lists live", () => {
+    expect(labels("MATCH (t:Table) WHERE t.owner = ")).toEqual(["'payments-squad'", "'retail'"]);
   });
 
   test("clause keywords at the start and after a closed pattern", () => {

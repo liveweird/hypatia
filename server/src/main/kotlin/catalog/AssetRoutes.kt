@@ -37,6 +37,10 @@ class AssetsResource {
         class Links(val parent: Id)
 
         @Serializable
+        @Resource("toadie-references")
+        class ToadieReferences(val parent: Id)
+
+        @Serializable
         @Resource("events")
         class Events(val parent: Id)
 

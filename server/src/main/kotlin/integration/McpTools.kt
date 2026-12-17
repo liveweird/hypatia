@@ -27,7 +27,7 @@ import org.slf4j.LoggerFactory
 
 /**
  * The per-call context every tool handler closes over: the authenticated [IntegrationClientPrincipal] (its `scope` gates the
- * WRITE tools inside [guarded], since every tool is registered for every key) and [limits], the SAME per-client rate bucket the
+ * write tools inside [guarded], since every tool is registered for every key) and [limits], the SAME per-client rate bucket the
  * request-level admission already drew from once. A JSON-RPC BATCH dispatches its calls concurrently on the SDK
  * transport, so [requestLock] serializes every call within one POST to one at a time, and
  * [callCount] charges [limits] for every call after the first (the first call is covered by the request's own admission check).
@@ -58,21 +58,21 @@ internal suspend fun <T> readBounded(block: suspend () -> T): T = withTimeout(MC
 /**
  * The ONE outcome mapper every tool handler runs through: serializes the calls of one POST ([McpToolContext.withRequestLock]);
  * charges [McpToolContext.limits] for every call AFTER the first, answering `RATE_LIMITED` once the per-client bucket is
- * exhausted; refuses a WRITE tool (`write = true`) for a key without [IntegrationScope.WRITE] with `FORBIDDEN`, audited
- * `integration.scope_denied`; maps a domain exception to a structured [CallToolResult] (never a JSON-RPC protocol error — a
- * rejected write is a normal MCP tool failure, not a broken call); enforces the result size limit; and audits exactly once as
- * `integration.mcp_call`. [CancellationException] (other than a per-tool [TimeoutCancellationException]) always propagates
- * unswallowed, but the call is still audited, `ok=false`, on its way out.
+ * exhausted; refuses a tool for a key whose scope ranks below [needs] with `FORBIDDEN` (naming both), audited
+ * `integration.scope_denied` with the tool and the scope it needs; maps a domain exception to a structured [CallToolResult] (never a
+ * JSON-RPC protocol error — a rejected write is a normal MCP tool failure, not a broken call); enforces the result size limit; and
+ * audits exactly once as `integration.mcp_call`. [CancellationException] (other than a per-tool [TimeoutCancellationException])
+ * always propagates unswallowed, but the call is still audited, `ok=false`, on its way out.
  */
 // The MCP tool boundary — every failure must answer a CallToolResult, never crash the session.
 @Suppress("TooGenericExceptionCaught")
 internal suspend fun McpToolContext.guarded(
     tool: String,
-    write: Boolean = false,
+    needs: IntegrationScope = IntegrationScope.READ,
     block: suspend () -> CallToolResult,
 ): CallToolResult = withRequestLock {
     val rateLimited = !isFirstCallInRequest() && !limits.allow(principal.clientId)
-    val scopeDenied = write && principal.scope != IntegrationScope.WRITE
+    val scopeDenied = principal.scope < needs
     var result = when {
         rateLimited -> {
             audit("integration.rate_limited", "clientId" to principal.clientId.toLong(), "clientName" to principal.name)
@@ -84,8 +84,12 @@ internal suspend fun McpToolContext.guarded(
                 "clientId" to principal.clientId.toLong(),
                 "clientName" to principal.name,
                 "tool" to tool,
+                "needs" to needs.name.lowercase(),
             )
-            toolError("FORBIDDEN", "This key has read scope; write tools require a write-scope key")
+            toolError(
+                "FORBIDDEN",
+                "This key has ${principal.scope.name.lowercase()} scope; $tool needs a ${needs.name.lowercase()}-scope key",
+            )
         }
         else -> try {
             block()

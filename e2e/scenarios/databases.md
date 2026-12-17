@@ -3,7 +3,7 @@
 - **Spec**: [tests/databases.spec.ts](../tests/databases.spec.ts)
 - **Actors**: the seed administrator; one throwaway regular user in the read-only journey
 - **Owns** (exclusive server-side state): the throwaway databases of its journeys (`e2e-db-…`,
-  `e2e-readonly-…`, `e2e-evolve-…`, `e2e-redis-…`), the source schemas they read in the stack's `e2e_shop`
+  `e2e-readonly-…`, `e2e-evolve-…`, `e2e-cert-…`, `e2e-redis-…`), the source schemas they read in the stack's `e2e_shop`
   PostgreSQL database (each created from `fixtures/shop.sql` under a unique name and dropped in `finally`) and the
   one throwaway user. Everything is removed in `finally`.
 
@@ -65,10 +65,41 @@
 
 Needs Mailpit; skipped without it, except in CI. The journey moves the due time in the stack's database instead of waiting a day.
 
-1. An administrator opens an imported database. Its **Imports** are "Only by hand". They edit it and choose **Every day**.
-   - *Expected*: the email is switched on by itself; after saving the page says when the next import runs and who scheduled it.
+1. An administrator opens an imported database. Its **Imports** are "Only by hand". They edit it, choose **Every day** and set
+   **Next import** to 23 hours from now (the field is in the zone of their browser and says which).
+   - *Expected*: the email is switched on by itself; after saving the page says when the next import runs and who scheduled it, and
+     the API holds the moment they chose and the zone of their browser.
 2. The source schema gains a column and the import falls due.
    - *Expected*: within about a minute an email says that the schema changed, how many columns were added, and where to look. It names
      no column.
 3. They reload the page.
    - *Expected*: the latest import is marked as scheduled and the new column is in the catalog.
+
+## Scenario: an administrator adds a server's certificate to a connection and sees whom it trusts
+
+The stack's PostgreSQL has no TLS, so this journey is the form and the page; the handshakes are the server tests'. The certificate is
+`fixtures/server-certificate.pem`, made for the purpose (self-signed, for `postgres`, valid from a year ago for 20 years); its private key was deleted.
+
+1. The administrator opens an imported database whose connection has TLS **Off**.
+   - *Expected*: the page has no **Trusted certificates** row; in **Edit**, there is no field for them.
+2. They choose TLS **Encrypted, certificate and host name checked** and paste a private key into **Trusted certificates**.
+   - *Expected*: the field says that it holds a private key and that nothing was sent, it is marked invalid, **Save** is disabled, pressing
+     Enter in another field sends nothing: no request has left the page.
+3. They paste the certificate instead.
+   - *Expected*: the error is gone; the form asks for the password again (a certificate is added) and **Save** stays disabled until it is
+     entered.
+4. They enter the password and save.
+   - *Expected*: `204`, one request in all; the page lists one trusted certificate with its subject, the names it carries
+     (`postgres`, `db.e2e.internal`), when it is valid until, no "authority" mark and its SHA-256 fingerprint; the API gives the
+     same fingerprint and TLS `VERIFIED`.
+5. They open **Edit** again.
+   - *Expected*: the field holds the stored certificate and the form keeps the stored password.
+6. They clear the field.
+   - *Expected*: the form asks for the password again and **Save** is disabled.
+7. They paste the same certificate again and save.
+   - *Expected*: the stored password is kept, no password is asked for; `204`; the page still lists the one certificate.
+
+## Not covered here (and why)
+
+- A failed connection naming the certificate, and a certificate that is expired or about to expire: they need a database with TLS, which
+  the compose stack has none of. The server tests make the handshakes; the page and form tests cover the words and the colours.

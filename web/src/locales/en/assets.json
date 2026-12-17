@@ -21,11 +21,13 @@
   },
   "tables": {
     "title": "Tables",
-    "empty": "No tables match."
+    "empty": "No active tables.",
+    "noMatches": "No tables match these filters."
   },
   "columns": {
     "title": "Columns",
-    "empty": "No columns match."
+    "empty": "No active columns.",
+    "noMatches": "No columns match these filters."
   },
   "field": {
     "kind": "Level",
@@ -40,6 +42,7 @@
     "columnCount": "Columns",
     "rowEstimate": "Rows (estimate)",
     "classifications": "Classifications",
+    "owner": "Owner",
     "origin": "Data origin",
     "description": "Description",
     "defaultExpression": "Default",
@@ -82,11 +85,15 @@
     "add": "Add classifications",
     "remove": "Remove classifications",
     "setOrigin": "Set origin",
+    "setOwner": "Set the owner",
     "clear": "Clear selection",
     "tooMany": "At most {{limit}} assets can be changed at once. Clear part of the selection.",
     "addTitle": "Add classifications",
     "removeTitle": "Remove classifications",
     "originTitle": "Set data origin",
+    "ownerTitle": "Set the owner",
+    "ownerNoneOwn": "No owner of its own",
+    "ownerHint": "Replaces the owner each of them has of its own. Choosing none leaves them to inherit the owner of the level above, if there is one.",
     "scope_one": "This changes {{count}} asset.",
     "scope_other": "This changes {{count}} assets.",
     "apply": "Apply",
@@ -115,6 +122,7 @@
     "databaseComment": "Comment in the database: {{comment}}",
     "noClassifications": "Not classified.",
     "noOrigin": "Not set",
+    "clearOrigin": "Clear the data origin",
     "annotated": "Last edited by {{name}}, {{when}}",
     "markdownHint": "Markdown.",
     "classificationsFailed": "The classifications could not be loaded",
@@ -125,11 +133,20 @@
     "saveFailedTitle": "The metadata was not saved",
     "conflict": "Somebody saved this asset while you were editing it.",
     "gone": "This asset no longer exists.",
-    "invalid": "The values were refused. Check the classifications and try again.",
+    "invalid": "The values were refused. Check the classifications and the owner, and try again.",
     "reload": "Load the latest version",
     "reloadedTitle": "Latest version loaded",
     "reloadedBody": "What you typed is still in the form. Saving applies it on top of the other person's change.",
     "theirDescription": "Their description"
+  },
+  "owner": {
+    "none": "No owner",
+    "hint": "The team that answers for this. Left empty, the owner of the level above applies, if there is one.",
+    "fallsBackTo": "Left empty, the inherited owner applies: {{name}}.",
+    "placeholderInherited": "None of its own ({{name}})",
+    "inheritedFrom": "Inherited from {{kind}}",
+    "loadFailed": "The owners could not be loaded",
+    "clear": "Clear the owner"
   },
   "links": {
     "title": "Relationships",
@@ -167,10 +184,75 @@
     "gone": "One of the assets or the link no longer exists.",
     "invalid": "The link was refused. Both ends must be tables, or both columns."
   },
+  "toadie": {
+    "title": "Toadie",
+    "add": "Add a reference",
+    "none": "Nothing is said about Toadie yet.",
+    "noneBelow": "Nothing above this column says anything about Toadie.",
+    "columnHint": "A column has no references of its own. These are the ones said about its table and the levels above it.",
+    "loadFailed": "The Toadie references could not be loaded",
+    "group": {
+      "SAME": "Same as",
+      "USED_BY": "Used by"
+    },
+    "phrase": {
+      "SAME": "the same as",
+      "USED_BY": "used by"
+    },
+    "open": "Open {{entity}} in Toadie ({{relation}})",
+    "saidBy": "Said by {{name}}",
+    "saidOn": "Said on",
+    "addTitle": "Add a reference to Toadie",
+    "kind": "This asset is",
+    "kindOption": {
+      "SAME": "The same as this entity",
+      "USED_BY": "Used by this entity"
+    },
+    "link": "Toadie link",
+    "linkHint": "Paste the address of the entity's page in Toadie to fill in the blueprint and the identifier below.",
+    "linkProblem": {
+      "address": "This is not a web address.",
+      "site": "This address does not lie under {{address}}.",
+      "entity": "This is not the address of an entity's page in Toadie, which looks like {{address}}/entities/blueprint/identifier."
+    },
+    "blueprint": "Blueprint",
+    "blueprintPlaceholder": "resource",
+    "identifier": "Identifier",
+    "identifierPlaceholder": "orders-db",
+    "note": "Note",
+    "created": "Reference added",
+    "deleted": "Reference removed",
+    "deleteTitle": "Remove this reference?",
+    "deleteBody": "This asset will no longer be said to be {{relation}} {{entity}}.",
+    "deleteFailed": "The reference was not removed",
+    "saveFailedTitle": "The reference was not saved",
+    "conflict": "This asset already says this, or it already has 50 references of its own.",
+    "gone": "The asset or the reference no longer exists.",
+    "invalid": "The reference was refused. Either the asset is no longer in its database (the page now shows its current state), or the blueprint or identifier is not acceptable: each is one word without spaces, at most 100 characters for the blueprint and 200 for the identifier.",
+    "page": {
+      "title": "{{blueprint}} / {{identifier}} in Hypatia",
+      "description": "An entity of Toadie (blueprint {{blueprint}}) and the databases, schemas and tables that are said to be the same as it, or used by it.",
+      "back": "Databases",
+      "open": "Open in Toadie",
+      "linkIt": "Link it",
+      "empty": "Nothing is linked to {{blueprint}} / {{identifier}} yet.",
+      "emptyHint": "Link a database, schema or table to it with \"Link it\", and it shows here and on that asset's page.",
+      "loadFailed": "What is linked to this entity could not be loaded",
+      "note": "Note",
+      "saidByGone": "Said by someone whose account is gone",
+      "linkTitle": "Link this entity to an asset",
+      "entity": "Entity of Toadie",
+      "targetKind": "Kind of asset",
+      "asset": "Asset",
+      "assetHint": "Search by name. A column cannot be linked: choose its table.",
+      "relation": "The asset is"
+    }
+  },
   "duplicates": {
     "title": "Duplicates",
     "how": "Columns in different tables that have the same name (ignoring case and underscores) and the same type, without keys. A group stays until each of its columns is linked to another one. Hypatia compares names and types, never data, so this is a hint to check.",
     "empty": "No candidates found.",
+    "noMatches": "No candidates match these filters.",
     "filterText": "Name or description",
     "clearText": "Clear text filter",
     "columnCount_one": "{{count}} column",
@@ -200,7 +282,11 @@
     "linkAdded": "Link added ({{relation}})",
     "linkChanged": "Link changed ({{relation}})",
     "linkRemoved": "Link removed ({{relation}})",
+    "referenceAdded": "Toadie reference added: {{relation}} {{entity}}",
+    "referenceRemoved": "Toadie reference removed: {{relation}} {{entity}}",
     "byAgent": "{{name}} via an agent",
+    "fromSuggestion": "From a suggestion by",
+    "suggestionEdited": "The approver changed the suggestion before approving it.",
     "deletedUser": "{{name}} (account removed)",
     "field": {
       "comment": "Comment in the database",

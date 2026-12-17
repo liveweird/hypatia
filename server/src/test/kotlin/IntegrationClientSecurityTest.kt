@@ -1,5 +1,6 @@
 package ch.nokillswit
 
+import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.integration.RevokeOutcome
 import ch.nokillswit.integration.apiKeyHash
 import ch.nokillswit.integration.generateApiKey
@@ -77,6 +78,36 @@ class IntegrationClientSecurityTest {
             restWithIntegrationKey.body<ProblemDetail>().detail,
             "an integration key must fail the ordinary JWT challenge, not a feature-specific check",
         )
+    }
+
+    /** An agent never approves: no key of any scope opens the routes where a person decides what an agent suggested. */
+    @Test
+    fun `no key of any scope can approve or reject a suggestion`() = testApplication {
+        configureApp("integration.enabled" to "true")
+        startApplication()
+        val owner = TestUsers.seed(uniqueEmail("int-decide"), "pw")
+        val plainClient = jsonClient()
+        for (scope in IntegrationScope.entries) {
+            val (id, key) = TestIntegrationClients.service.create("Decide probe ${scope.name}", owner, scope)
+            try {
+                for (path in listOf("/api/v1/suggestions/approve", "/api/v1/suggestions/reject")) {
+                    val denied = plainClient.post(path) {
+                        header(HttpHeaders.Authorization, "Bearer $key")
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"ids":[1]}""")
+                    }
+                    assertEquals(HttpStatusCode.Unauthorized, denied.status, "$scope on $path")
+                }
+                val one = plainClient.post("/api/v1/suggestions/1/approve") {
+                    header(HttpHeaders.Authorization, "Bearer $key")
+                    contentType(ContentType.Application.Json)
+                    setBody("{}")
+                }
+                assertEquals(HttpStatusCode.Unauthorized, one.status, "$scope on the single approval")
+            } finally {
+                TestIntegrationClients.service.revoke(id)
+            }
+        }
     }
 
     @Test

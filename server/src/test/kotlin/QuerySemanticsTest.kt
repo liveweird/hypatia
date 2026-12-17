@@ -1,10 +1,14 @@
 package ch.nokillswit
 
+import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.connectors.SchemaSnapshot
+import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /**
  * What a query answers, end to end over HTTP, against the dense catalog (`DenseCatalog.kt`, which draws the whole picture).
@@ -460,6 +464,16 @@ class QuerySemanticsTest {
                     listOf("$logins.email", "$customers.email"),
                 "MATCH (a:Column {name: 'email', table: 'customers', database: '@D'})-[:REFERENCES|DUPLICATES*3]-(b:Column) RETURN b" to
                     listOf("$copy.email"),
+                // Several kinds without a direction, round a cycle: customers.id is its own neighbour's neighbour.
+                "MATCH (a:Column $customerId)-[:DERIVED_FROM|DUPLICATES*]-(b:Column) RETURN b" to
+                    listOf("$customers.id", "$dim.customer_id", "$copy.id", "$facts.customer_id"),
+                "MATCH (a:Column $customerId)-[:DERIVED_FROM|DUPLICATES*2]-(b:Column) RETURN b" to
+                    listOf("$customers.id", "$facts.customer_id"),
+                // Against the arrow, DUPLICATES is still read both ways and the other kind only from its target to its source.
+                "MATCH (a:Column $customerId)<-[:REFERENCES|DUPLICATES*]-(b:Column) RETURN b" to
+                    listOf("$logins.customer_id", "$orders.customer_id", "$copy.id", "$customers.id"),
+                "MATCH (a:Column $customerId)-[:REFERENCES|DUPLICATES*]->(b:Column) RETURN b" to
+                    listOf("$copy.id", "$customers.id"),
             ),
         )
     }
@@ -556,6 +570,35 @@ class QuerySemanticsTest {
                     listOf("$orders.customer_id", "$logins.customer_id"),
             ),
         )
+    }
+
+    @Test
+    fun `a walk does not lead through a removed column`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val db = admin.addDatabase()
+        fun public(vararg tables: String) =
+            SchemaSnapshot("public", tables = tables.map { TableSnapshot(it, columns = listOf(columnOf("x", "text"))) })
+        admin.importSchemas(db.id, public("first", "middle", "last", "beside"))
+        suspend fun x(table: String) = admin.assetAt(db.id, "${db.name}.public.$table.x").id
+        for (kind in listOf(LinkKind.DERIVED_FROM, LinkKind.DUPLICATES)) {
+            admin.addLink(kind, x("first"), x("middle"))
+            admin.addLink(kind, x("middle"), x("last"))
+        }
+        admin.addLink(LinkKind.DERIVED_FROM, x("first"), x("beside"))
+        suspend fun reached(walk: String) =
+            admin.queryPage("MATCH (a:Column {table: 'first', database: '${db.name}'})$walk(b:Column) RETURN b").items
+                .map { it.path.split(".")[2] }.toSet()
+        val walks = listOf("DERIVED_FROM*]->", "DERIVED_FROM*]-", "DERIVED_FROM|DUPLICATES*]-", "DERIVED_FROM*2]->", "DUPLICATES*]-")
+            .map { "-[:$it" }
+        val start = setOf("first")
+        val before = walks.map { reached(it) - start }
+        val all = setOf("middle", "last", "beside")
+        assertEquals(listOf(all, all, all, setOf("last"), setOf("middle", "last")), before)
+
+        admin.importSchemas(db.id, public("first", "last", "beside"), complete = true)
+
+        assertEquals(listOf(setOf("beside"), setOf("beside"), setOf("beside"), setOf(), setOf()), walks.map { reached(it) - start })
     }
 
     @Test

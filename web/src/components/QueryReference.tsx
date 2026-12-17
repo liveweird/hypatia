@@ -18,6 +18,14 @@ const TYPE_LABEL: Record<Property["type"], ParseKeys> = {
   LIST: "queries.reference.type.LIST",
 };
 
+/** A list that grows with the installation (owners, classifications) shows its first ones; the editor completes every one. */
+const MAX_SHOWN_VALUES = 20;
+
+function valuesText(values: ReadonlyArray<string>): string {
+  const shown = values.slice(0, MAX_SHOWN_VALUES).join(", ");
+  return values.length > MAX_SHOWN_VALUES ? `${shown}, …` : shown;
+}
+
 function Properties({ properties }: { properties: ReadonlyArray<Property> }) {
   const { t } = useTranslation();
   if (properties.length === 0) return null;
@@ -29,7 +37,7 @@ function Properties({ properties }: { properties: ReadonlyArray<Property> }) {
           {property.description && ` ${property.description}`}
           {property.values && property.values.length > 0 && (
             <Text component="span" size="xs" c="dimmed">
-              {` ${t("queries.reference.values", { values: property.values.join(", ") })}`}
+              {` ${t("queries.reference.values", { values: valuesText(property.values) })}`}
             </Text>
           )}
         </Text>

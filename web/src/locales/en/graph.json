@@ -40,6 +40,7 @@
   "panel": {
     "title": "Details of {{name}}",
     "close": "Close details",
+    "owner": "Owner: {{name}}",
     "focus": "Focus here",
     "open": "Open"
   },

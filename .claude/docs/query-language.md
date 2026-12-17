@@ -14,7 +14,7 @@ LIMIT 100
 ## Grammar
 
 ```
-query      = { MATCH pattern {"," pattern} [WHERE condition] } RETURN variable {"," variable} [LIMIT n]
+query      = { MATCH pattern {"," pattern} [WHERE condition] } RETURN ["DISTINCT"] ("*" | variable {"," variable}) [LIMIT n]
 pattern    = node { relationship node }
 node       = "(" [variable] [":" Label {"|" Label}] ["{" property ":" literal {"," …} "}"] ")"
 relationship = "-[" [variable] [":" TYPE {"|" TYPE}] ["*" [min] [".." [max]]] "]-" with "<" or ">" for a direction
@@ -23,10 +23,15 @@ comparison = operand (= <> < <= > >= =~ CONTAINS "STARTS WITH" "ENDS WITH" IN) o
            | operand IS [NOT] NULL | boolean property
 ```
 
+- **RETURN** gives whole assets, never properties. `*` returns the named nodes (and needs one); `DISTINCT` is accepted and changes nothing, because a result is a set anyway.
 - **Labels**: `Database`, `Schema`, `Table`, `Column`. **Types**: `HAS` (one level down), `REFERENCES`, `DERIVED_FROM`, `DUPLICATES`
   (no direction: an arrow on it changes nothing). Case does not matter for either, nor for keywords.
 - **Properties** are exact. A label that is left out is inferred from the relationships; a property only some of the possible labels have
   is null on the others.
+- `owner` is the key of the owner in effect (the asset's own, else the nearest above it; a column has its table's) and `ownOwner` the key of
+  its own (not on a column); both are text, null when there is none. As a classification's, a key no owner has is a typo (`UNKNOWN_VALUE`) in
+  `=`, `<>`, `IN` and a node's `{owner: …}`, not in a range (`<`, `>=`, …), `STARTS WITH` or `=~`. The vocabulary lists the live keys as the `values` of both, for the
+  editor's completion and the query builder (up to 500, as the owners are); `describe_query_language` leaves them out.
 - `classifications` holds the effective keys, `ownClassifications` the asset's own, `allowedValues` what an enumeration
   allows (of a long one, only the part that is kept). On a list, `'x' IN list` asks for one, a text operator
   asks whether any item fits, and `IS NULL` whether it is empty.
@@ -44,9 +49,13 @@ path variables, writing of any kind.
 
 ## How it runs
 
-Lexer, parser (`QueryAst.kt`), binder (`QueryBinder.kt`: labels, properties, types, connectivity), then one SQL statement
+Lexer (`QueryLexer.kt`), parser (`QueryParser.kt`, `PatternParser.kt`, `ExpressionParser.kt`; the tree is `QueryAst.kt`), binder (`QueryBinder.kt`: labels, properties, types, connectivity), then one SQL statement
 (`QuerySql.kt`) in a read-only transaction. **Every literal is a bound parameter.** SQL identifiers come from the vocabulary in code,
 never from the text.
+
+A relationship of variable length is a bounded recursive walk. Over columns each round asks the indexes for the links of the assets
+it has reached (one lookup per asset and direction, in a `LATERAL`); over tables, which stand for the links of all their columns, it
+joins the links once per round, because a few rounds already reach a large part of the catalog (`QuerySql.kt`, `source`).
 
 Limits: 2,000 characters, 32 node patterns, 32 variables, conditions nested 64 deep, 5 seconds, 4 queries at a time and 2 of them for one person or agent (`QuerySlots`; more is a `429`).
 

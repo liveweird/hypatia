@@ -38,11 +38,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -51,6 +53,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
@@ -187,6 +190,11 @@ class SyncServiceTest {
         for ((failure, expected, detail) in listOf(
             Triple(ConnectorException(ConnectionProblem.AUTHENTICATION_FAILED, "ours"), ConnectionProblem.AUTHENTICATION_FAILED, "ours"),
             Triple(ConnectorException(ConnectionProblem.TOO_LARGE), ConnectionProblem.TOO_LARGE, null),
+            // Each of the three that tell what is wrong with a certificate fits the column of the run and is read back by its name.
+            Triple(ConnectorException(ConnectionProblem.CERTIFICATE_NOT_TRUSTED), ConnectionProblem.CERTIFICATE_NOT_TRUSTED, null),
+            Triple(ConnectorException(ConnectionProblem.CERTIFICATE_OTHER_HOST), ConnectionProblem.CERTIFICATE_OTHER_HOST, null),
+            Triple(ConnectorException(ConnectionProblem.CERTIFICATE_EXPIRED), ConnectionProblem.CERTIFICATE_EXPIRED, null),
+            Triple(ConnectorException(ConnectionProblem.PASSWORD_UNREADABLE), ConnectionProblem.PASSWORD_UNREADABLE, null),
             Triple(IllegalStateException("password svc-password rejected by db.example.test"), ConnectionProblem.FAILED, null),
         )) {
             val service = service(FakeConnector(DatabaseEngine.POSTGRESQL, reading = { throw failure }))
@@ -310,7 +318,10 @@ class SyncServiceTest {
         running += checkNotNull(service.start(second, false, user))
         val tooMany = assertFailsWith<TooManyRequestsException> { service.start(third, false, user) }
         val documentRefused = assertFailsWith<TooManyRequestsException> {
-            service.importDocument(third, ch.nokillswit.sync.SchemaDocumentRequest(schemas = emptyList()), user)
+            service.importDocument(
+                third, ch.nokillswit.sync.SchemaDocumentRequest(schemas = emptyList()), user, ch.nokillswit.sync.ImportContent.STRUCTURE,
+                refuseConnection = false,
+            )
         }
 
         assertEquals("An import of this database is already running", again.message)
@@ -443,15 +454,25 @@ class SyncServiceTest {
         val user = adminId()
         val id = newDatabase(user)
 
-        coroutineScope {
-            val waiting = (1..6).map { async(Dispatchers.Default) { service.testConnection(id) } }
-            delay(500)
-            val turnedAway = assertFailsWith<TooManyRequestsException> { service.testConnection(id) }
+        // Seven at once: two read, four wait, and whichever call finds the room full is turned away. Which one that is does not
+        // matter, and nothing waits for a time: the calls are released only once somebody has been refused.
+        val refused = CompletableDeferred<Throwable>()
+        val results = coroutineScope {
+            val calls = (1..7).map {
+                async(Dispatchers.Default) {
+                    runCatching { service.testConnection(id) }.onFailure { refused.complete(it) }
+                }
+            }
+            // Off the test's clock, so that a regression fails here and does not wait for the latch.
+            val turnedAway = withContext(Dispatchers.IO) { withTimeout(30_000) { refused.await() } }
             release.countDown()
 
-            assertEquals("Other schema imports are running: try again when they finish", turnedAway.message)
-            assertTrue(waiting.awaitAll().all { it?.ok == true })
+            val message = assertIs<TooManyRequestsException>(turnedAway).message
+            assertEquals("Other schema imports are running: try again when they finish", message)
+            calls.awaitAll()
         }
+        assertEquals(6, results.count { it.getOrNull()?.ok == true })
+        assertEquals(1, results.count { it.isFailure })
     }
 
     @Test

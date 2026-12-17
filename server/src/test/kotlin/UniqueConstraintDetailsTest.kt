@@ -35,6 +35,14 @@ class UniqueConstraintDetailsTest {
         )
 
     @Test
+    fun `a second pending suggestion of one key for one fact names the clash`() =
+        assertEquals("A suggestion of this key for the same fact is already waiting", detailFor("uq_suggestions_pending_fact"))
+
+    @Test
+    fun `a second identical reference to Toadie names the clash`() =
+        assertEquals("This reference already exists", detailFor("uq_asset_toadie_references_entity"))
+
+    @Test
     fun `an existing mapping keeps its wording and an unmapped index falls back to the generic detail`() {
         assertEquals("A user with this email already exists", detailFor("uq_users_email_active"))
         assertEquals("Resource already exists", detailFor("uq_something_future"))

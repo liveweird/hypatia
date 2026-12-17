@@ -2,8 +2,6 @@ package ch.nokillswit
 
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.connectors.ConnectionTarget
-import java.nio.file.Files
-import java.security.KeyStore
 import java.sql.Connection
 import java.sql.DriverManager
 import java.time.Duration
@@ -15,18 +13,22 @@ import org.testcontainers.images.builder.Transferable
 import org.testcontainers.utility.DockerImageName
 
 /** A MySQL or MariaDB server somebody catalogs, in a container of its own; started by the first test that asks for it. */
-class MySqlSource private constructor(image: String, passwordVariable: String) {
+class MySqlSource private constructor(image: String, passwordVariable: String, private vararg val serverOptions: String) {
     private class Server(image: String) : GenericContainer<Server>(DockerImageName.parse(image))
 
     /** Signed by an authority no JVM knows, for the name the tests connect to and for no other. */
     private val authority = HeldCertificate.Builder().certificateAuthority(0).build()
     private val certificate = HeldCertificate.Builder().signedBy(authority).addSubjectAlternativeName("localhost").build()
 
+    /** What an administrator would paste to have a connection trust this server: its authority's certificate, or its own. */
+    val authorityPem: String get() = authority.certificatePem()
+    val certificatePem: String get() = certificate.certificatePem()
+
     private val container: Server by lazy {
         Server(image).withEnv(passwordVariable, ROOT_PASSWORD).withExposedPorts(PORT).withTmpFs(mapOf("/var/lib/mysql" to "rw"))
             .withCopyToContainer(Transferable.of(certificate.certificatePem(), READABLE), "/tls/server.pem")
             .withCopyToContainer(Transferable.of(certificate.privateKeyPkcs8Pem(), READABLE), "/tls/server.key")
-            .withCommand("--ssl-cert=/tls/server.pem", "--ssl-key=/tls/server.key")
+            .withCommand("--ssl-cert=/tls/server.pem", "--ssl-key=/tls/server.key", *serverOptions)
             // The server is started twice: the first one only sets itself up, and names no port.
             .waitingFor(Wait.forLogMessage(".*port: $PORT .*", 1).withStartupTimeout(Duration.ofMinutes(3)))
             .apply {
@@ -56,12 +58,14 @@ class MySqlSource private constructor(image: String, passwordVariable: String) {
     }
 
     /** An account with [privileges] on everything, as an administrator would make for Hypatia. */
-    fun createReader(privileges: String = "REFERENCES"): String = createReaderOf("$privileges ON *.*")
+    fun createReader(privileges: String = "REFERENCES", plugin: String? = null): String =
+        createReaderOf("$privileges ON *.*", plugin = plugin)
 
-    /** An account with these [grants], each of something on something, and no other. */
-    fun createReaderOf(vararg grants: String): String {
+    /** An account with these [grants], each of something on something, and no other. [plugin] is the one its password goes by. */
+    fun createReaderOf(vararg grants: String, plugin: String? = null): String {
         val name = "reader_" + UUID.randomUUID().toString().take(8)
-        execute("CREATE USER '$name'@'%' IDENTIFIED BY '$READER_PASSWORD'", *grants.map { "GRANT $it TO '$name'@'%'" }.toTypedArray())
+        val identified = if (plugin == null) "IDENTIFIED BY" else "IDENTIFIED WITH $plugin BY"
+        execute("CREATE USER '$name'@'%' $identified '$READER_PASSWORD'", *grants.map { "GRANT $it TO '$name'@'%'" }.toTypedArray())
         return name
     }
 
@@ -72,34 +76,25 @@ class MySqlSource private constructor(image: String, passwordVariable: String) {
         schemas: List<String> = emptyList(),
         database: String = "sales",
         host: String = container.host,
-    ) = ConnectionTarget(host, container.firstMappedPort, database, username, password, tls, schemas)
+        // The containers' certificates are their own and MySQL 8 asks for the password itself, so that REQUIRED needs the word here.
+        // A test of the refusal says false.
+        permitted: Boolean = true,
+    ) = ConnectionTarget(host, container.firstMappedPort, database, username, password, tls, schemas, permitted)
 
     /** Runs [block] in a JVM that trusts the authority of this server. */
-    fun <T> trusted(block: () -> T): T {
-        val store = Files.createTempFile("trust", ".p12")
-        KeyStore.getInstance("PKCS12").apply {
-            load(null, null)
-            setCertificateEntry("authority", authority.certificate)
-            Files.newOutputStream(store).use { store(it, STORE_PASSWORD.toCharArray()) }
-        }
-        val properties = mapOf("javax.net.ssl.trustStore" to store.toString(), "javax.net.ssl.trustStorePassword" to STORE_PASSWORD)
-        properties.forEach(System::setProperty)
-        try {
-            return block()
-        } finally {
-            properties.keys.forEach(System::clearProperty)
-            Files.delete(store)
-        }
-    }
+    fun <T> trusted(block: () -> T): T = jvmTrusting(authority.certificate).use { block() }
+
+    /** The JVM trusts the authority of this server until the result is closed, for a test that suspends meanwhile. */
+    fun trusting(): AutoCloseable = jvmTrusting(authority.certificate)
 
     companion object {
         private const val PORT = 3306
         private const val READABLE = 0b110_100_100
-        private const val STORE_PASSWORD = "changeit"
         private const val ROOT_PASSWORD = "root-in-a-test"
         const val READER_PASSWORD = "reader-secret; ok?&="
 
-        val MYSQL = MySqlSource("mysql:8.4", "MYSQL_ROOT_PASSWORD")
+        /** MySQL 8.4 has `mysql_native_password` off; an account that proves its password this way is one a company may still have. */
+        val MYSQL = MySqlSource("mysql:8.4", "MYSQL_ROOT_PASSWORD", "--mysql-native-password=ON")
         val MARIADB = MySqlSource("mariadb:11.8", "MARIADB_ROOT_PASSWORD")
     }
 

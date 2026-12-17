@@ -1,4 +1,5 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -92,7 +93,7 @@ describe("deployment and verification safety defaults", () => {
   it("names every compose and k8s resource hypatia*", () => {
     const { services, volumes } = parse(composeSource);
     for (const service of Object.values(services)) expect(service.container_name).toMatch(/^hypatia-/);
-    expect(Object.keys(volumes)).toEqual(["postgres-data"]);
+    expect(Object.keys(volumes)).toEqual(["postgres-data", "app-keys"]);
     for (const source of [appDeploymentSource, postgresDeploymentSource]) expect(parse(source).metadata.namespace).toBe("hypatia");
     expect(parse(secretTemplateSource).metadata).toMatchObject({ name: "hypatia-secrets", namespace: "hypatia" });
   });
@@ -110,14 +111,57 @@ describe("deployment and verification safety defaults", () => {
     }
   });
 
-  it("gives the demo stack the burned compose field-encryption key and the MCP endpoint, and k8s a Secret-held key", () => {
-    // The key is parsed from the code, never restated here: the app refuses this value in production mode.
-    const composeKey = cryptoSource.match(/COMPOSE_DATA_ENCRYPTION_KEY =\s*"([0-9a-f]{64})"/)?.[1];
-    expect(composeKey).toBeTruthy();
-    const environment = parse(composeSource).services.app.environment;
-    expect(environment.DATA_ENCRYPTION_KEY).toBe(`\${DATA_ENCRYPTION_KEY:-${composeKey}}`);
+  it("commits no key: compose leaves both blank and keeps what the app generates in a volume the image prepares for the app user", () => {
+    const compose = parse(composeSource);
+    const environment = compose.services.app.environment;
+    // Blank, so that development mode makes the key on its first start (infra/crypto/LocalKeys.kt) with no setup step.
+    expect(environment.DATA_ENCRYPTION_KEY).toBe("${DATA_ENCRYPTION_KEY:-}");
+    expect(environment.JWT_SECRET).toBe("${JWT_SECRET:-}");
+    expect(environment.KTOR_DEVELOPMENT).toBe("true");
     expect(environment.INTEGRATION_ENABLED).toBe("true");
+    // The keys directory is a named volume at the path the Dockerfile creates, owned by the non-root user and closed to others, so
+    // that a new volume takes over exactly that and the app can write to it.
+    expect(compose.services.app.volumes).toEqual([`app-keys:${environment.LOCAL_KEYS_DIR}`]);
+    const runtimeStage = dockerfileSource.slice(dockerfileSource.indexOf("AS runtime"));
+    expect(runtimeStage).toContain(`RUN install -d -o app -g app -m 0700 ${environment.LOCAL_KEYS_DIR}`);
+    expect(applicationYamlSource).toMatch(/localKeys:\s+dir: "\$LOCAL_KEYS_DIR:"/);
+    // application.yaml has no default for either key.
+    expect(applicationYamlSource).toContain('key: "$DATA_ENCRYPTION_KEY:"');
+    expect(applicationYamlSource).toContain('secret: "$JWT_SECRET:"');
+  });
 
+  it("holds no published key or secret in any file of the repository: they are known by their fingerprints only", () => {
+    const securitySource = readFileSync(resolve(repoRoot, "server/src/main/kotlin/plugins/Security.kt"), "utf8");
+    const fingerprints = new Set(
+      [cryptoSource, securitySource].flatMap((source) => [...source.matchAll(/"([0-9a-f]{64})"/g)].map((match) => match[1])),
+    );
+    // Two data keys and one JWT secret; each is listed as the SHA-256 of what it was.
+    expect(fingerprints.size).toBe(3);
+    const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+    const candidatesOf = (text) => [
+      ...(text.match(/[0-9A-Za-z][0-9A-Za-z_-]{19,}/g) ?? []), // a word, however it is delimited
+      ...(text.match(/[0-9a-fA-F]{64}/g) ?? []), // a key inside a longer word
+      ...(text.match(/dev-only-[0-9a-f]{64}/g) ?? []),
+    ];
+    // Every file git knows of, so that a key cannot hide in a manifest, a script or a document. Lockfiles hold only checksums of
+    // other people's artifacts, and a file with a NUL in it is not text.
+    const files = execFileSync("git", ["ls-files", "-z"], { cwd: repoRoot, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+      .split("\0")
+      .filter((name) => name && !/(^|\/)(package-lock\.json|[^/]*\.lockfile|verification-metadata\.xml)$/.test(name))
+      .filter((name) => !name.includes("node_modules/") && existsSync(resolve(repoRoot, name)));
+    expect(files.length).toBeGreaterThan(100); // the scan really covers the repository
+    const found = [];
+    for (const name of files) {
+      const bytes = readFileSync(resolve(repoRoot, name));
+      if (bytes.subarray(0, 8000).includes(0)) continue;
+      for (const token of new Set(candidatesOf(bytes.toString("utf8")))) {
+        if (fingerprints.has(sha256(token)) || fingerprints.has(sha256(token.toLowerCase()))) found.push(name);
+      }
+    }
+    expect(found, "a published key or secret is in these files").toEqual([]);
+  });
+
+  it("gives k8s a Secret-held key", () => {
     // k8s: required (not optional) and from the Secret like the JWT key; the template documents and stubs it.
     const env = parse(appDeploymentSource).spec.template.spec.containers[0].env;
     const key = env.find((entry) => entry.name === "DATA_ENCRYPTION_KEY");
@@ -125,7 +169,17 @@ describe("deployment and verification safety defaults", () => {
     expect(env.find((entry) => entry.name === "JWT_SECRET").valueFrom.secretKeyRef.optional).toBeUndefined();
     expect(secretTemplateSource).toContain('--from-literal=DATA_ENCRYPTION_KEY="$(openssl rand -hex 32)"');
     expect(parse(secretTemplateSource).stringData).toHaveProperty("DATA_ENCRYPTION_KEY");
-    expect(secretTemplateSource).not.toContain(composeKey);
+  });
+
+  it("lets the k8s Deployment carry the previous field-encryption key for a rotation, optional so that no rotation leaves it unset", () => {
+    // Without this entry the key reaches the pod only by editing the manifest, and a rotation boots with every password unreadable.
+    const env = parse(appDeploymentSource).spec.template.spec.containers[0].env;
+    const previous = env.find((entry) => entry.name === "DATA_ENCRYPTION_KEY_PREVIOUS");
+    expect(previous?.valueFrom.secretKeyRef).toEqual({
+      name: "hypatia-secrets",
+      key: "DATA_ENCRYPTION_KEY_PREVIOUS",
+      optional: true,
+    });
   });
 
   it("runs every quality gate on pushes, pull requests, and merge queues", () => {

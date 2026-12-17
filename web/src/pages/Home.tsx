@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { Alert, Anchor, Button, Group, Paper, Progress, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { IconDatabasePlus } from "@tabler/icons-react";
+import { IconChecklist, IconDatabasePlus } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { getOverview, type Overview } from "../api/graph";
 import { isAdmin } from "../api/session";
@@ -12,7 +12,9 @@ import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import SyncRunBadge from "../components/SyncRunBadge";
 import TimeAgo from "../components/TimeAgo";
-import { clearFilters, presetClassification } from "../hooks/useAssetFilters";
+import { clearFilters, presetClassification, presetNoOwner } from "../hooks/useAssetFilters";
+import { usePendingSuggestionCount } from "../hooks/usePendingSuggestionCount";
+import { showWaitingSuggestions } from "../hooks/useSuggestionFilters";
 import { loadErrorMessage } from "../utils/saveError";
 
 // Tables, columns and duplicates keep their filters in stored per-view state, so a tile that shows a total forgets them
@@ -62,9 +64,29 @@ function Share({ label, done, total }: { label: string; done: number; total: num
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <Stack gap="xs">
-      <Title order={4}>{title}</Title>
+      <Title order={3} size="h4">{title}</Title>
       {children}
     </Stack>
+  );
+}
+
+/**
+ * One slim line above the overview while suggestions wait: what it is, and the way to them. Nothing at zero, and nothing when the
+ * count is unknown. A note and not a live region: the count is refetched every minute, and a screen reader must not read it out each time.
+ */
+function SuggestionsBanner() {
+  const { t, i18n } = useTranslation();
+  const count = usePendingSuggestionCount();
+  if (count === 0) return null;
+  return (
+    <Alert color="orange" variant="light" icon={<IconChecklist size={18} />} role="note" py="xs">
+      <Group gap="sm">
+        <Text size="sm">{t("home.suggestions.banner", { count, formatted: count.toLocaleString(i18n.language) })}</Text>
+        <Anchor component={RouterLink} to="/suggestions" size="sm" fw={600} onClick={showWaitingSuggestions}>
+          {t("home.suggestions.review")}
+        </Anchor>
+      </Group>
+    </Alert>
   );
 }
 
@@ -76,6 +98,7 @@ export default function Home() {
   return (
     <Stack gap="md">
       <PageHeader title={t("home.title")} description={t("home.subtitle")} />
+      <SuggestionsBanner />
       {isError && (
         <Alert color="red" variant="light" title={t("home.loadFailed")}>
           {loadErrorMessage(error, t)}
@@ -86,7 +109,7 @@ export default function Home() {
         (data.databases === 0 ? (
           <Paper withBorder p="xl" radius="md">
             <Stack gap="sm" align="flex-start">
-              <Title order={4}>{t("home.empty.title")}</Title>
+              <Title order={3} size="h4">{t("home.empty.title")}</Title>
               <Text size="sm" maw={560}>
                 {t(admin ? "home.empty.admin" : "home.empty.other")}
               </Text>
@@ -142,11 +165,17 @@ function OverviewBody({ data }: { data: Overview }) {
         <Paper withBorder p="md" radius="md">
           <Stack gap="sm">
             <Share label={t("home.progress.describedTables")} done={data.describedTables} total={data.counts.tables} />
+            <Share label={t("home.progress.ownedTables")} done={data.ownedTables} total={data.counts.tables} />
             <Share label={t("home.progress.describedColumns")} done={data.describedColumns} total={data.counts.columns} />
             <Share label={t("home.progress.classifiedColumns")} done={data.classifiedColumns} total={data.counts.columns} />
             <Share label={t("home.progress.originColumns")} done={data.columnsWithOrigin} total={data.counts.columns} />
           </Stack>
         </Paper>
+        {data.ownedTables < data.counts.tables && (
+          <Anchor component={RouterLink} to="/tables" size="sm" onClick={() => presetNoOwner("tables")}>
+            {t("home.progress.withoutOwner", { formatted: (data.counts.tables - data.ownedTables).toLocaleString(i18n.language) })}
+          </Anchor>
+        )}
         {data.removed > 0 && (
           <Text size="sm" c="dimmed">
             {t("home.removed", { count: data.removed, total: data.removed.toLocaleString(i18n.language) })}

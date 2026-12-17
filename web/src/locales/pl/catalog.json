@@ -74,6 +74,8 @@
     "describedYes": "Jest",
     "describedNo": "Brak",
     "tableType": "Typ tabeli",
+    "owner": "Właściciel",
+    "ownerNone": "Bez właściciela",
     "clearAll": "Wyczyść filtry"
   }
 }

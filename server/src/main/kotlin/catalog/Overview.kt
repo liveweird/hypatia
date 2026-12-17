@@ -26,6 +26,7 @@ data class OverviewResponse(
     val counts: AssetCounts,
     val describedTables: Int,
     val describedColumns: Int,
+    val ownedTables: Int,
     val classifiedColumns: Int,
     val columnsWithOrigin: Int,
     val references: Int,
@@ -50,15 +51,18 @@ class OverviewService(private val database: R2dbcDatabase) {
             .rows { LinkKind.valueOf(it.text("kind")) to it.int("number") }.toMap()
         val classified = SqlText("SELECT count(*) FROM assets a WHERE a.state = 'ACTIVE' AND a.kind = 'COLUMN' AND ")
             .add(classified("a") { SqlText("TRUE") }).long()
+        val owned = SqlText("SELECT count(*) FROM assets a WHERE a.state = 'ACTIVE' AND a.kind = 'TABLE' AND ")
+            .add(ownedBy("a") { SqlText("TRUE") }).long()
         val removed = SqlText(
             """SELECT count(*) FROM assets a WHERE a.state = 'REMOVED' AND (a.description IS NOT NULL OR a.origin IS NOT NULL
-                  OR a.id IN (SELECT asset_id FROM asset_classifications))""",
+                  OR a.owner_id IS NOT NULL OR a.id IN (SELECT asset_id FROM asset_classifications))""",
         ).long()
         OverviewResponse(
             databases = kinds[AssetKind.DATABASE]?.total ?: 0,
             counts = kinds.map { (kind, count) -> countOf(kind, count.total) }.fold(AssetCounts(), AssetCounts::plus),
             describedTables = kinds[AssetKind.TABLE]?.described ?: 0,
             describedColumns = kinds[AssetKind.COLUMN]?.described ?: 0,
+            ownedTables = owned.toInt(),
             classifiedColumns = classified.toInt(),
             columnsWithOrigin = kinds[AssetKind.COLUMN]?.withOrigin ?: 0,
             references = links[LinkKind.REFERENCES] ?: 0,

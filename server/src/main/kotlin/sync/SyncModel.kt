@@ -14,6 +14,19 @@ import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.connectors.deriveTypeFacts
 import ch.nokillswit.connectors.jsonTexts
 
+/**
+ * What an import brings into the catalog. [EVERYTHING] is for the callers that may enter it unreviewed: a connection, an
+ * administrator's document and a `trusted` key. [STRUCTURE] leaves out what needs a person's approval when an agent enters it: the
+ * comments (they read as descriptions) and the `derivedFrom` lineage. Whoever calls an import says which, with no default: a caller
+ * that forgets must not get the one that brings more.
+ */
+enum class ImportContent { STRUCTURE, EVERYTHING }
+
+/** What a [ImportContent.STRUCTURE] import did not bring, counted only where it differs from the catalog. */
+data class LeftOut(val comments: Int = 0, val derivedFrom: Int = 0) {
+    val any: Boolean get() = comments + derivedFrom > 0
+}
+
 /** The structural half of an `assets` row: what an import may write. Only a column has a [position]. */
 internal data class Structure(
     val position: Int = 0,
@@ -47,6 +60,8 @@ internal class StoredAsset(
     val state: AssetState,
     val stateChangedAt: Long,
     val structure: Structure,
+    /** What a person or an agent wrote about it; loaded only for an import that compares comments with it. */
+    val description: String? = null,
 )
 
 /** An asset as the import describes it. Matching gives it the [stored] asset it continues; a new one gets its [id] when written. */

@@ -48,6 +48,7 @@ export default function QueryResultsTable({ label, rows }: { label: string; rows
                   own={asset.classifications}
                   inherited={asset.inheritedClassifications}
                   fromColumns={asset.columnClassifications}
+                  tabStops={false}
                 />
               </Table.Td>
               <Table.Td maw={360}>

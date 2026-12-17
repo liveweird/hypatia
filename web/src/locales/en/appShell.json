@@ -1,6 +1,7 @@
 {
   "brand": "Hypatia",
   "skipToContent": "Skip to main content",
+  "menu": "Menu",
   "nav": {
     "overview": "Overview",
     "databases": "Databases",
@@ -10,12 +11,15 @@
     "graph": "Graph",
     "query": "Query",
     "duplicates": "Duplicates",
+    "suggestions": "Suggestions",
     "classifications": "Classifications",
+    "owners": "Owners",
     "users": "Users",
     "changePassword": "Change password",
     "featureFlags": "Feature flags",
     "integrationClients": "Integration clients",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "waiting": "{{label}} {{n}} waiting for a decision"
   },
   "section": {
     "catalog": "Catalog",

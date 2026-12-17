@@ -14,6 +14,9 @@ import AssetIcon from "../components/AssetIcon";
 import AssetKeys from "../components/AssetKeys";
 import AssetLinksCard from "../components/AssetLinksCard";
 import AssetMetadataCard from "../components/AssetMetadataCard";
+import AssetSuggestionsBelow from "../components/AssetSuggestionsBelow";
+import AssetSuggestionsCard from "../components/AssetSuggestionsCard";
+import AssetToadieCard from "../components/AssetToadieCard";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import { loadErrorMessage } from "../utils/saveError";
@@ -82,10 +85,14 @@ function AssetView({ id }: { id: number }) {
       />
       <AssetFacts asset={asset} />
       <AssetMetadataCard asset={asset} />
+      {/* What agents suggested is never part of the metadata above: it has a card of its own, and appears only while something waits. */}
+      <AssetSuggestionsCard asset={asset} />
+      {asset.kind !== "COLUMN" && <AssetSuggestionsBelow asset={asset} />}
       {(asset.kind === "TABLE" || asset.kind === "SCHEMA" || asset.kind === "DATABASE") && <AssetChildren asset={asset} />}
       {asset.kind === "TABLE" && <AssetKeys keys={keys} />}
       {linkable && <AssetLinksCard asset={asset} />}
       {asset.kind === "COLUMN" && <AssetDuplicateCandidates column={asset} />}
+      <AssetToadieCard asset={asset} />
       <Paper withBorder radius="md" p="md">
         <Stack gap="sm">
           <Title order={3} size="h4">

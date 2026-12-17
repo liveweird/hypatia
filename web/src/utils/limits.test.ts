@@ -1,0 +1,114 @@
+import { describe, expect, test } from "vitest";
+import { parse } from "yaml";
+import contractSource from "../../../server/src/main/resources/openapi/documentation.yaml?raw";
+import { MAX_QUERY_LENGTH } from "../api/queries";
+import { DECISION_LIMIT, REASON_MAX } from "../api/suggestions";
+import { FILTER_TEXT_MAX_LENGTH } from "../hooks/useStoredState";
+import { PAGE_SIZE_OPTIONS } from "../hooks/usePagedSort";
+import {
+  ASSET_DESCRIPTION_MAX,
+  BULK_ASSET_LIMIT,
+  CLASSIFICATION_DESCRIPTION_MAX,
+  CLASSIFICATION_KEY_MAX,
+  CLASSIFICATION_NAME_MAX,
+  CLASSIFICATION_POSITION_MAX,
+  CONNECTION_FIELD_MAX,
+  CONNECTION_PASSWORD_MAX,
+  DATABASE_NAME_MAX,
+  INTEGRATION_CLIENT_NAME_MAX,
+  LINK_NOTE_MAX,
+  ORIGIN_NOTE_MAX,
+  OWNER_CONTACT_MAX,
+  OWNER_DESCRIPTION_MAX,
+  OWNER_KEY_MAX,
+  OWNER_NAME_MAX,
+  SAVED_QUERY_NAME_MAX,
+  TOADIE_BLUEPRINT_MAX,
+  TOADIE_IDENTIFIER_MAX,
+  TOADIE_NOTE_MAX,
+} from "./limits";
+import { MAX_EMAIL_LENGTH, MAX_PASSWORD_BYTES, MAX_USER_NAME_LENGTH } from "./userForm";
+
+// The contract is the authority on every limit; the web types the ones it checks while a person types by hand. This reads the
+// contract as test data and fails when a number on either side moves without the other. Nothing is generated: a limit the web does
+// not check is not listed, and a limit the web copies is listed with every place of the contract that states it.
+const contract = parse(contractSource) as unknown;
+
+/** A dotted path into the contract; a segment `name=x` picks the element of a list whose `name` is `x` (the parameters of an operation). */
+function at(path: string): unknown {
+  return path.split(".").reduce<unknown>((node, key) => {
+    if (!node || typeof node !== "object") return undefined;
+    const named = /^name=(.+)$/.exec(key);
+    if (named) return Array.isArray(node) ? node.find((item: { name?: string }) => item.name === named[1]) : undefined;
+    return (node as Record<string, unknown>)[key];
+  }, contract);
+}
+const field = (schema: string, name: string, limit: "maxLength" | "maxItems" | "maximum" = "maxLength") =>
+  `components.schemas.${schema}.properties.${name}.${limit}`;
+const parameter = (name: string) => `components.parameters.${name}.schema.maxLength`;
+
+const LIMITS: ReadonlyArray<readonly [name: string, web: number, contractPaths: readonly string[]]> = [
+  [
+    "FILTER_TEXT_MAX_LENGTH",
+    FILTER_TEXT_MAX_LENGTH,
+    [parameter("NameSearch"), parameter("AssetSearch"), parameter("SuggestionSearch"), "paths./api/v1/assets.get.parameters.name=dataType.schema.maxLength"],
+  ],
+  [
+    "MAX_QUERY_LENGTH",
+    MAX_QUERY_LENGTH,
+    [parameter("CatalogQuery"), field("QueryRequest", "query"), field("QueryCheckRequest", "query"), field("SavedQueryRequest", "query")],
+  ],
+  ["DECISION_LIMIT", DECISION_LIMIT, [field("SuggestionApproveRequest", "ids", "maxItems"), field("SuggestionRejectRequest", "ids", "maxItems")]],
+  ["REASON_MAX", REASON_MAX, [field("SuggestionRejectRequest", "reason")]],
+  ["MAX_USER_NAME_LENGTH", MAX_USER_NAME_LENGTH, [field("UserCreateRequest", "name"), field("UserUpdateRequest", "name")]],
+  [
+    "MAX_EMAIL_LENGTH",
+    MAX_EMAIL_LENGTH,
+    [field("UserCreateRequest", "email"), field("UserUpdateRequest", "email"), field("LoginRequest", "email"), field("PasswordResetRequest", "email")],
+  ],
+  ["MAX_PASSWORD_BYTES", MAX_PASSWORD_BYTES, [field("PasswordResetConfirmRequest", "password")]],
+  ["ASSET_DESCRIPTION_MAX", ASSET_DESCRIPTION_MAX, [field("AssetMetadataRequest", "description"), field("SuggestionApproveOneRequest", "text")]],
+  ["ORIGIN_NOTE_MAX", ORIGIN_NOTE_MAX, [field("AssetMetadataRequest", "originNote")]],
+  ["LINK_NOTE_MAX", LINK_NOTE_MAX, [field("LinkRequest", "note"), field("LinkUpdateRequest", "note")]],
+  ["TOADIE_BLUEPRINT_MAX", TOADIE_BLUEPRINT_MAX, [field("ToadieReferenceRequest", "blueprint")]],
+  ["TOADIE_IDENTIFIER_MAX", TOADIE_IDENTIFIER_MAX, [field("ToadieReferenceRequest", "identifier")]],
+  ["TOADIE_NOTE_MAX", TOADIE_NOTE_MAX, [field("ToadieReferenceRequest", "note")]],
+  ["SAVED_QUERY_NAME_MAX", SAVED_QUERY_NAME_MAX, [field("SavedQueryRequest", "name")]],
+  ["CLASSIFICATION_KEY_MAX", CLASSIFICATION_KEY_MAX, [field("ClassificationRequest", "key"), "components.parameters.ClassificationFilter.schema.items.maxLength"]],
+  ["CLASSIFICATION_NAME_MAX", CLASSIFICATION_NAME_MAX, [field("ClassificationRequest", "name")]],
+  ["CLASSIFICATION_DESCRIPTION_MAX", CLASSIFICATION_DESCRIPTION_MAX, [field("ClassificationRequest", "description")]],
+  ["CLASSIFICATION_POSITION_MAX", CLASSIFICATION_POSITION_MAX, [field("ClassificationRequest", "position", "maximum")]],
+  ["OWNER_KEY_MAX", OWNER_KEY_MAX, [field("OwnerRequest", "key")]],
+  ["OWNER_NAME_MAX", OWNER_NAME_MAX, [field("OwnerRequest", "name")]],
+  ["OWNER_CONTACT_MAX", OWNER_CONTACT_MAX, [field("OwnerRequest", "contact")]],
+  ["OWNER_DESCRIPTION_MAX", OWNER_DESCRIPTION_MAX, [field("OwnerRequest", "description")]],
+  ["BULK_ASSET_LIMIT", BULK_ASSET_LIMIT, [field("AssetBulkMetadataRequest", "assetIds", "maxItems")]],
+  ["DATABASE_NAME_MAX", DATABASE_NAME_MAX, [field("DatabaseRequest", "name")]],
+  [
+    "CONNECTION_FIELD_MAX",
+    CONNECTION_FIELD_MAX,
+    [field("DatabaseConnectionRequest", "host"), field("DatabaseConnectionRequest", "databaseName"), field("DatabaseConnectionRequest", "username")],
+  ],
+  ["CONNECTION_PASSWORD_MAX", CONNECTION_PASSWORD_MAX, [field("DatabaseConnectionRequest", "password")]],
+  ["INTEGRATION_CLIENT_NAME_MAX", INTEGRATION_CLIENT_NAME_MAX, [field("IntegrationClientRequest", "name")]],
+];
+
+describe("the limits the web checks by hand", () => {
+  test.each(LIMITS)("%s is the contract's", (_name, web, paths) => {
+    for (const path of paths) {
+      expect(typeof at(path), `the contract has no number at ${path}: was it renamed?`).toBe("number");
+      expect(web, `${path} in the contract`).toBe(at(path));
+    }
+  });
+
+  test("no name is listed twice, so a limit is pinned in one place", () => {
+    const names = LIMITS.map(([name]) => name);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  test("a page size the pager offers is one the server serves", () => {
+    const largest = at("components.parameters.PageSize.schema.maximum");
+    expect(typeof largest).toBe("number");
+    for (const size of PAGE_SIZE_OPTIONS) expect(size).toBeLessThanOrEqual(largest as number);
+  });
+});

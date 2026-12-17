@@ -10,6 +10,7 @@ beside it.
   A later import adds what is new, marks what is gone and follows renames, and never touches what people added. Preview it first.
 - **Metadata on every level** (database, schema, table, column): description, classifications (confidential, GDPR, PCI DSS, or your
   own), data origin, lineage, duplicates. Classify a schema and everything in it is covered.
+- **Owners**: the team that answers for a database, schema or table. What is below inherits it, and what nobody answers for is easy to find.
 - **Find things among thousands of tables.** An explorer tree, filters every page remembers, a graph at the level of schemas,
   tables or columns, suggestions of columns that look like duplicates, and a query language:
 
@@ -20,7 +21,7 @@ beside it.
   ```
 
 - **Agents welcome.** An MCP endpoint lets Claude or another agent read the catalog and fill it in from your documentation and code. What an
-  agent enters is marked as such, next to a full history of who changed what.
+  agent enters waits for a person's approval, unless you trust its key, and the history says who entered and who approved it.
 - **No data, ever.** Hypatia shows and stores structure and metadata only. It never reads rows.
 
 English and Polish, light and dark.
@@ -34,7 +35,7 @@ docker compose up --build
 ```
 
 Open <http://localhost:8092> and sign in as `admin@hypatia.local` with `changeme`. Mail the app sends lands in Mailpit at
-<http://localhost:8032>. Everything binds to 127.0.0.1 and uses demo keys: this is not a production setup.
+<http://localhost:8032>. Everything binds to 127.0.0.1 and runs in development mode on plain http, with the demo database and admin passwords and keys it generated for itself: this is not a production setup.
 
 Then: **Databases → Add database**, enter a connection, test it, import. To try it on Hypatia's own database use host `postgres`, port
 5432, database, user and password `hypatia`.
@@ -44,6 +45,22 @@ Then: **Databases → Add database**, enter a connection, test it, import. To tr
 Only the right to connect. Hypatia reads PostgreSQL's system catalog, which every role may read, in a read-only transaction; give it a role
 without any grant on your tables. For ClickHouse the user needs `SHOW` on the databases to import, for MySQL and MariaDB `REFERENCES`
 (plus `SELECT` and `SHOW VIEW` on the views whose sources you want to see).
+
+Hypatia sends a password only to a server whose certificate it checked (TLS `VERIFIED`), unless you allow it for that connection with
+"Send the password to a server that was not verified", which lets whoever poses as that server read it. You need that for ClickHouse (it
+gets the password with every request), for MySQL 8 and later with TLS `REQUIRED` when the account signs in with `caching_sha2_password` (its default; an account on
+`mysql_native_password` does not need it), and for a PostgreSQL that asks for the password in clear text. Without it the import ends with
+the message "Hypatia did not send the password".
+
+A server with a certificate of its own, or of an authority of your own, is trusted by giving the connection that certificate (its trusted
+certificates: PEM text, up to 8 certificates, the server's or its authority's, with TLS `VERIFIED`). The connection then accepts only a
+server that one of them vouches for, and still checks the host name against it; the authorities the installation trusts by default no
+longer count for that connection. Adding or replacing a certificate, or removing the last one, asks for the password again. Only the
+certificate blocks are sent, not the text around them. The page of the database lists each one with its names, its fingerprint and how
+long it is valid, and says in words when it has run out or will within 30 days. To trust
+a company authority for every connection at once, put it into the JVM's own trust store instead (a copy of `cacerts` made with `keytool
+-importcert`, used through `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=<file>`): that is JVM-wide, so single sign-on and mail trust it
+too.
 
 ### A database without a connector
 
@@ -70,7 +87,7 @@ Send its structure as a document, in the UI or over the API (`POST /api/v1/datab
 
 ### Connect an agent
 
-Set `INTEGRATION_ENABLED=true` (the compose stack does), create a key with the `write` scope under **Integration clients**, and:
+Set `INTEGRATION_ENABLED=true` (the compose stack does), create a key under **Integration clients**, and:
 
 ```sh
 claude mcp add --transport http hypatia http://localhost:8092/integration/mcp --header "Authorization: Bearer <key>"
@@ -78,13 +95,108 @@ claude mcp add --transport http hypatia http://localhost:8092/integration/mcp --
 
 Then ask, for example: *read the docs in this repository and describe the tables of the shop database in Hypatia*.
 
+A key has one of three scopes:
+
+- **Read**: the agent reads the catalog and changes nothing.
+- **Write, with approval**: descriptions, origins, classifications and links wait on the **Suggestions** page until a person approves them.
+- **Write, without approval**: they apply at once.
+
+Both write scopes can import a schema, which applies at once and is not reviewed. With approval, an import brings the structure and the
+foreign keys only: comments and lineage (`derivedFrom`) are left out and counted in the answer, so that the agent can suggest them.
+
 ## Configuration
 
 Every setting is an environment variable with its default and reason in
 [application.yaml](server/src/main/resources/application.yaml). A production deployment (`KTOR_DEVELOPMENT=false`) must set `POSTGRES_PASSWORD`,
-`JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `ADMIN_INITIAL_PASSWORD` and a mail transport, and refuses to start on the demo values. Keep
-`DATA_ENCRYPTION_KEY` with your backups: it encrypts the passwords of the catalogued databases. Kubernetes manifests are in `k8s/`, single
+`JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `ADMIN_INITIAL_PASSWORD` and a mail transport, and refuses to start on a blank or demo value. Keep
+`DATA_ENCRYPTION_KEY` with your backups: it encrypts the passwords of the catalogued databases, each sealed with the settings of its
+connection (on a local stack see "Keys" below). Kubernetes manifests are in `k8s/`, single
 sign-on over OpenID Connect is described in [security.md](.claude/docs/security.md).
+
+`TOADIE_BROWSER_URL` is optional: the address of [Toadie](https://github.com/liveweird/toadie) that people's browsers reach, such as
+`https://toadie.example.com` (absolute http or https; a path prefix is fine; no user name, query or fragment; anything else refuses
+to start). Where it is set, an asset page has a Toadie card: "this database, schema or table is the same as, or is used by, that entity of
+Toadie", each a link that opens the entity there. Hypatia only draws the link: it never calls Toadie and holds no key to it. Without
+the address the references are kept and served, and the page shows no card.
+
+The way back from Toadie is a page of Hypatia at `/toadie/<blueprint>/<identifier>`, a public and stable address. Toadie shows it on its
+own entity pages as a calculated property: `<hypatia address>/toadie/resource/` followed by the entity's identifier percent-encoded as one
+path segment (in a blueprint, `"https://hypatia.example.com/toadie/resource/" + (.identifier | @uri)`). Following it, a signed-in person
+sees which databases, schemas and tables are said to be the same as, or used by, that entity, or that nothing is linked yet, and can link
+one there; a person who is not signed in comes back to the same address after signing in.
+
+### Keys
+
+No key or secret is committed to this repository. On a local start (`docker compose up`, `./gradlew :server:run`; development mode)
+Hypatia makes the `DATA_ENCRYPTION_KEY` and the `JWT_SECRET` that you leave blank, on its first start, and keeps each in a file that only
+its owner can read: in the `app-keys` volume of the compose project (`/app/keys` in the container), or in `.local/keys` (git-ignored)
+for `./gradlew :server:run`. Nothing to set up. A variable you set always wins, and a deployment (production mode) never generates
+anything: it refuses to start without its own keys.
+
+The data key encrypts the passwords of the catalogued databases, so **a backup of the database needs it too**, and the database and its
+key go together: `docker compose down -v` removes both. Copy the keys out of the volume, and put them back on a new machine
+(before its first start; the volume is named `<project>_app-keys`, `hypatia_app-keys` for a clone called `hypatia`; Compose warns once that
+a volume made with `docker volume create` was not made by Compose, which is harmless):
+
+```sh
+(umask 077; docker run --rm -v hypatia_app-keys:/keys:ro alpine tar -C /keys -cf - . > hypatia-keys.tar)                 # copy out
+docker volume create hypatia_app-keys && docker run --rm -i -v hypatia_app-keys:/keys alpine sh -c \
+  'tar -C /keys -xf - && chown -R 10001:10001 /keys && chmod 700 /keys && find /keys -type f -exec chmod 600 {} +' < hypatia-keys.tar            # put back
+```
+
+For `./gradlew :server:run` copy `.local/keys`. A restored database with another key keeps everything but the stored connection
+passwords: each is entered again (the first start says which databases, in one warning).
+
+**Two runners, one database.** The compose app and `./gradlew :server:run` each generate their own keys, so `:server:run` against the compose
+PostgreSQL (port 5442) cannot read the connection passwords the app stored, and the other way round. Give `:server:run` the keys of the
+compose volume (before its first start, or it replaces what that start made; the files stay 0600 in a 0700 directory, owned by you):
+
+```sh
+mkdir -p .local/keys && docker run --rm -v hypatia_app-keys:/keys:ro alpine tar -C /keys -cf - . | tar -C .local/keys --no-same-owner -xf - \
+  && chmod 700 .local/keys && find .local/keys -type f -exec chmod 600 {} +
+```
+
+Hypatia refuses a key file that another user owns, that is a symbolic link or that others can write, and a directory that others can
+write to and that it cannot make private: it says which, and never what the file holds.
+
+**A local database made before keys were generated** was sealed with the key that used to be built in, and Hypatia no longer holds it.
+It starts with the new key, one warning names the connections that cannot be read, and the old key moves them over, once, as a key
+rotation: start again with it as `DATA_ENCRYPTION_KEY_PREVIOUS` (every password is re-encrypted under the generated key; then leave the
+variable out again). The compose container of the old version still has its key, so before it is replaced:
+
+```sh
+old=$(docker inspect hypatia-app --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n 's/^DATA_ENCRYPTION_KEY=//p')
+if [ -n "$old" ]; then DATA_ENCRYPTION_KEY_PREVIOUS=$old docker compose up -d --build   # once; the next `docker compose up` needs no variable
+else echo "no old key found in the container: nothing started" >&2; fi; unset old
+```
+
+**If the compose container was already replaced** its old key is no longer in `docker inspect`, but it is in the history of
+`docker-compose.yaml`, before the change that generates keys. This reads it straight into the variable, without printing it:
+
+```sh
+old=$(git show "$(git log -1 --diff-filter=A --format=%h -- server/src/main/kotlin/infra/crypto/LocalKeys.kt)^:docker-compose.yaml" \
+  | sed -n 's/.*DATA_ENCRYPTION_KEY: "${DATA_ENCRYPTION_KEY:-\([0-9a-f]*\)}".*/\1/p')
+if [ -n "$old" ]; then DATA_ENCRYPTION_KEY_PREVIOUS=$old docker compose up -d --build   # once
+else echo "no old key found in the history: nothing started" >&2; fi; unset old
+```
+
+(`--diff-filter=A` finds the commit that added `LocalKeys.kt`, the one that removed the key from the compose file, however many commits came after.)
+
+(For a `./gradlew :server:run` that used the default key, the old key is in the history of `application.yaml` in git, before this change.)
+Everybody is signed out once, because the signing secret is new.
+
+### Upgrading to 0.4.0
+
+- **Take a backup first** (database and `DATA_ENCRYPTION_KEY`; [BACKUP-RESTORE.md](k8s/BACKUP-RESTORE.md)).
+- **The stored passwords of connections have to be entered again.** From this version a password opens only with the settings it was
+  stored with (engine, host, port, user, TLS mode, the certificates a connection trusts), and what an older version stored does not.
+  Nothing is lost but the passwords, and the app starts as usual. An administrator sees which: the first start logs one warning with the
+  number and the ids of the databases, and each such connection shows a red "has to be entered again" mark until its password is
+  entered; a connection test or an import of it says so and connects to nobody. Before entering a password, check the engine, server,
+  port, user, protection and certificates of the connection: it may have been changed outside Hypatia.
+- **Going back to an older version needs the backup.** The older version can read neither the passwords entered after this upgrade,
+  nor a run that this version stored as `PASSWORD_UNREADABLE`. Restoring the backup is the way back.
+- `DATA_ENCRYPTION_KEY_PREVIOUS` is only for rotating the key, as before. It does not bring the old passwords back.
 
 ## Develop
 

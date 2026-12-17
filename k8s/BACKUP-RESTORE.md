@@ -1,9 +1,9 @@
 # PostgreSQL storage and recovery
 
 PostgreSQL is the only durable store. The `postgres-data` claim holds the complete workspace,
-including accounts, sessions, the catalogued databases with their assets, metadata, links, classifications,
-saved queries and history, and the encrypted connection passwords. Treat deletion or replacement of that
-claim as data loss.
+including accounts, sessions, the catalogued databases with their assets, metadata, links, classifications, owners,
+saved queries, suggestions, integration keys (as hashes) and history, and the encrypted connection passwords.
+Treat deletion or replacement of that claim as data loss.
 
 ## Capacity
 
@@ -27,7 +27,7 @@ and wait for both PVC capacity and the filesystem size to report the new value. 
 recreate the claim to resize it. When the provider cannot expand it, restore a verified backup
 into a new, separately named claim during a planned migration.
 
-Logical backup files belong in encrypted storage outside the cluster and outside this PVC. As a
+Nothing in these manifests takes a backup: run it from your own scheduler. Logical backup files belong in encrypted storage outside the cluster and outside this PVC. As a
 bounded starting policy, take a daily custom-format backup plus one immediately before an
 upgrade, retain 14 daily and 8 weekly copies, and run the restore drill quarterly. The service
 owner still needs to choose an RPO and RTO; shorten the schedule or use provider snapshots/PITR
@@ -45,7 +45,29 @@ passwords: every catalogued database that has a connection loses it, and an admi
 enter each password again (schemas, metadata and history are not affected). Restore into a
 deployment that carries the same key, or the old key as `DATA_ENCRYPTION_KEY_PREVIOUS` next to a
 new `DATA_ENCRYPTION_KEY`; the app re-encrypts every password under the new key at the next boot
-(`.claude/docs/persistence.md` "Encrypted columns").
+(`.claude/docs/persistence.md` "Encrypted columns"). A dump made before version 0.4.0 holds passwords that were not yet sealed
+with the settings of their connection (engine, host, port, user, TLS, certificates): restored into 0.4.0 or later, with
+whichever key, none of them opens (no key helps: the old form is not read), the app starts, one warning in its log names the
+databases, and each password is entered again. Restoring such a dump into the older version it was made with works as it did.
+A dump made with 0.4.0 or later cannot be read by an older version: the passwords entered since are sealed in a form it does not
+know, and runs may be stored as `PASSWORD_UNREADABLE`.
+
+### A local compose stack
+
+`docker compose up` generates its keys on the first start and keeps them in the `app-keys` volume (`.claude/docs/security.md` "Local
+keys"); `./gradlew :server:run` keeps them in `.local/keys`. They are the key of this section, so a local backup is the database dump **and**
+the keys, kept apart. Copy them out, and put them back on a new machine before its first start (the volume is `<project>_app-keys`;
+Compose warns once that a volume made with `docker volume create` was not made by Compose, which is harmless):
+
+```sh
+(umask 077; docker run --rm -v hypatia_app-keys:/keys:ro alpine tar -C /keys -cf - . > hypatia-keys.tar)
+docker volume create hypatia_app-keys && docker run --rm -i -v hypatia_app-keys:/keys alpine sh -c \
+  'tar -C /keys -xf - && chown -R 10001:10001 /keys && chmod 700 /keys && find /keys -type f -exec chmod 600 {} +' < hypatia-keys.tar
+```
+
+`docker compose down -v` removes the keys together with the database. A database restored under a new key keeps everything but the stored
+connection passwords: the first start says which databases, and each password is entered again. The recovery drill
+(`e2e/README.md`) starts only PostgreSQL and is not affected.
 
 ## Create and inspect a backup
 

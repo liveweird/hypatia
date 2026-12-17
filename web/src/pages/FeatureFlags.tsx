@@ -14,6 +14,7 @@ import FilterPanel from "../components/FilterPanel";
 import PaginationBar from "../components/PaginationBar";
 import SortHeader from "../components/SortHeader";
 import { useBulkFeatureUpdate } from "../hooks/useBulkFeatureUpdate";
+import { useAskedWithFilter } from "../hooks/useAskedWithFilter";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
 import { isOneOf, isOneOfOrNull, isString, useStoredState } from "../hooks/useStoredState";
 import { FEATURES, isAdmin, type Feature } from "../api/session";
@@ -79,7 +80,7 @@ export default function FeatureFlags() {
       featureEnabled: stateFilter == null ? undefined : stateFilter === "enabled",
     });
 
-  const { data, isLoading, isError, error: loadError } = useQuery({
+  const { data, isLoading, isError, error: loadError, isPlaceholderData } = useQuery({
     queryKey: [
       "users",
       "featureFlags",
@@ -97,6 +98,7 @@ export default function FeatureFlags() {
   });
 
   useLastPageFallback(data, { page, pageSize, setPage });
+  const askedWithFilter = useAskedWithFilter(stateFilter != null || debouncedName !== "" || debouncedEmail !== "", isPlaceholderData);
 
   // The bulk state machine lives in the hook; this page supplies the fetch (every row
   // matching the CURRENT filters, paged to the server total), the affected predicate
@@ -333,10 +335,7 @@ export default function FeatureFlags() {
             ) : !isError ? (
               <Table.Tr>
                 <Table.Td colSpan={columnCount}>
-                  <EmptyState
-                    icon={IconUsers}
-                    label={t("users.noUsers")}
-                  />
+                  <EmptyState icon={IconUsers} label={t(askedWithFilter ? "users.noMatches" : "users.noUsers")} />
                 </Table.Td>
               </Table.Tr>
             ) : null}

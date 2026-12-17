@@ -51,6 +51,18 @@
   border-right: 1px solid light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-4));
 }
 
+/* On a phone the closed menu lies beside the screen. Hidden, so that the Tab key does not walk through what nobody sees; the
+   transition keeps it visible while it slides out. */
+@media (max-width: 47.99375em) {
+  .appNavbar {
+    transition-property: transform, top, height, visibility;
+  }
+
+  .appNavbar[data-closed] {
+    visibility: hidden;
+  }
+}
+
 /* Navbar items: compact, rounded, with the icon following the text colour. The active
    state is the sidebar's ONLY brand colour — a light tint plus a 3px accent bar on the left edge,
    the LoB "you are here" marker — so the brand reads as a precise pointer, not a wash. */
@@ -122,6 +134,27 @@
    visible text the menu button's accessible name must contain (WCAG 2.5.3). */
 .avatarInitials::before {
   content: attr(data-initials);
+}
+
+/* A character that draws nothing, shown to a reader who has to see what is really there (RawText, MarkedName). Its code point is CSS
+   content for two reasons: copying the text around it must not copy the mark, and a screen reader hears the aria-label instead of
+   a code. 4.5:1 or better in both schemes: #8f2f00 on orange-0 is 7.5:1, orange-3 on the dark tint 8.5:1. */
+.invisibleMark {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: var(--mantine-radius-sm);
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  user-select: none;
+  color: light-dark(#8f2f00, var(--mantine-color-orange-3));
+  background-color: light-dark(var(--mantine-color-orange-0), #3a2a1a);
+}
+
+.invisibleMark::before {
+  content: attr(data-code);
 }
 
 /* One flat tree row (VirtualTreeList): indentation is depth × step, and the branch guides —
@@ -246,4 +279,75 @@
     --tree-step: 13px;
     --tree-guide-x: 5px;
   }
+}
+
+/* The list of suggestions on a phone: a row is a card, not a line of six columns. The table would be wider than the screen, and what
+   is to be approved (the text) would sit off to the right; here the tick, the asset with its buttons, the suggestion, the key and the
+   check follow each other down, and the header row keeps only the tick of the page and the two sorts. The same elements, the same
+   roles: only their display changes. 48em is where the navigation folds away (AppShell, "sm"). */
+@media (max-width: 48em) {
+  .stackScroller {
+    --table-min-width: 0 !important;
+  }
+
+  .stackHead tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .stackHead th {
+    width: auto !important;
+    min-width: 0 !important;
+  }
+
+  .stackHide {
+    display: none !important;
+  }
+
+  .stackRow {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--mantine-spacing-xs);
+  }
+
+  .stackRow > * {
+    grid-column: 2;
+    min-width: 0 !important;
+    width: auto !important;
+    padding-block: 4px !important;
+  }
+
+  .stackRow > .stackTick {
+    grid-column: 1;
+    grid-row: 1 / span 5;
+  }
+
+  .stackTable,
+  .stackTable > thead,
+  .stackTable > tbody {
+    display: block;
+  }
+
+  .stackTable > tbody > tr:not(.stackRow),
+  .stackTable > tbody > tr > th[colspan],
+  .stackTable > tbody > tr > td[colspan] {
+    display: block;
+  }
+}
+
+/* A badge never cuts its words: it wraps where there is no room. Mantine's is one line with an ellipsis, which hid most of a
+   classification's name on a phone. */
+.badge {
+  overflow: visible;
+  height: auto;
+  min-height: var(--badge-height);
+  padding-block: 1px;
+  line-height: 1.35;
+}
+
+.badgeLabel {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: break-word;
 }

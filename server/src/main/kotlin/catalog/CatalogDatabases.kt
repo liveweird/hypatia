@@ -1,12 +1,23 @@
 package ch.nokillswit.catalog
 
+import ch.nokillswit.connectors.CertificatesRefused
+import ch.nokillswit.connectors.isAuthority
 import ch.nokillswit.connectors.isHostSyntax
+import ch.nokillswit.connectors.isSelfSigned
+import ch.nokillswit.connectors.names
+import ch.nokillswit.connectors.readCertificates
+import ch.nokillswit.connectors.sha256
+import ch.nokillswit.connectors.writeCertificates
 import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.infra.validation.requireNoDuplicates
 import ch.nokillswit.infra.validation.sanitizeSingleLine
 import ch.nokillswit.sync.SyncRunResponse
 import io.ktor.server.plugins.BadRequestException
+import java.security.cert.X509Certificate
 import kotlinx.serialization.Serializable
+import org.slf4j.LoggerFactory
+
+private val logger = LoggerFactory.getLogger("ch.nokillswit.catalog.CatalogDatabases")
 
 private const val MAX_NAME_LENGTH = 100
 private const val MAX_CONNECTION_FIELD_LENGTH = 255
@@ -15,18 +26,34 @@ private const val MAX_SCHEMAS = 500
 private const val MAX_SCHEMA_NAME_LENGTH = 500
 private const val MAX_PORT = 65_535
 private const val MAX_HOURS_BETWEEN_IMPORTS = 168
+private const val MAX_DISTINGUISHED_NAME = 500
 
 /** The engines with a connector (`connectors/`); the others are imported from a document. */
 val CONNECTABLE_ENGINES: Set<DatabaseEngine> =
     setOf(DatabaseEngine.POSTGRESQL, DatabaseEngine.CLICKHOUSE, DatabaseEngine.MYSQL, DatabaseEngine.MARIADB)
 
-/** An import [everyHours]; with [mail], whoever set it hears of changes and of failures. */
+/**
+ * An import every [everyHours] from [nextAt] (epoch milliseconds; absent: one interval from now for a new schedule or a new
+ * interval, else the schedule keeps its times), counted on the wall clock of [timeZone] (an IANA name; absent: the schedule's own,
+ * UTC for a new one). With [mail], whoever set it hears of changes and of failures. See [plannedImportTimes] for what counts as a change.
+ */
 @Serializable
-data class ImportScheduleRequest(val everyHours: Int, val mail: Boolean = false)
+data class ImportScheduleRequest(
+    val everyHours: Int,
+    val mail: Boolean = false,
+    val nextAt: Long? = null,
+    val timeZone: String? = null,
+)
 
 /** [setByName] is null when that account is gone or no longer an administrator's: nobody gets mail then. */
 @Serializable
-data class ImportScheduleResponse(val everyHours: Int, val mail: Boolean, val setByName: String?, val nextAt: Long)
+data class ImportScheduleResponse(
+    val everyHours: Int,
+    val mail: Boolean,
+    val setByName: String?,
+    val nextAt: Long,
+    val timeZone: String,
+)
 
 @Serializable
 data class DatabaseConnectionRequest(
@@ -38,6 +65,16 @@ data class DatabaseConnectionRequest(
     val tls: TlsMode,
     val schemas: List<String> = emptyList(),
     val schedule: ImportScheduleRequest? = null,
+    /**
+     * An administrator's word that the password may go to a server whose certificate is not checked. Stored as false where it means
+     * nothing: with `VERIFIED`, and without TLS for MySQL and MariaDB (their driver hands nothing over there).
+     */
+    val passwordToUnverifiedServer: Boolean = false,
+    /**
+     * Certificates, as PEM, that vouch for the server of this connection and no other do: the server's own or its authority's. Made
+     * canonical by [sanitized] and stored as none unless `tls` is `VERIFIED`. Public data, but never echoed back in a refusal.
+     */
+    val trustedCertificates: String? = null,
 ) {
     // The generated toString would print the password into whatever logs the request.
     override fun toString(): String = "DatabaseConnectionRequest(***)"
@@ -56,6 +93,29 @@ data class DatabaseConnection(
     val tls: TlsMode,
     val schemas: List<String>,
     val schedule: ImportScheduleResponse?,
+    val passwordToUnverifiedServer: Boolean,
+    val trustedCertificates: List<TrustedCertificate>,
+    /** A password is stored, but it can no longer be opened: it has to be entered again. Only an administrator is shown the connection. */
+    val passwordUnreadable: Boolean,
+    /**
+     * With `VERIFIED`, the stored certificates are text that no longer parses (they show as none, and a connection that is meant to
+     * have trust of its own must not be taken for one that has not). They have to be entered again.
+     */
+    val trustedCertificatesUnreadable: Boolean,
+)
+
+/** A certificate stored with a connection, as shown to an administrator. [pem] is what is sent back to keep it. */
+@Serializable
+data class TrustedCertificate(
+    val pem: String,
+    val subject: String,
+    val issuer: String,
+    val notBefore: Long,
+    val notAfter: Long,
+    val sha256: String,
+    val authority: Boolean,
+    val selfSigned: Boolean,
+    val names: List<String>,
 )
 
 @Serializable
@@ -91,11 +151,103 @@ fun DatabaseRequest.sanitized(): DatabaseRequest = copy(
             username = sanitizeSingleLine(username, "username"),
             password = password?.takeIf { it.isNotEmpty() },
             schemas = schemas.map { sanitizeSingleLine(it, "schemas") },
+            // A word that means nothing is not kept.
+            passwordToUnverifiedServer = passwordToUnverifiedServer && permissionMeansSomething(engine, tls),
+            trustedCertificates = trustedCertificatesToKeep(trustedCertificates, tls),
         )
     },
 )
 
-fun validateDatabase(request: DatabaseRequest) {
+/**
+ * The certificates pasted as the one text Hypatia keeps. Anything but certificates is a `400` whatever the TLS mode, and says only
+ * that (what was pasted is never echoed, a private key above all). Kept only where the certificate is checked; elsewhere there is
+ * nothing for them to vouch for. What is kept is read back before it is accepted, whatever [readCertificates] let through: text that
+ * would not come back as the same certificates, in the same order, is a `400` as well, not a connection that is saved and then never
+ * used. (The order is kept: the same certificates in another order are another text, and the same trust.)
+ */
+@Suppress("SwallowedException") // on purpose: see below
+internal fun trustedCertificatesToKeep(text: String?, tls: TlsMode): String? {
+    val certificates = try {
+        readCertificates(text.orEmpty())
+    } catch (refused: CertificatesRefused) {
+        // Not the cause: a refusal carries a fixed text of ours, and nothing of what was pasted may travel with it.
+        throw BadRequestException(refused.problem.text)
+    }
+    if (tls != TlsMode.VERIFIED) return null
+    val canonical = writeCertificates(certificates)
+    if (canonical != null && trustedFingerprints(canonical) != certificates.map { it.sha256() }) {
+        throw BadRequestException(CERTIFICATES_NOT_STORABLE)
+    }
+    return canonical
+}
+
+/** Fixed, like the texts of [CertificatesProblem]: it is the stored form that is too long, and nothing of what was pasted is in it. */
+internal const val CERTIFICATES_NOT_STORABLE =
+    "trustedCertificates cannot be kept as they are: use fewer or smaller certificates"
+
+/**
+ * The SHA-256 fingerprints of the certificates in [stored], in order, none for no text; null where it is text that no longer parses.
+ * What is stored is written by [writeCertificates], so only somebody who is not this program can make it not parse.
+ */
+internal fun trustedFingerprints(stored: String?): List<String>? =
+    if (stored.isNullOrBlank()) emptyList() else parseStoredCertificates(stored)?.map { it.sha256() }
+
+/** The certificates in [stored], which has to be text of ours: null where it no longer parses. */
+internal fun parseStoredCertificates(stored: String): List<X509Certificate>? = try {
+    readCertificates(stored)
+} catch (_: CertificatesRefused) {
+    null
+}
+
+/**
+ * The certificates in [stored] as an administrator is shown them: none for no text, for text that no longer parses, and when one of
+ * them cannot be shown. Whatever goes wrong with a stored certificate is never a failed read, nor a failed answer to a write that
+ * has been committed: using the connection says what is wrong with it.
+ */
+// The boundary of a display: a certificate that somebody else wrote into the column must not turn a read into a 500.
+@Suppress("TooGenericExceptionCaught", "SwallowedException")
+internal fun shownCertificates(
+    stored: String?,
+    show: (X509Certificate) -> TrustedCertificate = X509Certificate::toTrustedCertificate,
+): List<TrustedCertificate> {
+    if (stored.isNullOrBlank()) return emptyList()
+    return try {
+        parseStoredCertificates(stored)?.map(show).orEmpty()
+    } catch (e: Exception) {
+        logger.warn("A stored trusted certificate cannot be shown: {}", e.javaClass.name)
+        emptyList()
+    }
+}
+
+/** [this] as an administrator is shown it. */
+internal fun X509Certificate.toTrustedCertificate() = TrustedCertificate(
+    pem = checkNotNull(writeCertificates(listOf(this))),
+    subject = subjectX500Principal.name.take(MAX_DISTINGUISHED_NAME),
+    issuer = issuerX500Principal.name.take(MAX_DISTINGUISHED_NAME),
+    notBefore = notBefore.time,
+    notAfter = notAfter.time,
+    sha256 = sha256(),
+    authority = isAuthority(),
+    selfSigned = isSelfSigned(),
+    names = names(),
+)
+
+/** Where the certificate is checked there is nothing to allow, and MySQL's driver hands the password over nowhere without TLS. */
+private fun permissionMeansSomething(engine: DatabaseEngine, tls: TlsMode) =
+    tls != TlsMode.VERIFIED && !(tls == TlsMode.DISABLED && engine in setOf(DatabaseEngine.MYSQL, DatabaseEngine.MARIADB))
+
+/**
+ * Whether [connection] is one a ClickHouse cannot have: it is given the password with every request, so it needs a checked
+ * certificate or the administrator's word.
+ */
+internal fun DatabaseConnectionRequest.leavesClickHouseUnguarded() = tls != TlsMode.VERIFIED && !passwordToUnverifiedServer
+
+internal fun clickHouseNeedsGuard(): Nothing = throw BadRequestException(
+    "ClickHouse is given the password with every request: choose tls VERIFIED, or allow sending it to an unverified server",
+)
+
+/** [checkClickHouse] is false where the caller has the stored connection to compare with (an update, which may leave one as it is). */
+fun validateDatabase(request: DatabaseRequest, checkClickHouse: Boolean = true) {
     requireLength(request.name, "name", MAX_NAME_LENGTH)
     val connection = request.connection ?: return
     if (request.engine !in CONNECTABLE_ENGINES) {
@@ -109,13 +261,20 @@ fun validateDatabase(request: DatabaseRequest) {
     if (request.engine == DatabaseEngine.CLICKHOUSE && ':' in connection.username) {
         throw BadRequestException("username must not contain a colon: HTTP Basic, which ClickHouse is read over, ends the name there")
     }
+    if (checkClickHouse && request.engine == DatabaseEngine.CLICKHOUSE && connection.leavesClickHouseUnguarded()) clickHouseNeedsGuard()
     validatePassword(connection.password)
     if (connection.schemas.size > MAX_SCHEMAS) throw BadRequestException("schemas must contain at most $MAX_SCHEMAS names")
     connection.schemas.forEach { requireLength(it, "schemas", MAX_SCHEMA_NAME_LENGTH) }
     requireNoDuplicates(connection.schemas, "schemas must not repeat a name")
-    if (connection.schedule != null && connection.schedule.everyHours !in 1..MAX_HOURS_BETWEEN_IMPORTS) {
+    connection.schedule?.let(::validateSchedule)
+}
+
+private fun validateSchedule(schedule: ImportScheduleRequest) {
+    if (schedule.everyHours !in 1..MAX_HOURS_BETWEEN_IMPORTS) {
         throw BadRequestException("schedule.everyHours must be between 1 and $MAX_HOURS_BETWEEN_IMPORTS")
     }
+    schedule.timeZone?.let(::requireImportZoneLength)
+    schedule.nextAt?.let { requireImportStart(it, System.currentTimeMillis()) }
 }
 
 private fun validatePassword(password: String?) {

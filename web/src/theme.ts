@@ -1,5 +1,6 @@
 import {
   ActionIcon,
+  Alert,
   Anchor,
   AppShell,
   Autocomplete,
@@ -18,6 +19,7 @@ import {
   type MantineColorsTuple,
 } from "@mantine/core";
 import classes from "./theme.module.css";
+import { readableColor } from "./utils/readableColor";
 import { foldedOptionsFilter } from "./utils/text";
 
 // "Hypatia" brand palette, Tyrian purple (light → dark, indices 0–9).
@@ -109,7 +111,21 @@ export const theme = createTheme({
     Autocomplete: Autocomplete.extend({ defaultProps: { filter: foldedOptionsFilter } }),
     MultiSelect: MultiSelect.extend({ defaultProps: { filter: foldedOptionsFilter } }),
     TagsInput: TagsInput.extend({ defaultProps: { filter: foldedOptionsFilter } }),
-    Badge: Badge.extend({ defaultProps: { radius: "sm", variant: "light" } }),
+    Badge: Badge.extend({
+      defaultProps: { radius: "sm", variant: "light" },
+      classNames: { root: classes.badge, label: classes.badgeLabel },
+      vars: (_theme, { color, variant }) => ({
+        root: {
+          "--badge-color": readableColor(color, variant),
+          // Mantine outlines "dark" in a gray that cannot be seen on a dark page.
+          "--badge-bd": color === "dark" && variant === "outline" ? "calc(0.0625rem * var(--mantine-scale)) solid currentColor" : undefined,
+        },
+      }),
+    }),
+    // Its title and icon; the text of an alert has the colour of all text. Mantine's own variant is "light".
+    Alert: Alert.extend({
+      vars: (_theme, { color, variant = "light" }) => ({ root: { "--alert-color": readableColor(color, variant) } }),
+    }),
     // Form sections (a form's fieldsets): flat, headed by a small caps
     // legend over a hairline — the fieldset/legend semantics stay, the boxes go.
     Fieldset: Fieldset.extend({

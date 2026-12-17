@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import Explorer from "./Explorer";
 import { asset, column, page } from "../test/assetFixtures";
@@ -78,6 +78,21 @@ describe("Explorer page", () => {
     expect(item).toHaveAttribute("aria-expanded", "false");
     expect(assetCalls(fetchMock).map((url) => url.searchParams.get("parentId"))).toEqual([null]);
     expect(screen.getByText("1 schema")).toBeInTheDocument();
+  });
+
+  test("a classification found on the columns is no tab stop of the tree, and why it is outlined is text for a screen reader", async () => {
+    const found = classificationRef({ id: 3, key: "pci", name: "PCI DSS", color: "red" });
+    vi.stubGlobal(
+      "fetch",
+      mockFetch([{ match: "/api/v1/assets", respond: () => jsonResponse(200, page([{ ...database, columnClassifications: [found] }])) }]),
+    );
+    renderExplorer();
+    const item = await screen.findByRole("treeitem", { name: /billing/ });
+    expect(within(item).getByText("PCI DSS").closest(".mantine-Badge-root")).not.toHaveAttribute("tabindex");
+    expect(within(item).getByText("(Found on its columns)")).toBeInTheDocument();
+    // Read out as the name of the row, the hint is set apart from the label and from what follows it.
+    expect(item).toHaveAccessibleName(expect.stringMatching(/PCI DSS \(Found on its columns\)/));
+    expect(screen.getByRole("tree").querySelectorAll('[tabindex="0"]')).toHaveLength(1);
   });
 
   test("arrow keys open and close levels, move between rows and Enter opens the asset", async () => {

@@ -22,7 +22,7 @@ database has them again.
 An asset is addressed by id in the API and by **path** for people and agents: `shop.sales.customers.email`. A name with a dot, a quote or
 outer whitespace is written in double quotes (`catalog/AssetPath.kt`).
 
-## Two owners
+## Who writes what
 
 | Written by imports only | Written by people and agents only |
 |---|---|
@@ -30,7 +30,8 @@ outer whitespace is written in double quotes (`catalog/AssetPath.kt`).
 | data type, sizes, allowed values, nullability, default, generated | origin and origin note |
 | comment in the database, row estimate | classifications |
 | keys and indexes (`table_keys`) | links with provenance USER or AGENT |
-| links with provenance DATABASE | |
+| links with provenance DATABASE | owner of a database, schema or table (people only: no agent tool sets one) |
+| references to entities of Toadie on a database, schema or table (people only: no agent tool sets or reads one yet) |
 
 The database's comment (`db_comment`) and the description are separate on purpose: the first follows the database, the second survives it.
 
@@ -72,6 +73,224 @@ An asset **effectively** carries its own classifications and those of everything
 filters and the query language use the effective set, so classifying a schema `gdpr-personal` covers every column in it. Only the asset's
 own ones are stored.
 
+## Owners
+
+An owner is a team that answers for a database, schema or table: a key (as a classification's), a name, a contact (one line, a mailbox or a
+channel) and a description. Administrators keep the list (`/api/v1/owners`, at most 500). It informs and never limits who may edit. An owner in
+use cannot be deleted (`409`); `assetCount` is the assets that are not `DELETED` whose own `owner_id` it is.
+
+A database, schema or table has at most one owner of its own (`assets.owner_id`); a column has none (`400`, and a CHECK behind it). Anybody
+who may edit metadata sets it with `ownerId` of the metadata `PUT`, under the asset's revision, and the history line says `owner.from` and
+`owner.to` as the owners' keys. An asset **shows** two: `owner`, its own, and `inheritedOwner`, the nearest one above it (table, then schema,
+then database) whether or not it has its own, with the asset it is set on (`from`). In effect is `owner`, else `inheritedOwner`: unlike
+classifications, owners do not add up, the nearest replaces. Both are read once for a page of assets (`ownersOf` in `AssetReads.kt`). An
+import never touches `owner_id`, and an asset that is REMOVED keeps it. An agent reads the keys: `owner`, or
+`inheritedOwner` where there is none of its own, and has `list_owners` for the rest. Code: `catalog/Owners.kt`, `OwnerService.kt`,
+`OwnerRoutes.kt`; the write is in `MetadataWrites.kt`.
+
+**Finding by owner** judges the owner in effect, in one definition, `ownerInEffect` in `AssetFilter.kt` (the id of the nearest owner of the
+asset, its table, its schema, its database): the list and graph filters `owner` (keys, any of them, at most 50) and `unowned` (both: nothing
+matches; a key no owner has matches nothing), the overview's `ownedTables` (active tables with one), the graph node's `owner` and the query
+properties `owner` and `ownOwner`. The filters ask for the ids of the databases, schemas and tables whose owner in effect matches and
+then for `COALESCE(a.table_id, a.id)` among them, so that a column is found through its table; the subquery does not depend on the row,
+PostgreSQL hashes it once. `unowned` is a `NOT EXISTS` of its own, not a negated `IN`, so that it stays a join once most tables have
+an owner (measured with 100,000 owned tables and 500,000 columns: under 0.1 s). A bulk edit sets `ownerId` or `clearOwner` (both is `400`) on the assets it lists.
+
+## Suggestions
+
+An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets`, `add_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both, with less for a `write` key (below, and `integration-api.md` "Suggesting and applying"). A suggestion
+(`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, one
+classification added or removed, or one link added or removed (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
+filters, effective classifications, the query language, the graph, the overview, duplicate candidates), so an unconfirmed fact never
+looks confirmed. `SuggestionSeparationTest` keeps the table out of all other code (part 1, source patterns) and asks every surface that shows the
+confirmed catalog (asset list, detail, query language, graph, overview, duplicate candidates, `search_assets`, `get_asset`) before and
+after a person approves (part 2, behaviour). A suggestion leaves no history and does not change the asset's revision.
+
+**Who reads suggestions.** People read all of them (`GET /api/v1/suggestions`, the whole page). An agent reads only its OWN, through the
+tools `list_suggestions` and `get_asset` (`integration-api.md` "What a key reads"): `SuggestionService.listOwn` and `aboutAsset` take the
+key from the authenticated principal and ignore any key a filter carries, and return `OwnSuggestion`, a type with no field for another
+key, a person or an earlier rejection, so no query has to be trusted to leave something out. The reason a person wrote is for the key
+whose suggestion it was; of another key's suggestions an agent learns only how many wait about an asset. An agent is never told `RIVAL` (it reads `OK`): by changing its own value it would learn what another key has waiting. The fact is worded by
+`factName` (`SuggestionModel.kt`), the one mapping that `refused` of the write tools uses as well.
+
+- A key has at most one PENDING row per asset and fact (`subject`): an identical repeat stores nothing and **keeps the old row with its
+  old base**, even when the field has changed since. A repeat never renews a row: an agent that reruns blindly every night must not
+  remove the "changed since" protection, which tells the reviewer the suggestion was made against something else. A correction (other
+  content) deletes the row and inserts a new one with a new id (the content of a row never changes, so approving id N approves what
+  the reviewer saw for id N) that **inherits the base hash AND `created_at` of the row it replaces**: a reworded nightly rerun after a
+  person edited the field must not renew the "changed since" protection, so it stays `CHANGED_SINCE`. `createdAt` therefore means
+  "first suggested" (list sort, the windows of `CLASSIFICATION_TOUCHED` and the link checks all start there: a touch between the first
+  suggestion and its correction still counts). Only a **withdrawal** (the catalog now says the same, or the opposite of a classification)
+  and then suggesting again start afresh, with a new base and a new `created_at`. A fact the catalog already says is not stored and takes the key's pending row back, so
+  the opposite of a pending classification suggestion withdraws it. Another key may have the same fact pending beside it.
+- A text suggestion remembers the md5 of the text it would replace (`base_hash`), so a later hand edit can be told from a stale
+  suggestion. A classification suggestion carries no base: it is judged against the present AND against the asset's history (see `CHANGED_SINCE` below).
+- What the table itself guarantees about who decides: an APPROVED or REJECTED row names its decider (`ck_suggestions_decider_present`),
+  and nobody decides a suggestion with the service account that made it (`ck_suggestions_decider`). It cannot tell that another
+  service account is one: that no service account ever approves or rejects is the service's rule (the deciding steps), and no route
+  or tool a key can reach decides.
+- At most 2,000 PENDING rows per key (`MAX_PENDING_PER_KEY`); a call that would raise the number past it is a `409` and stores none of
+  its facts. A call that does not raise the number (replacing, withdrawing, repeating) is never refused, even over the cap.
+- Texts are judged as if typed by hand (`optionalText`) and, because an agent wrote them, also refused when they hide something from a reviewer
+  (`optionalAgentText`, `requireNoInvisibleCharacters` in `infra/validation/Text.kt`, judged before trimming): the bidi controls (U+202A-202E,
+  U+2066-2069, U+200E, U+200F, U+061C), the zero-width and invisible characters (U+200B, U+2060-2064, U+FEFF, U+180E, U+00AD), U+2028 and U+2029,
+  the tag block (U+E0000-E007F) and U+FFF9-FFFB are a `400` that names the field and the code point and never the text; U+200C and U+200D
+  stay allowed (Persian, emoji). This is for the description, the origin note and the note of a link of `suggest()`, for the same fields of a
+  `trusted` key's direct write (the same agent), and for the REASON of a rejection (an agent reads it). What a person types, and the
+  text of a reviewer's edit when approving, keep the rule above: people paste from other programs. A blank one proposes to clear the field, and one with half of a character
+  (an emoji cut in two) is a `400` that names the field, for hand-typed text too, because the database would store a `?`. The text of a suggestion is never
+  in a log, an audit event or an error message.
+- Whether a pending suggestion could be approved now is its **condition**, computed from the catalog on every read and never stored
+  (`SUGGESTION_CONDITION`, ONE SQL expression in `suggestions/SuggestionReads.kt`). `GET /api/v1/suggestions` filters and answers
+  with it, and a decision judges with the same text, so a suggestion shown as ready is the one a decision finds ready. A decision
+  first takes its locks (the databases `FOR SHARE`, the suggestion rows, the asset rows, the classifications) and evaluates the
+  condition in a SEPARATE, later statement of its transaction, which is what makes the answer hold for the write; the rival check
+  and the rejection check read rows nobody locked, so they are advisory. The first that holds wins: `ASSET_REMOVED` (the asset, or for a link either end, also
+  of a removal, is not ACTIVE), `CLASSIFICATION_GONE` (soft-deleted), `ALREADY_SO` (the catalog already says it, which also settles a text that was
+  edited to the suggested one meanwhile; a classification ADD or REMOVE is judged by the asset's OWN marks, never by inherited
+  ones; the LINK branches are in "Links" below), `CHANGED_SINCE` (a text or origin whose md5 is no longer `base_hash`; **fails closed**: a text or origin suggestion with no
+  `base_hash` counts as changed. A classification row is changed when the asset has a `METADATA_CHANGED` event at or after the
+  suggestion whose `classifications.added` or `.removed` names THIS classification's key, so a removal that somebody undid is not
+  carried out in bulk, and a change of another classification does not count; an event that names `classifications` but lists neither,
+  because the lists are withheld when long, counts as touching it. This reads the event encoding (`EventChanges.kt`), and
+  `SuggestionApprovalTest` pins it through the real edit path. A classification that was renamed since is not recognised in older
+  events; a link row has its own, "Links" below), `REJECTED_BEFORE` (a person rejected this content, whichever key suggested it, and no
+  unedited approval of it came after: "What was rejected stays refused" below), `RIVAL` (another PENDING row with the same asset and
+  `subject` that says something else: another action, text, origin or link detail; two keys that say the SAME are no rivals; only another key's row can be one, since a key has one per fact, and a revoked
+  key's row still is), `OK`. A decided row has none. They are judged in the order `ALREADY_SO`,
+  `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL`. Of two contradicting rows the one that is already so is marked approved, and the other is
+  judged on its own afterwards, which a bulk approval may then apply. `ALREADY_SO` also goes before `REJECTED_BEFORE`: somebody entered
+  by hand what was once rejected, so approving it changes nothing and counts as the newer decision about that content.
+- The list shows where an asset is now (`asset`, `table`, `target`: a rename is followed) and where it was when suggested
+  (`suggestedPath`, `suggestedTargetPath`). A suggestion whose asset is DELETED (its database left the catalog) is in no answer, for
+  any status, in the count and the page alike; a link whose other end is gone has a null `target` and the remembered path says where
+  it was. `databaseId`, `schemaId` and `tableId` judge the asset (a link's source); only `assetId` finds either end. Paths sort with
+  the asset's id before the suggestion's, in both directions, so one asset's suggestions stay together. A revoked key's suggestions
+  stay and are flagged (`client.revoked`). A pending row also carries `earlierRejection` (reason, when, by whom): the newest rejection of
+  its content that still stands, whatever its condition says (`LEFT JOIN LATERAL` in the page query, so the count and the ids cost
+  nothing for it).
+- `suggest()` (`SuggestionService`) refuses an asset that is not ACTIVE with `404`, and locks like every other writer to the catalog:
+  the databases first (`FOR SHARE`), then the key's own rows (`persistence.md` "Locks and cooperating writers").
+- **Rejecting** (`POST /api/v1/suggestions/reject`, `SuggestionService.reject`; any signed-in person): up to 500 ids with one optional reason,
+  one trimmed line of at most 500 characters (a line break or control character is a `400`, a blank one is none). It changes nothing in the
+  catalog: no metadata, no revision, no history. Locks: the databases of every asset the rows name (`FOR SHARE`), then the rows
+  (`FOR UPDATE`, in id order); the steps (`SuggestionDecisions.kt`: refuse a service account, lock, mark) are the ones an approval takes
+  too. A partial outcome is a `200` with `skipped`: an id that is not pending (decided, taken back, replaced, closed, unknown, or about an
+  asset that is DELETED) is `NOT_PENDING`, all alike, so a decider cannot tell which. The reason and the suggested text are in no audit
+  event and no log (`suggestion.rejected` has counts only).
+- **Approving** (`POST /api/v1/suggestions/approve`, `SuggestionService.approve`; any signed-in person): up to 500 ids, each once. What a person
+  approves becomes metadata as if they had typed it: THEY are the author (`assets.annotated_by`, `asset_classifications.added_by`, the
+  event's user), never the agent, so "via an agent" keeps meaning "entered by an agent, reviewed by nobody". The history line is the
+  ordinary `METADATA_CHANGED` with one more param, `suggestedBy`: display text naming the keys whose suggestions that line applied (a key's name may contain commas: not a list to split), each once, in the
+  order of their first suggestion, comma and space apart (two keys' facts landing on one asset share one line and one list; the line does
+  not say which key made which fact). Order, in `SuggestionApproval.kt`: refuse a service account; the databases `FOR SHARE`; the suggestion
+  rows `FOR UPDATE` in id order; the asset rows `FOR NO KEY UPDATE` in id order; the classifications `FOR SHARE` in id order; THEN, in a
+  statement of its own, `SUGGESTION_CONDITION` of every row at once; then ONE `changeMetadata` call (one event and one revision per asset,
+  however many facts it took); then the rows are marked APPROVED, in the same transaction. Only `OK` is applied. `ALREADY_SO` is marked
+  approved and writes no event and no revision. Every other condition is skipped with its reason, stays pending, and is judged again
+  next time, so a bulk approval never overwrites what somebody changed since, never overrides what a person rejected (`REJECTED_BEFORE`) and never picks between rivals. Rows of one request are
+  judged against the catalog as it is, not as the request would leave it: two rival rows (another action or value) sent together are both `RIVAL`, two rows that say the same are both approved as one change; two
+  classifications of one asset that pass the limit of 50 only together are applied removals first, then additions in id order, and the
+  one that does not fit is `LIMIT` (the asset's other facts still go in); the same id twice is one. A suggested link is applied as
+  "Links" below says. `decided` counts the rows marked approved; `changed` counts an asset once when the approval gave it a history
+  line: its metadata changed (one event, one revision) or it is an end of a link that was added or removed (one event per link,
+  both ends, no revision), so one link is two. The audit event `asset.metadata_bulk_updated` counts only the first sort. An
+  approval and a hand edit of one field meet at the asset row lock: whoever is second sees the other (the approval then finds
+  `CHANGED_SINCE`; the hand edit with the revision it read gets `409`).
+- **Approving one** (`POST /api/v1/suggestions/{id}/approve`, `SuggestionService.approveOne`, `SuggestionApproveOne.kt`; any signed-in person):
+  what the bulk approval cannot do. The same locks in the same order and the same condition fragment, read in a statement of its own
+  after them; the same `changeMetadata` call, with the approver as the author. Unlike the bulk approval a refusal is an error, and its
+  vocabulary is the bulk approval's: `SuggestionSkipReason` carries the message and the problem `type`
+  `urn:hypatia:suggestion-<why>` (stable, listed in the contract), and `SuggestionCondition.skipReason()` is the ONE mapping from a
+  condition to it, so a new condition is added in those two places and the single approval has it. A person's edit does not lift
+  `REJECTED_BEFORE` (what was rejected is the agent's content): approving over it is `force`. That is how one person may reject a row and
+  then approve the identical row of another key: one at a time, knowingly, never in bulk. **The edit**: `text`
+  (a description or an origin note, judged as when typed by hand, never blank) or `origin` (an origin) replaces the agent's value; an
+  absent or null field keeps it; a field that does not fit the kind is `400` (a classification takes none; a link takes only a
+  `transformation`, and only a link to add that is DERIVED_FROM). A value equal to the agent's is no edit. The row keeps the agent's content; `edited` is
+  true only when the applied value differs, and then the history line also has `suggestionEdited` = `true` beside `suggestedBy` (the
+  words are the person's). An edited value the catalog already says is approved and changes nothing, whatever the condition of the
+  agent's row (a rival is not picked, nothing is overwritten); an agent's value that is already so, replaced by an edit, counts as
+  `CHANGED_SINCE` (the person replaces what somebody typed). **`revision`**, the asset's as the person saw it, is checked whenever it
+  is sent, for a link too (`409` `revision-changed`); **`force`** needs it (`400` otherwise) and carries over `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL` and
+  `ASSET_REMOVED` (not for a link) and nothing else: never `CLASSIFICATION_GONE` (also under a removed asset), the limit of 50
+  classifications, an end of a link that has left its database, a suggestion that is not pending, or an asset that is DELETED. Without `force` only `OK` and `ALREADY_SO` go through. **The
+  order of the answers**: `400` for a request wrong on its face (`force` without `revision`, a blank or malformed `text`; no row is
+  looked at); `404` (never existed, replaced, taken back, or its asset DELETED: all alike, whatever the body); `409` not pending; `400`
+  for an edit that does not fit the kind; `409` for what `force` cannot pass (classification gone, limit; for a link also a link that
+  is there already when the person changed its transformation: problem type `already-so`, "change it directly", because a suggestion
+  never changes a link that exists and approving would drop what they asked for); `409` revision
+  changed (for a link the source's, read and not locked: a link takes no revision); `409` for the conditions `force` passes. Approving one of two rivals leaves the other pending, and it then reads
+  `CHANGED_SINCE` (the field it would replace is another now). An approval with `edited = true` is not an approval of the agent's
+  content for what was rejected (below).
+- **Links** (`SuggestedLink`, `SuggestedLinkRemoval`; `SuggestionLinkWrites.kt`, `SuggestionLinkApproval.kt`). A link is a fact about its
+  SOURCE asset and names its other end (`target_id`, and `target_path` as it was). **Subject**: `link:<KIND>:<target id>` to add,
+  `unlink:<link id>` to remove (V11's comment). A symmetric link (DUPLICATES) is stored in one direction, lower id first, by the same
+  `LinkRequest.normalized()` a direct write uses, so it is ONE fact whichever end an agent names first. A removal names the stored
+  link, whose kind, source and target are copied into the row. The note of a link is text: it is the row's `text_value`, judged
+  like any note, and never in a log, an audit event, an error or a condition.
+  - **Validation as a direct write**, all or none, after the databases of EVERY asset the call names (both ends, also of a removal) are
+    shared: `400` for what `linkProblem` says (same ends, other kinds, a table with a column, an end that is unknown or not active) and
+    for a transformation on anything but DERIVED_FROM; `404` for a link to remove that is not
+    there, `400` for one whose end is not active any more (it could not be approved), naming the end by its path and never by an id ("… is no longer in its database"), `409` for one the database declares. An edge that is there, whoever
+    entered it or whether the database declares it, is a fact the catalog already says: nothing is stored for it, as for a
+    classification (`unchanged`, or `withdrawn` when the key had it pending; the same as the key's own waiting row is `alreadyWaiting`). The same link twice in one call is one fact and the first wins; the call is not refused for it. A link row is read
+    and never locked by `suggest()`.
+  - **Condition branches** (the one fragment): `ASSET_REMOVED` as above. `ALREADY_SO`: a link to add whose edge (kind, source, target) is
+    there, whoever entered or declared it and whatever its note or transformation say (a suggestion never changes a link that exists:
+    that is what editing it is for, and it is what `add_links` does with an existing one); a link to remove whose id is gone (link ids
+    are never reused). `CHANGED_SINCE` (fails closed, the same millisecond counts): the history of the source has a `LINK_ADDED`,
+    `LINK_REMOVED` or `LINK_CHANGED` event at or after the suggestion for this kind, `direction` `OUT` and `otherId`: somebody added
+    and took back the edge, or changed the note or transformation of the link the agent judged; and, for a removal, the database
+    declared the same edge since (a `DATABASE` link created at or after the suggestion: removing the person's row would not make the
+    edge go; a link that was declared before is a known state and does not count). This reads the event encoding (`linkEventParams`),
+    and `SuggestionLinkTest` pins it through the real write path. `RIVAL`, besides a row of the same subject that says something else
+    (another note or transformation): a pending addition of an edge and a pending removal of a link of that edge, of any keys,
+    because their subjects differ and they contradict, the removal counting only while its link still exists (once it is gone the
+    removal is `ALREADY_SO` and an addition of the edge is nobody's rival; the edge's own addition is `ALREADY_SO` whenever the link
+    exists, so it is approved as so and the removal is judged on its own afterwards). A database-owned link never changes owner, so no condition
+    names that case; no new condition was needed.
+  - **Approving** a link (bulk and single) enters it as a person's: `insertLink` / `removeEditableLink` in the same transaction, the
+    approver as author, provenance `USER`, both ends get `LINK_ADDED` / `LINK_REMOVED` with `suggestedBy` (and `suggestionEdited`
+    when the person changed the transformation, single approval only). Rows of one request that make the same link (two keys that
+    suggested the same edge, with the same note and transformation, or the removal of one link) make it ONCE and every one of them is
+    approved. Removals first in the order of the link ids, then additions in the order of their edges, whatever the order of the
+    suggestions: see the lock order in `persistence.md`. An approved link takes no revision (a `revision` that is sent is still
+    checked against the source's). Insertion is `ON CONFLICT DO NOTHING`: when somebody entered the edge between the judgement and
+    the insert (another approval, a hand-made link), the rows are approved, nothing is written and nothing is counted. A pending
+    removal and a pending addition of one edge in one request: the one that is already so is approved and the other is skipped
+    `RIVAL` (see `RIVAL`; judged on its own next time); of two unrelated ones both are applied.
+  - **Audit**: approving emits `link.created` / `link.deleted` per link with the ids `LinkRoutes` emits them with, besides
+    `suggestion.approved`; `asset.metadata_bulk_updated` and `asset.metadata_updated` only for metadata.
+  - **Closure**: `closeSuggestionsOfDatabase` covers the target's database as well as the source's; what remains of a link whose other
+    end is gone is listed closed, with a null `target` and the remembered `suggestedTargetPath`.
+- **A service account never decides**: `requireHumanDecider` runs first in the service, for whoever calls and before anything is read or the
+  request is judged, so a service account calling the service gets `403` even for a request that is a `400` for a person. The route decodes
+  the body before the service runs, so a body that cannot be decoded is a `400` for whoever sent it. Over HTTP only people arrive (no
+  route a key can reach calls it).
+- **What was rejected stays refused, until a person approves it.** `suggest()` compares each fact with the REJECTED rows of the same asset
+  and fact (`subject`), of any key, with the same action and value (for a link: its transformation, never its note, which is words
+  about the link and not part of what was said no to; a key's own pending row with another note is still a correction). **Two texts
+  are the same when they look the same**: equal after removing U+200C and U+200D, Unicode normalization form C and collapsing every run
+  of white space to one space (so a reworded-by-whitespace or re-accented text is no new content). This is ONE SQL definition
+  (`lookAlike`, `sameContent` and `standingRejection` in `suggestions/SuggestionMemory.kt`) applied to both sides in the database, for
+  the check of a repeat, for the "approved after" test and for the condition `REJECTED_BEFORE`; no Kotlin code compares two texts, the
+  check of a repeat gets the answer by the place of the fact in its list. Nothing is stored for it (no column, no migration). The same
+  rule makes the pending rows of ANY key that have the content a person rejected `REJECTED_BEFORE`: bulk approval skips them, a list
+  shows them with `earlierRejection`, and approving one needs `force` (problem type `rejected-before`) until a person approves that
+  content, after which the others are judged on their own again. **The newest decision wins**: a rejection no longer counts once a
+  person APPROVED the same content (same asset, subject, action, value) after it, so an agent that asks again is not refused; an
+  approval a person edited first (`edited = true`) does not count, because they did not approve that content. A rejection after the
+  approval counts again. (Ordered by when decided, by id within one millisecond.) The same content is not stored and comes back in
+  `SuggestOutcome.refused` with the newest reason (null when the person gave none) and when it was rejected; other content of that fact is a new suggestion. Order, per fact: what the
+  catalog already says wins (nothing stored, the key's pending row withdrawn), then a refusal, then an identical repeat of the key's own
+  pending row, then a new row or a replacement. A refusal never touches the key's pending row for that fact: it stays, to be decided in
+  its turn. The rejected rows are read after the key's pending rows are locked, so a repeat that waited for a rejection of its own row
+  is refused, not taken for unchanged.
+- **A database that is deleted closes its pending suggestions**, those whose asset or other end is in it (`closeSuggestionsOfDatabase`,
+  inside `DatabaseService.delete`): status OBSOLETE, decided at that moment and by the one who deleted, no reason. Decided rows stay as
+  they are. They leave the key's count of waiting suggestions. The rows about the database's own assets are listed no more; a link from another database is listed, closed, with a null `target` and the path it remembers.
+
 ## Imports
 
 An import brings a whole snapshot (`connectors/SchemaSnapshot.kt`) from one of two sources and treats both the same:
@@ -80,17 +299,48 @@ An import brings a whole snapshot (`connectors/SchemaSnapshot.kt`) from one of t
   PostgreSQL spells out indexes and checks as they are now and not as the snapshot has them, so a table dropped meanwhile can fail the
   read. The connector asks about the imported schemas only and starts over, three attempts in all.
 - **Document**: the same structure as JSON, over REST or the MCP tool `import_schema`. It speaks for the schemas it contains; with
-  `complete` it speaks for the whole database, and what it leaves out becomes REMOVED.
+  `complete` it speaks for the whole database. What it leaves out under a schema it names becomes REMOVED either way; `complete` adds the
+  schemas it does not name (`planSync`'s `complete`).
+
+**What an import brings** (`ImportContent`, a parameter of `planSync` and `importDocument` with no default): a connection, the administrator's
+document over REST and a `trusted` key's `import_schema` bring `EVERYTHING`. A `write` key's brings the `STRUCTURE`: names, types,
+nullability, defaults, allowed values, byte length, row estimate, table type, keys, indexes, checks and foreign keys, but no
+comment (schema, table or column) and no `derivedFrom` (table or column), since comments read as descriptions and lineage is a claim
+about origin, and those are suggestions for an agent. The document is validated whole all the same. The planner then treats what is
+not brought as if the document did not speak of it: an asset that continues a stored one (also a renamed or a restored one) keeps its
+stored comment, which is set before anything compares or writes it, so that compare, the CHANGED event, the summary, a preview and the
+UPDATE agree; a new asset has none. The stored DERIVED_FROM links of the database, whoever's import declared them, are neither
+removed nor reported, columns and their transformation included, so lineage a trusted key, an administrator or a connection declared
+stays even when the view no longer reads it; an import that brings everything cleans it up. What the document drops is REMOVED as
+always. A document carries no engine ids, so a table it renames is a removal plus a new table: the removed one keeps its metadata, the
+new one starts without; only an import over a connection follows a rename. `SyncPlan.leftOut`
+counts what the document carried and the catalog lacks (a comment that differs from the stored comment and from the description, a
+`derivedFrom` edge nobody has entered); the summary stored with the run keeps its shape, and only `import_schema` answers it.
 
 Steps (`sync/SyncService.kt`): start a run (one per database at a time, a unique index enforces it), read the source without holding a
 transaction, then in **one transaction** lock the database, plan (`SyncPlan.kt`, pure) and write (`SyncWrites.kt`), closing the run. A
 preview does everything but write. A run that fails changes nothing and says why in one of the `ConnectionProblem` codes; a run
 interrupted by a restart is marked failed at the next start.
 
-**Schedule** (`sync/ImportSchedule.kt`): a connection can be imported every so many hours, counted from the moment that was set. Each
-instance looks for due databases once a minute, and whoever moves `next_import_at` first has the import. They run one at a time per
-instance, which leaves the other place to people. Missed times are not made up for, but an import that found no place, met another one or
-was cut off by a restart is tried again within minutes (`import_retry_at`). They run in the name of whoever set the schedule. While that
+**Schedule** (`sync/ImportSchedule.kt`, times in `catalog/ImportTimes.kt`): a connection can be imported every so many hours from a start
+(`import_anchor_at`), counted on the wall clock of a time zone (`import_time_zone`, an IANA name), so that "every 24 hours from 03:00" is
+03:00 all year. The zone is the browser's of whoever sets the time and is stored with the schedule; the JVM's zone is never used, and a
+schedule saved without a zone is in UTC. A time the clocks skip happens when they have moved on (02:30 daily is 03:30 on that one day and
+02:30 again the next, which is why the start is stored and the next time is not derived from the last), one they repeat happens the
+first time it comes, and an hourly schedule has one gap of two hours in autumn. `next_import_at` is the time the schedule waits for; it
+is computed in Kotlin (`importTimeAfter`), so a stored zone this JVM no longer knows counts as UTC for that one schedule and stops no
+other. A start later than the stored next import was not written by this code, and the next import counts as the start then.
+
+A request that sends the interval and no time keeps the times. One that sends the stored next import or one of the schedule's earlier
+times (a form read and sent back, also after the schedule ran) changes nothing and, while the owner is an administrator, takes nothing
+over. Any other `nextAt` is a new start, and so is the stored next import itself sent with another zone (the same moment by another clock;
+two names of one clock do not count): the zone is taken and checked with it, a zone without a `nextAt` is ignored, the pending retry is
+cleared, and the last save wins, as for every field of this PUT, also after somebody else changed the times; the form therefore sends
+`nextAt` only when a person edited it. An interval that changes starts one interval from now unless `nextAt` is sent. Each instance looks
+for due databases once a minute (`IMPORT_SCHEDULE_TICK_SECONDS`; `0` turns the clock off in that instance), and whoever locks the row first (`FOR UPDATE SKIP LOCKED`) moves `next_import_at` in the same transaction
+and has the import. They run one at a time per instance, which leaves the other place to people. Missed times are not made up for, but an
+import that found no place, met another one or was cut off by a restart is tried again within minutes (`import_retry_at`; that alone never
+moves the next time). They run in the name of whoever set the schedule. While that
 is an active administrator they can get mail (`ImportNotices.kt`) when an import finds changes and when imports start to fail: counts
 and a link, never names of columns. Of scheduled runs that found nothing new only the latest is kept.
 
@@ -114,12 +364,47 @@ The evidence is the name and the engine's own id of the object (PostgreSQL's oid
 
 Limits are in `SchemaLimits`; a database beyond them is refused whole, never cut.
 
+## References to Toadie
+
+Toadie is a sister app whose entities (a service, a `resource` such as a database, a `dataset`) are each addressed by a **blueprint** and an
+**identifier**. A person says in Hypatia that a database, schema or table **is the same as** (`SAME`) such an entity, or **is used by**
+(`USED_BY`) it, and gets a link that opens the entity in Toadie. **Hypatia never calls Toadie**: a reference is two strings, kept as they were
+given (both compare without case, as Toadie's own unique index does: `LOWER`, PostgreSQL's fold), and nothing of Toadie is read, copied or checked. The two are
+always two separate values, never one `blueprint/identifier` string.
+
+- **Table:** `asset_toadie_references` (`V17`): asset, kind, blueprint (at most 100 characters, as Toadie's blueprints), identifier (at most
+  200, as its entities), note (at most 2,000), who and when. Unique per asset, kind, `LOWER(blueprint)` and `LOWER(identifier)` (`409`); indexed by
+  `(LOWER(blueprint), LOWER(identifier))` for the lookup by entity. No provenance: only people add one. No update: remove it and add it again.
+- **Where:** on a database, schema or table. A column has none of its own (`400`) and shows those above it. They **add up** on the way down
+  as classifications do (they do not replace one another as owners do): `GET /api/v1/assets/{id}/toadie-references` answers the asset's own
+  and those of its table, schema and database, each with the asset it is said on and `inherited`.
+- **At most 50 of its own** per asset (`409` for the 51st; those shown from above do not count), exact under concurrent writers
+  (`.claude/docs/persistence.md` "Locks and cooperating writers"). An asset that an import found gone (REMOVED) cannot be given one (`400`, as for a
+  link) and can lose one; it keeps what it had. A database that leaves the catalog takes its references with it.
+- **History:** `REFERENCE_ADDED` and `REFERENCE_REMOVED` on the asset, with `kind`, `blueprint` and `identifier`, in the transaction of the change. A
+  reference is not metadata: it does not move the asset's revision. An import never touches one.
+- **The address:** `TOADIE_BROWSER_URL` (`toadie.browserUrl`), optional and validated at start (`catalog/ToadieBrowserUrl.kt`), is where links into
+  Toadie start; `GET /api/v1/toadie` hands it to the SPA (null when unset). References are read and written whether or not it is set; only the
+  SPA hides its card. Toadie's two public entity addresses, `/entities/<blueprint>/<identifier>` and `/entities/view?blueprint=&identifier=`,
+  are built and taken apart in the browser (`web/src/utils/toadieLinks.ts`, ported from Toadie's `entityLinks.ts`).
+- **The page Toadie opens** (R2): `GET /api/v1/toadie-references?blueprint=&identifier=` answers which assets are said to be the same as, or
+  used by, one entity: only where the reference is said (nothing below it), both keys compared without case through `lower` (the
+  index `idx_asset_toadie_references_entity`), `SAME` before `USED_BY`, then by path, REMOVED assets included and marked, each asset
+  read as the asset list reads it (`assets()`, for the whole page at once: classifications and the owner, own or inherited). No match is
+  an empty page, never `404`; the keys are two values and never `blueprint/identifier` (`.claude/docs/list-endpoints.md`). The SPA page is
+  `/toadie/:blueprint/:identifier`, **a public, stable address**: Toadie shows it on its own entity pages as a calculated property
+  (`<hypatia>/toadie/<blueprint>/` and the identifier percent-encoded as one path segment, `| @uri` in its blueprint), so renaming it breaks
+  every one of them. (An entity called `.` or `..` has no such address: a browser folds the path before anybody sees it.) It is pinned on the route in `web/src/App.tsx`, described in `web/CLAUDE.md` "The page Toadie opens" and guarded by
+  `e2e/tests/toadie-entity.spec.ts`.
+- **Code:** `catalog/ToadieReferences.kt` (the contract's shapes and validation), `ToadieReferenceService.kt`, `ToadieReferenceRoutes.kt`.
+  Agents see nothing of them, and no list, graph or query filters by them.
+
 ## Locks
 
 - An import, and an update or deletion of a database, lock its `databases` row `FOR UPDATE`.
 - While an import runs, the database can neither be deleted nor be pointed at another server (`409`): what is read from the old one would
   come back with the old numbers.
-- Everything else that writes to assets or links locks the rows of the databases involved `FOR SHARE`, in id order
+- Everything else that writes to assets, their links or their references locks the rows of the databases involved `FOR SHARE`, in id order
   (`shareDatabasesOf`). So metadata edits run side by side but never interleave with an import of that database.
 - Locked ids are re-read after the lock: what was read before it may be gone.
 - An import settles which links are active, and a deleted database takes its links along, also where the other end is in a database

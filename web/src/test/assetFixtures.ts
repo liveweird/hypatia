@@ -1,4 +1,6 @@
 import type { Asset, AssetEvent, AssetRef, Link } from "../api/assets";
+import type { Owner } from "../api/owners";
+import type { ToadieMatch, ToadieReference } from "../api/toadie";
 
 export function asset(overrides: Partial<Asset> = {}): Asset {
   return {
@@ -43,8 +45,27 @@ export function asset(overrides: Partial<Asset> = {}): Asset {
     classifications: [],
     inheritedClassifications: [],
     columnClassifications: [],
+    owner: null,
+    inheritedOwner: null,
     ...overrides,
   };
+}
+
+export function ownerRef(overrides: Partial<NonNullable<Asset["owner"]>> = {}): NonNullable<Asset["owner"]> {
+  return { id: 3, key: "payments", name: "Payments squad", contact: "#payments", ...overrides };
+}
+
+/** An entry of the list of owners, as the pickers and filters read it. */
+export function ownerEntry(overrides: Partial<Owner> = {}): Owner {
+  return { id: 3, key: "payments", name: "Payments squad", contact: "#payments", description: null, assetCount: 1, ...overrides };
+}
+
+/** The nearest owner above an asset: by default the one on its schema `billing`. */
+export function inheritedOwner(
+  overrides: Partial<NonNullable<Asset["inheritedOwner"]>> = {},
+  owner: Partial<NonNullable<Asset["owner"]>> = {},
+): NonNullable<Asset["inheritedOwner"]> {
+  return { owner: ownerRef(owner), from: { id: 5, kind: "SCHEMA", name: "billing" }, ...overrides };
 }
 
 export function column(overrides: Partial<Asset> = {}): Asset {
@@ -93,6 +114,35 @@ export function link(overrides: Partial<Link> = {}): Link {
     note: null,
     createdAt: 1_700_000_000_000,
     createdByName: "Alice Admin",
+    ...overrides,
+  };
+}
+
+/** A reference said on the table `invoices`, as the table's own page reads it. */
+export function toadieReference(overrides: Partial<ToadieReference> = {}): ToadieReference {
+  return {
+    id: 70,
+    kind: "SAME",
+    blueprint: "dataset",
+    identifier: "invoices",
+    note: null,
+    createdAt: 1_700_000_000_000,
+    createdByName: "Alice Admin",
+    asset: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }),
+    inherited: false,
+    ...overrides,
+  };
+}
+
+/** One reference to an entity of Toadie as the page that Toadie opens reads it: the asset it is said on, as the asset list shows it. */
+export function toadieMatch(overrides: Partial<ToadieMatch> = {}): ToadieMatch {
+  return {
+    id: 70,
+    kind: "SAME",
+    note: null,
+    createdAt: 1_700_000_000_000,
+    createdByName: "Alice Admin",
+    asset: asset(),
     ...overrides,
   };
 }

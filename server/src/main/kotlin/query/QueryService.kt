@@ -31,10 +31,16 @@ private const val QUERY_TIMEOUT_SECONDS = 5
 class QueryService(private val database: R2dbcDatabase) {
     private val slots = QuerySlots(MAX_CONCURRENT_QUERIES, MAX_QUERIES_PER_ACCOUNT)
 
-    suspend fun vocabulary(): QueryVocabularyResponse = vocabulary(suspendTransaction(database) { classificationKeys() })
+    /** [withOwnerKeys] false leaves out the keys of the owners: an agent has `list_owners` for them. */
+    suspend fun vocabulary(withOwnerKeys: Boolean = true): QueryVocabularyResponse = suspendTransaction(database) {
+        vocabulary(classificationKeys(), if (withOwnerKeys) ownerKeys() else null)
+    }
 
     private suspend fun classificationKeys(): List<String> =
         SqlText("SELECT key FROM classifications WHERE NOT marked_as_deleted ORDER BY position, key").rows { it.text("key") }
+
+    private suspend fun ownerKeys(): List<String> =
+        SqlText("SELECT key FROM owners WHERE NOT marked_as_deleted ORDER BY key").rows { it.text("key") }
 
     /** What is wrong with [text]; empty when it would run. */
     suspend fun check(text: String, userId: UInt): List<QueryDiagnostic> = try {
@@ -85,7 +91,7 @@ class QueryService(private val database: R2dbcDatabase) {
         } catch (expected: QueryException) {
             throw InvalidQueryException(listOf(expected.diagnostic))
         }
-        val binder = QueryBinder(suspendTransaction(database) { classificationKeys() })
+        val binder = suspendTransaction(database) { QueryBinder(classificationKeys(), ownerKeys()) }
         return binder.bind(query) ?: throw InvalidQueryException(binder.diagnostics)
     }
 

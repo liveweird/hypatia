@@ -23,6 +23,7 @@ export type Asset = {
   description: string | null;
   origin: string | null;
   classifications: { id: number; key: string; name: string }[];
+  owner: { id: number; key: string; name: string } | null;
 };
 export type Classification = { id: number; key: string; name: string };
 
@@ -120,6 +121,11 @@ export async function tableOf(request: APIRequestContext, seeded: Pick<Seeded, "
   return assetOf(request, seeded, "TABLE", name);
 }
 
+/** The schema of a seeded database, by the name of its source schema. */
+export async function schemaOf(request: APIRequestContext, seeded: Pick<Seeded, "databaseId" | "token" | "schema">): Promise<Asset> {
+  return assetOf(request, seeded, "SCHEMA", seeded.schema);
+}
+
 /** One column of a seeded database, by table and name. */
 export async function columnOf(
   request: APIRequestContext,
@@ -137,7 +143,7 @@ export async function columnOf(
 async function assetOf(
   request: APIRequestContext,
   seeded: Pick<Seeded, "databaseId" | "token">,
-  kind: "TABLE" | "COLUMN",
+  kind: "SCHEMA" | "TABLE" | "COLUMN",
   name: string,
 ): Promise<Asset> {
   const response = await request.get(
@@ -156,12 +162,12 @@ export async function classificationByKey(request: APIRequestContext, token: str
   return found;
 }
 
-/** Sets an asset's description and classifications the way the page's form does (reads the revision first). */
+/** Sets an asset's description, classifications and owner the way the page's form does (reads the revision first). */
 export async function annotate(
   request: APIRequestContext,
   token: string,
   asset: Pick<Asset, "id">,
-  metadata: { description?: string | null; origin?: string | null; classificationIds?: number[] },
+  metadata: { description?: string | null; origin?: string | null; classificationIds?: number[]; ownerId?: number | null },
 ): Promise<void> {
   const current = await request.get(`/api/v1/assets/${asset.id}`, { headers: bearer(token) });
   const { asset: read } = (await current.json()) as { asset: Asset };
@@ -172,6 +178,7 @@ export async function annotate(
       origin: metadata.origin ?? read.origin,
       classificationIds: metadata.classificationIds ?? read.classifications.map((c) => c.id),
       revision: read.revision,
+      ownerId: metadata.ownerId === undefined ? (read.owner?.id ?? null) : metadata.ownerId,
     },
   });
   expect(saved.status(), "save the metadata").toBe(204);
@@ -195,7 +202,7 @@ export async function createClient(
   request: APIRequestContext,
   token: string,
   name: string,
-  scope: "read" | "write",
+  scope: "read" | "write" | "trusted",
 ): Promise<{ id: number; apiKey: string }> {
   const created = await request.post("/api/v1/integration-clients", { headers: bearer(token), data: { name, scope } });
   expect(created.status(), "create the integration client").toBe(201);
@@ -212,14 +219,39 @@ export async function revokeClient(request: APIRequestContext, token: string, id
 export async function createClassification(
   request: APIRequestContext,
   token: string,
-  { key, name }: { key: string; name: string },
+  { key, name, color = "teal" }: { key: string; name: string; color?: string },
 ): Promise<Classification> {
   const created = await request.post("/api/v1/classifications", {
     headers: bearer(token),
-    data: { key, name, category: "OTHER", description: "Made by the end-to-end suite", color: "teal", position: 99 },
+    data: { key, name, category: "OTHER", description: "Made by the end-to-end suite", color, position: 99 },
   });
   expect(created.status(), "create the classification").toBe(201);
   return (await created.json()) as Classification;
+}
+
+/** Creates an owner through the API (administrator token). */
+export async function createOwner(
+  request: APIRequestContext,
+  token: string,
+  { key, name }: { key: string; name: string },
+): Promise<{ id: number }> {
+  const data = { key, name, contact: "#e2e", description: "Made by the end-to-end suite" };
+  const created = await request.post("/api/v1/owners", { headers: bearer(token), data });
+  expect(created.status(), "create the owner").toBe(201);
+  return (await created.json()) as { id: number };
+}
+
+/** The address the stack gives for links into Toadie (`TOADIE_BROWSER_URL`, set by CI and by a stack the suite starts itself); null when it has none. */
+export async function toadieAddress(request: APIRequestContext): Promise<string | null> {
+  const response = await request.get("/api/v1/toadie", { headers: bearer(await apiLogin(request)) });
+  return response.ok() ? ((await response.json()) as { browserUrl: string | null }).browserUrl : null;
+}
+
+/** Deletes an owner by id as an administrator of its own; already gone is fine. */
+export async function deleteOwner(id: number): Promise<void> {
+  await withOwnApi(async (api, token) => {
+    await api.delete(`/api/v1/owners/${id}`, { headers: bearer(token) });
+  });
 }
 
 /**

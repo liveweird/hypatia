@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useParams } from "react-router-dom";
-import { Alert, Anchor, Badge, Button, Group, Paper, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Group, List, Paper, Stack, Table, Text, Title } from "@mantine/core";
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import {
   IconEye,
@@ -20,8 +20,10 @@ import {
   testConnection,
   type ConnectionTest,
   type Database,
+  type TrustedCertificate,
 } from "../api/databases";
 import { isAdmin } from "../api/session";
+import { AssetOwnerView } from "../components/AssetOwner";
 import ClassificationBadges from "../components/ClassificationBadges";
 import DataTable from "../components/DataTable";
 import DatabaseFormModal from "../components/DatabaseFormModal";
@@ -39,10 +41,12 @@ import { useLastPageFallback } from "../hooks/usePagedSort";
 import { PROBLEM_KEYS, SYNC_SOURCE_KEYS, TLS_KEYS, intervalLabel } from "../utils/databaseVocabulary";
 import { invalidateAfterImport } from "../utils/importInvalidation";
 import { formatDateTime } from "../utils/relativeTime";
-import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
+import { loadErrorMessage, saveErrorMessage, unreadableConnectionKey } from "../utils/saveError";
 
 const RUN_POLL_MILLIS = 1500;
 const HISTORY_PAGE_SIZES = [10, 20, 40];
+// A certificate that runs out within this is marked, so that it can be renewed before an import fails on it.
+const EXPIRES_SOON_MILLIS = 30 * 24 * 60 * 60 * 1000;
 
 type OpenRun = { id: number; justStarted: boolean };
 
@@ -137,7 +141,7 @@ export default function DatabasePage() {
     ? saveErrorMessage(sync.error, t, {
         forbidden: "databases.error.permission",
         notFound: "databases.error.gone",
-        conflict: "databases.error.cannotImport",
+        conflict: unreadableConnectionKey(sync.error) ?? "databases.error.cannotImport",
         tooManyRequests: "databases.error.tooManyImports",
         failedStatus: "common.error.actionFailedStatus",
         failed: "common.error.actionFailed",
@@ -202,7 +206,7 @@ export default function DatabasePage() {
 
       <Paper withBorder p="md" radius="md">
         <Stack gap="xs">
-          <Title order={4}>{t("databases.page.about")}</Title>
+          <Title order={3} size="h4">{t("databases.page.about")}</Title>
           {asset.data?.asset.description ? (
             <MarkdownView>{asset.data.asset.description}</MarkdownView>
           ) : (
@@ -211,6 +215,7 @@ export default function DatabasePage() {
             </Text>
           )}
           {asset.data && <ClassificationBadges own={asset.data.asset.classifications} />}
+          {asset.data && <AssetOwnerView asset={asset.data.asset} />}
           <Text size="sm" c="dimmed">
             {t("databases.page.counts", {
               schemas: db.counts.schemas.toLocaleString(i18n.language),
@@ -227,7 +232,7 @@ export default function DatabasePage() {
       <ConnectionCard database={db} admin={admin} />
 
       <Stack gap="xs">
-        <Title order={4}>{t("databases.history.title")}</Title>
+        <Title order={3} size="h4">{t("databases.history.title")}</Title>
         {history.isError && (
           <Alert color="red" variant="light" title={t("databases.history.loadFailed")}>
             {loadErrorMessage(history.error, t)}
@@ -257,7 +262,7 @@ export default function DatabasePage() {
                       <Text size="sm">{t(SYNC_SOURCE_KEYS[run.source])}</Text>
                     </Table.Td>
                     <Table.Td>
-                      <SyncRunBadge run={run} />
+                      <SyncRunBadge run={run} tabStop={false} />
                     </Table.Td>
                     <Table.Td>
                       <Text size="sm">{run.scheduled ? t("databases.history.scheduledBy", { name: run.startedByName }) : run.startedByName}</Text>
@@ -289,6 +294,7 @@ export default function DatabasePage() {
           total={history.data?.total ?? 0}
           page={historyPage}
           pageSize={historyPageSize}
+          pageSizes={HISTORY_PAGE_SIZES}
           onPageChange={setHistoryPage}
           onPageSizeChange={(size) => {
             setHistoryPageSize(size);
@@ -330,7 +336,7 @@ function TestResult({ test }: { test: UseMutationResult<ConnectionTest, Error, v
         {saveErrorMessage(test.error, t, {
           forbidden: "databases.error.permission",
           notFound: "databases.error.gone",
-          conflict: "databases.error.noConnection",
+          conflict: unreadableConnectionKey(test.error) ?? "databases.error.noConnection",
           tooManyRequests: "databases.error.tooManyImports",
           failedStatus: "common.error.actionFailedStatus",
           failed: "common.error.actionFailed",
@@ -367,7 +373,7 @@ function ConnectionCard({ database, admin }: { database: Database; admin: boolea
   return (
     <Paper withBorder p="md" radius="md">
       <Stack gap="xs">
-        <Title order={4}>{t("databases.page.connection")}</Title>
+        <Title order={3} size="h4">{t("databases.page.connection")}</Title>
         {connection && admin ? (
           <ConnectionFacts connection={connection} />
         ) : database.hasConnection ? (
@@ -387,6 +393,86 @@ function ConnectionCard({ database, admin }: { database: Database; admin: boolea
   );
 }
 
+type Expiry = "expired" | "soon" | "valid";
+
+const EXPIRY_COLORS: Record<Expiry, string | undefined> = { expired: "red.8", soon: "orange.8", valid: undefined };
+
+/** Whom the connection trusts, for an administrator: what each certificate is and how long it vouches, so that it is renewed in time. */
+function TrustedCertificates({ certificates, unreadable }: { certificates: TrustedCertificate[]; unreadable: boolean }) {
+  const { t } = useTranslation();
+  // The moment the page was read: a page left open does not turn a certificate red by itself, a reload does.
+  const [now] = useState(() => Date.now());
+  if (unreadable) return <UnreadableTrustedCertificates />;
+  if (certificates.length === 0) return <NoTrustedCertificates />;
+  return (
+    <List listStyleType="none" spacing="xs" aria-label={t("databases.page.trustedCertificates")}>
+      {certificates.map((certificate) => (
+        <List.Item key={certificate.sha256}>
+          <TrustedCertificateFacts certificate={certificate} now={now} />
+        </List.Item>
+      ))}
+    </List>
+  );
+}
+
+/** A connection that checks the certificate and has none of its own: the installation's decide. */
+function NoTrustedCertificates() {
+  const { t } = useTranslation();
+  return <Text size="sm">{t("databases.page.trustedCertificatesNone")}</Text>;
+}
+
+/**
+ * What is stored no longer reads (the list is empty for that reason). It must not say that the installation's own certificates decide:
+ * the connection was meant to have its own, and connects to nobody until they are entered again.
+ */
+function UnreadableTrustedCertificates() {
+  const { t } = useTranslation();
+  return (
+    <Text size="sm" c="red.8" data-unreadable="certificates">
+      {t("databases.page.trustedCertificatesUnreadable")}
+    </Text>
+  );
+}
+
+function TrustedCertificateFacts({ certificate, now }: { certificate: TrustedCertificate; now: number }) {
+  const { t, i18n } = useTranslation();
+  const date = (epoch: number) => formatDateTime(epoch, i18n.language);
+  // Past its dates a certificate vouches for nobody: the words say it, and the colour only helps.
+  const [expiry, validity]: [Expiry, string] =
+    certificate.notAfter < now
+      ? ["expired", t("databases.page.certificateExpired", { date: date(certificate.notAfter) })]
+      : certificate.notBefore > now
+        ? ["expired", t("databases.page.certificateNotYetValid", { date: date(certificate.notBefore) })]
+        : certificate.notAfter - now < EXPIRES_SOON_MILLIS
+          ? ["soon", t("databases.page.certificateExpiresSoon", { date: date(certificate.notAfter) })]
+          : ["valid", t("databases.page.certificateValidUntil", { date: date(certificate.notAfter) })];
+  return (
+    <Stack gap={2}>
+      <Group gap={6} wrap="wrap">
+        <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+          {certificate.subject}
+        </Text>
+        {certificate.authority && (
+          <Badge size="sm" variant="outline" color="gray" tt="none">
+            {t("databases.page.certificateAuthority")}
+          </Badge>
+        )}
+      </Group>
+      <Text size="xs" c={EXPIRY_COLORS[expiry]} data-expiry={expiry}>
+        {validity}
+      </Text>
+      {certificate.names.length > 0 && (
+        <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
+          {t("databases.page.certificateNames", { names: certificate.names.join(", ") })}
+        </Text>
+      )}
+      <Text size="xs" c="dimmed" ff="monospace" style={{ overflowWrap: "anywhere" }}>
+        {t("databases.page.certificateFingerprint", { fingerprint: certificate.sha256 })}
+      </Text>
+    </Stack>
+  );
+}
+
 function ConnectionFacts({ connection }: { connection: NonNullable<Database["connection"]> }) {
   const { t, i18n } = useTranslation();
   const rows: Array<[string, ReactNode]> = [
@@ -396,11 +482,33 @@ function ConnectionFacts({ connection }: { connection: NonNullable<Database["con
     [t("databases.form.username"), connection.username],
     [
       t("databases.form.password"),
-      <Badge key="password" size="sm" variant="outline" color="gray" tt="none">
-        {t(connection.hasPassword ? "databases.page.passwordStored" : "databases.page.passwordNone")}
-      </Badge>,
+      <Group key="password" gap={6}>
+        {connection.passwordUnreadable ? (
+          <>
+            <Badge size="sm" variant="light" color="red" tt="none" data-unreadable="password">
+              {t("databases.page.passwordUnreadable")}
+            </Badge>
+            <Text size="xs" c="red.8" data-unreadable="password-hint">
+              {t("databases.page.passwordUnreadableHint")}
+            </Text>
+          </>
+        ) : (
+          <Badge size="sm" variant="outline" color="gray" tt="none">
+            {t(connection.hasPassword ? "databases.page.passwordStored" : "databases.page.passwordNone")}
+          </Badge>
+        )}
+        {connection.passwordToUnverifiedServer && (
+          <Badge size="sm" variant="light" color="orange" tt="none">
+            {t("databases.page.passwordToUnverified")}
+          </Badge>
+        )}
+      </Group>,
     ],
     [t("databases.form.tls"), t(TLS_KEYS[connection.tls])],
+    // Only a checked certificate has anybody to trust: elsewhere what is pasted is not kept.
+    ...(connection.tls === "VERIFIED"
+      ? [[t("databases.page.trustedCertificates"), <TrustedCertificates key="trusted" certificates={connection.trustedCertificates} unreadable={connection.trustedCertificatesUnreadable} />] as [string, ReactNode]]
+      : []),
     [
       t("databases.form.schemas"),
       connection.schemas.length > 0 ? connection.schemas.join(", ") : t("databases.page.everySchema"),

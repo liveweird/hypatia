@@ -36,12 +36,24 @@ class FieldCipher(currentKeyHex: String, previousKeyHex: String? = null) {
         return PREFIX + Base64.getEncoder().encodeToString(nonce + ciphertext)
     }
 
-    fun decrypt(value: String, context: String): String {
-        require(value.startsWith(PREFIX)) { "Not a ciphertext envelope" }
-        val bytes = Base64.getDecoder().decode(value.removePrefix(PREFIX))
-        require(bytes.size > NONCE_LENGTH) { "Truncated ciphertext envelope" }
-        val nonce = bytes.copyOfRange(0, NONCE_LENGTH)
-        val ciphertext = bytes.copyOfRange(NONCE_LENGTH, bytes.size)
+    fun decrypt(value: String, context: String): String = decryptBytes(value, context).toText()
+
+    /**
+     * Whether [value] opens for [context] under the current key or the previous one. Nothing is made of the plain text but the bytes
+     * the cipher returns, and those are wiped before this answers, so that asking about a whole list leaves no password in memory.
+     * A text that is no envelope does not open.
+     */
+    fun opens(value: String, context: String): Boolean = try {
+        decryptBytes(value, context).fill(0)
+        true
+    } catch (_: GeneralSecurityException) {
+        false
+    } catch (_: IllegalArgumentException) { // not an envelope at all
+        false
+    }
+
+    private fun decryptBytes(value: String, context: String): ByteArray {
+        val (nonce, ciphertext) = split(value)
         return try {
             decryptWith(currentKey, nonce, ciphertext, context)
         } catch (e: GeneralSecurityException) {
@@ -50,11 +62,24 @@ class FieldCipher(currentKeyHex: String, previousKeyHex: String? = null) {
         }
     }
 
-    private fun decryptWith(key: SecretKeySpec, nonce: ByteArray, ciphertext: ByteArray, context: String): String {
+    private fun split(value: String): Pair<ByteArray, ByteArray> {
+        require(value.startsWith(PREFIX)) { "Not a ciphertext envelope" }
+        val bytes = Base64.getDecoder().decode(value.removePrefix(PREFIX))
+        require(bytes.size > NONCE_LENGTH) { "Truncated ciphertext envelope" }
+        return bytes.copyOfRange(0, NONCE_LENGTH) to bytes.copyOfRange(NONCE_LENGTH, bytes.size)
+    }
+
+    private fun decryptWith(key: SecretKeySpec, nonce: ByteArray, ciphertext: ByteArray, context: String): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_LENGTH_BITS, nonce))
         cipher.updateAAD(context.toByteArray(Charsets.UTF_8))
-        return cipher.doFinal(ciphertext).toString(Charsets.UTF_8)
+        return cipher.doFinal(ciphertext)
+    }
+
+    private fun ByteArray.toText(): String = try {
+        toString(Charsets.UTF_8)
+    } finally {
+        fill(0)
     }
 
     companion object {

@@ -207,8 +207,12 @@ class IntegrationMcpTest {
         enabledApp()
         withKey("mcp-toolslist-r", IntegrationScope.READ) { readKey, _ ->
             withKey("mcp-toolslist-w", IntegrationScope.WRITE) { writeKey, _ ->
-                val client = jsonClient()
-                assertEquals(client.mcp(readKey, "tools/list").toolNames(), client.mcp(writeKey, "tools/list").toolNames())
+                withKey("mcp-toolslist-t", IntegrationScope.TRUSTED) { trustedKey, _ ->
+                    val client = jsonClient()
+                    val names = client.mcp(readKey, "tools/list").toolNames()
+                    assertEquals(names, client.mcp(writeKey, "tools/list").toolNames())
+                    assertEquals(names, client.mcp(trustedKey, "tools/list").toolNames())
+                }
             }
         }
     }

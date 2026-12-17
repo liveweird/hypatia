@@ -3,46 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 import DatabasePage from "./DatabasePage";
-import { classificationRef, database, syncRun, syncRunDetail } from "../test/databaseFixtures";
-import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
+import { database, syncRun, syncRunDetail, trustedCertificate } from "../test/databaseFixtures";
+import { jsonResponse, mockFetch } from "../test/http";
 import { renderWithProviders } from "../test/render";
+import { ASSET, renderPage, routes, runsPage, signIn } from "../test/databasePageHarness";
+import { formatDateTime } from "../utils/relativeTime";
 import { QueryClient } from "@tanstack/react-query";
-
-const TOKEN_KEY = "hypatia.auth.token";
-const ROLES_KEY = "hypatia.auth.roles";
-
-const ASSET = {
-  asset: { id: 100, description: "Invoices and payments.", classifications: [classificationRef()] },
-  keys: [],
-  linkCounts: {},
-};
-
-function runsPage(items: unknown[]) {
-  return { status: 200, body: { items, page: 1, pageSize: 10, total: items.length } };
-}
-
-function routes(extra: MockRoute[] = [], db = database(), runs: unknown[] = [syncRun()]): MockRoute[] {
-  return [
-    ...extra,
-    { match: "/api/v1/databases/1", respond: { status: 200, body: db } },
-    { match: "/api/v1/assets/100", respond: { status: 200, body: ASSET } },
-    { match: "/api/v1/databases/1/sync-runs", respond: runsPage(runs) },
-  ];
-}
-
-function renderPage(state?: unknown) {
-  return renderWithProviders(
-    <Routes>
-      <Route path="/databases/:id" element={<DatabasePage />} />
-    </Routes>,
-    { route: { pathname: "/databases/1", state } as never },
-  );
-}
-
-function signIn(admin: boolean) {
-  localStorage.setItem(TOKEN_KEY, "fake-token");
-  localStorage.setItem(ROLES_KEY, JSON.stringify(admin ? ["ADMIN"] : []));
-}
 
 describe("Database page", () => {
   beforeEach(() => signIn(true));
@@ -68,11 +34,12 @@ describe("Database page", () => {
     const history = await screen.findByRole("table", { name: "Import history" });
     expect(within(history).getByText("Connection")).toBeInTheDocument();
     expect(within(history).getByText("Succeeded")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Rows per page" })).toHaveValue("10 / page");
   });
 
   test("shows when the next import runs and which imports were scheduled", async () => {
     const stored = database();
-    const schedule = { everyHours: 24, mail: true, setByName: "Bob", nextAt: Date.UTC(2026, 11, 17, 9) };
+    const schedule = { everyHours: 24, mail: true, setByName: "Bob", nextAt: Date.UTC(2026, 11, 17, 9), timeZone: "UTC" };
     const db = { ...stored, connection: { ...stored.connection!, schedule } };
     vi.stubGlobal("fetch", mockFetch(routes([], db, [syncRun({ scheduled: true })])));
     renderPage();
@@ -133,6 +100,189 @@ describe("Database page", () => {
     await user.click(screen.getByRole("button", { name: "Test connection" }));
     expect(await screen.findByText("The connection failed")).toBeInTheDocument();
     expect(screen.getByText("The server refused the user name or password.")).toBeInTheDocument();
+  });
+
+  test("a connection test whose server wanted the password itself says that nothing was sent", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        routes([
+          {
+            method: "POST",
+            match: "/api/v1/databases/1/connection-test",
+            respond: () => jsonResponse(200, { ok: false, problem: "PASSWORD_WITHHELD", serverVersion: null, schemas: [] }),
+          },
+        ]),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText("The connection failed")).toBeInTheDocument();
+    expect(screen.getByText(/^Hypatia did not send the password\. The server asked for the password itself/)).toBeInTheDocument();
+    expect(screen.getByText(/another server in its place/)).toBeInTheDocument();
+  });
+
+  test.each([
+    ["CERTIFICATE_NOT_TRUSTED", /^Nobody that this connection trusts vouches for the server's certificate\./],
+    ["CERTIFICATE_OTHER_HOST", /^The server's certificate is for another name\./],
+    ["CERTIFICATE_EXPIRED", /^A certificate has expired or is not valid yet/],
+  ])("a connection test whose certificate was refused as %s says what is wrong with it", async (problem, text) => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        routes([
+          {
+            method: "POST",
+            match: "/api/v1/databases/1/connection-test",
+            respond: () => jsonResponse(200, { ok: false, problem, serverVersion: null, schemas: [] }),
+          },
+        ]),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText("The connection failed")).toBeInTheDocument();
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryByText("The encrypted connection could not be set up. Check the TLS setting and the server's certificate.")).toBeNull();
+  });
+
+  test("a password that may go to a server that was not verified is badged, one that may not is not", async () => {
+    const stored = database();
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(routes([], { ...stored, connection: { ...stored.connection!, tls: "REQUIRED", passwordToUnverifiedServer: true } })),
+    );
+    const { unmount } = renderPage();
+    expect(await screen.findByText("Password sent without verifying the server")).toBeInTheDocument();
+    unmount();
+    vi.stubGlobal("fetch", mockFetch(routes()));
+    renderPage();
+    await screen.findByText("Stored");
+    expect(screen.queryByText("Password sent without verifying the server")).not.toBeInTheDocument();
+  });
+
+  describe("the certificates a connection trusts", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const withCertificates = (certificates: ReturnType<typeof trustedCertificate>[], tls: "VERIFIED" | "REQUIRED" | "DISABLED" = "VERIFIED") => {
+      const stored = database();
+      return { ...stored, connection: { ...stored.connection!, tls, trustedCertificates: certificates } };
+    };
+    const certificateList = () => screen.findByRole("list", { name: "Trusted certificates" });
+    const shown = (epoch: number) => formatDateTime(epoch, "en");
+
+    test("each one is listed with whom it names, what it is, until when it is valid and its fingerprint", async () => {
+      const ca = trustedCertificate("root", {
+        subject: "CN=Internal Root CA,O=Example",
+        authority: true,
+        selfSigned: true,
+        names: [],
+        sha256: "0123456789abcdef".repeat(4),
+        notAfter: Date.now() + 3 * 365 * DAY,
+      });
+      const server = trustedCertificate("server", {
+        subject: "CN=db.internal",
+        names: ["db.internal", "db-replica.internal"],
+        sha256: "fedcba9876543210".repeat(4),
+        notAfter: Date.now() + 200 * DAY,
+      });
+      vi.stubGlobal("fetch", mockFetch(routes([], withCertificates([ca, server]))));
+      renderPage();
+      const items = within(await certificateList()).getAllByRole("listitem");
+      expect(items).toHaveLength(2);
+      expect(items[0]).toHaveTextContent("CN=Internal Root CA,O=Example");
+      expect(within(items[0]).getByText("authority")).toBeInTheDocument();
+      expect(items[0]).toHaveTextContent(`valid until ${shown(ca.notAfter)}`);
+      expect(items[0]).toHaveTextContent(`SHA-256 fingerprint: ${"0123456789abcdef".repeat(4)}`);
+      expect(items[0]).not.toHaveTextContent("Names:");
+      expect(items[1]).toHaveTextContent("CN=db.internal");
+      expect(within(items[1]).queryByText("authority")).not.toBeInTheDocument();
+      expect(items[1]).toHaveTextContent("Names: db.internal, db-replica.internal");
+      expect(items[1]).toHaveTextContent(`SHA-256 fingerprint: ${"fedcba9876543210".repeat(4)}`);
+      expect(screen.getByText("Trusted certificates")).toBeInTheDocument();
+    });
+
+    test("one that ran out says so in words, in red, and is not shown as valid", async () => {
+      const gone = trustedCertificate("gone", { notAfter: Date.now() - 3 * DAY });
+      vi.stubGlobal("fetch", mockFetch(routes([], withCertificates([gone]))));
+      renderPage();
+      const item = within(await certificateList()).getByRole("listitem");
+      expect(item).toHaveTextContent(`expired on ${shown(gone.notAfter)}`);
+      expect(item).not.toHaveTextContent("valid until");
+      expect(within(item).getByText(/^expired on/)).toHaveAttribute("data-expiry", "expired");
+    });
+
+    test("one that is not valid yet says from when", async () => {
+      const early = trustedCertificate("early", { notBefore: Date.now() + 10 * DAY, notAfter: Date.now() + 400 * DAY });
+      vi.stubGlobal("fetch", mockFetch(routes([], withCertificates([early]))));
+      renderPage();
+      const item = within(await certificateList()).getByRole("listitem");
+      expect(item).toHaveTextContent(`not valid before ${shown(early.notBefore)}`);
+      expect(within(item).getByText(/^not valid before/)).toHaveAttribute("data-expiry", "expired");
+    });
+
+    test("one that runs out within thirty days is marked, in words and not in colour alone, and one that does not is not", async () => {
+      const soon = trustedCertificate("soon", { notAfter: Date.now() + 29 * DAY });
+      const later = trustedCertificate("later", { notAfter: Date.now() + 31 * DAY });
+      vi.stubGlobal("fetch", mockFetch(routes([], withCertificates([soon, later]))));
+      renderPage();
+      const [first, second] = within(await certificateList()).getAllByRole("listitem");
+      expect(first).toHaveTextContent(`valid until ${shown(soon.notAfter)}, expires soon`);
+      expect(within(first).getByText(/valid until/)).toHaveAttribute("data-expiry", "soon");
+      expect(second).toHaveTextContent(`valid until ${shown(later.notAfter)}`);
+      expect(second).not.toHaveTextContent("expires soon");
+      expect(within(second).getByText(/valid until/)).toHaveAttribute("data-expiry", "valid");
+    });
+
+    test("a connection with none says that the installation's own decide", async () => {
+      vi.stubGlobal("fetch", mockFetch(routes([], withCertificates([]))));
+      renderPage();
+      expect(await screen.findByText("None. The certificates this installation trusts by default decide.")).toBeInTheDocument();
+      expect(screen.queryByRole("list", { name: "Trusted certificates" })).not.toBeInTheDocument();
+    });
+
+    test.each(["REQUIRED", "DISABLED"] as const)("there is no row where the certificate is not checked (%s)", async (tls) => {
+      vi.stubGlobal("fetch", mockFetch(routes([], withCertificates([], tls))));
+      renderPage();
+      await screen.findByText("db.internal");
+      expect(screen.queryByText("Trusted certificates")).not.toBeInTheDocument();
+      expect(screen.queryByText(/this installation trusts by default/)).not.toBeInTheDocument();
+    });
+
+    test("a regular user sees nothing of them, even if a connection came with them", async () => {
+      signIn(false);
+      vi.stubGlobal("fetch", mockFetch(routes([], withCertificates([trustedCertificate("secret-subject")]))));
+      renderPage();
+      await screen.findByRole("heading", { name: "billing" });
+      expect(screen.getByText(/Only administrators see its details/)).toBeInTheDocument();
+      expect(screen.queryByText("Trusted certificates")).not.toBeInTheDocument();
+      expect(screen.queryByText(/secret-subject/)).not.toBeInTheDocument();
+    });
+
+    test("a test that fails on an expired certificate and the page say the same thing: the dates are there to be read", async () => {
+      const gone = trustedCertificate("gone", { notAfter: Date.now() - DAY });
+      vi.stubGlobal(
+        "fetch",
+        mockFetch(
+          routes(
+            [
+              {
+                method: "POST",
+                match: "/api/v1/databases/1/connection-test",
+                respond: () => jsonResponse(200, { ok: false, problem: "CERTIFICATE_EXPIRED", serverVersion: null, schemas: [] }),
+              },
+            ],
+            withCertificates([gone]),
+          ),
+        ),
+      );
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Test connection" }));
+      expect(await screen.findByText(/The certificates added to the connection are listed on its page with their dates/)).toBeInTheDocument();
+      expect(within(await certificateList()).getByRole("listitem")).toHaveTextContent("expired on");
+    });
   });
 
   test("a connection test on a database that lost its connection says so", async () => {
@@ -227,6 +377,9 @@ describe("Database page", () => {
     await user.click(await screen.findByRole("button", { name: "Import now" }));
     const drawer = await screen.findByRole("dialog", { name: "Import" });
     expect(await within(drawer).findByText(/The import is running/)).toBeInTheDocument();
+    // While it runs the drawer claims nothing about the schema.
+    expect(within(drawer).queryByText("Nothing changed.")).not.toBeInTheDocument();
+    expect(within(drawer).queryByText("Summary")).not.toBeInTheDocument();
     expect(await within(drawer).findByText("Nothing changed.", {}, { timeout: 5000 })).toBeInTheDocument();
     // The end refreshes the catalog views once; after that the run is not read again.
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -234,6 +387,36 @@ describe("Database page", () => {
     await new Promise((resolve) => setTimeout(resolve, 1800));
     expect(reads).toBe(settled);
   }, 12000);
+
+  test("in the history why an import failed is no tab stop of its row (its Open button writes it out), and nor is it in the drawer", async () => {
+    const failed = syncRunDetail({ id: 7, status: "FAILED", problem: "PERMISSION_DENIED", problemDetail: null });
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(routes([{ match: "/api/v1/databases/1/sync-runs/7", respond: { status: 200, body: failed } }], database(), [failed.run])),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    const history = await screen.findByRole("table", { name: "Import history" });
+    const reason = "The account is not allowed to read the system catalog.";
+    const inHistory = within(history).getByText("Failed").closest<HTMLElement>(".mantine-Badge-root")!;
+    expect(inHistory).not.toHaveAttribute("tabindex");
+    expect(within(history).getByText(`(${reason})`)).toBeInTheDocument();
+    const open = within(history).getByRole("button", { name: "Details of import 7" });
+    const visited = new Set<Element | null>();
+    for (let stop = 0; stop < 40 && !visited.has(open); stop += 1) {
+      await user.tab();
+      visited.add(document.activeElement);
+    }
+    expect(visited).toContain(open);
+    expect(visited).not.toContain(inHistory);
+
+    await user.click(within(history).getByRole("button", { name: "Details of import 7" }));
+    const drawer = await screen.findByRole("dialog", { name: "Import" });
+    await within(drawer).findByText("The import failed");
+    const inDrawer = within(drawer).getByText("Failed").closest<HTMLElement>(".mantine-Badge-root")!;
+    expect(inDrawer).not.toHaveAttribute("tabindex");
+    expect(inDrawer).not.toHaveAccessibleDescription();
+  });
 
   test("a failed run names its problem and detail", async () => {
     const failed = syncRunDetail({ id: 7, status: "FAILED", problem: "PERMISSION_DENIED", problemDetail: "pg_catalog is not readable" });
@@ -248,6 +431,12 @@ describe("Database page", () => {
     expect(await within(drawer).findByText("The import failed")).toBeInTheDocument();
     expect(within(drawer).getByText("The account is not allowed to read the system catalog.")).toBeInTheDocument();
     expect(within(drawer).getByText("pg_catalog is not readable")).toBeInTheDocument();
+    // A failed run says nothing about the schema: no table of zeros, no "Nothing changed".
+    expect(within(drawer).queryByText("Summary")).not.toBeInTheDocument();
+    expect(within(drawer).queryByRole("table")).not.toBeInTheDocument();
+    expect(within(drawer).queryByText("Changes")).not.toBeInTheDocument();
+    expect(within(drawer).queryByText("Nothing changed.")).not.toBeInTheDocument();
+    expect(within(drawer).queryByText(/Foreign keys and view dependencies/)).not.toBeInTheDocument();
   });
 
   test("a change that lists keys added and removed, a restored table, and an unknown field read in words", async () => {
@@ -298,6 +487,8 @@ describe("Database page", () => {
     await user.click(await screen.findByRole("button", { name: "Details of import 8" }));
     const drawer = await screen.findByRole("dialog", { name: "Import" });
     expect(await within(drawer).findByText("The import failed")).toBeInTheDocument();
+    expect(within(drawer).getByText("The import failed.")).toBeInTheDocument();
+    expect(within(drawer).queryByText("Nothing changed.")).not.toBeInTheDocument();
     await user.click(within(drawer).getByRole("button", { name: "Close" }));
     await user.click(screen.getByRole("button", { name: "Details of import 9" }));
     expect(await screen.findByText("Failed to load the import")).toBeInTheDocument();
@@ -321,6 +512,17 @@ describe("Database page", () => {
     vi.stubGlobal("fetch", mockFetch(routes([{ match: "/api/v1/assets/100", respond: { status: 200, body: markdown } }])));
     renderPage();
     expect(await screen.findByText("payments", { selector: "strong" })).toBeInTheDocument();
+  });
+
+  test("the owner of the database is shown beside its description", async () => {
+    const owned = {
+      ...ASSET,
+      asset: { ...ASSET.asset, owner: { id: 3, key: "payments", name: "Payments squad", contact: "#payments" }, inheritedOwner: null },
+    };
+    vi.stubGlobal("fetch", mockFetch(routes([{ match: "/api/v1/assets/100", respond: { status: 200, body: owned } }])));
+    renderPage();
+    expect(await screen.findByText("Payments squad")).toBeInTheDocument();
+    expect(screen.getByText("#payments")).toBeInTheDocument();
   });
 
   test("counts and the run summary read with the language's grouping", async () => {
@@ -453,23 +655,5 @@ describe("Database page", () => {
       await new Promise((resolve) => setTimeout(resolve, 2000));
       expect(refreshes(spy, "assets")).toBe(1);
     }, 12000);
-  });
-
-  test("closing the edit dialog returns the focus to the button that opened it", async () => {
-    vi.stubGlobal("fetch", mockFetch(routes()));
-    const user = userEvent.setup();
-    renderPage();
-    const edit = await screen.findByRole("button", { name: "Edit" });
-    await user.click(edit);
-    const dialog = await screen.findByRole("dialog", { name: "Edit database" });
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await waitFor(() => expect(edit).toHaveFocus());
-  });
-
-  test("an empty history says so", async () => {
-    vi.stubGlobal("fetch", mockFetch(routes([], database({ lastSync: null }), [])));
-    renderPage();
-    await waitFor(() => expect(screen.getByText("No imports yet")).toBeInTheDocument());
   });
 });

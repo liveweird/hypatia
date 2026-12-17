@@ -238,7 +238,7 @@ fun Application.configureAuthRoutes() {
             requestKey { call -> call.request.origin.remoteHost }
         }
         // The SSO routes (auth/sso/SsoRoutes.kt, mounted there; the plugin installs only once): 30/min in production, lifted in
-        // development like the login bucket. Registered whether or not SSO is enabled — GET /login/options is always mounted on it.
+        // development like the login bucket. Registered whether or not SSO is enabled; GET /login/options stays outside it on purpose.
         register(RateLimitName(SSO_RATE_LIMIT)) {
             rateLimiter(limit = ssoLimit, refillPeriod = 60.seconds)
             requestKey { call -> call.request.origin.remoteHost }

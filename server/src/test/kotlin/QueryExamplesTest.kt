@@ -44,6 +44,27 @@ class QueryExamplesTest {
     }
 
     @Test
+    fun `owner is a text of every label with the live keys of the owners, ownOwner only of what can have one`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = seededClient("vocabulary-owner", UserRole.ADMIN)
+        val owner = admin.createOwner()
+        val vocabulary: QueryVocabularyResponse = admin.get("/api/v1/query/vocabulary").body()
+
+        for (label in vocabulary.labels) {
+            val properties = label.properties.associateBy { it.name }
+            val inEffect = properties.getValue("owner")
+            assertEquals(PropertyType.STRING, inEffect.type, label.name)
+            assertTrue(owner.key in inEffect.values.orEmpty(), "the keys of the owners are offered for ${label.name}")
+            if (label.kind == AssetKind.COLUMN) {
+                assertEquals(null, properties["ownOwner"], "a column has none of its own")
+            } else {
+                assertEquals(inEffect.values, properties.getValue("ownOwner").values)
+            }
+        }
+        assertTrue(vocabulary.examples.any { it.key == "unowned" && "owner IS NULL" in it.query })
+    }
+
+    @Test
     fun `the language needs a session`() = testApplication {
         usePostgresTestcontainer()
         val anonymous = jsonClient()
@@ -96,7 +117,7 @@ class QueryExamplesTest {
         DenseCatalog.ensure(seededClient("examples-admin", UserRole.ADMIN))
         val vocabulary: QueryVocabularyResponse = client.get("/api/v1/query/vocabulary").body()
 
-        assertEquals(8, vocabulary.examples.size)
+        assertEquals(9, vocabulary.examples.size)
         assertEquals(vocabulary.examples.size, vocabulary.examples.map { it.key }.toSet().size, "every example has a key of its own")
         for (example in vocabulary.examples) {
             val check = client.checkQuery(example.query)

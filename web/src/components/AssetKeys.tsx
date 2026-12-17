@@ -3,6 +3,7 @@ import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { KeyKind } from "../api/assets";
 import type { components } from "../api/schema";
+import { keyboardScroll } from "../utils/keyboardScroll";
 import DataTable from "./DataTable";
 
 type TableKey = components["schemas"]["TableKey"];
@@ -27,7 +28,7 @@ export default function AssetKeys({ keys }: { keys: ReadonlyArray<TableKey> }) {
         <Title order={3} size="h4">
           {title}
         </Title>
-        <Table.ScrollContainer minWidth={500}>
+        <Table.ScrollContainer minWidth={500} scrollAreaProps={keyboardScroll(title)}>
           <DataTable label={title}>
             <Table.Thead>
               <Table.Tr>

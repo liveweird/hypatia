@@ -3,10 +3,18 @@ import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 import AssetPage from "./AssetPage";
-import { asset, column, event, link, page, ref } from "../test/assetFixtures";
+import { asset, column, event, inheritedOwner, link, ownerRef, page, ref, toadieReference } from "../test/assetFixtures";
 import { classification, classificationRef } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
+import { QueryClient } from "@tanstack/react-query";
+import { suggestion } from "../test/suggestionFixtures";
+import type { Suggestion } from "../api/suggestions";
+
+const OWNERS = [
+  { ...ownerRef(), description: null, assetCount: 1 },
+  { ...ownerRef({ id: 4, key: "retail", name: "Retail tribe", contact: null }), description: null, assetCount: 0 },
+];
 
 const COUNTS = { references: 0, referencedBy: 0, derivedFrom: 0, feeds: 0, duplicates: 0 };
 
@@ -16,21 +24,25 @@ function detail(a = asset(), keys: Array<{ kind: "PRIMARY_KEY"; name: string; co
 
 type Options = {
   subject?: ReturnType<typeof asset>;
+  suggestions?: Suggestion[];
   links?: ReturnType<typeof link>[];
   events?: ReturnType<typeof event>[];
   extra?: MockRoute[];
 };
 
-function setup({ subject = asset(), links = [], events = [], extra = [] }: Options = {}) {
+function setup({ subject = asset(), suggestions = [], links = [], events = [], extra = [] }: Options = {}) {
   const id = subject.id;
   const fetchMock = mockFetch([
     ...extra,
+    { match: "/api/v1/suggestions", respond: () => jsonResponse(200, page(suggestions)) },
     { match: `/api/v1/assets/${id}`, respond: () => detail(subject, [{ kind: "PRIMARY_KEY", name: "invoices_pkey", columns: ["id"], definition: null }]) },
     { match: `/api/v1/assets/${id}/links`, respond: () => jsonResponse(200, { items: links, truncated: false }) },
     { match: `/api/v1/assets/${id}/events`, respond: () => jsonResponse(200, page(events)) },
     { match: `/api/v1/assets/${id}/duplicate-candidates`, respond: { status: 200, body: { items: [] } } },
     { match: "/api/v1/assets", respond: () => jsonResponse(200, page([column({ name: "id", dataType: "bigint", inPrimaryKey: true })])) },
     { match: "/api/v1/classifications", respond: { status: 200, body: { items: [classification(), classification({ id: 2, key: "pci", name: "PCI DSS" })] } } },
+    { match: "/api/v1/owners", respond: { status: 200, body: { items: OWNERS } } },
+    { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: null } } },
   ]);
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
@@ -71,6 +83,124 @@ describe("Asset page", () => {
     expect(screen.getByText("invoices_pkey")).toBeInTheDocument();
   });
 
+  test("on the asset's own page an inherited classification is reached with the keyboard and described by why it is outlined", async () => {
+    const user = userEvent.setup();
+    setup({ subject: asset({ inheritedClassifications: [classificationRef({ id: 2, key: "pci", name: "PCI DSS", color: "red" })] }) });
+    renderPage();
+    const badge = (await screen.findByText("PCI DSS")).closest<HTMLElement>(".mantine-Badge-root")!;
+    expect(badge).toHaveAttribute("tabindex", "0");
+    expect(badge).toHaveAccessibleDescription("Inherited from a level above");
+    badge.focus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Inherited from a level above");
+    await user.keyboard("{Escape}");
+  });
+
+  test("what is suggested is in a card of its own and nowhere else: not in the metadata, its badges, the links or the columns", async () => {
+    const waiting = [
+      suggestion({ id: 1, asset: ref({ id: 20, kind: "COLUMN", name: "email", path: "billing.public.invoices.email", tableId: 10 }), text: "Suggested words about the email." }),
+      suggestion({ id: 2, kind: "CLASSIFICATION", action: "ADD", text: null, classification: classificationRef({ name: "Suggested mark" }), asset: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }) }),
+      suggestion({ id: 3, kind: "LINK", action: "ADD", linkKind: "REFERENCES", text: "Suggested note", asset: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }), target: ref({ id: 11, kind: "TABLE", name: "customers", path: "billing.public.customers", tableId: null }) }),
+    ];
+    setup({ subject: asset({ description: "Confirmed words" }), suggestions: waiting });
+    renderPage();
+    const card = (await screen.findByRole("heading", { level: 3, name: "Suggestions" })).closest(".mantine-Paper-root") as HTMLElement;
+    expect(within(card).getByText("Suggested mark")).toBeInTheDocument();
+    expect(within(card).getByText("Suggested note")).toBeInTheDocument();
+    const metadata = screen.getByRole("heading", { level: 3, name: "Metadata" }).closest(".mantine-Paper-root") as HTMLElement;
+    expect(within(metadata).getByText("Confirmed words")).toBeInTheDocument();
+    expect(within(metadata).getByText("Not classified.")).toBeInTheDocument();
+    expect(within(metadata).queryByText(/Suggested/)).not.toBeInTheDocument();
+    const links = screen.getByRole("heading", { level: 3, name: "Relationships" }).closest(".mantine-Paper-root") as HTMLElement;
+    expect(within(links).queryByText(/Suggested|customers/)).not.toBeInTheDocument();
+    // The title of the card is the only place on the page, outside the card, that mentions a suggestion that is waiting.
+    const outside = screen.getAllByText(/Suggested (words|mark|note)/).filter((node) => !card.contains(node));
+    expect(outside).toHaveLength(0);
+  });
+
+  test("a table with suggestions for its columns says how many, beneath its own card", async () => {
+    const own = suggestion({ id: 1, asset: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }) });
+    setup({
+      extra: [
+        {
+          match: /^\/api\/v1\/suggestions\?/,
+          respond: (url) => (url.includes("assetId=") ? jsonResponse(200, page([own])) : jsonResponse(200, { items: [], page: 1, pageSize: 1, total: 4 })),
+        },
+      ],
+    });
+    renderPage();
+    await screen.findByRole("heading", { level: 3, name: "Suggestions" });
+    const note = await screen.findByRole("note");
+    expect(note).toHaveTextContent("3 suggestions are waiting for the columns of this table.");
+    expect(within(note).getByRole("link", { name: "Review" })).toHaveAttribute("href", "/suggestions");
+  });
+
+  test("a deleted asset, one that is gone from its database, and a failing suggestions request leave the page without noise", async () => {
+    vi.stubGlobal("fetch", mockFetch([{ match: "/api/v1/assets/10", respond: { status: 404, body: { title: "Not found" } } }]));
+    const deleted = renderPage();
+    expect(await screen.findByText(/does not exist/)).toBeInTheDocument();
+    deleted.unmount();
+
+    const removed = setup({ subject: asset({ state: "REMOVED" }), suggestions: [suggestion()] });
+    const gone = renderPage();
+    expect(await screen.findByText("Gone from the database")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 3, name: "Suggestions" })).not.toBeInTheDocument();
+    expect(removed.mock.calls.some(([url]) => String(url).startsWith("/api/v1/suggestions"))).toBe(false);
+    gone.unmount();
+
+    setup({ extra: [{ match: "/api/v1/suggestions", respond: { status: 500, body: { title: "Boom" } } }] });
+    renderPage();
+    expect(await screen.findByRole("table", { name: "Columns" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 3, name: "Suggestions" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a hand edit of the metadata judges the suggestions again: the card's request is made once more, under the assets key", async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const fetchMock = setup({
+      subject: asset({ revision: 7, description: "old" }),
+      suggestions: [suggestion({ id: 1, asset: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }) })],
+      extra: [{ method: "PUT", match: "/api/v1/assets/10/metadata", respond: new Response(null, { status: 204 }) }],
+    });
+    renderWithProviders(
+      <Routes>
+        <Route path="/assets/:id" element={<AssetPage />} />
+      </Routes>,
+      { route: "/assets/10", queryClient },
+    );
+    await screen.findByRole("heading", { level: 3, name: "Suggestions" });
+    expect(queryClient.getQueryCache().find({ queryKey: ["assets", "suggestions", 10] })).toBeDefined();
+    const cards = () => fetchMock.mock.calls.filter(([url]) => String(url).startsWith("/api/v1/suggestions?") && String(url).includes("assetId=10")).length;
+    const before = cards();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(cards()).toBeGreaterThan(before));
+  });
+
+  test("after a decision the asset, its links and its history are read again", async () => {
+    const user = userEvent.setup();
+    let waiting = [suggestion({ id: 1, asset: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }) })];
+    const fetchMock = setup({
+      suggestions: waiting,
+      extra: [
+        { method: "POST", match: "/api/v1/suggestions/approve", respond: () => {
+          waiting = [];
+          return jsonResponse(200, { decided: 1, changed: 1, skipped: [] });
+        } },
+        { match: "/api/v1/suggestions", respond: () => jsonResponse(200, page(waiting)) },
+      ],
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Approve: Set the description/ }));
+    await screen.findByRole("group", { name: "What the decision did" });
+    const count = (suffix: string) => fetchMock.mock.calls.filter(([url]) => String(url).startsWith(`/api/v1/assets/10${suffix}`)).length;
+    await waitFor(() => {
+      expect(count("/links")).toBeGreaterThan(1);
+      expect(count("/events")).toBeGreaterThan(1);
+      expect(count("")).toBeGreaterThan(count("/links") - 1);
+    });
+  });
+
   test("an asset that does not exist says so", async () => {
     vi.stubGlobal("fetch", mockFetch([{ match: "/api/v1/assets/10", respond: { status: 404, body: { title: "Not found" } } }]));
     renderPage();
@@ -105,6 +235,7 @@ describe("Asset page", () => {
       originNote: null,
       classificationIds: [1],
       revision: 7,
+      ownerId: null,
     });
     await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument());
   });
@@ -156,6 +287,40 @@ describe("Asset page", () => {
     await waitFor(() => expect(putBodies).toHaveLength(2));
     expect(putBodies[1]).toMatchObject({ revision: 8, description: "mine" });
     expect(fetchMock).toHaveBeenCalled();
+  });
+
+  test("after a 409 the fields that were not typed take the other person's version, and a field both changed keeps what was typed", async () => {
+    const user = userEvent.setup();
+    let latest = asset({ revision: 7, description: "old" });
+    const bodies: Array<Record<string, unknown>> = [];
+    setup({
+      subject: latest,
+      extra: [
+        {
+          method: "PUT",
+          match: "/api/v1/assets/10/metadata",
+          respond: (_url, init) => {
+            const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+            bodies.push(body);
+            return body.revision === 7 ? jsonResponse(409, { title: "Conflict" }) : new Response(null, { status: 204 });
+          },
+        },
+        { match: "/api/v1/assets/10", respond: () => detail(latest) },
+      ],
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.clear(screen.getByRole("textbox", { name: "Description" }));
+    await user.type(screen.getByRole("textbox", { name: "Description" }), "mine");
+    latest = asset({ revision: 8, description: "theirs", owner: ownerRef({ id: 4, name: "Retail tribe" }), classifications: [classificationRef({ id: 2, key: "pci", name: "PCI DSS" })] });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(await screen.findByRole("button", { name: "Load the latest version" }));
+    await screen.findByText("Latest version loaded");
+    expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue("Retail tribe");
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]).toMatchObject({ revision: 8, description: "mine", ownerId: 4, classificationIds: [2] });
   });
 
   test("links are grouped by how they read from this asset; those from the database cannot be edited", async () => {
@@ -215,6 +380,28 @@ describe("Asset page", () => {
     expect(within(dialog).getByText(/billing.public.invoices and billing.public.customers/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url) === "/api/v1/links/1" && init?.method === "DELETE")).toBe(true));
+  });
+
+  test("the Toadie card is on the page only where the deployment gives the address of Toadie", async () => {
+    setup();
+    const first = renderPage();
+    expect(await screen.findByRole("heading", { level: 2, name: "invoices" })).toBeInTheDocument();
+    await screen.findByRole("heading", { level: 3, name: "Relationships" });
+    expect(screen.queryByRole("heading", { level: 3, name: "Toadie" })).not.toBeInTheDocument();
+    first.unmount();
+
+    setup({
+      extra: [
+        { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: "https://toadie.example.test" } } },
+        { match: "/api/v1/assets/10/toadie-references", respond: { status: 200, body: { items: [toadieReference()] } } },
+      ],
+    });
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 3, name: "Toadie" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Open dataset / invoices in Toadie (Same as)" })).toHaveAttribute(
+      "href",
+      "https://toadie.example.test/entities/dataset/invoices",
+    );
   });
 
   test("adding a link sends its kind, direction and the other asset", async () => {
@@ -389,6 +576,150 @@ describe("Asset page", () => {
       expect(screen.getByText("Load failed (500)")).toBeInTheDocument();
       expect(screen.getByRole("combobox", { name: "Classifications" })).toBeDisabled();
       expect(screen.queryByRole("status", { name: "Loading…" })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("the owner", () => {
+    const metadata = async () => {
+      const heading = await screen.findByRole("heading", { level: 3, name: "Metadata" });
+      return within(heading.closest(".mantine-Paper-root") as HTMLElement);
+    };
+
+    test("its own is shown with the contact as plain text, and what is above it is not", async () => {
+      setup({ subject: asset({ owner: ownerRef({ contact: "payments@example.test" }), inheritedOwner: inheritedOwner({}, { id: 4, name: "Retail tribe" }) }) });
+      renderPage();
+      const card = await metadata();
+      expect(card.getByText("Payments squad")).toBeInTheDocument();
+      expect(card.getByText("payments@example.test")).toBeInTheDocument();
+      expect(card.queryByRole("link", { name: "payments@example.test" })).not.toBeInTheDocument();
+      expect(card.queryByText("Retail tribe")).not.toBeInTheDocument();
+      expect(card.queryByText(/Inherited from/)).not.toBeInTheDocument();
+    });
+
+    test("an inherited one says where it comes from and links to it", async () => {
+      setup({ subject: asset({ inheritedOwner: inheritedOwner() }) });
+      renderPage();
+      const card = await metadata();
+      expect(card.getByText("Payments squad")).toBeInTheDocument();
+      expect(card.getByText(/Inherited from schema/)).toBeInTheDocument();
+      expect(card.getByRole("link", { name: "billing" })).toHaveAttribute("href", "/assets/5");
+    });
+
+    test("without one the card says so", async () => {
+      setup();
+      renderPage();
+      const card = await metadata();
+      expect(card.getByText("No owner")).toBeInTheDocument();
+    });
+
+    test("a column shows the owner it falls back to and has nothing to edit", async () => {
+      const user = userEvent.setup();
+      const fetchMock = setup({
+        subject: column({ inheritedOwner: inheritedOwner({ from: { id: 10, kind: "TABLE", name: "invoices" } }) }),
+        extra: [{ method: "PUT", match: "/api/v1/assets/20/metadata", respond: new Response(null, { status: 204 }) }],
+      });
+      renderPage(20);
+      expect(await screen.findByText(/Inherited from table/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      expect(screen.queryByRole("combobox", { name: "Owner" })).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/v1/owners")).toBe(false);
+      await user.type(screen.getByRole("textbox", { name: "Description" }), "Words");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/20/metadata")).toBeDefined());
+      expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/20/metadata")?.ownerId).toBeNull();
+    });
+
+    test("the form names what an asset without an owner of its own falls back to", async () => {
+      const user = userEvent.setup();
+      setup({ subject: asset({ inheritedOwner: inheritedOwner() }) });
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      const picker = await screen.findByRole("combobox", { name: "Owner" });
+      expect(picker).toHaveAttribute("placeholder", "None of its own (Payments squad)");
+      expect(screen.getByText("Left empty, the inherited owner applies: Payments squad.")).toBeInTheDocument();
+    });
+
+    test("picking one is saved with the revision, and it is the only thing that changed", async () => {
+      const user = userEvent.setup();
+      const fetchMock = setup({ extra: [{ method: "PUT", match: "/api/v1/assets/10/metadata", respond: new Response(null, { status: 204 }) }] });
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await waitFor(() => expect(screen.getByRole("combobox", { name: "Owner" })).toBeEnabled());
+      await user.click(screen.getByRole("combobox", { name: "Owner" }));
+      await user.click(await screen.findByRole("option", { name: "Retail tribe" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")).toBeDefined());
+      expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")).toEqual({
+        description: null,
+        origin: null,
+        originNote: null,
+        classificationIds: [],
+        revision: 4,
+        ownerId: 4,
+      });
+    });
+
+    test("clearing it sends none, and an untouched form sends the owner it was given", async () => {
+      const user = userEvent.setup();
+      const fetchMock = setup({
+        subject: asset({ owner: ownerRef() }),
+        extra: [{ method: "PUT", match: "/api/v1/assets/10/metadata", respond: new Response(null, { status: 204 }) }],
+      });
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue("Payments squad");
+      await user.type(screen.getByRole("textbox", { name: "Description" }), "Words");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")).toBeDefined());
+      expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")?.ownerId).toBe(3);
+
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(screen.getByRole("button", { name: "Clear the owner" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(2));
+      const puts = fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
+      expect(JSON.parse(String(puts[1][1]?.body)).ownerId).toBeNull();
+    });
+
+    test("Enter on the focused field keeps the owner, and the clear button is a button with a name that the keyboard reaches", async () => {
+      const user = userEvent.setup();
+      setup({ subject: asset({ owner: ownerRef() }) });
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      const picker = screen.getByRole("combobox", { name: "Owner" });
+      await waitFor(() => expect(picker).toBeEnabled());
+      await user.click(picker);
+      await user.keyboard("{Enter}");
+      expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue("Payments squad");
+
+      const clear = screen.getByRole("button", { name: "Clear the owner" });
+      expect(clear).toHaveAttribute("tabindex", "0");
+      clear.focus();
+      await user.keyboard("{Enter}");
+      expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue("");
+      expect(screen.getByRole("combobox", { name: "Owner" })).toHaveFocus();
+    });
+
+    test("the data origin can be cleared with a named button too, and Enter on it keeps the value", async () => {
+      const user = userEvent.setup();
+      setup({ subject: asset({ origin: "API_IMPORT" }) });
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      await user.click(screen.getByRole("combobox", { name: "Data origin" }));
+      await user.keyboard("{Enter}");
+      expect(screen.getByRole("combobox", { name: "Data origin" })).toHaveValue("Import via API");
+      await user.click(screen.getByRole("button", { name: "Clear the data origin" }));
+      expect(screen.getByRole("combobox", { name: "Data origin" })).toHaveFocus();
+      expect(screen.getByRole("combobox", { name: "Data origin" })).toHaveValue("");
+    });
+
+    test("the picker stays disabled and shows the error when the list cannot be loaded", async () => {
+      const user = userEvent.setup();
+      setup({ extra: [{ match: "/api/v1/owners", respond: { status: 500, body: { title: "Boom", status: 500 } } }] });
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      expect(await screen.findByText("The owners could not be loaded")).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: "Owner" })).toBeDisabled();
     });
   });
 

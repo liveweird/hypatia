@@ -74,6 +74,8 @@
     "describedYes": "Has one",
     "describedNo": "Missing",
     "tableType": "Table type",
+    "owner": "Owner",
+    "ownerNone": "Without an owner",
     "clearAll": "Clear filters"
   }
 }

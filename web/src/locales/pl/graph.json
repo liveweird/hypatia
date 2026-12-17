@@ -42,6 +42,7 @@
   "panel": {
     "title": "Szczegóły: {{name}}",
     "close": "Zamknij szczegóły",
+    "owner": "Właściciel: {{name}}",
     "focus": "Ustaw fokus",
     "open": "Otwórz"
   },

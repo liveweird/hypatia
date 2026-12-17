@@ -94,9 +94,16 @@ suspend fun HttpClient.annotate(
     origin: DataOrigin? = null,
     originNote: String? = null,
 ) {
-    val revision = get("/api/v1/assets/$assetId").body<AssetDetailResponse>().asset.revision
+    val current = get("/api/v1/assets/$assetId").body<AssetDetailResponse>().asset
     val ids = classificationIds()
-    val request = AssetMetadataRequest(description, origin, originNote, classifications.map { ids.getValue(it) }, revision)
+    val request = AssetMetadataRequest(
+        description,
+        origin,
+        originNote,
+        classifications.map { ids.getValue(it) },
+        current.revision,
+        current.owner?.id,
+    )
     assertEquals(HttpStatusCode.NoContent, putJson("/api/v1/assets/$assetId/metadata", request).status)
 }
 

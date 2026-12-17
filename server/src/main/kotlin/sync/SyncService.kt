@@ -6,8 +6,10 @@ import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.catalog.CONNECTABLE_ENGINES
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetState
+import ch.nokillswit.catalog.CertificatesUnreadable
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseService
+import ch.nokillswit.catalog.PasswordUnreadable
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.ConnectionTarget
 import ch.nokillswit.connectors.ConnectorException
@@ -62,6 +64,9 @@ private const val MAX_WAITING_READS = 4
 internal val IMPORT_TIMEOUT = 10.minutes
 private val TEST_TIMEOUT = 1.minutes
 private const val INVALID_SCHEMA_DOCUMENT = "The document is not a valid schema"
+
+/** A finished document import: its run, and what a structure-only import did not bring. */
+class ImportedDocument(val detail: SyncRunDetail, val leftOut: LeftOut)
 
 /** What a scheduled import came to. */
 internal class ScheduledImport(val run: SyncRunResponse, val changed: Boolean)
@@ -193,7 +198,8 @@ class SyncService(
         withTimeout(importTimeout) {
             val schemas = read { connectors.getValue(engine).read(target) }
             requireSeen(schemas, target)
-            apply(run, schemas, complete = true, engine)
+            // What the database says is complete and current, and nobody has to approve it.
+            apply(run, schemas, complete = true, engine, ImportContent.EVERYTHING)
         }
     }
 
@@ -208,32 +214,44 @@ class SyncService(
     }
 
     /** `400` when [request] could not become the new [engine] database [name], for a caller that has to create it first. */
-    fun requireImportable(request: SchemaDocumentRequest, name: String, engine: DatabaseEngine) = try {
+    fun requireImportable(request: SchemaDocumentRequest, name: String, engine: DatabaseEngine, brings: ImportContent) = try {
         validateSchemaDocument(request.schemas)
         val nothing = StoredAsset(0u, AssetKind.DATABASE, null, name, AssetState.ACTIVE, 0, Structure())
-        planSync(StoredCatalog(nothing, emptyList(), emptyMap(), emptyList()), request.schemas, request.complete, engine)
+        planSync(StoredCatalog(nothing, emptyList(), emptyMap(), emptyList()), request.schemas, request.complete, engine, brings)
         Unit
     } catch (e: ConnectorException) {
         throw BadRequestException(e.detail ?: INVALID_SCHEMA_DOCUMENT, e)
     }
 
-    /** Imports a document to the end and returns the finished run; `400` when the document contradicts itself. */
-    suspend fun importDocument(databaseId: UInt, request: SchemaDocumentRequest, startedBy: UInt): SyncRunDetail? {
+    /**
+     * Imports a document to the end and returns the finished run; `400` when the document contradicts itself, whatever [brings]. The
+     * caller says what the import may bring: the one that brings everything is for those who may enter it unreviewed. With
+     * [refuseConnection] the run is claimed under the database's row and a database that has a connection is `409` (`requireNoConnection`).
+     */
+    suspend fun importDocument(
+        databaseId: UInt,
+        request: SchemaDocumentRequest,
+        startedBy: UInt,
+        brings: ImportContent,
+        refuseConnection: Boolean,
+    ): ImportedDocument? {
         val engine = databases.read(databaseId)?.engine ?: return null
         acquirePermit()
         try {
-            val run = Run(insertRun(databaseId, SyncSource.DOCUMENT, request.preview, startedBy), databaseId, request.preview, startedBy)
+            val id = insertRun(databaseId, SyncSource.DOCUMENT, request.preview, startedBy, refuseConnection = refuseConnection)
+            val run = Run(id, databaseId, request.preview, startedBy)
+            var leftOut = LeftOut()
             val problem = finishing(run) {
                 withTimeout(importTimeout) {
                     validateSchemaDocument(request.schemas)
-                    apply(run, request.schemas, request.complete, engine)
+                    leftOut = apply(run, request.schemas, request.complete, engine, brings)
                 }
             }
             val detail = checkNotNull(detail(databaseId, run.id)) { "run ${run.id} must exist" }
             if (problem == ConnectionProblem.INVALID_DOCUMENT || problem == ConnectionProblem.TOO_LARGE) {
                 throw BadRequestException(detail.run.problemDetail ?: INVALID_SCHEMA_DOCUMENT)
             }
-            return detail
+            return ImportedDocument(detail, leftOut)
         } finally {
             permits.release()
         }
@@ -252,6 +270,7 @@ class SyncService(
         preview: Boolean,
         startedBy: UInt,
         scheduled: Boolean = false,
+        refuseConnection: Boolean = false,
     ) = withContext(NonCancellable) {
         val now = System.currentTimeMillis()
         suspendTransaction(database) {
@@ -266,6 +285,7 @@ class SyncService(
         }
         translatingFailures({ if (it.isUniqueViolation()) ConflictException(SYNC_RUNNING) else null }) {
             suspendTransaction(database) {
+                if (refuseConnection) requireNoConnection(databaseId)
                 SyncRuns.insert {
                     it[SyncRuns.databaseId] = databaseId
                     it[importSource] = source
@@ -283,10 +303,16 @@ class SyncService(
     }
 
     /** Plans and writes in one transaction that also closes the run, so a run that says SUCCEEDED is exactly what is stored. */
-    private suspend fun apply(run: Run, schemas: List<SchemaSnapshot>, complete: Boolean, engine: DatabaseEngine) = planning.withLock {
+    private suspend fun apply(
+        run: Run,
+        schemas: List<SchemaSnapshot>,
+        complete: Boolean,
+        engine: DatabaseEngine,
+        brings: ImportContent,
+    ): LeftOut = planning.withLock {
         suspendTransaction(database) {
             if (!lockDatabase(run.databaseId)) throw NotFoundException("Database not found")
-            val plan = planSync(loadStoredCatalog(run.databaseId), schemas, complete, engine)
+            val plan = planSync(loadStoredCatalog(run.databaseId, brings), schemas, complete, engine, brings)
             if (!run.preview) SyncWriter(run.databaseId, run.startedBy).write(plan)
             SyncRuns.update({ SyncRuns.id eq run.id }) {
                 it[status] = SyncStatus.SUCCEEDED
@@ -297,6 +323,7 @@ class SyncService(
             }
             if (!run.preview) noteRecovery(run.databaseId)
             if (run.scheduled && plan.changesTotal == 0) forgetQuietRuns(run.databaseId, before = run.id)
+            plan.leftOut
         }
     }
 
@@ -315,8 +342,13 @@ class SyncService(
             e.problem to e.detail
         } catch (_: TimeoutCancellationException) {
             ConnectionProblem.TIMED_OUT to null
+        } catch (e: CertificatesUnreadable) {
+            // No server was contacted, and not for a want of anything it said: the certificates it was to be checked against are gone.
+            ConnectionProblem.TLS_FAILED to e.message
+        } catch (_: PasswordUnreadable) {
+            // Nobody enters a password while a schedule runs: one that can no longer be read is found out here, and said as it is.
+            ConnectionProblem.PASSWORD_UNREADABLE to null
         } catch (e: ConflictException) {
-            // Nobody enters a password while a schedule runs: one that can no longer be read is found out here.
             ConnectionProblem.AUTHENTICATION_FAILED to e.message
         } catch (e: CancellationException) {
             fail(run, ConnectionProblem.INTERRUPTED, null)

@@ -11,7 +11,7 @@ info:
     Authorization model: every user is implicitly a regular user; additional global roles
     (`ADMIN`) are carried as the `roles` array and only ever ADD privileges on top of that
     baseline. ADMIN owns the `/users` surface, database connections and syncs, the
-    classification registry and the integration clients. The catalog itself is a shared
+    classification registry, the list of owners and the integration clients. The catalog itself is a shared
     workspace: any authenticated user may read it and annotate it.
 
     All error responses use RFC 7807 `application/problem+json` (`ProblemDetail`).
@@ -33,10 +33,16 @@ tags:
     description: Databases, schemas, tables and columns, and what is known about them.
   - name: links
     description: References, lineage and duplicates between tables and columns.
+  - name: toadie
+    description: What people say ties a database, schema or table to an entity of Toadie.
   - name: classifications
     description: The administrator-curated vocabulary for categorising data.
+  - name: owners
+    description: The administrator-kept list of teams that answer for databases, schemas and tables.
   - name: query
     description: The catalog query language and saved queries.
+  - name: suggestions
+    description: What agents propose about the catalog, waiting for a person.
   - name: auth
   - name: users
   - name: integration-clients
@@ -92,6 +98,9 @@ paths:
       description: |
         ADMIN only. A database starts empty: its schema arrives with the first import, from its `connection`
         (PostgreSQL, ClickHouse, MySQL and MariaDB) or from a document. The password is encrypted at rest and never returned.
+        `400` for a ClickHouse connection with neither `tls` `VERIFIED` nor `passwordToUnverifiedServer`: ClickHouse gets the
+        password with every request. `400` for `trustedCertificates` that hold anything but certificates; a private key is refused
+        and stored nowhere.
       requestBody:
         required: true
         content:
@@ -137,8 +146,24 @@ paths:
       description: |
         ADMIN only. The engine is immutable. A `connection` without `password` keeps the stored password, but only
         while host, port and username stay the same and `tls` does not get weaker: otherwise the password is needed
-        again, so a stored one is never sent to a server it was not entered for, nor with less protection.
-        `connection: null` forgets the connection. `409` when the name is taken, or when host, port or database name
+        again, so a stored one is never sent to a server it was not entered for, nor with less protection, nor to a server
+        whose certificate is not checked when `passwordToUnverifiedServer` is switched on by this request. `400` for a
+        ClickHouse connection with neither `tls` `VERIFIED` nor `passwordToUnverifiedServer`: ClickHouse gets the password
+        with every request; except that a connection stored exactly so (the same `tls`, no word, from before the word existed)
+        may be saved as it is, and is not connected to. `passwordToUnverifiedServer` is stored as `false` where it means nothing:
+        with `VERIFIED`, and for MySQL and MariaDB with `DISABLED`. `trustedCertificates` is another thing that has to be
+        entered with the password again when it would let the stored password reach a server it could not reach before: a
+        certificate is added or replaced, or the last one is removed while `tls` stays `VERIFIED`. Removing one of several, or
+        sending the same ones in another order, keeps the password; so does any change while the stored connection already
+        had `passwordToUnverifiedServer` switched on. The `400` that refuses it is audited. The stored password is sealed with
+        everything that decides where it may go (engine, host, port, username, `tls`, the permission and the certificates):
+        where a change keeps the password (more `tls`, the permission off, one of several certificates less), it is written
+        again under the seal of what is stored. One that cannot be opened any more (`passwordUnreadable` on the connection) is
+        not kept past such a change: the `400` says `password is required` and the password has to be sent; a rename or a
+        change of the schedule alone keeps it as it is. A stored password that does not open by the connection as it is, but
+        opens under exactly the settings sent, was stored for them (the connection was changed outside Hypatia and is set
+        back) and is kept. `400` too for a host or username that holds a line break. `400` for `trustedCertificates`
+        that hold anything but certificates; a private key is refused and stored nowhere. `connection: null` forgets the connection. `409` when the name is taken, or when host, port or database name
         change while an import runs.
       requestBody:
         required: true
@@ -178,9 +203,15 @@ paths:
       summary: Try the stored connection
       description: |
         ADMIN only. Connects with the stored connection, reads the server version and the importable schemas, and
-        disconnects. A server that cannot be reached or refuses is a `200` with `ok: false` and a `problem`.
+        disconnects. A server that cannot be reached or refuses is a `200` with `ok: false` and a `problem`. A server that
+        wants the password itself, with a certificate that was not checked, is `PASSWORD_WITHHELD`: nothing is sent to it
+        unless the connection's `passwordToUnverifiedServer` says so.
         `409` when the database has no connection, or its stored password can no longer be read and has to be entered
-        again.
+        again (problem type `urn:hypatia:connection-password-unreadable`; audited as `database.connection_unreadable`, reason
+        `password`), or (with
+        `tls` `VERIFIED`) its stored `trustedCertificates` can no longer be read (problem type
+        `urn:hypatia:trusted-certificates-unreadable`; audited with reason `certificates`): nothing is connected to and they have to
+        be entered again.
       responses:
         '200':
           description: The outcome
@@ -226,7 +257,10 @@ paths:
         database's system catalog only, never a table's rows. `preview: true` computes the changes and applies none.
         Metadata entered in Hypatia is never changed by an import: what disappeared from the database is marked
         removed and keeps its metadata, and a renamed table or column keeps it too. `409` when the database has
-        no connection, its stored password can no longer be read, or an import of it is already running.
+        no connection, its stored password can no longer be read (problem type `urn:hypatia:connection-password-unreadable`;
+        audited as `database.connection_unreadable`; a run that only finds that out later ends as `PASSWORD_UNREADABLE`), its
+        stored `trustedCertificates` can no longer be read (problem type `urn:hypatia:trusted-certificates-unreadable`, with
+        `tls` `VERIFIED`; a run that only finds that out later ends as `TLS_FAILED`), or an import of it is already running.
       requestBody:
         required: true
         content:
@@ -308,7 +342,7 @@ paths:
       operationId: listAssets
       summary: List schemas, tables or columns
       description: |
-        A page of one kind of asset, filtered. All filters combine with AND; a repeated `classification` means any
+        A page of one kind of asset, filtered. All filters combine with AND; a repeated `classification` or `owner` means any
         of them. Sortable: `id`, `name`, `path`, `position`, `rowEstimate`, `dataType`, `byteLength`, `annotatedAt`;
         by `path` by default.
       parameters:
@@ -331,6 +365,8 @@ paths:
           schema: { type: integer, format: int32, minimum: 0 }
         - $ref: '#/components/parameters/ClassificationFilter'
         - $ref: '#/components/parameters/UnclassifiedFilter'
+        - $ref: '#/components/parameters/OwnerFilter'
+        - $ref: '#/components/parameters/UnownedFilter'
         - $ref: '#/components/parameters/OriginFilter'
         - $ref: '#/components/parameters/DescribedFilter'
         - $ref: '#/components/parameters/TableTypeFilter'
@@ -359,8 +395,9 @@ paths:
       operationId: bulkUpdateAssetMetadata
       summary: Classify many assets at once
       description: |
-        Any authenticated user. Adds and removes classifications and, when given, sets the origin on up to 500
-        assets in one transaction. Assets that already match are counted as unchanged.
+        Any authenticated user. Adds and removes classifications and, when given, sets the origin and the owner on up to 500
+        assets in one transaction. Assets that already match are counted as unchanged. `ownerId` and `clearOwner` together are
+        `400`, and so is `ownerId` among columns, which have no owner of their own; clearing the owner of a column changes nothing.
       requestBody:
         required: true
         content:
@@ -403,9 +440,10 @@ paths:
       operationId: updateAssetMetadata
       summary: Replace an asset's metadata
       description: |
-        Any authenticated user. Replaces description, origin and own classifications as a whole. `revision` must be
+        Any authenticated user. Replaces description, origin, own classifications and owner as a whole. `revision` must be
         the one the caller read: if somebody saved in between, the answer is `409` and nothing changes. A save
-        that changes nothing records no history.
+        that changes nothing records no history. An owner is for a database, schema or table: on a column, or one that is
+        not in the list, the answer is `400`.
       requestBody:
         required: true
         content:
@@ -584,6 +622,147 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/toadie:
+    get:
+      tags: [toadie]
+      operationId: getToadie
+      summary: Where links into Toadie start
+      description: |
+        Any authenticated user. `browserUrl` is the address of Toadie that the deployment says its links start at
+        (`TOADIE_BROWSER_URL`: absolute http or https, no user info, query, fragment or trailing slash), or null where it says
+        none. It is only ever drawn as a link and never fetched: Hypatia does not call Toadie. References can be read and
+        written whether or not it is set; only the page that shows them hides.
+      responses:
+        '200':
+          description: The address, or null
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ToadieSettings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/assets/{id}/toadie-references:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [toadie]
+      operationId: listAssetToadieReferences
+      summary: The references of an asset to entities of Toadie
+      description: |
+        Any authenticated user. What the asset says itself and what is said above it: its table, its schema and its database.
+        References add up on the way down, as classifications do, and each says the asset it is said on (`asset`, with
+        `inherited` true when it is not the one asked about). Own ones first, then by level from the table up, then oldest
+        first. A column has none of its own and shows those above it. At most 50 per asset, so at most 150 in all
+        (a table's own, its schema's and its database's; a column's table, schema and database).
+      responses:
+        '200':
+          description: The references
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ToadieReferenceList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [toadie]
+      operationId: createAssetToadieReference
+      summary: Say that an asset is the same as, or is used by, an entity of Toadie
+      description: |
+        Any authenticated user. On a database, schema or table: `400` for a column and for an asset that its database no longer
+        has (the same rule as for adding a link). The `blueprint` and the `identifier` of the entity are two separate values and
+        are kept exactly as given; Hypatia does not look the entity up, and nothing in Toadie changes. `409` for the same kind,
+        blueprint and identifier (both compared without case) on the same asset, and for a 51st reference of its own.
+        Leaves a `REFERENCE_ADDED` line in the history of the asset and does not change its revision. An import never touches it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ToadieReferenceRequest' }
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL of the new reference
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ToadieReferenceResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/toadie-references:
+    get:
+      tags: [toadie]
+      operationId: listToadieReferences
+      summary: What is linked to one entity of Toadie
+      description: |
+        Any authenticated user. The reverse of the references of an asset, and what the page that Toadie opens
+        (`/toadie/{blueprint}/{identifier}` in the app) reads: the databases, schemas and tables that are said to be the same as, or
+        used by, the entity. Only where the reference is said, not everything below it. Both keys are required (a blank or missing
+        one, or one longer than the contract allows, is `400`) and are two separate values; both compare without case
+        (PostgreSQL's `lower`, as the unique index of the references does). Nothing linked is an empty page, never `404`: "not
+        linked yet" is an answer, and so is an entity Toadie has never heard of. Assets that an import found gone
+        (`state` REMOVED) are included and marked. Ordered by kind (`SAME` before `USED_BY`), then by the path of the asset;
+        there is no `sort`.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: blueprint
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 100 }
+          description: The blueprint of the entity in Toadie.
+        - name: identifier
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 200 }
+          description: The identifier of the entity in Toadie. A value, never a path segment, so that a slash or a plus survives.
+      responses:
+        '200':
+          description: A page of the references to the entity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ToadieMatchPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/toadie-references/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [toadie]
+      operationId: getToadieReference
+      summary: Get one reference
+      responses:
+        '200':
+          description: The reference, with the asset it is said on
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ToadieReferenceResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    delete:
+      tags: [toadie]
+      operationId: deleteToadieReference
+      summary: Take a reference away
+      description: |
+        Any authenticated user; it is deleted for good and leaves a `REFERENCE_REMOVED` line in the history of its asset. Allowed
+        for an asset that its database no longer has. There is no update: remove it and add it again.
+      responses:
+        '204': { description: Removed }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/classifications:
     get:
       tags: [classifications]
@@ -673,6 +852,95 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/owners:
+    get:
+      tags: [owners]
+      operationId: listOwners
+      summary: List the owners
+      description: Any authenticated user. The whole list (at most 500), by name.
+      responses:
+        '200':
+          description: The owners
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [owners]
+      operationId: createOwner
+      summary: Add an owner
+      description: ADMIN only. `409` when the list already holds 500 owners, or the key or name is taken.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerRequest' }
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL of the new owner
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/owners/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [owners]
+      operationId: getOwner
+      summary: Get one owner
+      responses:
+        '200':
+          description: The owner
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [owners]
+      operationId: updateOwner
+      summary: Replace an owner
+      description: ADMIN only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerRequest' }
+      responses:
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    delete:
+      tags: [owners]
+      operationId: deleteOwner
+      summary: Delete an owner
+      description: ADMIN only. `409` while any asset has it.
+      responses:
+        '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/graph:
     get:
       tags: [catalog]
@@ -712,6 +980,8 @@ paths:
         - $ref: '#/components/parameters/SchemaIdFilter'
         - $ref: '#/components/parameters/ClassificationFilter'
         - $ref: '#/components/parameters/UnclassifiedFilter'
+        - $ref: '#/components/parameters/OwnerFilter'
+        - $ref: '#/components/parameters/UnownedFilter'
         - $ref: '#/components/parameters/OriginFilter'
         - $ref: '#/components/parameters/DescribedFilter'
         - $ref: '#/components/parameters/TableTypeFilter'
@@ -889,6 +1159,244 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/suggestions:
+    get:
+      tags: [suggestions]
+      operationId: listSuggestions
+      summary: List what agents suggested
+      description: |
+        A page of suggestions, any signed-in person may read it. A suggestion is one proposed fact about one asset (a
+        description, an origin, an origin note, a classification added or removed, a link added or removed); it is not part
+        of the asset's metadata until a person approves it, and nothing else in the API shows it. Integration keys cannot
+        call this endpoint.
+
+        Only `PENDING` suggestions are listed unless `status` says otherwise. For a pending one, `condition` says whether
+        it could be approved now; it is computed from the catalog on every read, never stored. All filters combine with
+        AND. Sortable: `path` (by the asset's place, database down to column, then by what is suggested about it; the
+        default), `id`, `createdAt` (when the fact was FIRST suggested: a correction of a key's own waiting suggestion keeps it, only taking one back and suggesting
+        again starts it afresh), `decidedAt`; filterable: `status`, `kind`, `condition` (pending only, `400` with another `status`), `databaseId`,
+        `schemaId` (the schema or anything under it), `tableId` (the table or its columns), `assetId` (the asset, or the
+        other end of a suggested link), `classification` (a key), `clientId` (the key that suggested), and `q`, a case- and
+        diacritics-insensitive substring of the asset's name or of the suggested text.
+
+        `databaseId`, `schemaId` and `tableId` judge the asset the suggestion is about (for a link, its source); only
+        `assetId` finds a suggested link by either end. A suggestion whose asset left the catalog with its database is in
+        no answer, whatever its status.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Sort'
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/SuggestionStatus' }
+          description: Defaults to `PENDING`.
+        - name: kind
+          in: query
+          schema: { $ref: '#/components/schemas/SuggestionKind' }
+        - name: condition
+          in: query
+          schema: { $ref: '#/components/schemas/SuggestionCondition' }
+          description: Only pending suggestions are judged, so another `status` with it is `400`.
+        - name: databaseId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: The database of the asset the suggestion is about; for a link, of its source.
+        - name: schemaId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: The asset id of a schema; matches suggestions about it and about anything under it (for a link, its source).
+        - name: tableId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: The asset id of a table; matches suggestions about the table and about its columns (for a link, its source).
+        - name: assetId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: Matches suggestions about this asset and suggested links that end at it, the only filter that finds a link by its target.
+        - name: classification
+          in: query
+          schema: { type: string, maxLength: 63 }
+          description: The key of a classification; matches the suggestions to add or remove it.
+        - name: clientId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: The integration client (key) that suggested.
+        - $ref: '#/components/parameters/SuggestionSearch'
+      responses:
+        '200':
+          description: A page of suggestions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuggestionPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/suggestions/reject:
+    post:
+      tags: [suggestions]
+      operationId: rejectSuggestions
+      summary: Reject suggestions
+      description: |
+        Any signed-in person; an integration key cannot call this endpoint. Rejects up to 500 pending suggestions in one
+        transaction with one optional reason. Rejecting changes nothing in the catalog: no metadata, no revision, no
+        history. The agent that suggested the same thing again is refused with this reason (the same asset, the same fact
+        and the same content, whichever key suggests it; the content of a link is its kind, ends, action and transformation,
+        never its note), unless a person approved that content after this rejection: the newest decision wins. Two texts are
+        the same content when they look the same: equal after Unicode normalization (NFC), with every run of white space
+        taken as one space and U+200C and U+200D left out.
+
+        Until a person approves that content again, a pending suggestion of another key that has it is `REJECTED_BEFORE`:
+        a bulk approval skips it, and `approveSuggestion` refuses it unless `force` is sent.
+
+        A partial outcome is a `200` that lists what was skipped, never an error: a suggestion that is no longer pending
+        must not fail the rest of a batch. `NOT_PENDING` covers a suggestion that was decided, taken back, replaced or
+        closed, one whose asset left the catalog with its database, and an id that never existed; the answer does not say
+        which. The reason is one line; it is trimmed and a blank one is none. It is shown to the agent, so it must not
+        contain an invisible or direction-changing character (the bidirectional controls U+202A-202E, U+2066-2069, U+200E, U+200F
+        and U+061C; U+200B, U+2060-2064, U+FEFF, U+180E and U+00AD; U+2028 and U+2029; the tag characters U+E0000-E007F; U+FFF9-FFFB):
+        `400`, which names the field and the code point and never the text. U+200C and U+200D are allowed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuggestionRejectRequest' }
+      responses:
+        '200':
+          description: Decided, with what was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuggestionDecisionResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/suggestions/approve:
+    post:
+      tags: [suggestions]
+      operationId: approveSuggestions
+      summary: Approve suggestions
+      description: |
+        Any signed-in person; an integration key cannot call this endpoint. Approves up to 500 pending suggestions in one
+        transaction: what an agent proposed becomes the catalog's metadata, as if the approver had typed it (the approver is
+        the author of the entry, `annotatedByName`), and the asset's history says it came from a suggestion: the
+        `METADATA_CHANGED` event carries `suggestedBy`, display text naming the keys whose suggestions it applied. Suggestions about one asset are applied together, as one change with one history event and one revision.
+        A suggested link is entered as if the approver had entered it (`createdByName`, provenance `USER`, never the agent's), or
+        taken away as if they had deleted it; both of its ends get the `LINK_ADDED` or `LINK_REMOVED` event, which also carries
+        `suggestedBy`, and no revision changes. Suggestions that make the same link (two keys that suggested the same edge, or the
+        removal of the same link) make it once, and all of them are approved. An edge that somebody entered between the check and the
+        write (another approval of it, a link made by hand) is not an error: its rows are approved, nothing is written for it, and it
+        is not counted in `changed`.
+
+        Only a suggestion whose `condition` is `OK` is applied. One that is `ALREADY_SO` is marked approved and changes
+        nothing (no event, no revision). Every other one is left pending and reported in `skipped` with its reason: a
+        bulk approval never overwrites what somebody changed since, never overrides what a person rejected before
+        (`REJECTED_BEFORE`: the same content, by any key, with no approval of it since), and never picks between two keys'
+        rival suggestions.
+        The condition is judged after the locks of the write are taken, so a suggestion that is `OK` here is the one that
+        is applied. Rows of one request are judged against the catalog as it is, not as the request would leave it: two
+        rival suggestions (the same fact, another action or value) sent together are both `RIVAL`, while two keys that suggest the
+        same content are no rivals and are both approved, as one change; `ALREADY_SO` is judged before `RIVAL`, so of two
+        contradicting suggestions the one that is already so is marked approved and the other, once the first is no longer
+        pending, is judged on its own; `CHANGED_SINCE` and `REJECTED_BEFORE` are judged before `RIVAL`; two classifications that together would pass the limit of 50
+        per asset are applied one by one, removals first and then additions in the order of their ids, and the ones that
+        do not fit are `LIMIT`. Each id counts once. `changed` counts an asset once when the approval gave it a history line:
+        its metadata changed (one event, one revision), or it is an end of a link that was added or removed (one event per link
+        and no revision), so a link counts for both of its ends.
+
+        A partial outcome is a `200` that lists what was skipped, never an error. `NOT_PENDING` covers a suggestion that
+        was decided, taken back, replaced or closed, one whose asset left the catalog with its database, and an id that
+        never existed; the answer does not say which. A person who has seen
+        what is there can approve one suggestion over it, or with another value, with `approveSuggestion`.
+        The newest decision wins: content that was rejected and later approved is no longer refused to an agent that
+        suggests it again (see `rejectSuggestions` for the other order).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuggestionApproveRequest' }
+      responses:
+        '200':
+          description: Decided, with what was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuggestionDecisionResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/suggestions/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [suggestions]
+      operationId: approveSuggestion
+      summary: Approve one suggestion, edited or over a newer value
+      description: |
+        Any signed-in person; an integration key cannot call this endpoint. What `approveSuggestions` cannot do, one suggestion
+        at a time: the person may change the value first, and may approve over what somebody wrote since. Everything else is
+        as there: what is approved becomes the catalog's metadata as if the approver had typed it (they are the author), the
+        asset's history carries `suggestedBy`, the locks are the same and the condition is judged under them. Success is `204`.
+
+        **The edit.** An absent field keeps what the agent suggested, and so does `null`. `text` is for a description or an origin
+        note and is judged as when typed by hand (the limits, no control characters); a blank `text` is `400`, because clearing
+        a field is for an agent to suggest and for a person to reject. `origin` is for an origin. A field that does not fit the
+        suggestion's kind is `400`: a classification takes none, a link takes only a `transformation`, and only a link to add of
+        kind `DERIVED_FROM` (its note, and a link to remove, take none). A value equal to the agent's is no edit. The suggestion keeps what the agent suggested and its `edited`
+        becomes true only when the value applied is another; the asset's history line then also has `suggestionEdited`. A value the
+        catalog already says is approved and changes nothing (no history, no revision), also over a newer value or a rival; an agent's
+        value that is already so, replaced by an edit of the person's, is `CHANGED_SINCE`.
+
+        **`revision`** is the asset's revision as the person saw it (`assetRevision` of the suggestion, `revision` of the asset). One
+        that is sent is always checked, with or without `force`: if it is not the asset's any more the answer is `409` and nothing
+        changes. **Without `force`** only a suggestion whose condition is `OK` is applied, and one that is `ALREADY_SO` is marked
+        approved and changes nothing; every other condition is `409`. **With `force`** (which needs `revision`: `400` without it) a
+        person approves over `CHANGED_SINCE`, `REJECTED_BEFORE` (a person said no to this content before; approving it is the
+        newest decision), `RIVAL` (the other suggestion stays pending and is then judged on its own, usually
+        `CHANGED_SINCE`) and, for what is not a link, `ASSET_REMOVED` (the metadata of a removed asset is kept like any other), so
+        a person overwrites only what they have seen. `force` never carries over `CLASSIFICATION_GONE`, the limit of 50
+        classifications of an asset, an end of a link that is no longer in its database (`ASSET_REMOVED` for a link), a suggestion
+        that is not pending, or an asset that is DELETED (`404`). A link is applied as `approveSuggestions` applies it. A `revision` that
+        is sent is checked against the link's source like any other (a link takes no revision itself). A link that is `ALREADY_SO`
+        is approved with nothing written and without `edited`; one whose transformation the person changed is `409`
+        (`already-so`) instead, because a suggestion never changes a link that exists and approving would drop what they asked
+        for. The same holds when somebody entered the edge between the check and the write.
+
+        **The order of the answers**, each before the next: `400` for a request wrong on its face (`force` without `revision`, a
+        blank or malformed `text`); `404` (no such suggestion, one that was replaced or taken back, or one about an asset that is
+        DELETED, all alike whatever the body); `409` not pending (decided already); `400` for an edit that does not fit the kind;
+        `409` for what `force` cannot pass (classification gone, limit; for a link also a link that is there already when the
+        person changed its transformation, `already-so`); `409` revision changed; `409` for the conditions `force`
+        passes (for a link: `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL`; `ASSET_REMOVED` it cannot pass). An edit of the
+        person does not lift `REJECTED_BEFORE`: what was rejected is the agent's content. The problem `type` of a `409` names which, see the response.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuggestionApproveOneRequest' }
+      responses:
+        '204': { description: Approved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: |
+            The suggestion cannot be approved as asked; nothing changed. The problem `type` is one of
+            `urn:hypatia:suggestion-not-pending` (decided already), `urn:hypatia:suggestion-changed-since`,
+            `urn:hypatia:suggestion-rejected-before`, `urn:hypatia:suggestion-rival`, `urn:hypatia:suggestion-asset-removed` (these
+            four can be approved with `force`, the last not for a link),
+            `urn:hypatia:suggestion-classification-gone`, `urn:hypatia:suggestion-limit` (the asset would have more than 50
+            classifications), `urn:hypatia:suggestion-already-so` (a link that is there already, approved with another
+            transformation: change the link directly) or
+            `urn:hypatia:suggestion-revision-changed` (a `revision` that is not the asset's any more).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/integration-clients:
     get:
       tags: [integration-clients]
@@ -896,8 +1404,8 @@ paths:
       summary: List integration clients
       description: |
         Lists a page of integration clients — the technical identities holding API keys for the
-        MCP endpoint `POST /integration/mcp`. A key's immutable `scope` (`read` or `write`) decides
-        whether the MCP write tools are available. ADMIN only, reads included. Uses the standard page envelope, ordered by id
+        MCP endpoint `POST /integration/mcp`. A key's immutable `scope` (`read`, `write` or `trusted`) decides
+        whether the MCP write tools are available and whether what they enter waits for approval. ADMIN only, reads included. Uses the standard page envelope, ordered by id
         ascending by default (only `id` is sortable; `-id` reverses the order). Revoked clients stay listed (`revoked: true`) as the audit
         trail; keys themselves are never returned (only the one-time create response carries
         the plaintext key). Every client also owns its own service account (never listed under
@@ -930,7 +1438,7 @@ paths:
         characters, 256 bits) and returns it EXACTLY ONCE in this response — only its SHA-256
         digest is stored, so the key cannot be retrieved again (the key is returned only here). The name is a trimmed single-line label (≤ 100
         characters, control characters rejected). The key's `scope` defaults to `read` and is
-        immutable — rotate by creating a new client. Every client, regardless of scope, is also
+        immutable — rotate by creating a new client; it says what the key may do, never who may approve: no key can, whatever its scope. Every client, regardless of scope, is also
         given its own service account (never listed under `/users`) so a write made
         through the client carries an ordinary `created_by`.
       requestBody:
@@ -951,7 +1459,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/IntegrationClientCreateResponse'
         '400':
-          description: Validation error (blank or over-long name, control characters)
+          description: Validation error (blank or over-long name, control or invisible characters)
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/ProblemDetail' }
@@ -1756,6 +2264,11 @@ components:
       description: |
         Case- and diacritics-insensitive substring of the name. Words separated by spaces must all occur, each in
         the name or the description.
+    SuggestionSearch:
+      name: q
+      in: query
+      schema: { type: string, maxLength: 200 }
+      description: Case- and diacritics-insensitive substring of the asset's name or of the suggested text.
     DatabaseIdFilter:
       name: databaseId
       in: query
@@ -1779,6 +2292,20 @@ components:
       in: query
       schema: { type: boolean, default: false }
       description: Only assets with no classification, neither their own, inherited, nor (for a table) its columns'.
+    OwnerFilter:
+      name: owner
+      in: query
+      style: form
+      explode: true
+      schema: { type: array, maxItems: 50, items: { type: string, maxLength: 63 } }
+      description: |
+        Owner keys, any of them. An asset matches by the owner in effect: its own, else the nearest above it (table, schema,
+        database), which replaces the ones further up; a column has its table's. A key no owner has matches nothing.
+    UnownedFilter:
+      name: unowned
+      in: query
+      schema: { type: boolean, default: false }
+      description: Only assets with no owner in effect. With `owner` nothing matches.
     OriginFilter:
       name: origin
       in: query
@@ -1892,17 +2419,31 @@ components:
       enum: [CONFIDENTIALITY, REGULATION, OTHER]
     TlsMode:
       type: string
-      description: REQUIRED encrypts without checking the certificate; VERIFIED also checks certificate and host name.
+      description: |
+        REQUIRED encrypts without checking the certificate; VERIFIED also checks certificate and host name, and a refusal says why
+        (see `ConnectionProblem`). Only a server whose certificate was checked is handed the password as it is, unless the
+        connection says otherwise (`passwordToUnverifiedServer`). With `trustedCertificates` only a server that one of them
+        vouches for is accepted; without them, the certificates the installation trusts by default.
       enum: [DISABLED, REQUIRED, VERIFIED]
     ConnectionProblem:
       type: string
-      description: Why a database could not be read. The driver's own text is never returned.
-      enum: [UNREACHABLE, TLS_FAILED, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE, INVALID_DOCUMENT, INTERRUPTED, FAILED]
+      description: |
+        Why a database could not be read. The driver's own text is never returned. `PASSWORD_WITHHELD`: the server asked for the
+        password itself and not a proof of it, and nothing shows that it is the right server, so Hypatia did not send it (see
+        `passwordToUnverifiedServer`). With `tls` `VERIFIED` a refused certificate says why: `CERTIFICATE_NOT_TRUSTED` (nobody
+        that is trusted vouches for it), `CERTIFICATE_OTHER_HOST` (it is for another host name than the connection's; an IP
+        address has to be among its alternative names) and `CERTIFICATE_EXPIRED` (a certificate the server presents, or one that was
+        given for the connection to vouch for it, has expired or is not valid yet; the dates of an authority that only the JVM trusts
+        are not looked at). Nothing is sent to a server whose certificate was refused. `TLS_FAILED` is every other failure to set
+        up the encrypted connection. `PASSWORD_UNREADABLE`: the stored password can no longer be opened (an older version stored it, it was stored for another
+        server, account or protection than the connection has now, or with another key) and has to be entered again; nothing
+        was connected to.
+      enum: [UNREACHABLE, TLS_FAILED, CERTIFICATE_NOT_TRUSTED, CERTIFICATE_OTHER_HOST, CERTIFICATE_EXPIRED, PASSWORD_WITHHELD, PASSWORD_UNREADABLE, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE, INVALID_DOCUMENT, INTERRUPTED, FAILED]
     ConnectionProblemOrNull:
       type: string
       nullable: true
       description: '`ConnectionProblem`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.'
-      enum: [UNREACHABLE, TLS_FAILED, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE, INVALID_DOCUMENT, INTERRUPTED, FAILED, null]
+      enum: [UNREACHABLE, TLS_FAILED, CERTIFICATE_NOT_TRUSTED, CERTIFICATE_OTHER_HOST, CERTIFICATE_EXPIRED, PASSWORD_WITHHELD, PASSWORD_UNREADABLE, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE, INVALID_DOCUMENT, INTERRUPTED, FAILED, null]
     DatabaseConnectionRequest:
       type: object
       required: [host, port, databaseName, username, tls]
@@ -1926,11 +2467,62 @@ components:
           nullable: true
           description: Absent, imports are only started by hand.
           allOf: [{ $ref: '#/components/schemas/ImportScheduleRequest' }]
+        passwordToUnverifiedServer:
+          type: boolean
+          default: false
+          description: |
+            An administrator's word that the password may be handed over to a server whose certificate was not checked: one
+            reached without TLS or with `tls` `REQUIRED`. Without it such a server only gets a proof that the password is known;
+            one that wants the password itself (MySQL 8's default sign-in, ClickHouse always) is refused with
+            `PASSWORD_WITHHELD`. Always stored as false with `tls` `VERIFIED`. Switching it on needs the password again.
+        trustedCertificates:
+          type: string
+          nullable: true
+          maxLength: 32768
+          description: |
+            PEM text with up to 8 certificates: the server's own, or those of the authority that issued it. With `tls` `VERIFIED` only a
+            server that one of them vouches for is accepted, the host name is still checked, and the certificates the installation
+            trusts by default no longer count for this connection. Absent or empty: the installation's own. Stored as none with any
+            other `tls`. Public data; a private key is a `400` and is stored nowhere, and so is text that, written the way Hypatia
+            keeps it (the same certificates in the same order, their lines broken), would be longer than the limit. Adding or replacing a certificate, or removing
+            the last one, needs the password again (see the operation).
     ImportScheduleRequest:
       type: object
       required: [everyHours]
       properties:
-        everyHours: { type: integer, minimum: 1, maximum: 168, description: 'Counted from the moment it is set: with 24, at about that time every day.' }
+        everyHours:
+          type: integer
+          minimum: 1
+          maximum: 168
+          description: |
+            The imports fall at `nextAt` and then every this many hours on the wall clock of `timeZone`: with 24 and a next import at
+            03:00, at 03:00 all year, whatever the clocks do. A time the clocks skip happens when they have moved on (02:30 on the night
+            they jump from 02:00 to 03:00 is 03:30, and the next day 02:30 again); one they repeat happens the first time it comes. An
+            hourly schedule therefore has one gap of two hours in autumn. Another value than the schedule has starts it anew (see
+            `nextAt`).
+        nextAt:
+          type: integer
+          format: int64
+          description: |
+            Epoch milliseconds: the moment of the next import, and the start of the times that follow it. At most 366 days ahead; one in
+            the past is a start too, and the next import is then the first of its times still ahead. Absent: a new schedule, or one with
+            another `everyHours`, starts one interval from now; otherwise the schedule keeps its times.
+
+            Sending back what was read (this time with the schedule's own `timeZone`) changes nothing and, while its owner is an
+            administrator, takes nothing over, also after the schedule has run since: the stored next import, or one of the schedule's
+            earlier times, is no change. (Saving the schedule of
+            an owner who is gone takes it over, as for any other save.) Any other time is a new start; a later one postpones. After
+            somebody else changed the times, the last save wins, as for every field of this operation; a client should send `nextAt`
+            only when a person has edited it.
+        timeZone:
+          type: string
+          maxLength: 64
+          description: |
+            An IANA region name, such as `Europe/Warsaw`, that the server knows (no offsets). The zone whose clock the times follow. Sent
+            together with `nextAt` and different from the schedule's (two names of one clock, such as `Asia/Calcutta` and `Asia/Kolkata`,
+            are not different), it makes a new start at that moment, even the stored next import: the same moment, counted by another
+            clock from then on. Without `nextAt` it is ignored and not checked. Absent: the schedule's own; UTC for a schedule that has
+            none yet, and for one whose zone the server no longer knows.
         mail:
           type: boolean
           default: false
@@ -1939,7 +2531,7 @@ components:
             sent by a deployment without email.
     ImportSchedule:
       type: object
-      required: [everyHours, mail, setByName, nextAt]
+      required: [everyHours, mail, setByName, nextAt, timeZone]
       properties:
         everyHours: { type: integer }
         mail: { type: boolean }
@@ -1949,7 +2541,8 @@ components:
           description: |
             Who set it: the imports run in their name and the emails go to them. Null when that account is gone or no longer an
             administrator's; nobody gets emails then, and the next administrator who saves the database takes the schedule over.
-        nextAt: { type: integer, format: int64 }
+        nextAt: { type: integer, format: int64, description: 'The next import, in epoch milliseconds.' }
+        timeZone: { type: string, description: 'The zone whose clock the imports follow, an IANA name. UTC for every schedule saved without one, those made before it could be chosen included.' }
     DatabaseRequest:
       type: object
       required: [name, engine]
@@ -1961,7 +2554,7 @@ components:
           allOf: [{ $ref: '#/components/schemas/DatabaseConnectionRequest' }]
     DatabaseConnection:
       type: object
-      required: [host, port, databaseName, username, hasPassword, tls, schemas, schedule]
+      required: [host, port, databaseName, username, hasPassword, tls, schemas, schedule, passwordToUnverifiedServer, trustedCertificates, passwordUnreadable, trustedCertificatesUnreadable]
       properties:
         host: { type: string }
         port: { type: integer }
@@ -1973,6 +2566,42 @@ components:
         schedule:
           nullable: true
           allOf: [{ $ref: '#/components/schemas/ImportSchedule' }]
+        passwordToUnverifiedServer: { type: boolean, description: 'See `DatabaseConnectionRequest`.' }
+        trustedCertificates:
+          type: array
+          maxItems: 8
+          items: { $ref: '#/components/schemas/TrustedCertificate' }
+          description: |
+            The certificates stored with the connection (none unless `tls` is `VERIFIED`), in the order they were given. A stored text
+            that can no longer be read, or a certificate in it that cannot be shown, shows as an empty list: see
+            `trustedCertificatesUnreadable` for the first, and the connection test and an import say what is wrong with it (`409`);
+            saving the connection anew with or without certificates asks for the password.
+        passwordUnreadable:
+          type: boolean
+          description: |
+            A connection has a host but its password can no longer be opened (or there is none): an older version stored it, it was
+            stored for another server, account or protection than the connection has now, or with another key. The connection
+            cannot be used until the password is entered again; renaming it and changing its schedule stay possible. The connection
+            may have been changed outside Hypatia, so what it points at is to be checked before the password is entered.
+        trustedCertificatesUnreadable:
+          type: boolean
+          description: |
+            With `tls` `VERIFIED`, the stored `trustedCertificates` are text that can no longer be read, so the list above is empty
+            although the connection was meant to have certificates of its own: it is not the installation's own that decide.
+            The connection cannot be used until the certificates are entered again, which also needs the password.
+    TrustedCertificate:
+      type: object
+      required: [pem, subject, issuer, notBefore, notAfter, sha256, authority, selfSigned, names]
+      properties:
+        pem: { type: string, description: 'The certificate as Hypatia stores it; send it back to keep it.' }
+        subject: { type: string, maxLength: 500 }
+        issuer: { type: string, maxLength: 500 }
+        notBefore: { type: integer, format: int64, description: Epoch milliseconds. }
+        notAfter: { type: integer, format: int64, description: 'Epoch milliseconds. Past it the certificate vouches for nobody.' }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$', description: 'SHA-256 of the DER form, as `openssl x509 -fingerprint -sha256` prints it, without colons, in lower case.' }
+        authority: { type: boolean, description: May sign other certificates. }
+        selfSigned: { type: boolean }
+        names: { type: array, maxItems: 50, items: { type: string }, description: The DNS names and IP addresses among its alternative names. }
     AssetCounts:
       type: object
       required: [schemas, tables, columns]
@@ -2188,6 +2817,27 @@ components:
         name: { type: string }
         category: { $ref: '#/components/schemas/ClassificationCategory' }
         color: { $ref: '#/components/schemas/ClassificationColor' }
+    OwnerRef:
+      type: object
+      required: [id, key, name, contact]
+      properties:
+        id: { type: integer, format: int32 }
+        key: { type: string }
+        name: { type: string }
+        contact: { type: string, nullable: true }
+    OwnerHolder:
+      type: object
+      required: [id, kind, name]
+      properties:
+        id: { type: integer, format: int32 }
+        kind: { $ref: '#/components/schemas/AssetKind' }
+        name: { type: string }
+    InheritedOwner:
+      type: object
+      required: [owner, from]
+      properties:
+        owner: { $ref: '#/components/schemas/OwnerRef' }
+        from: { allOf: [{ $ref: '#/components/schemas/OwnerHolder' }], description: The asset that has it. }
     ClassificationColor:
       type: string
       description: A Mantine palette name.
@@ -2206,7 +2856,7 @@ components:
         tableId: { type: integer, format: int32, nullable: true }
     AssetResponse:
       type: object
-      required: [id, kind, name, path, state, databaseId, databaseName, engine, schemaId, schemaName, tableId, tableName, parentId, position, childCount, comment, tableType, rowEstimate, dataType, typeName, byteLength, charLength, numericPrecision, numericScale, nullable, defaultExpression, generated, inPrimaryKey, inUnique, inForeignKey, inIndex, allowedValues, description, origin, originNote, annotatedAt, annotatedByName, revision, classifications, inheritedClassifications, columnClassifications]
+      required: [id, kind, name, path, state, databaseId, databaseName, engine, schemaId, schemaName, tableId, tableName, parentId, position, childCount, comment, tableType, rowEstimate, dataType, typeName, byteLength, charLength, numericPrecision, numericScale, nullable, defaultExpression, generated, inPrimaryKey, inUnique, inForeignKey, inIndex, allowedValues, description, origin, originNote, annotatedAt, annotatedByName, revision, classifications, inheritedClassifications, columnClassifications, owner, inheritedOwner]
       properties:
         id: { type: integer, format: int32 }
         kind: { $ref: '#/components/schemas/AssetKind' }
@@ -2255,6 +2905,11 @@ components:
         classifications: { type: array, items: { $ref: '#/components/schemas/ClassificationRef' }, description: The asset's own. }
         inheritedClassifications: { type: array, items: { $ref: '#/components/schemas/ClassificationRef' }, description: 'From its table, schema and database.' }
         columnClassifications: { type: array, items: { $ref: '#/components/schemas/ClassificationRef' }, description: 'For a table, those of its columns.' }
+        owner: { allOf: [{ $ref: '#/components/schemas/OwnerRef' }], nullable: true, description: The asset's own. A column has none. }
+        inheritedOwner:
+          allOf: [{ $ref: '#/components/schemas/InheritedOwner' }]
+          nullable: true
+          description: 'The nearest owner above the asset (table, schema, database), whether or not it has its own. In effect is `owner`, else this.'
     AssetPage:
       type: object
       required: [items, page, pageSize, total]
@@ -2294,13 +2949,14 @@ components:
         linkCounts: { $ref: '#/components/schemas/LinkCounts' }
     AssetMetadataRequest:
       type: object
-      required: [classificationIds, revision]
+      required: [classificationIds, revision, ownerId]
       properties:
         description: { type: string, nullable: true, maxLength: 10000, description: Markdown. }
         origin: { $ref: '#/components/schemas/DataOriginOrNull' }
         originNote: { type: string, nullable: true, maxLength: 2000, description: 'Where exactly: the form, the API, the job.' }
         classificationIds: { type: array, maxItems: 50, items: { type: integer, format: int32, minimum: 0 } }
         revision: { type: integer, format: int64 }
+        ownerId: { type: integer, format: int32, nullable: true, minimum: 0, description: 'The owner of a database, schema or table; null is none. Required, so that a client that does not know owners cannot clear one by leaving it out.' }
     AssetBulkMetadataRequest:
       type: object
       required: [assetIds]
@@ -2311,6 +2967,8 @@ components:
         origin:
           description: Absent leaves the origin alone.
           allOf: [{ $ref: '#/components/schemas/DataOriginOrNull' }]
+        ownerId: { type: integer, format: int32, nullable: true, minimum: 0, description: 'Sets this owner on a database, schema or table; absent or null leaves the owner alone.' }
+        clearOwner: { type: boolean, description: 'Takes away the own owner of each asset, so that it inherits again; false by default. Not with `ownerId`.' }
     AssetBulkMetadataResponse:
       type: object
       required: [changed, unchanged]
@@ -2327,7 +2985,7 @@ components:
         userName: { type: string }
         userDeleted: { type: boolean }
         byAgent: { type: boolean, description: Made over the MCP endpoint. }
-        type: { type: string, enum: [REMOVED, RESTORED, RENAMED, STRUCTURE_CHANGED, METADATA_CHANGED, LINK_ADDED, LINK_CHANGED, LINK_REMOVED] }
+        type: { type: string, enum: [REMOVED, RESTORED, RENAMED, STRUCTURE_CHANGED, METADATA_CHANGED, LINK_ADDED, LINK_CHANGED, LINK_REMOVED, REFERENCE_ADDED, REFERENCE_REMOVED] }
         params:
           type: object
           additionalProperties: { type: string }
@@ -2341,7 +2999,13 @@ components:
             reads, and its columns' sources as `column → schema.table.column`).
             Metadata fields: `description`, `origin`, `originNote`, `classifications` (by key). `LINK_*`: `kind` (a
             `LinkKind`), `direction` (`OUT` when this asset is the source, else `IN`), `other` and `otherId` (path and
-            id of the other end), `transformation` if set. `REMOVED` and `RESTORED`: none.
+            id of the other end), `transformation` if set. `REFERENCE_*`: `kind` (a `ToadieReferenceKind`), `blueprint` and `identifier` of the
+            entity of Toadie. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED` or
+            `LINK_REMOVED` that applied suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
+            once, in the order of their suggestions, joined with a comma and a space; a key's name may itself contain
+            commas, so it is not a list to split); the event's user is the person who approved them. When that person
+            changed the value of a suggestion first (`approveSuggestion`; for a link its transformation), the event also has
+            `suggestionEdited` = `true`: the words are then the person's, not the agent's.
     AssetEventPage:
       type: object
       required: [items, page, pageSize, total]
@@ -2373,6 +3037,77 @@ components:
         page: { type: integer }
         pageSize: { type: integer }
         total: { type: integer, format: int64 }
+    ToadieReferenceKind:
+      type: string
+      description: |
+        `SAME`: the database, schema or table is that entity (a database is usually Toadie's `resource`, a table its `dataset`).
+        `USED_BY`: that entity uses it, said here where Toadie has no entity of its own for what is used.
+      enum: [SAME, USED_BY]
+    ToadieReferenceRequest:
+      type: object
+      required: [kind, blueprint, identifier]
+      properties:
+        kind: { $ref: '#/components/schemas/ToadieReferenceKind' }
+        blueprint:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: The entity's blueprint in Toadie, as Toadie spells it. No space, control or invisible character.
+        identifier:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: The entity's identifier in Toadie, kept as typed (two identifiers that differ only in case are the same entity). No space, control or invisible character.
+        note: { type: string, nullable: true, maxLength: 2000 }
+    ToadieReferenceResponse:
+      type: object
+      required: [id, kind, blueprint, identifier, note, createdAt, createdByName, asset, inherited]
+      properties:
+        id: { type: integer, format: int32 }
+        kind: { $ref: '#/components/schemas/ToadieReferenceKind' }
+        blueprint: { type: string }
+        identifier: { type: string }
+        note: { type: string, nullable: true }
+        createdAt: { type: integer, format: int64 }
+        createdByName: { type: string, nullable: true }
+        asset: { allOf: [{ $ref: '#/components/schemas/AssetRef' }], description: The asset it is said on. }
+        inherited:
+          type: boolean
+          description: True when it is said on an asset above the one that was asked about. Always false in the answer to a create and to a get by id.
+    ToadieReferenceList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ToadieReferenceResponse' } }
+    ToadieMatch:
+      type: object
+      required: [id, kind, note, createdAt, createdByName, asset]
+      properties:
+        id: { type: integer, format: int32 }
+        kind: { $ref: '#/components/schemas/ToadieReferenceKind' }
+        note: { type: string, nullable: true }
+        createdAt: { type: integer, format: int64, description: Epoch milliseconds }
+        createdByName: { type: string, nullable: true, description: Null when the account is gone. }
+        asset:
+          description: The asset the reference is said on, as the asset list shows it (classifications, owner own or inherited).
+          allOf:
+            - $ref: '#/components/schemas/AssetResponse'
+    ToadieMatchPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ToadieMatch' } }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer, format: int64 }
+    ToadieSettings:
+      type: object
+      required: [browserUrl]
+      properties:
+        browserUrl:
+          type: string
+          nullable: true
+          description: Where links into Toadie start, without a trailing slash; null where the deployment sets none.
     LinkRequest:
       type: object
       required: [kind, sourceId, targetId]
@@ -2436,12 +3171,35 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/ClassificationResponse' } }
+    OwnerRequest:
+      type: object
+      required: [key, name]
+      properties:
+        key: { type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$', description: The stable handle. }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        contact: { type: string, nullable: true, maxLength: 200, description: 'One line, such as a mailbox or a channel. Blank is none.' }
+        description: { type: string, nullable: true, maxLength: 2000 }
+    OwnerResponse:
+      type: object
+      required: [id, key, name, contact, description, assetCount]
+      properties:
+        id: { type: integer, format: int32 }
+        key: { type: string }
+        name: { type: string }
+        contact: { type: string, nullable: true }
+        description: { type: string, nullable: true }
+        assetCount: { type: integer, format: int64, description: Assets that are not deleted and have it themselves. }
+    OwnerList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/OwnerResponse' } }
     GraphLevel:
       type: string
       enum: [SCHEMA, TABLE, COLUMN]
     GraphNode:
       type: object
-      required: [id, kind, name, databaseId, databaseName, engine, schemaId, schemaName, tableId, tableName, tableType, dataType, childCount, classifications]
+      required: [id, kind, name, databaseId, databaseName, engine, schemaId, schemaName, tableId, tableName, tableType, dataType, childCount, classifications, owner]
       properties:
         id: { type: integer, format: int32 }
         kind: { $ref: '#/components/schemas/AssetKind' }
@@ -2457,6 +3215,7 @@ components:
         dataType: { type: string, nullable: true }
         childCount: { type: integer }
         classifications: { type: array, items: { $ref: '#/components/schemas/ClassificationRef' }, description: 'Own, inherited and, for a table, its columns''.' }
+        owner: { allOf: [{ $ref: '#/components/schemas/OwnerRef' }], nullable: true, description: 'The owner in effect: its own, else the nearest above it.' }
     GraphEdge:
       type: object
       required: [sourceId, targetId, kind, count, labels]
@@ -2521,7 +3280,7 @@ components:
         name: { type: string }
         type: { type: string, enum: [STRING, NUMBER, BOOLEAN, LIST] }
         description: { type: string }
-        values: { type: array, nullable: true, items: { type: string }, description: 'The only values it can take, if they are few.' }
+        values: { type: array, nullable: true, items: { type: string }, description: 'The only values it can take, if they are few; for the classification lists and the owner properties the keys that exist.' }
     QueryLabel:
       type: object
       required: [name, kind, properties]
@@ -2580,6 +3339,188 @@ components:
         page: { type: integer }
         pageSize: { type: integer }
         total: { type: integer, format: int64 }
+    SuggestionStatus:
+      type: string
+      description: OBSOLETE means closed without a decision (the asset's database was deleted).
+      enum: [PENDING, APPROVED, REJECTED, OBSOLETE]
+    SuggestionKind:
+      type: string
+      description: Which fact of the asset is suggested.
+      enum: [DESCRIPTION, ORIGIN, ORIGIN_NOTE, CLASSIFICATION, LINK]
+    SuggestionAction:
+      type: string
+      description: |
+        `SET` a description, origin or origin note; `CLEAR` it (the suggestion has no text or origin); `ADD` or `REMOVE` a
+        classification, or `ADD` or `REMOVE` a link (a link to remove is one that people or agents entered; one a database
+        declares cannot be suggested for removal).
+      enum: [SET, CLEAR, ADD, REMOVE]
+    SuggestionCondition:
+      type: string
+      description: |
+        Whether a pending suggestion could be approved now; the first that holds in this order. `ASSET_REMOVED`: the
+        asset (for a link, either end, also of one to remove) is no longer in its database. `CLASSIFICATION_GONE`: the
+        classification was deleted. `ALREADY_SO`: the catalog already says it (a classification is judged by the asset's own,
+        never by inherited ones; a link to add is so when the edge, its kind with its source and target, is there, entered by
+        anybody or declared by the database, whatever its note and transformation say, because a suggestion never changes a link
+        that exists; a link to remove is so when the link is gone). `CHANGED_SINCE`: a description, origin or origin note was
+        changed after the suggestion was made, or, for a classification, the asset's history shows that somebody gave or took that
+        very classification since (even if the asset is as it was; another classification's change does not count); for a link,
+        the history of its source shows that somebody added, changed or removed this very edge since (a link added and taken back
+        again, or one whose note or transformation was changed), or, for a removal, the database declared the same edge since.
+        `REJECTED_BEFORE`: a person rejected the same content (the same fact of the same asset, action, origin and
+        transformation, and a text that looks the same: equal after NFC and white space collapsed, U+200C and U+200D left out;
+        never a link's note), whichever key suggested it, and no person approved that content, unedited, after that: what was
+        said no to stays refused until a person says yes to it. `earlierRejection` of the suggestion is the newest such
+        rejection. `RIVAL`: another key's pending suggestion is about the same fact of the same asset and says something else (two keys
+        that say the same are no rivals; a revoked key's counts); for a link also a pending suggestion to add the edge that a
+        pending one to remove a link would take away, or the reverse, by whichever key (a removal counts only while its link is
+        still there).
+        `OK`: none of those.
+      enum: [OK, ASSET_REMOVED, CLASSIFICATION_GONE, ALREADY_SO, CHANGED_SINCE, REJECTED_BEFORE, RIVAL]
+    SuggestionConditionOrNull:
+      type: string
+      nullable: true
+      description: '`SuggestionCondition`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.'
+      enum: [OK, ASSET_REMOVED, CLASSIFICATION_GONE, ALREADY_SO, CHANGED_SINCE, REJECTED_BEFORE, RIVAL, null]
+    LinkKindOrNull:
+      type: string
+      nullable: true
+      description: '`LinkKind`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.'
+      enum: [REFERENCES, DERIVED_FROM, DUPLICATES, null]
+    SuggestionCurrent:
+      type: object
+      required: [text, origin]
+      description: The confirmed value of the field a suggestion would replace, as it is now. Both are null for a classification or a link.
+      properties:
+        text: { type: string, nullable: true, description: The description or the origin note. }
+        origin: { $ref: '#/components/schemas/DataOriginOrNull' }
+    SuggestionEarlierRejection:
+      type: object
+      required: [reason, rejectedAt, rejectedByName]
+      description: The newest rejection of the same content as a pending suggestion that still stands (no approval of that content, unedited, since).
+      properties:
+        reason: { type: string, nullable: true, description: What the person said; null when they said nothing. }
+        rejectedAt: { type: integer, format: int64, description: 'When, in epoch milliseconds.' }
+        rejectedByName: { type: string }
+    SuggestionClient:
+      type: object
+      required: [id, name, revoked]
+      properties:
+        id: { type: integer, format: int32 }
+        name: { type: string }
+        revoked: { type: boolean, description: A revoked key keeps its pending suggestions. }
+    SuggestionResponse:
+      type: object
+      required: [id, status, kind, action, asset, table, suggestedPath, suggestedTargetPath, text, origin, classification, linkKind, target, transformation, linkId, current, condition, assetRevision, client, createdAt, earlierRejection, decidedByName, decidedAt, reason, edited]
+      properties:
+        id: { type: integer, format: int32 }
+        status: { $ref: '#/components/schemas/SuggestionStatus' }
+        kind: { $ref: '#/components/schemas/SuggestionKind' }
+        action: { $ref: '#/components/schemas/SuggestionAction' }
+        asset:
+          description: The asset it is about, as it is now (renames are followed); for a link, its source.
+          allOf: [{ $ref: '#/components/schemas/AssetRef' }]
+        table:
+          nullable: true
+          description: A column's table, to group by; null for a table or a schema.
+          allOf: [{ $ref: '#/components/schemas/AssetRef' }]
+        suggestedPath: { type: string, description: 'Where the asset was when this was suggested; always set.' }
+        suggestedTargetPath: { type: string, nullable: true, description: 'For a link, where its other end was when this was suggested.' }
+        text: { type: string, nullable: true, description: 'The suggested description or origin note, or a link''s note. Null when the suggestion clears the field.' }
+        origin: { $ref: '#/components/schemas/DataOriginOrNull' }
+        classification:
+          nullable: true
+          description: The classification to add or remove.
+          allOf: [{ $ref: '#/components/schemas/ClassificationRef' }]
+        linkKind: { $ref: '#/components/schemas/LinkKindOrNull' }
+        target:
+          nullable: true
+          description: 'For a link (to add or to remove), its other end as it is now; null when it left the catalog with its database, then `suggestedTargetPath` says where it was.'
+          allOf: [{ $ref: '#/components/schemas/AssetRef' }]
+        transformation: { $ref: '#/components/schemas/LinkTransformationOrNull' }
+        linkId: { type: integer, format: int32, nullable: true, description: 'The link a suggestion to remove one is about; the link is deleted for good when it is approved, so the id then names nothing.' }
+        current: { $ref: '#/components/schemas/SuggestionCurrent' }
+        condition: { $ref: '#/components/schemas/SuggestionConditionOrNull' }
+        assetRevision: { type: integer, format: int64, description: 'The asset''s revision now: what approving this one suggestion with `force` sends back. Whether it is stale is `condition`, not this.' }
+        client: { $ref: '#/components/schemas/SuggestionClient' }
+        createdAt: { type: integer, format: int64, description: 'When the fact was first suggested: a correction of the key''s own waiting suggestion keeps it (and what it would replace), only taking one back and suggesting again starts afresh.' }
+        earlierRejection:
+          nullable: true
+          description: 'For a pending suggestion, the newest rejection of its content that still stands, whatever its `condition` says, so a reviewer sees what was said and by whom; null for one nobody rejected and for a decided one.'
+          allOf: [{ $ref: '#/components/schemas/SuggestionEarlierRejection' }]
+        decidedByName: { type: string, nullable: true }
+        decidedAt: { type: integer, format: int64, nullable: true }
+        reason: { type: string, nullable: true, description: Why a person rejected it. }
+        edited: { type: boolean, description: The person who approved it changed the suggested value first. }
+    SuggestionPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SuggestionResponse' } }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer, format: int64 }
+    SuggestionRejectRequest:
+      type: object
+      required: [ids]
+      properties:
+        ids: { type: array, minItems: 1, maxItems: 500, items: { type: integer, format: int32, minimum: 0 } }
+        reason: { type: string, nullable: true, maxLength: 500, description: 'Why, in one line (no line breaks); trimmed, and a blank one is none. The agent that suggests the same again is shown it.' }
+    SuggestionApproveRequest:
+      type: object
+      required: [ids]
+      properties:
+        ids: { type: array, minItems: 1, maxItems: 500, items: { type: integer, format: int32, minimum: 0 } }
+    SuggestionApproveOneRequest:
+      type: object
+      description: 'Every field is optional; an empty object approves the suggestion as it is.'
+      properties:
+        text:
+          type: string
+          nullable: true
+          maxLength: 10000
+          description: 'Another description (up to 10000 characters) or origin note (up to 2000) than the agent suggested; never blank. Absent or null keeps the agent''s.'
+        origin:
+          $ref: '#/components/schemas/DataOriginOrNull'
+        transformation:
+          $ref: '#/components/schemas/LinkTransformationOrNull'
+        force:
+          type: boolean
+          default: false
+          description: 'Approve over `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL` and, for what is not a link, `ASSET_REMOVED`; needs `revision`.'
+        revision:
+          type: integer
+          format: int64
+          nullable: true
+          description: 'The asset''s revision as the person saw it; required with `force`, and checked whenever it is sent: `409` when it is not the asset''s any more. For a link it is the source''s, which a link does not change.'
+    SuggestionSkipReason:
+      type: string
+      description: |
+        Why a suggestion of a decision was left as it was (pending ones stay pending). `NOT_PENDING`: it is not waiting
+        (decided, taken back, replaced or closed, its asset left the catalog with its database, or there is no such
+        suggestion). The others are the `condition` of an approval that did not apply it: `CHANGED_SINCE` (the text or
+        origin it would replace is no longer what it was, or the classification was given or taken since), `REJECTED_BEFORE`
+        (a person rejected the same content, by any key, and has not approved it since), `RIVAL` (another
+        pending suggestion says something else about the same fact),
+        `ASSET_REMOVED` (the asset is no longer in its database), `CLASSIFICATION_GONE` (the classification was deleted);
+        `LIMIT` (the asset would have more than 50 classifications).
+      enum: [NOT_PENDING, CHANGED_SINCE, REJECTED_BEFORE, RIVAL, ASSET_REMOVED, CLASSIFICATION_GONE, LIMIT]
+    SuggestionSkip:
+      type: object
+      required: [id, why]
+      properties:
+        id: { type: integer, format: int32 }
+        why: { $ref: '#/components/schemas/SuggestionSkipReason' }
+    SuggestionDecisionResponse:
+      type: object
+      required: [decided, changed, skipped]
+      properties:
+        decided: { type: integer, description: 'How many suggestions were decided (an approval counts those marked approved, `ALREADY_SO` ones included).' }
+        changed: { type: integer, description: 'How many assets an approval gave a history line: those whose metadata changed (one event and one revision each) and both ends of each link it added or removed (one event per link, no revision), each asset once; 0 for a rejection and for suggestions that said what the catalog already did.' }
+        skipped:
+          type: array
+          description: The ids left as they were, in the order they were sent, each once.
+          items: { $ref: '#/components/schemas/SuggestionSkip' }
     ClassificationUsage:
       type: object
       required: [classification, tables, columns]
@@ -2589,12 +3530,13 @@ components:
         columns: { type: integer, description: 'Columns that carry it, inherited included.' }
     OverviewResponse:
       type: object
-      required: [databases, counts, describedTables, describedColumns, classifiedColumns, columnsWithOrigin, references, lineage, duplicates, removed, classifications, recentSyncs]
+      required: [databases, counts, describedTables, describedColumns, ownedTables, classifiedColumns, columnsWithOrigin, references, lineage, duplicates, removed, classifications, recentSyncs]
       properties:
         databases: { type: integer }
         counts: { $ref: '#/components/schemas/AssetCounts' }
         describedTables: { type: integer }
         describedColumns: { type: integer }
+        ownedTables: { type: integer, description: Active tables with an owner in effect. }
         classifiedColumns: { type: integer, description: 'Columns with a classification, their own or inherited.' }
         columnsWithOrigin: { type: integer }
         references: { type: integer }
@@ -2618,14 +3560,21 @@ components:
           type: string
           minLength: 1
           maxLength: 100
-          description: Single-line display label for the client (trimmed; control characters rejected; blank rejected).
+          description: >
+            Single-line display label for the client (trimmed; blank rejected). Control characters and invisible or direction-changing
+            characters (zero-width, bidi controls, line and paragraph separators, the tag block) are rejected, because reviewers read
+            the name beside what the key suggested. Names that exist already are not changed.
         scope:
           type: string
-          enum: [read, write]
+          enum: [read, write, trusted]
           default: read
           description: >
-            `read` grants the MCP read tools; `write` additionally grants the MCP write tools.
-            Immutable — rotate by creating a new client.
+            The scopes rank `read` < `write` < `trusted`, and each grants what the ones before it do.
+            `read` grants the MCP read tools. `write` additionally grants the MCP write tools, where what the agent enters about
+            assets and links (descriptions, origins, classifications, links) is only suggested and waits for a person's approval
+            (`/api/v1/suggestions`), while creating a database and importing a schema apply at once; an import of a `write` key
+            brings the structure and the foreign keys, not its comments or `derivedFrom` lineage. `trusted` grants the same
+            tools with everything applying at once, the comments and lineage of an import included. Immutable — rotate by creating a new client.
 
     IntegrationClientResponse:
       type: object
@@ -2646,9 +3595,10 @@ components:
         revokedAt: { type: integer, format: int64, nullable: true }
         scope:
           type: string
-          enum: [read, write]
+          enum: [read, write, trusted]
           description: >
-            `read` grants the MCP read tools; `write` additionally grants the MCP write tools. Immutable.
+            `read` grants the MCP read tools; `write` additionally the MCP write tools, whose entries about assets and links wait
+            for a person's approval; `trusted` the same tools with everything applying at once. Immutable.
 
     IntegrationClientCreateResponse:
       type: object

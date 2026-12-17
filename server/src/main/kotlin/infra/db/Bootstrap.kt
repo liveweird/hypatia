@@ -3,6 +3,7 @@ package ch.nokillswit.infra.db
 import ch.nokillswit.auth.hashPassword
 import ch.nokillswit.auth.passwordValidationError
 import ch.nokillswit.catalog.DatabaseServiceKey
+import ch.nokillswit.infra.crypto.LocalKeysKey
 import ch.nokillswit.sync.SyncServiceKey
 import ch.nokillswit.users.UserServiceKey
 import io.ktor.server.application.*
@@ -68,16 +69,39 @@ private suspend fun Application.settleCatalog() {
     val interrupted = attributes[SyncServiceKey].failInterruptedRuns()
     if (interrupted > 0) log.warn("Bootstrap: marked {} interrupted schema import(s) as failed", interrupted)
     val rotating = environment.config.propertyOrNull("security.encryption.previousKey")?.getString()?.isNotBlank() == true
-    if (rotating) {
-        val passwords = attributes[DatabaseServiceKey].reencryptPasswords()
-        // Not one opens: that is a wrong key, not a damaged row. Whoever believes the rotation done would throw the right one away.
-        check(passwords.count > 0 || passwords.unreadable.isEmpty()) {
-            "Neither DATA_ENCRYPTION_KEY nor DATA_ENCRYPTION_KEY_PREVIOUS opens any stored connection password — set the key they " +
-                "were encrypted with, or unset DATA_ENCRYPTION_KEY_PREVIOUS to start and enter the passwords again."
+    // At every start, with a previous key or without, and never stopped by what it finds: a password stored by an older version, for
+    // other settings than the row has now or with another key does not open, and has to be entered again, which needs an app that
+    // starts. (A start used to refuse when not one opened, to catch a wrong previous key; it would turn the upgrade of anybody who
+    // still has an old previous key set into a crash loop that blames the key. The line below says what the key can be, instead.)
+    val passwords = attributes[DatabaseServiceKey].settlePasswords(rewrite = rotating)
+    if (rotating && passwords.rewritten > 0) {
+        log.info(
+            "Bootstrap: re-encrypted {} connection password(s) under the current key; DATA_ENCRYPTION_KEY_PREVIOUS can be removed now",
+            passwords.rewritten,
+        )
+    }
+    if (passwords.unreadable.isNotEmpty()) {
+        val shown = passwords.unreadable.take(MAX_LOGGED_IDS)
+        val more = passwords.unreadable.size - shown.size
+        val wrongKey = when {
+            rotating && passwords.rewritten == 0 ->
+                " DATA_ENCRYPTION_KEY_PREVIOUS opens none of them: if a rotation was meant, it is not the key they were encrypted with."
+            // Two causes of a generated key meeting passwords sealed with another one: a database kept from before keys were generated
+            // (sealed with a key that was in the repository), and a database that the other runner made (compose app vs :server:run).
+            !rotating && attributes.getOrNull(LocalKeysKey)?.dataEncryptionKey != null ->
+                " The data encryption key is one Hypatia generated: they may have been stored with the built-in key of an older " +
+                    "version (start once more with DATA_ENCRYPTION_KEY_PREVIOUS set to that key) or with the key of the other runner " +
+                    "(the compose app and ./gradlew :server:run each generate their own: use the same key files for both). " +
+                    "README, \"Keys\"."
+            else -> ""
         }
-        log.info("Bootstrap: re-encrypted {} connection password(s) under the current key", passwords.count)
-        if (passwords.unreadable.isNotEmpty()) {
-            log.warn("Bootstrap: the connection passwords of databases {} cannot be read and must be entered again", passwords.unreadable)
-        }
+        log.warn(
+            "Bootstrap: {} stored connection password(s) cannot be read (databases {}{}): they were stored by an older version, " +
+                "for other settings than the connection has now or with another key, and must be entered again.{}",
+            passwords.unreadable.size, shown, if (more > 0) " and $more more" else "", wrongKey,
+        )
     }
 }
+
+/** How many ids of databases one line of the log names; the rest are counted. */
+private const val MAX_LOGGED_IDS = 20

@@ -16,11 +16,11 @@ import ch.nokillswit.connectors.MySqlConnector
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableName
 import ch.nokillswit.connectors.TableSnapshot
+import ch.nokillswit.connectors.TooMuchReceivedException
 import ch.nokillswit.connectors.quotedNames
 import ch.nokillswit.connectors.tablesReadBy
 import ch.nokillswit.sync.SyncStatus
 import io.ktor.server.testing.testApplication
-import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import kotlin.concurrent.thread
@@ -216,15 +216,63 @@ class MySqlConnectorTest {
     }
 
     @Test
+    fun `a MySQL that wants the password itself gets it only if verified or allowed, a MariaDB that proves it needs none`() {
+        val mySql = Case(DatabaseEngine.MYSQL, MySqlSource.MYSQL.shop())
+        mySql.run {
+            val reader = source.createReader()
+            val failure = failureOf { connector.test(source.target(reader, permitted = false)) }
+            assertEquals(ConnectionProblem.PASSWORD_WITHHELD, failure.problem)
+            assertNull(failure.detail)
+            assertFalse(MySqlSource.READER_PASSWORD in failure.message.orEmpty())
+            assertEquals(2, connector.test(source.target(reader, permitted = true)).schemas.size)
+        }
+        val mariaDb = Case(DatabaseEngine.MARIADB, MySqlSource.MARIADB.shop())
+        mariaDb.run { assertEquals(2, connector.test(source.target(source.createReader(), permitted = false)).schemas.size) }
+    }
+
+    @Test
+    fun `an account that proves its password with the native plugin signs in under REQUIRED without the word, a wrong password does not`() {
+        val mySql = Case(DatabaseEngine.MYSQL, MySqlSource.MYSQL.shop())
+        mySql.run {
+            val native = source.createReader(plugin = "mysql_native_password")
+            assertEquals(2, connector.test(source.target(native, permitted = false)).schemas.size)
+            assertEquals(2, connector.read(source.target(native, permitted = false)).size)
+            val wrong = failureOf { connector.test(source.target(native, password = "not-it", permitted = false)) }
+            assertEquals(ConnectionProblem.AUTHENTICATION_FAILED, wrong.problem)
+            // A password the server could not tell from an account's is no more than it was: this one asks for it as it is.
+            val sha2 = source.createReader()
+            assertEquals(ConnectionProblem.PASSWORD_WITHHELD, failureOf { connector.test(source.target(sha2, permitted = false)) }.problem)
+            assertEquals(ConnectionProblem.PASSWORD_WITHHELD, failureOf { connector.read(source.target(sha2, permitted = false)) }.problem)
+        }
+    }
+
+    /**
+     * MySQL hides who exists: for a name it does not know it draws one of its sign-in plugins, caching_sha2_password among them, and that
+     * looks like an account that wants the password itself. Several names, so that each of the ways comes up.
+     */
+    @Test
+    fun `a user the server does not know is a failure to sign in and says nothing of TLS`() = onBoth {
+        fun failures(permitted: Boolean) =
+            List(20) { failureOf { connector.test(source.target("nobody_$it", permitted = permitted)) } }
+        val withheld = setOf(ConnectionProblem.AUTHENTICATION_FAILED, ConnectionProblem.PASSWORD_WITHHELD)
+        val problems = if (engine == DatabaseEngine.MYSQL) withheld else setOf(ConnectionProblem.AUTHENTICATION_FAILED)
+        val without = failures(permitted = false)
+        assertEquals(emptySet(), without.map { it.problem }.toSet() - problems)
+        val with = failures(permitted = true)
+        assertEquals(setOf(ConnectionProblem.AUTHENTICATION_FAILED), with.map { it.problem }.toSet())
+        assertFalse((without + with).any { "TLS" in it.detail.orEmpty() })
+    }
+
+    @Test
     fun `a verified connection takes a certificate the JVM trusts, for the host it connects to, and no other`() = onBoth {
         val target = source.target(source.createReader(), tls = TlsMode.VERIFIED)
         assertEquals("localhost", target.host)
         // With its defaults the driver would connect to this one.
-        assertEquals(ConnectionProblem.TLS_FAILED, failureOf { connector.test(target) }.problem)
+        assertEquals(ConnectionProblem.CERTIFICATE_NOT_TRUSTED, failureOf { connector.test(target) }.problem)
         source.trusted {
             assertEquals(2, connector.test(target).schemas.size)
             val elsewhere = source.target(target.username, tls = TlsMode.VERIFIED, host = "127.0.0.1")
-            assertEquals(ConnectionProblem.TLS_FAILED, failureOf { connector.test(elsewhere) }.problem)
+            assertEquals(ConnectionProblem.CERTIFICATE_OTHER_HOST, failureOf { connector.test(elsewhere) }.problem)
         }
     }
 
@@ -234,7 +282,9 @@ class MySqlConnectorTest {
         val admin = catalogAdmin()
         val source = MySqlSource.MYSQL.shop()
         val target = source.target(source.createReader("SELECT, SHOW VIEW"))
-        val connection = connectionTo(target.host, target.port, "sales", target.username, target.password).copy(tls = TlsMode.REQUIRED)
+        // The container's certificate is its own, and MySQL 8 wants the password itself: the way to say that this is meant.
+        val connection = connectionTo(target.host, target.port, "sales", target.username, target.password, TlsMode.REQUIRED)
+            .copy(passwordToUnverifiedServer = true)
         val db = admin.addDatabase(engine = DatabaseEngine.MYSQL, connection = connection)
         val run = admin.importOverConnection(db.id)
         assertEquals(SyncStatus.SUCCEEDED, run.run.status)
@@ -242,6 +292,28 @@ class MySqlConnectorTest {
         assertTrue(admin.assetsByPath(db.id).getValue("${db.name}.sales.orders.customer_id").inForeignKey)
         assertEquals(0, admin.importOverConnection(db.id).changesTotal, "a second look finds nothing new")
     }
+
+    @Test
+    fun `through the whole application a MySQL that wants the password itself is withheld, tested and imported, until it is allowed`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val admin = catalogAdmin()
+            val source = MySqlSource.MYSQL.shop()
+            val target = source.target(source.createReader("SELECT, SHOW VIEW"))
+            val connection = connectionTo(target.host, target.port, "sales", target.username, target.password, TlsMode.REQUIRED)
+            val db = admin.addDatabase(engine = DatabaseEngine.MYSQL, connection = connection)
+
+            val test = admin.connectionTest(db.id)
+            assertFalse(test.ok)
+            assertEquals(ConnectionProblem.PASSWORD_WITHHELD, test.problem)
+            val run = admin.importOverConnection(db.id).run
+            assertEquals(SyncStatus.FAILED, run.status)
+            assertEquals(ConnectionProblem.PASSWORD_WITHHELD, run.problem)
+
+            val allowed = admin.addDatabase(engine = DatabaseEngine.MYSQL, connection = connection.copy(passwordToUnverifiedServer = true))
+            assertTrue(admin.connectionTest(allowed.id).ok)
+            assertEquals(SyncStatus.SUCCEEDED, admin.importOverConnection(allowed.id).run.status)
+        }
 
     @Test
     fun `what a view reads is found in the engine's own spelling of it`() {
@@ -267,7 +339,9 @@ class MySqlConnectorTest {
                 socket.connect(InetSocketAddress("127.0.0.1", server.localPort))
                 val input = socket.getInputStream()
                 assertEquals(0, input.read())
-                assertFailsWith<IOException> { while (input.read(ByteArray(8_192)) > 0) Unit }
+                var taken = 1
+                assertFailsWith<TooMuchReceivedException> { while (true) taken += input.read(ByteArray(8_192)).also { check(it > 0) } }
+                assertTrue(taken in 50_000 - 8_192..50_000, "it handed on $taken bytes")
             }
         }
     }

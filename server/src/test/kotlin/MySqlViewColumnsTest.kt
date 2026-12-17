@@ -4,11 +4,18 @@ import ch.nokillswit.catalog.LinkTransformation.AGGREGATED
 import ch.nokillswit.catalog.LinkTransformation.COPY
 import ch.nokillswit.catalog.LinkTransformation.TRANSFORMED
 import ch.nokillswit.connectors.mySqlColumnOrigins
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /** [mySqlColumnOrigins] on views as a real MySQL and a real MariaDB write them back. */
 class MySqlViewColumnsTest {
+    /** The servers are shared with the tests that import everything they hold and count its schemas. */
+    @AfterTest
+    fun `leave nothing behind`() {
+        for (source in listOf(MySqlSource.MYSQL, MySqlSource.MARIADB)) source.execute("DROP DATABASE IF EXISTS lineage")
+    }
+
     /** Each column's sources as `table.column`, with a `*` for a change and a `#` for a sum over rows. */
     private fun origins(definition: String): List<Set<String>> = mySqlColumnOrigins(definition).map { sources ->
         sources.map { (column, how) -> "${column.table.table}.${column.column}" + MARKS.getValue(how) }.toSet()

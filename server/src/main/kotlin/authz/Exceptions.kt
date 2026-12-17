@@ -28,6 +28,13 @@ fun Int.orNotFound(resource: String): Int =
 open class ConflictException(message: String = "Conflict") : RuntimeException(message)
 
 /**
+ * A conflict a client must tell from the other `409`s of its route without reading prose: the problem `type` is [problemType], a
+ * `urn:hypatia:...` the route's contract lists (`plugins/ErrorHandling.kt` renders it). A [ConflictException] subclass, so an
+ * unregistered handler would still render a plain 409.
+ */
+open class TypedConflictException(message: String, val problemType: String) : ConflictException(message)
+
+/**
  * A passwordless account (SSO-only) asked to change its own password, which presupposes a
  * current one → typed 409 (`urn:hypatia:password-not-set`, `plugins/ErrorHandling.kt`). A
  * [ConflictException] subclass, so an unregistered handler would still render a plain 409.

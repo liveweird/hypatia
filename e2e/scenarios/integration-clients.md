@@ -8,8 +8,8 @@
 ## Scenario: an administrator creates a client whose key speaks MCP, non-admin access is hidden, and revoking rejects the key
 
 1. The administrator creates a disposable regular user, then opens **Integration clients**,
-   creates a uniquely named client, and chooses the **Write** scope in the create form's Scope
-   select before submitting.
+   creates a uniquely named client, and chooses the **Write, with approval** scope in the create form's Scope
+   select before submitting (the select also offers **Read** and **Write, without approval**).
    - *Expected*: the create response is `201` and its client carries `scope: "write"`; the
      returned key has the `hypatia_int_` prefix and the one-time panel reveals that same key only
      after **Show password** is used.
@@ -22,7 +22,8 @@
    - *Expected*: **Integration clients** is absent from navigation and a direct visit to
      `/integration-clients` redirects to the Overview.
 4. The administrator returns, opens the final list page containing the newly created client
-   (its row shows the **Write** Scope column badge), and confirms **Revoke**.
+   (its row shows the **Write, with approval** Scope column badge), presses the **Revoke** button of its row (no menu
+   first) and confirms **Revoke** in the dialog.
    - *Expected*: revocation returns `204`; replaying the same MCP request with that key returns `401`.
 5. Cleanup deletes the disposable user. A `finally` cleanup also revokes the client and deletes
    the user if an earlier assertion fails; already-revoked/missing responses are accepted.

@@ -15,6 +15,8 @@ import ch.nokillswit.catalog.LinkResponse
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.sync.SyncRunPage
@@ -32,6 +34,13 @@ import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import java.util.UUID
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -40,61 +49,23 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 
-/** The catalog's MCP tools over the real endpoint: what an agent with a read key and with a write key can ask and change. */
+private typealias Outcome = McpOutcome
+private typealias Agent = McpAgent
+
+/** The catalog's MCP tools over the real endpoint: what an agent with a read key and with a trusted key can ask and change. */
 class McpCatalogToolsTest {
-    private class Outcome(val isError: Boolean, val data: JsonObject) {
-        val code: String? get() = data["code"]?.jsonPrimitive?.content
-        val message: String get() = data["message"]?.jsonPrimitive?.content.orEmpty()
-        val items: List<JsonObject> get() = data["items"]!!.jsonArray.map { it.jsonObject }
-        fun text(name: String): String? = data[name]?.jsonPrimitive?.content
-    }
+    private suspend fun ApplicationTestBuilder.agent(scope: IntegrationScope, block: suspend (Agent) -> Unit) = withMcpAgent(scope, block)
 
-    private class Agent(val http: HttpClient, val key: String, val clientId: UInt, val name: String, val serviceUserId: UInt) {
-        suspend fun call(tool: String, arguments: JsonObject = buildJsonObject {}): Outcome {
-            val response = http.post("/integration/mcp") {
-                contentType(ContentType.Application.Json)
-                header(HttpHeaders.Accept, "application/json, text/event-stream")
-                header(HttpHeaders.Authorization, "Bearer $key")
-                setBody(
-                    buildJsonObject {
-                        put("jsonrpc", "2.0")
-                        put("id", 1)
-                        put("method", "tools/call")
-                        put("params", buildJsonObject { put("name", tool); put("arguments", arguments) })
-                    }.toString(),
-                )
-            }
-            check(response.status == HttpStatusCode.OK) { "MCP answered ${response.status}: ${response.bodyAsText()}" }
-            val result = Json.parseToJsonElement(response.bodyAsText()).jsonObject["result"]!!.jsonObject
-            val isError = result["isError"]?.jsonPrimitive?.boolean == true
-            return Outcome(isError, result["structuredContent"]?.jsonObject ?: buildJsonObject {})
-        }
-    }
-
-    private suspend fun ApplicationTestBuilder.agent(scope: IntegrationScope, block: suspend (Agent) -> Unit) {
-        val owner = TestUsers.seed(uniqueEmail("mcp-catalog"), "pw")
-        val name = "agent-${UUID.randomUUID().toString().take(8)}"
-        val created = TestIntegrationClients.service.create(name, owner, scope)
-        try {
-            block(Agent(jsonClient(), created.apiKey, created.id, name, created.serviceUserId))
-        } finally {
-            TestIntegrationClients.service.revoke(created.id)
-        }
-    }
-
-    private suspend fun ApplicationTestBuilder.writer(block: suspend (Agent) -> Unit) = agent(IntegrationScope.WRITE, block)
+    /** A trusted key: what it enters applies at once. What a write key does is `McpSuggestionToolsTest`'s. */
+    private suspend fun ApplicationTestBuilder.trusted(block: suspend (Agent) -> Unit) = agent(IntegrationScope.TRUSTED, block)
 
     private suspend fun ApplicationTestBuilder.reader(block: suspend (Agent) -> Unit) = agent(IntegrationScope.READ, block)
 
@@ -103,20 +74,7 @@ class McpCatalogToolsTest {
         startApplication()
     }
 
-    private fun args(vararg pairs: Pair<String, Any?>): JsonObject = buildJsonObject {
-        for ((name, value) in pairs) put(name, value.toJson())
-    }
-
-    private fun Any?.toJson(): JsonElement = when (this) {
-        null -> JsonPrimitive(null as String?)
-        is JsonElement -> this
-        is String -> JsonPrimitive(this)
-        is Boolean -> JsonPrimitive(this)
-        is Number -> JsonPrimitive(this)
-        is List<*> -> JsonArray(map { it.toJson() })
-        is Map<*, *> -> JsonObject(entries.associate { (key, value) -> key.toString() to value.toJson() })
-        else -> error("no JSON for $this")
-    }
+    private fun args(vararg pairs: Pair<String, Any?>): JsonObject = mcpArgs(*pairs)
 
     private fun annotation(path: String, vararg fields: Pair<String, Any?>): Map<String, Any?> = mapOf("path" to path) + fields
 
@@ -129,16 +87,10 @@ class McpCatalogToolsTest {
 
     private suspend fun HttpClient.linksOf(assetId: UInt): List<LinkResponse> = get("/api/v1/assets/$assetId/links").body<LinkList>().items
 
-    private fun Outcome.assertFailed(code: String, vararg parts: String) {
-        assertTrue(isError, "expected $code but the call succeeded: $data")
-        assertEquals(code, this.code, message)
-        parts.forEach { assertContains(message, it) }
-    }
-
     // --- the catalogue and the read tools ------------------------------------------------------------------------------
 
     @Test
-    fun `every key sees the same eleven tools`() = testApplication {
+    fun `every key sees the same thirteen tools`() = testApplication {
         enabled()
         reader { agent ->
             val response = agent.http.post("/integration/mcp") {
@@ -151,8 +103,9 @@ class McpCatalogToolsTest {
                 .map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet()
             assertEquals(
                 setOf(
-                    "list_databases", "list_classifications", "search_assets", "get_asset", "run_query", "describe_query_language",
-                    "list_duplicate_candidates", "annotate_assets", "add_links", "remove_link", "import_schema",
+                    "list_databases", "list_classifications", "list_owners", "search_assets", "get_asset", "run_query",
+                    "describe_query_language", "list_duplicate_candidates", "list_suggestions", "annotate_assets", "add_links",
+                    "remove_link", "import_schema",
                 ),
                 names,
             )
@@ -369,7 +322,7 @@ class McpCatalogToolsTest {
         val db = admin.addDatabase()
         val wide = TableSnapshot("wide", columns = (1..501).map { columnOf("c%03d".format(it), "text") })
         admin.importSchemas(db.id, SchemaSnapshot("public", tables = listOf(wide)))
-        writer { agent ->
+        trusted { agent ->
             val first = agent.call("get_asset", args("path" to "${db.name}.public.wide"))
             assertEquals(500, first.data["contains"]!!.jsonArray.size)
             assertEquals(501, first.data["containsTotal"]!!.jsonPrimitive.int)
@@ -397,6 +350,7 @@ class McpCatalogToolsTest {
         enabled()
         val admin = catalogAdmin()
         val db = admin.shopDatabase()
+        val owner = admin.createOwner()
         reader { agent ->
             val query = "MATCH (d:Database {name: '${db.name}'})-[:HAS*]->(c:Column) WHERE c.name = 'total' RETURN c"
             val outcome = agent.call("run_query", args("query" to query))
@@ -415,6 +369,11 @@ class McpCatalogToolsTest {
             assertTrue(language.data["syntax"]!!.jsonArray.size >= 5)
             assertContains(language.data["syntax"]!!.jsonArray.first().jsonPrimitive.content, "MATCH")
             assertTrue(language.data.size > 1, "the vocabulary follows the syntax")
+            val properties = language.data["labels"]!!.jsonArray.flatMap { it.jsonObject["properties"]!!.jsonArray }.map { it.jsonObject }
+            val owners = properties.filter { it["name"]!!.jsonPrimitive.content in setOf("owner", "ownOwner") }
+            assertEquals(7, owners.size, "owner on four labels, ownOwner on three")
+            assertTrue(owners.all { "values" !in it }, "the keys of up to 500 owners are for list_owners, not for this text: $owners")
+            assertFalse(owner.key in language.data.toString())
         }
     }
 
@@ -431,7 +390,7 @@ class McpCatalogToolsTest {
             keys = listOf(pkOf(table, "id")),
         )
         admin.importSchemas(db.id, SchemaSnapshot("public", tables = listOf(table("a"), table("b"), table("c"))))
-        writer { agent ->
+        trusted { agent ->
             val groups = agent.call("list_duplicate_candidates", args("q" to name))
 
             val group = groups.items.single()
@@ -468,7 +427,7 @@ class McpCatalogToolsTest {
         val customers = admin.assetAt(db.id, "${db.name}.public.customers")
         val email = admin.assetAt(db.id, "${db.name}.public.customers.email")
         admin.annotateAsset(email, "By a person", DataOrigin.MANUAL_INPUT, "the form", listOf(two.id))
-        writer { agent ->
+        trusted { agent ->
             val outcome = agent.annotate(
                 annotation("${db.name}.public.customers", "description" to "  The people  ", "addClassifications" to listOf(one.key)),
                 annotation(
@@ -479,6 +438,7 @@ class McpCatalogToolsTest {
             )
 
             assertFalse(outcome.isError, outcome.message)
+            assertEquals("applied", outcome.text("mode"))
             assertEquals(2, outcome.data["changed"]!!.jsonPrimitive.int)
             assertEquals(0, outcome.data["unchanged"]!!.jsonPrimitive.int)
             val table = admin.assetDetail(customers.id).asset
@@ -503,13 +463,90 @@ class McpCatalogToolsTest {
     }
 
     @Test
+    fun `annotate_assets keeps the owner of an asset, which the read tools name by its key, as inherited below it`() = testApplication {
+        enabled()
+        val admin = catalogAdmin()
+        val db = admin.shopDatabase()
+        val table = admin.assetAt(db.id, "${db.name}.public.customers")
+        val owner = admin.createOwner()
+        admin.setOwner(table.id, owner.id)
+        val path = "${db.name}.public.customers"
+        trusted { agent ->
+            val outcome = agent.annotate(annotation(path, "description" to "The people"))
+
+            assertFalse(outcome.isError, outcome.message)
+            val after = admin.assetDetail(table.id).asset
+            assertEquals(listOf("The people", owner.key), listOf(after.description, after.owner?.key))
+
+            val shown = agent.call("get_asset", args("path" to path))
+            assertEquals(owner.key, shown.text("owner"))
+            assertNull(shown.data["inheritedOwner"])
+            val email = agent.call("get_asset", args("path" to "$path.email"))
+            assertNull(email.data["owner"])
+            assertEquals(owner.key, email.text("inheritedOwner"))
+            assertFalse(checkNotNull(owner.contact) in shown.data.toString(), "the contact is for list_owners")
+
+            suspend fun paths(vararg arguments: Pair<String, Any?>) =
+                agent.call("search_assets", args("within" to db.name, *arguments)).items.map { it["path"]!!.jsonPrimitive.content }
+            assertEquals(listOf(path), paths("owner" to owner.key))
+            assertEquals(setOf("${db.name}.public.orders", "${db.name}.public.order_totals"), paths("unowned" to true).toSet())
+            val columns = paths("kind" to "COLUMN", "owner" to owner.key)
+            assertTrue(columns.isNotEmpty() && columns.all { it.startsWith("$path.") }, "$columns")
+            assertEquals(emptyList(), paths("owner" to "no-such-owner"))
+            assertEquals(emptyList(), paths("owner" to owner.key, "unowned" to true))
+
+            val above = admin.createOwner()
+            admin.setOwner(admin.assetAt(db.id, "${db.name}.public").id, above.id)
+            val tables = agent.call("search_assets", args("within" to db.name)).items
+                .associate { it["path"]!!.jsonPrimitive.content to (it["owner"] to it["inheritedOwner"]) }
+            assertEquals(JsonPrimitive(owner.key) to null, tables[path], "its own replaces the schema's")
+            assertEquals(null to JsonPrimitive(above.key), tables["${db.name}.public.orders"])
+            assertEquals(listOf(path), paths("owner" to owner.key))
+            assertFalse(path in paths("owner" to above.key))
+            val asked = agent.call("run_query", args("query" to "MATCH (t:Table) WHERE t.owner = '${owner.key}' RETURN t")).items.single()
+            assertEquals(JsonPrimitive(owner.key), asked["owner"])
+        }
+    }
+
+    @Test
+    fun `list_owners gives the keys other tools take, the contact and how many assets each has, and pages`() = testApplication {
+        enabled()
+        val admin = catalogAdmin()
+        val db = admin.shopDatabase()
+        val owner = admin.createOwner()
+        admin.createOwner()
+        admin.setOwner(admin.assetAt(db.id, "${db.name}.public").id, owner.id)
+        reader { agent ->
+            // Other tests add owners meanwhile, so only this test's own are looked for and no whole list is compared.
+            var ours: JsonObject? = null
+            var page = 1
+            while (ours == null) {
+                val items = agent.call("list_owners", args("page" to page++, "pageSize" to 100)).items
+                if (items.isEmpty()) break
+                ours = items.firstOrNull { it["key"]!!.jsonPrimitive.content == owner.key }
+            }
+            checkNotNull(ours) { "our owner is on one of the pages" }
+            assertEquals(owner.name, ours["name"]!!.jsonPrimitive.content)
+            assertEquals(owner.contact, ours["contact"]!!.jsonPrimitive.content)
+            assertEquals(1, ours["assets"]!!.jsonPrimitive.int, "the schema it is set on, not what inherits it")
+
+            val second = agent.call("list_owners", args("page" to 2, "pageSize" to 1))
+            assertEquals(1, second.items.size)
+            assertEquals(2, second.data["page"]!!.jsonPrimitive.int)
+            assertTrue(second.data["total"]!!.jsonPrimitive.int >= 2)
+            assertEquals(emptyList(), agent.call("list_owners", args("page" to Int.MAX_VALUE, "pageSize" to 100)).items)
+            agent.call("list_owners", args("pageSize" to 101)).assertFailed("BAD_REQUEST", "pageSize must be between")
+        }
+    }
+
+    @Test
     fun `annotate_assets clears with empty text and an empty origin, and annotates a database itself`() = testApplication {
         enabled()
         val admin = catalogAdmin()
         val db = admin.shopDatabase()
         val total = admin.assetAt(db.id, "${db.name}.public.orders.total")
         admin.annotateAsset(total, "Gross", DataOrigin.CALCULATED, "job")
-        writer { agent ->
+        trusted { agent ->
             val cleared = agent.annotate(
                 annotation("${db.name}.public.orders.total", "description" to "", "origin" to "", "originNote" to "  "),
             )
@@ -533,7 +570,7 @@ class McpCatalogToolsTest {
         val admin = catalogAdmin()
         val db = admin.shopDatabase()
         val good = admin.assetAt(db.id, "${db.name}.public.orders.total")
-        writer { agent ->
+        trusted { agent ->
             val valid = annotation("${db.name}.public.orders.total", "description" to "Would be fine")
             agent.annotate(valid, annotation("${db.name}.public.nowhere", "description" to "x")).assertFailed("NOT_FOUND", "No asset at")
             agent.annotate(valid, annotation("${db.name}.public.orders.id", "addClassifications" to listOf("no-such-key")))
@@ -567,7 +604,7 @@ class McpCatalogToolsTest {
         val db = admin.shopDatabase()
         val classification = admin.addClassification()
         val total = admin.assetAt(db.id, "${db.name}.public.orders.total")
-        writer { agent ->
+        trusted { agent ->
             val outcome = agent.annotate(
                 annotation("${db.name}.public.orders.total", "addClassifications" to listOf(classification.key)),
                 annotation(
@@ -594,13 +631,14 @@ class McpCatalogToolsTest {
         val assets = admin.assetsByPath(db.id)
         val source = assets.getValue("${db.name}.public.order_totals.total")
         val target = assets.getValue("${db.name}.public.orders.total")
-        writer { agent ->
+        trusted { agent ->
             val outcome = agent.link(
                 link("DERIVED_FROM", source.path, target.path, "transformation" to "AGGREGATED", "note" to "  sum per customer "),
                 link("DUPLICATES", "${db.name}.public.customers.email", "${db.name}.public.customers.name"),
             )
 
             assertFalse(outcome.isError, outcome.message)
+            assertEquals("applied", outcome.text("mode"))
             assertEquals(2, outcome.data["added"]!!.jsonPrimitive.int)
             assertEquals(0, outcome.data["alreadyThere"]!!.jsonPrimitive.int)
             val stored = admin.linksOf(source.id).single()
@@ -630,7 +668,7 @@ class McpCatalogToolsTest {
         val admin = catalogAdmin()
         val db = admin.shopDatabase()
         val email = admin.assetAt(db.id, "${db.name}.public.customers.email")
-        writer { agent ->
+        trusted { agent ->
             val good = link("DUPLICATES", email.path, "${db.name}.public.customers.name")
             agent.link(
                 good,
@@ -664,12 +702,14 @@ class McpCatalogToolsTest {
             assets.getValue("${db.name}.public.customers.name").id,
         )
         val declared = admin.linksOf(assets.getValue("${db.name}.public.orders").id).first { it.provenance == LinkProvenance.DATABASE }
-        writer { agent ->
+        trusted { agent ->
             agent.link(link("REFERENCES", "${db.name}.public.orders.total", "${db.name}.public.customers.id"))
             val byAgent = admin.linksOf(assets.getValue("${db.name}.public.orders.total").id)
                 .single { it.provenance == LinkProvenance.AGENT }
 
-            assertEquals(true, agent.call("remove_link", args("linkId" to byAgent.id.toInt())).data["removed"]!!.jsonPrimitive.boolean)
+            val removedAtOnce = agent.call("remove_link", args("linkId" to byAgent.id.toInt()))
+            assertEquals("applied", removedAtOnce.text("mode"))
+            assertEquals(true, removedAtOnce.data["removed"]!!.jsonPrimitive.boolean)
             assertEquals(true, agent.call("remove_link", args("linkId" to byPerson.id.toInt())).data["removed"]!!.jsonPrimitive.boolean)
             assertEquals(HttpStatusCode.NotFound, admin.get("/api/v1/links/${byAgent.id}").status)
             assertEquals(AssetKind.COLUMN, byAgent.source.kind)
@@ -701,7 +741,7 @@ class McpCatalogToolsTest {
                 ),
             ),
         )
-        writer { agent ->
+        trusted { agent ->
             agent.call("import_schema", args("database" to name, "engine" to "REDIS", "schemas" to listOf(keyPattern), "preview" to true))
                 .assertFailed("BAD_REQUEST", "There is no database '$name' yet")
             agent.call("import_schema", args("database" to name, "schemas" to listOf(keyPattern)))
@@ -755,7 +795,7 @@ class McpCatalogToolsTest {
         val admin = catalogAdmin()
         val (_, adminId) = catalogAdminAndId()
         val db = admin.addDatabase(engine = DatabaseEngine.MONGODB)
-        writer { agent ->
+        trusted { agent ->
             val table = mapOf("name" to "t", "columns" to listOf(mapOf("name" to "c", "dataType" to "string")))
             val schema = mapOf("name" to "default", "tables" to listOf(table))
             agent.call("import_schema", args("database" to db.name, "engine" to "REDIS", "schemas" to listOf(schema)))
@@ -806,7 +846,7 @@ class McpCatalogToolsTest {
         val reference = mapOf("columns" to listOf("c"), "targetTable" to "nowhere", "targetColumns" to listOf("c"))
         fun schemas(vararg extra: Pair<String, Any>) =
             listOf(mapOf("name" to "app", "tables" to listOf(mapOf("name" to "t", "columns" to listOf(column), *extra))))
-        writer { agent ->
+        trusted { agent ->
             for (preview in listOf(true, false)) {
                 agent.call("import_schema", args("database" to db.name, "preview" to preview, "schemas" to schemas()))
                     .assertFailed("CONFLICT", "${db.name} is imported over its connection")
@@ -819,6 +859,170 @@ class McpCatalogToolsTest {
                 args("database" to name, "engine" to "REDIS", "schemas" to schemas("references" to listOf(reference))),
             ).assertFailed("BAD_REQUEST", "$name.app.t refers to an unknown table: nowhere")
             assertEquals(0, admin.get("/api/v1/databases?q=$name").body<PageResponse<DatabaseResponse>>().total)
+        }
+    }
+
+    @Test
+    fun `import_schema judges the connection under the lock of the database, so one added meanwhile is seen`() = testApplication {
+        enabled()
+        val admin = catalogAdmin()
+        val db = admin.addDatabase()
+        val schemas = listOf(
+            mapOf(
+                "name" to "app",
+                "tables" to listOf(mapOf("name" to "t", "columns" to listOf(mapOf("name" to "c", "dataType" to "string")))),
+            ),
+        )
+        trusted { agent ->
+            // An administrator's save holds the database's row: the key's call reads "no connection" before it, and has to wait for it.
+            val save = holdLocks("SELECT id FROM databases WHERE id = ${db.id} FOR UPDATE")
+            try {
+                coroutineScope {
+                    val call = async { agent.call("import_schema", args("database" to db.name, "schemas" to schemas)) }
+                    try {
+                        awaitBlockedBy(save.pid)
+                        withContext(Dispatchers.IO) {
+                            save.connection.createStatement().use {
+                                it.executeUpdate(
+                                    "UPDATE databases SET host = 'db.example.test', port = 5432, database_name = 'x', username = 'u', " +
+                                        "tls = 'DISABLED' WHERE id = ${db.id}",
+                                )
+                            }
+                            save.connection.commit()
+                        }
+                    } finally {
+                        save.release()
+                    }
+                    call.await().assertFailed("CONFLICT", "${db.name} is imported over its connection: ask an administrator to import it")
+                }
+            } finally {
+                save.release()
+            }
+            assertEquals(setOf(db.name), admin.assetsByPath(db.id).keys, "nothing was imported")
+            assertEquals(0, admin.get("/api/v1/databases/${db.id}/sync-runs").body<SyncRunPage>().total, "and no run was left")
+        }
+    }
+
+    /** One look, with a connection of its own: whether the backend [pid] waits for a lock, and whether some backend waits for [pid]. */
+    private suspend fun lockState(pid: Int): Pair<Boolean, Boolean> = withContext(Dispatchers.IO) {
+        java.sql.DriverManager.getConnection(PostgresTestSupport.jdbcUrl, PostgresTestSupport.user, PostgresTestSupport.password).use {
+            it.prepareStatement(
+                "SELECT cardinality(pg_blocking_pids(?)) > 0, EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))",
+            ).use { query ->
+                query.setInt(1, pid)
+                query.setInt(2, pid)
+                query.executeQuery().use { row ->
+                    row.next()
+                    row.getBoolean(1) to row.getBoolean(2)
+                }
+            }
+        }
+    }
+
+    private suspend fun ddl(statement: String) = withContext(Dispatchers.IO) {
+        java.sql.DriverManager.getConnection(PostgresTestSupport.jdbcUrl, PostgresTestSupport.user, PostgresTestSupport.password).use {
+            it.createStatement().use { run -> run.execute(statement) }
+        }
+    }
+
+    private suspend fun runsOf(databaseId: UInt): Long = suspendTransaction(sharedDatabaseForTests()) {
+        SqlText("SELECT count(*) FROM sync_runs WHERE database_id = ").bind(databaseId).long()
+    }
+
+    @Test
+    fun `the claim of a database for an agent's document does not deadlock with a run that is inserted without its row lock`() =
+        testApplication {
+            enabled()
+            val (admin, adminId) = catalogAdminAndId()
+            val db = admin.addDatabase()
+            val schemas = listOf(mapOf("name" to "app", "tables" to listOf(mapOf("name" to "t", "columns" to emptyList<Any>()))))
+            val pause = 7_700_000_000L + db.id.toLong()
+            val function = "pause_claim_${db.id}"
+            ddl(
+                "CREATE FUNCTION $function() RETURNS trigger LANGUAGE plpgsql AS " +
+                    "\$\$ BEGIN PERFORM pg_advisory_xact_lock($pause); RETURN NEW; END \$\$",
+            )
+            trusted { agent ->
+                try {
+                    // Only the agent's own insert stops at the trigger, after the claim has taken the row of the database.
+                    ddl(
+                        "CREATE TRIGGER $function BEFORE INSERT ON sync_runs FOR EACH ROW " +
+                            "WHEN (NEW.database_id = ${db.id} AND NEW.started_by = ${agent.serviceUserId}) EXECUTE FUNCTION $function()",
+                    )
+                    val stopper = holdLocks("SELECT pg_advisory_xact_lock($pause)")
+                    // What every other import does: inserts its run with no lock on the database's row, and the foreign key shares it.
+                    val other = holdLocks()
+                    try {
+                        coroutineScope {
+                            val call = async { agent.call("import_schema", args("database" to db.name, "schemas" to schemas)) }
+                            awaitBlockedBy(stopper.pid)
+                            val insert = async(Dispatchers.IO) {
+                                runCatching {
+                                    other.connection.createStatement().use {
+                                        it.executeUpdate(
+                                            "INSERT INTO sync_runs (database_id, source, status, started_by, started_at) VALUES " +
+                                                "(${db.id}, 'DOCUMENT', 'RUNNING', $adminId, ${System.currentTimeMillis()})",
+                                        )
+                                    }
+                                }
+                            }
+                            // It has either got through (the claim only takes what it needs) or waits for the row the claim holds.
+                            withTimeout(15_000) { while (!insert.isCompleted && !lockState(other.pid).first) delay(25) }
+                            stopper.release()
+                            var committed = false
+                            withTimeout(30_000) {
+                                while (!call.isCompleted) {
+                                    // The claim's insert waits for the other's, which is the one the claim has to find: let it commit.
+                                    if (!committed && insert.isCompleted && lockState(other.pid).second) {
+                                        committed = true
+                                        withContext(Dispatchers.IO) { other.connection.commit() }
+                                    }
+                                    delay(25)
+                                }
+                            }
+                            call.await().assertFailed("CONFLICT", "already running")
+                            assertTrue(insert.await().isSuccess, "the other insert was not chosen as the victim of a deadlock")
+                        }
+                    } finally {
+                        stopper.release()
+                        other.release()
+                    }
+                } finally {
+                    ddl("DROP TRIGGER IF EXISTS $function ON sync_runs")
+                    ddl("DROP FUNCTION IF EXISTS $function()")
+                }
+            }
+            assertEquals(setOf(db.name), admin.assetsByPath(db.id).keys, "nothing was imported")
+        }
+
+    @Test
+    fun `import_schema for a database deleted while its claim waited is not found, and leaves no run`() = testApplication {
+        enabled()
+        val admin = catalogAdmin()
+        val db = admin.addDatabase()
+        val schemas = listOf(mapOf("name" to "app", "tables" to listOf(mapOf("name" to "t", "columns" to emptyList<Any>()))))
+        trusted { agent ->
+            val deleter = holdLocks("SELECT id FROM databases WHERE id = ${db.id} FOR UPDATE")
+            try {
+                coroutineScope {
+                    val call = async { agent.call("import_schema", args("database" to db.name, "schemas" to schemas)) }
+                    try {
+                        awaitBlockedBy(deleter.pid)
+                        withContext(Dispatchers.IO) {
+                            deleter.connection.createStatement().use {
+                                it.executeUpdate("UPDATE databases SET marked_as_deleted = TRUE WHERE id = ${db.id}")
+                            }
+                            deleter.connection.commit()
+                        }
+                    } finally {
+                        deleter.release()
+                    }
+                    call.await().assertFailed("NOT_FOUND", "Database not found")
+                }
+            } finally {
+                deleter.release()
+            }
+            assertEquals(0L, runsOf(db.id), "no run was inserted for a database that is gone")
         }
     }
 
@@ -840,11 +1044,11 @@ class McpCatalogToolsTest {
                 )
                 for ((tool, arguments) in refused) {
                     val outcome = agent.call(tool, arguments)
-                    outcome.assertFailed("FORBIDDEN", "write-scope key")
+                    outcome.assertFailed("FORBIDDEN", "read scope", tool, "write-scope key")
                     assertNotNull(
                         capture.awaitEvent {
                             it.message == "integration.scope_denied" && it.hasKeyValue("tool", tool) &&
-                                it.hasKeyValue("clientId", agent.clientId.toLong())
+                                it.hasKeyValue("clientId", agent.clientId.toLong()) && it.hasKeyValue("needs", "write")
                         },
                         tool,
                     )
@@ -863,7 +1067,7 @@ class McpCatalogToolsTest {
         val admin = catalogAdmin()
         val db = admin.shopDatabase()
         val total = admin.assetAt(db.id, "${db.name}.public.orders.total")
-        writer { agent ->
+        trusted { agent ->
             withAuditCapture { capture ->
                 agent.call("get_asset", args("path" to total.path))
                 agent.call("get_asset", args("path" to "${db.name}.nowhere"))
@@ -895,7 +1099,7 @@ class McpCatalogToolsTest {
                 assertTrue(written("link.created", "linkId" to linkId.toLong()))
                 assertTrue(written("link.deleted", "linkId" to linkId.toLong()))
                 assertTrue(written("database.created"))
-                assertTrue(written("database.schema_import_started", "preview" to false, "source" to "DOCUMENT"))
+                assertTrue(written("database.schema_import_started", "preview" to false, "source" to "DOCUMENT", "scheduled" to false))
             }
         }
     }
@@ -906,7 +1110,7 @@ class McpCatalogToolsTest {
         val admin = catalogAdmin()
         val db = admin.shopDatabase()
         val total = admin.assetAt(db.id, "${db.name}.public.orders.total")
-        writer { agent ->
+        trusted { agent ->
             admin.annotateAsset(total, "By a person")
             agent.annotate(annotation(total.path, "description" to "By an agent"))
 

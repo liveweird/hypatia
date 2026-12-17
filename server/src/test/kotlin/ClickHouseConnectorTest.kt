@@ -3,13 +3,21 @@ package ch.nokillswit
 import ch.nokillswit.catalog.KeyKind
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.catalog.TlsMode
+import ch.nokillswit.connectors.CertificateRefusal
+import ch.nokillswit.connectors.CertificateRefused
 import ch.nokillswit.connectors.ClickHouseConnector
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.ConnectionTarget
 import ch.nokillswit.connectors.ConnectorException
 import ch.nokillswit.connectors.SchemaLimits
+import ch.nokillswit.connectors.connectionProblem
 import ch.nokillswit.connectors.TableName
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ConnectException
 import java.net.ServerSocket
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,7 +42,9 @@ class ClickHouseConnectorTest {
         schemas: List<String> = emptyList(),
         host: String = "127.0.0.1",
         port: Int = this.port,
-    ) = ConnectionTarget(host, port, "shop", "reader", password, tls, schemas)
+        // Most of these tests are about something else and speak plain HTTP to a stub, which only an administrator's word allows.
+        permitted: Boolean = true,
+    ) = ConnectionTarget(host, port, "shop", "reader", password, tls, schemas, permitted)
 
     private fun problemOf(block: () -> Unit): ConnectionProblem = assertFailsWith<ConnectorException> { block() }.problem
 
@@ -251,11 +261,158 @@ class ClickHouseConnectorTest {
 
         assertEquals("24.8.4.13", connector.test(secure.target(tls = TlsMode.REQUIRED)).version)
         assertEquals(listOf("logs", "shop"), connector.read(secure.target(tls = TlsMode.REQUIRED)).map { it.name })
-        assertEquals(ConnectionProblem.TLS_FAILED, problemOf { connector.test(secure.target(tls = TlsMode.VERIFIED)) })
+        assertEquals(ConnectionProblem.CERTIFICATE_NOT_TRUSTED, problemOf { connector.test(secure.target(tls = TlsMode.VERIFIED)) })
 
         val plain = stub()
         val problem = problemOf { connector.test(plain.target(tls = TlsMode.REQUIRED)) }
         assertTrue(problem in setOf(ConnectionProblem.TLS_FAILED, ConnectionProblem.UNREACHABLE))
         assertTrue(plain.queries.isEmpty() || plain.queries.all { it.startsWith("SELECT") })
+    }
+
+    /** A server reached by a name its certificate does not carry, which has two addresses that OkHttp tries one after the other. */
+    @Test
+    fun `a certificate for another name is another host, also where the host has more addresses than one`() {
+        val secure = stub(secure = true)
+        withJvmTrust(secure.certificate.certificate) {
+            // The control: by the address the certificate carries, it is taken.
+            assertEquals("24.8.4.13", connector.test(secure.target(tls = TlsMode.VERIFIED, permitted = false)).version)
+            val asked = secure.queries.size
+            // `localhost` is 127.0.0.1 and, where the machine has it, ::1 too, where nothing listens: the last failure is a refused
+            // connection, and the refusal of the certificate is among the suppressed ones.
+            val byName = secure.target(tls = TlsMode.VERIFIED, host = "localhost")
+            assertEquals(ConnectionProblem.CERTIFICATE_OTHER_HOST, problemOf { connector.test(byName) })
+            assertEquals(asked, secure.queries.size, "a request went to a server whose certificate is for another name")
+        }
+    }
+
+    /** A name the JDK calls illegal, which the host syntax allows and worked before: the path is proven, and then the name is read. */
+    @Test
+    fun `a host with an underscore is gone on to when the certificate carries it, and not when it does not`() {
+        val root = TestCertificates.authority()
+        withJvmTrust(root.certificate) {
+            for ((host, name) in listOf(
+                TestNameResolver.UNDERSCORE to "my_db",
+                TestNameResolver.UNDERSCORE_DOMAIN to "my_db.internal",
+                TestNameResolver.UNDERSCORE_SUB to "*.db.internal",
+            )) {
+                val right = ClickHouseStub(secure = true, certificate = TestCertificates.server(name, issuer = root)).also { stubs += it }
+                val target = right.target(tls = TlsMode.VERIFIED, host = host, permitted = false)
+                assertEquals("24.8.4.13", connector.test(target).version, host)
+            }
+            val refused = mapOf(
+                "another name" to TestCertificates.server("other_db", issuer = root),
+                "only a common name" to TestCertificates.server(issuer = root, subject = "my_db"),
+                "a wildcard of one label" to TestCertificates.server("*.internal", issuer = root),
+            )
+            for ((way, certificate) in refused) {
+                val wrong = ClickHouseStub(secure = true, certificate = certificate).also { stubs += it }
+                val target = wrong.target(tls = TlsMode.VERIFIED, host = TestNameResolver.UNDERSCORE_DOMAIN, permitted = false)
+                assertEquals(ConnectionProblem.CERTIFICATE_OTHER_HOST, problemOf { connector.test(target) }, way)
+                assertEquals(emptyList(), wrong.queries.toList(), "a request went to a server whose certificate is for another name: $way")
+            }
+        }
+    }
+
+    /**
+     * OkHttp checks the name once more after the handshake, with its own rules: where only a common name carries it, the JDK takes it
+     * and OkHttp does not. That the check is still on is what keeps a certificate without alternative names out.
+     */
+    @Test
+    fun `a certificate that has the name only as its common name is another host, which only OkHttp's own check says`() {
+        val root = TestCertificates.authority()
+        val onlyCommonName = TestCertificates.server(issuer = root, subject = TestNameResolver.PLAIN)
+        val stub = ClickHouseStub(secure = true, certificate = onlyCommonName).also { stubs += it }
+        withJvmTrust(root.certificate) {
+            val target = stub.target(tls = TlsMode.VERIFIED, host = TestNameResolver.PLAIN, permitted = false)
+            assertEquals(ConnectionProblem.CERTIFICATE_OTHER_HOST, problemOf { connector.test(target) })
+            assertEquals(emptyList(), stub.queries.toList(), "a request went to a server that the name check of OkHttp refused")
+        }
+    }
+
+    @Test
+    fun `a failure of TLS that is among the suppressed ones of a refused connection is still a failure of TLS`() {
+        val refusal = SSLHandshakeException("the certificate")
+        val refused = ConnectException("refused").apply { addSuppressed(refusal) }
+        assertEquals(ConnectionProblem.TLS_FAILED, refused.connectionProblem())
+        // What ServerTrust said, and OkHttp's own check of the name, are told apart.
+        for ((refusing, problem) in mapOf(
+            CertificateRefusal.EXPIRED to ConnectionProblem.CERTIFICATE_EXPIRED,
+            CertificateRefusal.OTHER_HOST to ConnectionProblem.CERTIFICATE_OTHER_HOST,
+            CertificateRefusal.NOT_TRUSTED to ConnectionProblem.CERTIFICATE_NOT_TRUSTED,
+            CertificateRefusal.NAME_NOT_ASKED to ConnectionProblem.TLS_FAILED,
+            CertificateRefusal.OTHER to ConnectionProblem.TLS_FAILED,
+        )) {
+            val inCauses = SSLHandshakeException("x").apply { initCause(CertificateRefused(refusing)) }
+            assertEquals(problem, inCauses.connectionProblem(), "$refusing")
+            assertEquals(problem, ConnectException("refused").apply { addSuppressed(inCauses) }.connectionProblem(), "$refusing")
+        }
+        val theirs = ConnectException("refused").apply { addSuppressed(SSLPeerUnverifiedException("Hostname not verified")) }
+        assertEquals(ConnectionProblem.CERTIFICATE_OTHER_HOST, theirs.connectionProblem())
+        assertEquals(ConnectionProblem.UNREACHABLE, ConnectException("refused").connectionProblem())
+        assertEquals(ConnectionProblem.TIMED_OUT, InterruptedIOException("timeout").connectionProblem())
+        assertEquals(ConnectionProblem.TLS_FAILED, IOException("wrapped", SSLHandshakeException("the certificate")).connectionProblem())
+    }
+
+    @Test
+    fun `an expired certificate and one nobody vouches for are told apart, and nothing is asked`() {
+        val root = TestCertificates.authority()
+        val lapsed = TestCertificates.server("127.0.0.1", issuer = root, dates = TestCertificates.expired())
+        val expired = ClickHouseStub(secure = true, certificate = lapsed).also { stubs += it }
+        val unknown = TestCertificates.server("127.0.0.1", issuer = TestCertificates.authority("stranger"))
+        val stranger = ClickHouseStub(secure = true, certificate = unknown).also { stubs += it }
+        withJvmTrust(root.certificate) {
+            for ((stub, problem) in listOf(
+                expired to ConnectionProblem.CERTIFICATE_EXPIRED,
+                stranger to ConnectionProblem.CERTIFICATE_NOT_TRUSTED,
+            )) {
+                val target = stub.target(tls = TlsMode.VERIFIED, permitted = false)
+                assertEquals(problem, problemOf { connector.test(target) })
+                assertEquals(emptyList(), stub.queries.toList(), "a request went to a server whose certificate was refused")
+            }
+        }
+    }
+
+    @Test
+    fun `a server whose certificate was not checked is asked nothing, because every request carries the password`() {
+        val plain = stub()
+        val secure = stub(secure = true)
+        val withoutPermission = listOf(
+            "plain HTTP" to plain.target(tls = TlsMode.DISABLED, permitted = false),
+            "an unchecked certificate over plain HTTP" to plain.target(tls = TlsMode.REQUIRED, permitted = false),
+            "an unchecked certificate" to secure.target(tls = TlsMode.REQUIRED, permitted = false),
+        )
+        for ((way, target) in withoutPermission) {
+            assertEquals(ConnectionProblem.PASSWORD_WITHHELD, problemOf { connector.test(target) }, way)
+            assertEquals(ConnectionProblem.PASSWORD_WITHHELD, problemOf { connector.read(target) }, way)
+        }
+        // A checked certificate needs no word, and this one is refused before a single request leaves.
+        val verified = secure.target(tls = TlsMode.VERIFIED, permitted = false)
+        assertEquals(ConnectionProblem.CERTIFICATE_NOT_TRUSTED, problemOf { connector.test(verified) })
+        val sent = plain.queries.toList() + secure.queries.toList()
+        assertEquals(emptyList(), sent, "something was sent to a server that may not have the password")
+    }
+
+    /** The canary: with the administrator's word the same servers are asked, so that the test above can see a request leave. */
+    @Test
+    fun `the same servers are asked when an administrator allowed it`() {
+        val plain = stub()
+        val secure = stub(secure = true)
+
+        assertEquals("24.8.4.13", connector.test(plain.target(tls = TlsMode.DISABLED, permitted = true)).version)
+        assertEquals("24.8.4.13", connector.test(secure.target(tls = TlsMode.REQUIRED, permitted = true)).version)
+        assertTrue(plain.queries.isNotEmpty() && secure.queries.isNotEmpty())
+    }
+
+    @Test
+    fun `a redirect is not followed, so the password goes to no other server`() {
+        val elsewhere = stub()
+        val plain = stub().apply { fault = StubFault.Redirects("http://127.0.0.1:${elsewhere.port}/") }
+        val secure = stub(secure = true).apply { fault = StubFault.Redirects("http://127.0.0.1:${elsewhere.port}/") }
+
+        assertEquals(ConnectionProblem.FAILED, problemOf { connector.test(plain.target(tls = TlsMode.DISABLED)) })
+        assertEquals(ConnectionProblem.FAILED, problemOf { connector.test(secure.target(tls = TlsMode.REQUIRED)) })
+        assertEquals(1, plain.queries.size)
+        assertEquals(1, secure.queries.size)
+        assertEquals(emptyList(), elsewhere.queries.toList(), "somebody came")
     }
 }

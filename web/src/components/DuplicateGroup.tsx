@@ -3,6 +3,7 @@ import { Alert, Badge, Button, Checkbox, Group, Paper, Stack, Text } from "@mant
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { createLink, type DuplicateCandidatePage } from "../api/assets";
+import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
 import { saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 import AssetName from "./AssetName";
@@ -24,11 +25,7 @@ export default function DuplicateGroup({ group }: { group: Group_ }) {
     onSuccess: async () => {
       showSuccessToast(t("assets.duplicates.marked"));
       setChosen([]);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["assets"] }),
-        queryClient.invalidateQueries({ queryKey: ["graph"] }),
-        queryClient.invalidateQueries({ queryKey: ["overview"] }),
-      ]);
+      await invalidateAfterAssetChange(queryClient);
     },
   });
 

@@ -40,6 +40,13 @@ RUN ./gradlew --version --no-daemon
 COPY gradle.lockfile settings-gradle.lockfile buildscript-gradle.lockfile ./
 COPY core/build.gradle.kts core/gradle.lockfile core/buildscript-gradle.lockfile core/
 COPY server/build.gradle.kts server/gradle.lockfile server/buildscript-gradle.lockfile server/
+# The plugins of the build, in a layer of their own. Gradle's plugin server now and then does not answer, and one refused download
+# ended a whole build: this step alone tries again. Nothing of ours is compiled here, so no error of ours is hidden, and what
+# arrives is held to gradle/verification-metadata.xml as everywhere.
+RUN for wait in 15 45 0; do \
+        ./gradlew help --quiet --no-daemon && exit 0; \
+        [ "$wait" = 0 ] || { echo "The build plugins did not load, trying again in ${wait}s" >&2; sleep "$wait"; }; \
+    done; exit 1
 COPY core/src/ core/src/
 COPY server/src/ server/src/
 # installDist keeps every dependency as its own JAR, so Flyway's ServiceLoader
@@ -53,11 +60,13 @@ RUN ./gradlew :server:installDist --no-daemon
 # respin tag, which may run ahead of the JDK stage), never a runtime-only jump to a later update,
 # never an ignore file.
 FROM eclipse-temurin:21.0.13.1_2-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b AS runtime
-# Ubuntu USN-9730-1 fixes CVE-2026-136270. Remove this layer when a clean Temurin base ships.
+# Ubuntu USN-9730-1 fixes CVE-2026-136270 (libc6 and its companions), and login.defs and passwd fix CVE-2026-150246.
+# Remove this layer when a clean Temurin base ships.
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade \
         libc6=2.43-2ubuntu2.8 libc-bin=2.43-2ubuntu2.8 \
         libc-gconv-modules-extra=2.43-2ubuntu2.8 locales=2.43-2ubuntu2.8 \
+        login.defs=1:4.17.4-2ubuntu3.2 passwd=1:4.17.4-2ubuntu3.2 \
     && rm -rf /var/lib/apt/lists/*
 # Non-root runtime user: the base image's default user is root, and the application never
 # needs to bind a privileged port (8092) or write outside its own install directory. Created
@@ -65,6 +74,10 @@ RUN apt-get update \
 # `chown -R` would duplicate the whole install into one more layer under overlay2.
 RUN useradd --uid 10001 --user-group --home-dir /app --no-create-home --shell /usr/sbin/nologin app
 WORKDIR /app
+# The directory development mode keeps its generated keys in when docker-compose.yaml mounts a named volume here (LOCAL_KEYS_DIR): a new
+# volume takes over the owner and the mode of the image's directory, so the non-root user can write and nobody else can read it. In the
+# shipped production mode nothing is ever written to it.
+RUN install -d -o app -g app -m 0700 /app/keys
 COPY --chown=app:app --from=server /src/server/build/install/server/ ./
 COPY --chown=app:app --from=web /web/dist web
 USER app

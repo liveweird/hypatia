@@ -18,9 +18,13 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.ServerSocket
 import java.sql.Connection
+import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLSocket
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -358,24 +362,233 @@ class PostgresConnectorTest {
         }
     }
 
-    @Test
-    fun `a server whose certificate was not checked does not get the password in clear text`() {
-        ServerSocket(0).use { server ->
-            val sent = CompletableFuture<ByteArray>()
-            thread(isDaemon = true) {
+    /**
+     * A server that asks, as soon as it has been spoken to, for the way to sign in that [request] is (a message of the protocol), and
+     * hands what the client says next to [sent]. With [tls] it says yes to the request for TLS and goes on inside it, with a certificate
+     * nobody vouches for.
+     */
+    private fun asking(
+        sent: CompletableFuture<ByteArray>,
+        request: ByteArray,
+        tls: Boolean = false,
+        read: (DataInputStream) -> ByteArray,
+    ): ServerSocket {
+        val server = ServerSocket(0)
+        thread(isDaemon = true) {
+            runCatching {
                 server.accept().use { client ->
-                    val input = DataInputStream(client.getInputStream())
+                    var input = DataInputStream(client.getInputStream())
+                    var output = client.getOutputStream()
+                    if (tls) {
+                        // The request for TLS: its length and its number. The handshake follows at once, so nothing may be buffered.
+                        input.readNBytes(Int.SIZE_BYTES * 2)
+                        output.write('S'.code)
+                        output.flush()
+                        val ssl = unvouchedContext.socketFactory.createSocket(client, null, client.port, true) as SSLSocket
+                        ssl.useClientMode = false
+                        ssl.startHandshake()
+                        input = DataInputStream(ssl.inputStream)
+                        output = ssl.outputStream
+                    }
                     input.readNBytes(input.readInt() - Int.SIZE_BYTES)
-                    // AuthenticationCleartextPassword
-                    client.getOutputStream().write(byteArrayOf('R'.code.toByte(), 0, 0, 0, 8, 0, 0, 0, 3))
-                    sent.complete(input.readAllBytes())
+                    output.write(request)
+                    output.flush()
+                    sent.complete(read(input))
                 }
             }
+        }
+        return server
+    }
 
-            val problem = problemOf { connector.test(source.target(portNumber = server.localPort, hostName = "127.0.0.1")) }
+    /** Says nothing back to what [request] asks for: the bytes the client sends after it, if it does not hang up, are the answer. */
+    private fun askingFor(sent: CompletableFuture<ByteArray>, request: ByteArray) = asking(sent, request) { it.readAllBytes() }
 
-            assertEquals(ConnectionProblem.TLS_FAILED, problem, "which is what to change")
+    private fun askingForClearText(sent: CompletableFuture<ByteArray>, tls: Boolean = false, read: (DataInputStream) -> ByteArray) =
+        asking(sent, CLEAR_TEXT_REQUEST, tls, read)
+
+    private val unvouchedContext by lazy {
+        val certificate = HeldCertificate.Builder().commonName("127.0.0.1").addSubjectAlternativeName("127.0.0.1").build()
+        HandshakeCertificates.Builder().heldCertificate(certificate).build().sslContext()
+    }
+
+    @Test
+    fun `a server whose certificate was not checked does not get the password in clear text`() {
+        val sent = CompletableFuture<ByteArray>()
+        // What the client says next, or nothing when it hangs up.
+        askingForClearText(sent) { it.readAllBytes() }.use { server ->
+            val failure = assertFailsWith<ConnectorException> {
+                connector.test(source.target(portNumber = server.localPort, hostName = "127.0.0.1"))
+            }
+
+            assertEquals(ConnectionProblem.PASSWORD_WITHHELD, failure.problem)
+            assertNull(failure.detail)
             assertFalse(PostgresTestSupport.password in sent.get(10, TimeUnit.SECONDS).decodeToString())
+        }
+    }
+
+    /** The canary: the same server gets the password when an administrator allowed it, so that the test above can see a leak. */
+    @Test
+    fun `the same server gets the password in clear text when an administrator allowed it`() {
+        val sent = CompletableFuture<ByteArray>()
+        // A password message: its type, its length, the password and a zero.
+        askingForClearText(sent) { it.readByte(); it.readNBytes(it.readInt() - Int.SIZE_BYTES) }.use { server ->
+            runCatching { connector.test(source.target(portNumber = server.localPort, hostName = "127.0.0.1", permitted = true)) }
+
+            assertTrue(PostgresTestSupport.password in sent.get(10, TimeUnit.SECONDS).decodeToString())
+        }
+    }
+
+    @Test
+    fun `inside TLS that nobody vouches for the password in clear text is withheld too, and goes only when allowed`() {
+        for (permitted in listOf(false, true)) {
+            val sent = CompletableFuture<ByteArray>()
+            // A password message: its type, its length, the password and a zero; or nothing, when the client hangs up.
+            askingForClearText(sent, tls = true) { reply ->
+                if (permitted) {
+                    reply.readByte()
+                    reply.readNBytes(reply.readInt() - Int.SIZE_BYTES)
+                } else {
+                    reply.readAllBytes()
+                }
+            }.use { server ->
+                    val target =
+                        source.target(portNumber = server.localPort, hostName = "127.0.0.1", tls = TlsMode.REQUIRED, permitted = permitted)
+                    val failure = runCatching { connector.test(target) }.exceptionOrNull() as? ConnectorException
+
+                    val received = sent.get(10, TimeUnit.SECONDS).decodeToString()
+                    assertEquals(permitted, PostgresTestSupport.password in received, "permitted $permitted")
+                    if (!permitted) assertEquals(ConnectionProblem.PASSWORD_WITHHELD, failure?.problem)
+                }
+        }
+    }
+
+    /** GSS and SSPI would sign in with what this machine happens to hold, so they are not among the ways. */
+    @Test
+    fun `a server that asks for GSS is not answered, and what is said is not from the server`() {
+        for (permitted in listOf(false, true)) {
+            val sent = CompletableFuture<ByteArray>()
+            askingFor(sent, GSS_REQUEST).use { server ->
+                val failure = assertFailsWith<ConnectorException> {
+                    connector.test(source.target(portNumber = server.localPort, hostName = "127.0.0.1", permitted = permitted))
+                }
+                assertEquals(0, sent.get(10, TimeUnit.SECONDS).size, "something was said to a server that asked for GSS")
+                val expected = if (permitted) ConnectionProblem.AUTHENTICATION_FAILED else ConnectionProblem.PASSWORD_WITHHELD
+                assertEquals(expected, failure.problem)
+            }
+        }
+    }
+
+    /** MD5 and SCRAM prove the password, so a server that asks for either is answered, whether or not the certificate was checked. */
+    @Test
+    fun `a server that asks for an MD5 proof is answered with the proof and not the password`() {
+        val sent = CompletableFuture<ByteArray>()
+        // AuthenticationMD5Password with a salt; the answer is a password message: the type, the length, "md5", 32 hex digits, a zero.
+        asking(sent, byteArrayOf('R'.code.toByte(), 0, 0, 0, 12, 0, 0, 0, 5, 1, 2, 3, 4)) {
+            it.readByte()
+            it.readNBytes(it.readInt() - Int.SIZE_BYTES)
+        }.use { server ->
+            runCatching { connector.test(source.target(portNumber = server.localPort, hostName = "127.0.0.1")) }
+
+            val answer = sent.get(10, TimeUnit.SECONDS).decodeToString()
+            assertTrue(Regex("md5[0-9a-f]{32}\\u0000").matches(answer), "the answer is not a proof")
+            assertFalse(PostgresTestSupport.password in answer)
+        }
+    }
+
+    /**
+     * A server that signs in by SCRAM and says [first] after the client's first message and [final] after its proof (nothing, when null).
+     * [first] is given the client's nonce so that it can be a message the client accepts.
+     */
+    private fun scramServer(first: (String) -> String, final: String?): ServerSocket {
+        val server = ServerSocket(0)
+        thread(isDaemon = true) {
+            runCatching {
+                server.accept().use { client ->
+                    val input = DataInputStream(client.getInputStream())
+                    val output = DataOutputStream(client.getOutputStream())
+                    fun say(code: Int, text: ByteArray) {
+                        output.writeByte('R'.code)
+                        output.writeInt(Int.SIZE_BYTES * 2 + text.size)
+                        output.writeInt(code)
+                        output.write(text)
+                        output.flush()
+                    }
+                    fun heard(): String {
+                        input.readByte()
+                        return input.readNBytes(input.readInt() - Int.SIZE_BYTES).decodeToString()
+                    }
+                    input.readNBytes(input.readInt() - Int.SIZE_BYTES)
+                    say(SASL, "SCRAM-SHA-256\u0000\u0000".toByteArray())
+                    val nonce = heard().substringAfter("r=")
+                    say(SASL_CONTINUE, first(nonce).toByteArray())
+                    if (final != null) {
+                        heard()
+                        say(SASL_FINAL, final.toByteArray())
+                    }
+                    input.readAllBytes()
+                }
+            }
+        }
+        return server
+    }
+
+    /**
+     * Whatever the server writes in a SCRAM message is the server's, however much it looks like a sentence of the driver's: only the
+     * driver's own refusal is a withholding. And a server that cannot prove that it knows the password is said to be one that cannot.
+     */
+    @Test
+    fun `a server that writes the words of the refusal inside SCRAM does not make a withholding of it`() {
+        val valid = { nonce: String -> "r=${nonce}server,s=${Base64.getEncoder().encodeToString(ByteArray(16))},i=4096" }
+        val forgeries = mapOf(
+            "in the first message" to Pair({ _: String -> "requireAuth" }, null),
+            "as an error in the final message" to Pair(valid, "e=requireAuth"),
+            "bare in the final message" to Pair(valid, "requireAuth"),
+        )
+        for (permitted in listOf(false, true)) {
+            for ((way, forgery) in forgeries) scramServer(forgery.first, forgery.second).use { server ->
+                val failure = assertFailsWith<ConnectorException> {
+                    connector.test(source.target(portNumber = server.localPort, hostName = "127.0.0.1", permitted = permitted))
+                }
+                assertEquals(ConnectionProblem.TLS_FAILED, failure.problem, "$way, permitted $permitted")
+                assertContains(failure.detail.orEmpty(), "did not go on with signing in", message = "$way, permitted $permitted")
+            }
+            val signature = "v=" + Base64.getEncoder().encodeToString(ByteArray(32))
+            scramServer(valid, signature).use { server ->
+                val failure = assertFailsWith<ConnectorException> {
+                    connector.test(source.target(portNumber = server.localPort, hostName = "127.0.0.1", permitted = permitted))
+                }
+                assertEquals(ConnectionProblem.TLS_FAILED, failure.problem, "permitted $permitted")
+                assertContains(failure.detail.orEmpty(), "could not prove that it knows the password")
+                assertFalse("offers no TLS" in failure.detail.orEmpty())
+            }
+        }
+    }
+
+    /** The driver's words are told from a server's: an error of the server that quotes them is the server's, not a refusal of ours. */
+    @Test
+    fun `a server that writes the words of the refusal does not make a withholding of it`() {
+        val words = "Authentication method is not allowed by requireAuth"
+        for (permitted in listOf(false, true)) ServerSocket(0).use { server ->
+            thread(isDaemon = true) {
+                runCatching {
+                    server.accept().use { client ->
+                        val input = DataInputStream(client.getInputStream())
+                        input.readNBytes(input.readInt() - Int.SIZE_BYTES)
+                        val fields = "SFATAL\u0000VFATAL\u0000C08004\u0000M$words\u0000\u0000".toByteArray()
+                        DataOutputStream(client.getOutputStream()).run {
+                            writeByte('E'.code)
+                            writeInt(fields.size + Int.SIZE_BYTES)
+                            write(fields)
+                            flush()
+                        }
+                    }
+                }
+            }
+            val failure = assertFailsWith<ConnectorException> {
+                connector.test(source.target(portNumber = server.localPort, hostName = "127.0.0.1", permitted = permitted))
+            }
+            assertEquals(ConnectionProblem.TLS_FAILED, failure.problem, "permitted $permitted")
+            assertFalse("offers no TLS" in failure.detail.orEmpty(), "a server's own error is no refusal of TLS")
         }
     }
 
@@ -463,3 +676,10 @@ class PostgresConnectorTest {
         }
     }
 }
+
+/** AuthenticationCleartextPassword and AuthenticationGSS: the type 'R', the length, the number of the way. */
+private const val SASL = 10
+private const val SASL_CONTINUE = 11
+private const val SASL_FINAL = 12
+private val CLEAR_TEXT_REQUEST = byteArrayOf('R'.code.toByte(), 0, 0, 0, 8, 0, 0, 0, 3)
+private val GSS_REQUEST = byteArrayOf('R'.code.toByte(), 0, 0, 0, 8, 0, 0, 0, 7)

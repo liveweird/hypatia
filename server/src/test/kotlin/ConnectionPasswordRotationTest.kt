@@ -21,6 +21,9 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 class ConnectionPasswordRotationTest {
     private val password = "rotating-pw"
 
+    /** What the password of the connection these tests make is sealed with (`.claude/docs/security.md`): the settings, in order. */
+    private val seal = "v2\nPOSTGRESQL\ndb.example.test\n5432\nu\nDISABLED\n0\n"
+
     private suspend fun stored(id: UInt): String = suspendTransaction(sharedDatabaseForTests()) {
         SqlText("SELECT password_enc FROM databases WHERE id = ").bind(id).rows { it.textOrNull("password_enc").orEmpty() }.single()
     }
@@ -47,7 +50,7 @@ class ConnectionPasswordRotationTest {
             clearOthers()
             id = catalogAdmin().addDatabase(connection = connectionTo("db.example.test", 5432, "x", "u", password)).id
             underA = stored(id)
-            assertEquals(password, FieldCipher(keyA).decrypt(underA, "db.example.test\n5432\nu"))
+            assertEquals(password, FieldCipher(keyA).decrypt(underA, seal))
         }
 
         testApplication {
@@ -56,8 +59,8 @@ class ConnectionPasswordRotationTest {
 
             val underB = stored(id)
             assertNotEquals(underA, underB)
-            assertEquals(password, FieldCipher(keyB).decrypt(underB, "db.example.test\n5432\nu"), "readable with the new key alone")
-            assertFailsWith<GeneralSecurityException> { FieldCipher(keyA).decrypt(underB, "db.example.test\n5432\nu") }
+            assertEquals(password, FieldCipher(keyB).decrypt(underB, seal), "readable with the new key alone")
+            assertFailsWith<GeneralSecurityException> { FieldCipher(keyA).decrypt(underB, seal) }
             val target = checkNotNull(application.attributes[DatabaseServiceKey].connectionTarget(id)).second
             assertEquals(password, target.password)
         }
@@ -101,8 +104,8 @@ class ConnectionPasswordRotationTest {
                 startApplication()
 
                 assertEquals(before, stored(moved), "left as it was: the right key or address may come back")
-                assertEquals(password, FieldCipher(keyB).decrypt(stored(sound), "db.example.test\n5432\nu"))
-                assertTrue("databases [$moved] cannot be read" in logs.text())
+                assertEquals(password, FieldCipher(keyB).decrypt(stored(sound), seal))
+                assertTrue("databases [$moved])" in logs.text())
                 val refused = catalogAdmin().post("/api/v1/databases/$moved/connection-test")
                 assertEquals(HttpStatusCode.Conflict, refused.status)
                 assertEquals("The stored password can no longer be read: enter it again", refused.body<ProblemDetail>().detail)
@@ -115,7 +118,7 @@ class ConnectionPasswordRotationTest {
     }
 
     @Test
-    fun `a wrong previous key stops the start, so that nobody takes the rotation for done`() {
+    fun `a wrong previous key does not stop the start, and what it could not open is left for the right key`() {
         val key = strongEncryptionKey()
         var id = 0u
         testApplication {
@@ -128,9 +131,8 @@ class ConnectionPasswordRotationTest {
         testApplication {
             configureApp("security.encryption.key" to strongEncryptionKey(), "security.encryption.previousKey" to strongEncryptionKey())
             try {
-                val refused = assertFailsWith<IllegalStateException> { startApplication() }
-                assertTrue("DATA_ENCRYPTION_KEY_PREVIOUS" in refused.message.orEmpty())
-                assertEquals(password, FieldCipher(key).decrypt(stored(id), "db.example.test\n5432\nu"), "still there for the right key")
+                startApplication() // what is not opened is said (PasswordSealTest), not a reason to refuse every other start
+                assertEquals(password, FieldCipher(key).decrypt(stored(id), seal), "still there for the right key")
             } finally {
                 forget(id)
             }

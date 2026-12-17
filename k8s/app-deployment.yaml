@@ -36,8 +36,8 @@ spec:
         # every sync fails with a connection error.
         - env:
             # Secrets come from the `hypatia-secrets` Secret — see k8s/templates/secret.yaml for how to
-            # create it (never commit real values). The app fail-closes on placeholder/burned
-            # JWT secrets, a missing or burned field-encryption key, and on unrotated seed
+            # create it (never commit real values). The app fail-closes on placeholder or published
+            # JWT secrets, a blank or published field-encryption key, and on unrotated seed
             # passwords, so a misconfigured deploy crash-loops instead of running with a backdoor.
             - name: JWT_SECRET
               valueFrom:
@@ -45,13 +45,21 @@ spec:
                   name: hypatia-secrets
                   key: JWT_SECRET
             # AES-256-GCM key that encrypts the stored connection passwords of catalogued
-            # databases. Not optional: the repo's committed dev key is refused in production mode.
+            # databases. Not optional: production mode refuses a blank or published key (it never generates one).
             # Losing it means re-entering every connection password.
             - name: DATA_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:
                   name: hypatia-secrets
                   key: DATA_ENCRYPTION_KEY
+            # Only while the key is being rotated: the old key, for one boot (decrypt-only). Add it to the Secret as
+            # DATA_ENCRYPTION_KEY_PREVIOUS and remove it again afterwards; a Secret without it leaves this variable unset.
+            - name: DATA_ENCRYPTION_KEY_PREVIOUS
+              valueFrom:
+                secretKeyRef:
+                  name: hypatia-secrets
+                  key: DATA_ENCRYPTION_KEY_PREVIOUS
+                  optional: true
             - name: ADMIN_INITIAL_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -154,7 +162,7 @@ spec:
                   name: hypatia-secrets
                   key: SSO_CLIENT_SECRET
                   optional: true
-            # Outbound email (password reset, email MFA). Ships disabled — set "smtp" plus real
+            # Outbound email (password reset, email MFA, notices of scheduled imports). Ships disabled — set "smtp" plus real
             # SMTP_HOST/MAIL_FROM to enable (production refuses the `log` transport). SMTP
             # credentials come from the Secret, the public URL from the ConfigMap below.
             - name: MAIL_TRANSPORT
@@ -180,6 +188,16 @@ spec:
                 configMapKeyRef:
                   name: hypatia-config
                   key: MAIL_APP_URL
+                  optional: true
+            # Where the links of the Toadie card start: the address of Toadie that people's browsers reach (absolute http or https, a
+            # path prefix is fine, no user info, query or fragment). Never fetched. Optional: a missing ConfigMap/key leaves it blank,
+            # which turns the card off; the references are kept and served all the same. A bad value makes the app refuse to start.
+            #   kubectl -n hypatia patch configmap hypatia-config --type merge -p '{"data":{"TOADIE_BROWSER_URL":"https://toadie.example.com"}}'
+            - name: TOADIE_BROWSER_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: hypatia-config
+                  key: TOADIE_BROWSER_URL
                   optional: true
             # OpenTelemetry passthrough. The literals equal the code's
             # own defaults (core/.../OpenTelemetry.kt), so they change nothing until edited. To ship

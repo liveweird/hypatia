@@ -28,9 +28,14 @@ import io.ktor.server.config.ApplicationConfig
 import io.ktor.server.config.MapApplicationConfig
 import io.ktor.server.config.mergeWith
 import io.ktor.server.testing.ApplicationTestBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.*
 import org.jetbrains.exposed.v1.core.statements.StatementType
@@ -56,6 +61,9 @@ fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) 
                 "postgres.user" to PostgresTestSupport.user,
                 "postgres.password" to PostgresTestSupport.password,
                 "security.csrf.enabled" to "false",
+                // application.yaml has no JWT secret (development mode would make one per start); the tests that forge a token sign it
+                // with this one, as they did with the old default. A burned value: production-mode boots set their own.
+                "jwt.secret" to "secret",
                 "mail.appUrl" to "http://localhost:8092",
                 // Every test class shares one database: a clock of its own would run the schedules of the others.
                 "imports.scheduleTickSeconds" to "0",
@@ -84,7 +92,7 @@ fun ApplicationTestBuilder.jsonClient(): HttpClient = createClient { hypatiaTest
 /** An authenticated ADMIN-only list endpoint, for tests that need "some bearer-protected read" without a domain. */
 const val USERS_PATH = "/api/v1/users"
 
-/** A private 64-hex data-encryption key — every production-mode boot needs one (the dev default is burned). */
+/** A private 64-hex data-encryption key — every production-mode boot needs one (production never generates a key). */
 fun strongEncryptionKey(): String =
     java.util.UUID.randomUUID().toString().replace("-", "") + java.util.UUID.randomUUID().toString().replace("-", "")
 
@@ -165,10 +173,10 @@ class LogCapture(loggerName: String) {
         predicate: (ch.qos.logback.classic.spi.ILoggingEvent) -> Boolean,
     ): ch.qos.logback.classic.spi.ILoggingEvent? =
         // A bounded outer bound around an observed event (.claude/docs/testing.md), not a
-        // sleep: the same 5-second default budget as the former repeat(100) { delay(50) },
-        // polling every 50ms until the event lands or the deadline passes — null either way
+        // sleep: polling every 50ms until the event lands or the deadline passes, null either way
         // a caller already treats a miss (assertNotNull's own message names the missing event).
-        kotlinx.coroutines.withTimeoutOrNull(5_000) {
+        // Generous, because only a miss waits it out: a busy machine must not look like one.
+        kotlinx.coroutines.withTimeoutOrNull(20_000) {
             var found: ch.qos.logback.classic.spi.ILoggingEvent? = null
             while (found == null) {
                 found = events.firstOrNull(predicate)
@@ -275,6 +283,86 @@ object TestIntegrationClients {
     val service: ch.nokillswit.integration.IntegrationClientService by lazy {
         ch.nokillswit.integration.IntegrationClientService(sharedTestDatabase)
     }
+}
+
+/**
+ * Waits, polling `pg_blocking_pids`, until some backend waits for a lock that the backend [holderPid] holds, and fails after 15 s. The
+ * deterministic way to order a writer behind a held lock, with no sleep.
+ */
+internal suspend fun awaitBlockedBy(holderPid: Int) = withContext(Dispatchers.IO) {
+    val url = PostgresTestSupport.jdbcUrl
+    java.sql.DriverManager.getConnection(url, PostgresTestSupport.user, PostgresTestSupport.password).use { observer ->
+        withTimeout(15_000) {
+            observer.prepareStatement("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))").use { query ->
+                query.setInt(1, holderPid)
+                while (!query.executeQuery().use { it.next(); it.getBoolean(1) }) delay(25)
+            }
+        }
+    }
+}
+
+/**
+ * Waits, polling `pg_blocking_pids`, until some backend waits for a lock held by a backend that itself waits for a lock that
+ * [holderPid] holds: a second writer queued behind a first one that is stuck behind the holder. Orders two real writers with no
+ * sleep (the first stuck at the holder, the second at the first), so a test can say which of them went first.
+ */
+internal suspend fun awaitBlockedBehindWaiterOf(holderPid: Int) = withContext(Dispatchers.IO) {
+    val url = PostgresTestSupport.jdbcUrl
+    java.sql.DriverManager.getConnection(url, PostgresTestSupport.user, PostgresTestSupport.password).use { observer ->
+        withTimeout(15_000) {
+            observer.prepareStatement(
+                """SELECT EXISTS (SELECT 1 FROM pg_stat_activity w, unnest(pg_blocking_pids(w.pid)) AS b(pid)
+                    WHERE b.pid IN (SELECT x.pid FROM pg_stat_activity x WHERE ? = ANY(pg_blocking_pids(x.pid))))""",
+            ).use { query ->
+                query.setInt(1, holderPid)
+                while (!query.executeQuery().use { it.next(); it.getBoolean(1) }) delay(25)
+            }
+        }
+    }
+}
+
+/**
+ * A second connection that holds the locks of [lockSql] (statements run in order, in one open transaction) until it is released, so
+ * a test can order a writer behind them: [awaitBlockedBy] its [pid], then change something through [connection] and commit, or
+ * just [release].
+ */
+internal class LockHolder(val connection: java.sql.Connection, val pid: Int) {
+    private var closed = false
+
+    /** Rolls back and closes; a second call does nothing. */
+    fun close() {
+        if (closed) return
+        closed = true
+        try { connection.rollback() } finally { connection.close() }
+    }
+}
+
+internal suspend fun holdLocks(vararg lockSql: String): LockHolder = withContext(Dispatchers.IO) {
+    val url = PostgresTestSupport.jdbcUrl
+    val connection = java.sql.DriverManager.getConnection(url, PostgresTestSupport.user, PostgresTestSupport.password)
+    try {
+        connection.autoCommit = false
+        val pid = connection.createStatement().use { statement ->
+            lockSql.forEach { statement.execute(it) }
+            statement.executeQuery("SELECT pg_backend_pid()").use { it.next(); it.getInt(1) }
+        }
+        LockHolder(connection, pid)
+    } catch (failure: Throwable) {
+        // A statement of its own failed: nobody holds this connection yet, so nobody else would close it.
+        runCatching { connection.rollback() }
+        connection.close()
+        throw failure
+    }
+}
+
+/** Releases even when the calling coroutine was cancelled. */
+internal suspend fun LockHolder.release() = withContext(NonCancellable + Dispatchers.IO) { close() }
+
+object TestSuggestions {
+    val service: ch.nokillswit.suggestions.SuggestionService by lazy { ch.nokillswit.suggestions.SuggestionService(sharedTestDatabase) }
+
+    /** A service with a cap of its own, so a test need not make 2,000 suggestions to reach it. */
+    fun withCap(maxPending: Int) = ch.nokillswit.suggestions.SuggestionService(sharedTestDatabase, maxPending)
 }
 
 object TestUsers {

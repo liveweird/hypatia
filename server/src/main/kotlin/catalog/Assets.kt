@@ -1,6 +1,7 @@
 package ch.nokillswit.catalog
 
 import ch.nokillswit.infra.paging.PageResponse
+import ch.nokillswit.infra.validation.requireNoInvisibleCharacters
 import ch.nokillswit.infra.validation.sanitizeMultiLine
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.Serializable
@@ -18,6 +19,17 @@ data class ClassificationRef(
     val category: ClassificationCategory,
     val color: String,
 )
+
+@Serializable
+data class OwnerRef(val id: UInt, val key: String, val name: String, val contact: String?)
+
+/** The asset that holds an inherited owner. */
+@Serializable
+data class OwnerHolder(val id: UInt, val kind: AssetKind, val name: String)
+
+/** The nearest owner above an asset, and where it is set. */
+@Serializable
+data class InheritedOwner(val owner: OwnerRef, val from: OwnerHolder)
 
 /** The least that names and locates an asset. */
 @Serializable
@@ -75,6 +87,8 @@ data class AssetResponse(
     val classifications: List<ClassificationRef>,
     val inheritedClassifications: List<ClassificationRef>,
     val columnClassifications: List<ClassificationRef>,
+    val owner: OwnerRef?,
+    val inheritedOwner: InheritedOwner?,
 )
 
 typealias AssetPage = PageResponse<AssetResponse>
@@ -98,6 +112,7 @@ data class AssetMetadataRequest(
     val originNote: String? = null,
     val classificationIds: List<UInt>,
     val revision: Long,
+    val ownerId: UInt?,
 )
 
 @Serializable
@@ -106,6 +121,8 @@ data class AssetBulkMetadataRequest(
     val addClassificationIds: List<UInt> = emptyList(),
     val removeClassificationIds: List<UInt> = emptyList(),
     val origin: DataOrigin? = null,
+    val ownerId: UInt? = null,
+    val clearOwner: Boolean = false,
 )
 
 @Serializable
@@ -129,13 +146,39 @@ data class AssetMetadata(
     val origin: DataOrigin?,
     val originNote: String?,
     val classificationIds: Set<UInt>,
+    val ownerId: UInt?,
 )
+
+/** A half of a character outside the basic plane (an emoji cut in the middle); the database would store it as "?". */
+internal fun String.hasUnpairedSurrogate(): Boolean {
+    var index = 0
+    while (index < length) {
+        val char = this[index]
+        when {
+            char.isHighSurrogate() && getOrNull(index + 1)?.isLowSurrogate() == true -> index++
+            char.isSurrogate() -> return true
+        }
+        index++
+    }
+    return false
+}
 
 /** Trimmed free text of at most [limit] characters; blank is null. */
 fun optionalText(value: String?, field: String, limit: Int): String? {
     val text = value?.let { sanitizeMultiLine(it, field) }?.takeIf { it.isNotBlank() } ?: return null
+    if (text.hasUnpairedSurrogate()) throw BadRequestException("$field must not contain a character that is cut in two")
     if (text.length > limit) throw BadRequestException("$field must be at most $limit characters")
     return text
+}
+
+/**
+ * [optionalText] for what an agent wrote: the same limits, and no invisible or direction-changing character
+ * (`requireNoInvisibleCharacters`).
+ * The text a person types, or a reviewer edits, goes through [optionalText] alone.
+ */
+fun optionalAgentText(value: String?, field: String, limit: Int): String? {
+    requireNoInvisibleCharacters(value, field)
+    return optionalText(value, field, limit)
 }
 
 fun AssetMetadataRequest.toMetadata(): AssetMetadata {
@@ -145,6 +188,7 @@ fun AssetMetadataRequest.toMetadata(): AssetMetadata {
         origin = origin,
         originNote = optionalText(originNote, "originNote", MAX_NOTE_LENGTH),
         classificationIds = classificationIds.toSet(),
+        ownerId = ownerId,
     )
 }
 
@@ -157,6 +201,7 @@ fun validateBulkMetadata(request: AssetBulkMetadataRequest) {
     if (request.addClassificationIds.any { it in request.removeClassificationIds }) {
         throw BadRequestException("A classification cannot be both added and removed")
     }
+    if (request.ownerId != null && request.clearOwner) throw BadRequestException("ownerId and clearOwner cannot both be given")
 }
 
 internal fun requireClassificationCount(count: Int) {

@@ -61,6 +61,7 @@ class AssetService(private val database: R2dbcDatabase) {
                 MetadataEdit(id) { current ->
                     current.copy(
                         origin = request.origin ?: current.origin,
+                        ownerId = if (request.clearOwner) null else request.ownerId ?: current.ownerId,
                         classificationIds = current.classificationIds + request.addClassificationIds - removed,
                     )
                 }

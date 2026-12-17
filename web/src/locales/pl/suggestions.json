@@ -1,0 +1,319 @@
+{
+  "title": "Propozycje",
+  "description": "To, co proponują agenci, do sprawdzenia: nic nie trafia do katalogu, dopóki osoba tego nie zatwierdzi. Propozycje pochodzą z kluczy z zakresem „{{write}}”; klucz „{{trusted}}” zmienia katalog od razu i nigdy się tu nie pojawia, a klucz „{{read}}” niczego nie zmienia.",
+  "loadFailed": "Nie udało się wczytać propozycji",
+  "column": {
+    "asset": "Zasób",
+    "suggestion": "Propozycja",
+    "key": "Klucz",
+    "firstSuggested": "Zgłoszona po raz pierwszy",
+    "firstSuggestedHint": "Kiedy agent zgłosił to po raz pierwszy. Propozycja, którą agent później poprawia, zachowuje tę datę.",
+    "check": "Sprawdzenie",
+    "decision": "Decyzja"
+  },
+  "status": {
+    "PENDING": "Czekają na decyzję",
+    "APPROVED": "Zatwierdzone",
+    "REJECTED": "Odrzucone",
+    "OBSOLETE": "Zamknięte"
+  },
+  "statusHint": {
+    "APPROVED": "Osoba zatwierdziła tę propozycję.",
+    "REJECTED": "Osoba odrzuciła tę propozycję. Gdy agent zgłosi to samo ponownie, dostanie powód.",
+    "OBSOLETE": "Zamknięta bez decyzji, bo jej baza danych została usunięta z katalogu."
+  },
+  "kind": {
+    "DESCRIPTION": "Opis",
+    "ORIGIN": "Pochodzenie danych",
+    "ORIGIN_NOTE": "Uwaga o pochodzeniu",
+    "CLASSIFICATION": "Klasyfikacja",
+    "LINK": "Powiązanie"
+  },
+  "condition": {
+    "OK": "Gotowa",
+    "ASSET_REMOVED": "Zasób usunięty",
+    "CLASSIFICATION_GONE": "Klasyfikacja usunięta",
+    "ALREADY_SO": "Już tak jest",
+    "CHANGED_SINCE": "Zmieniona w międzyczasie",
+    "REJECTED_BEFORE": "Odrzucona wcześniej",
+    "RIVAL": "Sporna"
+  },
+  "conditionHint": {
+    "OK": "Nic nie stoi na przeszkodzie: zatwierdzenie zastosuje propozycję bez zmian.",
+    "ASSET_REMOVED": "Tabeli lub kolumny albo końca powiązania nie ma już w bazie danych. Katalog zachowuje to, co o tym wiadomo, więc sprawdź, czy propozycja nadal ma sens.",
+    "CLASSIFICATION_GONE": "Ta klasyfikacja została usunięta, więc propozycji nie można zatwierdzić.",
+    "ALREADY_SO": "Katalog już to mówi. Zatwierdzenie tylko zamknie propozycję i niczego nie zmieni.",
+    "CHANGED_SINCE": "Ktoś zmienił to po zgłoszeniu propozycji, więc agent proponował to na podstawie czegoś innego. Zobacz, co jest teraz.",
+    "REJECTED_BEFORE": "Osoba odrzuciła już tę samą propozycję, z tego klucza lub z innego. Pozostaje odrzucona, dopóki osoba jej nie zatwierdzi.",
+    "RIVAL": "Inny klucz proponuje co innego w tej samej sprawie. Którąkolwiek zatwierdzisz, drugą trzeba potem ocenić osobno."
+  },
+  "change": {
+    "descriptionSet": "Ustaw opis",
+    "descriptionClear": "Usuń opis",
+    "originSet": "Ustaw pochodzenie danych",
+    "originClear": "Usuń pochodzenie danych",
+    "originNoteSet": "Ustaw uwagę o pochodzeniu",
+    "originNoteClear": "Usuń uwagę o pochodzeniu",
+    "classificationAdd": "Dodaj klasyfikację",
+    "classificationRemove": "Usuń klasyfikację",
+    "linkAdd": "Dodaj powiązanie",
+    "linkRemove": "Usuń powiązanie"
+  },
+  "now": {
+    "label": "Teraz:",
+    "none": "Teraz: nic nie wpisano"
+  },
+  "link": {
+    "gone": "(nie ma już w katalogu)",
+    "note": "Uwaga:"
+  },
+  "wasAt": "W chwili propozycji:",
+  "revoked": {
+    "label": "Unieważniony klucz",
+    "hint": "Ten klucz został unieważniony. To, co zaproponował, zostaje tutaj, dopóki osoba tego nie rozstrzygnie."
+  },
+  "pin": {
+    "table": "Tabela:",
+    "asset": "Zasób:",
+    "key": "Klucz:",
+    "remove": "Przestań filtrować: {{name}}",
+    "onlyTable": "Tylko propozycje dla {{name}}",
+    "onlyKey": "Tylko propozycje klucza {{name}}"
+  },
+  "filter": {
+    "text": "Zasób lub proponowany tekst",
+    "clearText": "Wyczyść filtr tekstowy",
+    "status": "Pokaż",
+    "kind": "Rodzaj",
+    "condition": "Sprawdzenie",
+    "conditionNeedsWaiting": "Tylko czekające na decyzję"
+  },
+  "empty": {
+    "PENDING": "Nic nie czeka na decyzję.",
+    "APPROVED": "Żadna propozycja nie została jeszcze zatwierdzona.",
+    "REJECTED": "Żadna propozycja nie została jeszcze odrzucona.",
+    "OBSOLETE": "Żadna propozycja nie została zamknięta.",
+    "filtered": "Żadna propozycja nie pasuje do tych filtrów."
+  },
+  "emptyHint": {
+    "PENDING": "Gdy agent z kluczem „{{write}}” zaproponuje opis, pochodzenie danych, klasyfikację lub powiązanie, pojawi się to tutaj do zatwierdzenia lub odrzucenia. Dopóki tego nie zrobisz, w katalogu nic się nie zmieni.",
+    "filtered": "Zmień filtry lub je wyczyść, aby zobaczyć więcej."
+  },
+  "earlier": {
+    "label": "Odrzucona wcześniej: {{name}},"
+  },
+  "decision": {
+    "edited": "Zmieniona",
+    "editedHint": "Osoba zatwierdzająca zmieniła najpierw proponowaną wartość, więc zastosowano nie to, co napisał agent.",
+    "reason": "Powód:",
+    "noReason": "Bez podania powodu"
+  },
+  "invisible": {
+    "control": "Znak sterujący {{code}}",
+    "format": "Niewidoczny znak formatujący {{code}}",
+    "separator": "Separator wiersza lub akapitu {{code}}",
+    "filler": "Pusty znak wypełniający {{code}}"
+  },
+  "text": {
+    "showAll_one": "Pokaż całość (jeszcze {{formatted}} znak)",
+    "showAll_few": "Pokaż całość (jeszcze {{formatted}} znaki)",
+    "showAll_many": "Pokaż całość (jeszcze {{formatted}} znaków)",
+    "showAll_other": "Pokaż całość (jeszcze {{formatted}} znaku)",
+    "showLess": "Pokaż mniej"
+  },
+  "select": {
+    "row": "Zaznacz: {{what}}, {{name}}",
+    "group": "Zaznacz wszystkie ({{count}}) dla: {{name}}",
+    "page": "Zaznacz wszystkie ({{count}}) na tej stronie"
+  },
+  "row": {
+    "label": "{{what}}: {{name}}, klucz {{key}}, {{position}} z {{total}}",
+    "selected": "zaznaczona",
+    "approve": "Zatwierdź: {{what}}",
+    "force": "Zatwierdź mimo to: {{what}}",
+    "reject": "Odrzuć: {{what}}",
+    "more": "Więcej dla: {{what}}",
+    "edit": "Zmień i zatwierdź…",
+    "approveShort": "Zatwierdź",
+    "forceShort": "Zatwierdź mimo to…",
+    "rejectShort": "Odrzuć"
+  },
+  "bulk": {
+    "region": "Decyzja o zaznaczonych propozycjach",
+    "selected_one": "Zaznaczono {{formatted}} propozycję",
+    "selected_few": "Zaznaczono {{formatted}} propozycje",
+    "selected_many": "Zaznaczono {{formatted}} propozycji",
+    "selected_other": "Zaznaczono {{formatted}} propozycji",
+    "elsewhere_one": "{{formatted}} z nich jest na innej stronie i też zostanie rozstrzygnięta.",
+    "elsewhere_few": "{{formatted}} z nich są na innych stronach i też zostaną rozstrzygnięte.",
+    "elsewhere_many": "{{formatted}} z nich jest na innych stronach i też zostanie rozstrzygniętych.",
+    "elsewhere_other": "{{formatted}} z nich jest na innych stronach i też zostanie rozstrzygniętych.",
+    "approve": "Zatwierdź: {{formatted}}",
+    "reject": "Odrzuć: {{formatted}}…",
+    "clear": "Wyczyść zaznaczenie",
+    "skip_one": "{{formatted}} z nich wymaga dokładniejszego przejrzenia i zostanie pominięta. Zatwierdź ją osobno.",
+    "skip_few": "{{formatted}} z nich wymagają dokładniejszego przejrzenia i zostaną pominięte. Zatwierdzaj je pojedynczo.",
+    "skip_many": "{{formatted}} z nich wymaga dokładniejszego przejrzenia i zostanie pominiętych. Zatwierdzaj je pojedynczo.",
+    "skip_other": "{{formatted}} z nich wymaga dokładniejszego przejrzenia i zostanie pominiętych. Zatwierdzaj je pojedynczo.",
+    "skipAll": "Nic z zaznaczonych nie jest gotowe do zatwierdzenia.",
+    "unselectSkipped_one": "Odznacz ją",
+    "unselectSkipped_few": "Odznacz je",
+    "unselectSkipped_many": "Odznacz je",
+    "unselectSkipped_other": "Odznacz je",
+    "unread_one": "{{formatted}} z nich ma ucięty tekst, którego nie otwarto.",
+    "unread_few": "{{formatted}} z nich mają ucięte teksty, których nie otwarto.",
+    "unread_many": "{{formatted}} z nich ma uciętych tekstów, których nie otwarto.",
+    "unread_other": "{{formatted}} z nich ma uciętych tekstów, których nie otwarto.",
+    "openUnread_one": "Otwórz go",
+    "openUnread_few": "Otwórz je",
+    "openUnread_many": "Otwórz je",
+    "openUnread_other": "Otwórz je",
+    "limit": "Zaznaczono {{limit}}, tyle najwyżej obejmuje jedna decyzja. Rozstrzygnij te, potem zaznacz kolejne.",
+    "notes": "Czego decyzja nie obejmie",
+    "unreadElsewhere_one": "{{formatted}} z nich jest na innej stronie: przeczytaj ją tam.",
+    "unreadElsewhere_few": "{{formatted}} z nich są na innych stronach: przeczytaj je tam.",
+    "unreadElsewhere_many": "{{formatted}} z nich jest na innych stronach: przeczytaj je tam.",
+    "unreadElsewhere_other": "{{formatted}} z nich jest na innych stronach: przeczytaj je tam."
+  },
+  "report": {
+    "region": "Co zrobiła decyzja",
+    "nothing": "Nic nie rozstrzygnięto.",
+    "approved_one": "Zatwierdzono {{formatted}} propozycję.",
+    "approved_few": "Zatwierdzono {{formatted}} propozycje.",
+    "approved_many": "Zatwierdzono {{formatted}} propozycji.",
+    "approved_other": "Zatwierdzono {{formatted}} propozycji.",
+    "rejected_one": "Odrzucono {{formatted}} propozycję.",
+    "rejected_few": "Odrzucono {{formatted}} propozycje.",
+    "rejected_many": "Odrzucono {{formatted}} propozycji.",
+    "rejected_other": "Odrzucono {{formatted}} propozycji.",
+    "changed_one": "Katalog zmienił się przy {{formatted}} zasobie.",
+    "changed_few": "Katalog zmienił się przy {{formatted}} zasobach.",
+    "changed_many": "Katalog zmienił się przy {{formatted}} zasobach.",
+    "changed_other": "Katalog zmienił się przy {{formatted}} zasobach.",
+    "skipped_one": "{{formatted}} propozycję zostawiono bez zmian:",
+    "skipped_few": "{{formatted}} propozycje zostawiono bez zmian:",
+    "skipped_many": "{{formatted}} propozycji zostawiono bez zmian:",
+    "skipped_other": "{{formatted}} propozycji zostawiono bez zmian:",
+    "dismiss": "Zamknij"
+  },
+  "skip": {
+    "NOT_PENDING": "Już nie czeka: ktoś ją rozstrzygnął, zastąpił lub zamknął.",
+    "CHANGED_SINCE": "To, co miała zastąpić, zmieniło się po jej zgłoszeniu. Zobacz, co jest teraz.",
+    "REJECTED_BEFORE": "Osoba odrzuciła już to samo. Zatwierdź ją osobno, jeśli taka jest Twoja wola.",
+    "RIVAL": "Inny klucz proponuje co innego w tej samej sprawie.",
+    "ASSET_REMOVED": "Zasobu nie ma już w bazie danych.",
+    "CLASSIFICATION_GONE": "Klasyfikacja została usunięta.",
+    "LIMIT": "Zasób miałby więcej niż 50 klasyfikacji.",
+    "NEEDS_LOOK": "Wymaga dokładniejszego przejrzenia, więc nie została wysłana. Zatwierdź ją osobno."
+  },
+  "decide": {
+    "failedTitle": "Nic nie rozstrzygnięto",
+    "kept": "Zaznaczenie zostało; spróbuj ponownie."
+  },
+  "reject": {
+    "title_one": "Odrzuć {{count}} propozycję",
+    "title_few": "Odrzuć {{count}} propozycje",
+    "title_many": "Odrzuć {{count}} propozycji",
+    "title_other": "Odrzuć {{count}} propozycji",
+    "agentsRead_one": "Agent czyta powód: klucz, z którego pochodzi ta propozycja, zobaczy go, gdy zgłosi to samo ponownie:",
+    "agentsRead_few": "Agent czyta powód: każdy klucz, z którego pochodzi któraś z tych propozycji, zobaczy go, gdy zgłosi to samo ponownie:",
+    "agentsRead_many": "Agent czyta powód: każdy klucz, z którego pochodzi któraś z tych propozycji, zobaczy go, gdy zgłosi to samo ponownie:",
+    "agentsRead_other": "Agent czyta powód: każdy klucz, z którego pochodzi któraś z tych propozycji, zobaczy go, gdy zgłosi to samo ponownie:",
+    "moreKeys_one": "i {{formatted}} więcej",
+    "moreKeys_few": "i {{formatted}} więcej",
+    "moreKeys_many": "i {{formatted}} więcej",
+    "moreKeys_other": "i {{formatted}} więcej",
+    "reason": "Powód (opcjonalnie)",
+    "reasonHint": "Jeden wiersz, do 500 znaków, bez niewidocznych znaków.",
+    "reasonInvalid": "Serwer odrzucił ten powód.",
+    "submit_one": "Odrzuć: {{count}}",
+    "submit_few": "Odrzuć: {{count}}",
+    "submit_many": "Odrzuć: {{count}}",
+    "submit_other": "Odrzuć: {{count}}"
+  },
+  "approve": {
+    "forceTitle": "Zatwierdź mimo to",
+    "editTitle": "Zmień i zatwierdź",
+    "readFailed": "Nie udało się odczytać, co jest teraz",
+    "lookAgain": "Sprawdź jeszcze raz",
+    "nowTitle": "Co jest teraz (odczytane przed chwilą)",
+    "nothing": "Nic nie wpisano",
+    "replacement": "Co by to zastąpiło",
+    "rawHint": "Dokładnie tak, jak napisał agent. Znaki, których nie widać, są wypisane poniżej.",
+    "blank": "Tekst nie może być pusty. Aby wyczyścić pole, odrzuć tę propozycję i zmień je samodzielnie.",
+    "hiddenTitle_one": "Tekst zawiera {{count}} znak, którego nie widać",
+    "hiddenTitle_few": "Tekst zawiera {{count}} znaki, których nie widać",
+    "hiddenTitle_many": "Tekst zawiera {{count}} znaków, których nie widać",
+    "hiddenTitle_other": "Tekst zawiera {{count}} znaków, których nie widać",
+    "removeHidden": "Usuń je",
+    "transformation": "Co dzieje się z danymi",
+    "anyway": "Zatwierdź mimo to",
+    "submit": "Zatwierdź",
+    "done": "Propozycja zatwierdzona",
+    "cannot": "Tej propozycji nie można zatwierdzić, tylko odrzucić.",
+    "noSuchLink": "Nie ma takiego powiązania",
+    "linkExists": "Powiązanie istnieje.",
+    "clears": "Pole zostałoby wyczyszczone.",
+    "adds": "Dodać:",
+    "removes": "Usunąć:",
+    "failedTitle": "Nie zatwierdzono",
+    "error": {
+      "notPending": "Ktoś w międzyczasie rozstrzygnął lub zastąpił tę propozycję. Nic nie zmieniono.",
+      "revisionChanged": "Zasób zmienił się po otwarciu tego okna. Nic nie zmieniono; sprawdź jeszcze raz, co jest teraz.",
+      "classificationGone": "Klasyfikacja została usunięta, więc nie można tego zatwierdzić.",
+      "limit": "Zasób miałby więcej niż 50 klasyfikacji.",
+      "alreadySo": "Takie powiązanie już istnieje. Aby je zmienić, edytuj samo powiązanie.",
+      "conflict": "Zmieniło się w międzyczasie. Nic nie zmieniono; sprawdź jeszcze raz.",
+      "gone": "Ta propozycja już nie istnieje."
+    },
+    "gone": "Ta propozycja już nie czeka: ktoś ją rozstrzygnął, zastąpił lub zamknął. Nic nie zmieniono."
+  },
+  "keys": {
+    "title": "Skróty klawiszowe",
+    "hint": "Klawisze działają w tabeli: dojdź Tabem do wiersza, potem naciśnij ?, aby zobaczyć listę.",
+    "show": "Skróty",
+    "where": "Działają, gdy fokus jest na wierszu listy, i nigdzie indziej. Przycisk, odnośnik i pole mają własne klawisze.",
+    "select": "Zaznacz lub odznacz wiersz",
+    "group": "Zaznacz lub odznacz wiersze jego tabeli",
+    "approve": "Zatwierdź zaznaczone, gdy ten wiersz jest wśród nich, w przeciwnym razie tylko ten wiersz",
+    "reject": "Odrzuć zaznaczone, gdy ten wiersz jest wśród nich, w przeciwnym razie tylko ten wiersz",
+    "edit": "Zmień wiersz i zatwierdź go",
+    "help": "Ta lista",
+    "note": "Klawisze z Ctrl, Cmd lub Alt zostają przeglądarce.",
+    "next": "Następny wiersz",
+    "previous": "Poprzedni wiersz",
+    "first": "Pierwszy wiersz",
+    "last": "Ostatni wiersz"
+  },
+  "notice": {
+    "nothingReady": "Nic z zaznaczonych nie jest gotowe do zatwierdzenia, więc nic nie wysłano.",
+    "cannotApprove": "Ta propozycja wymaga dokładniejszego przejrzenia i nie można jej stąd zatwierdzić, więc nic nie wysłano. Można ją odrzucić.",
+    "cannotEdit": "Tej propozycji nie można zmienić."
+  },
+  "card": {
+    "count_one": "{{formatted}} czeka na decyzję",
+    "count_few": "{{formatted}} czekają na decyzję",
+    "count_many": "{{formatted}} czeka na decyzję",
+    "count_other": "{{formatted}} czeka na decyzję",
+    "hint": "Zaproponowali to agenci. Nic stąd nie jest częścią katalogu, dopóki osoba tego nie zatwierdzi.",
+    "list": "Propozycje dla tego zasobu",
+    "tryAgain": "Spróbuj ponownie.",
+    "shown": "Pokazano {{shown}} z {{total}}.",
+    "reviewAll": "Przejrzyj wszystkie na stronie Propozycje"
+  },
+  "below": {
+    "table_one": "{{formatted}} propozycja czeka na decyzję dla kolumn tej tabeli.",
+    "table_few": "{{formatted}} propozycje czekają na decyzję dla kolumn tej tabeli.",
+    "table_many": "{{formatted}} propozycji czeka na decyzję dla kolumn tej tabeli.",
+    "table_other": "{{formatted}} propozycji czeka na decyzję dla kolumn tej tabeli.",
+    "schema_one": "{{formatted}} propozycja czeka na decyzję dla tabel i kolumn w tym schemacie.",
+    "schema_few": "{{formatted}} propozycje czekają na decyzję dla tabel i kolumn w tym schemacie.",
+    "schema_many": "{{formatted}} propozycji czeka na decyzję dla tabel i kolumn w tym schemacie.",
+    "schema_other": "{{formatted}} propozycji czeka na decyzję dla tabel i kolumn w tym schemacie.",
+    "database_one": "{{formatted}} propozycja czeka na decyzję dla zawartości tej bazy danych.",
+    "database_few": "{{formatted}} propozycje czekają na decyzję dla zawartości tej bazy danych.",
+    "database_many": "{{formatted}} propozycji czeka na decyzję dla zawartości tej bazy danych.",
+    "database_other": "{{formatted}} propozycji czeka na decyzję dla zawartości tej bazy danych.",
+    "review": "Przejrzyj"
+  }
+}

@@ -8,7 +8,10 @@ import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -20,6 +23,9 @@ sealed interface StubFault {
     /** An error status, with ClickHouse's own code in its header when [exceptionCode] is given. */
     class Fails(val status: Int, val exceptionCode: Int? = null) : StubFault
 
+    /** A redirect to [location], before the stub looks at who asks. */
+    class Redirects(val location: String) : StubFault
+
     /** An answer that is not rows. */
     class Garbage(val body: String) : StubFault
 
@@ -28,6 +34,15 @@ sealed interface StubFault {
 
     /** [lines] rows of [lineLength] characters each. */
     class Huge(val lines: Int, val lineLength: Int) : StubFault
+
+    /**
+     * Answers properly, but only once [release] has opened: every statement waits for it, and [held] counts the statements
+     * that have arrived and waited, cumulatively (it never goes down when they are released), so a test can hold the reader of an
+     * import for as long as it needs and know that it is held.
+     */
+    class Holds(val release: CountDownLatch) : StubFault {
+        val held = AtomicInteger()
+    }
 }
 
 private fun row(vararg cells: Any?): JsonArray = JsonArray(
@@ -50,6 +65,8 @@ class ClickHouseStub(
     private val user: String = "reader",
     private val password: String = "ch-secret",
     secure: Boolean = false,
+    /** What a secure stub shows: for 127.0.0.1 and nobody's but its own, unless a test says a JVM trusts it. */
+    val certificate: HeldCertificate = HeldCertificate.Builder().commonName("127.0.0.1").addSubjectAlternativeName("127.0.0.1").build(),
 ) : AutoCloseable {
     val queries = CopyOnWriteArrayList<String>()
     val databasesSeen = CopyOnWriteArrayList<String>()
@@ -60,7 +77,6 @@ class ClickHouseStub(
 
     private val workers = Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
     private val server: HttpServer = if (secure) {
-        val certificate = HeldCertificate.Builder().commonName("127.0.0.1").addSubjectAlternativeName("127.0.0.1").build()
         HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             httpsConfigurator = HttpsConfigurator(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslContext())
         }
@@ -98,6 +114,10 @@ class ClickHouseStub(
                     planned.exceptionCode?.let { code -> it.responseHeaders.add("X-ClickHouse-Exception-Code", code.toString()) }
                     respond(it, planned.status, "Code: ${planned.exceptionCode}. DB::Exception: with the password $password in it")
                 }
+                planned is StubFault.Redirects -> {
+                    it.responseHeaders.add("Location", planned.location)
+                    respond(it, 302, "")
+                }
                 !authenticated -> {
                     it.responseHeaders.add("X-ClickHouse-Exception-Code", "516")
                     respond(it, 403, "Code: 516. DB::Exception: $user: Authentication failed: password is incorrect")
@@ -109,6 +129,12 @@ class ClickHouseStub(
                     it.responseBody.bufferedWriter().use { out ->
                         repeat(planned.lines) { index -> out.write("[\"d$index\",\"${"x".repeat(planned.lineLength)}\",\"$NO_UUID\"]\n") }
                     }
+                }
+                planned is StubFault.Holds -> {
+                    planned.held.incrementAndGet()
+                    // An outer bound so that a test that never releases fails and does not hang the suite.
+                    check(planned.release.await(HOLD_LIMIT_SECONDS, TimeUnit.SECONDS)) { "a held statement was never released" }
+                    answer(it, sql)
                 }
                 else -> answer(it, sql)
             }
@@ -133,6 +159,8 @@ class ClickHouseStub(
     }
 
     companion object {
+        private const val HOLD_LIMIT_SECONDS = 60L
+
         const val EVENTS_UUID = "11111111-1111-1111-1111-111111111111"
         const val NO_UUID = "00000000-0000-0000-0000-000000000000"
 

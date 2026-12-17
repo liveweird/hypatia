@@ -50,15 +50,12 @@ class MySqlConnector(override val engine: DatabaseEngine) : SchemaConnector {
                 block(connection, version)
             }
         } catch (e: SQLException) {
-            throw ConnectorException(e.problem(), e.hint(), e)
+            throw e.toConnectorException(target)
         }
     }
 
     /** The driver drops an option it does not know without a word, so `MySqlDriverOptionsTest` pins what it makes of each. */
     internal fun configuration(target: ConnectionTarget, maxBytes: Long): Configuration {
-        // Each proves the password without sending it, or sends it inside TLS only. The others hand it over as it is, and only a server
-        // whose certificate was checked may ask for that.
-        val ways = "mysql_native_password,caching_sha2_password,client_ed25519,parsec"
         val properties = Properties().apply {
             setProperty("user", target.username)
             setProperty("password", target.password)
@@ -70,10 +67,17 @@ class MySqlConnector(override val engine: DatabaseEngine) : SchemaConnector {
                     TlsMode.VERIFIED -> "verify-full"
                 },
             )
-            if (target.tls == TlsMode.VERIFIED) setProperty("tlsSocketType", StrictTlsPlugin.TYPE)
+            if (target.tls == TlsMode.VERIFIED) {
+                setProperty("tlsSocketType", StrictTlsPlugin.TYPE)
+                setProperty(StrictTlsPlugin.TRUSTED, ServerTrust.handOver(target.trustedCertificates))
+            }
             // A certificate nobody vouches for is refused at once. StrictTlsPlugin does so by itself; this is the driver's own word for it.
             setProperty("deferCertificateValidation", "false")
-            setProperty("restrictedAuth", if (target.tls == TlsMode.VERIFIED) "$ways,mysql_clear_password,dialog" else ways)
+            setProperty("restrictedAuth", restrictedAuth(target))
+            // The driver answers the greeting in the plugin the server names, and refuses one it was not allowed. MySQL 8.4 greets every
+            // account with caching_sha2_password, so one that would only prove its password (native) would be refused too. This answers
+            // with a proof of its own and lets the server switch to what the account really has, and that is judged then.
+            if (provesOnly(target)) setProperty("credentialType", NativeFirstCredentialPlugin.TYPE)
             // On this thread the time limit of the import or the test closes the socket, whatever the server does.
             setProperty("connectTimeout", (CONNECT_SECONDS * MILLIS).toString())
             setProperty("socketTimeout", (LOGIN_SECONDS * MILLIS).toString())
@@ -128,6 +132,35 @@ class MySqlConnector(override val engine: DatabaseEngine) : SchemaConnector {
     }
 }
 
+/**
+ * The ways to sign in that only prove that the password is known (a scramble, a signature): any server may be talked to like this, and
+ * one that poses as the real one learns nothing but something to guess a weak password from.
+ */
+private const val PROVING_AUTH = "mysql_native_password,client_ed25519,parsec"
+
+/**
+ * The ways that hand the password over as it is, inside TLS: `caching_sha2_password`, MySQL 8's default, when it has not got the proof
+ * cached, `mysql_clear_password` and `dialog`. Only a server whose certificate was checked is given it, or one an administrator
+ * allowed it for.
+ */
+private const val HANDING_OVER_AUTH = "mysql_native_password,caching_sha2_password,client_ed25519,parsec,mysql_clear_password,dialog"
+
+private const val WITHOUT_TLS_AUTH = "mysql_native_password,caching_sha2_password,client_ed25519,parsec"
+
+/** The plugins [PROVING_AUTH] leaves out and the driver would hand the password over with. */
+private val HANDING_OVER_PLUGINS = listOf("caching_sha2_password", "mysql_clear_password", "dialog")
+
+/** Encrypted without a checked certificate, and nobody allowed the password to go as it is: the case that only gets proofs. */
+private fun provesOnly(target: ConnectionTarget) = target.tls == TlsMode.REQUIRED && !target.mayHandOverPassword
+
+private fun restrictedAuth(target: ConnectionTarget) = when {
+    // The driver itself will not hand the password over where there is no TLS (it takes the server's key to encrypt it, which it is told
+    // not to fetch), and so the one way that asks for it only gets the proof here.
+    target.tls == TlsMode.DISABLED -> WITHOUT_TLS_AUTH
+    target.mayHandOverPassword -> HANDING_OVER_AUTH
+    else -> PROVING_AUTH
+}
+
 private fun isMariaDb(version: String) = version.contains("mariadb", ignoreCase = true)
 
 private const val NOT_THE_ENGINES = "NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')"
@@ -142,22 +175,57 @@ private val UNKNOWN_IN_CATALOG = setOf(1054, 1109, 1146)
 /** The driver's state when it would need the server's key to encrypt the password, which without TLS anybody could have sent. */
 private const val NO_PUBLIC_KEY = "S1009"
 private const val NO_TLS = "ssl not enabled"
-private const val OTHER_HOST = "hostname verification failed"
+private const val DRIVER_REFUSAL_STATE = "08004"
 
-private fun SQLException.needsTls() =
-    errorCode == AUTHENTICATION_REFUSED || sqlState == NO_PUBLIC_KEY || message.orEmpty().contains(NO_TLS)
+private const val NEEDS_TLS_HINT =
+    "The server offers no TLS, or takes the password only over a connection with TLS or with a checked certificate"
+private const val UNSUPPORTED_SIGN_IN = "The server asks for a way of signing in that Hypatia does not support, or the user name is wrong"
+
+/**
+ * The plugin among [HANDING_OVER_PLUGINS] that the driver itself refused, or null. This is judged by the whole text the driver writes
+ * (no server writes it: what a server's error says is prefixed with the connection) for each of the three names: a server chooses the
+ * name of the plugin it asks for, and a word of its own in it must not pass for one of ours.
+ */
+private fun SQLException.refusedHandingOver(target: ConnectionTarget): String? {
+    if (javaClass != SQLException::class.java || sqlState != DRIVER_REFUSAL_STATE || errorCode != AUTHENTICATION_REFUSED) return null
+    return HANDING_OVER_PLUGINS.firstOrNull { message == driverRefusal(it, restrictedAuth(target)) }
+}
+
+/** What the driver says when a server asks for a plugin that is not on `restrictedAuth`. */
+private fun driverRefusal(plugin: String, allowed: String) =
+    "Client restrict authentication plugin to a limited set of authentication plugin and doesn't permit requested plugin ('$plugin'). " +
+        "Current list is `restrictedAuth=$allowed`"
+
+private fun SQLException.needsTls() = sqlState == NO_PUBLIC_KEY || message.orEmpty().contains(NO_TLS)
+
+/**
+ * What a failure to sign in comes to. Whether a server asked for the password itself is told from the driver's own refusal and from
+ * nothing a server wrote.
+ */
+private fun SQLException.toConnectorException(target: ConnectionTarget): ConnectorException {
+    if (errorCode == AUTHENTICATION_REFUSED) {
+        return when {
+            refusedHandingOver(target) == null -> ConnectorException(ConnectionProblem.AUTHENTICATION_FAILED, UNSUPPORTED_SIGN_IN, this)
+            target.tls == TlsMode.REQUIRED -> ConnectorException(ConnectionProblem.PASSWORD_WITHHELD, cause = this)
+            else -> ConnectorException(ConnectionProblem.TLS_FAILED, NEEDS_TLS_HINT, this)
+        }
+    }
+    return ConnectorException(problem(), hint(), this)
+}
 
 private fun SQLException.hint(): String? = when {
-    needsTls() -> "The server offers no TLS, or takes the password only over a connection with TLS or with a checked certificate"
+    needsTls() -> NEEDS_TLS_HINT
     errorCode in UNKNOWN_IN_CATALOG -> "It takes MySQL 8.0.16 or MariaDB 10.3, or a later version"
     else -> null
 }
 
 private fun SQLException.problem(): ConnectionProblem {
     val causes = generateSequence<Throwable>(this) { it.cause }.toList()
+    val certificate = certificateProblem()
     return when {
         causes.any { it is TooMuchReceivedException || it is MaxAllowedPacketException } -> ConnectionProblem.TOO_LARGE
-        causes.any { it is SSLException } || needsTls() || message.orEmpty().contains(OTHER_HOST) -> ConnectionProblem.TLS_FAILED
+        certificate != null -> certificate
+        causes.any { it is SSLException } || needsTls() -> ConnectionProblem.TLS_FAILED
         causes.any { it is SocketTimeoutException } || errorCode in TOOK_TOO_LONG -> ConnectionProblem.TIMED_OUT
         sqlState.orEmpty().startsWith("28") -> ConnectionProblem.AUTHENTICATION_FAILED
         errorCode == UNKNOWN_DATABASE -> ConnectionProblem.DATABASE_NOT_FOUND

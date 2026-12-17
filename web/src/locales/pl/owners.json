@@ -1,0 +1,44 @@
+{
+  "title": "Właściciele",
+  "subtitle": "Zespoły, które odpowiadają za bazę danych, schemat lub tabelę. Właściciel pokazuje, kogo zapytać, i nigdy nie ogranicza tego, kto może edytować. Tę listę zmieniają tylko administratorzy/ki.",
+  "new": "Nowy właściciel",
+  "empty": "Nie ma jeszcze właścicieli",
+  "emptyHint": "Właściciel to zespół, który odpowiada za bazę danych, schemat lub tabelę. Informuje, kogo zapytać, i nigdy nie ogranicza tego, kto może edytować.",
+  "loadFailed": "Nie udało się wczytać właścicieli",
+  "assets_one": "{{count}} zasób",
+  "assets_few": "{{count}} zasoby",
+  "assets_many": "{{count}} zasobów",
+  "assets_other": "{{count}} zasobu",
+  "deleteTitle": "Usunąć tego właściciela?",
+  "deleteBody": "Właściciel „{{name}}” zniknie z listy. Tej operacji nie można cofnąć.",
+  "deleteFailed": "Nie udało się usunąć właściciela",
+  "column": {
+    "contact": "Kontakt",
+    "description": "Opis",
+    "assets": "Zasoby"
+  },
+  "form": {
+    "createTitle": "Nowy właściciel",
+    "editTitle": "Edytuj właściciela",
+    "key": "Klucz",
+    "keyHint": "Stały uchwyt: małe litery i cyfry, słowa łączone pojedynczymi myślnikami.",
+    "keyInvalid": "Użyj małych liter i cyfr, a między słowami pojedynczych myślników.",
+    "contact": "Kontakt",
+    "contactHint": "Jedna linia: skrzynka pocztowa lub kanał.",
+    "description": "Opis",
+    "saveFailed": "Nie udało się zapisać właściciela",
+    "createFailed": "Nie udało się dodać właściciela"
+  },
+  "toast": {
+    "created": "Dodano właściciela",
+    "saved": "Zapisano właściciela",
+    "deleted": "Usunięto właściciela"
+  },
+  "error": {
+    "permission": "Tylko administratorzy/ki mogą to zrobić.",
+    "gone": "Ten właściciel już nie istnieje.",
+    "taken": "Inny właściciel ma już ten klucz lub tę nazwę albo lista jest pełna.",
+    "invalid": "Sprawdź pola i spróbuj ponownie.",
+    "inUse": "Zasoby nadal mają tego właściciela, więc nie można go usunąć. Najpierw zmień ich właściciela."
+  }
+}

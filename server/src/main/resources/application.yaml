@@ -49,10 +49,13 @@ ktor:
       - ch.nokillswit.sync.ImportScheduleKt.configureImportSchedule
       - ch.nokillswit.catalog.AssetRoutesKt.configureAssetRoutes
       - ch.nokillswit.catalog.LinkRoutesKt.configureLinkRoutes
+      - ch.nokillswit.catalog.ToadieReferenceRoutesKt.configureToadieReferenceRoutes
       - ch.nokillswit.catalog.ClassificationRoutesKt.configureClassificationRoutes
+      - ch.nokillswit.catalog.OwnerRoutesKt.configureOwnerRoutes
       - ch.nokillswit.catalog.GraphRoutesKt.configureGraphRoutes
       - ch.nokillswit.query.QueryRoutesKt.configureQueryRoutes
       - ch.nokillswit.query.SavedQueryRoutesKt.configureSavedQueryRoutes
+      - ch.nokillswit.suggestions.SuggestionRoutesKt.configureSuggestionRoutes
       - ch.nokillswit.integration.IntegrationClientRoutesKt.configureIntegrationClientRoutes
       - ch.nokillswit.integration.IntegrationKt.configureIntegration
       # — catch-all router
@@ -103,16 +106,26 @@ security:
     enabled: "$SECURITY_CSRF_ENABLED:false"
 
   # Application-level encryption at rest (infra/crypto/): an AES-256-GCM key (64 hex chars, `openssl rand -hex 32`) for the
-  # connection passwords of catalogued databases. The default is a committed dev-only key, so production startup refuses it.
+  # connection passwords of catalogued databases. Blank has no default in the repository: in development mode a key is generated on
+  # the first start and kept under `localKeys.dir` (below); in production mode a blank key refuses the start.
   # LOSING THIS KEY MEANS RE-ENTERING EVERY CONNECTION PASSWORD.
   encryption:
-    key: "$DATA_ENCRYPTION_KEY:74cac6cd39265bc2856fe7bdd43e638908908fef21f129ba2237f394b7064bd9"
+    key: "$DATA_ENCRYPTION_KEY:"
     # Decrypt-only fallback for key rotation: set the OLD key here and the new one above, boot once (every stored password is
-    # re-encrypted under the new key), then remove it.
+    # re-encrypted under the new key), then remove it. It opens only what was stored with the same settings of the connection (a
+    # password is sealed with its engine, host, port, user, TLS and certificates): what an older version stored without that does
+    # not open under any key, and is entered again; every start says how many do not.
     previousKey: "$DATA_ENCRYPTION_KEY_PREVIOUS:"
+  # Where development mode keeps the keys it generated for a blank DATA_ENCRYPTION_KEY and JWT_SECRET: one file per key, the
+  # directory 0700 and the files 0600. Blank: the keys live as long as the process (the tests; nothing is written). Compose sets it to
+  # a volume of its own; `:server:run` to `.local/keys` under the repository (server/build.gradle.kts). Production mode never reads it.
+  localKeys:
+    dir: "$LOCAL_KEYS_DIR:"
 
 jwt:
-  secret: "$JWT_SECRET:secret"
+  # Blank: in development mode a secret is generated on the first start and kept with the data encryption key (security.localKeys);
+  # in production mode a blank secret refuses the start.
+  secret: "$JWT_SECRET:"
   issuer: "$JWT_ISSUER:http://0.0.0.0:8092/"
   audience: "$JWT_AUDIENCE:hypatia-api"
   realm: "$JWT_REALM:hypatia-api"
@@ -250,6 +263,13 @@ monitoring:
   # collected); otherwise 30..3600. Was a fixed 10 s: a dump every 10 s, with the JVM gauge sets enumerating every thread, was a
   # steady idle-allocation and log-volume cost for lines nothing consumes; five minutes still leaves a trail to look back on.
   reporterIntervalSeconds: "$METRICS_REPORT_INTERVAL_SECONDS:300"
+
+# Toadie, the sister app whose entities a database, schema or table can be said to be or to be used by (`.claude/docs/security.md` "Toadie").
+# Hypatia never calls Toadie: this is only the address its links start at, drawn in the SPA and never fetched. Blank (the default) = no
+# address: the references are kept and served all the same, and the SPA shows no Toadie card. Otherwise an absolute http or https
+# address (a path prefix is fine) with no user info, query or fragment, e.g. https://toadie.example.com; anything else refuses to start.
+toadie:
+  browserUrl: "$TOADIE_BROWSER_URL:"
 
 # The MCP endpoint (POST /integration/mcp); admin key management remains available when disabled.
 integration:

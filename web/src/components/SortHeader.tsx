@@ -1,4 +1,5 @@
-import { Table, Text, UnstyledButton } from "@mantine/core";
+import { useId } from "react";
+import { Table, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import { IconArrowDown, IconArrowUp, IconArrowsSort } from "@tabler/icons-react";
 
 export type SortDir = "asc" | "desc";
@@ -12,6 +13,7 @@ export type SortDir = "asc" | "desc";
  * (`none` when neither is), and — since one cell-level `aria-sort` cannot say WHICH of the
  * two fields it describes — each button additionally exposes `aria-pressed` (only when a
  * secondary is present; a single-field header stays a plain button, so no locator changes).
+ * A `hint` explains the column: a tooltip on the button, and its accessible description.
  */
 export default function SortHeader<F extends string>({
   field,
@@ -21,6 +23,7 @@ export default function SortHeader<F extends string>({
   activeDir,
   onToggle,
   width,
+  hint,
 }: {
   field: F;
   label: string;
@@ -31,22 +34,33 @@ export default function SortHeader<F extends string>({
   onToggle: (field: F) => void;
   /** A fixed column width (px) for `layout="fixed"` tables — omit on the one wide column. */
   width?: number;
+  /** What the column means, for a column whose name does not say enough. */
+  hint?: string;
 }) {
+  const hintId = useId();
   const isActive = activeField === field;
   const isSecondaryActive = secondary != null && activeField === secondary.field;
   const Icon = !isActive ? IconArrowsSort : activeDir === "asc" ? IconArrowUp : IconArrowDown;
   const SecondaryIcon = !isSecondaryActive ? IconArrowsSort : activeDir === "asc" ? IconArrowUp : IconArrowDown;
   const ariaSort = isActive || isSecondaryActive ? (activeDir === "asc" ? "ascending" : "descending") : "none";
   return (
-    <Table.Th aria-sort={ariaSort} w={width}>
-      <UnstyledButton
-        onClick={() => onToggle(field)}
-        aria-pressed={secondary ? isActive : undefined}
-        style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: "inherit", fontWeight: 600 }}
-      >
-        <span>{label}</span>
-        <Icon size={14} stroke={1.5} opacity={isActive ? 1 : 0.4} />
-      </UnstyledButton>
+    <Table.Th role="columnheader" aria-sort={ariaSort} w={width}>
+      <Tooltip label={hint} disabled={hint === undefined} multiline maw={300} events={{ hover: true, focus: true, touch: true }}>
+        <UnstyledButton
+          onClick={() => onToggle(field)}
+          aria-pressed={secondary ? isActive : undefined}
+          aria-describedby={hint === undefined ? undefined : hintId}
+          style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: "inherit", fontWeight: 600 }}
+        >
+          <span>{label}</span>
+          <Icon size={14} stroke={1.5} opacity={isActive ? 1 : 0.4} />
+        </UnstyledButton>
+      </Tooltip>
+      {hint !== undefined && (
+        <span id={hintId} hidden>
+          {hint}
+        </span>
+      )}
       {secondary && (
         <>
           <Text component="span" c="dimmed" fz="xs" mx={4} aria-hidden>

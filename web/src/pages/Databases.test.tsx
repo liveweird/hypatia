@@ -57,6 +57,17 @@ describe("Databases page", () => {
     localStorage.clear();
   });
 
+  test("why the last import failed keeps its tab stop here: the row has no written reason to go to, only the page of the database", async () => {
+    const failed = database({ lastSync: syncRun({ status: "FAILED", problem: "TIMED_OUT" }) });
+    vi.stubGlobal("fetch", mockFetch([{ match: "/api/v1/databases", respond: page([failed]) }]));
+    renderPage();
+
+    const row = (await screen.findByRole("link", { name: "billing" })).closest("tr")!;
+    const badge = within(row).getByText("Failed").closest<HTMLElement>(".mantine-Badge-root")!;
+    expect(badge).toHaveAttribute("tabindex", "0");
+    expect(badge).toHaveAccessibleDescription("The server did not answer in time.");
+  });
+
   test("lists databases with host, counts and the last import", async () => {
     vi.stubGlobal("fetch", mockFetch([{ match: "/api/v1/databases", respond: page([BILLING, LEDGER]) }]));
     renderPage();
@@ -169,6 +180,7 @@ describe("Databases page", () => {
         tls: "VERIFIED",
         schemas: [],
         schedule: null,
+        passwordToUnverifiedServer: false,
       },
     });
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ message: "Database added", color: "teal" }));
@@ -245,6 +257,25 @@ describe("Databases page", () => {
     await user.click(await screen.findByRole("button", { name: "Operations for billing" }));
     await user.click(await screen.findByRole("menuitem", { name: "Import now: billing" }));
     expect(await screen.findByText(/no connection, or an import of it is already running/)).toBeInTheDocument();
+  });
+
+  test.each([
+    ["connection-password-unreadable", /Hypatia can no longer read the stored password of this connection/],
+    ["trusted-certificates-unreadable", /Hypatia can no longer read the certificates stored with this connection/],
+  ])("an import refused because what is stored (%s) cannot be read says that, by the type of the refusal", async (type, words) => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch([
+        { match: "/api/v1/databases", respond: page([BILLING]) },
+        { method: "POST", match: "/api/v1/databases/1/sync-runs", respond: { status: 409, body: { type: `urn:hypatia:${type}`, status: 409 } } },
+      ]),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Operations for billing" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Import now: billing" }));
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.queryByText(/no connection, or an import of it is already running/)).not.toBeInTheDocument();
   });
 
   test("deleting says the metadata goes too, then deletes and refetches", async () => {

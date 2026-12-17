@@ -26,7 +26,7 @@ import { useModalTarget } from "../hooks/useModalTarget";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
 import { FILTER_TEXT_MAX_LENGTH, isFilterText, isOneOfOrNull, useStoredState } from "../hooks/useStoredState";
 import { invalidateAfterImport } from "../utils/importInvalidation";
-import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
+import { loadErrorMessage, saveErrorMessage, unreadableConnectionKey } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 
 const SORT_FIELDS = ["name", "engine"] as const;
@@ -132,7 +132,7 @@ export default function Databases() {
           {saveErrorMessage(importNow.error, t, {
             forbidden: "databases.error.permission",
             notFound: "databases.error.gone",
-            conflict: "databases.error.cannotImport",
+            conflict: unreadableConnectionKey(importNow.error) ?? "databases.error.cannotImport",
             tooManyRequests: "databases.error.tooManyImports",
             failedStatus: "common.error.actionFailedStatus",
             failed: "common.error.actionFailed",

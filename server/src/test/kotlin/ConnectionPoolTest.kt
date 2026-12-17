@@ -791,7 +791,10 @@ class ConnectionPoolTest {
         assertNotNull(metrics, "r2dbc-pool exposes PoolMetrics")
         assertEquals(0, metrics.acquiredSize())
         assertEquals(0, metrics.pendingAcquireSize())
-        assertTrue(metrics.allocatedSize() >= 1 && metrics.idleSize() == metrics.allocatedSize(), "everything allocated is idle")
+        // The pool opens its first connections by itself, and the application is up as soon as one of them is: another one counts as
+        // allocated while it is still being opened. One that was lost would never become idle.
+        val settled = pollUntil(10_000) { metrics.allocatedSize() >= 1 && metrics.idleSize() == metrics.allocatedSize() }
+        assertTrue(settled, "everything allocated becomes idle: ${metrics.idleSize()} of ${metrics.allocatedSize()}")
         suspendTransaction(application.attributes[DatabaseKey]) {
             touchDatabase()
             assertEquals(1, metrics.acquiredSize(), "the open transaction holds one connection")

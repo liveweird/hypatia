@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Alert, Button, Group, Modal, MultiSelect, Paper, Select, Stack, Text } from "@mantine/core";
+import { Alert, Button, Group, Loader, Modal, MultiSelect, Paper, Select, Stack, Text } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import {
   DATA_ORIGINS,
@@ -9,24 +10,38 @@ import {
   type DataOrigin,
 } from "../api/assets";
 import { CLASSIFICATIONS_KEY, listClassifications } from "../api/classifications";
+import { useOwners } from "../hooks/useOwners";
+import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
+import { BULK_ASSET_LIMIT } from "../utils/limits";
 import { saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
+import { OwnersLoadFailed } from "./AssetOwner";
 
-/** The most assets one bulk request takes. */
-const BULK_LIMIT = 500;
+type Action = "add" | "remove" | "origin" | "owner";
 
-type Action = "add" | "remove" | "origin";
+/** The owner picker's choice that takes the own owner away; the others are owners' ids, which are numbers. */
+const NO_OWN_OWNER = "none";
+
+const TITLES: Record<Action, ParseKeys> = {
+  add: "assets.bulk.addTitle",
+  remove: "assets.bulk.removeTitle",
+  origin: "assets.bulk.originTitle",
+  owner: "assets.bulk.ownerTitle",
+};
 
 /**
- * The bar over a list with rows selected: how many, and the three bulk changes. The selection is the caller's; it is cleared
- * through `onDone` only after the server accepted the change, so a failed request leaves it to be retried.
+ * The bar over a list with rows selected: how many, and the bulk changes. The selection is the caller's; it is cleared
+ * through `onDone` only after the server accepted the change, so a failed request leaves it to be retried. Columns have no
+ * owner of their own, so a list of them cannot set one.
  */
 export default function AssetBulkBar({
   ids,
+  kind,
   onClear,
   onDone,
 }: {
   ids: number[];
+  kind: "TABLE" | "COLUMN";
   onClear: () => void;
   onDone: () => void;
 }) {
@@ -35,8 +50,10 @@ export default function AssetBulkBar({
   const [action, setAction] = useState<Action | null>(null);
   const [classificationIds, setClassificationIds] = useState<string[]>([]);
   const [origin, setOrigin] = useState<DataOrigin | null>(null);
+  const [owner, setOwner] = useState<string | null>(null);
   const classifications = useQuery({ queryKey: CLASSIFICATIONS_KEY, queryFn: listClassifications, enabled: action !== null });
-  const tooMany = ids.length > BULK_LIMIT;
+  const owners = useOwners(action === "owner");
+  const tooMany = ids.length > BULK_ASSET_LIMIT;
 
   const mutation = useMutation({
     mutationFn: (body: AssetBulkMetadataRequest) => bulkUpdateAssetMetadata(body),
@@ -44,11 +61,7 @@ export default function AssetBulkBar({
       showSuccessToast(t("assets.bulk.saved"));
       close();
       onDone();
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["assets"] }),
-        queryClient.invalidateQueries({ queryKey: ["graph"] }),
-        queryClient.invalidateQueries({ queryKey: ["overview"] }),
-      ]);
+      await invalidateAfterAssetChange(queryClient);
     },
   });
 
@@ -56,6 +69,7 @@ export default function AssetBulkBar({
     mutation.reset();
     setClassificationIds([]);
     setOrigin(null);
+    setOwner(null);
     setAction(next);
   }
   function close() {
@@ -65,12 +79,12 @@ export default function AssetBulkBar({
     const chosen = classificationIds.map(Number);
     if (action === "add") mutation.mutate({ assetIds: ids, addClassificationIds: chosen });
     else if (action === "remove") mutation.mutate({ assetIds: ids, removeClassificationIds: chosen });
+    else if (action === "owner" && owner === NO_OWN_OWNER) mutation.mutate({ assetIds: ids, clearOwner: true });
+    else if (action === "owner" && owner) mutation.mutate({ assetIds: ids, ownerId: Number(owner) });
     else if (origin) mutation.mutate({ assetIds: ids, origin });
   }
 
-  const ready = action === "origin" ? origin !== null : classificationIds.length > 0;
-  const title =
-    action === "add" ? t("assets.bulk.addTitle") : action === "remove" ? t("assets.bulk.removeTitle") : t("assets.bulk.originTitle");
+  const ready = action === "origin" ? origin !== null : action === "owner" ? owner !== null : classificationIds.length > 0;
 
   return (
     <Paper withBorder radius="md" p="sm" role="region" aria-label={t("assets.bulk.region")}>
@@ -88,6 +102,11 @@ export default function AssetBulkBar({
           <Button size="xs" variant="default" onClick={() => open("origin")} disabled={tooMany}>
             {t("assets.bulk.setOrigin")}
           </Button>
+          {kind !== "COLUMN" && (
+            <Button size="xs" variant="default" onClick={() => open("owner")} disabled={tooMany}>
+              {t("assets.bulk.setOwner")}
+            </Button>
+          )}
           <Button size="xs" variant="subtle" color="gray" onClick={onClear}>
             {t("assets.bulk.clear")}
           </Button>
@@ -95,11 +114,11 @@ export default function AssetBulkBar({
       </Group>
       {tooMany && (
         <Alert color="orange" variant="light" mt="sm">
-          {t("assets.bulk.tooMany", { limit: BULK_LIMIT })}
+          {t("assets.bulk.tooMany", { limit: BULK_ASSET_LIMIT })}
         </Alert>
       )}
 
-      <Modal opened={action !== null} onClose={close} title={title} centered>
+      <Modal opened={action !== null} onClose={close} title={action ? t(TITLES[action]) : ""} centered>
         <Stack gap="md">
           <Text size="sm">{t("assets.bulk.scope", { count: ids.length })}</Text>
           {action === "origin" ? (
@@ -111,6 +130,24 @@ export default function AssetBulkBar({
               allowDeselect={false}
               searchable
             />
+          ) : action === "owner" ? (
+            <>
+              <Select
+                label={t("assets.field.owner")}
+                description={t("assets.bulk.ownerHint")}
+                data={[
+                  { value: NO_OWN_OWNER, label: t("assets.bulk.ownerNoneOwn") },
+                  ...(owners.data ?? []).map((o) => ({ value: String(o.id), label: o.name })),
+                ]}
+                value={owner}
+                onChange={setOwner}
+                disabled={owners.data === undefined}
+                rightSection={owners.isPending ? <Loader size="xs" role="status" aria-label={t("common.loading")} /> : undefined}
+                allowDeselect={false}
+                searchable
+              />
+              {owners.isError && <OwnersLoadFailed error={owners.error} />}
+            </>
           ) : (
             <MultiSelect
               label={t("assets.field.classifications")}

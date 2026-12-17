@@ -67,6 +67,15 @@ application {
     )
 }
 
+// `:server:run` is development mode with blank keys: the ones it generates are kept in a git-ignored directory at the repository root,
+// named by an absolute path so that Gradle's working directory does not matter, and outside build/ so that `clean` does not lose them
+// (and with them every stored connection password). An exported LOCAL_KEYS_DIR wins.
+tasks.named<JavaExec>("run") {
+    val keys = providers.environmentVariable("LOCAL_KEYS_DIR")
+        .orElse(rootProject.layout.projectDirectory.dir(".local/keys").asFile.absolutePath)
+    environment("LOCAL_KEYS_DIR", keys.get())
+}
+
 kotlin {
     jvmToolchain(21)
 }

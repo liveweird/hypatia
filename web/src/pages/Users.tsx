@@ -18,6 +18,7 @@ import RowActionsMenu from "../components/RowActionsMenu";
 import SortHeader from "../components/SortHeader";
 import TableLoadingRow from "../components/TableLoadingRow";
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
+import { useAskedWithFilter } from "../hooks/useAskedWithFilter";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
 import { useResetPassword } from "../hooks/useResetPassword";
 import { useUnlinkSso } from "../hooks/useUnlinkSso";
@@ -49,7 +50,7 @@ export default function Users() {
       sortFields: SORT_FIELDS,
     });
 
-  const { data, isLoading, isError, error } = useQuery({
+  const { data, isLoading, isError, error, isPlaceholderData } = useQuery({
     queryKey: ["users", page, pageSize, sortParam, debouncedName, debouncedEmail, roleFilter],
     queryFn: () =>
       listUsers({
@@ -65,6 +66,7 @@ export default function Users() {
   });
 
   useLastPageFallback(data, { page, pageSize, setPage });
+  const askedWithFilter = useAskedWithFilter(debouncedName !== "" || debouncedEmail !== "" || roleFilter !== "", isPlaceholderData);
 
   const deleteConfirm = useDeleteConfirm<UserResponse>({
     mutationFn: (row) => deleteUser(row.id),
@@ -251,10 +253,7 @@ export default function Users() {
             ) : !isError ? (
               <Table.Tr>
                 <Table.Td colSpan={columnCount}>
-                  <EmptyState
-                    icon={IconUsers}
-                    label={t("users.noUsers")}
-                  />
+                  <EmptyState icon={IconUsers} label={t(askedWithFilter ? "users.noMatches" : "users.noUsers")} />
                 </Table.Td>
               </Table.Tr>
             ) : null}

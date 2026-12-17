@@ -54,6 +54,8 @@ export type AssetFilters = {
   schemaId?: number;
   classification?: string[];
   unclassified?: boolean;
+  owner?: string[];
+  unowned?: boolean;
   origin?: DataOrigin;
   described?: boolean;
   tableType?: TableType;

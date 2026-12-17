@@ -60,26 +60,55 @@ fun Application.configureDatabaseRoutes() {
                 val caller = call.caller()
                 val parameters = call.request.queryParameters
                 val paging = call.parsePaging(DATABASE_SORT_FIELDS, listOf(SortField("name", descending = false)))
-                val page = databases.list(parameters.searchText("q"), parameters.optionalEnum<DatabaseEngine>("engine"), paging)
+                val engine = parameters.optionalEnum<DatabaseEngine>("engine")
+                val page = databases.list(parameters.searchText("q"), engine, paging, asAdministrator = caller.isAdmin())
                 call.respond(if (caller.isAdmin()) page else page.copy(items = page.items.map { it.withoutConnection() }))
             }
             post<DatabasesResource> {
                 val caller = call.caller()
                 requireAdmin(caller)
-                val id = databases.create(call.receive<DatabaseRequest>().sanitized(), caller.userId)
-                audit("database.created", "byUserId" to caller.userId.toLong(), "databaseId" to id.toLong())
+                val request = call.receive<DatabaseRequest>().sanitized()
+                val id = databases.create(request, caller.userId)
+                audit(
+                    "database.created",
+                    "byUserId" to caller.userId.toLong(),
+                    "databaseId" to id.toLong(),
+                    "tls" to (request.connection?.tls?.name ?: "NONE"),
+                    "passwordToUnverifiedServer" to (request.connection?.passwordToUnverifiedServer ?: false),
+                    // How many, never which: a certificate is public, but nothing of it is needed to know that one was set.
+                    "trustedCertificates" to (trustedFingerprints(request.connection?.trustedCertificates)?.size ?: 0),
+                )
                 call.response.header(HttpHeaders.Location, call.application.href(DatabasesResource.Id(id = id)))
-                call.respond(HttpStatusCode.Created, databases.read(id).orNotFound("Database"))
+                call.respond(HttpStatusCode.Created, databases.read(id, asAdministrator = true).orNotFound("Database"))
             }
             get<DatabasesResource.Id> { route ->
-                val found = databases.read(route.id).orNotFound("Database")
-                call.respond(if (call.caller().isAdmin()) found else found.withoutConnection())
+                val admin = call.caller().isAdmin()
+                val found = databases.read(route.id, asAdministrator = admin).orNotFound("Database")
+                call.respond(if (admin) found else found.withoutConnection())
             }
             put<DatabasesResource.Id> { route ->
                 val caller = call.caller()
                 requireAdmin(caller)
-                databases.update(route.id, call.receive<DatabaseRequest>().sanitized(), caller.userId).orNotFound("Database")
-                audit("database.updated", "byUserId" to caller.userId.toLong(), "databaseId" to route.id.toLong())
+                val request = call.receive<DatabaseRequest>().sanitized()
+                val change = try {
+                    databases.replace(route.id, request, caller.userId).orNotFound("Database")
+                } catch (e: PasswordNotKept) {
+                    // Nothing of where the connection leads or who it signs in as.
+                    audit(
+                        "database.password_not_kept",
+                        "byUserId" to caller.userId.toLong(),
+                        "databaseId" to route.id.toLong(),
+                        "reasons" to e.reasons.joinToString(","),
+                    )
+                    throw e
+                }
+                audit(
+                    "database.updated",
+                    "byUserId" to caller.userId.toLong(),
+                    "databaseId" to route.id.toLong(),
+                    "passwordToUnverifiedServer" to (request.connection?.passwordToUnverifiedServer ?: false),
+                    *change.fields(),
+                )
                 call.respond(HttpStatusCode.NoContent)
             }
             delete<DatabasesResource.Id> { route ->
@@ -92,15 +121,51 @@ fun Application.configureDatabaseRoutes() {
             post<DatabasesResource.Id.ConnectionTest> { route ->
                 val caller = call.caller()
                 requireAdmin(caller)
-                val result = sync.testConnection(route.parent.id).orNotFound("Database")
+                val result = auditedWhenUnreadable(caller.userId, route.parent.id) {
+                    sync.testConnection(route.parent.id)
+                }.orNotFound("Database")
                 audit(
                     "database.connection_tested",
                     "byUserId" to caller.userId.toLong(),
                     "databaseId" to route.parent.id.toLong(),
                     "ok" to result.ok,
+                    // The code only, never what the driver or the server said.
+                    *listOfNotNull(result.problem?.let { "problem" to it.name }).toTypedArray(),
                 )
                 call.respond(result)
             }
         }
     }
 }
+
+/**
+ * Runs what a person asked for over the stored connection. A password that can no longer be opened is a `409` for them, and is said
+ * in the audit trail, which holds who tried and on which database, and nothing of where the connection leads.
+ */
+internal suspend fun <T> auditedWhenUnreadable(userId: UInt, databaseId: UInt, block: suspend () -> T): T = try {
+    block()
+} catch (e: PasswordUnreadable) {
+    audit("database.connection_unreadable", "byUserId" to userId.toLong(), "databaseId" to databaseId.toLong(), "reason" to "password")
+    throw e
+} catch (e: CertificatesUnreadable) {
+    audit("database.connection_unreadable", "byUserId" to userId.toLong(), "databaseId" to databaseId.toLong(), "reason" to "certificates")
+    throw e
+}
+
+/**
+ * What changed about how the password is protected, as audit fields; nothing where nothing did. Whom the connection trusts is told as
+ * the fingerprints of the certificates added and of those taken away, comma apart: never a subject, a name or the certificate.
+ * Where what was stored no longer parsed, only that is said.
+ */
+private fun ProtectionChange.fields(): Array<Pair<String, Any?>> = listOfNotNull(
+    "tls" to tlsNow,
+    "passwordEntered" to passwordEntered,
+    "storedPasswordUnreadable" to storedPasswordUnreadable,
+    tls?.let { "tlsFrom" to it.first },
+    tls?.let { "tlsTo" to it.second },
+    permission?.let { "passwordToUnverifiedServerFrom" to it.first },
+    permission?.let { "passwordToUnverifiedServerTo" to it.second },
+    trustAdded.takeIf { it.isNotEmpty() }?.let { "trustedCertificatesAdded" to it.joinToString(",") },
+    trustRemoved.takeIf { it.isNotEmpty() }?.let { "trustedCertificatesRemoved" to it.joinToString(",") },
+    trustUnreadable.takeIf { it }?.let { "trustedCertificatesUnreadable" to true },
+).toTypedArray()

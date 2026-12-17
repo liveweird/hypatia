@@ -74,7 +74,8 @@
     "unclassifiedCopies": "Copies of personal data that are not classified",
     "sameNameOtherType": "Columns with the same name but another type",
     "tablesWithoutKey": "Tables without a primary key",
-    "undescribed": "Tables without a description"
+    "undescribed": "Tables without a description",
+    "unowned": "Tables nobody answers for"
   },
   "builder": {
     "open": "Build a query",
@@ -142,6 +143,8 @@
       "originNote": "Note about the origin",
       "classifications": "Classifications",
       "ownClassifications": "Classifications of its own",
+      "owner": "Owner (own or inherited)",
+      "ownOwner": "Owner of its own",
       "engine": "Engine",
       "database": "Database",
       "schema": "Schema",
