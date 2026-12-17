@@ -69,6 +69,7 @@ describe("Database page", () => {
     const history = await screen.findByRole("table", { name: "Import history" });
     expect(within(history).getByText("Connection")).toBeInTheDocument();
     expect(within(history).getByText("Succeeded")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Rows per page" })).toHaveValue("10 / page");
   });
 
   test("shows when the next import runs and which imports were scheduled", async () => {

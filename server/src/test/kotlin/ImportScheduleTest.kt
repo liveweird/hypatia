@@ -520,6 +520,35 @@ class ImportScheduleTest {
     }
 
     @Test
+    fun `a schedule damaged in the database stops no other schedule`() = testApplication {
+        usePostgresTestcontainer()
+        val user = TestUsers.seed(uniqueEmail("damaged"), "pw")
+        // Nothing in the app writes these. Counting in steps of -1 hours would never end, so that one must not even be taken.
+        val damages = listOf(
+            "next_import_at = NULL, import_retry_at = 1",
+            "next_import_at = 1, import_set_by = NULL",
+            "next_import_at = 1, import_every_hours = NULL",
+            "next_import_at = 1, import_every_hours = 0",
+            "next_import_at = 1, import_every_hours = -1",
+        )
+        val damaged = damages.map { databases.create(request(ImportScheduleRequest(6)), user) }
+        val sound = databases.create(request(ImportScheduleRequest(6)), user)
+        try {
+            val now = System.currentTimeMillis()
+            suspendTransaction(database) {
+                damages.zip(damaged).forEach { (damage, id) ->
+                    SqlText("UPDATE databases SET ").sql(damage).sql(" WHERE id = ").bind(id).execute()
+                }
+                SqlText("UPDATE databases SET next_import_at = 2 WHERE id = ").bind(sound).execute()
+            }
+            val taken = List(2) { databases.takeDueImport(now, retryAt = now + 15 * MINUTE)?.databaseId }
+            assertEquals(listOf(sound, null), taken)
+        } finally {
+            (damaged + sound).forEach { databases.delete(it, user) }
+        }
+    }
+
+    @Test
     fun `a stored zone that is not known stops no other schedule`() = testApplication {
         usePostgresTestcontainer()
         val user = TestUsers.seed(uniqueEmail("zone"), "pw")

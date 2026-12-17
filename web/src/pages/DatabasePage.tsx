@@ -292,6 +292,7 @@ export default function DatabasePage() {
           total={history.data?.total ?? 0}
           page={historyPage}
           pageSize={historyPageSize}
+          pageSizes={HISTORY_PAGE_SIZES}
           onPageChange={setHistoryPage}
           onPageSizeChange={(size) => {
             setHistoryPageSize(size);
