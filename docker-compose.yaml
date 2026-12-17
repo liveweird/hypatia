@@ -49,21 +49,20 @@ services:
       # This compose file is the LOCAL DEMO (clone & run over plain http://localhost:8092).
       # Development mode keeps HSTS/HTTPS-redirect off and tolerates the demo credentials
       # below. Any real deployment runs the image as shipped (KTOR_DEVELOPMENT=false), which
-      # fail-closes on this JWT key and on the seeded 'changeme' password.
+      # fail-closes on a blank or published key and on the seeded 'changeme' password.
       KTOR_DEVELOPMENT: "true"
       # The demo stack serves the MCP endpoint (/integration/mcp); other deployments must opt in explicitly.
       INTEGRATION_ENABLED: "true"
-      # Field-encryption key for the stored connection passwords of catalogued databases. This value
-      # is committed to the repo and therefore BURNED: production mode refuses it (and an empty key).
-      # Set your own (`openssl rand -hex 32`) for any real deployment and keep it - losing it means
-      # re-entering every connection password.
-      DATA_ENCRYPTION_KEY: "${DATA_ENCRYPTION_KEY:-1d1bec6ec2a4695f8cfd0ec5fa84c3ba226ba73ceff6e24dd20fb9f12a819184}"
+      # Field-encryption key for the stored connection passwords of catalogued databases, and the JWT signing secret. Blank here (no
+      # key is committed to the repository): development mode generates each on the first start and keeps it in the `app-keys` volume
+      # (LOCAL_KEYS_DIR below), so `docker compose up` needs no setup. Set your own (`openssl rand -hex 32`) to override, and for any
+      # real deployment (production mode refuses a blank). `docker compose down -v` removes the keys with the database; copy them out
+      # first when the database is kept (README, "Keys"). Losing the data key means re-entering every connection password.
+      DATA_ENCRYPTION_KEY: "${DATA_ENCRYPTION_KEY:-}"
       # Only during a rotation: the key the stored passwords were encrypted with before, removed again after the start that rewrote them.
       DATA_ENCRYPTION_KEY_PREVIOUS: "${DATA_ENCRYPTION_KEY_PREVIOUS:-}"
-      # Bundled-demo signing key so tokens can't be forged with the placeholder "secret".
-      # It is committed to the repo and therefore BURNED: production mode refuses to start
-      # with it. Set your own (e.g. `openssl rand -hex 32`) for any real deployment.
-      JWT_SECRET: "${JWT_SECRET:-dev-only-00366d050fa2c920f7efb9a880b8b9c60e693b1797e782a33ddbfb51f88ea9d0}"
+      JWT_SECRET: "${JWT_SECRET:-}"
+      LOCAL_KEYS_DIR: /app/keys
       # Real SMTP delivery into the bundled Mailpit (the image default is MAIL_TRANSPORT=disabled).
       MAIL_TRANSPORT: smtp
       SMTP_HOST: mailpit
@@ -83,6 +82,10 @@ services:
       OTEL_TRACES_EXPORTER: "${OTEL_TRACES_EXPORTER:-none}"
       OTEL_METRICS_EXPORTER: "${OTEL_METRICS_EXPORTER:-none}"
       OTEL_LOGS_EXPORTER: "${OTEL_LOGS_EXPORTER:-console}"
+    volumes:
+      # The keys development mode generates (LOCAL_KEYS_DIR). A named volume starts with the ownership and mode of the image's own
+      # /app/keys (the user `app`, 0700, made in the Dockerfile), which is how the non-root app can write to it.
+      - app-keys:/app/keys
     ports:
       - "127.0.0.1:8092:8092"
     # Ceiling for the tuned JVM (SerialGC + -Xmx256m + C1, baked into bin/server): ~270 MiB RSS
@@ -101,3 +104,4 @@ services:
 
 volumes:
   postgres-data:
+  app-keys:

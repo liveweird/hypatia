@@ -36,8 +36,8 @@ spec:
         # every sync fails with a connection error.
         - env:
             # Secrets come from the `hypatia-secrets` Secret — see k8s/templates/secret.yaml for how to
-            # create it (never commit real values). The app fail-closes on placeholder/burned
-            # JWT secrets, a missing or burned field-encryption key, and on unrotated seed
+            # create it (never commit real values). The app fail-closes on placeholder or published
+            # JWT secrets, a blank or published field-encryption key, and on unrotated seed
             # passwords, so a misconfigured deploy crash-loops instead of running with a backdoor.
             - name: JWT_SECRET
               valueFrom:
@@ -45,7 +45,7 @@ spec:
                   name: hypatia-secrets
                   key: JWT_SECRET
             # AES-256-GCM key that encrypts the stored connection passwords of catalogued
-            # databases. Not optional: the repo's committed dev key is refused in production mode.
+            # databases. Not optional: production mode refuses a blank or published key (it never generates one).
             # Losing it means re-entering every connection password.
             - name: DATA_ENCRYPTION_KEY
               valueFrom:

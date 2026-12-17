@@ -52,6 +52,23 @@ databases, and each password is entered again. Restoring such a dump into the ol
 A dump made with 0.4.0 or later cannot be read by an older version: the passwords entered since are sealed in a form it does not
 know, and runs may be stored as `PASSWORD_UNREADABLE`.
 
+### A local compose stack
+
+`docker compose up` generates its keys on the first start and keeps them in the `app-keys` volume (`.claude/docs/security.md` "Local
+keys"); `./gradlew :server:run` keeps them in `.local/keys`. They are the key of this section, so a local backup is the database dump **and**
+the keys, kept apart. Copy them out, and put them back on a new machine before its first start (the volume is `<project>_app-keys`;
+Compose warns once that a volume made with `docker volume create` was not made by Compose, which is harmless):
+
+```sh
+(umask 077; docker run --rm -v hypatia_app-keys:/keys:ro alpine tar -C /keys -cf - . > hypatia-keys.tar)
+docker volume create hypatia_app-keys && docker run --rm -i -v hypatia_app-keys:/keys alpine sh -c \
+  'tar -C /keys -xf - && chown -R 10001:10001 /keys && chmod 700 /keys && find /keys -type f -exec chmod 600 {} +' < hypatia-keys.tar
+```
+
+`docker compose down -v` removes the keys together with the database. A database restored under a new key keeps everything but the stored
+connection passwords: the first start says which databases, and each password is entered again. The recovery drill
+(`e2e/README.md`) starts only PostgreSQL and is not affected.
+
 ## Create and inspect a backup
 
 The following command reads credentials inside the PostgreSQL pod and writes only the dump to

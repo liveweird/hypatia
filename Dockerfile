@@ -74,6 +74,10 @@ RUN apt-get update \
 # `chown -R` would duplicate the whole install into one more layer under overlay2.
 RUN useradd --uid 10001 --user-group --home-dir /app --no-create-home --shell /usr/sbin/nologin app
 WORKDIR /app
+# The directory development mode keeps its generated keys in when docker-compose.yaml mounts a named volume here (LOCAL_KEYS_DIR): a new
+# volume takes over the owner and the mode of the image's directory, so the non-root user can write and nobody else can read it. In the
+# shipped production mode nothing is ever written to it.
+RUN install -d -o app -g app -m 0700 /app/keys
 COPY --chown=app:app --from=server /src/server/build/install/server/ ./
 COPY --chown=app:app --from=web /web/dist web
 USER app

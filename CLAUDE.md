@@ -68,13 +68,14 @@ The Gradle wrapper is `./gradlew`. JDK 21 comes through foojay; the local JDK an
 | Vite | 5183 |
 | Mailpit | 8032 |
 
-The ports leave room for the sister apps and bind to 127.0.0.1 only: the demo keys and passwords must not be reachable from a network.
+The ports leave room for the sister apps and bind to 127.0.0.1 only: the demo passwords and the keys the stack generates must not be reachable from a network.
 Kubernetes (OrbStack, namespace `hypatia`): `.claude/skills/run-stack/SKILL.md`.
 
 Settings are environment variables read in `server/src/main/resources/application.yaml`, each with its default and reason. The ones a
 deployment must set: `POSTGRES_PASSWORD`, `JWT_SECRET`, `DATA_ENCRYPTION_KEY` (encrypts the passwords of catalogued databases; rotate it with
-`DATA_ENCRYPTION_KEY_PREVIOUS`), `ADMIN_INITIAL_PASSWORD`, `MAIL_TRANSPORT`. Production mode refuses to start on a demo value of any of
-them. `INTEGRATION_ENABLED=true` turns the MCP endpoint on.
+`DATA_ENCRYPTION_KEY_PREVIOUS`), `ADMIN_INITIAL_PASSWORD`, `MAIL_TRANSPORT`. Production mode refuses to start on a blank or demo value of any of
+them. No key is committed: in development mode (compose, `:server:run`) a blank `DATA_ENCRYPTION_KEY` and `JWT_SECRET` are generated on the first
+start and kept in a volume or `.local/keys` (`.claude/docs/security.md` "Local keys"). `INTEGRATION_ENABLED=true` turns the MCP endpoint on.
 
 ## Architecture
 

@@ -266,7 +266,7 @@ Requirements for the tests of the catalog, the sync and the query language (the 
   assert the asset row is unchanged. Events are structural (type plus JSON params), never rendered text.
 - **Connection secrets.** A password is encrypted before it is stored (`enc:v1:` envelope), never appears in a response (only
   `hasPassword`), a log line or an audit event, and is returned to ADMIN callers as part of `connection` without the secret. Key
-  rotation: with `security.encryption.previousKey` set, boot re-encrypts every stored password under the current key; a wrong key
+  rotation: with `security.encryption.previousKey` set, boot re-encrypts every stored password under the current key (also under a key development mode generated, `LocalKeysBootTest`); a wrong key
   stops the start, and a single password that does not open is reported, never skipped silently. Changing the host, port or username without a new password is `400`.
 - **Query language.** The parser, binder and SQL builder are pure: test each diagnostic code (`QueryCode`) with its position, every
   cap (`MAX_QUERY_LENGTH`, `MAX_QUERY_NODE_PATTERNS`, `MAX_QUERY_VARIABLES`, `MAX_QUERY_HOPS`, `MAX_QUERY_LIMIT`), and that a refused

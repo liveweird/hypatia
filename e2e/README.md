@@ -21,6 +21,8 @@ node --test scripts/backup-restore/*.test.mjs
   otherwise runs `docker compose up -d --build` for the Compose project `hypatia-e2e` (override with `E2E_COMPOSE_PROJECT`; a
   stack that is already running is used under the project that owns it). Only a stack the suite started is taken down
   afterwards, with its volume (`down -v`). A project named `hypatia` is stopped the same way but keeps its volume (no `-v`).
+  The app makes its own keys on the first start into the `app-keys` volume of the project (no setup step), so `down -v` removes
+  them with the database and a kept `hypatia` volume keeps both.
 - **The source databases.** The journeys catalogue real schemas. `stack.ts` creates a database `e2e_shop` inside the stack's own
   PostgreSQL (through `docker compose exec`) and, per journey, a schema of its own from `fixtures/shop.sql` under a unique name.
   The app reaches it at the Compose-internal host `postgres`. Every journey drops its schema and deletes its catalogued database

@@ -61,6 +61,9 @@ fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) 
                 "postgres.user" to PostgresTestSupport.user,
                 "postgres.password" to PostgresTestSupport.password,
                 "security.csrf.enabled" to "false",
+                // application.yaml has no JWT secret (development mode would make one per start); the tests that forge a token sign it
+                // with this one, as they did with the old default. A burned value: production-mode boots set their own.
+                "jwt.secret" to "secret",
                 "mail.appUrl" to "http://localhost:8092",
                 // Every test class shares one database: a clock of its own would run the schedules of the others.
                 "imports.scheduleTickSeconds" to "0",
@@ -89,7 +92,7 @@ fun ApplicationTestBuilder.jsonClient(): HttpClient = createClient { hypatiaTest
 /** An authenticated ADMIN-only list endpoint, for tests that need "some bearer-protected read" without a domain. */
 const val USERS_PATH = "/api/v1/users"
 
-/** A private 64-hex data-encryption key — every production-mode boot needs one (the dev default is burned). */
+/** A private 64-hex data-encryption key — every production-mode boot needs one (production never generates a key). */
 fun strongEncryptionKey(): String =
     java.util.UUID.randomUUID().toString().replace("-", "") + java.util.UUID.randomUUID().toString().replace("-", "")
 

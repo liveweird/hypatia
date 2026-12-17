@@ -35,7 +35,7 @@ docker compose up --build
 ```
 
 Open <http://localhost:8092> and sign in as `admin@hypatia.local` with `changeme`. Mail the app sends lands in Mailpit at
-<http://localhost:8032>. Everything binds to 127.0.0.1 and uses demo keys: this is not a production setup.
+<http://localhost:8032>. Everything binds to 127.0.0.1 and runs in development mode on plain http, with the demo database and admin passwords and keys it generated for itself: this is not a production setup.
 
 Then: **Databases → Add database**, enter a connection, test it, import. To try it on Hypatia's own database use host `postgres`, port
 5432, database, user and password `hypatia`.
@@ -108,9 +108,9 @@ foreign keys only: comments and lineage (`derivedFrom`) are left out and counted
 
 Every setting is an environment variable with its default and reason in
 [application.yaml](server/src/main/resources/application.yaml). A production deployment (`KTOR_DEVELOPMENT=false`) must set `POSTGRES_PASSWORD`,
-`JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `ADMIN_INITIAL_PASSWORD` and a mail transport, and refuses to start on the demo values. Keep
+`JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `ADMIN_INITIAL_PASSWORD` and a mail transport, and refuses to start on a blank or demo value. Keep
 `DATA_ENCRYPTION_KEY` with your backups: it encrypts the passwords of the catalogued databases, each sealed with the settings of its
-connection. Kubernetes manifests are in `k8s/`, single
+connection (on a local stack see "Keys" below). Kubernetes manifests are in `k8s/`, single
 sign-on over OpenID Connect is described in [security.md](.claude/docs/security.md).
 
 `TOADIE_BROWSER_URL` is optional: the address of [Toadie](https://github.com/liveweird/toadie) that people's browsers reach, such as
@@ -124,6 +124,66 @@ own entity pages as a calculated property: `<hypatia address>/toadie/resource/` 
 path segment (in a blueprint, `"https://hypatia.example.com/toadie/resource/" + (.identifier | @uri)`). Following it, a signed-in person
 sees which databases, schemas and tables are said to be the same as, or used by, that entity, or that nothing is linked yet, and can link
 one there; a person who is not signed in comes back to the same address after signing in.
+
+### Keys
+
+No key or secret is committed to this repository. On a local start (`docker compose up`, `./gradlew :server:run`; development mode)
+Hypatia makes the `DATA_ENCRYPTION_KEY` and the `JWT_SECRET` that you leave blank, on its first start, and keeps each in a file that only
+its owner can read: in the `app-keys` volume of the compose project (`/app/keys` in the container), or in `.local/keys` (git-ignored)
+for `./gradlew :server:run`. Nothing to set up. A variable you set always wins, and a deployment (production mode) never generates
+anything: it refuses to start without its own keys.
+
+The data key encrypts the passwords of the catalogued databases, so **a backup of the database needs it too**, and the database and its
+key go together: `docker compose down -v` removes both. Copy the keys out of the volume, and put them back on a new machine
+(before its first start; the volume is named `<project>_app-keys`, `hypatia_app-keys` for a clone called `hypatia`; Compose warns once that
+a volume made with `docker volume create` was not made by Compose, which is harmless):
+
+```sh
+(umask 077; docker run --rm -v hypatia_app-keys:/keys:ro alpine tar -C /keys -cf - . > hypatia-keys.tar)                 # copy out
+docker volume create hypatia_app-keys && docker run --rm -i -v hypatia_app-keys:/keys alpine sh -c \
+  'tar -C /keys -xf - && chown -R 10001:10001 /keys && chmod 700 /keys && find /keys -type f -exec chmod 600 {} +' < hypatia-keys.tar            # put back
+```
+
+For `./gradlew :server:run` copy `.local/keys`. A restored database with another key keeps everything but the stored connection
+passwords: each is entered again (the first start says which databases, in one warning).
+
+**Two runners, one database.** The compose app and `./gradlew :server:run` each generate their own keys, so `:server:run` against the compose
+PostgreSQL (port 5442) cannot read the connection passwords the app stored, and the other way round. Give `:server:run` the keys of the
+compose volume (before its first start, or it replaces what that start made; the files stay 0600 in a 0700 directory, owned by you):
+
+```sh
+mkdir -p .local/keys && docker run --rm -v hypatia_app-keys:/keys:ro alpine tar -C /keys -cf - . | tar -C .local/keys --no-same-owner -xf - \
+  && chmod 700 .local/keys && find .local/keys -type f -exec chmod 600 {} +
+```
+
+Hypatia refuses a key file that another user owns, that is a symbolic link or that others can write, and a directory that others can
+write to and that it cannot make private: it says which, and never what the file holds.
+
+**A local database made before keys were generated** was sealed with the key that used to be built in, and Hypatia no longer holds it.
+It starts with the new key, one warning names the connections that cannot be read, and the old key moves them over, once, as a key
+rotation: start again with it as `DATA_ENCRYPTION_KEY_PREVIOUS` (every password is re-encrypted under the generated key; then leave the
+variable out again). The compose container of the old version still has its key, so before it is replaced:
+
+```sh
+old=$(docker inspect hypatia-app --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n 's/^DATA_ENCRYPTION_KEY=//p')
+if [ -n "$old" ]; then DATA_ENCRYPTION_KEY_PREVIOUS=$old docker compose up -d --build   # once; the next `docker compose up` needs no variable
+else echo "no old key found in the container: nothing started" >&2; fi; unset old
+```
+
+**If the compose container was already replaced** its old key is no longer in `docker inspect`, but it is in the history of
+`docker-compose.yaml`, before the change that generates keys. This reads it straight into the variable, without printing it:
+
+```sh
+old=$(git show "$(git log -1 --diff-filter=A --format=%h -- server/src/main/kotlin/infra/crypto/LocalKeys.kt)^:docker-compose.yaml" \
+  | sed -n 's/.*DATA_ENCRYPTION_KEY: "${DATA_ENCRYPTION_KEY:-\([0-9a-f]*\)}".*/\1/p')
+if [ -n "$old" ]; then DATA_ENCRYPTION_KEY_PREVIOUS=$old docker compose up -d --build   # once
+else echo "no old key found in the history: nothing started" >&2; fi; unset old
+```
+
+(`--diff-filter=A` finds the commit that added `LocalKeys.kt`, the one that removed the key from the compose file, however many commits came after.)
+
+(For a `./gradlew :server:run` that used the default key, the old key is in the history of `application.yaml` in git, before this change.)
+Everybody is signed out once, because the signing secret is new.
 
 ### Upgrading to 0.4.0
 

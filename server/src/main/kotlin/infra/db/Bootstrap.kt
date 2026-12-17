@@ -3,6 +3,7 @@ package ch.nokillswit.infra.db
 import ch.nokillswit.auth.hashPassword
 import ch.nokillswit.auth.passwordValidationError
 import ch.nokillswit.catalog.DatabaseServiceKey
+import ch.nokillswit.infra.crypto.LocalKeysKey
 import ch.nokillswit.sync.SyncServiceKey
 import ch.nokillswit.users.UserServiceKey
 import io.ktor.server.application.*
@@ -82,10 +83,17 @@ private suspend fun Application.settleCatalog() {
     if (passwords.unreadable.isNotEmpty()) {
         val shown = passwords.unreadable.take(MAX_LOGGED_IDS)
         val more = passwords.unreadable.size - shown.size
-        val wrongKey = if (rotating && passwords.rewritten == 0) {
-            " DATA_ENCRYPTION_KEY_PREVIOUS opens none of them: if a rotation was meant, it is not the key they were encrypted with."
-        } else {
-            ""
+        val wrongKey = when {
+            rotating && passwords.rewritten == 0 ->
+                " DATA_ENCRYPTION_KEY_PREVIOUS opens none of them: if a rotation was meant, it is not the key they were encrypted with."
+            // Two causes of a generated key meeting passwords sealed with another one: a database kept from before keys were generated
+            // (sealed with a key that was in the repository), and a database that the other runner made (compose app vs :server:run).
+            !rotating && attributes.getOrNull(LocalKeysKey)?.dataEncryptionKey != null ->
+                " The data encryption key is one Hypatia generated: they may have been stored with the built-in key of an older " +
+                    "version (start once more with DATA_ENCRYPTION_KEY_PREVIOUS set to that key) or with the key of the other runner " +
+                    "(the compose app and ./gradlew :server:run each generate their own: use the same key files for both). " +
+                    "README, \"Keys\"."
+            else -> ""
         }
         log.warn(
             "Bootstrap: {} stored connection password(s) cannot be read (databases {}{}): they were stored by an older version, " +

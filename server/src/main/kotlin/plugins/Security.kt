@@ -5,6 +5,8 @@ import ch.nokillswit.auth.TokenBlocklistServiceKey
 import ch.nokillswit.auth.AuthSessionServiceKey
 import ch.nokillswit.auth.sessionUserId
 import ch.nokillswit.infra.catchingFailures
+import ch.nokillswit.infra.crypto.localKeys
+import ch.nokillswit.infra.crypto.sha256Hex
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import io.ktor.http.HttpStatusCode
@@ -33,6 +35,25 @@ private val BlocklistFailureKey = AttributeKey<Throwable>("BlocklistFailure")
 
 val JwtConfigKey = AttributeKey<JwtConfig>("JwtConfig")
 
+/**
+ * Placeholders that are no secret at all: the old yaml default and the `k8s/templates/secret.yaml` placeholder (applying it verbatim
+ * must not boot).
+ */
+private val PLACEHOLDER_JWT_SECRETS = setOf("secret", "CHANGE-ME-openssl-rand-hex-32")
+
+/**
+ * SHA-256 fingerprint of the JWT secret that used to be committed to docker-compose.yaml for the local demo: public, thus burned. The
+ * secret itself is no longer in the repository. `SecurityConfigTest` pins this list.
+ */
+internal val BURNED_JWT_SECRET_FINGERPRINTS = setOf("910efed3a5c86d0c2d693a9c89414c0689127fa48a8924e4ed745910460c5f9a")
+
+/** The fingerprints [isBurnedJwtSecret] checks: a TEST SEAM, like `burnedDataKeyFingerprints` in `infra/crypto/Crypto.kt`. */
+@Volatile
+internal var burnedJwtSecretFingerprints: Set<String> = BURNED_JWT_SECRET_FINGERPRINTS
+
+internal fun isBurnedJwtSecret(secret: String): Boolean =
+    secret in PLACEHOLDER_JWT_SECRETS || sha256Hex(secret) in burnedJwtSecretFingerprints
+
 fun Application.configureSecurity() {
     // Fail closed like the sibling gates (http.exposeOpenApi, http.behindProxy): a missing or
     // blank property means the documented default — OFF — never an accidental install.
@@ -51,24 +72,18 @@ fun Application.configureSecurity() {
         }
     }
     val jwtConfig = JwtConfig(
-        secret = environment.config.property("jwt.secret").getString(),
+        // A blank JWT_SECRET in development is a secret Hypatia made on its first start; an explicit one always wins.
+        secret = localKeys().jwtSecret ?: environment.config.property("jwt.secret").getString(),
         issuer = environment.config.property("jwt.issuer").getString(),
         audience = environment.config.property("jwt.audience").getString(),
         realm = environment.config.property("jwt.realm").getString(),
         accessExpiresInSeconds = environment.config.property("jwt.accessExpiresInSeconds").getString().toLong(),
         refreshExpiresInSeconds = environment.config.property("jwt.refreshExpiresInSeconds").getString().toLong(),
     )
-    // Fail closed: a blank secret, the placeholder "secret", or the repo-committed demo key lets
-    // anyone forge tokens for any user/role. Allowed (with a loud warning) only in development;
-    // rejected at startup in production.
-    val burnedSecrets = setOf(
-        "secret",
-        // Committed to docker-compose.yaml for the local clone-&-run demo — public, thus burned.
-        "dev-only-00366d050fa2c920f7efb9a880b8b9c60e693b1797e782a33ddbfb51f88ea9d0",
-        // The k8s/templates/secret.yaml template placeholder — applying the template verbatim must not boot.
-        "CHANGE-ME-openssl-rand-hex-32",
-    )
-    if (jwtConfig.secret.isBlank() || jwtConfig.secret in burnedSecrets) {
+    // Fail closed: a blank secret, a placeholder, or a secret that used to be committed lets anyone forge tokens for any user/role.
+    // Allowed (with a loud warning) only in development; rejected at startup in production. Blank in development was
+    // replaced above, so what is left to warn about there is a published value somebody set.
+    if (jwtConfig.secret.isBlank() || isBurnedJwtSecret(jwtConfig.secret)) {
         val message = "JWT secret is unset or a publicly known value — set a strong, private JWT_SECRET."
         if (developmentMode) log.warn("$message (permitted in development only)")
         else error(message)

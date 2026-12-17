@@ -106,18 +106,26 @@ security:
     enabled: "$SECURITY_CSRF_ENABLED:false"
 
   # Application-level encryption at rest (infra/crypto/): an AES-256-GCM key (64 hex chars, `openssl rand -hex 32`) for the
-  # connection passwords of catalogued databases. The default is a committed dev-only key, so production startup refuses it.
+  # connection passwords of catalogued databases. Blank has no default in the repository: in development mode a key is generated on
+  # the first start and kept under `localKeys.dir` (below); in production mode a blank key refuses the start.
   # LOSING THIS KEY MEANS RE-ENTERING EVERY CONNECTION PASSWORD.
   encryption:
-    key: "$DATA_ENCRYPTION_KEY:74cac6cd39265bc2856fe7bdd43e638908908fef21f129ba2237f394b7064bd9"
+    key: "$DATA_ENCRYPTION_KEY:"
     # Decrypt-only fallback for key rotation: set the OLD key here and the new one above, boot once (every stored password is
     # re-encrypted under the new key), then remove it. It opens only what was stored with the same settings of the connection (a
     # password is sealed with its engine, host, port, user, TLS and certificates): what an older version stored without that does
     # not open under any key, and is entered again; every start says how many do not.
     previousKey: "$DATA_ENCRYPTION_KEY_PREVIOUS:"
+  # Where development mode keeps the keys it generated for a blank DATA_ENCRYPTION_KEY and JWT_SECRET: one file per key, the
+  # directory 0700 and the files 0600. Blank: the keys live as long as the process (the tests; nothing is written). Compose sets it to
+  # a volume of its own; `:server:run` to `.local/keys` under the repository (server/build.gradle.kts). Production mode never reads it.
+  localKeys:
+    dir: "$LOCAL_KEYS_DIR:"
 
 jwt:
-  secret: "$JWT_SECRET:secret"
+  # Blank: in development mode a secret is generated on the first start and kept with the data encryption key (security.localKeys);
+  # in production mode a blank secret refuses the start.
+  secret: "$JWT_SECRET:"
   issuer: "$JWT_ISSUER:http://0.0.0.0:8092/"
   audience: "$JWT_AUDIENCE:hypatia-api"
   realm: "$JWT_REALM:hypatia-api"

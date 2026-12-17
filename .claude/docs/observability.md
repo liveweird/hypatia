@@ -49,6 +49,8 @@
 
 Field naming: the acting caller is `byUserId` everywhere except the auth lifecycle events (`login.*`, `logout`, `refresh.rejected`, `session.rejected`, `password_reset.*`), where `userId` is the account being authenticated (or, on the public password-reset routes, acted upon).
 
+**Local keys at start.** In development mode one INFO line, `Local keys in <directory>: DATA_ENCRYPTION_KEY generated and stored; JWT_SECRET read from the directory` (WARN, `Local keys: … live in this process only`, with no directory), says which key was made or read and where: the path, never a value, and no audit event (nothing is mutated and nobody is denied).
+
 **Never log secrets.** The rule is: never log secrets. Passwords, tokens, keys, connection hosts and users, query text and document content stay out of logs and audit fields; emails and ids are fine, this is an internal trail. Never log a throwable that can carry them: auth0's `JWTDecodeException` message embeds the decoded token segment, so the logout debug lines log `cause.javaClass.simpleName` only (`LogoutTest`), and `io.ktor.auth.jwt` is held at INFO in `logback.xml`. The Flyway boot line logs `jdbcUrlForLogging(url)`: `host[:port]/db` only, string-based, userinfo stripped at the last `@`, and a fixed placeholder for anything unparseable or ambiguous (`FlywayLogTest`). When adding a security-relevant mutation or denial, emit an `audit(...)` event beside it and extend the list above in the same change. Tested in `AuditTest` through a Logback `ListAppender` (`LogCapture` in `TestEnvironment.kt`).
 
 **Database failures are logged by class and SQLSTATE, never by message**

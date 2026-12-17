@@ -18,4 +18,4 @@ here: do not copy rules, commands or feature summaries into this file.
   behaviour and risk, lists the checks that were run, and shows UI changes.
 - Kotlin is indented with four spaces, `web/` and `e2e/` with two. Lines end at 140 characters.
 - Run `mise install` once for the JDK and Node.
-- The committed passwords and keys are demo values that production mode refuses. Never commit a real one.
+- The committed database and admin passwords are demo values that production mode refuses; no key is committed (development mode generates its own). Never commit a real secret.

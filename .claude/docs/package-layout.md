@@ -43,7 +43,7 @@ infra/db/          Flyway bootstrap, the R2DBC pool and composition root (Databa
                    Application.attributes), statement-timeout cache, response deadline, seed-admin bootstrap, Sql.kt /
                    SqlText.kt (query builders and folding helpers), InListQuantization, MultiRowInsert, JsonParams,
                    EventLog + EventChanges (history tables), Locking (lockingTransaction)
-infra/crypto/      FieldCipher (AES-256-GCM for stored secrets) and the key check at boot
+infra/crypto/      FieldCipher (AES-256-GCM for stored secrets), the key check at boot and the local keys development mode generates
 infra/mail/        Mailer (smtp / log / disabled transport) and localized text
 infra/paging/      PageRequest, parsePaging, PageResponse, strict query-parameter readers
 infra/validation/  sanitizeSingleLine and friends, InvalidPayloadException, JsonShapeScan
