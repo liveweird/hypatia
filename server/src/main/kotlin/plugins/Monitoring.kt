@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import io.ktor.http.*
 import io.ktor.server.plugins.callid.*
+import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.response.*
 
 /** The shortest non-zero `monitoring.reporterIntervalSeconds`: a tighter dump is the idle-allocation and log-volume cost avoided. */
@@ -169,10 +170,34 @@ fun Application.configureMonitoring() {
     monitor.subscribe(ApplicationStopped) { reporter?.stop() }
     install(CallId) {
         header(HttpHeaders.XRequestId)
-        // Client-supplied ids reach logs and OTel attributes, so cap them: ≤64 URL-safe
-        // chars (UUIDs and trace ids fit); anything else is ignored, not an error.
-        verify { callId: String ->
-            callId.length in 1..64 && callId.all { it.isLetterOrDigit() || it in "-_." }
-        }
+        // Client-supplied ids reach logs and OTel attributes, so cap them: 1..64 ASCII letters, digits, `-`, `_` or `.` (UUIDs and
+        // trace ids fit). Anything else is replaced by a generated one, never an error. Unicode letters are not let in: they add
+        // nothing an operator needs and lookalikes and direction marks are what makes a log line misleading.
+        verify { callId: String -> isPlainCallId(callId) }
+        generate(CALL_ID_GENERATED_LENGTH, CALL_ID_DICTIONARY)
+    }
+    // The id is in the MDC of every line logged while the request is handled (`mdcAttributesIncluded` in `logback.xml` carries it
+    // into the OpenTelemetry log record), kept across suspensions by Ktor's MDCContext. After CallId, which sets it. The plugin's own
+    // access line is off: it names the request's query string, which no log may hold (`observability.md`).
+    install(CallLogging) {
+        callIdMdc(CALL_ID_MDC_KEY)
+        filter { false }
+        // Without this the plugin installs Jansi over System.out and System.err for the whole process.
+        disableDefaultColors()
     }
 }
+
+/**
+ * Whether a client's id may be used: 1..64 characters, ASCII letters, digits, `-`, `_` or `.`. No control character, space or
+ * direction mark passes, and no id longer than a line has room for. (Netty refuses most control characters in a header itself; this
+ * does not rely on it.)
+ */
+internal fun isPlainCallId(id: String): Boolean = id.length in 1..CALL_ID_MAX_LENGTH && id.all { it in CALL_ID_CHARACTERS }
+
+/** The name of the call id in the MDC, and of the attribute it is on the request's span. */
+internal const val CALL_ID_MDC_KEY = "callId"
+
+private const val CALL_ID_MAX_LENGTH = 64
+private const val CALL_ID_GENERATED_LENGTH = 24
+private const val CALL_ID_DICTIONARY = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+private const val CALL_ID_CHARACTERS = "$CALL_ID_DICTIONARY-_."
