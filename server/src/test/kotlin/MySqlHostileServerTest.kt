@@ -17,10 +17,20 @@ import kotlin.test.assertTrue
 class MySqlHostileServerTest {
     private val connector = MySqlConnector(DatabaseEngine.MYSQL)
 
-    private fun refused(problem: ConnectionProblem, maxSent: Long, answer: FakeMySqlServer.(String) -> Boolean) =
+    /**
+     * [maxSent] is what the server got rid of, and that includes what the network of the machine holds, several MiB on Linux: where it
+     * sends without an end, the test says with [limit] which of the limits stopped it.
+     */
+    private fun refused(
+        problem: ConnectionProblem,
+        maxSent: Long,
+        limit: String? = null,
+        answer: FakeMySqlServer.(String) -> Boolean,
+    ) =
         FakeMySqlServer(answer = answer).use { server ->
             val failure = assertFailsWith<ConnectorException> { connector.test(server.target()) }
             assertEquals(problem, failure.problem, "${failure.cause}")
+            if (limit != null) assertEquals(limit, generateSequence<Throwable>(failure) { it.cause }.last().message)
             assertTrue(server.sentBytes < maxSent, "the server could send ${server.sentBytes} bytes")
             assertFalse(server.received.any { FakeMySqlServer.PASSWORD in it }, "the password as it is")
         }
@@ -32,19 +42,20 @@ class MySqlHostileServerTest {
     }
 
     @Test
-    fun `a statement gets one result and not one after the other`() = refused(ConnectionProblem.TOO_LARGE, MEBIBYTE) { statement ->
-        while ("SCHEMATA" in statement) {
-            send(1)
-            column("name")
-            end(more = true)
+    fun `a statement gets one result and not one after the other`() =
+        refused(ConnectionProblem.TOO_LARGE, 32 * MEBIBYTE, limit = "It sent a second result") { statement ->
+            while ("SCHEMATA" in statement) {
+                send(1)
+                column("name")
+                end(more = true)
+            }
+            false
         }
-        false
-    }
 
     @Test
     fun `rows nobody asked for in such a number are not collected`() {
         for (asked in listOf("version()", "read_only", "SET SESSION sql_mode", "x")) {
-            refused(ConnectionProblem.TOO_LARGE, MEBIBYTE) { statement ->
+            refused(ConnectionProblem.TOO_LARGE, 32 * MEBIBYTE, limit = "It sent more than 100 rows") { statement ->
                 if (if (asked == "x") statement == "x" else asked.lowercase() in statement.lowercase().replace("read only", "read_only")) {
                     send(1)
                     column("v")
@@ -55,10 +66,7 @@ class MySqlHostileServerTest {
         }
     }
 
-    /**
-     * The limit is 4 MiB, and `MySqlConnectorTest` checks that it is kept to the byte. What the server got rid of is more, because the
-     * network of the machine holds some as well: several MiB on Linux. So all this tells is a test's limit from the 64 MiB of an import.
-     */
+    /** The limit is 4 MiB, and `MySqlConnectorTest` checks that it is kept to the byte: this tells it from the 64 MiB of an import. */
     @Test
     fun `endless rows end at the limit of a test`() = refused(ConnectionProblem.TOO_LARGE, 32 * MEBIBYTE) { statement ->
         if ("SCHEMATA" in statement) {
