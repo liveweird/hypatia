@@ -64,5 +64,8 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Mail settings from the ConfigMap** in Kubernetes. An unset key would fall back to a transport that production refuses, so it
   needs a decision on the default.
 - [new] **Restoring a backup as ready commands**, and whether the repository ships a scheduled backup for Kubernetes.
+- [new] **A build survives a download that fails.** Now and then a GitHub machine does not get Gradle's plugins while it builds the image.
+  The step that tries again does not help then: three tries on one machine failed, another machine was fine. The cause is not known yet;
+  a cache of the plugins between runs would avoid the download.
 - [new] **Known weaknesses in npm packages stop a build**, as for Gradle. It can turn a build red for reasons outside this repository.
 - [new] **Who sees that an import is scheduled, and by whom.** Everybody who is signed in does today.
