@@ -17,6 +17,22 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.3.0",
+    date: "2026-12-17",
+    en: `- **Agents suggest, people approve.** What an agent enters about your tables and columns now waits on the new Suggestions page until somebody approves it. Decide on one or on a whole table at once, change the words first, or reject with a reason the agent can read. What waits is also shown on the page of each table and column.
+- **Two kinds of write keys.** A key with "Write, with approval" only suggests, and so do the write keys you already have. Create a key with "Write, without approval" for an agent you trust to change the catalog at once.
+- **A time for scheduled imports.** Choose the date and time of the next import. Later imports keep that time by your clock, also when the clocks change. Schedules you already have go on in UTC until you let them follow your time zone.
+- **Passwords only for servers that were checked.** Hypatia no longer sends a database password to a server whose certificate it did not check, unless an administrator allows it for that connection. Imports from ClickHouse without a checked certificate, and from many MySQL 8 servers, stop until you choose a checked certificate or allow it.
+- **Certificates of MySQL and MariaDB.** A connection to an IP address with a checked certificate now needs that address in the certificate's alternative names.
+- **Small repairs.** A failed import says what went wrong and no longer shows a table of zeros. The tables on the graph no longer blink or stay hidden.`,
+    pl: `- **Agenci proponują, ludzie zatwierdzają.** To, co agent wpisuje o tabelach i kolumnach, czeka teraz na nowej stronie Propozycje, aż ktoś to zatwierdzi. Można zdecydować o jednej propozycji albo o całej tabeli naraz, najpierw poprawić treść albo odrzucić propozycję z powodem, który agent przeczyta. Czekające propozycje widać też na stronie każdej tabeli i kolumny.
+- **Dwa rodzaje kluczy do zapisu.** Klucz „Zapis z zatwierdzeniem” tylko proponuje zmiany, podobnie jak dotychczasowe klucze do zapisu. Dla zaufanego agenta, który ma od razu zmieniać katalog, utwórz klucz „Zapis bez zatwierdzenia”.
+- **Pora zaplanowanych importów.** Wybierz datę i godzinę następnego importu. Kolejne importy trzymają się tej godziny według Twojego zegara, także po zmianie czasu. Dotychczasowe harmonogramy działają w UTC, dopóki nie wybierzesz dla nich swojej strefy czasowej.
+- **Hasła tylko dla sprawdzonych serwerów.** Hypatia nie wysyła już hasła do bazy na serwer, którego certyfikatu nie sprawdziła, chyba że administrator zezwoli na to dla danego połączenia. Importy z ClickHouse bez sprawdzonego certyfikatu oraz z wielu serwerów MySQL 8 zatrzymają się, dopóki nie wybierzesz sprawdzania certyfikatu albo nie wydasz takiej zgody.
+- **Certyfikaty MySQL i MariaDB.** Połączenie z adresem IP ze sprawdzaniem certyfikatu wymaga teraz tego adresu wśród alternatywnych nazw w certyfikacie.
+- **Drobne poprawki.** Nieudany import mówi, co poszło nie tak, i nie pokazuje już tabeli z zerami. Tabele na grafie nie migają i nie pozostają ukryte.`,
+  },
+  {
     version: "0.2.0",
     date: "2026-12-16",
     en: `- **Unsaved text is safe.** Leaving a page with a description you have not saved now asks first, also when you click a link or go back.
