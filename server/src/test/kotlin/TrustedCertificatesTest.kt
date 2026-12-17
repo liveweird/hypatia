@@ -1,6 +1,5 @@
 package ch.nokillswit
 
-import ch.nokillswit.catalog.CERTIFICATES_NOT_STORABLE
 import ch.nokillswit.catalog.CertificatesUnreadable
 import ch.nokillswit.catalog.DatabaseConnectionRequest
 import ch.nokillswit.catalog.DatabaseEngine
@@ -562,9 +561,10 @@ class TrustedCertificatesTest {
             "-----BEGIN CERTIFICATE-----\n${Base64.getEncoder().encodeToString(held.certificate.encoded)}\n-----END CERTIFICATE-----\n"
         var names = 1
         while (flat(certificate(0, names)).length < 4_040) names++
-        val text = (1..8).joinToString("") { flat(certificate(it, names)) }
+        val certificates = (1..8).map { certificate(it, names) }
+        val text = certificates.joinToString("", transform = ::flat)
         assertTrue(text.length <= 32_768, "pasted: ${text.length}")
-        assertTrue(checkNotNull(writeCertificates(readCertificates(text))).length > 32_768, "written")
+        assertTrue(checkNotNull(writeCertificates(certificates.map { it.certificate })).length > 32_768, "written")
         return text
     }
 
@@ -575,15 +575,15 @@ class TrustedCertificatesTest {
         val text = pastedUnderAndWrittenOver()
         val refused = freshName("unstorable")
         val create = admin.create(verified.copy(trustedCertificates = text), refused)
-        val detail = admin.detailOf(create, HttpStatusCode.BadRequest)
-        assertTrue(detail in setOf(CERTIFICATES_NOT_STORABLE, CertificatesProblem.TOO_LONG.text), detail)
+        assertEquals(CertificatesProblem.TOO_LONG.text, admin.detailOf(create, HttpStatusCode.BadRequest))
         assertEquals(0L, admin.get("/api/v1/databases?q=$refused").body<DatabasePage>().total)
         val db = admin.addDatabase(connection = verified.trusting(leaf()))
         val before = storedCertificates(db.id)
         admin.detailOf(admin.replace(db, verified.copy(trustedCertificates = text)), HttpStatusCode.BadRequest)
         assertEquals(before, storedCertificates(db.id))
-        // Where nothing is kept there is nothing that could not be read again.
-        assertEquals(HttpStatusCode.Created, admin.create(verified.copy(tls = TlsMode.REQUIRED, trustedCertificates = text)).status)
+        // Whatever the TLS mode, like everything else that is wrong with a pasted text, though nothing would be kept there.
+        val unchecked = admin.create(verified.copy(tls = TlsMode.REQUIRED, trustedCertificates = text))
+        assertEquals(CertificatesProblem.TOO_LONG.text, admin.detailOf(unchecked, HttpStatusCode.BadRequest))
     }
 
     @Test
@@ -598,7 +598,7 @@ class TrustedCertificatesTest {
         val text = pastedUnderAndWrittenOver()
         val refused = runCatching { trustedCertificatesToKeep(text, TlsMode.VERIFIED) }.exceptionOrNull()
         assertTrue(refused is io.ktor.server.plugins.BadRequestException, "$refused")
-        assertFalse(MARKER in refused.message.orEmpty())
+        assertEquals(CertificatesProblem.TOO_LONG.text, refused.message)
     }
 
     @Test
