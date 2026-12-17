@@ -51,6 +51,7 @@ object Databases : UIntIdTable("databases") {
     val passwordEnc = text("password_enc").nullable()
     val tls = enumerationByName<TlsMode>("tls", 12).nullable()
     val passwordToUnverified = bool("password_to_unverified").default(false)
+    val trustedCertificates = text("trusted_certificates").nullable()
     val schemas = text("schemas")
     val importEveryHours = integer("import_every_hours").nullable()
     val importMail = bool("import_mail").default(false)

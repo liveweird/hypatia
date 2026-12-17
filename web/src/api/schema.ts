@@ -44,7 +44,8 @@ export interface paths {
          * @description ADMIN only. A database starts empty: its schema arrives with the first import, from its `connection`
          *     (PostgreSQL, ClickHouse, MySQL and MariaDB) or from a document. The password is encrypted at rest and never returned.
          *     `400` for a ClickHouse connection with neither `tls` `VERIFIED` nor `passwordToUnverifiedServer`: ClickHouse gets the
-         *     password with every request.
+         *     password with every request. `400` for `trustedCertificates` that hold anything but certificates; a private key is refused
+         *     and stored nowhere.
          */
         post: operations["createDatabase"];
         delete?: never;
@@ -73,7 +74,12 @@ export interface paths {
          *     ClickHouse connection with neither `tls` `VERIFIED` nor `passwordToUnverifiedServer`: ClickHouse gets the password
          *     with every request; except that a connection stored exactly so (the same `tls`, no word, from before the word existed)
          *     may be saved as it is, and is not connected to. `passwordToUnverifiedServer` is stored as `false` where it means nothing:
-         *     with `VERIFIED`, and for MySQL and MariaDB with `DISABLED`. `connection: null` forgets the connection. `409` when the name is taken, or when host, port or database name
+         *     with `VERIFIED`, and for MySQL and MariaDB with `DISABLED`. `trustedCertificates` is another thing that has to be
+         *     entered with the password again when it would let the stored password reach a server it could not reach before: a
+         *     certificate is added or replaced, or the last one is removed while `tls` stays `VERIFIED`. Removing one of several, or
+         *     sending the same ones in another order, keeps the password; so does any change while the stored connection already
+         *     had `passwordToUnverifiedServer` switched on. The `400` that refuses it is audited. `400` for `trustedCertificates`
+         *     that hold anything but certificates; a private key is refused and stored nowhere. `connection: null` forgets the connection. `409` when the name is taken, or when host, port or database name
          *     change while an import runs.
          */
         put: operations["updateDatabase"];
@@ -107,7 +113,8 @@ export interface paths {
          *     wants the password itself, with a certificate that was not checked, is `PASSWORD_WITHHELD`: nothing is sent to it
          *     unless the connection's `passwordToUnverifiedServer` says so.
          *     `409` when the database has no connection, or its stored password can no longer be read and has to be entered
-         *     again.
+         *     again, or (with `tls` `VERIFIED`) its stored `trustedCertificates` can no longer be read: nothing is connected to and
+         *     they have to be entered again.
          */
         post: operations["testDatabaseConnection"];
         delete?: never;
@@ -137,7 +144,8 @@ export interface paths {
          *     database's system catalog only, never a table's rows. `preview: true` computes the changes and applies none.
          *     Metadata entered in Hypatia is never changed by an import: what disappeared from the database is marked
          *     removed and keeps its metadata, and a renamed table or column keeps it too. `409` when the database has
-         *     no connection, its stored password can no longer be read, or an import of it is already running.
+         *     no connection, its stored password can no longer be read, its stored `trustedCertificates` can no longer be read (with
+         *     `tls` `VERIFIED`; a run that only finds that out later ends as `TLS_FAILED`), or an import of it is already running.
          */
         post: operations["startSync"];
         delete?: never;
@@ -1438,7 +1446,8 @@ export interface components {
         /**
          * @description REQUIRED encrypts without checking the certificate; VERIFIED also checks certificate and host name, and a refusal says why
          *     (see `ConnectionProblem`). Only a server whose certificate was checked is handed the password as it is, unless the
-         *     connection says otherwise (`passwordToUnverifiedServer`).
+         *     connection says otherwise (`passwordToUnverifiedServer`). With `trustedCertificates` only a server that one of them
+         *     vouches for is accepted; without them, the certificates the installation trusts by default.
          * @enum {string}
          */
         TlsMode: "DISABLED" | "REQUIRED" | "VERIFIED";
@@ -1481,6 +1490,15 @@ export interface components {
              * @default false
              */
             passwordToUnverifiedServer: boolean;
+            /**
+             * @description PEM text with up to 8 certificates: the server's own, or those of the authority that issued it. With `tls` `VERIFIED` only a
+             *     server that one of them vouches for is accepted, the host name is still checked, and the certificates the installation
+             *     trusts by default no longer count for this connection. Absent or empty: the installation's own. Stored as none with any
+             *     other `tls`. Public data; a private key is a `400` and is stored nowhere, and so is text that, written the way Hypatia
+             *     keeps it (the same certificates in the same order, their lines broken), would be longer than the limit. Adding or replacing a certificate, or removing
+             *     the last one, needs the password again (see the operation).
+             */
+            trustedCertificates?: string | null;
         };
         ImportScheduleRequest: {
             /**
@@ -1553,6 +1571,36 @@ export interface components {
             schedule: components["schemas"]["ImportSchedule"] | null;
             /** @description See `DatabaseConnectionRequest`. */
             passwordToUnverifiedServer: boolean;
+            /**
+             * @description The certificates stored with the connection (none unless `tls` is `VERIFIED`), in the order they were given. A stored text
+             *     that can no longer be read, or a certificate in it that cannot be shown, shows as an empty list: the connection test and an
+             *     import say what is wrong with it (`409`), and saving the connection anew with or without certificates asks for the
+             *     password.
+             */
+            trustedCertificates: components["schemas"]["TrustedCertificate"][];
+        };
+        TrustedCertificate: {
+            /** @description The certificate as Hypatia stores it; send it back to keep it. */
+            pem: string;
+            subject: string;
+            issuer: string;
+            /**
+             * Format: int64
+             * @description Epoch milliseconds.
+             */
+            notBefore: number;
+            /**
+             * Format: int64
+             * @description Epoch milliseconds. Past it the certificate vouches for nobody.
+             */
+            notAfter: number;
+            /** @description SHA-256 of the DER form, as `openssl x509 -fingerprint -sha256` prints it, without colons, in lower case. */
+            sha256: string;
+            /** @description May sign other certificates. */
+            authority: boolean;
+            selfSigned: boolean;
+            /** @description The DNS names and IP addresses among its alternative names. */
+            names: string[];
         };
         AssetCounts: {
             schemas: number;

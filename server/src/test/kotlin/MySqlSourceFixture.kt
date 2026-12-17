@@ -2,8 +2,6 @@ package ch.nokillswit
 
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.connectors.ConnectionTarget
-import java.nio.file.Files
-import java.security.KeyStore
 import java.sql.Connection
 import java.sql.DriverManager
 import java.time.Duration
@@ -21,6 +19,10 @@ class MySqlSource private constructor(image: String, passwordVariable: String, p
     /** Signed by an authority no JVM knows, for the name the tests connect to and for no other. */
     private val authority = HeldCertificate.Builder().certificateAuthority(0).build()
     private val certificate = HeldCertificate.Builder().signedBy(authority).addSubjectAlternativeName("localhost").build()
+
+    /** What an administrator would paste to have a connection trust this server: its authority's certificate, or its own. */
+    val authorityPem: String get() = authority.certificatePem()
+    val certificatePem: String get() = certificate.certificatePem()
 
     private val container: Server by lazy {
         Server(image).withEnv(passwordVariable, ROOT_PASSWORD).withExposedPorts(PORT).withTmpFs(mapOf("/var/lib/mysql" to "rw"))
@@ -80,27 +82,14 @@ class MySqlSource private constructor(image: String, passwordVariable: String, p
     ) = ConnectionTarget(host, container.firstMappedPort, database, username, password, tls, schemas, permitted)
 
     /** Runs [block] in a JVM that trusts the authority of this server. */
-    fun <T> trusted(block: () -> T): T {
-        val store = Files.createTempFile("trust", ".p12")
-        KeyStore.getInstance("PKCS12").apply {
-            load(null, null)
-            setCertificateEntry("authority", authority.certificate)
-            Files.newOutputStream(store).use { store(it, STORE_PASSWORD.toCharArray()) }
-        }
-        val properties = mapOf("javax.net.ssl.trustStore" to store.toString(), "javax.net.ssl.trustStorePassword" to STORE_PASSWORD)
-        properties.forEach(System::setProperty)
-        try {
-            return block()
-        } finally {
-            properties.keys.forEach(System::clearProperty)
-            Files.delete(store)
-        }
-    }
+    fun <T> trusted(block: () -> T): T = jvmTrusting(authority.certificate).use { block() }
+
+    /** The JVM trusts the authority of this server until the result is closed, for a test that suspends meanwhile. */
+    fun trusting(): AutoCloseable = jvmTrusting(authority.certificate)
 
     companion object {
         private const val PORT = 3306
         private const val READABLE = 0b110_100_100
-        private const val STORE_PASSWORD = "changeit"
         private const val ROOT_PASSWORD = "root-in-a-test"
         const val READER_PASSWORD = "reader-secret; ok?&="
 

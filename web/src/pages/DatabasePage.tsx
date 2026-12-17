@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link as RouterLink, useLocation, useParams } from "react-router-dom";
-import { Alert, Anchor, Badge, Button, Group, Paper, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Group, List, Paper, Stack, Table, Text, Title } from "@mantine/core";
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import {
   IconEye,
@@ -20,6 +20,7 @@ import {
   testConnection,
   type ConnectionTest,
   type Database,
+  type TrustedCertificate,
 } from "../api/databases";
 import { isAdmin } from "../api/session";
 import ClassificationBadges from "../components/ClassificationBadges";
@@ -43,6 +44,8 @@ import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 
 const RUN_POLL_MILLIS = 1500;
 const HISTORY_PAGE_SIZES = [10, 20, 40];
+// A certificate that runs out within this is marked, so that it can be renewed before an import fails on it.
+const EXPIRES_SOON_MILLIS = 30 * 24 * 60 * 60 * 1000;
 
 type OpenRun = { id: number; justStarted: boolean };
 
@@ -387,6 +390,76 @@ function ConnectionCard({ database, admin }: { database: Database; admin: boolea
   );
 }
 
+type Expiry = "expired" | "soon" | "valid";
+
+const EXPIRY_COLORS: Record<Expiry, string | undefined> = { expired: "red.8", soon: "orange.8", valid: undefined };
+
+/** Whom the connection trusts, for an administrator: what each certificate is and how long it vouches, so that it is renewed in time. */
+function TrustedCertificates({ certificates }: { certificates: TrustedCertificate[] }) {
+  const { t } = useTranslation();
+  // The moment the page was read: a page left open does not turn a certificate red by itself, a reload does.
+  const [now] = useState(() => Date.now());
+  if (certificates.length === 0) return <NoTrustedCertificates />;
+  return (
+    <List listStyleType="none" spacing="xs" aria-label={t("databases.page.trustedCertificates")}>
+      {certificates.map((certificate) => (
+        <List.Item key={certificate.sha256}>
+          <TrustedCertificateFacts certificate={certificate} now={now} />
+        </List.Item>
+      ))}
+    </List>
+  );
+}
+
+/**
+ * A connection that checks the certificate and has none of its own: the installation's decide. This is also where a connection whose
+ * stored certificates can no longer be read will be told apart (the server shows it as having none, and then connects to nobody), once
+ * the contract says so: it must not say the installation's own decide there.
+ */
+function NoTrustedCertificates() {
+  const { t } = useTranslation();
+  return <Text size="sm">{t("databases.page.trustedCertificatesNone")}</Text>;
+}
+
+function TrustedCertificateFacts({ certificate, now }: { certificate: TrustedCertificate; now: number }) {
+  const { t, i18n } = useTranslation();
+  const date = (epoch: number) => formatDateTime(epoch, i18n.language);
+  // Past its dates a certificate vouches for nobody: the words say it, and the colour only helps.
+  const [expiry, validity]: [Expiry, string] =
+    certificate.notAfter < now
+      ? ["expired", t("databases.page.certificateExpired", { date: date(certificate.notAfter) })]
+      : certificate.notBefore > now
+        ? ["expired", t("databases.page.certificateNotYetValid", { date: date(certificate.notBefore) })]
+        : certificate.notAfter - now < EXPIRES_SOON_MILLIS
+          ? ["soon", t("databases.page.certificateExpiresSoon", { date: date(certificate.notAfter) })]
+          : ["valid", t("databases.page.certificateValidUntil", { date: date(certificate.notAfter) })];
+  return (
+    <Stack gap={2}>
+      <Group gap={6} wrap="wrap">
+        <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+          {certificate.subject}
+        </Text>
+        {certificate.authority && (
+          <Badge size="sm" variant="outline" color="gray" tt="none">
+            {t("databases.page.certificateAuthority")}
+          </Badge>
+        )}
+      </Group>
+      <Text size="xs" c={EXPIRY_COLORS[expiry]} data-expiry={expiry}>
+        {validity}
+      </Text>
+      {certificate.names.length > 0 && (
+        <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
+          {t("databases.page.certificateNames", { names: certificate.names.join(", ") })}
+        </Text>
+      )}
+      <Text size="xs" c="dimmed" ff="monospace" style={{ overflowWrap: "anywhere" }}>
+        {t("databases.page.certificateFingerprint", { fingerprint: certificate.sha256 })}
+      </Text>
+    </Stack>
+  );
+}
+
 function ConnectionFacts({ connection }: { connection: NonNullable<Database["connection"]> }) {
   const { t, i18n } = useTranslation();
   const rows: Array<[string, ReactNode]> = [
@@ -408,6 +481,10 @@ function ConnectionFacts({ connection }: { connection: NonNullable<Database["con
       </Group>,
     ],
     [t("databases.form.tls"), t(TLS_KEYS[connection.tls])],
+    // Only a checked certificate has anybody to trust: elsewhere what is pasted is not kept.
+    ...(connection.tls === "VERIFIED"
+      ? [[t("databases.page.trustedCertificates"), <TrustedCertificates key="trusted" certificates={connection.trustedCertificates} />] as [string, ReactNode]]
+      : []),
     [
       t("databases.form.schemas"),
       connection.schemas.length > 0 ? connection.schemas.join(", ") : t("databases.page.everySchema"),

@@ -3,9 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 import DatabasePage from "./DatabasePage";
-import { classificationRef, database, syncRun, syncRunDetail } from "../test/databaseFixtures";
+import { classificationRef, database, syncRun, syncRunDetail, trustedCertificate } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
+import { formatDateTime } from "../utils/relativeTime";
 import { QueryClient } from "@tanstack/react-query";
 
 const TOKEN_KEY = "hypatia.auth.token";
@@ -194,6 +195,128 @@ describe("Database page", () => {
     renderPage();
     await screen.findByText("Stored");
     expect(screen.queryByText("Password sent without verifying the server")).not.toBeInTheDocument();
+  });
+
+  describe("the certificates a connection trusts", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const withCertificates = (certificates: ReturnType<typeof trustedCertificate>[], tls: "VERIFIED" | "REQUIRED" | "DISABLED" = "VERIFIED") => {
+      const stored = database();
+      return { ...stored, connection: { ...stored.connection!, tls, trustedCertificates: certificates } };
+    };
+    const certificateList = () => screen.findByRole("list", { name: "Trusted certificates" });
+    const shown = (epoch: number) => formatDateTime(epoch, "en");
+
+    test("each one is listed with whom it names, what it is, until when it is valid and its fingerprint", async () => {
+      const ca = trustedCertificate("root", {
+        subject: "CN=Internal Root CA,O=Example",
+        authority: true,
+        selfSigned: true,
+        names: [],
+        sha256: "0123456789abcdef".repeat(4),
+        notAfter: Date.now() + 3 * 365 * DAY,
+      });
+      const server = trustedCertificate("server", {
+        subject: "CN=db.internal",
+        names: ["db.internal", "db-replica.internal"],
+        sha256: "fedcba9876543210".repeat(4),
+        notAfter: Date.now() + 200 * DAY,
+      });
+      vi.stubGlobal("fetch", mockFetch(routes([], withCertificates([ca, server]))));
+      renderPage();
+      const items = within(await certificateList()).getAllByRole("listitem");
+      expect(items).toHaveLength(2);
+      expect(items[0]).toHaveTextContent("CN=Internal Root CA,O=Example");
+      expect(within(items[0]).getByText("authority")).toBeInTheDocument();
+      expect(items[0]).toHaveTextContent(`valid until ${shown(ca.notAfter)}`);
+      expect(items[0]).toHaveTextContent(`SHA-256 fingerprint: ${"0123456789abcdef".repeat(4)}`);
+      expect(items[0]).not.toHaveTextContent("Names:");
+      expect(items[1]).toHaveTextContent("CN=db.internal");
+      expect(within(items[1]).queryByText("authority")).not.toBeInTheDocument();
+      expect(items[1]).toHaveTextContent("Names: db.internal, db-replica.internal");
+      expect(items[1]).toHaveTextContent(`SHA-256 fingerprint: ${"fedcba9876543210".repeat(4)}`);
+      expect(screen.getByText("Trusted certificates")).toBeInTheDocument();
+    });
+
+    test("one that ran out says so in words, in red, and is not shown as valid", async () => {
+      const gone = trustedCertificate("gone", { notAfter: Date.now() - 3 * DAY });
+      vi.stubGlobal("fetch", mockFetch(routes([], withCertificates([gone]))));
+      renderPage();
+      const item = within(await certificateList()).getByRole("listitem");
+      expect(item).toHaveTextContent(`expired on ${shown(gone.notAfter)}`);
+      expect(item).not.toHaveTextContent("valid until");
+      expect(within(item).getByText(/^expired on/)).toHaveAttribute("data-expiry", "expired");
+    });
+
+    test("one that is not valid yet says from when", async () => {
+      const early = trustedCertificate("early", { notBefore: Date.now() + 10 * DAY, notAfter: Date.now() + 400 * DAY });
+      vi.stubGlobal("fetch", mockFetch(routes([], withCertificates([early]))));
+      renderPage();
+      const item = within(await certificateList()).getByRole("listitem");
+      expect(item).toHaveTextContent(`not valid before ${shown(early.notBefore)}`);
+      expect(within(item).getByText(/^not valid before/)).toHaveAttribute("data-expiry", "expired");
+    });
+
+    test("one that runs out within thirty days is marked, in words and not in colour alone, and one that does not is not", async () => {
+      const soon = trustedCertificate("soon", { notAfter: Date.now() + 29 * DAY });
+      const later = trustedCertificate("later", { notAfter: Date.now() + 31 * DAY });
+      vi.stubGlobal("fetch", mockFetch(routes([], withCertificates([soon, later]))));
+      renderPage();
+      const [first, second] = within(await certificateList()).getAllByRole("listitem");
+      expect(first).toHaveTextContent(`valid until ${shown(soon.notAfter)}, expires soon`);
+      expect(within(first).getByText(/valid until/)).toHaveAttribute("data-expiry", "soon");
+      expect(second).toHaveTextContent(`valid until ${shown(later.notAfter)}`);
+      expect(second).not.toHaveTextContent("expires soon");
+      expect(within(second).getByText(/valid until/)).toHaveAttribute("data-expiry", "valid");
+    });
+
+    test("a connection with none says that the installation's own decide", async () => {
+      vi.stubGlobal("fetch", mockFetch(routes([], withCertificates([]))));
+      renderPage();
+      expect(await screen.findByText("None. The certificates this installation trusts by default decide.")).toBeInTheDocument();
+      expect(screen.queryByRole("list", { name: "Trusted certificates" })).not.toBeInTheDocument();
+    });
+
+    test.each(["REQUIRED", "DISABLED"] as const)("there is no row where the certificate is not checked (%s)", async (tls) => {
+      vi.stubGlobal("fetch", mockFetch(routes([], withCertificates([], tls))));
+      renderPage();
+      await screen.findByText("db.internal");
+      expect(screen.queryByText("Trusted certificates")).not.toBeInTheDocument();
+      expect(screen.queryByText(/this installation trusts by default/)).not.toBeInTheDocument();
+    });
+
+    test("a regular user sees nothing of them, even if a connection came with them", async () => {
+      signIn(false);
+      vi.stubGlobal("fetch", mockFetch(routes([], withCertificates([trustedCertificate("secret-subject")]))));
+      renderPage();
+      await screen.findByRole("heading", { name: "billing" });
+      expect(screen.getByText(/Only administrators see its details/)).toBeInTheDocument();
+      expect(screen.queryByText("Trusted certificates")).not.toBeInTheDocument();
+      expect(screen.queryByText(/secret-subject/)).not.toBeInTheDocument();
+    });
+
+    test("a test that fails on an expired certificate and the page say the same thing: the dates are there to be read", async () => {
+      const gone = trustedCertificate("gone", { notAfter: Date.now() - DAY });
+      vi.stubGlobal(
+        "fetch",
+        mockFetch(
+          routes(
+            [
+              {
+                method: "POST",
+                match: "/api/v1/databases/1/connection-test",
+                respond: () => jsonResponse(200, { ok: false, problem: "CERTIFICATE_EXPIRED", serverVersion: null, schemas: [] }),
+              },
+            ],
+            withCertificates([gone]),
+          ),
+        ),
+      );
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Test connection" }));
+      expect(await screen.findByText(/The certificates added to the connection are listed on its page with their dates/)).toBeInTheDocument();
+      expect(within(await certificateList()).getByRole("listitem")).toHaveTextContent("expired on");
+    });
   });
 
   test("a connection test on a database that lost its connection says so", async () => {

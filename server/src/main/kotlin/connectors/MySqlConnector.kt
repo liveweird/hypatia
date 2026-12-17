@@ -69,7 +69,7 @@ class MySqlConnector(override val engine: DatabaseEngine) : SchemaConnector {
             )
             if (target.tls == TlsMode.VERIFIED) {
                 setProperty("tlsSocketType", StrictTlsPlugin.TYPE)
-                setProperty(StrictTlsPlugin.TRUSTED, ServerTrust.handOver(emptyList()))
+                setProperty(StrictTlsPlugin.TRUSTED, ServerTrust.handOver(target.trustedCertificates))
             }
             // A certificate nobody vouches for is refused at once. StrictTlsPlugin does so by itself; this is the driver's own word for it.
             setProperty("deferCertificateValidation", "false")

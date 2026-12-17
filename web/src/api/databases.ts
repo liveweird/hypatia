@@ -11,6 +11,7 @@ export type DatabaseRequest = Schemas["DatabaseRequest"];
 export type ConnectionTest = Schemas["ConnectionTestResponse"];
 export type ConnectionProblem = Schemas["ConnectionProblem"];
 export type TlsMode = Schemas["TlsMode"];
+export type TrustedCertificate = Schemas["TrustedCertificate"];
 export type SyncRun = Schemas["SyncRunResponse"];
 export type SyncRunDetail = Schemas["SyncRunDetail"];
 export type SyncRunPage = Schemas["SyncRunPage"];

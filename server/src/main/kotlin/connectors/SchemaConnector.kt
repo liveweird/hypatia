@@ -6,6 +6,7 @@ import ch.nokillswit.infra.StringPool
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.UnknownHostException
+import java.security.cert.X509Certificate
 import java.sql.Connection
 import java.sql.ResultSet
 
@@ -21,6 +22,8 @@ class ConnectionTarget(
     val schemas: List<String>,
     /** An administrator's word that [password] may go to a server whose certificate was not checked (`password_to_unverified`). */
     val passwordToUnverifiedServer: Boolean = false,
+    /** Who vouches for the server where [tls] is `VERIFIED`: only these, and the JVM's trust when there are none. */
+    val trustedCertificates: List<X509Certificate> = emptyList(),
 ) {
     /**
      * Whether the password may be handed over as it is, which some servers ask for and ClickHouse always gets: only a server whose

@@ -2,6 +2,7 @@ package ch.nokillswit
 
 import ch.nokillswit.catalog.AssetCounts
 import ch.nokillswit.catalog.CONNECTABLE_ENGINES
+import ch.nokillswit.catalog.CertificatesUnreadable
 import ch.nokillswit.catalog.DatabaseConnectionRequest
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
@@ -230,6 +231,18 @@ class ImportScheduleTest {
         val run = runs(id).single()
         assertEquals(ConnectionProblem.AUTHENTICATION_FAILED, run.problem)
         assertContains(run.problemDetail.orEmpty(), "enter it again")
+    }
+
+    @Test
+    fun `certificates that no longer parse fail the run as a TLS failure, not as a password, and say so`() = scheduled(1) { id, _, _ ->
+        suspendTransaction(database) {
+            SqlText("UPDATE databases SET tls = 'VERIFIED', trusted_certificates = 'garbage' WHERE id = ").bind(id).execute()
+        }
+        schedule.runDue(checkNotNull(next(id)))
+        val run = runs(id).single()
+        assertEquals(SyncStatus.FAILED, run.status)
+        assertEquals(ConnectionProblem.TLS_FAILED, run.problem)
+        assertEquals(CertificatesUnreadable.MESSAGE, run.problemDetail)
     }
 
     @Test

@@ -95,7 +95,7 @@ class ClickHouseConnector : SchemaConnector {
                 builder.sslSocketFactory(context.socketFactory, UncheckedCertificates).hostnameVerifier { _, _ -> true }
             }
             // The host name is asked for during the handshake, and OkHttp's own check of it, which stays, comes after.
-            TlsMode.VERIFIED -> ServerTrust(emptyList()).let { builder.sslSocketFactory(it.socketFactory(), it.manager) }
+            TlsMode.VERIFIED -> ServerTrust(target.trustedCertificates).let { builder.sslSocketFactory(it.socketFactory(), it.manager) }
             TlsMode.DISABLED -> Unit
         }
         return builder.build()

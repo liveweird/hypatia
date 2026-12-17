@@ -51,6 +51,16 @@ gets the password with every request), for MySQL 8 and later with TLS `REQUIRED`
 `mysql_native_password` does not need it), and for a PostgreSQL that asks for the password in clear text. Without it the import ends with
 the message "Hypatia did not send the password".
 
+A server with a certificate of its own, or of an authority of your own, is trusted by giving the connection that certificate (its trusted
+certificates: PEM text, up to 8 certificates, the server's or its authority's, with TLS `VERIFIED`). The connection then accepts only a
+server that one of them vouches for, and still checks the host name against it; the authorities the installation trusts by default no
+longer count for that connection. Adding or replacing a certificate, or removing the last one, asks for the password again. Only the
+certificate blocks are sent, not the text around them. The page of the database lists each one with its names, its fingerprint and how
+long it is valid, and says in words when it has run out or will within 30 days. To trust
+a company authority for every connection at once, put it into the JVM's own trust store instead (a copy of `cacerts` made with `keytool
+-importcert`, used through `JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=<file>`): that is JVM-wide, so single sign-on and mail trust it
+too.
+
 ### A database without a connector
 
 Send its structure as a document, in the UI or over the API (`POST /api/v1/databases/{id}/schema-document`):

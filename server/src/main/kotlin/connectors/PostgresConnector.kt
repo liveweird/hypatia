@@ -78,6 +78,13 @@ class PostgresConnector : SchemaConnector {
     }
 
     private fun open(target: ConnectionTarget): Connection {
+        val database = URLEncoder.encode(target.databaseName, Charsets.UTF_8)
+        val url = "jdbc:postgresql://${urlHost(driverHost(target.host))}:${target.port}/$database"
+        return DriverManager.getConnection(url, properties(target))
+    }
+
+    /** What the driver is given, apart from the address: internal so that a test can see what reaches it. */
+    internal fun properties(target: ConnectionTarget): Properties {
         val properties = Properties().apply {
             setProperty("user", target.username)
             setProperty("password", target.password)
@@ -102,12 +109,11 @@ class PostgresConnector : SchemaConnector {
                     // ServerTrust judges the certificate, not a file in the server account's home directory. The one text of its
                     // argument is all the factory is given: a class that took the properties would be given the password.
                     setProperty("sslfactory", PostgresTrustFactory::class.java.name)
-                    setProperty("sslfactoryarg", ServerTrust.handOver(emptyList()))
+                    setProperty("sslfactoryarg", ServerTrust.handOver(target.trustedCertificates))
                 }
             }
         }
-        val database = URLEncoder.encode(target.databaseName, Charsets.UTF_8)
-        return DriverManager.getConnection("jdbc:postgresql://${urlHost(driverHost(target.host))}:${target.port}/$database", properties)
+        return properties
     }
 
     private fun Connection.version(): String = createStatement().use { statement ->

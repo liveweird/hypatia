@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from "react";
-import { Alert, Button, Group, Modal, NumberInput, PasswordInput, Select, Stack, Switch, TagsInput, Text, TextInput } from "@mantine/core";
+import { Alert, Button, Group, Modal, NumberInput, PasswordInput, Select, Stack, Switch, TagsInput, Text, Textarea, TextInput } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
+import { ApiError } from "../api/http";
 import {
   CONNECTABLE_ENGINES,
   DATABASE_ENGINES,
@@ -14,6 +15,15 @@ import {
   type TlsMode,
 } from "../api/databases";
 import { charCountDescription } from "../utils/charCount";
+import {
+  MAX_CERTIFICATES,
+  MAX_CERTIFICATE_TEXT,
+  certificateBodies,
+  certificateTextProblem,
+  certificatesToSend,
+  trustNeedsPassword,
+  type CertificateTextProblem,
+} from "../utils/certificates";
 import { TLS_KEYS } from "../utils/databaseVocabulary";
 import { isImportRunningConflict, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
@@ -68,11 +78,15 @@ function connectionComplete(f: { host: string; databaseName: string; username: s
   return named && Number.isInteger(port) && port >= 1 && port <= 65535 && !f.passwordMissing;
 }
 
-type Account = Pick<NonNullable<Database["connection"]>, "host" | "port" | "username" | "tls" | "passwordToUnverifiedServer">;
+type Account = Pick<NonNullable<Database["connection"]>, "host" | "port" | "username" | "tls" | "passwordToUnverifiedServer"> & {
+  /** Whom the connection trusts: the base64 of each certificate (`certificateBodies`), none where none is kept. */
+  certificates: ReadonlyArray<string>;
+};
 
 /**
  * The server keeps a stored password only for the same account over a connection at least as safe, and not while sending it to a
- * server that was not verified is being switched on, so asking again is not optional.
+ * server that was not verified is being switched on, or a certificate is added or the last one taken away, so asking again is not
+ * optional.
  */
 function keepsPassword(stored: Account, next: Account): boolean {
   return (
@@ -80,8 +94,95 @@ function keepsPassword(stored: Account, next: Account): boolean {
     next.port === stored.port &&
     next.username === stored.username &&
     TLS_MODES.indexOf(next.tls) <= TLS_MODES.indexOf(stored.tls) &&
-    (!next.passwordToUnverifiedServer || stored.passwordToUnverifiedServer)
+    (!next.passwordToUnverifiedServer || stored.passwordToUnverifiedServer) &&
+    !trustNeedsPassword(
+      { passwordToUnverifiedServer: stored.passwordToUnverifiedServer, bodies: stored.certificates },
+      { tls: next.tls, bodies: next.certificates },
+    )
   );
+}
+
+/** The stored certificates as the form's field starts out: one after the other, as the server sent them. */
+function storedCertificateText(connection: Database["connection"]): string {
+  return (connection?.trustedCertificates ?? []).map((certificate) => certificate.pem.trim()).join("\n");
+}
+
+/** What is wrong with the text of the certificates: what the page found in it, or what the server refused after it was sent. */
+type CertificateFieldProblem = CertificateTextProblem | "refused";
+
+const CERTIFICATE_PROBLEMS: Record<CertificateFieldProblem, ParseKeys> = {
+  privateKey: "databases.form.trustedCertificatesPrivateKey",
+  tooLong: "databases.form.trustedCertificatesTooLong",
+  none: "databases.form.trustedCertificatesNone",
+  notCertificates: "databases.form.trustedCertificatesOther",
+  incomplete: "databases.form.trustedCertificatesIncomplete",
+  unreadable: "databases.form.trustedCertificatesUnreadable",
+  tooMany: "databases.form.trustedCertificatesTooMany",
+  refused: "databases.form.trustedCertificatesUnreadable",
+};
+
+/**
+ * What is sent is the certificates only, so what the page could not tell is the server's to refuse: its `400` about the text starts
+ * with the field's name. Nothing else of its words is read or shown.
+ */
+function isCertificatesRefused(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 400 && (error.detail?.startsWith("trustedCertificates") ?? false);
+}
+
+/**
+ * What is pasted counts where the certificate is checked, and nowhere else: there the field is not shown, what is wrong in it stops
+ * nothing and nothing of it is sent. [bodies] are what the server would keep, for the rule about the password.
+ */
+function useTrustedCertificates(stored: Database["connection"], tls: TlsMode) {
+  const [text, setText] = useState(storedCertificateText(stored));
+  const [refused, setRefused] = useState(false);
+  const shown = tls === "VERIFIED";
+  const problem = shown ? certificateTextProblem(text) : null;
+  return {
+    text,
+    // What the server refused is about the text as it was: the next edit is a new text.
+    edit: (next: string) => {
+      setText(next);
+      setRefused(false);
+    },
+    refuse: () => setRefused(true),
+    shown,
+    // What the page itself finds comes first; the server's refusal stands for what it could not tell.
+    problem: problem ?? (shown && refused ? ("refused" as const) : null),
+    // The server's refusal does not stop another try: only what the page can see is wrong stops the save.
+    blocked: problem !== null,
+    // Only the blocks are sent, rebuilt: what stood around them stays on the page.
+    sent: shown && problem === null ? (certificatesToSend(text) ?? undefined) : undefined,
+    bodies: shown ? certificateBodies(text) : [],
+  };
+}
+
+/** The certificates the connection trusts, pasted as PEM; what is wrong with them is said at the field, before anything is sent. */
+function TrustedCertificatesField(props: { value: string; onChange: (text: string) => void; problem: CertificateFieldProblem | null }) {
+  const { t, i18n } = useTranslation();
+  return (
+    <Textarea
+      label={t("databases.form.trustedCertificates")}
+      description={t("databases.form.trustedCertificatesHint")}
+      value={props.value}
+      onChange={(e) => props.onChange(e.currentTarget.value)}
+      autosize
+      minRows={3}
+      maxRows={12}
+      spellCheck={false}
+      autoComplete="off"
+      styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)", fontSize: "var(--mantine-font-size-xs)" } }}
+      error={
+        props.problem &&
+        t(CERTIFICATE_PROBLEMS[props.problem], { max: MAX_CERTIFICATES, limit: MAX_CERTIFICATE_TEXT.toLocaleString(i18n.language) })
+      }
+    />
+  );
+}
+
+/** The server says in these words that the password has to be entered again (`PasswordNotKept`); nothing else of its text is read. */
+function isPasswordRequired(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 400 && (error.detail?.startsWith("password is required") ?? false);
 }
 
 interface PasswordRules {
@@ -109,7 +210,12 @@ function passwordRules(stored: Database["connection"], form: Account & { engine:
     unverified,
     sendsToUnverified,
     permissionNeeded: unguarded ? (asStored ? "warning" : "error") : null,
-    identityChanged: stored !== null && !keepsPassword(stored, { ...form, passwordToUnverifiedServer: sendsToUnverified }),
+    identityChanged:
+      stored !== null &&
+      !keepsPassword(
+        { ...stored, certificates: certificateBodies(storedCertificateText(stored)) },
+        { ...form, passwordToUnverifiedServer: sendsToUnverified },
+      ),
   };
 }
 
@@ -120,6 +226,13 @@ const WORD_HINTS: Partial<Record<DatabaseEngine, ParseKeys>> = {
   MARIADB: "databases.form.passwordToUnverifiedHint.MARIADB",
   CLICKHOUSE: "databases.form.passwordToUnverifiedHint.CLICKHOUSE",
 };
+
+/** What the password field says under it: nothing is stored yet, it has to be entered again (and why), or it is kept. */
+function passwordDescriptionKey(isNew: boolean, identityChanged: boolean, demanded: boolean): ParseKeys {
+  if (isNew) return "databases.form.passwordNew";
+  if (identityChanged) return "databases.form.passwordAgain";
+  return demanded ? "databases.form.passwordDemanded" : "databases.form.passwordKeep";
+}
 
 /** The administrator's word that the password may go to a server whose certificate is not checked. */
 function PasswordToUnverifiedSwitch(props: {
@@ -182,6 +295,9 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
   const [password, setPassword] = useState("");
   const [tls, setTls] = useState<TlsMode>(stored?.tls ?? "VERIFIED");
   const [passwordToUnverified, setPasswordToUnverified] = useState(stored?.passwordToUnverifiedServer ?? false);
+  const trust = useTrustedCertificates(stored, tls);
+  // The server asked for the password where the form could not tell: a stored text of certificates that no longer reads shows as none.
+  const [passwordDemanded, setPasswordDemanded] = useState(false);
   const [schemas, setSchemas] = useState<string[]>(stored?.schemas ?? []);
   const schedule = useScheduleFields(stored?.schedule ?? null);
 
@@ -196,10 +312,14 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
     username: username.trim(),
     tls,
     passwordToUnverifiedServer: passwordToUnverified,
+    certificates: trust.bodies,
   });
-  const needsPassword = withConnection && (stored === null || identityChanged);
+  const passwordAgain = identityChanged || passwordDemanded;
+  const needsPassword = withConnection && (stored === null || passwordAgain);
   const connectionValid = connectionComplete({ host, databaseName, username, portNumber, passwordMissing: needsPassword && password === "" });
-  const valid = name.trim() !== "" && (!withConnection || (connectionValid && permissionNeeded !== "error" && schedule.valid));
+  const valid =
+    name.trim() !== "" &&
+    (!withConnection || (connectionValid && permissionNeeded !== "error" && !trust.blocked && schedule.valid));
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -217,11 +337,16 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
               schemas,
               schedule: schedule.body(),
               passwordToUnverifiedServer: sendsToUnverified,
+              trustedCertificates: trust.sent,
             }
           : null,
       };
       if (database) await updateDatabase(database.id, body);
       else await createDatabase(body);
+    },
+    onError: (error) => {
+      if (isPasswordRequired(error) && password === "") setPasswordDemanded(true);
+      if (isCertificatesRefused(error)) trust.refuse();
     },
     onSuccess: async () => {
       showSuccessToast(t(database ? "databases.toast.saved" : "databases.toast.created"));
@@ -328,13 +453,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
                   />
                   <PasswordInput
                     label={t("databases.form.password")}
-                    description={t(
-                      stored === null
-                        ? "databases.form.passwordNew"
-                        : identityChanged
-                          ? "databases.form.passwordAgain"
-                          : "databases.form.passwordKeep",
-                    )}
+                    description={t(passwordDescriptionKey(stored === null, identityChanged, passwordDemanded))}
                     value={password}
                     onChange={(e) => setPassword(e.currentTarget.value)}
                     maxLength={MAX_PASSWORD}
@@ -349,6 +468,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
                   onChange={(value) => value && setTls(value as TlsMode)}
                   allowDeselect={false}
                 />
+                {trust.shown && <TrustedCertificatesField value={trust.text} onChange={trust.edit} problem={trust.problem} />}
                 {unverified && (
                   <PasswordToUnverifiedSwitch
                     engine={engine}
@@ -374,7 +494,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
           </Text>
         )}
 
-        {mutation.isError && (
+        {mutation.isError && !isCertificatesRefused(mutation.error) && (
           <SaveFailed creating={database === null} error={mutation.error} />
         )}
         <Group justify="flex-end" gap="sm">

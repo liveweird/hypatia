@@ -60,7 +60,8 @@ fun Application.configureDatabaseRoutes() {
                 val caller = call.caller()
                 val parameters = call.request.queryParameters
                 val paging = call.parsePaging(DATABASE_SORT_FIELDS, listOf(SortField("name", descending = false)))
-                val page = databases.list(parameters.searchText("q"), parameters.optionalEnum<DatabaseEngine>("engine"), paging)
+                val engine = parameters.optionalEnum<DatabaseEngine>("engine")
+                val page = databases.list(parameters.searchText("q"), engine, paging, withCertificates = caller.isAdmin())
                 call.respond(if (caller.isAdmin()) page else page.copy(items = page.items.map { it.withoutConnection() }))
             }
             post<DatabasesResource> {
@@ -74,13 +75,16 @@ fun Application.configureDatabaseRoutes() {
                     "databaseId" to id.toLong(),
                     "tls" to (request.connection?.tls?.name ?: "NONE"),
                     "passwordToUnverifiedServer" to (request.connection?.passwordToUnverifiedServer ?: false),
+                    // How many, never which: a certificate is public, but nothing of it is needed to know that one was set.
+                    "trustedCertificates" to (trustedFingerprints(request.connection?.trustedCertificates)?.size ?: 0),
                 )
                 call.response.header(HttpHeaders.Location, call.application.href(DatabasesResource.Id(id = id)))
-                call.respond(HttpStatusCode.Created, databases.read(id).orNotFound("Database"))
+                call.respond(HttpStatusCode.Created, databases.read(id, withCertificates = true).orNotFound("Database"))
             }
             get<DatabasesResource.Id> { route ->
-                val found = databases.read(route.id).orNotFound("Database")
-                call.respond(if (call.caller().isAdmin()) found else found.withoutConnection())
+                val admin = call.caller().isAdmin()
+                val found = databases.read(route.id, withCertificates = admin).orNotFound("Database")
+                call.respond(if (admin) found else found.withoutConnection())
             }
             put<DatabasesResource.Id> { route ->
                 val caller = call.caller()
@@ -132,10 +136,17 @@ fun Application.configureDatabaseRoutes() {
     }
 }
 
-/** What changed about how the password is protected, as audit fields; nothing where nothing did. */
+/**
+ * What changed about how the password is protected, as audit fields; nothing where nothing did. Whom the connection trusts is told as
+ * the fingerprints of the certificates added and of those taken away, comma apart: never a subject, a name or the certificate.
+ * Where what was stored no longer parsed, only that is said.
+ */
 private fun ProtectionChange.fields(): Array<Pair<String, Any?>> = listOfNotNull(
     tls?.let { "tlsFrom" to it.first },
     tls?.let { "tlsTo" to it.second },
     permission?.let { "passwordToUnverifiedServerFrom" to it.first },
     permission?.let { "passwordToUnverifiedServerTo" to it.second },
+    trustAdded.takeIf { it.isNotEmpty() }?.let { "trustedCertificatesAdded" to it.joinToString(",") },
+    trustRemoved.takeIf { it.isNotEmpty() }?.let { "trustedCertificatesRemoved" to it.joinToString(",") },
+    trustUnreadable.takeIf { it }?.let { "trustedCertificatesUnreadable" to true },
 ).toTypedArray()

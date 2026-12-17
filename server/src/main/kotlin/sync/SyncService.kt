@@ -6,6 +6,7 @@ import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.catalog.CONNECTABLE_ENGINES
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetState
+import ch.nokillswit.catalog.CertificatesUnreadable
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseService
 import ch.nokillswit.connectors.ConnectionProblem
@@ -335,6 +336,9 @@ class SyncService(
             e.problem to e.detail
         } catch (_: TimeoutCancellationException) {
             ConnectionProblem.TIMED_OUT to null
+        } catch (e: CertificatesUnreadable) {
+            // No server was contacted, and not for a want of anything it said: the certificates it was to be checked against are gone.
+            ConnectionProblem.TLS_FAILED to e.message
         } catch (e: ConflictException) {
             // Nobody enters a password while a schedule runs: one that can no longer be read is found out here.
             ConnectionProblem.AUTHENTICATION_FAILED to e.message

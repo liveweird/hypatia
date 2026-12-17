@@ -1,6 +1,6 @@
 import type { ClassificationRef } from "../api/assets";
 import type { Classification } from "../api/classifications";
-import type { Database, SyncRun, SyncRunDetail } from "../api/databases";
+import type { Database, SyncRun, SyncRunDetail, TrustedCertificate } from "../api/databases";
 import type { Overview } from "../api/graph";
 
 const COUNTS = { schemas: 0, tables: 0, columns: 0 };
@@ -36,6 +36,29 @@ export function syncRunDetail(overrides: Partial<SyncRun> = {}, changes: SyncRun
   return { run: syncRun(overrides), changes, changesTotal };
 }
 
+/** The text a server stores for one certificate: the body is any base64, since the form never parses one. */
+export function pem(body: string, label = "CERTIFICATE"): string {
+  return `-----BEGIN ${label}-----\n${body}\n-----END ${label}-----\n`;
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/** A certificate as the server lists it for an administrator: valid from a year ago to a year ahead, unless said otherwise. */
+export function trustedCertificate(body: string, overrides: Partial<TrustedCertificate> = {}): TrustedCertificate {
+  return {
+    pem: pem(body),
+    subject: `CN=${body}.db.internal`,
+    issuer: "CN=Internal Root CA",
+    notBefore: Date.now() - 365 * DAY,
+    notAfter: Date.now() + 365 * DAY,
+    sha256: "ab".repeat(32),
+    authority: false,
+    selfSigned: false,
+    names: ["db.internal"],
+    ...overrides,
+  };
+}
+
 export function database(overrides: Partial<Database> = {}): Database {
   return {
     id: 1,
@@ -55,6 +78,7 @@ export function database(overrides: Partial<Database> = {}): Database {
       schemas: [],
       schedule: null,
       passwordToUnverifiedServer: false,
+      trustedCertificates: [],
     },
     lastSync: syncRun(),
     ...overrides,

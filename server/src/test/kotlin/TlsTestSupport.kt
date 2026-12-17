@@ -53,11 +53,11 @@ object TestCertificates {
 private const val STORE_PASSWORD = "changeit"
 
 /**
- * Runs [block] in a JVM that trusts [authorities] and, as far as the test goes, nobody else it would not have trusted before. A
- * system property is shared by everything in the process, and tests of one fork run one after another. What the properties were is
- * what they are again afterwards.
+ * Makes the JVM trust [authorities] until the result is closed, for a test that has to suspend meanwhile (use it with `use { }`). A
+ * system property is shared by everything in the process, and tests of one fork run one after another. What the
+ * properties were is what they are again afterwards.
  */
-fun <T> withJvmTrust(vararg authorities: X509Certificate, block: () -> T): T {
+fun jvmTrusting(vararg authorities: X509Certificate): AutoCloseable {
     val store = Files.createTempFile("trust", ".p12")
     KeyStore.getInstance("PKCS12").apply {
         load(null, null)
@@ -67,14 +67,15 @@ fun <T> withJvmTrust(vararg authorities: X509Certificate, block: () -> T): T {
     val properties = mapOf("javax.net.ssl.trustStore" to store.toString(), "javax.net.ssl.trustStorePassword" to STORE_PASSWORD)
     val earlier = properties.keys.associateWith { System.getProperty(it) }
     properties.forEach(System::setProperty)
-    try {
-        return block()
-    } finally {
+    return AutoCloseable {
         // What was there before, not nothing: a test that already set the trust of the JVM, or a block inside a block, gets it back.
         earlier.forEach { (key, value) -> if (value == null) System.clearProperty(key) else System.setProperty(key, value) }
         Files.delete(store)
     }
 }
+
+/** Runs [block] in a JVM that trusts [authorities] and, as far as the test goes, nobody else it would not have trusted before. */
+fun <T> withJvmTrust(vararg authorities: X509Certificate, block: () -> T): T = jvmTrusting(*authorities).use { block() }
 
 /**
  * A server that does TLS with the certificate of [context] and records, for each connection, what arrived before TLS and inside it:

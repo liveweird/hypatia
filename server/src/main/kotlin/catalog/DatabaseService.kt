@@ -19,12 +19,14 @@ import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.toPage
 import ch.nokillswit.suggestions.closeSuggestionsOfDatabase
+import ch.nokillswit.sync.SyncRunResponse
 import ch.nokillswit.sync.latestRuns
 import ch.nokillswit.sync.requireNoRunningSync
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.util.AttributeKey
 import io.r2dbc.spi.Row
 import java.security.GeneralSecurityException
+import java.security.cert.X509Certificate
 import java.time.ZoneId
 import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.toList
@@ -55,39 +57,46 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
     private val logger = LoggerFactory.getLogger(javaClass)
     private val events = EventLog(database, AssetEvents)
 
-    suspend fun list(search: String?, engine: DatabaseEngine?, paging: PageRequest): DatabasePage = suspendTransaction(database) {
-        fun where() = listOfNotNull(
-            SqlText("NOT d.marked_as_deleted"),
-            search?.let { SqlText().containsNormalized("d.name", it) },
-            engine?.let { SqlText("d.engine = ").bind(it.name) },
-        ).joined(" AND ")
-        val total = SqlText("SELECT count(*) FROM databases d WHERE ").add(where()).long()
-        val order = paging.sort.joinToString(", ") { SORT_EXPRESSIONS.getValue(it.name) + if (it.descending) " DESC" else " ASC" }
-        val ids = SqlText("SELECT d.id FROM databases d WHERE ").add(where()).sql(" ORDER BY $order").page(paging).rows { it.id("id") }
-        paging.toPage(load(ids), total)
+    /**
+     * [withCertificates]: what an administrator is shown of whom each connection trusts. Everybody else, and everything inside the
+     * server, has none of it built.
+     */
+    suspend fun list(search: String?, engine: DatabaseEngine?, paging: PageRequest, withCertificates: Boolean = false): DatabasePage {
+        val (loaded, total) = suspendTransaction(database) {
+            fun where() = listOfNotNull(
+                SqlText("NOT d.marked_as_deleted"),
+                search?.let { SqlText().containsNormalized("d.name", it) },
+                engine?.let { SqlText("d.engine = ").bind(it.name) },
+            ).joined(" AND ")
+            val total = SqlText("SELECT count(*) FROM databases d WHERE ").add(where()).long()
+            val order = paging.sort.joinToString(", ") { SORT_EXPRESSIONS.getValue(it.name) + if (it.descending) " DESC" else " ASC" }
+            val ids = SqlText("SELECT d.id FROM databases d WHERE ").add(where()).sql(" ORDER BY $order").page(paging).rows { it.id("id") }
+            load(ids) to total
+        }
+        return paging.toPage(loaded.responses(withCertificates), total)
     }
 
-    suspend fun read(id: UInt): DatabaseResponse? = suspendTransaction(database) { load(listOf(id)).singleOrNull() }
+    /** See [list] for [withCertificates]. */
+    suspend fun read(id: UInt, withCertificates: Boolean = false): DatabaseResponse? =
+        suspendTransaction(database) { load(listOf(id)) }.responses(withCertificates).singleOrNull()
 
     /** The active database named [name], ignoring case. */
     suspend fun findByName(name: String): DatabaseResponse? = suspendTransaction(database) {
         val ids = SqlText("SELECT id FROM databases WHERE NOT marked_as_deleted AND LOWER(name) = LOWER(").bind(name).sql(")")
         load(ids.rows { it.id("id") })
-            .singleOrNull()
-    }
+    }.responses(withCertificates = false).singleOrNull()
 
-    private suspend fun load(ids: List<UInt>): List<DatabaseResponse> {
-        if (ids.isEmpty()) return emptyList()
-        val rows = Databases.selectAll()
-            .where { (Databases.id inList ids.quantizedForInList()) and (Databases.markedAsDeleted eq false) }
-            .toList()
-            .associateBy { it[Databases.id].value }
-        val assets = SqlText("SELECT id, database_id FROM assets WHERE kind = 'DATABASE' AND database_id = ").bindAnyId(ids)
-            .rows { it.id("database_id") to it.id("id") }.toMap()
-        val counts = assetCounts(ids)
-        val runs = latestRuns(ids)
-        val people = administrators(rows.values.mapNotNull { it[Databases.importSetBy]?.value })
-        return ids.mapNotNull(rows::get).map { row ->
+    /** What [load] read, kept so that what is only worked out from it (the certificates) is done after the transaction has ended. */
+    private class Loaded(
+        val ids: List<UInt>,
+        val rows: Map<UInt, ResultRow>,
+        val assets: Map<UInt, UInt>,
+        val counts: Map<UInt, AssetCounts>,
+        val runs: Map<UInt, SyncRunResponse>,
+        val people: Map<UInt, String>,
+    ) {
+        fun responses(withCertificates: Boolean): List<DatabaseResponse> = ids.mapNotNull(rows::get).map { row ->
+            val none = emptyList<TrustedCertificate>()
             val id = row[Databases.id].value
             DatabaseResponse(
                 id = id,
@@ -97,10 +106,24 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
                 createdAt = row[Databases.createdAt],
                 counts = counts[id] ?: AssetCounts(),
                 hasConnection = row[Databases.host] != null,
-                connection = row.connection(people),
+                connection = row.connection(people, if (withCertificates) shownCertificates(row[Databases.trustedCertificates]) else none),
                 lastSync = runs[id],
             )
         }
+    }
+
+    private suspend fun load(ids: List<UInt>): Loaded {
+        if (ids.isEmpty()) return Loaded(ids, emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap())
+        val rows = Databases.selectAll()
+            .where { (Databases.id inList ids.quantizedForInList()) and (Databases.markedAsDeleted eq false) }
+            .toList()
+            .associateBy { it[Databases.id].value }
+        val assets = SqlText("SELECT id, database_id FROM assets WHERE kind = 'DATABASE' AND database_id = ").bindAnyId(ids)
+            .rows { it.id("database_id") to it.id("id") }.toMap()
+        val counts = assetCounts(ids)
+        val runs = latestRuns(ids)
+        val people = administrators(rows.values.mapNotNull { it[Databases.importSetBy]?.value })
+        return Loaded(ids, rows, assets, counts, runs, people)
     }
 
     /** The names of those of [users] who are administrators still. */
@@ -191,10 +214,25 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
             if (!samePlace) add(PasswordNotKept.PLACE)
             if (stored[Databases.tls].let { it != null && wanted.tls < it }) add(PasswordNotKept.TLS_WEAKER)
             if (wanted.passwordToUnverifiedServer && !stored[Databases.passwordToUnverified]) add(PasswordNotKept.PERMISSION_ON)
+            if (trustChanged(wanted, stored)) add(PasswordNotKept.TRUST_CHANGED)
         }
         // Nothing was refused where no password was stored: there is nothing that could have been kept.
         val kept = stored[Databases.passwordEnc] ?: throw BadRequestException(PasswordNotKept.MESSAGE)
         return kept.takeIf { reasons.isEmpty() } ?: throw PasswordNotKept(reasons)
+    }
+
+    /**
+     * Whether the password would reach a server that could not have had it before: a certificate is added or replaced, or the last one
+     * is taken away so that the JVM's own authorities vouch instead. Taking one of several away narrows the trust, and the same ones
+     * in another order are the same trust. A connection that could reach anybody already (the permission is on) gains nothing from
+     * any of it, and where the stored text no longer parses nobody can say what was trusted, so any change of it counts.
+     */
+    private fun trustChanged(wanted: DatabaseConnectionRequest, stored: ResultRow): Boolean {
+        if (wanted.tls != TlsMode.VERIFIED || stored[Databases.passwordToUnverified]) return false
+        val storedText = stored[Databases.trustedCertificates]
+        val was = trustedFingerprints(storedText) ?: return storedText != wanted.trustedCertificates
+        val now = trustedFingerprints(wanted.trustedCertificates) ?: return true
+        return now.any { it !in was } || (now.isEmpty() && was.isNotEmpty())
     }
 
     private fun DatabaseConnectionRequest.encrypted(password: String) = cipher.encrypt(password, account(host, port, username))
@@ -240,7 +278,13 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
     suspend fun connectionTarget(id: UInt): Pair<DatabaseEngine, ConnectionTarget>? = suspendTransaction(database) {
         val row = Databases.selectAll().where { (Databases.id eq id) and (Databases.markedAsDeleted eq false) }.singleOrNull()
             ?: return@suspendTransaction null
-        val connection = row.connection(emptyMap()) ?: throw ConflictException("The database has no connection")
+        val connection = row.connection(emptyMap(), emptyList()) ?: throw ConflictException("The database has no connection")
+        // Only where the certificate is checked do they mean anything. Text that no longer parses is never read as "the JVM's trust":
+        // the connection was meant to have trust of its own.
+        val certificates = when (connection.tls) {
+            TlsMode.VERIFIED -> row.storedCertificates() ?: throw CertificatesUnreadable()
+            else -> emptyList()
+        }
         row[Databases.engine] to ConnectionTarget(
             host = connection.host,
             port = connection.port,
@@ -250,6 +294,7 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
             tls = connection.tls,
             schemas = connection.schemas,
             passwordToUnverifiedServer = connection.passwordToUnverifiedServer,
+            trustedCertificates = certificates,
         )
     }
 
@@ -321,6 +366,17 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
 }
 
 /**
+ * The trusted certificates stored with a connection no longer parse (only somebody who writes the column by hand can make that so):
+ * nothing is connected to, for what the connection was to trust is not known. A `409` for whoever asks, and TLS_FAILED in the run of
+ * an import. Its own type, so that nothing has to read the text.
+ */
+class CertificatesUnreadable : ConflictException(MESSAGE) {
+    companion object {
+        const val MESSAGE = "The stored trusted certificates can no longer be read: enter them again"
+    }
+}
+
+/**
  * An update that could not keep the stored password: it would have gone to another place, with less protection, or to a server that
  * is not verified. Says why (never where or to whom), for the audit trail.
  */
@@ -328,22 +384,43 @@ class PasswordNotKept(val reasons: List<String>) :
     BadRequestException(MESSAGE) {
     companion object {
         const val MESSAGE = "password is required when the host, the port or the username changes, TLS is weakened, " +
-            "or sending the password to an unverified server is switched on"
+            "sending the password to an unverified server is switched on, or a trusted certificate is added or the last one removed"
         const val PLACE = "place"
         const val TLS_WEAKER = "tls_weaker"
         const val PERMISSION_ON = "permission_on"
+        const val TRUST_CHANGED = "trust_changed"
     }
 }
 
-/** What an update did to how the password is protected: `from` and `to`, where they differ. Null parts did not change. */
-class ProtectionChange(val tls: Pair<String, String>?, val permission: Pair<Boolean, Boolean>?) {
+/**
+ * What an update did to how the password is protected: `from` and `to`, where they differ, null parts did not change. And whom the
+ * connection trusts: the fingerprints (SHA-256) of the certificates that were added and of those that were taken away, never more;
+ * and [trustUnreadable] where what was stored no longer parsed, so that nothing could be said of what was taken away.
+ */
+class ProtectionChange(
+    val tls: Pair<String, String>?,
+    val permission: Pair<Boolean, Boolean>?,
+    val trustAdded: List<String> = emptyList(),
+    val trustRemoved: List<String> = emptyList(),
+    val trustUnreadable: Boolean = false,
+) {
     companion object {
         internal fun of(stored: ResultRow, wanted: DatabaseConnectionRequest?): ProtectionChange {
             val from = stored[Databases.tls]?.name ?: NO_CONNECTION
             val to = wanted?.tls?.name ?: NO_CONNECTION
             val before = stored[Databases.passwordToUnverified]
             val after = wanted?.passwordToUnverifiedServer ?: false
-            return ProtectionChange((from to to).takeIf { from != to }, (before to after).takeIf { before != after })
+            // Text that no longer parses has no fingerprints to name, and that it did not is said instead.
+            val wasOrNull = trustedFingerprints(stored[Databases.trustedCertificates])
+            val was = wasOrNull.orEmpty()
+            val now = trustedFingerprints(wanted?.trustedCertificates).orEmpty()
+            return ProtectionChange(
+                (from to to).takeIf { from != to },
+                (before to after).takeIf { before != after },
+                trustAdded = now.filter { it !in was },
+                trustRemoved = was.filter { it !in now },
+                trustUnreadable = wasOrNull == null,
+            )
         }
 
         private const val NO_CONNECTION = "NONE"
@@ -395,6 +472,13 @@ private fun UpdateBuilder<*>.schedule(schedule: ImportScheduleRequest?, setBy: U
     }
 }
 
+/** The certificates stored with the connection: none for no text, null for text that no longer parses. */
+private fun ResultRow.storedCertificates(): List<X509Certificate>? {
+    val text = this[Databases.trustedCertificates]
+    return if (text.isNullOrBlank()) emptyList() else parseStoredCertificates(text)
+}
+
+
 private fun ResultRow.account() = account(this[Databases.host], this[Databases.port], this[Databases.username])
 
 /** What a stored password belongs to, and the only place its ciphertext opens ([FieldCipher]). */
@@ -408,10 +492,12 @@ private fun UpdateBuilder<*>.connection(connection: DatabaseConnectionRequest?, 
     this[Databases.passwordEnc] = passwordEnc
     this[Databases.tls] = connection?.tls
     this[Databases.passwordToUnverified] = connection?.passwordToUnverifiedServer ?: false
+    this[Databases.trustedCertificates] = connection?.trustedCertificates
     this[Databases.schemas] = Json.encodeToString(connection?.schemas.orEmpty())
 }
 
-private fun ResultRow.connection(people: Map<UInt, String>): DatabaseConnection? {
+/** [certificates] are what is shown of the stored ones: [shownCertificates], or none where the caller is not shown them. */
+private fun ResultRow.connection(people: Map<UInt, String>, certificates: List<TrustedCertificate>): DatabaseConnection? {
     val host = this[Databases.host] ?: return null
     return DatabaseConnection(
         host = host,
@@ -422,6 +508,7 @@ private fun ResultRow.connection(people: Map<UInt, String>): DatabaseConnection?
         tls = checkNotNull(this[Databases.tls]),
         schemas = Json.decodeFromString<List<String>>(this[Databases.schemas]),
         passwordToUnverifiedServer = this[Databases.passwordToUnverified],
+        trustedCertificates = certificates,
         schedule = importTimes()?.run {
             ImportScheduleResponse(
                 everyHours, this@connection[Databases.importMail],

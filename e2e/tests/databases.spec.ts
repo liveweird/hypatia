@@ -1,12 +1,19 @@
+import { X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { annotate, apiLogin, bearer, columnOf, deleteDatabase, seedShop } from "./catalog";
 import { createUserViaUi, deleteUserRow, expect, login, MAILPIT, openFilters, pickOption, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
 import { createShopSchema, changeSource, dropSourceSchema, psql, SOURCE_CONNECTION, uniqueSchema } from "../stack";
 
-// Owns: the throwaway databases of its journeys (named e2e-db-…, e2e-redis-…), their source schemas
+// Owns: the throwaway databases of its journeys (named e2e-db-…, e2e-cert-…, e2e-redis-…), their source schemas
 // in the e2e_shop PostgreSQL database, and one throwaway regular user. Everything is removed at the end.
 
 const SHOP_TABLES = 6; // customers, products, orders, order_items, payments and the order_totals view
 const SHOP_COLUMNS = 26;
+
+// A self-signed certificate made for this journey (CN=postgres, valid from a year ago for 20 years); its private key was deleted when it was made.
+const SERVER_CERTIFICATE = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "server-certificate.pem"), "utf8");
 
 test("an administrator adds a PostgreSQL database, tests the connection, previews and runs the import, and sees the result", async ({
   page,
@@ -331,5 +338,87 @@ test("a scheduled import runs by itself and mails whoever scheduled it what chan
     expect((await columnOf(request, seeded, "customers", "loyalty_tier")).name).toBe("loyalty_tier");
   } finally {
     await seeded.cleanup();
+  }
+});
+
+test("an administrator adds a server's certificate to a connection and sees whom it trusts", async ({ page, request }) => {
+  const shop = await seedShop(request, "cert");
+  // What the server should say of it: the fingerprint as `openssl x509 -fingerprint -sha256` prints it, in lower case, without colons.
+  const fingerprint = new X509Certificate(SERVER_CERTIFICATE).fingerprint256.replaceAll(":", "").toLowerCase();
+  const update = `/api/v1/databases/${shop.databaseId}`;
+  try {
+    // No request that changes the database leaves the page until the form is sent for good.
+    const puts: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "PUT" && new URL(r.url()).pathname === update) puts.push(r.url());
+    });
+    await login(page);
+    await page.goto(`/databases/${shop.databaseId}`);
+    await expect(page.getByRole("heading", { name: shop.name, exact: true })).toBeVisible();
+    // The connection does not check the certificate yet, so there is nobody to trust.
+    await expect(page.getByText("Trusted certificates")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const form = await readyFormDialog(page, "Edit database");
+    await expect(form.getByRole("textbox", { name: "Trusted certificates" })).toHaveCount(0);
+    await pickOption(page, form.getByRole("combobox", { name: "TLS" }), "Encrypted, certificate and host name checked");
+    const field = form.getByRole("textbox", { name: "Trusted certificates" });
+    const save = form.getByRole("button", { name: "Save", exact: true });
+
+    // A private key pasted by mistake is refused at the field, before anything is sent.
+    await field.fill("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----");
+    await expect(form.getByText(/^This holds a private key\. Remove it/)).toBeVisible();
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(save).toBeDisabled();
+    await form.getByRole("textbox", { name: "Database name" }).press("Enter");
+    expect(puts).toHaveLength(0);
+
+    // The server's certificate is accepted, and the stored password is not handed to whoever it now trusts without asking for it again.
+    await field.fill(SERVER_CERTIFICATE);
+    await expect(form.getByText(/^This holds a private key/)).toHaveCount(0);
+    await expect(field).not.toHaveAttribute("aria-invalid", "true");
+    await expect(form.getByText(/^Enter the password again/)).toBeVisible();
+    await expect(save).toBeDisabled();
+    await form.locator('input[type="password"]').fill(SOURCE_CONNECTION.password);
+    const [saved] = await Promise.all([waitForApi(page, { method: "PUT", path: update }), save.click()]);
+    expect(saved.status()).toBe(204);
+    await expect(form).toBeHidden();
+    expect(puts).toHaveLength(1);
+
+    // The page says whom the connection trusts: who it is, whose names it carries, until when, and the fingerprint to compare.
+    const certificate = page.getByRole("list", { name: "Trusted certificates" }).getByRole("listitem");
+    await expect(certificate).toHaveCount(1);
+    await expect(certificate).toContainText("CN=postgres");
+    await expect(certificate).toContainText("Hypatia end-to-end fixture");
+    await expect(certificate).toContainText("Names: postgres, db.e2e.internal");
+    await expect(certificate).toContainText(/valid until .*2046/);
+    await expect(certificate).toContainText(`SHA-256 fingerprint: ${fingerprint}`);
+    await expect(certificate.getByText("authority", { exact: true })).toHaveCount(0);
+    const read = await request.get(update, { headers: bearer(shop.token) });
+    const trusted = ((await read.json()) as { connection: { tls: string; trustedCertificates: { sha256: string }[] } }).connection;
+    expect(trusted.tls).toBe("VERIFIED");
+    expect(trusted.trustedCertificates.map((one) => one.sha256)).toEqual([fingerprint]);
+
+    // Opened again, the form holds what is stored. Saved as it is, it needs no password; taking the last certificate away does.
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const again = await readyFormDialog(page, "Edit database");
+    const stored = again.getByRole("textbox", { name: "Trusted certificates" });
+    await expect(stored).toHaveValue(/^-----BEGIN CERTIFICATE-----/);
+    await expect(again.getByText("Leave empty to keep the stored password.")).toBeVisible();
+    await stored.fill("");
+    await expect(again.getByText(/^Enter the password again/)).toBeVisible();
+    await expect(again.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    // The same certificate again is the same trust.
+    await stored.fill(SERVER_CERTIFICATE);
+    await expect(again.getByText("Leave empty to keep the stored password.")).toBeVisible();
+    const [kept] = await Promise.all([
+      waitForApi(page, { method: "PUT", path: update }),
+      again.getByRole("button", { name: "Save", exact: true }).click(),
+    ]);
+    expect(kept.status()).toBe(204);
+    await expect(again).toBeHidden();
+    await expect(page.getByRole("list", { name: "Trusted certificates" }).getByRole("listitem")).toHaveCount(1);
+  } finally {
+    await shop.cleanup();
   }
 });
