@@ -95,6 +95,13 @@ data class DatabaseConnection(
     val schedule: ImportScheduleResponse?,
     val passwordToUnverifiedServer: Boolean,
     val trustedCertificates: List<TrustedCertificate>,
+    /** A password is stored, but it can no longer be opened: it has to be entered again. Only an administrator is shown the connection. */
+    val passwordUnreadable: Boolean,
+    /**
+     * With `VERIFIED`, the stored certificates are text that no longer parses (they show as none, and a connection that is meant to
+     * have trust of its own must not be taken for one that has not). They have to be entered again.
+     */
+    val trustedCertificatesUnreadable: Boolean,
 )
 
 /** A certificate stored with a connection, as shown to an administrator. [pem] is what is sent back to keep it. */

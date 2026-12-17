@@ -194,6 +194,7 @@ class SyncServiceTest {
             Triple(ConnectorException(ConnectionProblem.CERTIFICATE_NOT_TRUSTED), ConnectionProblem.CERTIFICATE_NOT_TRUSTED, null),
             Triple(ConnectorException(ConnectionProblem.CERTIFICATE_OTHER_HOST), ConnectionProblem.CERTIFICATE_OTHER_HOST, null),
             Triple(ConnectorException(ConnectionProblem.CERTIFICATE_EXPIRED), ConnectionProblem.CERTIFICATE_EXPIRED, null),
+            Triple(ConnectorException(ConnectionProblem.PASSWORD_UNREADABLE), ConnectionProblem.PASSWORD_UNREADABLE, null),
             Triple(IllegalStateException("password svc-password rejected by db.example.test"), ConnectionProblem.FAILED, null),
         )) {
             val service = service(FakeConnector(DatabaseEngine.POSTGRESQL, reading = { throw failure }))

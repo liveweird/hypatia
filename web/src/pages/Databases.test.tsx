@@ -259,6 +259,25 @@ describe("Databases page", () => {
     expect(await screen.findByText(/no connection, or an import of it is already running/)).toBeInTheDocument();
   });
 
+  test.each([
+    ["connection-password-unreadable", /Hypatia can no longer read the stored password of this connection/],
+    ["trusted-certificates-unreadable", /Hypatia can no longer read the certificates stored with this connection/],
+  ])("an import refused because what is stored (%s) cannot be read says that, by the type of the refusal", async (type, words) => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch([
+        { match: "/api/v1/databases", respond: page([BILLING]) },
+        { method: "POST", match: "/api/v1/databases/1/sync-runs", respond: { status: 409, body: { type: `urn:hypatia:${type}`, status: 409 } } },
+      ]),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Operations for billing" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Import now: billing" }));
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.queryByText(/no connection, or an import of it is already running/)).not.toBeInTheDocument();
+  });
+
   test("deleting says the metadata goes too, then deletes and refetches", async () => {
     let deleted = false;
     vi.stubGlobal(

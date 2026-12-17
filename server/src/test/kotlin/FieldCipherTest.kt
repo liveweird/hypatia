@@ -5,6 +5,7 @@ import java.security.GeneralSecurityException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -78,6 +79,25 @@ class FieldCipherTest {
         val stored = cipher.encrypt("for this server only", HERE)
         assertFailsWith<GeneralSecurityException> { cipher.decrypt(stored, "elsewhere") }
         assertFailsWith<GeneralSecurityException> { FieldCipher(keyB, previousKeyHex = keyA).decrypt(stored, "elsewhere") }
+    }
+
+    @Test
+    fun `opens tells whether a value opens here, under the current key or the previous one, and nothing else`() {
+        val underA = FieldCipher(keyA).encrypt("for this place", HERE)
+        assertTrue(cipher.opens(underA, HERE), "the current key")
+        assertTrue(FieldCipher(keyB, previousKeyHex = keyA).opens(underA, HERE), "the previous key")
+        assertFalse(FieldCipher(keyB).opens(underA, HERE), "a wrong key")
+        assertFalse(FieldCipher(keyB, previousKeyHex = "00".repeat(32)).opens(underA, HERE), "neither of two wrong keys")
+        assertFalse(cipher.opens(underA, "elsewhere"), "another place")
+        assertFalse(FieldCipher(keyB, previousKeyHex = keyA).opens(underA, "elsewhere"), "another place, whatever the key")
+    }
+
+    @Test
+    fun `opens answers false and never throws for a text that is no envelope, whatever it holds`() {
+        val envelope = cipher.encrypt("integrity matters", HERE)
+        val tampered = envelope.dropLast(2) + if (envelope[envelope.length - 2] == 'A') "B=" else "A="
+        val noEnvelopes = listOf("", "pre-encryption row", FieldCipher.PREFIX, "${FieldCipher.PREFIX}AAAA", "${FieldCipher.PREFIX}!!!")
+        for (text in noEnvelopes + tampered) assertFalse(cipher.opens(text, HERE), text)
     }
 
     private companion object {

@@ -40,7 +40,7 @@ import { useLastPageFallback } from "../hooks/usePagedSort";
 import { PROBLEM_KEYS, SYNC_SOURCE_KEYS, TLS_KEYS, intervalLabel } from "../utils/databaseVocabulary";
 import { invalidateAfterImport } from "../utils/importInvalidation";
 import { formatDateTime } from "../utils/relativeTime";
-import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
+import { loadErrorMessage, saveErrorMessage, unreadableConnectionKey } from "../utils/saveError";
 
 const RUN_POLL_MILLIS = 1500;
 const HISTORY_PAGE_SIZES = [10, 20, 40];
@@ -140,7 +140,7 @@ export default function DatabasePage() {
     ? saveErrorMessage(sync.error, t, {
         forbidden: "databases.error.permission",
         notFound: "databases.error.gone",
-        conflict: "databases.error.cannotImport",
+        conflict: unreadableConnectionKey(sync.error) ?? "databases.error.cannotImport",
         tooManyRequests: "databases.error.tooManyImports",
         failedStatus: "common.error.actionFailedStatus",
         failed: "common.error.actionFailed",
@@ -334,7 +334,7 @@ function TestResult({ test }: { test: UseMutationResult<ConnectionTest, Error, v
         {saveErrorMessage(test.error, t, {
           forbidden: "databases.error.permission",
           notFound: "databases.error.gone",
-          conflict: "databases.error.noConnection",
+          conflict: unreadableConnectionKey(test.error) ?? "databases.error.noConnection",
           tooManyRequests: "databases.error.tooManyImports",
           failedStatus: "common.error.actionFailedStatus",
           failed: "common.error.actionFailed",
@@ -396,10 +396,11 @@ type Expiry = "expired" | "soon" | "valid";
 const EXPIRY_COLORS: Record<Expiry, string | undefined> = { expired: "red.8", soon: "orange.8", valid: undefined };
 
 /** Whom the connection trusts, for an administrator: what each certificate is and how long it vouches, so that it is renewed in time. */
-function TrustedCertificates({ certificates }: { certificates: TrustedCertificate[] }) {
+function TrustedCertificates({ certificates, unreadable }: { certificates: TrustedCertificate[]; unreadable: boolean }) {
   const { t } = useTranslation();
   // The moment the page was read: a page left open does not turn a certificate red by itself, a reload does.
   const [now] = useState(() => Date.now());
+  if (unreadable) return <UnreadableTrustedCertificates />;
   if (certificates.length === 0) return <NoTrustedCertificates />;
   return (
     <List listStyleType="none" spacing="xs" aria-label={t("databases.page.trustedCertificates")}>
@@ -412,14 +413,23 @@ function TrustedCertificates({ certificates }: { certificates: TrustedCertificat
   );
 }
 
-/**
- * A connection that checks the certificate and has none of its own: the installation's decide. This is also where a connection whose
- * stored certificates can no longer be read will be told apart (the server shows it as having none, and then connects to nobody), once
- * the contract says so: it must not say the installation's own decide there.
- */
+/** A connection that checks the certificate and has none of its own: the installation's decide. */
 function NoTrustedCertificates() {
   const { t } = useTranslation();
   return <Text size="sm">{t("databases.page.trustedCertificatesNone")}</Text>;
+}
+
+/**
+ * What is stored no longer reads (the list is empty for that reason). It must not say that the installation's own certificates decide:
+ * the connection was meant to have its own, and connects to nobody until they are entered again.
+ */
+function UnreadableTrustedCertificates() {
+  const { t } = useTranslation();
+  return (
+    <Text size="sm" c="red.8" data-unreadable="certificates">
+      {t("databases.page.trustedCertificatesUnreadable")}
+    </Text>
+  );
 }
 
 function TrustedCertificateFacts({ certificate, now }: { certificate: TrustedCertificate; now: number }) {
@@ -471,9 +481,15 @@ function ConnectionFacts({ connection }: { connection: NonNullable<Database["con
     [
       t("databases.form.password"),
       <Group key="password" gap={6}>
-        <Badge size="sm" variant="outline" color="gray" tt="none">
-          {t(connection.hasPassword ? "databases.page.passwordStored" : "databases.page.passwordNone")}
-        </Badge>
+        {connection.passwordUnreadable ? (
+          <Badge size="sm" variant="light" color="red" tt="none" data-unreadable="password">
+            {t("databases.page.passwordUnreadable")}
+          </Badge>
+        ) : (
+          <Badge size="sm" variant="outline" color="gray" tt="none">
+            {t(connection.hasPassword ? "databases.page.passwordStored" : "databases.page.passwordNone")}
+          </Badge>
+        )}
         {connection.passwordToUnverifiedServer && (
           <Badge size="sm" variant="light" color="orange" tt="none" h="auto" py={2} styles={{ label: { whiteSpace: "normal" } }}>
             {t("databases.page.passwordToUnverified")}
@@ -484,7 +500,7 @@ function ConnectionFacts({ connection }: { connection: NonNullable<Database["con
     [t("databases.form.tls"), t(TLS_KEYS[connection.tls])],
     // Only a checked certificate has anybody to trust: elsewhere what is pasted is not kept.
     ...(connection.tls === "VERIFIED"
-      ? [[t("databases.page.trustedCertificates"), <TrustedCertificates key="trusted" certificates={connection.trustedCertificates} />] as [string, ReactNode]]
+      ? [[t("databases.page.trustedCertificates"), <TrustedCertificates key="trusted" certificates={connection.trustedCertificates} unreadable={connection.trustedCertificatesUnreadable} />] as [string, ReactNode]]
       : []),
     [
       t("databases.form.schemas"),

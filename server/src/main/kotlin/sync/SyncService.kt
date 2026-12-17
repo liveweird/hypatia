@@ -9,6 +9,7 @@ import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.CertificatesUnreadable
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseService
+import ch.nokillswit.catalog.PasswordUnreadable
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.ConnectionTarget
 import ch.nokillswit.connectors.ConnectorException
@@ -344,8 +345,10 @@ class SyncService(
         } catch (e: CertificatesUnreadable) {
             // No server was contacted, and not for a want of anything it said: the certificates it was to be checked against are gone.
             ConnectionProblem.TLS_FAILED to e.message
+        } catch (_: PasswordUnreadable) {
+            // Nobody enters a password while a schedule runs: one that can no longer be read is found out here, and said as it is.
+            ConnectionProblem.PASSWORD_UNREADABLE to null
         } catch (e: ConflictException) {
-            // Nobody enters a password while a schedule runs: one that can no longer be read is found out here.
             ConnectionProblem.AUTHENTICATION_FAILED to e.message
         } catch (e: CancellationException) {
             fail(run, ConnectionProblem.INTERRUPTED, null)

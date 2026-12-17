@@ -9,6 +9,7 @@ export const PROBLEM_KEYS: Record<ConnectionProblem, ParseKeys> = {
   CERTIFICATE_OTHER_HOST: "databases.problem.CERTIFICATE_OTHER_HOST",
   CERTIFICATE_EXPIRED: "databases.problem.CERTIFICATE_EXPIRED",
   PASSWORD_WITHHELD: "databases.problem.PASSWORD_WITHHELD",
+  PASSWORD_UNREADABLE: "databases.problem.PASSWORD_UNREADABLE",
   AUTHENTICATION_FAILED: "databases.problem.AUTHENTICATION_FAILED",
   DATABASE_NOT_FOUND: "databases.problem.DATABASE_NOT_FOUND",
   PERMISSION_DENIED: "databases.problem.PERMISSION_DENIED",

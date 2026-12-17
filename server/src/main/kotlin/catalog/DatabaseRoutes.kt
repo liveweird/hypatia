@@ -61,7 +61,7 @@ fun Application.configureDatabaseRoutes() {
                 val parameters = call.request.queryParameters
                 val paging = call.parsePaging(DATABASE_SORT_FIELDS, listOf(SortField("name", descending = false)))
                 val engine = parameters.optionalEnum<DatabaseEngine>("engine")
-                val page = databases.list(parameters.searchText("q"), engine, paging, withCertificates = caller.isAdmin())
+                val page = databases.list(parameters.searchText("q"), engine, paging, asAdministrator = caller.isAdmin())
                 call.respond(if (caller.isAdmin()) page else page.copy(items = page.items.map { it.withoutConnection() }))
             }
             post<DatabasesResource> {
@@ -79,11 +79,11 @@ fun Application.configureDatabaseRoutes() {
                     "trustedCertificates" to (trustedFingerprints(request.connection?.trustedCertificates)?.size ?: 0),
                 )
                 call.response.header(HttpHeaders.Location, call.application.href(DatabasesResource.Id(id = id)))
-                call.respond(HttpStatusCode.Created, databases.read(id, withCertificates = true).orNotFound("Database"))
+                call.respond(HttpStatusCode.Created, databases.read(id, asAdministrator = true).orNotFound("Database"))
             }
             get<DatabasesResource.Id> { route ->
                 val admin = call.caller().isAdmin()
-                val found = databases.read(route.id, withCertificates = admin).orNotFound("Database")
+                val found = databases.read(route.id, asAdministrator = admin).orNotFound("Database")
                 call.respond(if (admin) found else found.withoutConnection())
             }
             put<DatabasesResource.Id> { route ->
@@ -121,7 +121,9 @@ fun Application.configureDatabaseRoutes() {
             post<DatabasesResource.Id.ConnectionTest> { route ->
                 val caller = call.caller()
                 requireAdmin(caller)
-                val result = sync.testConnection(route.parent.id).orNotFound("Database")
+                val result = auditedWhenUnreadable(caller.userId, route.parent.id) {
+                    sync.testConnection(route.parent.id)
+                }.orNotFound("Database")
                 audit(
                     "database.connection_tested",
                     "byUserId" to caller.userId.toLong(),
@@ -134,6 +136,17 @@ fun Application.configureDatabaseRoutes() {
             }
         }
     }
+}
+
+/**
+ * Runs what a person asked for over the stored connection. A password that can no longer be opened is a `409` for them, and is said
+ * in the audit trail, which holds who tried and on which database, and nothing of where the connection leads.
+ */
+internal suspend fun <T> auditedWhenUnreadable(userId: UInt, databaseId: UInt, block: suspend () -> T): T = try {
+    block()
+} catch (e: PasswordUnreadable) {
+    audit("database.password_unreadable", "byUserId" to userId.toLong(), "databaseId" to databaseId.toLong())
+    throw e
 }
 
 /**

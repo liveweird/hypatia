@@ -1,6 +1,7 @@
 package ch.nokillswit.catalog
 
 import ch.nokillswit.authz.ConflictException
+import ch.nokillswit.authz.TypedConflictException
 import ch.nokillswit.connectors.ConnectionTarget
 import ch.nokillswit.infra.crypto.FieldCipher
 import ch.nokillswit.infra.db.EventLog
@@ -58,10 +59,10 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
     private val events = EventLog(database, AssetEvents)
 
     /**
-     * [withCertificates]: what an administrator is shown of whom each connection trusts. Everybody else, and everything inside the
-     * server, has none of it built.
+     * [asAdministrator]: what an administrator is shown of each connection beyond what it is: whom it trusts, and whether what is
+     * stored with it can still be used. Everybody else, and everything inside the server, has none of it built.
      */
-    suspend fun list(search: String?, engine: DatabaseEngine?, paging: PageRequest, withCertificates: Boolean = false): DatabasePage {
+    suspend fun list(search: String?, engine: DatabaseEngine?, paging: PageRequest, asAdministrator: Boolean = false): DatabasePage {
         val (loaded, total) = suspendTransaction(database) {
             fun where() = listOfNotNull(
                 SqlText("NOT d.marked_as_deleted"),
@@ -73,20 +74,23 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
             val ids = SqlText("SELECT d.id FROM databases d WHERE ").add(where()).sql(" ORDER BY $order").page(paging).rows { it.id("id") }
             load(ids) to total
         }
-        return paging.toPage(loaded.responses(withCertificates), total)
+        return paging.toPage(loaded.responses(asAdministrator), total)
     }
 
-    /** See [list] for [withCertificates]. */
-    suspend fun read(id: UInt, withCertificates: Boolean = false): DatabaseResponse? =
-        suspendTransaction(database) { load(listOf(id)) }.responses(withCertificates).singleOrNull()
+    /** See [list] for [asAdministrator]. */
+    suspend fun read(id: UInt, asAdministrator: Boolean = false): DatabaseResponse? =
+        suspendTransaction(database) { load(listOf(id)) }.responses(asAdministrator).singleOrNull()
 
     /** The active database named [name], ignoring case. */
     suspend fun findByName(name: String): DatabaseResponse? = suspendTransaction(database) {
         val ids = SqlText("SELECT id FROM databases WHERE NOT marked_as_deleted AND LOWER(name) = LOWER(").bind(name).sql(")")
         load(ids.rows { it.id("id") })
-    }.responses(withCertificates = false).singleOrNull()
+    }.responses(asAdministrator = false).singleOrNull()
 
-    /** What [load] read, kept so that what is only worked out from it (the certificates) is done after the transaction has ended. */
+    /**
+     * What [load] read, kept so that what is only worked out from it (the certificates, whether the password opens) is done after
+     * the transaction has ended.
+     */
     private class Loaded(
         val ids: List<UInt>,
         val rows: Map<UInt, ResultRow>,
@@ -94,22 +98,32 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         val counts: Map<UInt, AssetCounts>,
         val runs: Map<UInt, SyncRunResponse>,
         val people: Map<UInt, String>,
-    ) {
-        fun responses(withCertificates: Boolean): List<DatabaseResponse> = ids.mapNotNull(rows::get).map { row ->
-            val none = emptyList<TrustedCertificate>()
-            val id = row[Databases.id].value
-            DatabaseResponse(
-                id = id,
-                assetId = assets.getValue(id),
-                name = row[Databases.name],
-                engine = row[Databases.engine],
-                createdAt = row[Databases.createdAt],
-                counts = counts[id] ?: AssetCounts(),
-                hasConnection = row[Databases.host] != null,
-                connection = row.connection(people, if (withCertificates) shownCertificates(row[Databases.trustedCertificates]) else none),
-                lastSync = runs[id],
-            )
-        }
+    )
+
+    private fun Loaded.responses(asAdministrator: Boolean): List<DatabaseResponse> = ids.mapNotNull(rows::get).map { row ->
+        val id = row[Databases.id].value
+        DatabaseResponse(
+            id = id,
+            assetId = assets.getValue(id),
+            name = row[Databases.name],
+            engine = row[Databases.engine],
+            createdAt = row[Databases.createdAt],
+            counts = counts[id] ?: AssetCounts(),
+            hasConnection = row[Databases.host] != null,
+            connection = row.connection(people, row.shownTo(asAdministrator)),
+            lastSync = runs[id],
+        )
+    }
+
+    /** What an administrator is shown beside the connection; for everybody else nothing is worked out, and nothing says. */
+    private fun ResultRow.shownTo(asAdministrator: Boolean): Shown {
+        if (!asAdministrator) return Shown()
+        val certificates = this[Databases.trustedCertificates]
+        return Shown(
+            certificates = shownCertificates(certificates),
+            passwordUnreadable = this[Databases.passwordEnc]?.let { !cipher.opens(it, account()) } ?: false,
+            certificatesUnreadable = this[Databases.tls] == TlsMode.VERIFIED && storedCertificates() == null,
+        )
     }
 
     private suspend fun load(ids: List<UInt>): Loaded {
@@ -278,7 +292,7 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
     suspend fun connectionTarget(id: UInt): Pair<DatabaseEngine, ConnectionTarget>? = suspendTransaction(database) {
         val row = Databases.selectAll().where { (Databases.id eq id) and (Databases.markedAsDeleted eq false) }.singleOrNull()
             ?: return@suspendTransaction null
-        val connection = row.connection(emptyMap(), emptyList()) ?: throw ConflictException("The database has no connection")
+        val connection = row.connection(emptyMap(), Shown()) ?: throw ConflictException("The database has no connection")
         // Only where the certificate is checked do they mean anything. Text that no longer parses is never read as "the JVM's trust":
         // the connection was meant to have trust of its own.
         val certificates = when (connection.tls) {
@@ -290,7 +304,7 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
             port = connection.port,
             databaseName = connection.databaseName,
             username = connection.username,
-            password = row.password() ?: throw ConflictException("The stored password can no longer be read: enter it again"),
+            password = row.password() ?: throw PasswordUnreadable(),
             tls = connection.tls,
             schemas = connection.schemas,
             passwordToUnverifiedServer = connection.passwordToUnverifiedServer,
@@ -368,13 +382,26 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
 }
 
 /**
- * The trusted certificates stored with a connection no longer parse (only somebody who writes the column by hand can make that so):
- * nothing is connected to, for what the connection was to trust is not known. A `409` for whoever asks, and TLS_FAILED in the run of
- * an import. Its own type, so that nothing has to read the text.
+ * The password stored with a connection can no longer be opened: it was stored for another server, account or protection than the
+ * connection has now, or with another key. Nothing is connected to. A `409` of its own type for whoever asks, and
+ * `PASSWORD_UNREADABLE` in the run of an import; its own class, so that nothing has to read the text.
  */
-class CertificatesUnreadable : ConflictException(MESSAGE) {
+class PasswordUnreadable : TypedConflictException(MESSAGE, PROBLEM_TYPE) {
+    companion object {
+        const val MESSAGE = "The stored password can no longer be read: enter it again"
+        const val PROBLEM_TYPE = "urn:hypatia:connection-password-unreadable"
+    }
+}
+
+/**
+ * The trusted certificates stored with a connection no longer parse (only somebody who writes the column by hand can make that so):
+ * nothing is connected to, for what the connection was to trust is not known. A `409` of its own type for whoever asks, and
+ * TLS_FAILED in the run of an import. Its own class, so that nothing has to read the text.
+ */
+class CertificatesUnreadable : TypedConflictException(MESSAGE, PROBLEM_TYPE) {
     companion object {
         const val MESSAGE = "The stored trusted certificates can no longer be read: enter them again"
+        const val PROBLEM_TYPE = "urn:hypatia:trusted-certificates-unreadable"
     }
 }
 
@@ -498,8 +525,17 @@ private fun UpdateBuilder<*>.connection(connection: DatabaseConnectionRequest?, 
     this[Databases.schemas] = Json.encodeToString(connection?.schemas.orEmpty())
 }
 
-/** [certificates] are what is shown of the stored ones: [shownCertificates], or none where the caller is not shown them. */
-private fun ResultRow.connection(people: Map<UInt, String>, certificates: List<TrustedCertificate>): DatabaseConnection? {
+/**
+ * What an administrator is shown of a connection beside the connection itself: [certificates] are [shownCertificates] of the stored
+ * ones, and the two flags say what no longer opens. Nothing for anybody else.
+ */
+private class Shown(
+    val certificates: List<TrustedCertificate> = emptyList(),
+    val passwordUnreadable: Boolean = false,
+    val certificatesUnreadable: Boolean = false,
+)
+
+private fun ResultRow.connection(people: Map<UInt, String>, shown: Shown): DatabaseConnection? {
     val host = this[Databases.host] ?: return null
     return DatabaseConnection(
         host = host,
@@ -510,7 +546,9 @@ private fun ResultRow.connection(people: Map<UInt, String>, certificates: List<T
         tls = checkNotNull(this[Databases.tls]),
         schemas = Json.decodeFromString<List<String>>(this[Databases.schemas]),
         passwordToUnverifiedServer = this[Databases.passwordToUnverified],
-        trustedCertificates = certificates,
+        trustedCertificates = shown.certificates,
+        passwordUnreadable = shown.passwordUnreadable,
+        trustedCertificatesUnreadable = shown.certificatesUnreadable,
         schedule = importTimes()?.run {
             ImportScheduleResponse(
                 everyHours, this@connection[Databases.importMail],

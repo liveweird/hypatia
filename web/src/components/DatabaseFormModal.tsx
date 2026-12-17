@@ -156,12 +156,27 @@ function useTrustedCertificates(stored: Database["connection"], tls: TlsMode) {
 }
 
 /** The certificates the connection trusts, pasted as PEM; what is wrong with them is said at the field, before anything is sent. */
-function TrustedCertificatesField(props: { value: string; onChange: (text: string) => void; problem: CertificateFieldProblem | null }) {
+function TrustedCertificatesField(props: {
+  value: string;
+  onChange: (text: string) => void;
+  problem: CertificateFieldProblem | null;
+  /** What is stored no longer reads: the field starts empty for that reason, which it says. */
+  storedUnreadable: boolean;
+}) {
   const { t, i18n } = useTranslation();
   return (
     <Textarea
       label={t("databases.form.trustedCertificates")}
-      description={t("databases.form.trustedCertificatesHint")}
+      description={
+        <>
+          {t("databases.form.trustedCertificatesHint")}
+          {props.storedUnreadable && (
+            <Text span display="block" c="red.8" size="xs" data-unreadable="certificates">
+              {t("databases.form.trustedCertificatesStoredUnreadable")}
+            </Text>
+          )}
+        </>
+      }
       value={props.value}
       onChange={(e) => props.onChange(e.currentTarget.value)}
       autosize
@@ -225,9 +240,19 @@ const WORD_HINTS: Partial<Record<DatabaseEngine, ParseKeys>> = {
   CLICKHOUSE: "databases.form.passwordToUnverifiedHint.CLICKHOUSE",
 };
 
+/**
+ * What is stored with the connection and no longer reads. Each is said where it is entered. With the certificates it is more: the
+ * field starts without them, and saying whom to trust anew needs the password, as the server will ask for it.
+ */
+function unreadableParts(stored: Database["connection"], tls: TlsMode) {
+  const certificates = stored?.trustedCertificatesUnreadable === true;
+  return { password: stored?.passwordUnreadable === true, certificates, certificatesAgain: certificates && tls === "VERIFIED" };
+}
+
 /** What the password field says under it: nothing is stored yet, it has to be entered again (and why), or it is kept. */
-function passwordDescriptionKey(isNew: boolean, identityChanged: boolean, demanded: boolean): ParseKeys {
+function passwordDescriptionKey(isNew: boolean, unreadable: boolean, identityChanged: boolean, demanded: boolean): ParseKeys {
   if (isNew) return "databases.form.passwordNew";
+  if (unreadable) return "databases.form.passwordUnreadable";
   if (identityChanged) return "databases.form.passwordAgain";
   return demanded ? "databases.form.passwordDemanded" : "databases.form.passwordKeep";
 }
@@ -294,7 +319,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
   const [tls, setTls] = useState<TlsMode>(stored?.tls ?? "VERIFIED");
   const [passwordToUnverified, setPasswordToUnverified] = useState(stored?.passwordToUnverifiedServer ?? false);
   const trust = useTrustedCertificates(stored, tls);
-  // The server asked for the password where the form could not tell: a stored text of certificates that no longer reads shows as none.
+  // The server asked for the password where the form could not tell.
   const [passwordDemanded, setPasswordDemanded] = useState(false);
   const [schemas, setSchemas] = useState<string[]>(stored?.schemas ?? []);
   const schedule = useScheduleFields(stored?.schedule ?? null);
@@ -312,7 +337,9 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
     passwordToUnverifiedServer: passwordToUnverified,
     certificates: trust.bodies,
   });
-  const passwordAgain = identityChanged || passwordDemanded;
+  const unreadable = unreadableParts(stored, tls);
+  const demanded = passwordDemanded || unreadable.certificatesAgain;
+  const passwordAgain = identityChanged || demanded;
   const needsPassword = withConnection && (stored === null || passwordAgain);
   const connectionValid = connectionComplete({ host, databaseName, username, portNumber, passwordMissing: needsPassword && password === "" });
   const valid =
@@ -451,7 +478,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
                   />
                   <PasswordInput
                     label={t("databases.form.password")}
-                    description={t(passwordDescriptionKey(stored === null, identityChanged, passwordDemanded))}
+                    description={t(passwordDescriptionKey(stored === null, unreadable.password, identityChanged, demanded))}
                     value={password}
                     onChange={(e) => setPassword(e.currentTarget.value)}
                     maxLength={CONNECTION_PASSWORD_MAX}
@@ -466,7 +493,12 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
                   onChange={(value) => value && setTls(value as TlsMode)}
                   allowDeselect={false}
                 />
-                {trust.shown && <TrustedCertificatesField value={trust.text} onChange={trust.edit} problem={trust.problem} />}
+                {trust.shown && <TrustedCertificatesField
+                    value={trust.text}
+                    onChange={trust.edit}
+                    problem={trust.problem}
+                    storedUnreadable={unreadable.certificates}
+                  />}
                 {unverified && (
                   <PasswordToUnverifiedSwitch
                     engine={engine}

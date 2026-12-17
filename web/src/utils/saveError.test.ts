@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import i18n from "../i18n";
 import { ApiError } from "../api/http";
-import { loadErrorMessage, saveErrorMessage } from "./saveError";
+import { loadErrorMessage, saveErrorMessage, unreadableConnectionKey } from "./saveError";
 
 const t = i18n.t;
 
@@ -30,6 +30,23 @@ describe("saveErrorMessage", () => {
   test("an unmapped status routes through the generic fallbacks when keys are omitted", () => {
     const minimal = { failed: KEYS.failed } as const;
     expect(saveErrorMessage(new ApiError(404, null), t, minimal)).toBe(t(KEYS.failed));
+  });
+});
+
+describe("unreadableConnectionKey", () => {
+  const refusal = (status: number, body: unknown) => new ApiError(status, body);
+
+  test("tells a password and certificates that can no longer be read by the type of a 409", () => {
+    expect(unreadableConnectionKey(refusal(409, { type: "urn:hypatia:connection-password-unreadable" }))).toBe("databases.error.passwordUnreadable");
+    expect(unreadableConnectionKey(refusal(409, { type: "urn:hypatia:trusted-certificates-unreadable" }))).toBe("databases.error.certificatesUnreadable");
+  });
+
+  test("never reads the words: another 409, the same words without the type, another status and a plain error are none", () => {
+    expect(unreadableConnectionKey(refusal(409, { detail: "The stored password can no longer be read: enter it again" }))).toBeNull();
+    expect(unreadableConnectionKey(refusal(409, { type: "urn:hypatia:password-not-set" }))).toBeNull();
+    expect(unreadableConnectionKey(refusal(400, { type: "urn:hypatia:connection-password-unreadable" }))).toBeNull();
+    expect(unreadableConnectionKey(refusal(409, null))).toBeNull();
+    expect(unreadableConnectionKey(new Error("urn:hypatia:connection-password-unreadable"))).toBeNull();
   });
 });
 

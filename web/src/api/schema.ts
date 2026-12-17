@@ -113,8 +113,9 @@ export interface paths {
          *     wants the password itself, with a certificate that was not checked, is `PASSWORD_WITHHELD`: nothing is sent to it
          *     unless the connection's `passwordToUnverifiedServer` says so.
          *     `409` when the database has no connection, or its stored password can no longer be read and has to be entered
-         *     again, or (with `tls` `VERIFIED`) its stored `trustedCertificates` can no longer be read: nothing is connected to and
-         *     they have to be entered again.
+         *     again (problem type `urn:hypatia:connection-password-unreadable`; audited as `database.password_unreadable`), or (with
+         *     `tls` `VERIFIED`) its stored `trustedCertificates` can no longer be read (problem type
+         *     `urn:hypatia:trusted-certificates-unreadable`): nothing is connected to and they have to be entered again.
          */
         post: operations["testDatabaseConnection"];
         delete?: never;
@@ -144,7 +145,9 @@ export interface paths {
          *     database's system catalog only, never a table's rows. `preview: true` computes the changes and applies none.
          *     Metadata entered in Hypatia is never changed by an import: what disappeared from the database is marked
          *     removed and keeps its metadata, and a renamed table or column keeps it too. `409` when the database has
-         *     no connection, its stored password can no longer be read, its stored `trustedCertificates` can no longer be read (with
+         *     no connection, its stored password can no longer be read (problem type `urn:hypatia:connection-password-unreadable`;
+         *     audited as `database.password_unreadable`; a run that only finds that out later ends as `PASSWORD_UNREADABLE`), its
+         *     stored `trustedCertificates` can no longer be read (problem type `urn:hypatia:trusted-certificates-unreadable`, with
          *     `tls` `VERIFIED`; a run that only finds that out later ends as `TLS_FAILED`), or an import of it is already running.
          */
         post: operations["startSync"];
@@ -1459,15 +1462,17 @@ export interface components {
          *     address has to be among its alternative names) and `CERTIFICATE_EXPIRED` (a certificate the server presents, or one that was
          *     given for the connection to vouch for it, has expired or is not valid yet; the dates of an authority that only the JVM trusts
          *     are not looked at). Nothing is sent to a server whose certificate was refused. `TLS_FAILED` is every other failure to set
-         *     up the encrypted connection.
+         *     up the encrypted connection. `PASSWORD_UNREADABLE`: the stored password can no longer be opened (it was stored for another
+         *     server, account or protection than the connection has now, or with another key) and has to be entered again; nothing
+         *     was connected to.
          * @enum {string}
          */
-        ConnectionProblem: "UNREACHABLE" | "TLS_FAILED" | "CERTIFICATE_NOT_TRUSTED" | "CERTIFICATE_OTHER_HOST" | "CERTIFICATE_EXPIRED" | "PASSWORD_WITHHELD" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "INTERRUPTED" | "FAILED";
+        ConnectionProblem: "UNREACHABLE" | "TLS_FAILED" | "CERTIFICATE_NOT_TRUSTED" | "CERTIFICATE_OTHER_HOST" | "CERTIFICATE_EXPIRED" | "PASSWORD_WITHHELD" | "PASSWORD_UNREADABLE" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "INTERRUPTED" | "FAILED";
         /**
          * @description `ConnectionProblem`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.
          * @enum {string|null}
          */
-        ConnectionProblemOrNull: "UNREACHABLE" | "TLS_FAILED" | "CERTIFICATE_NOT_TRUSTED" | "CERTIFICATE_OTHER_HOST" | "CERTIFICATE_EXPIRED" | "PASSWORD_WITHHELD" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "INTERRUPTED" | "FAILED" | null;
+        ConnectionProblemOrNull: "UNREACHABLE" | "TLS_FAILED" | "CERTIFICATE_NOT_TRUSTED" | "CERTIFICATE_OTHER_HOST" | "CERTIFICATE_EXPIRED" | "PASSWORD_WITHHELD" | "PASSWORD_UNREADABLE" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "INTERRUPTED" | "FAILED" | null;
         DatabaseConnectionRequest: {
             /** @description A host name or an IP address. */
             host: string;
@@ -1573,11 +1578,23 @@ export interface components {
             passwordToUnverifiedServer: boolean;
             /**
              * @description The certificates stored with the connection (none unless `tls` is `VERIFIED`), in the order they were given. A stored text
-             *     that can no longer be read, or a certificate in it that cannot be shown, shows as an empty list: the connection test and an
-             *     import say what is wrong with it (`409`), and saving the connection anew with or without certificates asks for the
-             *     password.
+             *     that can no longer be read, or a certificate in it that cannot be shown, shows as an empty list: see
+             *     `trustedCertificatesUnreadable` for the first, and the connection test and an import say what is wrong with it (`409`);
+             *     saving the connection anew with or without certificates asks for the password.
              */
             trustedCertificates: components["schemas"]["TrustedCertificate"][];
+            /**
+             * @description A password is stored (`hasPassword`) but can no longer be opened: it was stored for another server, account or protection
+             *     than the connection has now, or with another key. The connection cannot be used until the password is entered again;
+             *     renaming it and changing its schedule stay possible.
+             */
+            passwordUnreadable: boolean;
+            /**
+             * @description With `tls` `VERIFIED`, the stored `trustedCertificates` are text that can no longer be read, so the list above is empty
+             *     although the connection was meant to have certificates of its own: it is not the installation's own that decide.
+             *     The connection cannot be used until the certificates are entered again, which also needs the password.
+             */
+            trustedCertificatesUnreadable: boolean;
         };
         TrustedCertificate: {
             /** @description The certificate as Hypatia stores it; send it back to keep it. */

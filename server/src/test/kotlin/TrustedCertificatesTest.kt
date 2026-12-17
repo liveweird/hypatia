@@ -544,11 +544,11 @@ class TrustedCertificatesTest {
         val db = admin.addDatabase(connection = verified.trusting(trusted))
         val fingerprints = listOf(trusted.fingerprint())
         val byName = PageRequest(1, 50, listOf(SortField("name", descending = false)))
-        val shown = checkNotNull(checkNotNull(service.read(db.id, withCertificates = true)).connection).trustedCertificates
+        val shown = checkNotNull(checkNotNull(service.read(db.id, asAdministrator = true)).connection).trustedCertificates
         assertEquals(fingerprints, shown.map { it.sha256 })
         assertEquals(emptyList(), checkNotNull(checkNotNull(service.read(db.id)).connection).trustedCertificates)
         val listed = { page: DatabasePage -> page.items.single { it.id == db.id }.connection?.trustedCertificates?.map { it.sha256 } }
-        assertEquals(fingerprints, listed(service.list(db.name, null, byName, withCertificates = true)))
+        assertEquals(fingerprints, listed(service.list(db.name, null, byName, asAdministrator = true)))
         assertEquals(emptyList(), listed(service.list(db.name, null, byName)))
         assertEquals(emptyList(), checkNotNull(checkNotNull(service.findByName(db.name)).connection).trustedCertificates)
     }

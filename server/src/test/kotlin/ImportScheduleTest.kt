@@ -229,8 +229,8 @@ class ImportScheduleTest {
             ImportSchedule(other, strange, ImportNotices(UserService(database), post, null)).runDue(checkNotNull(next(id)))
         }
         val run = runs(id).single()
-        assertEquals(ConnectionProblem.AUTHENTICATION_FAILED, run.problem)
-        assertContains(run.problemDetail.orEmpty(), "enter it again")
+        assertEquals(ConnectionProblem.PASSWORD_UNREADABLE, run.problem, "said as what it is, not as a server that refused it")
+        assertNull(run.problemDetail, "the code says it, and the page has the words")
     }
 
     @Test

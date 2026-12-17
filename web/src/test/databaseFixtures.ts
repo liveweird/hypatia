@@ -79,6 +79,8 @@ export function database(overrides: Partial<Database> = {}): Database {
       schedule: null,
       passwordToUnverifiedServer: false,
       trustedCertificates: [],
+      passwordUnreadable: false,
+      trustedCertificatesUnreadable: false,
     },
     lastSync: syncRun(),
     ...overrides,

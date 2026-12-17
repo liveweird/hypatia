@@ -47,6 +47,56 @@ describe("DatabaseFormModal on edit", () => {
     expect(sent()?.engine).toBe("POSTGRESQL");
   });
 
+  describe("what is stored and can no longer be read", () => {
+    const readable = database();
+    const withFlags = (flags: { passwordUnreadable?: boolean; trustedCertificatesUnreadable?: boolean }) => ({
+      ...readable,
+      connection: { ...readable.connection!, ...flags },
+    });
+
+    test("a password that cannot be opened is said under the field, and a rename is still possible without it", async () => {
+      const { sent } = setup(undefined, withFlags({ passwordUnreadable: true }));
+      const user = userEvent.setup();
+      expect(await screen.findByText("Hypatia can no longer read the stored password. Enter it again; until then this connection cannot be used.")).toBeInTheDocument();
+      expect(screen.queryByText("Leave empty to keep the stored password.")).not.toBeInTheDocument();
+      const name = screen.getByRole("textbox", { name: /^Name/ });
+      await user.clear(name);
+      await user.type(name, "ledger");
+      expect(screen.getByLabelText(/^Password/)).not.toBeRequired();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(sent()).not.toBeNull());
+      expect(sent()?.name).toBe("ledger");
+      expect((sent()?.connection as Record<string, unknown>).password).toBeUndefined();
+    });
+
+    test("a password that opens says nothing of it", async () => {
+      setup(undefined, readable);
+      expect(await screen.findByText("Leave empty to keep the stored password.")).toBeInTheDocument();
+      expect(screen.queryByText(/can no longer read/)).not.toBeInTheDocument();
+    });
+
+    test("certificates that cannot be read are said at their field, and saving needs the password, as the server will ask for it", async () => {
+      const { sent } = setup(undefined, withFlags({ trustedCertificatesUnreadable: true }));
+      const user = userEvent.setup();
+      expect(await screen.findByText(/Hypatia can no longer read the certificates stored with this connection, so this field starts empty/)).toBeInTheDocument();
+      expect(screen.getByRole("textbox", { name: /^Trusted certificates/ })).toHaveValue("");
+      expect(screen.getByText(/Hypatia cannot tell whether whom the connection trusts has changed/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(sent()).toBeNull();
+      await user.type(screen.getByLabelText(/^Password/), "new-secret");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(sent()).not.toBeNull());
+      expect(sent()?.connection).toMatchObject({ password: "new-secret" });
+    });
+
+    test("where the certificate is not checked there is no field to say it at, and no password to ask for", async () => {
+      setup(undefined, { ...withFlags({ trustedCertificatesUnreadable: true }), connection: { ...withFlags({}).connection!, tls: "REQUIRED" } });
+      await screen.findByLabelText(/^Host/);
+      expect(screen.queryByText(/Hypatia can no longer read the certificates/)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    });
+  });
+
   test("asks for the password again once the host changes", async () => {
     const { sent } = setup();
     const user = userEvent.setup();

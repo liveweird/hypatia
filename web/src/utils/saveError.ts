@@ -49,6 +49,17 @@ export function isImportRunningConflict(err: unknown): boolean {
   return err instanceof ApiError && err.status === 409 && (err.detail?.toLowerCase().includes("import") ?? false);
 }
 
+const PASSWORD_UNREADABLE_TYPE = "urn:hypatia:connection-password-unreadable";
+const CERTIFICATES_UNREADABLE_TYPE = "urn:hypatia:trusted-certificates-unreadable";
+
+/** The sentence for a `409` that says that what is stored with a connection can no longer be read, told by its type and not by its words; null for any other. */
+export function unreadableConnectionKey(err: unknown): ParseKeys | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  if (err.type === PASSWORD_UNREADABLE_TYPE) return "databases.error.passwordUnreadable";
+  if (err.type === CERTIFICATES_UNREADABLE_TYPE) return "databases.error.certificatesUnreadable";
+  return null;
+}
+
 /** The list-load counterpart: status-tagged for ApiErrors, generic otherwise. */
 export function loadErrorMessage(err: unknown, t: TFunction): string {
   if (err instanceof ApiError) return t("common.error.loadFailedStatus", { status: err.status });

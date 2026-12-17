@@ -6,6 +6,7 @@ import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.authz.requireAdmin
 import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.catalog.DatabasesResource
+import ch.nokillswit.catalog.auditedWhenUnreadable
 import ch.nokillswit.infra.paging.SortField
 import ch.nokillswit.infra.paging.parsePaging
 import io.ktor.http.HttpHeaders
@@ -34,7 +35,9 @@ fun Application.configureSyncRoutes() {
                 val caller = call.caller()
                 requireAdmin(caller)
                 val request = call.receive<SyncRequest>()
-                val run = sync.start(route.parent.id, request.preview, caller.userId).orNotFound("Database")
+                val run = auditedWhenUnreadable(caller.userId, route.parent.id) {
+                    sync.start(route.parent.id, request.preview, caller.userId)
+                }.orNotFound("Database")
                 auditImport(caller.userId, run)
                 call.response.header(
                     HttpHeaders.Location,

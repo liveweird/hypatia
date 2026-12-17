@@ -32,7 +32,7 @@ open class ConflictException(message: String = "Conflict") : RuntimeException(me
  * `urn:hypatia:...` the route's contract lists (`plugins/ErrorHandling.kt` renders it). A [ConflictException] subclass, so an
  * unregistered handler would still render a plain 409.
  */
-class TypedConflictException(message: String, val problemType: String) : ConflictException(message)
+open class TypedConflictException(message: String, val problemType: String) : ConflictException(message)
 
 /**
  * A passwordless account (SSO-only) asked to change its own password, which presupposes a
