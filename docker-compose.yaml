@@ -58,6 +58,8 @@ services:
       # Set your own (`openssl rand -hex 32`) for any real deployment and keep it - losing it means
       # re-entering every connection password.
       DATA_ENCRYPTION_KEY: "${DATA_ENCRYPTION_KEY:-1d1bec6ec2a4695f8cfd0ec5fa84c3ba226ba73ceff6e24dd20fb9f12a819184}"
+      # Only during a rotation: the key the stored passwords were encrypted with before, removed again after the start that rewrote them.
+      DATA_ENCRYPTION_KEY_PREVIOUS: "${DATA_ENCRYPTION_KEY_PREVIOUS:-}"
       # Bundled-demo signing key so tokens can't be forged with the placeholder "secret".
       # It is committed to the repo and therefore BURNED: production mode refuses to start
       # with it. Set your own (e.g. `openssl rand -hex 32`) for any real deployment.

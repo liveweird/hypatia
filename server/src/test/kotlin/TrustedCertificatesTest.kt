@@ -7,6 +7,7 @@ import ch.nokillswit.catalog.DatabasePage
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.DatabaseServiceKey
+import ch.nokillswit.catalog.PasswordUnreadable
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.catalog.shownCertificates
 import ch.nokillswit.catalog.trustedCertificatesToKeep
@@ -362,10 +363,11 @@ class TrustedCertificatesTest {
         withAuditCapture { audit ->
             for ((what, change) in cases) {
                 val db = admin.addDatabase(connection = change.stored)
-                val before = checkNotNull(storedPassword(db.id))
                 val response = admin.replace(db, change.wanted.copy(password = null))
                 assertEquals(HttpStatusCode.NoContent, response.status, "$what: ${response.bodyAsText()}")
-                assertEquals(before, storedPassword(db.id), "$what: the stored password is the one that was kept")
+                assertTrue(storedPassword(db.id) != null, "$what: the stored password is the one that was kept")
+                val shown = checkNotNull(admin.get("/api/v1/databases/${db.id}").body<DatabaseResponse>().connection)
+                assertFalse(shown.passwordUnreadable, "$what: it still opens")
                 assertNotNull(audit.awaitEvent { it.message == "database.updated" && it.hasKeyValue("databaseId", db.id.toLong()) }, what)
                 assertTrue(
                     audit.events.none { it.message == "database.password_not_kept" && it.hasKeyValue("databaseId", db.id.toLong()) },
@@ -678,9 +680,12 @@ class TrustedCertificatesTest {
         for (tls in listOf(TlsMode.REQUIRED, TlsMode.DISABLED)) {
             val db = admin.addDatabase(connection = verified.copy(tls = tls))
             writeStored(db.id, "garbage")
-            val target = checkNotNull(service.connectionTarget(db.id)).second
-            assertEquals(emptyList(), target.trustedCertificates, "$tls")
-            assertEquals(HttpStatusCode.OK, admin.get("/api/v1/databases/${db.id}").status)
+            // They are not judged: no word of certificates. But the password is sealed with them as they are stored, so it is
+            // what no longer opens, and that is what is said.
+            assertFailsWith<PasswordUnreadable> { service.connectionTarget(db.id) }
+            val shown = checkNotNull(admin.get("/api/v1/databases/${db.id}").body<DatabaseResponse>().connection)
+            assertFalse(shown.trustedCertificatesUnreadable, "$tls")
+            assertTrue(shown.passwordUnreadable, "$tls")
         }
         val db = admin.addDatabase(connection = verified)
         writeStored(db.id, "garbage")

@@ -100,9 +100,23 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         val people: Map<UInt, String>,
     )
 
-    private fun Loaded.responses(asAdministrator: Boolean): List<DatabaseResponse> = ids.mapNotNull(rows::get).map { row ->
+    /**
+     * A row whose engine or TLS mode is none of ours (written past this service) cannot be told as a database at all. It is left out,
+     * so that one such row does not make the list, or a read of any other, an error, and the log names it, because only SQL repairs
+     * it; using it is a `409` as for any password that cannot be read.
+     */
+    private fun Loaded.responses(asAdministrator: Boolean): List<DatabaseResponse> = ids.mapNotNull(rows::get).mapNotNull { row ->
+        try {
+            shown(row, asAdministrator)
+        } catch (_: IllegalStateException) { // Exposed: a text that is no value of the enumeration; its message holds that text
+            logger.warn("Database {} is left out: its row was damaged outside the app", row[Databases.id].value)
+            null
+        }
+    }
+
+    private fun Loaded.shown(row: ResultRow, asAdministrator: Boolean): DatabaseResponse {
         val id = row[Databases.id].value
-        DatabaseResponse(
+        return DatabaseResponse(
             id = id,
             assetId = assets.getValue(id),
             name = row[Databases.name],
@@ -121,7 +135,7 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         val certificates = this[Databases.trustedCertificates]
         return Shown(
             certificates = shownCertificates(certificates),
-            passwordUnreadable = this[Databases.passwordEnc]?.let { !cipher.opens(it, account()) } ?: false,
+            passwordUnreadable = this[Databases.host] != null && !passwordOpens(),
             certificatesUnreadable = this[Databases.tls] == TlsMode.VERIFIED && storedCertificates() == null,
         )
     }
@@ -156,7 +170,7 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
                 it[engine] = request.engine
                 it[Databases.createdBy] = createdBy
                 it[createdAt] = now
-                it.connection(request.connection, request.connection?.run { encrypted(checkNotNull(password)) })
+                it.connection(request.connection, request.connection?.run { encrypted(request.engine, checkNotNull(password)) })
                 val schedule = request.connection?.schedule
                 it.schedule(schedule, createdBy, schedule?.let { wanted -> plannedImportTimes(wanted, null, now) })
             }[Databases.id].value
@@ -187,7 +201,8 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
             val scheduledBy = administrators(listOfNotNull(stored[Databases.importSetBy]?.value)).keys.singleOrNull()
             val schedule = request.connection?.schedule
             val times = schedule?.let { plannedImportTimes(it, stored.importTimes(), System.currentTimeMillis()) }
-            val change = ProtectionChange.of(stored, request.connection)
+            val unreadable = stored.host() && !stored.passwordOpens()
+            val change = ProtectionChange.of(stored, request.connection, storedPasswordUnreadable = unreadable)
             Databases.update({ Databases.id eq id }) {
                 it[name] = request.name
                 it.connection(request.connection, passwordEnc)
@@ -221,7 +236,11 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
      * server of their own, listen on the way, or ask for the password as it is, and read it there.
      */
     private fun passwordFor(wanted: DatabaseConnectionRequest, stored: ResultRow): String {
-        wanted.password?.let { return wanted.encrypted(it) }
+        wanted.password?.let { return wanted.encrypted(stored[Databases.engine], it) }
+        // A password that does not open by the row as it is, but opens under exactly the settings that are sent, was stored for
+        // them: the row was changed past this service and is set back. It goes where it was entered for, so it is kept as it is.
+        val enc = stored[Databases.passwordEnc]
+        if (enc != null && !stored.passwordOpens() && cipher.opens(enc, wanted.sealed(stored[Databases.engine]))) return enc
         val reasons = buildList {
             val samePlace = stored[Databases.host] == wanted.host && stored[Databases.port] == wanted.port &&
                 stored[Databases.username] == wanted.username
@@ -232,7 +251,24 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         }
         // Nothing was refused where no password was stored: there is nothing that could have been kept.
         val kept = stored[Databases.passwordEnc] ?: throw BadRequestException(PasswordNotKept.MESSAGE)
-        return kept.takeIf { reasons.isEmpty() } ?: throw PasswordNotKept(reasons)
+        if (reasons.isNotEmpty()) throw PasswordNotKept(reasons)
+        return sealedAnew(kept, stored, wanted)
+    }
+
+    /**
+     * The password that stays, under the seal of the connection as it will be stored. Where nothing under the seal changes it is
+     * kept as it is, byte for byte, whether it can be read or not (a rename must not need the password). Where something does, and it
+     * is a change that sends the password nowhere it could not go (more TLS, the permission off, one of several certificates less),
+     * it is opened with the seal it was stored under and sealed with the new one. A password that cannot be opened has nobody to
+     * vouch for it, and is asked for again.
+     */
+    private fun sealedAnew(kept: String, stored: ResultRow, wanted: DatabaseConnectionRequest): String {
+        val engine = stored[Databases.engine]
+        val now = wanted.sealed(engine)
+        val was = stored.seal()
+        if (was == now) return kept
+        val plain = was?.let { openOrNull(kept, it) } ?: throw PasswordNotKept(listOf(PasswordNotKept.UNREADABLE))
+        return cipher.encrypt(plain, now)
     }
 
     /**
@@ -249,7 +285,14 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         return now.any { it !in was } || (now.isEmpty() && was.isNotEmpty())
     }
 
-    private fun DatabaseConnectionRequest.encrypted(password: String) = cipher.encrypt(password, account(host, port, username))
+    private fun DatabaseConnectionRequest.encrypted(engine: DatabaseEngine, password: String) = cipher.encrypt(password, sealed(engine))
+
+    /** What the password of this connection is sealed with ([PasswordSeal]); a `400` for settings that cannot be part of a seal. */
+    private fun DatabaseConnectionRequest.sealed(engine: DatabaseEngine): String = try {
+        PasswordSeal.of(engine, host, port, username, tls, passwordToUnverifiedServer, trustedCertificates)
+    } catch (_: SealRefused) {
+        throw BadRequestException(NOT_SEALABLE)
+    }
 
     private fun DatabaseConnectionRequest.leadsElsewhere(stored: ResultRow) =
         stored[Databases.host] != host || stored[Databases.port] != port || stored[Databases.databaseName] != databaseName
@@ -292,6 +335,8 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
     suspend fun connectionTarget(id: UInt): Pair<DatabaseEngine, ConnectionTarget>? = suspendTransaction(database) {
         val row = Databases.selectAll().where { (Databases.id eq id) and (Databases.markedAsDeleted eq false) }.singleOrNull()
             ?: return@suspendTransaction null
+        // Settings that cannot be part of a seal (an engine or a TLS mode nobody knows, a line break) are a password that cannot be read.
+        if (row[Databases.host] != null && row.seal() == null) throw PasswordUnreadable()
         val connection = row.connection(emptyMap(), Shown()) ?: throw ConflictException("The database has no connection")
         // Only where the certificate is checked do they mean anything. Text that no longer parses is never read as "the JVM's trust":
         // the connection was meant to have trust of its own.
@@ -350,9 +395,18 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         }
     }
 
-    /** Null when neither key opens it, or when the server or account beside it was changed past this service. */
-    private fun ResultRow.password(): String? = try {
-        cipher.decrypt(checkNotNull(this[Databases.passwordEnc]), account())
+    /**
+     * Null when neither key opens it, or when anything it is sealed with was changed past this service. Opened by the seal and by
+     * nothing else: a password stored before there was a seal does not open at all.
+     */
+    private fun ResultRow.password(): String? = seal()?.let { seal -> this[Databases.passwordEnc]?.let { openOrNull(it, seal) } }
+
+    /** Whether the stored password opens by the row as it is; without making a `String` of it. A connection without one does not. */
+    private fun ResultRow.passwordOpens(): Boolean =
+        this[Databases.passwordEnc]?.let { enc -> seal()?.let { cipher.opens(enc, it) } } == true
+
+    private fun openOrNull(value: String, context: String): String? = try {
+        cipher.decrypt(value, context)
     } catch (_: GeneralSecurityException) {
         null
     } catch (_: IllegalArgumentException) { // not an envelope at all
@@ -360,24 +414,33 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
     }
 
     /**
-     * Re-encrypts every stored password under the current key; run at boot while a previous key is configured. One that cannot be
-     * read is left as it is and returned among the unreadable: somebody has to enter it again, which needs an app that starts.
+     * Run at every start. Looks at every stored password and says which do not open: one stored by an older version, for other
+     * settings than the row has now (it is sealed with them, `PasswordSeal`) or with another key. They are left as they are, so that
+     * the right key or settings may come back, and are the ids in [SettledPasswords.unreadable]; somebody has to enter them again, which
+     * needs an app that starts, so none of them ever stops a start. With [rewrite] (a previous key is configured) every one that
+     * opens is also written again under the current key; the rows are locked in the order of their ids for that, so that a save by
+     * another instance in the middle of it is read as it is after it and not before (a password is only ever sealed with the settings
+     * of the row it is written into), and what is counted is what the update really changed.
      */
-    suspend fun reencryptPasswords(): ReencryptedPasswords = suspendTransaction(database) {
-        val stored = Databases.selectAll().where { Databases.passwordEnc.isNotNull() }.toList()
+    suspend fun settlePasswords(rewrite: Boolean): SettledPasswords = suspendTransaction(database) {
+        // A deleted database has no password; one put there by hand is not carried to a new key.
+        val query = Databases.selectAll().where { Databases.passwordEnc.isNotNull() and (Databases.markedAsDeleted eq false) }
+            .orderBy(Databases.id)
+        val stored = (if (rewrite) query.forUpdate() else query).toList()
         val unreadable = ArrayList<UInt>()
+        var rewritten = 0
         for (row in stored) {
-            val id = row[Databases.id].value
-            val password = row.password()
-            if (password == null) {
-                unreadable += id
-                continue
-            }
-            Databases.update({ (Databases.id eq id) and (Databases.passwordEnc eq row[Databases.passwordEnc]) }) {
-                it[passwordEnc] = cipher.encrypt(password, row.account())
-            }
+            if (!row.passwordOpens()) unreadable += row[Databases.id].value else if (rewrite) rewritten += row.rewritePassword()
         }
-        ReencryptedPasswords(stored.size - unreadable.size, unreadable)
+        SettledPasswords(rewritten, unreadable)
+    }
+
+    private suspend fun ResultRow.rewritePassword(): Int {
+        val enc = this[Databases.passwordEnc]
+        val sealed = cipher.encrypt(checkNotNull(password()), checkNotNull(seal()))
+        return Databases.update({ (Databases.id eq this@rewritePassword[Databases.id]) and (Databases.passwordEnc eq enc) }) {
+            it[passwordEnc] = sealed
+        }
     }
 }
 
@@ -407,17 +470,21 @@ class CertificatesUnreadable : TypedConflictException(MESSAGE, PROBLEM_TYPE) {
 
 /**
  * An update that could not keep the stored password: it would have gone to another place, with less protection, or to a server that
- * is not verified. Says why (never where or to whom), for the audit trail.
+ * is not verified, or it cannot be opened and so cannot be sealed anew for what changes. Says why (never where or to whom), for the
+ * audit trail.
  */
 class PasswordNotKept(val reasons: List<String>) :
-    BadRequestException(MESSAGE) {
+    BadRequestException(if (reasons == listOf(UNREADABLE)) UNREADABLE_MESSAGE else MESSAGE) {
     companion object {
+        /** Fixed words for a password that cannot be opened, so that the form's rule for asking again is what it says. */
+        const val UNREADABLE_MESSAGE = "password is required: the stored one can no longer be read"
         const val MESSAGE = "password is required when the host, the port or the username changes, TLS is weakened, " +
             "sending the password to an unverified server is switched on, or a trusted certificate is added or the last one removed"
         const val PLACE = "place"
         const val TLS_WEAKER = "tls_weaker"
         const val PERMISSION_ON = "permission_on"
         const val TRUST_CHANGED = "trust_changed"
+        const val UNREADABLE = "unreadable"
     }
 }
 
@@ -432,9 +499,15 @@ class ProtectionChange(
     val trustAdded: List<String> = emptyList(),
     val trustRemoved: List<String> = emptyList(),
     val trustUnreadable: Boolean = false,
+    /** The TLS mode the connection ends as, said whether or not it changed: where the next password is going. */
+    val tlsNow: String = NO_CONNECTION,
+    /** Whether the request carried a password, which is what is then sealed with the settings it brings. */
+    val passwordEntered: Boolean = false,
+    /** Whether the stored one could not be read before the request: what the password entered over it was entered for. */
+    val storedPasswordUnreadable: Boolean = false,
 ) {
     companion object {
-        internal fun of(stored: ResultRow, wanted: DatabaseConnectionRequest?): ProtectionChange {
+        internal fun of(stored: ResultRow, wanted: DatabaseConnectionRequest?, storedPasswordUnreadable: Boolean): ProtectionChange {
             val from = stored[Databases.tls]?.name ?: NO_CONNECTION
             val to = wanted?.tls?.name ?: NO_CONNECTION
             val before = stored[Databases.passwordToUnverified]
@@ -449,15 +522,24 @@ class ProtectionChange(
                 trustAdded = now.filter { it !in was },
                 trustRemoved = was.filter { it !in now },
                 trustUnreadable = wasOrNull == null,
+                tlsNow = to,
+                passwordEntered = wanted?.password != null,
+                storedPasswordUnreadable = storedPasswordUnreadable,
             )
         }
 
-        private const val NO_CONNECTION = "NONE"
     }
 }
 
-/** [unreadable] are the ids of the databases whose password has to be entered again. */
-class ReencryptedPasswords(val count: Int, val unreadable: List<UInt>)
+private const val NO_CONNECTION = "NONE"
+
+private fun ResultRow.host() = this[Databases.host] != null
+
+/** Said for settings that cannot be part of a seal (a line break, text that is not text), whichever they are. */
+private const val NOT_SEALABLE = "host and username must be text without line breaks"
+
+/** What a start did to the stored passwords: how many it wrote again under the current key, and the ids of those that do not open. */
+class SettledPasswords(val rewritten: Int, val unreadable: List<UInt>)
 
 /** An import a schedule asks for, in the name of [setBy]. [tellFailure]: they want mail and do not know yet that it fails. */
 internal class DueImport(val databaseId: UInt, val databaseName: String, val setBy: UInt, val mail: Boolean, val tellFailure: Boolean)
@@ -508,10 +590,25 @@ private fun ResultRow.storedCertificates(): List<X509Certificate>? {
 }
 
 
-private fun ResultRow.account() = account(this[Databases.host], this[Databases.port], this[Databases.username])
-
-/** What a stored password belongs to, and the only place its ciphertext opens ([FieldCipher]). */
-private fun account(host: String?, port: Int?, username: String?) = "$host\n$port\n$username"
+/**
+ * What the stored password is sealed with ([PasswordSeal]), as the row says now; null for a row that has no connection to seal it
+ * with, or settings that cannot be part of a seal (somebody wrote them past this service).
+ */
+private fun ResultRow.seal(): String? = try {
+    PasswordSeal.of(
+        this[Databases.engine],
+        this[Databases.host] ?: return null,
+        this[Databases.port] ?: return null,
+        this[Databases.username] ?: return null,
+        this[Databases.tls] ?: return null,
+        this[Databases.passwordToUnverified],
+        this[Databases.trustedCertificates],
+    )
+} catch (_: SealRefused) {
+    null
+} catch (_: IllegalStateException) { // Exposed: an engine or a TLS mode that is no value of the enumeration
+    null
+}
 
 private fun UpdateBuilder<*>.connection(connection: DatabaseConnectionRequest?, passwordEnc: String?) {
     this[Databases.host] = connection?.host

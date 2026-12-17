@@ -109,7 +109,9 @@ security:
   encryption:
     key: "$DATA_ENCRYPTION_KEY:74cac6cd39265bc2856fe7bdd43e638908908fef21f129ba2237f394b7064bd9"
     # Decrypt-only fallback for key rotation: set the OLD key here and the new one above, boot once (every stored password is
-    # re-encrypted under the new key), then remove it.
+    # re-encrypted under the new key), then remove it. It opens only what was stored with the same settings of the connection (a
+    # password is sealed with its engine, host, port, user, TLS and certificates): what an older version stored without that does
+    # not open under any key, and is entered again; every start says how many do not.
     previousKey: "$DATA_ENCRYPTION_KEY_PREVIOUS:"
 
 jwt:

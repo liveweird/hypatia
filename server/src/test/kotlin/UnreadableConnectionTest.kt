@@ -211,7 +211,9 @@ class UnreadableConnectionTest {
             val shown = assertNotNull(admin.shown(db.id))
             assertEquals(emptyList(), shown.trustedCertificates, "shown as none")
             assertTrue(shown.trustedCertificatesUnreadable, "and it is said that none is not what was stored")
-            assertFalse(shown.passwordUnreadable, "the password is another thing")
+            // The password is sealed with the certificates as they are stored, so it no longer opens either; the connection says
+            // what is wrong with the certificates first, which is what an administrator can mend.
+            assertTrue(shown.passwordUnreadable)
             admin.refusedWith(
                 admin.post("/api/v1/databases/${db.id}/connection-test"),
                 CertificatesUnreadable.PROBLEM_TYPE,
@@ -255,7 +257,9 @@ class UnreadableConnectionTest {
                 for (event in events) {
                     assertTrue(event.hasKeyValue("byUserId", adminId.toLong()))
                     assertTrue(event.hasKeyValue("databaseId", db.id.toLong()))
-                    assertEquals(setOf("byUserId", "databaseId"), event.keyValuePairs.orEmpty().map { it.key }.toSet(), "nothing else")
+                    assertTrue(event.hasKeyValue("reason", "password"))
+                    val keys = event.keyValuePairs.orEmpty().map { it.key }.toSet()
+                    assertEquals(setOf("byUserId", "databaseId", "reason"), keys, "nothing else")
                 }
                 val everything = audit.events.joinToString("\n") { event ->
                     event.formattedMessage + event.keyValuePairs.orEmpty().joinToString(" ") { pair -> "${pair.key}=${pair.value}" }
@@ -266,7 +270,7 @@ class UnreadableConnectionTest {
         }
 
     private suspend fun awaitUnreadable(audit: LogCapture, wanted: Int): List<ch.qos.logback.classic.spi.ILoggingEvent> {
-        fun seen() = audit.events.filter { it.message == "database.password_unreadable" }
+        fun seen() = audit.events.filter { it.message == "database.connection_unreadable" }
         audit.awaitEvent { seen().size >= wanted }
         return seen()
     }

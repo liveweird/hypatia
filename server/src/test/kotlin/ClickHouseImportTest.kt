@@ -10,6 +10,7 @@ import ch.nokillswit.catalog.LinkList
 import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.connectors.ConnectionProblem
+import ch.nokillswit.infra.crypto.FieldCipher
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.sync.SyncStatus
 import io.ktor.client.call.body
@@ -176,24 +177,36 @@ class ClickHouseImportTest {
 
     @Test
     fun `a ClickHouse without the word is tested and imported without a single request, and says why`() = testApplication {
-        usePostgresTestcontainer()
+        val key = strongEncryptionKey()
+        configureApp("security.encryption.key" to key)
+        startApplication()
         val admin = catalogAdmin()
         ClickHouseStub().use { stub ->
             val db = admin.addDatabase(
                 engine = DatabaseEngine.CLICKHOUSE,
                 connection = clickHouseTo("127.0.0.1", stub.port, "shop", "reader", "ch-secret"),
             )
-            // As V14 left a connection that was there before the word: encrypted or not, but no word.
+            // As V14 left a connection that was there before the word: no word, with a password that was stored for exactly that
+            // (the permission is part of what the password is sealed with, so it is sealed again for what the row says now).
+            val sealedForNoWord = FieldCipher(key).encrypt("ch-secret", "v2\nCLICKHOUSE\n127.0.0.1\n${stub.port}\nreader\nDISABLED\n0\n")
             suspendTransaction(sharedDatabaseForTests()) {
-                SqlText("UPDATE databases SET password_to_unverified = FALSE WHERE id = ").bind(db.id).execute()
+                SqlText("UPDATE databases SET password_to_unverified = FALSE, password_enc = ").bind(sealedForNoWord)
+                    .sql(" WHERE id = ").bind(db.id).execute()
             }
 
-            val test = admin.connectionTest(db.id)
-            assertEquals(ConnectionProblem.PASSWORD_WITHHELD, test.problem)
-            val run = admin.importOverConnection(db.id).run
-            assertEquals(SyncStatus.FAILED, run.status)
-            assertEquals(ConnectionProblem.PASSWORD_WITHHELD, run.problem)
-            assertEquals(emptyList(), stub.queries.toList(), "a request was sent to a server that may not have the password")
+            try {
+                val test = admin.connectionTest(db.id)
+                assertEquals(ConnectionProblem.PASSWORD_WITHHELD, test.problem)
+                val run = admin.importOverConnection(db.id).run
+                assertEquals(SyncStatus.FAILED, run.status)
+                assertEquals(ConnectionProblem.PASSWORD_WITHHELD, run.problem)
+                assertEquals(emptyList(), stub.queries.toList(), "a request was sent to a server that may not have the password")
+            } finally {
+                // The shared database outlives this test, and a password under a key that is gone is a warning at every later start.
+                suspendTransaction(sharedDatabaseForTests()) {
+                    SqlText("UPDATE databases SET password_enc = NULL WHERE id = ").bind(db.id).execute()
+                }
+            }
         }
     }
 }

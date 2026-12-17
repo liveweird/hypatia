@@ -20,12 +20,13 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   typed, so reading its columns takes a real SQL parser.
 - [new] **Computed columns of recursive queries.** What the further rounds of a recursive common table expression do to a value is not seen,
   so `n + 1` can show as copied as is.
-- [new] **Trust a server's own certificate.** A CA bundle for the deployment, ported from Flow's `CaBundle.kt` (the JVM's trust plus a PEM
-  bundle), so that `VERIFIED` works for a server with its own certificate and the permission to send a password to an unverified server is
-  needed less. Later, perhaps per connection. The drivers read their certificate option as a URL or a file, so Hypatia must parse the
-  certificate itself.
-- [new] **TLS mode and the permission under the seal of a stored password.** Both are stored beside the encrypted password but not bound to it
-  (the host, port and user are). Somebody who can write Hypatia's database could weaken the one or switch on the other.
+- [new] **A certificate that is exactly the server's, whatever name it carries.** MySQL 8 makes itself one without the server's name; one
+  that was pasted and is the one presented could do without the check of the name.
+- [new] **Show which certificate a server presents**, so that an administrator compares it instead of fetching it by hand.
+- [new] **Certificates that run out soon**: a mark on the list of databases and a mail before the import fails.
+- [new] **A CA bundle for the deployment**, ported from Flow's `CaBundle.kt`, for an authority that many connections share. Today it is the
+  trust store of the JVM, or the certificate pasted into each connection.
+- [new] **A PostgreSQL with TLS in the compose stack**, so that the browser journeys show a verified connection.
 - [new] **MySQL hosts with an underscore over TLS.** The driver cannot name such a host in the handshake, so the import ends as failed
   without saying that TLS is the reason, and its socket stays open until the garbage collector finds it.
 - [new] **More versions in the tests.** MySQL is tested on 8.4 and MariaDB on 11.8 only.
@@ -57,6 +58,8 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 - [new] **Telemetry panel** for administrators, as Toadie has.
 - [new] **Network policies** for Kubernetes: only the app reaches PostgreSQL, only the ingress reaches the app.
+- [new] **One damaged row does not stop a search.** A database whose engine was overwritten with SQL is left out of the list, but a search
+  or a graph that finds one of its tables fails. It can only be repaired with SQL.
 - [new] **Remove deleted databases for good** after a time. Their rows stay, and a catalog that lost many large ones gets slower.
 - [new] **Mail settings from the ConfigMap** in Kubernetes. An unset key would fall back to a transport that production refuses, so it
   needs a decision on the default.

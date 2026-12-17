@@ -198,6 +198,19 @@ function isPasswordRequired(error: unknown): boolean {
   return error instanceof ApiError && error.status === 400 && (error.detail?.startsWith("password is required") ?? false);
 }
 
+/**
+ * Why the server asked for the password where the form could not tell. "unreadable" is the same refusal where the stored password is
+ * the one that cannot be read (`PasswordNotKept.UNREADABLE_MESSAGE`): the page was loaded while it could still be, and the field then
+ * says that reason and not the one for certificates.
+ */
+type PasswordRefusal = "unknown" | "unreadable" | null;
+
+function passwordRefusal(error: unknown): PasswordRefusal {
+  if (!isPasswordRequired(error)) return null;
+  const detail = error instanceof ApiError ? (error.detail ?? "") : "";
+  return detail.startsWith("password is required: the stored one can no longer be read") ? "unreadable" : "unknown";
+}
+
 interface PasswordRules {
   /** Where the administrator's word means something: the certificate is not checked, and the driver would hand the password over. */
   unverified: boolean;
@@ -244,9 +257,9 @@ const WORD_HINTS: Partial<Record<DatabaseEngine, ParseKeys>> = {
  * What is stored with the connection and no longer reads. Each is said where it is entered. With the certificates it is more: the
  * field starts without them, and saying whom to trust anew needs the password, as the server will ask for it.
  */
-function unreadableParts(stored: Database["connection"], tls: TlsMode) {
+function unreadableParts(stored: Database["connection"], tls: TlsMode, refusal: PasswordRefusal) {
   const certificates = stored?.trustedCertificatesUnreadable === true;
-  return { password: stored?.passwordUnreadable === true, certificates, certificatesAgain: certificates && tls === "VERIFIED" };
+  return { password: stored?.passwordUnreadable === true || refusal === "unreadable", certificates, certificatesAgain: certificates && tls === "VERIFIED" };
 }
 
 /** What the password field says under it: nothing is stored yet, it has to be entered again (and why), or it is kept. */
@@ -320,7 +333,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
   const [passwordToUnverified, setPasswordToUnverified] = useState(stored?.passwordToUnverifiedServer ?? false);
   const trust = useTrustedCertificates(stored, tls);
   // The server asked for the password where the form could not tell.
-  const [passwordDemanded, setPasswordDemanded] = useState(false);
+  const [refusal, setRefusal] = useState<PasswordRefusal>(null);
   const [schemas, setSchemas] = useState<string[]>(stored?.schemas ?? []);
   const schedule = useScheduleFields(stored?.schedule ?? null);
 
@@ -337,8 +350,8 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
     passwordToUnverifiedServer: passwordToUnverified,
     certificates: trust.bodies,
   });
-  const unreadable = unreadableParts(stored, tls);
-  const demanded = passwordDemanded || unreadable.certificatesAgain;
+  const unreadable = unreadableParts(stored, tls, refusal);
+  const demanded = refusal !== null || unreadable.certificatesAgain;
   const passwordAgain = identityChanged || demanded;
   const needsPassword = withConnection && (stored === null || passwordAgain);
   const connectionValid = connectionComplete({ host, databaseName, username, portNumber, passwordMissing: needsPassword && password === "" });
@@ -370,7 +383,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
       else await createDatabase(body);
     },
     onError: (error) => {
-      if (isPasswordRequired(error) && password === "") setPasswordDemanded(true);
+      if (password === "") setRefusal((was) => passwordRefusal(error) ?? was);
       if (isCertificatesRefused(error)) trust.refuse();
     },
     onSuccess: async () => {

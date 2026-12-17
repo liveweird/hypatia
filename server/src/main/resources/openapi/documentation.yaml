@@ -151,7 +151,14 @@ paths:
         entered with the password again when it would let the stored password reach a server it could not reach before: a
         certificate is added or replaced, or the last one is removed while `tls` stays `VERIFIED`. Removing one of several, or
         sending the same ones in another order, keeps the password; so does any change while the stored connection already
-        had `passwordToUnverifiedServer` switched on. The `400` that refuses it is audited. `400` for `trustedCertificates`
+        had `passwordToUnverifiedServer` switched on. The `400` that refuses it is audited. The stored password is sealed with
+        everything that decides where it may go (engine, host, port, username, `tls`, the permission and the certificates):
+        where a change keeps the password (more `tls`, the permission off, one of several certificates less), it is written
+        again under the seal of what is stored. One that cannot be opened any more (`passwordUnreadable` on the connection) is
+        not kept past such a change: the `400` says `password is required` and the password has to be sent; a rename or a
+        change of the schedule alone keeps it as it is. A stored password that does not open by the connection as it is, but
+        opens under exactly the settings sent, was stored for them (the connection was changed outside Hypatia and is set
+        back) and is kept. `400` too for a host or username that holds a line break. `400` for `trustedCertificates`
         that hold anything but certificates; a private key is refused and stored nowhere. `connection: null` forgets the connection. `409` when the name is taken, or when host, port or database name
         change while an import runs.
       requestBody:
@@ -196,9 +203,11 @@ paths:
         wants the password itself, with a certificate that was not checked, is `PASSWORD_WITHHELD`: nothing is sent to it
         unless the connection's `passwordToUnverifiedServer` says so.
         `409` when the database has no connection, or its stored password can no longer be read and has to be entered
-        again (problem type `urn:hypatia:connection-password-unreadable`; audited as `database.password_unreadable`), or (with
+        again (problem type `urn:hypatia:connection-password-unreadable`; audited as `database.connection_unreadable`, reason
+        `password`), or (with
         `tls` `VERIFIED`) its stored `trustedCertificates` can no longer be read (problem type
-        `urn:hypatia:trusted-certificates-unreadable`): nothing is connected to and they have to be entered again.
+        `urn:hypatia:trusted-certificates-unreadable`; audited with reason `certificates`): nothing is connected to and they have to
+        be entered again.
       responses:
         '200':
           description: The outcome
@@ -245,7 +254,7 @@ paths:
         Metadata entered in Hypatia is never changed by an import: what disappeared from the database is marked
         removed and keeps its metadata, and a renamed table or column keeps it too. `409` when the database has
         no connection, its stored password can no longer be read (problem type `urn:hypatia:connection-password-unreadable`;
-        audited as `database.password_unreadable`; a run that only finds that out later ends as `PASSWORD_UNREADABLE`), its
+        audited as `database.connection_unreadable`; a run that only finds that out later ends as `PASSWORD_UNREADABLE`), its
         stored `trustedCertificates` can no longer be read (problem type `urn:hypatia:trusted-certificates-unreadable`, with
         `tls` `VERIFIED`; a run that only finds that out later ends as `TLS_FAILED`), or an import of it is already running.
       requestBody:
@@ -2172,7 +2181,7 @@ components:
         address has to be among its alternative names) and `CERTIFICATE_EXPIRED` (a certificate the server presents, or one that was
         given for the connection to vouch for it, has expired or is not valid yet; the dates of an authority that only the JVM trusts
         are not looked at). Nothing is sent to a server whose certificate was refused. `TLS_FAILED` is every other failure to set
-        up the encrypted connection. `PASSWORD_UNREADABLE`: the stored password can no longer be opened (it was stored for another
+        up the encrypted connection. `PASSWORD_UNREADABLE`: the stored password can no longer be opened (an older version stored it, it was stored for another
         server, account or protection than the connection has now, or with another key) and has to be entered again; nothing
         was connected to.
       enum: [UNREACHABLE, TLS_FAILED, CERTIFICATE_NOT_TRUSTED, CERTIFICATE_OTHER_HOST, CERTIFICATE_EXPIRED, PASSWORD_WITHHELD, PASSWORD_UNREADABLE, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE, INVALID_DOCUMENT, INTERRUPTED, FAILED]
@@ -2316,9 +2325,10 @@ components:
         passwordUnreadable:
           type: boolean
           description: |
-            A password is stored (`hasPassword`) but can no longer be opened: it was stored for another server, account or protection
-            than the connection has now, or with another key. The connection cannot be used until the password is entered again;
-            renaming it and changing its schedule stay possible.
+            A connection has a host but its password can no longer be opened (or there is none): an older version stored it, it was
+            stored for another server, account or protection than the connection has now, or with another key. The connection
+            cannot be used until the password is entered again; renaming it and changing its schedule stay possible. The connection
+            may have been changed outside Hypatia, so what it points at is to be checked before the password is entered.
         trustedCertificatesUnreadable:
           type: boolean
           description: |

@@ -108,8 +108,22 @@ foreign keys only: comments and lineage (`derivedFrom`) are left out and counted
 Every setting is an environment variable with its default and reason in
 [application.yaml](server/src/main/resources/application.yaml). A production deployment (`KTOR_DEVELOPMENT=false`) must set `POSTGRES_PASSWORD`,
 `JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `ADMIN_INITIAL_PASSWORD` and a mail transport, and refuses to start on the demo values. Keep
-`DATA_ENCRYPTION_KEY` with your backups: it encrypts the passwords of the catalogued databases. Kubernetes manifests are in `k8s/`, single
+`DATA_ENCRYPTION_KEY` with your backups: it encrypts the passwords of the catalogued databases, each sealed with the settings of its
+connection. Kubernetes manifests are in `k8s/`, single
 sign-on over OpenID Connect is described in [security.md](.claude/docs/security.md).
+
+### Upgrading to 0.4.0
+
+- **Take a backup first** (database and `DATA_ENCRYPTION_KEY`; [BACKUP-RESTORE.md](k8s/BACKUP-RESTORE.md)).
+- **The stored passwords of connections have to be entered again.** From this version a password opens only with the settings it was
+  stored with (engine, host, port, user, TLS mode, the certificates a connection trusts), and what an older version stored does not.
+  Nothing is lost but the passwords, and the app starts as usual. An administrator sees which: the first start logs one warning with the
+  number and the ids of the databases, and each such connection shows a red "has to be entered again" mark until its password is
+  entered; a connection test or an import of it says so and connects to nobody. Before entering a password, check the engine, server,
+  port, user, protection and certificates of the connection: it may have been changed outside Hypatia.
+- **Going back to an older version needs the backup.** The older version can read neither the passwords entered after this upgrade,
+  nor a run that this version stored as `PASSWORD_UNREADABLE`. Restoring the backup is the way back.
+- `DATA_ENCRYPTION_KEY_PREVIOUS` is only for rotating the key, as before. It does not bring the old passwords back.
 
 ## Develop
 

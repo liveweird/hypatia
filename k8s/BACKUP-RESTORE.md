@@ -45,7 +45,12 @@ passwords: every catalogued database that has a connection loses it, and an admi
 enter each password again (schemas, metadata and history are not affected). Restore into a
 deployment that carries the same key, or the old key as `DATA_ENCRYPTION_KEY_PREVIOUS` next to a
 new `DATA_ENCRYPTION_KEY`; the app re-encrypts every password under the new key at the next boot
-(`.claude/docs/persistence.md` "Encrypted columns").
+(`.claude/docs/persistence.md` "Encrypted columns"). A dump made before version 0.4.0 holds passwords that were not yet sealed
+with the settings of their connection (engine, host, port, user, TLS, certificates): restored into 0.4.0 or later, with
+whichever key, none of them opens (no key helps: the old form is not read), the app starts, one warning in its log names the
+databases, and each password is entered again. Restoring such a dump into the older version it was made with works as it did.
+A dump made with 0.4.0 or later cannot be read by an older version: the passwords entered since are sealed in a form it does not
+know, and runs may be stored as `PASSWORD_UNREADABLE`.
 
 ## Create and inspect a backup
 

@@ -482,9 +482,14 @@ function ConnectionFacts({ connection }: { connection: NonNullable<Database["con
       t("databases.form.password"),
       <Group key="password" gap={6}>
         {connection.passwordUnreadable ? (
-          <Badge size="sm" variant="light" color="red" tt="none" data-unreadable="password">
-            {t("databases.page.passwordUnreadable")}
-          </Badge>
+          <>
+            <Badge size="sm" variant="light" color="red" tt="none" data-unreadable="password">
+              {t("databases.page.passwordUnreadable")}
+            </Badge>
+            <Text size="xs" c="red.8" data-unreadable="password-hint">
+              {t("databases.page.passwordUnreadableHint")}
+            </Text>
+          </>
         ) : (
           <Badge size="sm" variant="outline" color="gray" tt="none">
             {t(connection.hasPassword ? "databases.page.passwordStored" : "databases.page.passwordNone")}

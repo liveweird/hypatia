@@ -57,7 +57,9 @@ describe("DatabaseFormModal on edit", () => {
     test("a password that cannot be opened is said under the field, and a rename is still possible without it", async () => {
       const { sent } = setup(undefined, withFlags({ passwordUnreadable: true }));
       const user = userEvent.setup();
-      expect(await screen.findByText("Hypatia can no longer read the stored password. Enter it again; until then this connection cannot be used.")).toBeInTheDocument();
+      expect(
+        await screen.findByText(/Hypatia can no longer read the stored password: an older version stored it, the connection was changed outside Hypatia, or the key changed. Check the engine, server, port, user, protection and certificates in this form before you enter it again/),
+      ).toBeInTheDocument();
       expect(screen.queryByText("Leave empty to keep the stored password.")).not.toBeInTheDocument();
       const name = screen.getByRole("textbox", { name: /^Name/ });
       await user.clear(name);
@@ -67,6 +69,42 @@ describe("DatabaseFormModal on edit", () => {
       await waitFor(() => expect(sent()).not.toBeNull());
       expect(sent()?.name).toBe("ledger");
       expect((sent()?.connection as Record<string, unknown>).password).toBeUndefined();
+    });
+
+    test("a change that needs the password, for a stored one that cannot be opened, makes the field demand it, as for any other refusal", async () => {
+      // The server's fixed words (`PasswordNotKept.UNREADABLE_MESSAGE`): a change under the seal is not made with a password nobody can open.
+      const { sent } = setup(
+        { status: 400, detail: "password is required: the stored one can no longer be read" },
+        withFlags({ passwordUnreadable: true }),
+      );
+      const user = userEvent.setup();
+      await screen.findByText(/Hypatia can no longer read the stored password/);
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(sent()).not.toBeNull());
+      await waitFor(() => expect(screen.getByLabelText(/^Password/)).toBeRequired());
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(screen.getByText(/Hypatia can no longer read the stored password/)).toBeInTheDocument();
+    });
+
+    test("a password that became unreadable after the page was loaded is told as that, and not as a question of certificates", async () => {
+      const { sent } = setup({ status: 400, detail: "password is required: the stored one can no longer be read" });
+      const user = userEvent.setup();
+      expect(await screen.findByText("Leave empty to keep the stored password.")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(sent()).not.toBeNull());
+      expect(await screen.findByText(/Hypatia can no longer read the stored password: an older version stored it/)).toBeInTheDocument();
+      expect(screen.queryByText(/cannot tell whether whom the connection trusts has changed/)).not.toBeInTheDocument();
+      expect(screen.getByLabelText(/^Password/)).toBeRequired();
+    });
+
+    test("a refusal for certificates keeps its own sentence", async () => {
+      const { sent } = setup({ status: 400, detail: "password is required when a trusted certificate is added or the last one removed" });
+      const user = userEvent.setup();
+      await screen.findByText("Leave empty to keep the stored password.");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(sent()).not.toBeNull());
+      expect(await screen.findByText(/cannot tell whether whom the connection trusts has changed/)).toBeInTheDocument();
+      expect(screen.queryByText(/can no longer read the stored password/)).not.toBeInTheDocument();
     });
 
     test("a password that opens says nothing of it", async () => {

@@ -42,7 +42,15 @@ fun Application.configureCrypto() {
         if (developmentMode) log.warn("$message (permitted in development only)")
         else error(message)
     }
-    // Rotating away from a burned key may leave it as previousKey — decrypt-only, so acceptable
-    // in any mode (the bootstrap backfill re-encrypts every row under the current key at boot).
+    // Rotating away from a burned key may leave it as previousKey: decrypt-only, so acceptable in any mode, and needed once by
+    // whoever started with a demo key and now rotates away from it (the start re-encrypts every stored password under the current
+    // key). Refusing it in production would shut exactly that person out. It is a published key, though, so while it is set it opens
+    // whatever it encrypted for anybody who reads the database: say so, and say to remove it once that start has run.
+    if (previousKeyHex?.lowercase() in burnedKeys) {
+        log.warn(
+            "DATA_ENCRYPTION_KEY_PREVIOUS is a publicly known value: anything encrypted with it is readable by anybody who reads " +
+                "the database. It is only for rotating away from it; remove it once this start has re-encrypted the stored passwords.",
+        )
+    }
     attributes.put(FieldCipherKey, FieldCipher(keyHex, previousKeyHex))
 }

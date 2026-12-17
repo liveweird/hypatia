@@ -179,8 +179,11 @@ class DatabaseCatalogTest {
             HttpStatusCode.NoContent,
             admin.putJson("/api/v1/databases/${created.id}", DatabaseRequest(created.name, DatabaseEngine.POSTGRESQL, sameTarget)).status,
         )
-        assertEquals(before, storedPassword(created.id))
+        // More TLS changes what the password is sealed with, so it is written again, and it opens under the new seal.
+        val sealedAnew = checkNotNull(storedPassword(created.id))
+        assertNotEquals(before, sealedAnew)
         val shown = checkNotNull(admin.get("/api/v1/databases/${created.id}").body<DatabaseResponse>().connection)
+        assertFalse(shown.passwordUnreadable, "it opens under the seal of what is stored now")
         assertEquals("other", shown.databaseName)
         assertEquals(listOf("a", "b"), shown.schemas)
         assertTrue(shown.hasPassword)
@@ -197,14 +200,14 @@ class DatabaseCatalogTest {
             assertEquals(HttpStatusCode.BadRequest, refused.status)
             assertContains(refused.body<ProblemDetail>().detail.orEmpty(), "password is required")
         }
-        assertEquals(before, storedPassword(created.id))
+        assertEquals(sealedAnew, storedPassword(created.id), "every refusal left it as it was")
 
         val newPassword = sameTarget.copy(host = "elsewhere.example.test", password = "another-pw")
         assertEquals(
             HttpStatusCode.NoContent,
             admin.putJson("/api/v1/databases/${created.id}", DatabaseRequest(created.name, DatabaseEngine.POSTGRESQL, newPassword)).status,
         )
-        assertNotEquals(before, storedPassword(created.id))
+        assertNotEquals(sealedAnew, storedPassword(created.id))
     }
 
     @Test
@@ -254,7 +257,8 @@ class DatabaseCatalogTest {
 
             // Off, which exposes nothing.
             assertEquals(HttpStatusCode.NoContent, put(connection.copy(password = null, passwordToUnverifiedServer = false)).status)
-            assertEquals(kept, storedPassword(created.id))
+            assertNotEquals(kept, storedPassword(created.id), "the permission is part of the seal: sealed anew")
+            assertFalse(shown().passwordUnreadable)
             assertFalse(shown().passwordToUnverifiedServer)
 
             // A certificate that is checked has no use for it: it is stored as off.

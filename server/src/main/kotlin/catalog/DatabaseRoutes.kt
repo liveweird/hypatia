@@ -145,7 +145,10 @@ fun Application.configureDatabaseRoutes() {
 internal suspend fun <T> auditedWhenUnreadable(userId: UInt, databaseId: UInt, block: suspend () -> T): T = try {
     block()
 } catch (e: PasswordUnreadable) {
-    audit("database.password_unreadable", "byUserId" to userId.toLong(), "databaseId" to databaseId.toLong())
+    audit("database.connection_unreadable", "byUserId" to userId.toLong(), "databaseId" to databaseId.toLong(), "reason" to "password")
+    throw e
+} catch (e: CertificatesUnreadable) {
+    audit("database.connection_unreadable", "byUserId" to userId.toLong(), "databaseId" to databaseId.toLong(), "reason" to "certificates")
     throw e
 }
 
@@ -155,6 +158,9 @@ internal suspend fun <T> auditedWhenUnreadable(userId: UInt, databaseId: UInt, b
  * Where what was stored no longer parsed, only that is said.
  */
 private fun ProtectionChange.fields(): Array<Pair<String, Any?>> = listOfNotNull(
+    "tls" to tlsNow,
+    "passwordEntered" to passwordEntered,
+    "storedPasswordUnreadable" to storedPasswordUnreadable,
     tls?.let { "tlsFrom" to it.first },
     tls?.let { "tlsTo" to it.second },
     permission?.let { "passwordToUnverifiedServerFrom" to it.first },
