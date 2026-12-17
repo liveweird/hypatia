@@ -263,6 +263,8 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         val due = SqlText("SELECT id, name, import_set_by, import_mail, import_failure_mailed, import_every_hours, import_anchor_at, ")
             .sql("import_time_zone, next_import_at FROM databases WHERE NOT marked_as_deleted AND ")
             .sql("least(next_import_at, import_retry_at) <= ").bind(now)
+            // A row damaged in the database is not due: it would be taken first in every round, and no other after it.
+            .sql(" AND next_import_at IS NOT NULL AND import_set_by IS NOT NULL AND import_every_hours >= 1")
             .sql(" ORDER BY least(next_import_at, import_retry_at) LIMIT 1 FOR UPDATE SKIP LOCKED")
             .rows { it.takenSchedule() }.singleOrNull() ?: return@suspendTransaction null
         val times = due.stored.times
