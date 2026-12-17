@@ -45,6 +45,7 @@ import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -92,6 +93,12 @@ class ClientDisconnectTest {
 
     private val engineChannel = io.ktor.util.AttributeKey<Channel>("engineChannel")
 
+    /**
+     * How many calls have reached the application. A browser that closes before the server has read its request leaves no call at
+     * all, so [leave] waits for this to move. A counter, not a latch: the other requests of a test pass the same place.
+     */
+    private val arrivals = AtomicInteger()
+
     /** Suspends until the engine has seen this call's connection close (the routes' call is a routing wrapper, so it is kept at Setup). */
     private suspend fun ApplicationCall.untilClientLeaves() {
         val channel = attributes[engineChannel]
@@ -108,6 +115,7 @@ class ClientDisconnectTest {
             configureErrorHandling()
             intercept(ApplicationCallPipeline.Setup) {
                 call.attributes.put(engineChannel, (call as NettyApplicationCall).context.channel())
+                arrivals.incrementAndGet()
             }
             // The application's own pair: a body of 200 bytes or more is compressed, and a compressed answer is the streamed
             // kind that fails with the engine's channel exceptions (a small plain one is swallowed by the engine).
@@ -166,8 +174,12 @@ class ClientDisconnectTest {
         }
     }
 
-    /** Asks for [path] over a raw socket, optionally reads the first bytes of the answer, then closes: with an RST or a FIN. */
+    /**
+     * Asks for [path] over a raw socket, optionally reads the first bytes of the answer, then closes: with an RST or a FIN. It closes
+     * only once the server has taken the request up: a connection reset before the server read it is no request, and no handler runs.
+     */
     private fun leave(port: Int, path: String, rst: Boolean, readFirst: Boolean) {
+        val seen = arrivals.get()
         Socket().use { socket ->
             // A small receive window: the server's write buffer fills after kilobytes, not after the whole answer.
             socket.receiveBufferSize = SMALL_WINDOW
@@ -175,6 +187,11 @@ class ClientDisconnectTest {
             socket.connect(InetSocketAddress("127.0.0.1", port))
             socket.getOutputStream().write("GET $path HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\n\r\n".toByteArray())
             socket.getOutputStream().flush()
+            val deadline = System.nanoTime() + ARRIVAL_WAIT_NANOS
+            while (arrivals.get() <= seen) {
+                check(System.nanoTime() < deadline) { "the server never saw $path" }
+                Thread.sleep(5)
+            }
             if (readFirst) socket.getInputStream().read(ByteArray(FIRST_BYTES))
             if (rst) socket.setSoLinger(true, 0)
         }
@@ -332,5 +349,6 @@ class ClientDisconnectTest {
         const val SMALL_WINDOW = 4096
         const val FIRST_BYTES = 1000
         const val SCRIPT_MIB = 48
+        const val ARRIVAL_WAIT_NANOS = 10_000_000_000L
     }
 }

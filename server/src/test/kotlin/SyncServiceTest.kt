@@ -38,11 +38,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -51,6 +53,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
@@ -445,15 +448,25 @@ class SyncServiceTest {
         val user = adminId()
         val id = newDatabase(user)
 
-        coroutineScope {
-            val waiting = (1..6).map { async(Dispatchers.Default) { service.testConnection(id) } }
-            delay(500)
-            val turnedAway = assertFailsWith<TooManyRequestsException> { service.testConnection(id) }
+        // Seven at once: two read, four wait, and whichever call finds the room full is turned away. Which one that is does not
+        // matter, and nothing waits for a time: the calls are released only once somebody has been refused.
+        val refused = CompletableDeferred<Throwable>()
+        val results = coroutineScope {
+            val calls = (1..7).map {
+                async(Dispatchers.Default) {
+                    runCatching { service.testConnection(id) }.onFailure { refused.complete(it) }
+                }
+            }
+            // Off the test's clock, so that a regression fails here and does not wait for the latch.
+            val turnedAway = withContext(Dispatchers.IO) { withTimeout(30_000) { refused.await() } }
             release.countDown()
 
-            assertEquals("Other schema imports are running: try again when they finish", turnedAway.message)
-            assertTrue(waiting.awaitAll().all { it?.ok == true })
+            val message = assertIs<TooManyRequestsException>(turnedAway).message
+            assertEquals("Other schema imports are running: try again when they finish", message)
+            calls.awaitAll()
         }
+        assertEquals(6, results.count { it.getOrNull()?.ok == true })
+        assertEquals(1, results.count { it.isFailure })
     }
 
     @Test
