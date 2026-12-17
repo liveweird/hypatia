@@ -9,7 +9,7 @@ Layered RBAC in `server/src/main/kotlin/authz/` (`Guards.kt`, `Principal.kt`, `E
   (`[]` = regular user). `isAdmin()` = `ADMIN` in `roles`. Storage is the single `users.role` column with a CHECK (V1);
   because the wire shape is already a set, a second role never changes issued tokens or clients. A request that names
   `USER` in `roles` is a `400` (`validateRoles`). ADMIN is the management role: it owns user management, the connections
-  of databases, the classification registry, imports and integration keys. It gets no special access to anyone's content: the
+  of databases, the classification registry, the list of owners, imports and integration keys. It gets no special access to anyone's content: the
   catalog is a shared workspace, and there an admin is an ordinary user.
 - **Guards** are plain function calls at the top of a route handler, not a Ktor plugin: `call.caller()` parses the JWT
   claims into a `CallerPrincipal` (a missing or unknown claim is a `401`), then `requireAdmin(caller)`,
@@ -43,6 +43,8 @@ answers a uniform `401` without a bearer.
 | `GET …/databases/{id}/sync-runs`, `GET …/sync-runs/{runId}` | any user |
 | `GET /api/v1/classifications[/{id}]` | any user |
 | `POST`, `PUT`, `DELETE /api/v1/classifications[/{id}]` | ADMIN, guard before body and before id lookup |
+| `GET /api/v1/owners[/{id}]` | any user |
+| `POST`, `PUT`, `DELETE /api/v1/owners[/{id}]` | ADMIN, guard before body and before id lookup |
 | `GET /api/v1/assets`, `…/{id}`, `…/{id}/links`, `…/{id}/events`, `…/{id}/duplicate-candidates`, `GET /api/v1/duplicate-candidates` | any user |
 | `PUT …/assets/{id}/metadata`, `POST …/assets/metadata` (bulk) | any user: the descriptions and classifications of an asset belong to everyone; each edit is a history event |
 | `POST /api/v1/links`, `GET`/`PUT`/`DELETE …/links/{id}` | any user. A link imported from a database (`DATABASE` provenance) is `409` on change or delete: change it in the database and import again |
@@ -62,7 +64,7 @@ answers a uniform `401` without a bearer.
 
 Why the split: reading the catalog and curating what is known about it is a shared job, so any user may write descriptions,
 classifications and links. Whatever makes the server reach outside (a connection, an import) or defines shared vocabulary
-(classifications) is an administrator's decision. A person who can edit a connection could otherwise point it at a server
+(classifications, owners) is an administrator's decision. A person who can edit a connection could otherwise point it at a server
 of their own and read the stored password there, so changing the host, port or user of a connection requires the password again
 (`DatabaseService.passwordFor`). The engine of a database never changes.
 

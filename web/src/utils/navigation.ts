@@ -14,6 +14,7 @@ import {
   IconTerminal2,
   IconToggleLeft,
   IconUsers,
+  IconUsersGroup,
   type Icon,
 } from "@tabler/icons-react";
 
@@ -60,6 +61,7 @@ const NAV_SECTIONS: ReadonlyArray<NavSection> = [
     label: "appShell.section.administration",
     items: [
       { to: "/classifications", label: "appShell.nav.classifications", icon: IconTags, adminOnly: true },
+      { to: "/owners", label: "appShell.nav.owners", icon: IconUsersGroup, adminOnly: true },
       { to: "/users", label: "appShell.nav.users", icon: IconUsers, adminOnly: true },
       { to: "/feature-flags", label: "appShell.nav.featureFlags", icon: IconToggleLeft, adminOnly: true },
       { to: "/integration-clients", label: "appShell.nav.integrationClients", icon: IconKey, adminOnly: true },

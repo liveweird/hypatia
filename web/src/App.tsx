@@ -36,6 +36,7 @@ const Suggestions = lazy(() => import("./pages/Suggestions"));
 const Graph = lazy(() => import("./pages/Graph"));
 const Query = lazy(() => import("./pages/Query"));
 const Classifications = lazy(() => import("./pages/Classifications"));
+const Owners = lazy(() => import("./pages/Owners"));
 const Login = lazy(() => import("./pages/Login"));
 const SsoCallback = lazy(() => import("./pages/SsoCallback"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
@@ -216,6 +217,7 @@ export const appRoutes = createRoutesFromElements(
         <Route path="graph" element={<Graph />} />
         <Route path="query" element={<Query />} />
         <Route path="classifications" element={<Classifications />} />
+        <Route path="owners" element={<Owners />} />
         <Route path="users" element={<Users />} />
         <Route path="users/new" element={<CreateUser />} />
         <Route path="users/:id/edit" element={<EditUser />} />

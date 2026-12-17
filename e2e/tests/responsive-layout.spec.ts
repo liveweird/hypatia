@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { annotate, bearer, classificationByKey, columnOf, createClient, mcpCall, revokeClient, type Seeded, seedShop, tableOf, withOwnApi } from "./catalog";
+import { annotate, apiLogin, bearer, classificationByKey, columnOf, createClient, createOwner, deleteOwner, mcpCall, revokeClient, type Seeded, seedShop, tableOf, withOwnApi } from "./catalog";
 import { expect, expectNoAccessibilityViolations, login, openFilters, openSuggestionsOf, test, uniqueText, waitForApi } from "./helpers";
 
 async function expectContainedPage(page: Page) {
@@ -8,50 +8,58 @@ async function expectContainedPage(page: Page) {
 
 const REGISTRIES = [
   { path: "/classifications", title: "Classifications", api: "/classifications" },
+  { path: "/owners", title: "Owners", api: "/owners" },
   { path: "/users", title: "Users", api: "/users" },
 ];
 
-test("data lists fill the desktop canvas and contain scrolling on narrow screens", async ({ page }) => {
-  await login(page);
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  for (const screen of REGISTRIES) {
-    const loaded = waitForApi(page, { method: "GET", path: `/api/v1${screen.api}` });
-    await page.goto(screen.path);
-    expect((await loaded).status()).toBe(200);
-    await expect(page.getByRole("heading", { name: screen.title, exact: true })).toBeVisible();
-    await expect(page.getByRole("table").first()).toBeVisible();
-    // The main canvas excludes the sidebar and its own padding. A global overflow:hidden
-    // workaround would not satisfy this width assertion or the row-action check below.
-    await expect
-      .poll(() =>
-        page.getByRole("table").first().evaluate((table) => {
-          const main = document.querySelector("main")!;
-          const style = getComputedStyle(main);
-          const available = main.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-          return Math.abs(table.getBoundingClientRect().width - available);
-        }),
-      )
-      .toBeLessThanOrEqual(2);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expectContainedPage(page);
-    // Every row ends in an Edit button or an Operations kebab that must stay reachable.
-    const action = page.getByRole("table").first().getByRole("button", { name: /^(Edit |Operations for )/ }).first();
-    await action.scrollIntoViewIfNeeded();
-    await expect(action).toBeInViewport();
-    await expectContainedPage(page);
+test("data lists fill the desktop canvas and contain scrolling on narrow screens", async ({ page, request }) => {
+  // The owners list has no seeded rows: a throwaway owner gives it one.
+  const stamp = Date.now().toString(36);
+  const owner = await createOwner(request, await apiLogin(request), { key: `e2e-layout-owner-${stamp}`, name: `E2E layout owner ${stamp}` });
+  try {
+    await login(page);
     await page.setViewportSize({ width: 1920, height: 1080 });
+    for (const screen of REGISTRIES) {
+      const loaded = waitForApi(page, { method: "GET", path: `/api/v1${screen.api}` });
+      await page.goto(screen.path);
+      expect((await loaded).status()).toBe(200);
+      await expect(page.getByRole("heading", { name: screen.title, exact: true })).toBeVisible();
+      await expect(page.getByRole("table").first()).toBeVisible();
+      // The main canvas excludes the sidebar and its own padding. A global overflow:hidden
+      // workaround would not satisfy this width assertion or the row-action check below.
+      await expect
+        .poll(() =>
+          page.getByRole("table").first().evaluate((table) => {
+            const main = document.querySelector("main")!;
+            const style = getComputedStyle(main);
+            const available = main.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            return Math.abs(table.getBoundingClientRect().width - available);
+          }),
+        )
+        .toBeLessThanOrEqual(2);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expectContainedPage(page);
+      // Every row ends in an Edit button or an Operations kebab that must stay reachable.
+      const action = page.getByRole("table").first().getByRole("button", { name: /^(Edit |Operations for )/ }).first();
+      await action.scrollIntoViewIfNeeded();
+      await expect(action).toBeInViewport();
+      await expectContainedPage(page);
+      await page.setViewportSize({ width: 1920, height: 1080 });
+    }
+    // Feature flags are switches in the rows, with no action button to reach.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const flags = waitForApi(page, { method: "GET", path: "/api/v1/users" });
+    await page.goto("/feature-flags");
+    expect((await flags).status()).toBe(200);
+    await expect(page.getByRole("heading", { name: "Feature flags", exact: true })).toBeVisible();
+    await expect(page.getByRole("table").first()).toBeVisible();
+    await expectContainedPage(page);
+    await page.goto("/changelog");
+    await expect(page.getByRole("heading", { name: "Changelog", exact: true })).toBeVisible();
+    await expectContainedPage(page);
+  } finally {
+    await deleteOwner(owner.id);
   }
-  // Feature flags are switches in the rows, with no action button to reach.
-  await page.setViewportSize({ width: 390, height: 844 });
-  const flags = waitForApi(page, { method: "GET", path: "/api/v1/users" });
-  await page.goto("/feature-flags");
-  expect((await flags).status()).toBe(200);
-  await expect(page.getByRole("heading", { name: "Feature flags", exact: true })).toBeVisible();
-  await expect(page.getByRole("table").first()).toBeVisible();
-  await expectContainedPage(page);
-  await page.goto("/changelog");
-  await expect(page.getByRole("heading", { name: "Changelog", exact: true })).toBeVisible();
-  await expectContainedPage(page);
 });
 
 test("populated catalog lists, the explorer tree, the graph and the query editor remain usable on mobile", async ({ page, request }) => {
@@ -188,7 +196,7 @@ async function pagesOf(request: APIRequestContext, shop: Seeded, userId: number)
   const column = await columnOf(request, shop, "orders", "customer_id");
   return [
     "/", "/databases", `/databases/${shop.databaseId}`, `/assets/${shop.assetId}`, `/assets/${table.id}`, `/assets/${column.id}`, "/explorer",
-    "/tables", "/columns", "/duplicates", "/suggestions", `/graph?focusId=${table.id}`, "/query", "/classifications", "/users", "/users/new",
+    "/tables", "/columns", "/duplicates", "/suggestions", `/graph?focusId=${table.id}`, "/query", "/classifications", "/owners", "/users", "/users/new",
     `/users/${userId}/edit`, `/users/${userId}/features`, "/feature-flags", "/integration-clients", "/change-password", "/changelog", "/nowhere",
   ];
 }

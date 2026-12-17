@@ -21,7 +21,7 @@ generated from a list, so a single scenario section stands in for all of them.
 ## Scenario: `<path>` has no WCAG A/AA violations
 
 1. The admin signs in, opens `<path>` (Overview, Databases, Explorer, Tables, Columns, Graph, Query,
-   Duplicates, Suggestions, Classifications, Users, Feature flags, Integration clients, Changelog) and
+   Duplicates, Suggestions, Classifications, Owners, Users, Feature flags, Integration clients, Changelog) and
    waits for its heading.
    - *Expected*: an axe scan (same tags and waiver) reports zero violations.
 

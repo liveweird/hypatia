@@ -30,6 +30,7 @@ describe("sectionsFor", () => {
     expect(sections.map((s) => s.label)).toEqual(["appShell.section.catalog", "appShell.section.administration"]);
     expect(sections[1].items.map((l) => l.to)).toEqual([
       "/classifications",
+      "/owners",
       "/users",
       "/feature-flags",
       "/integration-clients",

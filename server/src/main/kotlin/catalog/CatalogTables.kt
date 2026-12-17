@@ -75,6 +75,7 @@ object Assets : UIntIdTable("assets") {
     val stateChangedAt = long("state_changed_at")
     val createdAt = long("created_at")
     val tableId = reference("table_id", Assets).nullable()
+    val ownerId = reference("owner_id", Owners).nullable()
     val description = text("description").nullable()
     val origin = enumerationByName<DataOrigin>("origin", 20).nullable()
     val originNote = text("origin_note").nullable()
@@ -106,6 +107,14 @@ object Classifications : UIntIdTable("classifications") {
     val description = text("description").nullable()
     val color = varchar("color", 20)
     val position = integer("position")
+    val markedAsDeleted = bool("marked_as_deleted").default(false)
+}
+
+object Owners : UIntIdTable("owners") {
+    val key = varchar("key", 63)
+    val name = varchar("name", 100)
+    val contact = varchar("contact", 200).nullable()
+    val description = text("description").nullable()
     val markedAsDeleted = bool("marked_as_deleted").default(false)
 }
 

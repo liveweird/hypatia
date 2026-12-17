@@ -1,7 +1,7 @@
 # PostgreSQL storage and recovery
 
 PostgreSQL is the only durable store. The `postgres-data` claim holds the complete workspace,
-including accounts, sessions, the catalogued databases with their assets, metadata, links, classifications,
+including accounts, sessions, the catalogued databases with their assets, metadata, links, classifications, owners,
 saved queries, suggestions, integration keys (as hashes) and history, and the encrypted connection passwords.
 Treat deletion or replacement of that claim as data loss.
 

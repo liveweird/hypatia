@@ -222,6 +222,25 @@ export async function createClassification(
   return (await created.json()) as Classification;
 }
 
+/** Creates an owner through the API (administrator token). */
+export async function createOwner(
+  request: APIRequestContext,
+  token: string,
+  { key, name }: { key: string; name: string },
+): Promise<{ id: number }> {
+  const data = { key, name, contact: "#e2e", description: "Made by the end-to-end suite" };
+  const created = await request.post("/api/v1/owners", { headers: bearer(token), data });
+  expect(created.status(), "create the owner").toBe(201);
+  return (await created.json()) as { id: number };
+}
+
+/** Deletes an owner by id as an administrator of its own; already gone is fine. */
+export async function deleteOwner(id: number): Promise<void> {
+  await withOwnApi(async (api, token) => {
+    await api.delete(`/api/v1/owners/${id}`, { headers: bearer(token) });
+  });
+}
+
 /**
  * Runs `work` with an administrator API client of its own, for cleanup: the test's `request` is closed when the test timed
  * out, and the cleanup must still run.

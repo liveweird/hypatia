@@ -72,6 +72,14 @@ An asset **effectively** carries its own classifications and those of everything
 filters and the query language use the effective set, so classifying a schema `gdpr-personal` covers every column in it. Only the asset's
 own ones are stored.
 
+## Owners
+
+An owner is a team that answers for a database, schema or table: a key (as a classification's), a name, a contact (one line, a mailbox or a
+channel) and a description. Administrators keep the list (`/api/v1/owners`, at most 500). It informs and never limits who may edit. An owner in
+use cannot be deleted (`409`). This is the list only: `assets.owner_id` (nullable, with a CHECK that a column never has one) is there so that
+"in use" is right from the start, and nothing sets it through the API yet. `assetCount` is the assets that are not `DELETED` whose own
+`owner_id` it is. Code: `catalog/Owners.kt`, `OwnerService.kt`, `OwnerRoutes.kt`.
+
 ## Suggestions
 
 An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets`, `add_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both, with less for a `write` key (below, and `integration-api.md` "Suggesting and applying"). A suggestion

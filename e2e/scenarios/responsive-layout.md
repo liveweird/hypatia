@@ -2,14 +2,15 @@
 
 - **Spec**: [tests/responsive-layout.spec.ts](../tests/responsive-layout.spec.ts)
 - **Actors**: seeded administrator, with unchanged account preferences
-- **Owns** (exclusive server-side state): uniquely named `e2e-layout-*` and `e2e-layout-suggest-*` databases (each read from a source
-  schema of its own) imported through the API and deleted in `finally`, the write key of the suggestions journey (revoked in `finally`), and for
-  each language of the last journey an `e2e-phone-*` database and an administrator of its own (both deleted in `finally`). All other screens are read-only;
+- **Owns** (exclusive server-side state): one throwaway owner (key `e2e-layout-owner-*`, deleted in `finally`), uniquely named
+  `e2e-layout-*` and `e2e-layout-suggest-*` databases (each read from a source schema of its own) imported through the API and deleted
+  in `finally`, the write key of the suggestions journey (revoked in `finally`), and for each language of the last journey an
+  `e2e-phone-*` database and an administrator of its own (both deleted in `finally`). All other screens are read-only;
   filter state belongs only to this browser context.
 
 ## Scenario: data lists fill the desktop canvas and contain scrolling on narrow screens
 
-1. Sign in and visit Classifications and Users at 1920px width.
+1. A throwaway owner is made over the API (the list has no seeded rows). Sign in and visit Classifications, Owners and Users at 1920px width.
    - Expected: each loaded table fills the content canvas after sidebar and padding.
 2. Resize each screen to 390px and scroll its first row action (the Edit button or the Operations menu) into view.
    - Expected: the action remains reachable and the document does not scroll horizontally.

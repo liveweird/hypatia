@@ -17,6 +17,11 @@ export const CLASSIFICATION_NAME_MAX = 100;
 export const CLASSIFICATION_DESCRIPTION_MAX = 2000;
 export const CLASSIFICATION_POSITION_MAX = 10000;
 
+export const OWNER_KEY_MAX = 63;
+export const OWNER_NAME_MAX = 100;
+export const OWNER_CONTACT_MAX = 200;
+export const OWNER_DESCRIPTION_MAX = 2000;
+
 /** The most assets one bulk change takes: `AssetBulkMetadataRequest.assetIds`. */
 export const BULK_ASSET_LIMIT = 500;
 

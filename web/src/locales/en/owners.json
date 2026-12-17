@@ -1,0 +1,42 @@
+{
+  "title": "Owners",
+  "subtitle": "The teams that answer for a database, schema or table. An owner shows who to ask and never limits who may edit. Only administrators change this list.",
+  "new": "New owner",
+  "empty": "No owners yet",
+  "emptyHint": "An owner is the team that answers for a database, schema or table. It informs people and never limits who may edit.",
+  "loadFailed": "Failed to load owners",
+  "assets_one": "{{count}} asset",
+  "assets_other": "{{count}} assets",
+  "deleteTitle": "Delete this owner?",
+  "deleteBody": "“{{name}}” will be removed from the list. This cannot be undone.",
+  "deleteFailed": "Failed to delete the owner",
+  "column": {
+    "contact": "Contact",
+    "description": "Description",
+    "assets": "Assets"
+  },
+  "form": {
+    "createTitle": "New owner",
+    "editTitle": "Edit owner",
+    "key": "Key",
+    "keyHint": "The stable handle: lowercase letters and digits, words joined by single hyphens.",
+    "keyInvalid": "Use lowercase letters and digits, with single hyphens between words.",
+    "contact": "Contact",
+    "contactHint": "One line: a mailbox or a channel.",
+    "description": "Description",
+    "saveFailed": "Failed to save the owner",
+    "createFailed": "Failed to add the owner"
+  },
+  "toast": {
+    "created": "Owner added",
+    "saved": "Owner saved",
+    "deleted": "Owner deleted"
+  },
+  "error": {
+    "permission": "Only administrators can do this.",
+    "gone": "This owner no longer exists.",
+    "taken": "Another owner already has this key or name, or the list is full.",
+    "invalid": "Check the fields and try again.",
+    "inUse": "Assets still have this owner, so it cannot be deleted. Change their owner first."
+  }
+}

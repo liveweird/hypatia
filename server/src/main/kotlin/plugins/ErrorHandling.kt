@@ -177,6 +177,8 @@ private val UNIQUE_CONSTRAINT_DETAILS = mapOf(
     "uq_databases_name_active" to "A database with this name already exists",
     "uq_classifications_key_active" to "A classification with this key already exists",
     "uq_classifications_name_active" to "A classification with this name already exists",
+    "uq_owners_key_active" to "An owner with this key already exists",
+    "uq_owners_name_active" to "An owner with this name already exists",
     "uq_asset_links_edge" to DUPLICATE_LINK,
     "uq_saved_queries_owner_name_active" to "You already have a saved query with this name",
     "uq_sync_runs_running" to SYNC_RUNNING,

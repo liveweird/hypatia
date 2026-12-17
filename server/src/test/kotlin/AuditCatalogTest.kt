@@ -44,6 +44,7 @@ class AuditCatalogTest {
         "asset.",
         "link.",
         "classification.",
+        "owner.",
         "saved_query.",
         "suggestion.",
     )

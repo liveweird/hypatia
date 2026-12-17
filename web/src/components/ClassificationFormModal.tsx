@@ -21,10 +21,9 @@ import {
   CLASSIFICATION_NAME_MAX,
   CLASSIFICATION_POSITION_MAX,
 } from "../utils/limits";
+import { REGISTRY_KEY_PATTERN } from "../utils/registryKey";
 import { saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
-
-const KEY_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 const swatch = (color: string) => <ColorSwatch size={14} color={`var(--mantine-color-${color}-6)`} />;
 
@@ -71,7 +70,7 @@ function ClassificationForm({
   const [color, setColor] = useState<ClassificationColor>(classification?.color ?? "gray");
   const [position, setPosition] = useState<number | string>(classification?.position ?? nextPosition);
 
-  const keyValid = KEY_PATTERN.test(key);
+  const keyValid = REGISTRY_KEY_PATTERN.test(key);
   const positionValid = typeof position === "number" && position >= 0 && position <= CLASSIFICATION_POSITION_MAX;
   const valid = keyValid && name.trim() !== "" && positionValid;
 

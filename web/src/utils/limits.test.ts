@@ -18,6 +18,10 @@ import {
   INTEGRATION_CLIENT_NAME_MAX,
   LINK_NOTE_MAX,
   ORIGIN_NOTE_MAX,
+  OWNER_CONTACT_MAX,
+  OWNER_DESCRIPTION_MAX,
+  OWNER_KEY_MAX,
+  OWNER_NAME_MAX,
   SAVED_QUERY_NAME_MAX,
 } from "./limits";
 import { MAX_EMAIL_LENGTH, MAX_PASSWORD_BYTES, MAX_USER_NAME_LENGTH } from "./userForm";
@@ -68,6 +72,10 @@ const LIMITS: ReadonlyArray<readonly [name: string, web: number, contractPaths: 
   ["CLASSIFICATION_NAME_MAX", CLASSIFICATION_NAME_MAX, [field("ClassificationRequest", "name")]],
   ["CLASSIFICATION_DESCRIPTION_MAX", CLASSIFICATION_DESCRIPTION_MAX, [field("ClassificationRequest", "description")]],
   ["CLASSIFICATION_POSITION_MAX", CLASSIFICATION_POSITION_MAX, [field("ClassificationRequest", "position", "maximum")]],
+  ["OWNER_KEY_MAX", OWNER_KEY_MAX, [field("OwnerRequest", "key")]],
+  ["OWNER_NAME_MAX", OWNER_NAME_MAX, [field("OwnerRequest", "name")]],
+  ["OWNER_CONTACT_MAX", OWNER_CONTACT_MAX, [field("OwnerRequest", "contact")]],
+  ["OWNER_DESCRIPTION_MAX", OWNER_DESCRIPTION_MAX, [field("OwnerRequest", "description")]],
   ["BULK_ASSET_LIMIT", BULK_ASSET_LIMIT, [field("AssetBulkMetadataRequest", "assetIds", "maxItems")]],
   ["DATABASE_NAME_MAX", DATABASE_NAME_MAX, [field("DatabaseRequest", "name")]],
   [
