@@ -215,7 +215,25 @@ export async function rowOperation(page: Page, name: string, operation: string):
 }
 
 /**
- * The accessibility spec's axe scan (WCAG 2.0/2.1 A+AA, its documented `color-contrast` waiver),
+ * The part of `color-contrast` that is not waived: the text of every badge and the title of every alert reads at 4.5:1 or better (the
+ * theme sees to it, `web/src/utils/readableColor.ts`). One that axe cannot judge (something lies over it) fails too. Answers how many
+ * were judged, for a journey that counts on them being there.
+ */
+export async function expectReadableBadges(page: Page, { include = ["body"] }: { include?: string[] } = {}): Promise<number> {
+  const judged = include.flatMap((scope) => [`${scope} .mantine-Badge-root`, `${scope} .mantine-Alert-title`]);
+  const present: string[] = [];
+  for (const selector of judged) if ((await page.locator(selector).count()) > 0) present.push(selector); // axe refuses one that matches nothing
+  if (present.length === 0) return 0;
+  const builder = new AxeBuilder({ page }).withRules(["color-contrast"]);
+  for (const selector of present) builder.include(selector);
+  const { violations, incomplete, passes } = await builder.analyze();
+  const pale = [...violations, ...incomplete].flatMap((v) => v.nodes.map((n) => `${n.target.join(" ")}: ${n.any.map((a) => a.message).join(" ")}`));
+  expect(pale).toEqual([]);
+  return passes.reduce((sum, rule) => sum + rule.nodes.length, 0);
+}
+
+/**
+ * The accessibility spec's axe scan (WCAG 2.0/2.1 A+AA, its documented `color-contrast` waiver and what is left of that rule),
  * scoped to `<main>` by default and asserted in place — for journeys that REACH a state the
  * page-level scan cannot count on seeing.
  */
@@ -229,6 +247,7 @@ export async function expectNoAccessibilityViolations(
   for (const selector of include) builder.include(selector);
   const scan = await builder.analyze();
   expect(scan.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+  await expectReadableBadges(page, { include });
 }
 
 /** The bordered card of an asset page that carries the given heading (Metadata, Relationships, History, …). */

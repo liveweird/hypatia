@@ -65,7 +65,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`changelog.spec.ts`](scenarios/changelog.md): the what's-new dot leads to the changelog and clears.
 - [`command-palette.spec.ts`](scenarios/command-palette.md): Ctrl K jumps to pages and offers the administrator's quick action.
 - [`dialog-readiness.spec.ts`](scenarios/dialog-readiness.md): `readyDialog` waits for the entrance transition.
-- [`accessibility.spec.ts`](scenarios/accessibility.md): axe scans of every page, empty and populated.
+- [`accessibility.spec.ts`](scenarios/accessibility.md): axe scans of every page, empty and populated; classifications of every colour in both colour schemes.
 - [`responsive-layout.spec.ts`](scenarios/responsive-layout.md): lists, tree, graph and query editor stay usable at 390 px.
 - [`query-account-boundary.spec.ts`](scenarios/query-account-boundary.md): a private saved query stays with its author, a public one is read-only for others.
 - [`databases.spec.ts`](scenarios/databases.md): add a PostgreSQL database, test, preview and import; rename and drop a column and re-import; read-only for non-admins; a Redis by schema document; a scheduled import at a chosen time and its email; an administrator adds a server's certificate to a connection and sees whom it trusts.

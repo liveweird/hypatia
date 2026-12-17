@@ -212,11 +212,11 @@ export async function revokeClient(request: APIRequestContext, token: string, id
 export async function createClassification(
   request: APIRequestContext,
   token: string,
-  { key, name }: { key: string; name: string },
+  { key, name, color = "teal" }: { key: string; name: string; color?: string },
 ): Promise<Classification> {
   const created = await request.post("/api/v1/classifications", {
     headers: bearer(token),
-    data: { key, name, category: "OTHER", description: "Made by the end-to-end suite", color: "teal", position: 99 },
+    data: { key, name, category: "OTHER", description: "Made by the end-to-end suite", color, position: 99 },
   });
   expect(created.status(), "create the classification").toBe(201);
   return (await created.json()) as Classification;

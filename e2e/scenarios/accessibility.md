@@ -4,7 +4,8 @@
 - **Actors**: the seed administrator (`admin@hypatia.local`) for the authenticated pages; an
   anonymous visitor for the login screen
 - **Owns** (exclusive server-side state): one uniquely named `e2e-a11y-*` database for the populated
-  journey (created through the API from a source schema of its own and deleted in `finally`); the
+  journey (created through the API from a source schema of its own and deleted in `finally`); an
+  `e2e-colours-*` database with 14 classifications `e2e-<colour>-*`, deleted in `finally`; the
   per-page scans are read-only
 
 This is the registered template-title exception (see README.md): one `test()` per page is
@@ -14,7 +15,8 @@ generated from a list, so a single scenario section stands in for all of them.
 
 1. An anonymous visitor opens `/login` and waits for the sign-in form.
    - *Expected*: an axe scan (WCAG 2.0/2.1 A+AA, `color-contrast` waived theme-wide) reports
-     zero violations.
+     zero violations. Here and in every scan below, the badges and the titles of alerts on the
+     page are judged by `color-contrast` too.
 
 ## Scenario: `<path>` has no WCAG A/AA violations
 
@@ -29,6 +31,14 @@ generated from a list, so a single scenario section stands in for all of them.
    opened, a column's asset page (with its relationships), the filled Tables and Columns lists and
    the Graph focused on that column.
    - *Expected*: every page passes the same axe scan.
+
+## Scenario: a classification of any colour reads well, as a badge and as an outline, in the light and the dark scheme
+
+1. A database is seeded and imported, and one classification is made in each of the 14 colours of the palette; all are put on one column.
+   The admin opens the column's page in the light scheme, then its table's page, which shows them as outlines.
+   - *Expected*: all 14 badges are there and each reads at 4.5:1 or better (axe's `color-contrast`).
+2. The browser asks for the dark scheme; the same two pages.
+   - *Expected*: the same.
 
 ## Scenario: the Suggestions page, empty and with suggestions waiting, its dialogs and the card on an asset page have no WCAG A/AA violations
 
@@ -53,6 +63,6 @@ generated from a list, so a single scenario section stands in for all of them.
 
 ## Not covered here (and why)
 
-- **A dark colour scheme**: no journey of this file switches it; the contrast rule is waived for every page anyway.
+- **A dark colour scheme**, except for the badges: no other journey of this file switches it.
 - **Interactive journeys** (modals mid-flight, drag interactions): a deliberate, separate pass.
-- **color-contrast** — a conscious theme-wide waiver (dimmed text by design), not a backlog.
+- **color-contrast** — a conscious theme-wide waiver (dimmed text by design), not a backlog. Badges and alert titles are outside it.

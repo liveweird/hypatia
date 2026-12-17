@@ -1,14 +1,15 @@
 // Axe accessibility smoke: WCAG 2.0/2.1 A+AA scans over the login screen and the authenticated
 // pages.
 import AxeBuilder from "@axe-core/playwright";
-import { annotate, columnOf, createClient, mcpCall, revokeClient, seedShop, withOwnApi } from "./catalog";
-import { expect, expectNoAccessibilityViolations, login, openSuggestionsOf, readyDialog, readyFormDialog, test, uniqueText } from "./helpers";
+import { annotate, bearer, columnOf, createClassification, createClient, mcpCall, revokeClient, seedShop, tableOf, withOwnApi } from "./catalog";
+import { expect, expectNoAccessibilityViolations, expectReadableBadges, login, openSuggestionsOf, readyDialog, readyFormDialog, test, uniqueText } from "./helpers";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
 // Conscious waiver, not a fix backlog: the theme's dimmed/muted text and brand surfaces sit
 // below the 4.5:1 AA ratio by design across every page. Revisit only as a deliberate
-// theme-wide design pass — never by patching single elements.
+// theme-wide design pass — never by patching single elements. Badges and the titles of alerts had theirs:
+// `expectReadableBadges` judges them on every page.
 const WAIVED_RULES = ["color-contrast"];
 
 async function scan(page: Parameters<typeof login>[0]): Promise<void> {
@@ -24,6 +25,7 @@ async function scan(page: Parameters<typeof login>[0]): Promise<void> {
     nodes: v.nodes.map((n) => n.target.join(" ")),
   }));
   expect(summary).toEqual([]);
+  await expectReadableBadges(page);
 }
 
 test("login screen has no WCAG A/AA violations", async ({ page }) => {
@@ -104,6 +106,39 @@ test("the pages of a populated catalog have no WCAG A/AA violations", async ({ p
     await scan(page);
   } finally {
     await shop.cleanup();
+  }
+});
+
+const PALETTE = ["gray", "red", "pink", "grape", "violet", "indigo", "blue", "cyan", "teal", "green", "lime", "yellow", "orange", "dark"];
+
+test("a classification of any colour reads well, as a badge and as an outline, in the light and the dark scheme", async ({ page, request }) => {
+  const shop = await seedShop(request, "colours");
+  const stamp = Date.now().toString(36);
+  const ids: number[] = [];
+  try {
+    for (const color of PALETTE) {
+      ids.push((await createClassification(request, shop.token, { key: `e2e-${color}-${stamp}`, name: `E2E ${color} ${stamp}`, color })).id);
+    }
+    const column = await columnOf(request, shop, "customers", "email");
+    await annotate(request, shop.token, column, { classificationIds: ids });
+    const table = await tableOf(request, shop, "customers");
+    await login(page);
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      // The column carries them itself (filled tints); its table collects them from the column (outlines).
+      for (const [asset, variant] of [[column, "light"], [table, "outline"]] as const) {
+        await page.goto(`/assets/${asset.id}`);
+        await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+        const badges = page.locator(`main .mantine-Badge-root[data-variant="${variant}"]`).filter({ hasText: stamp });
+        for (const color of PALETTE) await expect(badges.filter({ hasText: `E2E ${color} ${stamp}` }).first()).toBeVisible();
+        expect(await expectReadableBadges(page, { include: ["main"] })).toBeGreaterThanOrEqual(PALETTE.length);
+      }
+    }
+  } finally {
+    await shop.cleanup();
+    await withOwnApi(async (api, token) => {
+      for (const id of ids) await api.delete(`/api/v1/classifications/${id}`, { headers: bearer(token) });
+    });
   }
 });
 

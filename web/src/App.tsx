@@ -21,7 +21,6 @@ import UserMenu from "./components/UserMenu";
 import VersionStamp from "./components/VersionStamp";
 import ErrorBoundary, { RouteErrorBoundary } from "./components/ErrorBoundary";
 import { usePendingSuggestionCount } from "./hooks/usePendingSuggestionCount";
-import { BADGE_TEXT } from "./utils/badgeText";
 import { activeNavPath, sectionsFor, type NavLeaf } from "./utils/navigation";
 import classes from "./theme.module.css";
 
@@ -95,7 +94,7 @@ function Shell() {
         label={count > 0 ? `${t(leaf.label)} ` : t(leaf.label)}
         rightSection={
           count > 0 ? (
-            <Badge size="sm" color="orange" c={BADGE_TEXT.orange} circle={count < 10} aria-hidden>
+            <Badge size="sm" color="orange" circle={count < 10} aria-hidden>
               {shown}
             </Badge>
           ) : undefined

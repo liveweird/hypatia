@@ -1,7 +1,6 @@
 import { Badge, Group } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { SyncRun } from "../api/databases";
-import { BADGE_TEXT } from "../utils/badgeText";
 import { PROBLEM_KEYS, SYNC_STATUS } from "../utils/databaseVocabulary";
 import HintedBadge from "./HintedBadge";
 
@@ -19,7 +18,7 @@ export default function SyncRunBadge({ run, explained = false, tabStop = true }:
       {run.status === "FAILED" && run.problem && !explained ? (
         <HintedBadge size="sm" color={status.color} label={t(status.label)} hint={t(PROBLEM_KEYS[run.problem])} tabStop={tabStop} />
       ) : (
-        <Badge size="sm" color={status.color} tt="none" c={BADGE_TEXT[status.color]}>
+        <Badge size="sm" color={status.color} tt="none">
           {t(status.label)}
         </Badge>
       )}
