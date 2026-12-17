@@ -10,6 +10,7 @@ beside it.
   A later import adds what is new, marks what is gone and follows renames, and never touches what people added. Preview it first.
 - **Metadata on every level** (database, schema, table, column): description, classifications (confidential, GDPR, PCI DSS, or your
   own), data origin, lineage, duplicates. Classify a schema and everything in it is covered.
+- **Owners**: the team that answers for a database, schema or table. What is below inherits it, and what nobody answers for is easy to find.
 - **Find things among thousands of tables.** An explorer tree, filters every page remembers, a graph at the level of schemas,
   tables or columns, suggestions of columns that look like duplicates, and a query language:
 

@@ -8,7 +8,7 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 ## Integrations
 
 - [new] **Toadie.** References both ways between a catalogued database or schema and the entities of Toadie that use it. Planned by the user
-  for one of the next releases; needs a decision on which side stores the reference.
+  for one of the next releases; the reference is stored in Hypatia, and Toadie only links back.
 - [new] **GraphQL API** for other applications, as Toadie has.
 
 ## Importing
@@ -42,7 +42,7 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Who may approve.** Anybody who is signed in can; a right of its own would narrow it.
 - [new] **Limits for keys**: which databases a key may see and change, and another scope without a new key.
 - [new] **Remove old decided suggestions** after a time. They all stay, because a rejected one must not come back.
-- [new] **Owner or team** of a database, schema or table.
+- [new] **Agents suggest an owner.** They read owners only. A `write` key would suggest one and a `trusted` key set it, as with descriptions.
 
 ## Finding things
 

@@ -50,6 +50,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -89,7 +90,7 @@ class McpCatalogToolsTest {
     // --- the catalogue and the read tools ------------------------------------------------------------------------------
 
     @Test
-    fun `every key sees the same twelve tools`() = testApplication {
+    fun `every key sees the same thirteen tools`() = testApplication {
         enabled()
         reader { agent ->
             val response = agent.http.post("/integration/mcp") {
@@ -102,8 +103,9 @@ class McpCatalogToolsTest {
                 .map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet()
             assertEquals(
                 setOf(
-                    "list_databases", "list_classifications", "search_assets", "get_asset", "run_query", "describe_query_language",
-                    "list_duplicate_candidates", "list_suggestions", "annotate_assets", "add_links", "remove_link", "import_schema",
+                    "list_databases", "list_classifications", "list_owners", "search_assets", "get_asset", "run_query",
+                    "describe_query_language", "list_duplicate_candidates", "list_suggestions", "annotate_assets", "add_links",
+                    "remove_link", "import_schema",
                 ),
                 names,
             )
@@ -461,7 +463,7 @@ class McpCatalogToolsTest {
     }
 
     @Test
-    fun `annotate_assets keeps the owner of an asset, and the read tools say nothing of owners`() = testApplication {
+    fun `annotate_assets keeps the owner of an asset, which the read tools name by its key, as inherited below it`() = testApplication {
         enabled()
         val admin = catalogAdmin()
         val db = admin.shopDatabase()
@@ -475,12 +477,65 @@ class McpCatalogToolsTest {
             assertFalse(outcome.isError, outcome.message)
             val after = admin.assetDetail(table.id).asset
             assertEquals(listOf("The people", owner.key), listOf(after.description, after.owner?.key))
-            val shown = listOf(
-                agent.call("get_asset", args("path" to path)).data,
-                agent.call("get_asset", args("path" to "$path.email")).data,
-                agent.call("search_assets", args("within" to db.name)).data,
-            )
-            assertTrue(shown.none { "owner" in it.toString().lowercase() }, "owners are for a later step: $shown")
+
+            val shown = agent.call("get_asset", args("path" to path))
+            assertEquals(owner.key, shown.text("owner"))
+            assertNull(shown.data["inheritedOwner"])
+            val email = agent.call("get_asset", args("path" to "$path.email"))
+            assertNull(email.data["owner"])
+            assertEquals(owner.key, email.text("inheritedOwner"))
+            assertFalse(checkNotNull(owner.contact) in shown.data.toString(), "the contact is for list_owners")
+
+            suspend fun paths(vararg arguments: Pair<String, Any?>) =
+                agent.call("search_assets", args("within" to db.name, *arguments)).items.map { it["path"]!!.jsonPrimitive.content }
+            assertEquals(listOf(path), paths("owner" to owner.key))
+            assertEquals(setOf("${db.name}.public.orders", "${db.name}.public.order_totals"), paths("unowned" to true).toSet())
+            val columns = paths("kind" to "COLUMN", "owner" to owner.key)
+            assertTrue(columns.isNotEmpty() && columns.all { it.startsWith("$path.") }, "$columns")
+            assertEquals(emptyList(), paths("owner" to "no-such-owner"))
+            assertEquals(emptyList(), paths("owner" to owner.key, "unowned" to true))
+
+            val above = admin.createOwner()
+            admin.setOwner(admin.assetAt(db.id, "${db.name}.public").id, above.id)
+            val tables = agent.call("search_assets", args("within" to db.name)).items
+                .associate { it["path"]!!.jsonPrimitive.content to (it["owner"] to it["inheritedOwner"]) }
+            assertEquals(JsonPrimitive(owner.key) to null, tables[path], "its own replaces the schema's")
+            assertEquals(null to JsonPrimitive(above.key), tables["${db.name}.public.orders"])
+            assertEquals(listOf(path), paths("owner" to owner.key))
+            assertFalse(path in paths("owner" to above.key))
+            val asked = agent.call("run_query", args("query" to "MATCH (t:Table) WHERE t.owner = '${owner.key}' RETURN t")).items.single()
+            assertEquals(JsonPrimitive(owner.key), asked["owner"])
+        }
+    }
+
+    @Test
+    fun `list_owners gives the keys other tools take, the contact and how many assets each has, and pages`() = testApplication {
+        enabled()
+        val admin = catalogAdmin()
+        val db = admin.shopDatabase()
+        val owner = admin.createOwner()
+        admin.createOwner()
+        admin.setOwner(admin.assetAt(db.id, "${db.name}.public").id, owner.id)
+        reader { agent ->
+            // Other tests add owners meanwhile, so only this test's own are looked for and no whole list is compared.
+            var ours: JsonObject? = null
+            var page = 1
+            while (ours == null) {
+                val items = agent.call("list_owners", args("page" to page++, "pageSize" to 100)).items
+                if (items.isEmpty()) break
+                ours = items.firstOrNull { it["key"]!!.jsonPrimitive.content == owner.key }
+            }
+            checkNotNull(ours) { "our owner is on one of the pages" }
+            assertEquals(owner.name, ours["name"]!!.jsonPrimitive.content)
+            assertEquals(owner.contact, ours["contact"]!!.jsonPrimitive.content)
+            assertEquals(1, ours["assets"]!!.jsonPrimitive.int, "the schema it is set on, not what inherits it")
+
+            val second = agent.call("list_owners", args("page" to 2, "pageSize" to 1))
+            assertEquals(1, second.items.size)
+            assertEquals(2, second.data["page"]!!.jsonPrimitive.int)
+            assertTrue(second.data["total"]!!.jsonPrimitive.int >= 2)
+            assertEquals(emptyList(), agent.call("list_owners", args("page" to Int.MAX_VALUE, "pageSize" to 100)).items)
+            agent.call("list_owners", args("pageSize" to 101)).assertFailed("BAD_REQUEST", "pageSize must be between")
         }
     }
 

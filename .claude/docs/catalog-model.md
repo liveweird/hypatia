@@ -83,8 +83,9 @@ who may edit metadata sets it with `ownerId` of the metadata `PUT`, under the as
 `owner.to` as the owners' keys. An asset **shows** two: `owner`, its own, and `inheritedOwner`, the nearest one above it (table, then schema,
 then database) whether or not it has its own, with the asset it is set on (`from`). In effect is `owner`, else `inheritedOwner`: unlike
 classifications, owners do not add up, the nearest replaces. Both are read once for a page of assets (`ownersOf` in `AssetReads.kt`). An
-import never touches `owner_id`, and an asset that is REMOVED keeps it. The owner is no part of what an agent reads yet. Code:
-`catalog/Owners.kt`, `OwnerService.kt`, `OwnerRoutes.kt`; the write is in `MetadataWrites.kt`.
+import never touches `owner_id`, and an asset that is REMOVED keeps it. An agent reads the keys: `owner`, or
+`inheritedOwner` where there is none of its own, and has `list_owners` for the rest. Code: `catalog/Owners.kt`, `OwnerService.kt`,
+`OwnerRoutes.kt`; the write is in `MetadataWrites.kt`.
 
 **Finding by owner** judges the owner in effect, in one definition, `ownerInEffect` in `AssetFilter.kt` (the id of the nearest owner of the
 asset, its table, its schema, its database): the list and graph filters `owner` (keys, any of them, at most 50) and `unowned` (both: nothing
