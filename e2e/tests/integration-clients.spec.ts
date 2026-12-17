@@ -64,8 +64,7 @@ test("an administrator creates a client whose key speaks MCP, non-admin access i
     await lastIntegrationClientsPage(page);
     const row = page.getByRole("row").filter({ hasText: clientName });
     await expect(row.getByText("Write, with approval", { exact: true })).toBeVisible();
-    await row.getByRole("button", { name: `Operations for ${clientName}` }).click();
-    await page.getByRole("menuitem", { name: `Revoke API key for ${clientName}` }).click();
+    await row.getByRole("button", { name: `Revoke API key for ${clientName}`, exact: true }).click();
     const dialog = await readyDialog(page, "Revoke this API key?");
     const [revoked] = await Promise.all([
       waitForApi(page, { method: "POST", path: `/api/v1/integration-clients/${clientId}/revoke` }),

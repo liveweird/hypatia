@@ -10,11 +10,9 @@ import {
 } from "../api/assets";
 import { CLASSIFICATIONS_KEY, listClassifications } from "../api/classifications";
 import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
+import { BULK_ASSET_LIMIT } from "../utils/limits";
 import { saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
-
-/** The most assets one bulk request takes. */
-const BULK_LIMIT = 500;
 
 type Action = "add" | "remove" | "origin";
 
@@ -37,7 +35,7 @@ export default function AssetBulkBar({
   const [classificationIds, setClassificationIds] = useState<string[]>([]);
   const [origin, setOrigin] = useState<DataOrigin | null>(null);
   const classifications = useQuery({ queryKey: CLASSIFICATIONS_KEY, queryFn: listClassifications, enabled: action !== null });
-  const tooMany = ids.length > BULK_LIMIT;
+  const tooMany = ids.length > BULK_ASSET_LIMIT;
 
   const mutation = useMutation({
     mutationFn: (body: AssetBulkMetadataRequest) => bulkUpdateAssetMetadata(body),
@@ -92,7 +90,7 @@ export default function AssetBulkBar({
       </Group>
       {tooMany && (
         <Alert color="orange" variant="light" mt="sm">
-          {t("assets.bulk.tooMany", { limit: BULK_LIMIT })}
+          {t("assets.bulk.tooMany", { limit: BULK_ASSET_LIMIT })}
         </Alert>
       )}
 

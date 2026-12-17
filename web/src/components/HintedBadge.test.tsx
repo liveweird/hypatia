@@ -18,4 +18,16 @@ describe("HintedBadge", () => {
     renderWithProviders(<HintedBadge color="teal" label="Ready" hint="Nothing stands in the way." />);
     expect(screen.getByText("Nothing stands in the way.")).toHaveAttribute("hidden");
   });
+
+  test("without a tab stop it shows its hint to the pointer and reads it as text, and the keyboard passes it by", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<HintedBadge color="gray" variant="outline" label="Inherited" hint="From a level above." tabStop={false} />);
+    const badge = screen.getByText("Inherited").closest<HTMLElement>(".mantine-Badge-root")!;
+    await user.tab();
+    expect(document.body).toHaveFocus();
+    expect(badge).not.toHaveAttribute("tabindex");
+    expect(screen.getByText("(From a level above.)")).not.toHaveAttribute("hidden");
+    await user.hover(badge);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("From a level above.");
+  });
 });

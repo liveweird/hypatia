@@ -20,7 +20,7 @@
    page and the Columns list filtered by the classification.
    - *Expected*: no description and no classification in the agent's answer (only its own three waiting suggestions) or in the API; on the
      page the Suggestions card says "3 waiting for a decision" and shows the text and the classification, while the Metadata card says
-     "No description yet." and shows neither, and the History says "Nothing recorded yet."; the Columns list says "No columns match.".
+     "No description yet." and shows neither, and the History says "Nothing recorded yet."; the Columns list says "No columns match these filters.".
 3. The administrator opens Suggestions narrowed to the database, ticks the group of the table `orders` and approves it.
    - *Expected*: the group has five rows and the other table's one; the bar says "5 suggestions selected"; the report says "5 suggestions
      approved." and "The catalog changed on 4 assets." (the table, its two columns and the column the link leads to); the other

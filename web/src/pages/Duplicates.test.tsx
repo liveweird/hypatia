@@ -120,6 +120,71 @@ describe("Duplicates page", () => {
     expect(await screen.findByText("Load failed (503)")).toBeInTheDocument();
     expect(within(document.body).queryByText("No candidates found.")).not.toBeInTheDocument();
   });
+
+  test("with a filter set, an empty list says that nothing matches it, not that there are no candidates yet", async () => {
+    localStorage.setItem("hypatia.viewSettings.duplicates.filter.q", JSON.stringify("zed"));
+    setup([]);
+    renderPage();
+    expect(await screen.findByText("No candidates match these filters.")).toBeInTheDocument();
+    expect(screen.queryByText("No candidates found.")).not.toBeInTheDocument();
+  });
+
+  describe("an empty list says what its answer was asked with, not what the filter box holds now", () => {
+    const asked = (fetchMock: ReturnType<typeof setup>) =>
+      fetchMock.mock.calls
+        .map(([url]) => new URL(String(url), "http://x"))
+        .filter((url) => url.pathname === "/api/v1/duplicate-candidates")
+        .map((url) => url.searchParams.get("q"));
+    function serveByText(answer: (q: string | null) => Response | Promise<Response>) {
+      const fetchMock = mockFetch([
+        { match: "/api/v1/duplicate-candidates", respond: (url) => answer(new URL(url, "http://x").searchParams.get("q")) },
+        { match: "/api/v1/databases", respond: { status: 200, body: page([database()]) } },
+      ]);
+      vi.stubGlobal("fetch", fetchMock);
+      return fetchMock;
+    }
+
+    test("a filter just cleared: the empty answer of the filter stays 'nothing matches' until the unfiltered one is there", async () => {
+      localStorage.setItem("hypatia.viewSettings.duplicates.filter.q", JSON.stringify("zed"));
+      localStorage.setItem("hypatia.viewSettings.duplicates.filtersOpen", "true");
+      let release!: () => void;
+      const unfiltered = new Promise<Response>((resolve) => {
+        release = () => resolve(jsonResponse(200, page([])));
+      });
+      const fetchMock = serveByText((q) => (q === "zed" ? jsonResponse(200, page([])) : unfiltered));
+      const user = userEvent.setup();
+      renderPage();
+      expect(await screen.findByText("No candidates match these filters.")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Clear text filter" }));
+      expect(screen.queryByText("No candidates found.")).not.toBeInTheDocument();
+      await waitFor(() => expect(asked(fetchMock)).toContain(null));
+      expect(screen.getByText("No candidates match these filters.")).toBeInTheDocument();
+
+      release();
+      expect(await screen.findByText("No candidates found.")).toBeInTheDocument();
+    });
+
+    test("a filter just typed: the empty answer of no filter stays 'none yet' until the filtered one is there", async () => {
+      localStorage.setItem("hypatia.viewSettings.duplicates.filtersOpen", "true");
+      let release!: () => void;
+      const filtered = new Promise<Response>((resolve) => {
+        release = () => resolve(jsonResponse(200, page([])));
+      });
+      const fetchMock = serveByText((q) => (q === "zed" ? filtered : jsonResponse(200, page([]))));
+      const user = userEvent.setup();
+      renderPage();
+      expect(await screen.findByText("No candidates found.")).toBeInTheDocument();
+
+      await user.type(screen.getByRole("textbox", { name: "Name or description" }), "zed");
+      expect(screen.queryByText("No candidates match these filters.")).not.toBeInTheDocument();
+      await waitFor(() => expect(asked(fetchMock)).toContain("zed"));
+      expect(screen.getByText("No candidates found.")).toBeInTheDocument();
+
+      release();
+      expect(await screen.findByText("No candidates match these filters.")).toBeInTheDocument();
+    });
+  });
 });
 
 function renderPage() {

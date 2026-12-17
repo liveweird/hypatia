@@ -76,6 +76,18 @@ describe("Asset page", () => {
     expect(screen.getByText("invoices_pkey")).toBeInTheDocument();
   });
 
+  test("on the asset's own page an inherited classification is reached with the keyboard and described by why it is outlined", async () => {
+    const user = userEvent.setup();
+    setup({ subject: asset({ inheritedClassifications: [classificationRef({ id: 2, key: "pci", name: "PCI DSS", color: "red" })] }) });
+    renderPage();
+    const badge = (await screen.findByText("PCI DSS")).closest<HTMLElement>(".mantine-Badge-root")!;
+    expect(badge).toHaveAttribute("tabindex", "0");
+    expect(badge).toHaveAccessibleDescription("Inherited from a level above");
+    badge.focus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Inherited from a level above");
+    await user.keyboard("{Escape}");
+  });
+
   test("what is suggested is in a card of its own and nowhere else: not in the metadata, its badges, the links or the columns", async () => {
     const waiting = [
       suggestion({ id: 1, asset: ref({ id: 20, kind: "COLUMN", name: "email", path: "billing.public.invoices.email", tableId: 10 }), text: "Suggested words about the email." }),

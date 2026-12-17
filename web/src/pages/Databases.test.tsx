@@ -57,6 +57,17 @@ describe("Databases page", () => {
     localStorage.clear();
   });
 
+  test("why the last import failed keeps its tab stop here: the row has no written reason to go to, only the page of the database", async () => {
+    const failed = database({ lastSync: syncRun({ status: "FAILED", problem: "TIMED_OUT" }) });
+    vi.stubGlobal("fetch", mockFetch([{ match: "/api/v1/databases", respond: page([failed]) }]));
+    renderPage();
+
+    const row = (await screen.findByRole("link", { name: "billing" })).closest("tr")!;
+    const badge = within(row).getByText("Failed").closest<HTMLElement>(".mantine-Badge-root")!;
+    expect(badge).toHaveAttribute("tabindex", "0");
+    expect(badge).toHaveAccessibleDescription("The server did not answer in time.");
+  });
+
   test("lists databases with host, counts and the last import", async () => {
     vi.stubGlobal("fetch", mockFetch([{ match: "/api/v1/databases", respond: page([BILLING, LEDGER]) }]));
     renderPage();

@@ -69,7 +69,7 @@ test("admin creates a user who signs in, changes their password, and is finally 
   await page.goto("/users");
   await openFilters(page);
   await page.getByLabel("Name", { exact: true }).fill(throwaway.name);
-  await expect(page.getByText("No users")).toBeVisible();
+  await expect(page.getByText("No users match these filters")).toBeVisible();
 
   // The deleted account can no longer sign in (their CHANGED password included).
   await signOut(page);

@@ -55,6 +55,28 @@ describe("Columns page", () => {
     expect(lastParams(fetchMock).get("kind")).toBe("COLUMN");
   });
 
+  test("an empty list says there are no columns yet, and with a filter set that nothing matches it", async () => {
+    const empty = () =>
+      vi.stubGlobal(
+        "fetch",
+        mockFetch([
+          { match: "/api/v1/assets", respond: { status: 200, body: page([]) } },
+          { match: "/api/v1/databases", respond: { status: 200, body: page([]) } },
+          { match: "/api/v1/classifications", respond: { status: 200, body: { items: [] } } },
+        ]),
+      );
+    empty();
+    const first = renderWithProviders(<Columns />, { route: "/columns" });
+    expect(await screen.findByText("No active columns.")).toBeInTheDocument();
+    first.unmount();
+
+    localStorage.setItem("hypatia.viewSettings.columns.filter.dataType", JSON.stringify("zed"));
+    empty();
+    renderWithProviders(<Columns />, { route: "/columns" });
+    expect(await screen.findByText("No columns match these filters.")).toBeInTheDocument();
+    expect(screen.queryByText("No active columns.")).not.toBeInTheDocument();
+  });
+
   test("the data type and link filters are sent as dataType and linked", async () => {
     const user = userEvent.setup();
     const fetchMock = setup();
@@ -98,5 +120,59 @@ describe("Columns page", () => {
     await screen.findByText("email");
     await user.click(screen.getByRole("button", { name: /Filters/ }));
     expect(screen.queryByRole("combobox", { name: "Table type" })).not.toBeInTheDocument();
+  });
+  describe("an empty list says what its answer was asked with, not what the filter box holds now", () => {
+    function serveByText(answer: (q: string | null) => Response | Promise<Response>) {
+      const fetchMock = mockFetch([
+        { match: "/api/v1/assets", respond: (url) => answer(new URL(url, "http://x").searchParams.get("q")) },
+        { match: "/api/v1/databases", respond: { status: 200, body: page([]) } },
+        { match: "/api/v1/classifications", respond: { status: 200, body: { items: [] } } },
+      ]);
+      vi.stubGlobal("fetch", fetchMock);
+      return fetchMock;
+    }
+    const asked = (fetchMock: ReturnType<typeof serveByText>) =>
+      fetchMock.mock.calls.map(([url]) => new URL(String(url), "http://x")).filter((url) => url.pathname === "/api/v1/assets").map((url) => url.searchParams.get("q"));
+
+    test("a filter just cleared: the empty answer of the filter stays 'nothing matches' until the unfiltered one is there", async () => {
+      localStorage.setItem("hypatia.viewSettings.columns.filter.q", JSON.stringify("zed"));
+      localStorage.setItem("hypatia.viewSettings.columns.filtersOpen", "true");
+      let release!: () => void;
+      const unfiltered = new Promise<Response>((resolve) => {
+        release = () => resolve(jsonResponse(200, page([])));
+      });
+      const fetchMock = serveByText((q) => (q === "zed" ? jsonResponse(200, page([])) : unfiltered));
+      const user = userEvent.setup();
+      renderWithProviders(<Columns />, { route: "/columns" });
+      expect(await screen.findByText("No columns match these filters.")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Clear text filter" }));
+      expect(screen.queryByText("No active columns.")).not.toBeInTheDocument();
+      await waitFor(() => expect(asked(fetchMock)).toContain(null));
+      expect(screen.getByText("No columns match these filters.")).toBeInTheDocument();
+
+      release();
+      expect(await screen.findByText("No active columns.")).toBeInTheDocument();
+    });
+
+    test("a filter just typed: the empty answer of no filter stays as it was until the filtered one is there", async () => {
+      localStorage.setItem("hypatia.viewSettings.columns.filtersOpen", "true");
+      let release!: () => void;
+      const filtered = new Promise<Response>((resolve) => {
+        release = () => resolve(jsonResponse(200, page([])));
+      });
+      const fetchMock = serveByText((q) => (q === "zed" ? filtered : jsonResponse(200, page([]))));
+      const user = userEvent.setup();
+      renderWithProviders(<Columns />, { route: "/columns" });
+      expect(await screen.findByText("No active columns.")).toBeInTheDocument();
+
+      await user.type(screen.getByRole("textbox", { name: "Name or description" }), "zed");
+      expect(screen.queryByText("No columns match these filters.")).not.toBeInTheDocument();
+      await waitFor(() => expect(asked(fetchMock)).toContain("zed"));
+      expect(screen.getByText("No active columns.")).toBeInTheDocument();
+
+      release();
+      expect(await screen.findByText("No columns match these filters.")).toBeInTheDocument();
+    });
   });
 });

@@ -184,7 +184,7 @@ export default function ExplorerTree() {
               {t("catalog.state.REMOVED")}
             </Badge>
           )}
-          <ClassificationBadges own={asset.classifications} fromColumns={asset.columnClassifications} />
+          <ClassificationBadges own={asset.classifications} fromColumns={asset.columnClassifications} tabStops={false} />
           <ChildCount asset={asset} />
         </Group>
       </div>

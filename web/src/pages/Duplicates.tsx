@@ -12,6 +12,7 @@ import FilterPanel from "../components/FilterPanel";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
+import { useAskedWithFilter } from "../hooks/useAskedWithFilter";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
 import { FILTER_TEXT_MAX_LENGTH, isFilterText, useStoredState } from "../hooks/useStoredState";
 import { loadErrorMessage } from "../utils/saveError";
@@ -34,7 +35,7 @@ export default function Duplicates() {
     queryKey: ["databases", "options"],
     queryFn: () => listDatabases({ page: 1, pageSize: 100, sort: "name" }),
   });
-  const { data, isLoading, isError, error } = useQuery({
+  const { data, isLoading, isError, error, isPlaceholderData } = useQuery({
     queryKey: ["assets", "duplicateGroups", page, pageSize, debouncedQ, databaseId],
     queryFn: () =>
       listDuplicateCandidates({ page, pageSize, q: debouncedQ || undefined, databaseId: databaseId ?? undefined }),
@@ -42,6 +43,7 @@ export default function Duplicates() {
   });
 
   useLastPageFallback(data, { page, pageSize, setPage });
+  const askedWithFilter = useAskedWithFilter(debouncedQ !== "" || databaseId !== null, isPlaceholderData);
 
   return (
     <Stack gap="md">
@@ -84,7 +86,7 @@ export default function Duplicates() {
           ))}
         </Stack>
       ) : !isError ? (
-        <EmptyState icon={IconCopyOff} label={t("assets.duplicates.empty")} />
+        <EmptyState icon={IconCopyOff} label={t(askedWithFilter ? "assets.duplicates.noMatches" : "assets.duplicates.empty")} />
       ) : null}
 
       <PaginationBar

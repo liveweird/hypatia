@@ -14,15 +14,13 @@ import {
 import { ApiError } from "../api/http";
 import { CLASSIFICATIONS_KEY, listClassifications } from "../api/classifications";
 import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
+import { ASSET_DESCRIPTION_MAX, ORIGIN_NOTE_MAX } from "../utils/limits";
 import { formatDateTime } from "../utils/relativeTime";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 import ClassificationBadges from "./ClassificationBadges";
 import DiscardGuard from "./DiscardGuard";
 import MarkdownView from "./MarkdownView";
-
-const DESCRIPTION_MAX = 10000;
-const NOTE_MAX = 2000;
 
 type Draft = {
   /** The revision the draft was started from: what the save claims to have read. */
@@ -207,7 +205,7 @@ export default function AssetMetadataCard({ asset }: { asset: Asset }) {
                 autosize
                 minRows={4}
                 maxRows={16}
-                maxLength={DESCRIPTION_MAX}
+                maxLength={ASSET_DESCRIPTION_MAX}
               />
               <MultiSelect
                 label={t("assets.field.classifications")}
@@ -244,7 +242,7 @@ export default function AssetMetadataCard({ asset }: { asset: Asset }) {
                   autosize
                   minRows={1}
                   maxRows={4}
-                  maxLength={NOTE_MAX}
+                  maxLength={ORIGIN_NOTE_MAX}
                 />
               </Group>
 

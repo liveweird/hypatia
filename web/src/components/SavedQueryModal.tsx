@@ -3,9 +3,8 @@ import { Alert, Button, Group, Modal, SegmentedControl, Stack, Text, TextInput }
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { QueryVisibility, SavedQueryRequest } from "../api/queries";
+import { SAVED_QUERY_NAME_MAX } from "../utils/limits";
 import { saveErrorMessage } from "../utils/saveError";
-
-const NAME_MAX = 100;
 
 /**
  * Names and shares a saved query: creating one from the editor's text, or renaming and re-sharing one
@@ -62,7 +61,7 @@ function SavedQueryForm({
           label={t("queries.saved.name")}
           value={name}
           onChange={(event) => setName(event.currentTarget.value)}
-          maxLength={NAME_MAX}
+          maxLength={SAVED_QUERY_NAME_MAX}
           required
           data-autofocus
         />

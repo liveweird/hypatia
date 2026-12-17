@@ -29,11 +29,13 @@
   },
   "tables": {
     "title": "Tabele",
-    "empty": "Żadna tabela nie pasuje."
+    "empty": "Nie ma aktywnych tabel.",
+    "noMatches": "Żadna tabela nie pasuje do filtrów."
   },
   "columns": {
     "title": "Kolumny",
-    "empty": "Żadna kolumna nie pasuje."
+    "empty": "Nie ma aktywnych kolumn.",
+    "noMatches": "Żadna kolumna nie pasuje do filtrów."
   },
   "field": {
     "kind": "Poziom",
@@ -183,6 +185,7 @@
     "title": "Duplikaty",
     "how": "Kolumny w różnych tabelach o tej samej nazwie (bez względu na wielkość liter i podkreślenia) i tym samym typie, bez kluczy. Grupa zostaje, dopóki każda z jej kolumn nie jest powiązana z inną. Hypatia porównuje nazwy i typy, nigdy dane, więc to wskazówka do sprawdzenia.",
     "empty": "Nie znaleziono kandydatów.",
+    "noMatches": "Żaden kandydat nie pasuje do filtrów.",
     "filterText": "Nazwa lub opis",
     "clearText": "Wyczyść filtr tekstowy",
     "columnCount_one": "{{count}} kolumna",

@@ -19,6 +19,6 @@
    - *Expected*: `201`; the group stays because one column is still open. That one is listed first, the other two say
      "Linked".
 5. They mark the open column together with one of the others.
-   - *Expected*: `201`; the group leaves and the list says "No candidates found."
+   - *Expected*: `201`; the group leaves and the list says "No candidates match these filters." (the name filter is still set)
 6. They reload and open both columns of the pair.
    - *Expected*: still no candidates; each page shows a Duplicates link entered by a person.

@@ -79,7 +79,7 @@ function RunBody({ detail }: { detail: SyncRunDetail }) {
   return (
     <Stack gap="md">
       <Group gap="sm" wrap="wrap">
-        <SyncRunBadge run={run} />
+        <SyncRunBadge run={run} explained />
         <Text size="sm" c="dimmed">
           {t(SYNC_SOURCE_KEYS[run.source])}
         </Text>

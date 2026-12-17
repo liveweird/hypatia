@@ -109,7 +109,7 @@ test("an agent with a write key proposes, nothing looks confirmed, and a person 
     await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), shop.name, { type: true });
     await pickOption(page, page.getByRole("combobox", { name: "Classification", exact: true }), classification.name);
     await page.keyboard.press("Escape");
-    await expect(page.getByText("No columns match.")).toBeVisible();
+    await expect(page.getByText("No columns match these filters.")).toBeVisible();
 
     // A person looks at what waits for the one database, selects the table's group and approves it.
     const table = await openSuggestionsOf(page, shop);

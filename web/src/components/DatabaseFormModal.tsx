@@ -15,14 +15,12 @@ import {
 } from "../api/databases";
 import { charCountDescription } from "../utils/charCount";
 import { TLS_KEYS } from "../utils/databaseVocabulary";
+import { CONNECTION_FIELD_MAX, CONNECTION_PASSWORD_MAX, DATABASE_NAME_MAX } from "../utils/limits";
 import { isImportRunningConflict, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 import { useScheduleFields } from "../hooks/useScheduleFields";
 import ScheduleFields from "./ScheduleFields";
 
-const MAX_NAME = 100;
-const MAX_FIELD = 255;
-const MAX_PASSWORD = 1000;
 const TLS_MODES: ReadonlyArray<TlsMode> = ["VERIFIED", "REQUIRED", "DISABLED"];
 // ClickHouse is read over its HTTP interface, not the native protocol.
 const DEFAULT_PORTS: Partial<Record<DatabaseEngine, number>> = {
@@ -258,8 +256,8 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
           label={t("databases.form.name")}
           value={name}
           onChange={(e) => setName(e.currentTarget.value)}
-          maxLength={MAX_NAME}
-          description={charCountDescription(name.length, MAX_NAME)}
+          maxLength={DATABASE_NAME_MAX}
+          description={charCountDescription(name.length, DATABASE_NAME_MAX)}
           required
           data-autofocus
         />
@@ -293,7 +291,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
                     label={t("databases.form.host")}
                     value={host}
                     onChange={(e) => setHost(e.currentTarget.value)}
-                    maxLength={MAX_FIELD}
+                    maxLength={CONNECTION_FIELD_MAX}
                     required
                     style={{ flex: 3 }}
                   />
@@ -314,7 +312,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
                   label={t("databases.form.databaseName")}
                   value={databaseName}
                   onChange={(e) => setDatabaseName(e.currentTarget.value)}
-                  maxLength={MAX_FIELD}
+                  maxLength={CONNECTION_FIELD_MAX}
                   required
                 />
                 <Group align="flex-start" grow wrap="wrap">
@@ -322,7 +320,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
                     label={t("databases.form.username")}
                     value={username}
                     onChange={(e) => setUsername(e.currentTarget.value)}
-                    maxLength={MAX_FIELD}
+                    maxLength={CONNECTION_FIELD_MAX}
                     autoComplete="off"
                     required
                   />
@@ -337,7 +335,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
                     )}
                     value={password}
                     onChange={(e) => setPassword(e.currentTarget.value)}
-                    maxLength={MAX_PASSWORD}
+                    maxLength={CONNECTION_PASSWORD_MAX}
                     autoComplete="new-password"
                     required={needsPassword}
                   />

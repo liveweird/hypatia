@@ -17,6 +17,7 @@ import { ApiError } from "../api/http";
 import { approveSuggestion, listSuggestions, type Suggestion } from "../api/suggestions";
 import { SUGGESTIONS_KEY } from "../hooks/usePendingSuggestionCount";
 import { relationOf, RELATION_LABELS } from "../utils/assetLinks";
+import { ASSET_DESCRIPTION_MAX, ORIGIN_NOTE_MAX } from "../utils/limits";
 import { canForce, changeLabelKey } from "../utils/suggestionRules";
 import { refreshAfterDecision } from "../utils/suggestionInvalidation";
 import { formatDateTime } from "../utils/relativeTime";
@@ -26,9 +27,6 @@ import MarkedName from "./MarkedName";
 import MarkedText from "./MarkedText";
 import RawText from "./RawText";
 import SuggestionConditionBadge from "./SuggestionConditionBadge";
-
-const DESCRIPTION_MAX = 10000;
-const NOTE_MAX = 2000;
 
 /** The problem types of a `409` of approving one, as words. The conditions are said with their own explanations. */
 const CONFLICTS: Record<string, ParseKeys> = {
@@ -203,7 +201,7 @@ function TextEditor({
         autosize
         minRows={3}
         maxRows={12}
-        maxLength={kind === "DESCRIPTION" ? DESCRIPTION_MAX : NOTE_MAX}
+        maxLength={kind === "DESCRIPTION" ? ASSET_DESCRIPTION_MAX : ORIGIN_NOTE_MAX}
         error={blank ? t("suggestions.approve.blank") : undefined}
         data-autofocus
       />
