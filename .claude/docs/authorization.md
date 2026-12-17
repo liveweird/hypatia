@@ -57,7 +57,7 @@ answers a uniform `401` without a bearer.
 | `GET /api/v1/users/{id}`, `PUT {id}/password`, `PUT {id}/language` | the target user or ADMIN (`requireSelfOrAdmin`, guard before read) |
 | `/api/v1/integration-clients` (list, create, `GET {id}`, `POST {id}/revoke`) | ADMIN, reads included |
 | `/integration/mcp` | an integration key, never a login JWT ([integration-api.md](integration-api.md)). A `write` or `trusted` key may do two things a USER may not: create a database without a connection and import a schema document into one, at once. An ADMIN decides that by minting the key. What a `write` key enters through `annotate_assets`, `add_links` and `remove_link` is only suggested, and no key of any scope can approve or reject it (the routes take login tokens only). Its imports are not suggestions: they apply at once and unreviewed, but bring the structure only (names, types, default expressions, allowed values, keys, foreign keys): its comments and `derivedFrom` lineage are left out and counted (`leftOut`), since they wait for a person everywhere else. A `trusted` key's import brings those too (comments shown as the description where there is none; the links cannot be removed by hand). Every text that is structure (names, type texts, default expressions, allowed values, key definitions, constraint names), and a `trusted` key's comments, reach other agents as they are. Whether a `write` key may keep doing that is a decision of the product, not a property of the guard |
-| `login`, `login/mfa`, `login/options`, `login/sso/start`, `login/sso/callback`, `login/sso/exchange`, `refresh`, `password-reset`, `password-reset/confirm` | public, each behind its own rate limit (`.claude/docs/security.md`); `/healthz` and `/readyz` are public too |
+| `login`, `login/mfa`, `login/options`, `login/sso/start`, `login/sso/callback`, `login/sso/exchange`, `refresh`, `password-reset`, `password-reset/confirm` | public; their rate limits, and the one route without, are in `.claude/docs/security.md`; `/healthz` and `/readyz` are public too |
 | `POST /api/v1/logout` | the signed-in principal, its own session family only |
 
 Why the split: reading the catalog and curating what is known about it is a shared job, so any user may write descriptions,
@@ -75,7 +75,7 @@ of their own and read the stored password there, so changing the host, port or u
   ceiling), else `400`. A self-change, an admin's included, requires a correct `currentPassword` (else `403`, audited
   `password.change_denied`), checked BEFORE the length validation. An admin setting another user's password does not. Passwords
   are generated client-side and stored only as bcrypt hashes; no response carries plaintext.
-- **Credential epoch.** `users.auth_version` is advanced in the same transaction by every password change, role change and SSO
+- **Credential epoch.** `users.auth_version` is advanced in the same transaction by every password change, role change, e-mail change and SSO
   unlink. Login registers a session family (`auth_sessions`, shared `sid` in both tokens) against the epoch read while verifying
   the password. The bearer verifier requires a live family and the user's current `auth_version` on EVERY request, besides
   signature, issuer, audience, expiry, token type and blocklist. `POST /refresh` renews the same family under a user-row lock;

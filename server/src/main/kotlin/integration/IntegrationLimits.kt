@@ -3,7 +3,7 @@ package ch.nokillswit.integration
 import java.util.LinkedHashMap
 import java.util.concurrent.Semaphore
 
-/** The encoded size one tool result may have; a larger one is refused with `BUDGET_EXCEEDED` instead of being buffered whole. */
+/** The encoded size one tool result may have; a larger one is refused with `RESULT_TOO_LARGE` instead of being buffered whole. */
 internal const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 /** Authentication (and a read tool's own work) must finish within this. */

@@ -20,7 +20,7 @@ node --test scripts/backup-restore/*.test.mjs
 - **The stack.** `global-setup.ts` reuses an app that already answers at `E2E_BASE_URL` (default `http://localhost:8092`) and
   otherwise runs `docker compose up -d --build` for the Compose project `hypatia-e2e` (override with `E2E_COMPOSE_PROJECT`; a
   stack that is already running is used under the project that owns it). Only a stack the suite started is taken down
-  afterwards, with its volume (`down -v`), and never the project `hypatia`.
+  afterwards, with its volume (`down -v`). A project named `hypatia` is stopped the same way but keeps its volume (no `-v`).
 - **The source databases.** The journeys catalogue real schemas. `stack.ts` creates a database `e2e_shop` inside the stack's own
   PostgreSQL (through `docker compose exec`) and, per journey, a schema of its own from `fixtures/shop.sql` under a unique name.
   The app reaches it at the Compose-internal host `postgres`. Every journey drops its schema and deletes its catalogued database
@@ -55,7 +55,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 ## Coverage map
 
 - [`auth.spec.ts`](scenarios/auth.md): sign in and out, invalid credentials, a guarded deep link returns after sign-in.
-- [`mfa.spec.ts`](scenarios/mfa.md): TOTP setup, challenge at sign-in, recovery by mail.
+- [`mfa.spec.ts`](scenarios/mfa.md): e-mail MFA: the code at sign-in, and the feature-flag surfaces.
 - [`password-reset.spec.ts`](scenarios/password-reset.md): reset by mailed link, single use, no account enumeration.
 - [`password-reveal-readiness.spec.ts`](scenarios/password-reveal-readiness.md): the one-time password is captured only once its dialog is ready.
 - [`users.spec.ts`](scenarios/users.md): an administrator manages users; a regular user has no management surface.

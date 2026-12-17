@@ -219,7 +219,7 @@ every journey:
 - **Gradle advisory scan** (below), **Container image** (`.github/scripts/image-check.sh`: builds the Dockerfile for amd64 and arm64
   without pushing, then a blocking Trivy scan of the amd64 OS layer for fixed HIGH/CRITICAL findings; see
   `.claude/docs/dependency-reproducibility.md` "Rule: the image's OS layer") and the reusable E2E workflow (a disposable Compose
-  project on a fresh hosted runner; it waits for `/readyz` and Mailpit and removes only its own volume; never move it to a shared
+  project on a fresh hosted runner; it waits for `/readyz`, Mailpit and the stub identity provider and removes only its own volume; never move it to a shared
   Docker daemon).
 - **Quality gate** needs all of them to succeed (a skipped or cancelled dependency fails it); it is a required status only if the
   repository ruleset says so, which YAML cannot enforce.

@@ -295,6 +295,7 @@ private fun Server.addDescribeQueryLanguage(context: McpToolContext, services: I
 
 private val QUERY_SYNTAX = listOf(
     "MATCH pattern, pattern … WHERE condition RETURN variable, … LIMIT n. Several MATCH … WHERE … may follow each other.",
+    "RETURN * gives every node that has a name. DISTINCT is accepted and changes nothing.",
     "Node: (v:Table {name: 'orders'}). Labels Database, Schema, Table, Column; :Table|Column for either.",
     "Relationship: (a)-[:REFERENCES]->(b), <-[…]-, or -[…]- for both directions. [:REFERENCES*1..3] follows a chain of up to 10 steps.",
     "HAS goes one level down; a schema's columns are (s:Schema)-[:HAS*]->(c:Column).",

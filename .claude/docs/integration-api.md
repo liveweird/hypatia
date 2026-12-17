@@ -23,7 +23,7 @@ domain the tools expose: [catalog-model.md](catalog-model.md); the language `run
 ## Keys and clients
 
 `/api/v1/integration-clients` is ordinary JWT REST, ADMIN-only for every method including reads: a paged list that keeps revoked
-rows (only `id` sortable), `POST` create, `GET {id}`, `POST {id}/revoke`. A name is a trimmed single line of 1 to 100 characters.
+rows (only `id` sortable), `POST` create, `GET {id}`, `POST {id}/revoke`. A name is a trimmed single line of 1 to 100 characters with none of the characters that a key or a name may not hold (`.claude/docs/catalog-model.md`; reviewers see it next to what the key suggested); a name made before that rule is left as it is.
 Create answers `201` with `Location` and `{client, apiKey}`; the key appears only there (and in the SPA's one-time reveal). Read
 and list responses never carry a key or a hash, and key-bearing responses send `Cache-Control: no-store`. Revoke is `204`, a repeat
 `409`, an unknown id `404`. There is no edit, re-enable or delete: rotate by creating another client. `revoked_at` is a terminal

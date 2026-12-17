@@ -313,7 +313,7 @@ over. Any other `nextAt` is a new start, and so is the stored next import itself
 two names of one clock do not count): the zone is taken and checked with it, a zone without a `nextAt` is ignored, the pending retry is
 cleared, and the last save wins, as for every field of this PUT, also after somebody else changed the times; the form therefore sends
 `nextAt` only when a person edited it. An interval that changes starts one interval from now unless `nextAt` is sent. Each instance looks
-for due databases once a minute, and whoever locks the row first (`FOR UPDATE SKIP LOCKED`) moves `next_import_at` in the same transaction
+for due databases once a minute (`IMPORT_SCHEDULE_TICK_SECONDS`; `0` turns the clock off in that instance), and whoever locks the row first (`FOR UPDATE SKIP LOCKED`) moves `next_import_at` in the same transaction
 and has the import. They run one at a time per instance, which leaves the other place to people. Missed times are not made up for, but an
 import that found no place, met another one or was cut off by a restart is tried again within minutes (`import_retry_at`; that alone never
 moves the next time). They run in the name of whoever set the schedule. While that

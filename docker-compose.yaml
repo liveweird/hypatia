@@ -68,7 +68,7 @@ services:
       SMTP_PORT: "1025"
       SMTP_STARTTLS: "false"
       MAIL_FROM: hypatia@localhost
-      # The URL password-reset / MFA emails link to. localhost is right for the one-machine
+      # The URL password-reset / MFA / import-notice emails link to. localhost is right for the one-machine
       # demo only — set MAIL_APP_URL to the address other people reach the stack at.
       MAIL_APP_URL: "${MAIL_APP_URL:-http://localhost:8092}"
       # OpenTelemetry passthrough. The defaults equal the code's own

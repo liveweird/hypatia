@@ -14,7 +14,7 @@ LIMIT 100
 ## Grammar
 
 ```
-query      = { MATCH pattern {"," pattern} [WHERE condition] } RETURN variable {"," variable} [LIMIT n]
+query      = { MATCH pattern {"," pattern} [WHERE condition] } RETURN ["DISTINCT"] ("*" | variable {"," variable}) [LIMIT n]
 pattern    = node { relationship node }
 node       = "(" [variable] [":" Label {"|" Label}] ["{" property ":" literal {"," …} "}"] ")"
 relationship = "-[" [variable] [":" TYPE {"|" TYPE}] ["*" [min] [".." [max]]] "]-" with "<" or ">" for a direction
@@ -23,6 +23,7 @@ comparison = operand (= <> < <= > >= =~ CONTAINS "STARTS WITH" "ENDS WITH" IN) o
            | operand IS [NOT] NULL | boolean property
 ```
 
+- **RETURN** gives whole assets, never properties. `*` returns the named nodes (and needs one); `DISTINCT` is accepted and changes nothing, because a result is a set anyway.
 - **Labels**: `Database`, `Schema`, `Table`, `Column`. **Types**: `HAS` (one level down), `REFERENCES`, `DERIVED_FROM`, `DUPLICATES`
   (no direction: an arrow on it changes nothing). Case does not matter for either, nor for keywords.
 - **Properties** are exact. A label that is left out is inferred from the relationships; a property only some of the possible labels have
@@ -44,7 +45,7 @@ path variables, writing of any kind.
 
 ## How it runs
 
-Lexer, parser (`QueryAst.kt`), binder (`QueryBinder.kt`: labels, properties, types, connectivity), then one SQL statement
+Lexer (`QueryLexer.kt`), parser (`QueryParser.kt`, `PatternParser.kt`, `ExpressionParser.kt`; the tree is `QueryAst.kt`), binder (`QueryBinder.kt`: labels, properties, types, connectivity), then one SQL statement
 (`QuerySql.kt`) in a read-only transaction. **Every literal is a bound parameter.** SQL identifiers come from the vocabulary in code,
 never from the text.
 

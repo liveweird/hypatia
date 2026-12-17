@@ -2,8 +2,8 @@
 
 PostgreSQL is the only durable store. The `postgres-data` claim holds the complete workspace,
 including accounts, sessions, the catalogued databases with their assets, metadata, links, classifications,
-saved queries and history, and the encrypted connection passwords. Treat deletion or replacement of that
-claim as data loss.
+saved queries, suggestions, integration keys (as hashes) and history, and the encrypted connection passwords.
+Treat deletion or replacement of that claim as data loss.
 
 ## Capacity
 
@@ -27,7 +27,7 @@ and wait for both PVC capacity and the filesystem size to report the new value. 
 recreate the claim to resize it. When the provider cannot expand it, restore a verified backup
 into a new, separately named claim during a planned migration.
 
-Logical backup files belong in encrypted storage outside the cluster and outside this PVC. As a
+Nothing in these manifests takes a backup: run it from your own scheduler. Logical backup files belong in encrypted storage outside the cluster and outside this PVC. As a
 bounded starting policy, take a daily custom-format backup plus one immediately before an
 upgrade, retain 14 daily and 8 weekly copies, and run the restore drill quarterly. The service
 owner still needs to choose an RPO and RTO; shorten the schedule or use provider snapshots/PITR
