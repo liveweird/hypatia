@@ -3,6 +3,8 @@ package ch.nokillswit.catalog
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.caller
 import ch.nokillswit.authz.orNotFound
+import ch.nokillswit.infra.paging.parsePaging
+import ch.nokillswit.infra.paging.singleValue
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.resources.Resource
@@ -23,6 +25,10 @@ import kotlinx.serialization.Serializable
 class ToadieResource
 
 @Serializable
+@Resource("/api/v1/toadie-references")
+class ToadieReferencesResource
+
+@Serializable
 @Resource("/api/v1/toadie-references/{id}")
 class ToadieReferenceId(val id: UInt)
 
@@ -39,6 +45,14 @@ fun Application.configureToadieReferenceRoutes() {
         authenticate {
             get<ToadieResource> {
                 call.respond(settings)
+            }
+            get<ToadieReferencesResource> {
+                val parameters = call.request.queryParameters
+                // A repeated key is a 400 as everywhere; the order is fixed (SAME first, then path), so a `sort` is refused too.
+                val paging = call.parsePaging(emptySet())
+                val blueprint = lookupName(parameters.singleValue("blueprint"), "blueprint", MAX_TOADIE_BLUEPRINT_LENGTH)
+                val identifier = lookupName(parameters.singleValue("identifier"), "identifier", MAX_TOADIE_IDENTIFIER_LENGTH)
+                call.respond(references.matching(blueprint, identifier, paging))
             }
             get<AssetsResource.Id.ToadieReferences> { route ->
                 call.respond(references.listFor(route.parent.id).orNotFound("Asset"))

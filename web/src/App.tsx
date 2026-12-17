@@ -37,6 +37,7 @@ const Graph = lazy(() => import("./pages/Graph"));
 const Query = lazy(() => import("./pages/Query"));
 const Classifications = lazy(() => import("./pages/Classifications"));
 const Owners = lazy(() => import("./pages/Owners"));
+const ToadieEntity = lazy(() => import("./pages/ToadieEntity"));
 const Login = lazy(() => import("./pages/Login"));
 const SsoCallback = lazy(() => import("./pages/SsoCallback"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
@@ -218,6 +219,10 @@ export const appRoutes = createRoutesFromElements(
         <Route path="query" element={<Query />} />
         <Route path="classifications" element={<Classifications />} />
         <Route path="owners" element={<Owners />} />
+        {/* A PUBLIC, STABLE ADDRESS: Toadie shows `<hypatia>/toadie/<blueprint>/<identifier>` on its own entity pages (a calculated
+            property), so renaming this path breaks every one of them. Guarded by e2e/tests/toadie-entity.spec.ts; web/CLAUDE.md
+            "The page Toadie opens". The page decodes the two parts itself, once (toadieEntityOfPath). */}
+        <Route path="toadie/:blueprint/:identifier" element={<ToadieEntity />} />
         <Route path="users" element={<Users />} />
         <Route path="users/new" element={<CreateUser />} />
         <Route path="users/:id/edit" element={<EditUser />} />

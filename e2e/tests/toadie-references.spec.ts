@@ -1,15 +1,8 @@
-import type { APIRequestContext } from "@playwright/test";
-import { apiLogin, bearer, columnOf, schemaOf, seedShop, tableOf } from "./catalog";
+import { bearer, columnOf, schemaOf, seedShop, tableOf, toadieAddress } from "./catalog";
 import { cardOf, expect, login, pickOption, readyFormDialog, rowOperation, test, waitForApi } from "./helpers";
 
 // Owns: one throwaway database (e2e-toadie-…) with a source schema of its own, removed in `finally`. Hypatia never calls Toadie: the journey
 // reads the address the stack gives for its links, checks the address of each link and never follows one.
-
-/** The address the stack gives for links into Toadie, as CI and a stack the suite starts itself do. */
-async function toadieAddress(request: APIRequestContext): Promise<string | null> {
-  const response = await request.get("/api/v1/toadie", { headers: bearer(await apiLogin(request)) });
-  return response.ok() ? ((await response.json()) as { browserUrl: string | null }).browserUrl : null;
-}
 
 test("a table is said to be the same as an entity of Toadie and used by another, the links open Toadie in a new tab, the schema's reference shows below, and removing asks first", async ({
   page,

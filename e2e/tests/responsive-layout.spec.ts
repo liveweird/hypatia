@@ -194,8 +194,15 @@ test("the suggestions can be read and decided on a phone without scrolling sidew
 async function pagesOf(request: APIRequestContext, shop: Seeded, userId: number): Promise<string[]> {
   const table = await tableOf(request, shop, "orders");
   const column = await columnOf(request, shop, "orders", "customer_id");
+  // The page Toadie opens, for an entity with a slash in its identifier (so the address carries %2F) that the table is the same as.
+  const identifier = `team/${shop.name}`;
+  const said = await request.post(`/api/v1/assets/${table.id}/toadie-references`, {
+    headers: bearer(shop.token),
+    data: { kind: "SAME", blueprint: "resource", identifier },
+  });
+  expect(said.status(), "a reference for the page of Toadie's entity").toBe(201);
   return [
-    "/", "/databases", `/databases/${shop.databaseId}`, `/assets/${shop.assetId}`, `/assets/${table.id}`, `/assets/${column.id}`, "/explorer",
+    `/toadie/resource/${encodeURIComponent(identifier)}`, "/", "/databases", `/databases/${shop.databaseId}`, `/assets/${shop.assetId}`, `/assets/${table.id}`, `/assets/${column.id}`, "/explorer",
     "/tables", "/columns", "/duplicates", "/suggestions", `/graph?focusId=${table.id}`, "/query", "/classifications", "/owners", "/users", "/users/new",
     `/users/${userId}/edit`, `/users/${userId}/features`, "/feature-flags", "/integration-clients", "/change-password", "/changelog", "/nowhere",
   ];

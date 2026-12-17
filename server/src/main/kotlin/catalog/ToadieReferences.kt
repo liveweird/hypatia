@@ -1,5 +1,6 @@
 package ch.nokillswit.catalog
 
+import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.infra.validation.isInvisibleCodePoint
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.Serializable
@@ -33,6 +34,19 @@ data class ToadieReferenceResponse(
     val inherited: Boolean,
 )
 
+/** One reference to an entity of Toadie, with the asset it is said on as the asset list shows it. */
+@Serializable
+data class ToadieMatch(
+    val id: UInt,
+    val kind: ToadieReferenceKind,
+    val note: String?,
+    val createdAt: Long,
+    val createdByName: String?,
+    val asset: AssetResponse,
+)
+
+typealias ToadieMatchPage = PageResponse<ToadieMatch>
+
 @Serializable
 data class ToadieReferenceList(val items: List<ToadieReferenceResponse>)
 
@@ -61,5 +75,18 @@ private fun toadieName(value: String, field: String, limit: Int): String {
         throw BadRequestException("$field must not contain a space, a control character or an invisible character")
     }
     if (value.hasUnpairedSurrogate()) throw BadRequestException("$field must not contain a character that is cut in two")
+    return value
+}
+
+/**
+ * The entity a lookup asks for: only what could not be compared (blank, too long, a NUL or half a character, which PostgreSQL cannot
+ * hold) is `400`. A space or a control character cannot be in any reference, so it finds nothing, which is an answer too.
+ */
+fun lookupName(value: String?, field: String, limit: Int): String {
+    if (value.isNullOrBlank()) throw BadRequestException("$field is required")
+    if (value.length > limit) throw BadRequestException("$field must be at most $limit characters")
+    if (value.contains('\u0000') || value.hasUnpairedSurrogate()) {
+        throw BadRequestException("$field must not contain a character that cannot be stored")
+    }
     return value
 }

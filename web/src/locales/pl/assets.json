@@ -240,7 +240,25 @@
     "saveFailedTitle": "Odniesienie nie zostało zapisane",
     "conflict": "Ten zasób już to mówi albo ma już 50 własnych odniesień.",
     "gone": "Zasób lub odniesienie już nie istnieje.",
-    "invalid": "Odniesienie zostało odrzucone. Albo zasób nie istnieje już w swojej bazie (strona pokazuje teraz jego aktualny stan), albo blueprint lub identyfikator jest niedopuszczalny: każdy to jedno słowo bez spacji, blueprint ma najwyżej 100 znaków, identyfikator 200."
+    "invalid": "Odniesienie zostało odrzucone. Albo zasób nie istnieje już w swojej bazie (strona pokazuje teraz jego aktualny stan), albo blueprint lub identyfikator jest niedopuszczalny: każdy to jedno słowo bez spacji, blueprint ma najwyżej 100 znaków, identyfikator 200.",
+    "page": {
+      "title": "{{blueprint}} / {{identifier}} w Hypatii",
+      "description": "Encja Toadie (blueprint {{blueprint}}) oraz bazy danych, schematy i tabele, o których powiedziano, że są tym samym co ona albo że jej używają.",
+      "back": "Bazy danych",
+      "open": "Otwórz w Toadie",
+      "linkIt": "Powiąż",
+      "empty": "Nic nie jest jeszcze powiązane z {{blueprint}} / {{identifier}}.",
+      "emptyHint": "Powiąż z nią bazę danych, schemat lub tabelę przyciskiem „Powiąż”, a pojawi się tutaj i na stronie tego zasobu.",
+      "loadFailed": "Nie udało się wczytać tego, co jest powiązane z tą encją",
+      "note": "Notatka",
+      "saidByGone": "Dodane przez kogoś, kogo konta już nie ma",
+      "linkTitle": "Powiąż tę encję z zasobem",
+      "entity": "Encja Toadie",
+      "targetKind": "Rodzaj zasobu",
+      "asset": "Zasób",
+      "assetHint": "Szukaj po nazwie. Kolumny nie można powiązać: wybierz jej tabelę.",
+      "relation": "Ten zasób jest"
+    }
   },
   "duplicates": {
     "title": "Duplikaty",

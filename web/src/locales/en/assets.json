@@ -228,7 +228,25 @@
     "saveFailedTitle": "The reference was not saved",
     "conflict": "This asset already says this, or it already has 50 references of its own.",
     "gone": "The asset or the reference no longer exists.",
-    "invalid": "The reference was refused. Either the asset is no longer in its database (the page now shows its current state), or the blueprint or identifier is not acceptable: each is one word without spaces, at most 100 characters for the blueprint and 200 for the identifier."
+    "invalid": "The reference was refused. Either the asset is no longer in its database (the page now shows its current state), or the blueprint or identifier is not acceptable: each is one word without spaces, at most 100 characters for the blueprint and 200 for the identifier.",
+    "page": {
+      "title": "{{blueprint}} / {{identifier}} in Hypatia",
+      "description": "An entity of Toadie (blueprint {{blueprint}}) and the databases, schemas and tables that are said to be the same as it, or used by it.",
+      "back": "Databases",
+      "open": "Open in Toadie",
+      "linkIt": "Link it",
+      "empty": "Nothing is linked to {{blueprint}} / {{identifier}} yet.",
+      "emptyHint": "Link a database, schema or table to it with \"Link it\", and it shows here and on that asset's page.",
+      "loadFailed": "What is linked to this entity could not be loaded",
+      "note": "Note",
+      "saidByGone": "Said by someone whose account is gone",
+      "linkTitle": "Link this entity to an asset",
+      "entity": "Entity of Toadie",
+      "targetKind": "Kind of asset",
+      "asset": "Asset",
+      "assetHint": "Search by name. A column cannot be linked: choose its table.",
+      "relation": "The asset is"
+    }
   },
   "duplicates": {
     "title": "Duplicates",

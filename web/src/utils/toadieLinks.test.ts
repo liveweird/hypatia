@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { entityViewPath, parseToadieLink, toadieEntityUrl } from "./toadieLinks";
+import { entityViewPath, parseToadieLink, toadieEntityOfPath, toadieEntityUrl } from "./toadieLinks";
 
 // The cases of Toadie's own entityLinks.test.ts for entityViewPath: the two address forms and their encoding are its public promise.
 describe("entityViewPath", () => {
@@ -160,5 +160,33 @@ describe("parseToadieLink", () => {
     expect(parseToadieLink("https://toadie.example.test/entities/view?blueprint=a&identifier=b%2Bc+d&identifier=z", base)).toEqual(
       found("a", "b+c d"),
     );
+  });
+});
+
+describe("toadieEntityOfPath", () => {
+  test("reads the two parts of the address once decoded, a slash, a plus and a trailing dot included", () => {
+    expect(toadieEntityOfPath("/toadie/resource/orders-db")).toEqual({ blueprint: "resource", identifier: "orders-db" });
+    expect(toadieEntityOfPath("/toadie/a%2Fb/team%2Fpayments%2Bx")).toEqual({ blueprint: "a/b", identifier: "team/payments+x" });
+    expect(toadieEntityOfPath("/toadie/resource/v1%2E")).toEqual({ blueprint: "resource", identifier: "v1." });
+    expect(toadieEntityOfPath("/toadie/resource/v1.")).toEqual({ blueprint: "resource", identifier: "v1." });
+    expect(toadieEntityOfPath("/toadie/resource/it%27s%3D%40")).toEqual({ blueprint: "resource", identifier: "it's=@" });
+  });
+  test("never decodes twice: a literal %2F of an identifier stays what it is", () => {
+    expect(toadieEntityOfPath("/toadie/resource/a%252Fb")).toEqual({ blueprint: "resource", identifier: "a%2Fb" });
+    expect(toadieEntityOfPath("/toadie/resource/100%25")).toEqual({ blueprint: "resource", identifier: "100%" });
+  });
+  test("a part that is not valid percent-encoding is kept as it is, one trailing slash is the same page, anything else is not the page", () => {
+    expect(toadieEntityOfPath("/toadie/resource/%E0%A4%A")).toEqual({ blueprint: "resource", identifier: "%E0%A4%A" });
+    expect(toadieEntityOfPath("/toadie/resource/orders-db/")).toEqual({ blueprint: "resource", identifier: "orders-db" });
+    expect(toadieEntityOfPath("/Toadie/resource/a%252Fb")).toEqual({ blueprint: "resource", identifier: "a%2Fb" });
+    expect(toadieEntityOfPath("/toadie/resource")).toBeNull();
+    expect(toadieEntityOfPath("/toadie/resource/a/b")).toBeNull();
+    expect(toadieEntityOfPath("/assets/resource/a")).toBeNull();
+  });
+  test("is the inverse of the address Toadie writes for an identifier", () => {
+    for (const identifier of ["orders-db", "team/payments", "a+b c", "v1.", "it's (1)*!", "zażółć", "100%", "a%2Fb", "\\x"]) {
+      const written = `/toadie/resource/${encodeURIComponent(identifier)}`;
+      expect(toadieEntityOfPath(written)).toEqual({ blueprint: "resource", identifier });
+    }
   });
 });

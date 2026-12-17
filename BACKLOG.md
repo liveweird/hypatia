@@ -7,8 +7,8 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Integrations
 
-- [new] **Toadie.** References both ways between a catalogued database or schema and the entities of Toadie that use it. Planned by the user
-  for one of the next releases; the reference is stored in Hypatia, and Toadie only links back.
+- [new] **More of Toadie.** The links both ways exist. Not built: filtering and querying by them, agents reading or suggesting them, and
+  reading Toadie itself (names in place of identifiers, renames, who uses a database according to Toadie, owners that follow its teams).
 - [new] **GraphQL API** for other applications, as Toadie has.
 
 ## Importing

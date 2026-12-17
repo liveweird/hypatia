@@ -59,6 +59,8 @@ describe("route guards", () => {
   test.each([
     ["the encoded path form", "/items/service/it%27s%2B1%3D2%3A3%40x"],
     ["a trailing-dot name", "/items/service/v1%2E"],
+    ["a name with an encoded slash, as the page Toadie opens has it", "/items/service/team%2Fpayments"],
+    ["a trailing dot as Toadie writes it", "/items/service/v1."],
     ["the query form", "/items/view?group=repository&name=org%2Frepo%5Cx%27s"],
   ])("restores %s verbatim after authentication", (_name, link) => {
     renderWithProviders(<TestRoutes />, { route: link });

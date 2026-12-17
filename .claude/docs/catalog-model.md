@@ -387,8 +387,17 @@ always two separate values, never one `blueprint/identifier` string.
   Toadie start; `GET /api/v1/toadie` hands it to the SPA (null when unset). References are read and written whether or not it is set; only the
   SPA hides its card. Toadie's two public entity addresses, `/entities/<blueprint>/<identifier>` and `/entities/view?blueprint=&identifier=`,
   are built and taken apart in the browser (`web/src/utils/toadieLinks.ts`, ported from Toadie's `entityLinks.ts`).
+- **The page Toadie opens** (R2): `GET /api/v1/toadie-references?blueprint=&identifier=` answers which assets are said to be the same as, or
+  used by, one entity: only where the reference is said (nothing below it), both keys compared without case through `lower` (the
+  index `idx_asset_toadie_references_entity`), `SAME` before `USED_BY`, then by path, REMOVED assets included and marked, each asset
+  read as the asset list reads it (`assets()`, for the whole page at once: classifications and the owner, own or inherited). No match is
+  an empty page, never `404`; the keys are two values and never `blueprint/identifier` (`.claude/docs/list-endpoints.md`). The SPA page is
+  `/toadie/:blueprint/:identifier`, **a public, stable address**: Toadie shows it on its own entity pages as a calculated property
+  (`<hypatia>/toadie/<blueprint>/` and the identifier percent-encoded as one path segment, `| @uri` in its blueprint), so renaming it breaks
+  every one of them. (An entity called `.` or `..` has no such address: a browser folds the path before anybody sees it.) It is pinned on the route in `web/src/App.tsx`, described in `web/CLAUDE.md` "The page Toadie opens" and guarded by
+  `e2e/tests/toadie-entity.spec.ts`.
 - **Code:** `catalog/ToadieReferences.kt` (the contract's shapes and validation), `ToadieReferenceService.kt`, `ToadieReferenceRoutes.kt`.
-  What reads them by entity (R2) and what agents see (R3) do not exist yet.
+  Agents see nothing of them, and no list, graph or query filters by them.
 
 ## Locks
 

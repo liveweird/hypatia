@@ -35,9 +35,11 @@ export default function PageHeader({
               </Group>
             </Anchor>
           )}
-          <Title order={2}>{title}</Title>
+          <Title order={2} style={{ overflowWrap: "anywhere" }}>
+            {title}
+          </Title>
           {description && (
-            <Text c="dimmed" size="sm">
+            <Text c="dimmed" size="sm" style={{ overflowWrap: "anywhere" }}>
               {description}
             </Text>
           )}

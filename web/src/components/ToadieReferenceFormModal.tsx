@@ -9,12 +9,9 @@ import { TOADIE_REFERENCE_KINDS, createToadieReference, type ToadieReferenceKind
 import { TOADIE_BLUEPRINT_MAX, TOADIE_IDENTIFIER_MAX, TOADIE_NOTE_MAX } from "../utils/limits";
 import { saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
+import { TOADIE_KIND_OPTIONS } from "../utils/toadieKinds";
 import { parseToadieLink, type ToadieLinkProblem } from "../utils/toadieLinks";
 
-const KIND_LABELS: Record<ToadieReferenceKind, ParseKeys> = {
-  SAME: "assets.toadie.kindOption.SAME",
-  USED_BY: "assets.toadie.kindOption.USED_BY",
-};
 const PROBLEM_LABELS: Record<ToadieLinkProblem, ParseKeys> = {
   address: "assets.toadie.linkProblem.address",
   site: "assets.toadie.linkProblem.site",
@@ -102,7 +99,7 @@ function ReferenceForm({ asset, address, onClose }: { asset: Asset; address: str
       <Stack gap="md">
         <Select
           label={t("assets.toadie.kind")}
-          data={TOADIE_REFERENCE_KINDS.map((k) => ({ value: k, label: t(KIND_LABELS[k]) }))}
+          data={TOADIE_REFERENCE_KINDS.map((k) => ({ value: k, label: t(TOADIE_KIND_OPTIONS[k]) }))}
           value={kind}
           onChange={(value) => setKind(TOADIE_REFERENCE_KINDS.find((k) => k === value) ?? "SAME")}
           allowDeselect={false}

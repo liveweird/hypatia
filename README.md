@@ -119,6 +119,12 @@ to start). Where it is set, an asset page has a Toadie card: "this database, sch
 Toadie", each a link that opens the entity there. Hypatia only draws the link: it never calls Toadie and holds no key to it. Without
 the address the references are kept and served, and the page shows no card.
 
+The way back from Toadie is a page of Hypatia at `/toadie/<blueprint>/<identifier>`, a public and stable address. Toadie shows it on its
+own entity pages as a calculated property: `<hypatia address>/toadie/resource/` followed by the entity's identifier percent-encoded as one
+path segment (in a blueprint, `"https://hypatia.example.com/toadie/resource/" + (.identifier | @uri)`). Following it, a signed-in person
+sees which databases, schemas and tables are said to be the same as, or used by, that entity, or that nothing is linked yet, and can link
+one there; a person who is not signed in comes back to the same address after signing in.
+
 ### Upgrading to 0.4.0
 
 - **Take a backup first** (database and `DATA_ENCRYPTION_KEY`; [BACKUP-RESTORE.md](k8s/BACKUP-RESTORE.md)).

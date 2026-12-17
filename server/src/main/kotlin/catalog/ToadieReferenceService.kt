@@ -8,6 +8,8 @@ import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
+import ch.nokillswit.infra.paging.PageRequest
+import ch.nokillswit.infra.paging.toPage
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.util.AttributeKey
 import io.r2dbc.spi.Row
@@ -46,6 +48,43 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
         ).rows { it.toReference(assetId) }
         ToadieReferenceList(
             rows.sortedWith(compareBy({ it.inherited }, { -it.asset.kind.ordinal }, { it.createdAt }, { it.id })),
+        )
+    }
+
+    /**
+     * The references to one entity of Toadie, where they are said: SAME before USED_BY, then by the path of the asset. Both keys compare
+     * through `lower` on both sides, which is what the index `idx_asset_toadie_references_entity` holds. The assets are read for the
+     * whole page at once ([assets]), so they carry what the asset list shows; an asset that left the catalog meanwhile is skipped.
+     */
+    suspend fun matching(blueprint: String, identifier: String, paging: PageRequest): ToadieMatchPage = suspendTransaction(database) {
+        fun entity(query: SqlText) = query
+            .sql(" WHERE LOWER(x.blueprint) = LOWER(").bind(blueprint)
+            .sql(") AND LOWER(x.identifier) = LOWER(").bind(identifier).sql(")")
+        val counted = SqlText("SELECT count(*) FROM asset_toadie_references x JOIN assets a ON a.id = x.asset_id AND a.state <> 'DELETED'")
+        val total = entity(counted).long()
+        if (total == 0L) return@suspendTransaction paging.toPage(emptyList(), 0)
+        val rows = entity(
+            SqlText(
+                """SELECT x.id, x.kind, x.note, x.created_at, u.name AS created_by_name, a.id AS asset_id
+                     FROM asset_toadie_references x JOIN assets a ON a.id = x.asset_id AND a.state <> 'DELETED'
+                     JOIN databases d ON d.id = a.database_id
+                     LEFT JOIN assets s ON s.id = a.schema_id LEFT JOIN assets t ON t.id = a.table_id
+                     LEFT JOIN users u ON u.id = x.created_by""",
+            ),
+        ).sql(" ORDER BY x.kind, $BY_PATH, x.id").page(paging).rows { row ->
+            Match(
+                row.id("id"), row.text("kind"), row.textOrNull("note"), row.long("created_at"), row.textOrNull("created_by_name"),
+                row.id("asset_id"),
+            )
+        }
+        val readAssets = assets(rows.map { it.assetId }).associateBy { it.id }
+        paging.toPage(
+            rows.mapNotNull { row ->
+                readAssets[row.assetId]?.let {
+                    ToadieMatch(row.id, ToadieReferenceKind.valueOf(row.kind), row.note, row.createdAt, row.createdByName, it)
+                }
+            },
+            total,
         )
     }
 
@@ -118,6 +157,15 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
 internal suspend fun removeToadieReferencesOfDatabase(databaseId: UInt) {
     SqlText("DELETE FROM asset_toadie_references x USING assets a WHERE a.id = x.asset_id AND a.database_id = ").bind(databaseId).execute()
 }
+
+private class Match(
+    val id: UInt,
+    val kind: String,
+    val note: String?,
+    val createdAt: Long,
+    val createdByName: String?,
+    val assetId: UInt,
+)
 
 private const val REFERENCE_NOT_FOUND = "Reference not found"
 

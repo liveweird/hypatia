@@ -105,6 +105,23 @@ test("the pages of a populated catalog have no WCAG A/AA violations", async ({ p
     await expect(page.getByRole("heading", { name: "Graph", exact: true })).toBeVisible();
     await expect(page.getByText(/^Focus: /)).toBeVisible();
     await scan(page);
+
+    // The page that Toadie opens: nothing linked yet, then a table linked (an identifier with a slash, which the address carries as %2F).
+    const entity = `team/${shop.name}`;
+    const address = `/toadie/resource/${encodeURIComponent(entity)}`;
+    await page.goto(address);
+    await expect(page.getByRole("heading", { name: `resource / ${entity} in Hypatia`, exact: true })).toBeVisible();
+    await expect(page.getByText(`Nothing is linked to resource / ${entity} yet.`)).toBeVisible();
+    await scan(page);
+    const table = await tableOf(request, shop, "orders");
+    const said = await request.post(`/api/v1/assets/${table.id}/toadie-references`, {
+      headers: bearer(shop.token),
+      data: { kind: "USED_BY", blueprint: "resource", identifier: entity, note: "reads it nightly" },
+    });
+    expect(said.status(), "a reference for the page of Toadie's entity").toBe(201);
+    await page.reload();
+    await expect(page.getByRole("table", { name: "Used by" }).getByRole("row").nth(1)).toBeVisible();
+    await scan(page);
   } finally {
     await shop.cleanup();
   }

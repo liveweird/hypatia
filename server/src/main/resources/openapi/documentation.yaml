@@ -695,6 +695,43 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/toadie-references:
+    get:
+      tags: [toadie]
+      operationId: listToadieReferences
+      summary: What is linked to one entity of Toadie
+      description: |
+        Any authenticated user. The reverse of the references of an asset, and what the page that Toadie opens
+        (`/toadie/{blueprint}/{identifier}` in the app) reads: the databases, schemas and tables that are said to be the same as, or
+        used by, the entity. Only where the reference is said, not everything below it. Both keys are required (a blank or missing
+        one, or one longer than the contract allows, is `400`) and are two separate values; both compare without case
+        (PostgreSQL's `lower`, as the unique index of the references does). Nothing linked is an empty page, never `404`: "not
+        linked yet" is an answer, and so is an entity Toadie has never heard of. Assets that an import found gone
+        (`state` REMOVED) are included and marked. Ordered by kind (`SAME` before `USED_BY`), then by the path of the asset;
+        there is no `sort`.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: blueprint
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 100 }
+          description: The blueprint of the entity in Toadie.
+        - name: identifier
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 200 }
+          description: The identifier of the entity in Toadie. A value, never a path segment, so that a slash or a plus survives.
+      responses:
+        '200':
+          description: A page of the references to the entity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ToadieMatchPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/toadie-references/{id}:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
@@ -3042,6 +3079,27 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/ToadieReferenceResponse' } }
+    ToadieMatch:
+      type: object
+      required: [id, kind, note, createdAt, createdByName, asset]
+      properties:
+        id: { type: integer, format: int32 }
+        kind: { $ref: '#/components/schemas/ToadieReferenceKind' }
+        note: { type: string, nullable: true }
+        createdAt: { type: integer, format: int64, description: Epoch milliseconds }
+        createdByName: { type: string, nullable: true, description: Null when the account is gone. }
+        asset:
+          description: The asset the reference is said on, as the asset list shows it (classifications, owner own or inherited).
+          allOf:
+            - $ref: '#/components/schemas/AssetResponse'
+    ToadieMatchPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ToadieMatch' } }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer, format: int64 }
     ToadieSettings:
       type: object
       required: [browserUrl]

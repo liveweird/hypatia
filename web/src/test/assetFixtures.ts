@@ -1,6 +1,6 @@
 import type { Asset, AssetEvent, AssetRef, Link } from "../api/assets";
 import type { Owner } from "../api/owners";
-import type { ToadieReference } from "../api/toadie";
+import type { ToadieMatch, ToadieReference } from "../api/toadie";
 
 export function asset(overrides: Partial<Asset> = {}): Asset {
   return {
@@ -130,6 +130,19 @@ export function toadieReference(overrides: Partial<ToadieReference> = {}): Toadi
     createdByName: "Alice Admin",
     asset: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }),
     inherited: false,
+    ...overrides,
+  };
+}
+
+/** One reference to an entity of Toadie as the page that Toadie opens reads it: the asset it is said on, as the asset list shows it. */
+export function toadieMatch(overrides: Partial<ToadieMatch> = {}): ToadieMatch {
+  return {
+    id: 70,
+    kind: "SAME",
+    note: null,
+    createdAt: 1_700_000_000_000,
+    createdByName: "Alice Admin",
+    asset: asset(),
     ...overrides,
   };
 }

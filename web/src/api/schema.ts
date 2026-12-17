@@ -494,6 +494,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/toadie-references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What is linked to one entity of Toadie
+         * @description Any authenticated user. The reverse of the references of an asset, and what the page that Toadie opens
+         *     (`/toadie/{blueprint}/{identifier}` in the app) reads: the databases, schemas and tables that are said to be the same as, or
+         *     used by, the entity. Only where the reference is said, not everything below it. Both keys are required (a blank or missing
+         *     one, or one longer than the contract allows, is `400`) and are two separate values; both compare without case
+         *     (PostgreSQL's `lower`, as the unique index of the references does). Nothing linked is an empty page, never `404`: "not
+         *     linked yet" is an answer, and so is an entity Toadie has never heard of. Assets that an import found gone
+         *     (`state` REMOVED) are included and marked. Ordered by kind (`SAME` before `USED_BY`), then by the path of the asset;
+         *     there is no `sort`.
+         */
+        get: operations["listToadieReferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/toadie-references/{id}": {
         parameters: {
             query?: never;
@@ -2217,6 +2244,28 @@ export interface components {
         ToadieReferenceList: {
             items: components["schemas"]["ToadieReferenceResponse"][];
         };
+        ToadieMatch: {
+            /** Format: int32 */
+            id: number;
+            kind: components["schemas"]["ToadieReferenceKind"];
+            note: string | null;
+            /**
+             * Format: int64
+             * @description Epoch milliseconds
+             */
+            createdAt: number;
+            /** @description Null when the account is gone. */
+            createdByName: string | null;
+            /** @description The asset the reference is said on, as the asset list shows it (classifications, owner own or inherited). */
+            asset: components["schemas"]["AssetResponse"];
+        };
+        ToadieMatchPage: {
+            items: components["schemas"]["ToadieMatch"][];
+            page: number;
+            pageSize: number;
+            /** Format: int64 */
+            total: number;
+        };
         ToadieSettings: {
             /** @description Where links into Toadie start, without a trailing slash; null where the deployment sets none. */
             browserUrl: string | null;
@@ -3787,6 +3836,38 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listToadieReferences: {
+        parameters: {
+            query: {
+                /** @description 1-based page index. Defaults to 1. */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page. Defaults to 20, maximum 100. */
+                pageSize?: components["parameters"]["PageSize"];
+                /** @description The blueprint of the entity in Toadie. */
+                blueprint: string;
+                /** @description The identifier of the entity in Toadie. A value, never a path segment, so that a slash or a plus survives. */
+                identifier: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the references to the entity */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToadieMatchPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             500: components["responses"]["InternalServerError"];
         };
     };

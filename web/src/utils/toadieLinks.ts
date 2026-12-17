@@ -106,3 +106,23 @@ export function parseToadieLink(text: string, base: string): ParsedToadieLink {
   if (!named || named[0] === "" || named[1] === "") return failure("entity");
   return { ok: true, blueprint: named[0], identifier: named[1] };
 }
+
+/**
+ * The blueprint and the identifier of the page `/toadie/<blueprint>/<identifier>`, each percent-decoded exactly ONCE from the address as
+ * it was written. React Router decodes a path parameter once more after it has already decoded the path, so for an identifier that
+ * holds a literal `%2F` (written `%252F`) its parameter is `/`, a second decoding. A part that is not valid percent-encoding is
+ * returned as it is, as the router does. Null when the path is not that of the page.
+ */
+export function toadieEntityOfPath(pathname: string): { blueprint: string; identifier: string } | null {
+  const parts = pathname.split("/");
+  if (parts.length === 5 && parts[4] === "") parts.pop(); // one trailing slash is the same page
+  if (parts.length !== 4 || parts[0] !== "" || parts[1].toLowerCase() !== "toadie") return null; // the router ignores the case too
+  const decode = (part: string) => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      return part;
+    }
+  };
+  return { blueprint: decode(parts[2]), identifier: decode(parts[3]) };
+}
