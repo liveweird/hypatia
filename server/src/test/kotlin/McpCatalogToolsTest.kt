@@ -15,6 +15,8 @@ import ch.nokillswit.catalog.LinkResponse
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.sync.SyncRunPage
@@ -32,6 +34,13 @@ import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import java.util.UUID
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -765,6 +774,170 @@ class McpCatalogToolsTest {
                 args("database" to name, "engine" to "REDIS", "schemas" to schemas("references" to listOf(reference))),
             ).assertFailed("BAD_REQUEST", "$name.app.t refers to an unknown table: nowhere")
             assertEquals(0, admin.get("/api/v1/databases?q=$name").body<PageResponse<DatabaseResponse>>().total)
+        }
+    }
+
+    @Test
+    fun `import_schema judges the connection under the lock of the database, so one added meanwhile is seen`() = testApplication {
+        enabled()
+        val admin = catalogAdmin()
+        val db = admin.addDatabase()
+        val schemas = listOf(
+            mapOf(
+                "name" to "app",
+                "tables" to listOf(mapOf("name" to "t", "columns" to listOf(mapOf("name" to "c", "dataType" to "string")))),
+            ),
+        )
+        trusted { agent ->
+            // An administrator's save holds the database's row: the key's call reads "no connection" before it, and has to wait for it.
+            val save = holdLocks("SELECT id FROM databases WHERE id = ${db.id} FOR UPDATE")
+            try {
+                coroutineScope {
+                    val call = async { agent.call("import_schema", args("database" to db.name, "schemas" to schemas)) }
+                    try {
+                        awaitBlockedBy(save.pid)
+                        withContext(Dispatchers.IO) {
+                            save.connection.createStatement().use {
+                                it.executeUpdate(
+                                    "UPDATE databases SET host = 'db.example.test', port = 5432, database_name = 'x', username = 'u', " +
+                                        "tls = 'DISABLED' WHERE id = ${db.id}",
+                                )
+                            }
+                            save.connection.commit()
+                        }
+                    } finally {
+                        save.release()
+                    }
+                    call.await().assertFailed("CONFLICT", "${db.name} is imported over its connection: ask an administrator to import it")
+                }
+            } finally {
+                save.release()
+            }
+            assertEquals(setOf(db.name), admin.assetsByPath(db.id).keys, "nothing was imported")
+            assertEquals(0, admin.get("/api/v1/databases/${db.id}/sync-runs").body<SyncRunPage>().total, "and no run was left")
+        }
+    }
+
+    /** One look, with a connection of its own: whether the backend [pid] waits for a lock, and whether some backend waits for [pid]. */
+    private suspend fun lockState(pid: Int): Pair<Boolean, Boolean> = withContext(Dispatchers.IO) {
+        java.sql.DriverManager.getConnection(PostgresTestSupport.jdbcUrl, PostgresTestSupport.user, PostgresTestSupport.password).use {
+            it.prepareStatement(
+                "SELECT cardinality(pg_blocking_pids(?)) > 0, EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))",
+            ).use { query ->
+                query.setInt(1, pid)
+                query.setInt(2, pid)
+                query.executeQuery().use { row ->
+                    row.next()
+                    row.getBoolean(1) to row.getBoolean(2)
+                }
+            }
+        }
+    }
+
+    private suspend fun ddl(statement: String) = withContext(Dispatchers.IO) {
+        java.sql.DriverManager.getConnection(PostgresTestSupport.jdbcUrl, PostgresTestSupport.user, PostgresTestSupport.password).use {
+            it.createStatement().use { run -> run.execute(statement) }
+        }
+    }
+
+    private suspend fun runsOf(databaseId: UInt): Long = suspendTransaction(sharedDatabaseForTests()) {
+        SqlText("SELECT count(*) FROM sync_runs WHERE database_id = ").bind(databaseId).long()
+    }
+
+    @Test
+    fun `the claim of a database for an agent's document does not deadlock with a run that is inserted without its row lock`() =
+        testApplication {
+            enabled()
+            val (admin, adminId) = catalogAdminAndId()
+            val db = admin.addDatabase()
+            val schemas = listOf(mapOf("name" to "app", "tables" to listOf(mapOf("name" to "t", "columns" to emptyList<Any>()))))
+            val pause = 7_700_000_000L + db.id.toLong()
+            val function = "pause_claim_${db.id}"
+            ddl(
+                "CREATE FUNCTION $function() RETURNS trigger LANGUAGE plpgsql AS " +
+                    "\$\$ BEGIN PERFORM pg_advisory_xact_lock($pause); RETURN NEW; END \$\$",
+            )
+            trusted { agent ->
+                try {
+                    // Only the agent's own insert stops at the trigger, after the claim has taken the row of the database.
+                    ddl(
+                        "CREATE TRIGGER $function BEFORE INSERT ON sync_runs FOR EACH ROW " +
+                            "WHEN (NEW.database_id = ${db.id} AND NEW.started_by = ${agent.serviceUserId}) EXECUTE FUNCTION $function()",
+                    )
+                    val stopper = holdLocks("SELECT pg_advisory_xact_lock($pause)")
+                    // What every other import does: inserts its run with no lock on the database's row, and the foreign key shares it.
+                    val other = holdLocks()
+                    try {
+                        coroutineScope {
+                            val call = async { agent.call("import_schema", args("database" to db.name, "schemas" to schemas)) }
+                            awaitBlockedBy(stopper.pid)
+                            val insert = async(Dispatchers.IO) {
+                                runCatching {
+                                    other.connection.createStatement().use {
+                                        it.executeUpdate(
+                                            "INSERT INTO sync_runs (database_id, source, status, started_by, started_at) VALUES " +
+                                                "(${db.id}, 'DOCUMENT', 'RUNNING', $adminId, ${System.currentTimeMillis()})",
+                                        )
+                                    }
+                                }
+                            }
+                            // It has either got through (the claim only takes what it needs) or waits for the row the claim holds.
+                            withTimeout(15_000) { while (!insert.isCompleted && !lockState(other.pid).first) delay(25) }
+                            stopper.release()
+                            var committed = false
+                            withTimeout(30_000) {
+                                while (!call.isCompleted) {
+                                    // The claim's insert waits for the other's, which is the one the claim has to find: let it commit.
+                                    if (!committed && insert.isCompleted && lockState(other.pid).second) {
+                                        committed = true
+                                        withContext(Dispatchers.IO) { other.connection.commit() }
+                                    }
+                                    delay(25)
+                                }
+                            }
+                            call.await().assertFailed("CONFLICT", "already running")
+                            assertTrue(insert.await().isSuccess, "the other insert was not chosen as the victim of a deadlock")
+                        }
+                    } finally {
+                        stopper.release()
+                        other.release()
+                    }
+                } finally {
+                    ddl("DROP TRIGGER IF EXISTS $function ON sync_runs")
+                    ddl("DROP FUNCTION IF EXISTS $function()")
+                }
+            }
+            assertEquals(setOf(db.name), admin.assetsByPath(db.id).keys, "nothing was imported")
+        }
+
+    @Test
+    fun `import_schema for a database deleted while its claim waited is not found, and leaves no run`() = testApplication {
+        enabled()
+        val admin = catalogAdmin()
+        val db = admin.addDatabase()
+        val schemas = listOf(mapOf("name" to "app", "tables" to listOf(mapOf("name" to "t", "columns" to emptyList<Any>()))))
+        trusted { agent ->
+            val deleter = holdLocks("SELECT id FROM databases WHERE id = ${db.id} FOR UPDATE")
+            try {
+                coroutineScope {
+                    val call = async { agent.call("import_schema", args("database" to db.name, "schemas" to schemas)) }
+                    try {
+                        awaitBlockedBy(deleter.pid)
+                        withContext(Dispatchers.IO) {
+                            deleter.connection.createStatement().use {
+                                it.executeUpdate("UPDATE databases SET marked_as_deleted = TRUE WHERE id = ${db.id}")
+                            }
+                            deleter.connection.commit()
+                        }
+                    } finally {
+                        deleter.release()
+                    }
+                    call.await().assertFailed("NOT_FOUND", "Database not found")
+                }
+            } finally {
+                deleter.release()
+            }
+            assertEquals(0L, runsOf(db.id), "no run was inserted for a database that is gone")
         }
     }
 

@@ -1,7 +1,6 @@
 package ch.nokillswit.integration
 
 import ch.nokillswit.audit.audit
-import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.catalog.AssetMetadata
 import ch.nokillswit.catalog.DataOrigin
@@ -33,6 +32,7 @@ import ch.nokillswit.suggestions.factName
 import ch.nokillswit.sync.ImportContent
 import ch.nokillswit.sync.LeftOut
 import ch.nokillswit.sync.SchemaDocumentRequest
+import ch.nokillswit.sync.importedOverConnection
 import io.ktor.server.plugins.BadRequestException
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
@@ -318,7 +318,11 @@ private fun Server.addImportSchema(context: McpToolContext, services: Integratio
         // The one place that says what an import brings: only a trusted key brings everything, a forgotten scope brings the least.
         val brings = if (context.principal.appliesAtOnce()) ImportContent.EVERYTHING else ImportContent.STRUCTURE
         val databaseId = context.databaseFor(services, request.requireString("database").trim(), engine, document, brings)
-        val imported = checkNotNull(services.sync.importDocument(databaseId, document, context.principal.accountId(), brings))
+        // A tool never imports over a connection, so the claim of the database judges it again under its lock (a connection may have
+        // been added since `databaseFor` read it).
+        val imported = checkNotNull(
+            services.sync.importDocument(databaseId, document, context.principal.accountId(), brings, refuseConnection = true),
+        )
         val detail = imported.detail
         context.auditWrite(
             "database.schema_import_started",
@@ -355,7 +359,7 @@ private suspend fun McpToolContext.databaseFor(
 ): UInt {
     services.databases.findByName(name)?.let { found ->
         if (engine != null && engine != found.engine) throw BadRequestException("The engine of ${found.name} is ${found.engine}")
-        if (found.hasConnection) throw ConflictException("${found.name} is imported over its connection: ask an administrator to import it")
+        if (found.hasConnection) throw importedOverConnection(found.name)
         return found.id
     }
     engine ?: throw BadRequestException("There is no database '$name': give its engine to create it")

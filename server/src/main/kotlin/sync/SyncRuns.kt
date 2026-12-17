@@ -1,6 +1,7 @@
 package ch.nokillswit.sync
 
 import ch.nokillswit.authz.ConflictException
+import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.catalog.AssetCounts
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.Databases
@@ -179,5 +180,25 @@ internal suspend fun requireNoRunningSync(databaseId: UInt) {
         .sql(" AND started_at >= ").bind(System.currentTimeMillis() - RUN_LIFETIME.inWholeMilliseconds).long()
     if (running > 0) throw ConflictException(SYNC_RUNNING)
 }
+
+/**
+ * Takes the database's row `FOR NO KEY UPDATE` and says `409` when it has a connection: what an agent's document may not be applied
+ * to; `404` when the database left the catalog while the claim waited for the row. Called in the transaction that claims the database
+ * with a run. An administrator's save that adds a connection holds the row `FOR UPDATE` (`DatabaseService.lock`), so it is either seen
+ * here or, coming after, refused by [requireNoRunningSync]; a read before the claim would see neither. Never `FOR UPDATE`: every other
+ * import inserts its run without this lock, and its foreign key check shares the row (`FOR KEY SHARE`), so it would wait for the claim
+ * while holding the unique entry of its run that the claim's insert waits for (a deadlock, `40P01`). `FOR NO KEY UPDATE` conflicts with
+ * the save and with another claim but not with that check. The wait for the row is bounded by the statement timeout, as any lock is.
+ */
+internal suspend fun requireNoConnection(databaseId: UInt) {
+    val (name, connected) = SqlText("SELECT name, host FROM databases WHERE NOT marked_as_deleted AND id = ").bind(databaseId)
+        .sql(" FOR NO KEY UPDATE").rows { it.text("name") to (it.textOrNull("host") != null) }.singleOrNull()
+        ?: throw NotFoundException("Database not found")
+    if (connected) throw importedOverConnection(name)
+}
+
+/** What a key is told of a database that is imported over its connection, whether it is found before or at the claim. */
+internal fun importedOverConnection(name: String) =
+    ConflictException("$name is imported over its connection: ask an administrator to import it")
 
 internal const val SYNC_RUNNING = "An import of this database is already running"

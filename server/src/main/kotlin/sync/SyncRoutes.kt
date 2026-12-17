@@ -51,8 +51,10 @@ fun Application.configureSyncRoutes() {
                 val caller = call.caller()
                 requireAdmin(caller)
                 // An administrator is a person: nothing waits for approval from them.
-                val imported = sync.importDocument(route.parent.id, call.receive(), caller.userId, ImportContent.EVERYTHING)
-                    .orNotFound("Database")
+                // It may also be for a database that has a connection (the contract does not refuse it): only an agent's is refused there.
+                val imported = sync.importDocument(
+                    route.parent.id, call.receive(), caller.userId, ImportContent.EVERYTHING, refuseConnection = false,
+                ).orNotFound("Database")
                 auditImport(caller.userId, imported.detail.run)
                 call.respond(imported.detail)
             }

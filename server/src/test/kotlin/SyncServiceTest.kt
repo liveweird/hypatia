@@ -315,6 +315,7 @@ class SyncServiceTest {
         val documentRefused = assertFailsWith<TooManyRequestsException> {
             service.importDocument(
                 third, ch.nokillswit.sync.SchemaDocumentRequest(schemas = emptyList()), user, ch.nokillswit.sync.ImportContent.STRUCTURE,
+                refuseConnection = false,
             )
         }
 

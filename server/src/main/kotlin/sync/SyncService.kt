@@ -223,18 +223,21 @@ class SyncService(
 
     /**
      * Imports a document to the end and returns the finished run; `400` when the document contradicts itself, whatever [brings]. The
-     * caller says what the import may bring: the one that brings everything is for those who may enter it unreviewed.
+     * caller says what the import may bring: the one that brings everything is for those who may enter it unreviewed. With
+     * [refuseConnection] the run is claimed under the database's row and a database that has a connection is `409` (`requireNoConnection`).
      */
     suspend fun importDocument(
         databaseId: UInt,
         request: SchemaDocumentRequest,
         startedBy: UInt,
         brings: ImportContent,
+        refuseConnection: Boolean,
     ): ImportedDocument? {
         val engine = databases.read(databaseId)?.engine ?: return null
         acquirePermit()
         try {
-            val run = Run(insertRun(databaseId, SyncSource.DOCUMENT, request.preview, startedBy), databaseId, request.preview, startedBy)
+            val id = insertRun(databaseId, SyncSource.DOCUMENT, request.preview, startedBy, refuseConnection = refuseConnection)
+            val run = Run(id, databaseId, request.preview, startedBy)
             var leftOut = LeftOut()
             val problem = finishing(run) {
                 withTimeout(importTimeout) {
@@ -265,6 +268,7 @@ class SyncService(
         preview: Boolean,
         startedBy: UInt,
         scheduled: Boolean = false,
+        refuseConnection: Boolean = false,
     ) = withContext(NonCancellable) {
         val now = System.currentTimeMillis()
         suspendTransaction(database) {
@@ -279,6 +283,7 @@ class SyncService(
         }
         translatingFailures({ if (it.isUniqueViolation()) ConflictException(SYNC_RUNNING) else null }) {
             suspendTransaction(database) {
+                if (refuseConnection) requireNoConnection(databaseId)
                 SyncRuns.insert {
                     it[SyncRuns.databaseId] = databaseId
                     it[importSource] = source
