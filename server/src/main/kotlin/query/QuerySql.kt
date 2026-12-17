@@ -59,11 +59,14 @@ private fun BoundBlock.source(edge: BoundEdge): SqlText {
     if (edge.pattern.range == null) return SqlText("(${edge.links(direction)}) ${edge.alias}")
     val reversed = startsAtRight(edge)
     val start = if (reversed) edge.right else edge.left
-    val steps = edge.links(if (reversed) direction.reversed() else direction)
+    val directed = if (reversed) direction.reversed() else direction
     val end = start.end()
+    // A column has a few links, found one asset at a time through the indexes. A table stands for the links of all its columns,
+    // so a few steps reach a large part of the catalog, and then one pass over the links in a join beats a lookup per table.
+    val step = if (end == "id") "SELECT s.next, w.depth + 1 FROM walk w, LATERAL (${edge.steps(directed)}) s"
+    else "SELECT s.to_$end, w.depth + 1 FROM walk w JOIN (${edge.links(directed)}) s ON s.from_$end = w.id"
     // (asset, depth) pairs are distinct, so a cycle costs at most one round per step and never loops.
-    val walk = "WITH RECURSIVE walk(id, depth) AS (SELECT ${start.alias}.id, 0 UNION SELECT s.to_$end, w.depth + 1 " +
-        "FROM walk w JOIN ($steps) s ON s.from_$end = w.id WHERE w.depth < ${edge.hops.last}) " +
+    val walk = "WITH RECURSIVE walk(id, depth) AS (SELECT ${start.alias}.id, 0 UNION $step WHERE w.depth < ${edge.hops.last}) " +
         "SELECT DISTINCT walk.id FROM walk WHERE walk.depth >= ${edge.hops.first}"
     return SqlText("LATERAL ($walk) ${edge.alias}(id)")
 }
@@ -77,17 +80,37 @@ private fun EdgeDirection.reversed() = when (this) {
 /** Which of a link's two ids a node compares with: a table stands for its columns. */
 private fun BoundNode.end() = if (kinds.single() == AssetKind.TABLE) "table_id" else "id"
 
+/** The kinds of [BoundEdge.links] read from a link's source to its target, and from its target to its source, along [direction]. */
+private fun BoundEdge.readings(direction: EdgeDirection): Pair<List<LinkKind>, List<LinkKind>> =
+    links.filter { direction != EdgeDirection.IN || it == LinkKind.DUPLICATES } to
+        links.filter { direction != EdgeDirection.OUT || it == LinkKind.DUPLICATES }
+
 /** The links of one relationship read from left (`from_`) to right (`to_`); a link without a direction is there both ways. */
 private fun BoundEdge.links(direction: EdgeDirection): String {
     fun read(kinds: List<LinkKind>, from: String, to: String) =
         "SELECT l.provenance, l.transformation, l.constraint_name, l.note, l.${from}_id AS from_id, l.${from}_table_id AS from_table_id, " +
             "l.${to}_id AS to_id, l.${to}_table_id AS to_table_id FROM asset_links l " +
             "WHERE l.active AND l.kind IN (${kinds.joinToString { "'$it'" }})"
-    val forward = links.filter { direction != EdgeDirection.IN || it == LinkKind.DUPLICATES }
-    val backward = links.filter { direction != EdgeDirection.OUT || it == LinkKind.DUPLICATES }
+    val (forward, backward) = readings(direction)
     return listOfNotNull(
         forward.takeIf { it.isNotEmpty() }?.let { read(it, "source", "target") },
         backward.takeIf { it.isNotEmpty() }?.let { read(it, "target", "source") },
+    ).joinToString(" UNION ALL ")
+}
+
+/**
+ * The assets (`next`) one step of a walk over columns leads to from the walk's current asset `w.id`, as the body of a `LATERAL`: the
+ * same links as [links], but each branch asks for the current asset itself, so PostgreSQL reads its few links through an index. A
+ * join with all of [links] would read and hash every link in every round, whatever the walk has reached so far.
+ */
+private fun BoundEdge.steps(direction: EdgeDirection): String {
+    fun step(kinds: List<LinkKind>, from: String, to: String) =
+        "SELECT l.${to}_id AS next FROM asset_links l " +
+            "WHERE l.active AND l.kind IN (${kinds.joinToString { "'$it'" }}) AND l.${from}_id = w.id"
+    val (forward, backward) = readings(direction)
+    return listOfNotNull(
+        forward.takeIf { it.isNotEmpty() }?.let { step(it, "source", "target") },
+        backward.takeIf { it.isNotEmpty() }?.let { step(it, "target", "source") },
     ).joinToString(" UNION ALL ")
 }
 
