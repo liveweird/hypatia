@@ -108,6 +108,10 @@ class ImportScheduleTest {
     private suspend fun runs(id: UInt): List<SyncRunResponse> =
         checkNotNull(sync.list(id, PageRequest(1, 50, listOf(SortField("id", descending = true))))).items
 
+    /** Waits (bounded, so that a run that never ends fails here) until no run of the database is left running. */
+    private suspend fun finished(id: UInt) =
+        withTimeout(20_000) { while (runs(id).firstOrNull()?.status == SyncStatus.RUNNING) delay(20) }
+
     /** A database on a schedule, gone afterwards: what is due is due for every test on the shared database. */
     private fun scheduled(
         hours: Int,
@@ -127,24 +131,31 @@ class ImportScheduleTest {
 
     @Test
     fun `an import runs when it is due, in the name of whoever scheduled it, and the next one keeps the hour`() =
-        scheduled(6) { id, _, _ ->
-            val first = assertNotNull(next(id))
-            assertEquals(0, schedule.runDue(first - 1))
-            assertEquals(emptyList(), runs(id))
+        scheduled(6) { id, user, _ ->
+            withAuditCapture { audit ->
+                val first = assertNotNull(next(id))
+                assertEquals(0, schedule.runDue(first - 1))
+                assertEquals(emptyList(), runs(id))
 
-            assertEquals(1, schedule.runDue(first + 20_000))
-            val run = runs(id).single()
-            assertTrue(run.scheduled)
-            assertFalse(run.preview)
-            assertEquals(SyncStatus.SUCCEEDED, run.status)
-            assertEquals(SyncSource.CONNECTION, run.source)
-            assertEquals("Test", run.startedByName)
-            assertEquals(first + 6 * HOUR, next(id), "not six hours after it ran")
+                assertEquals(1, schedule.runDue(first + 20_000))
+                val run = runs(id).single()
+                assertTrue(run.scheduled)
+                assertFalse(run.preview)
+                assertEquals(SyncStatus.SUCCEEDED, run.status)
+                assertEquals(SyncSource.CONNECTION, run.source)
+                assertEquals("Test", run.startedByName)
+                assertEquals(first + 6 * HOUR, next(id), "not six hours after it ran")
+                val started = assertNotNull(
+                    audit.awaitEvent { it.message == "database.schema_import_started" && it.hasKeyValue("runId", run.id.toLong()) },
+                )
+                assertTrue(started.hasKeyValue("scheduled", true), "the audit trail says it started by itself")
+                assertTrue(started.hasKeyValue("byUserId", user.toLong()), "and in whose name")
 
-            // Nobody was there for three days: one import makes up for all of them, at the old hour.
-            assertEquals(1, schedule.runDue(first + 72 * HOUR + 1))
-            assertEquals(first + 78 * HOUR, next(id))
-            assertEquals(emptyList(), post.sent, "nobody asked for mail")
+                // Nobody was there for three days: one import makes up for all of them, at the old hour.
+                assertEquals(1, schedule.runDue(first + 72 * HOUR + 1))
+                assertEquals(first + 78 * HOUR, next(id))
+                assertEquals(emptyList(), post.sent, "nobody asked for mail")
+            }
         }
 
     @Test
@@ -153,7 +164,7 @@ class ImportScheduleTest {
         hour()
         val found = runs(id).single()
         val byHand = checkNotNull(sync.start(id, preview = false, startedBy = user))
-        while (runs(id).first().status == SyncStatus.RUNNING) delay(20)
+        finished(id)
         repeat(3) { hour() }
 
         val kept = runs(id)
@@ -163,7 +174,7 @@ class ImportScheduleTest {
     }
 
     @Test
-    fun `whoever scheduled it hears of changes and of the first failure`() = scheduled(1, mail = true) { id, _, email ->
+    fun `whoever scheduled it hears of changes and of the first failure`() = scheduled(1, mail = true) { id, user, email ->
         suspend fun hour() = schedule.runDue(checkNotNull(next(id)))
         source.schema = { shopSchema() }
         hour()
@@ -185,8 +196,18 @@ class ImportScheduleTest {
         hour()
         source.schema = { throw ConnectorException(ConnectionProblem.UNREACHABLE) }
         post.broken = true
-        assertEquals(1, hour(), "mail that cannot be sent does not stop the schedule")
-        assertEquals(2, post.sent.size)
+        val audit = LogCapture("ch.nokillswit.audit")
+        try {
+            assertEquals(1, hour(), "mail that cannot be sent does not stop the schedule")
+            assertEquals(2, post.sent.size)
+            val failed = assertNotNull(
+                audit.awaitEvent { it.message == "import_notice.send_failed" && it.hasKeyValue("userId", user.toLong()) },
+            )
+            assertTrue(failed.hasKeyValue("errorType", "IllegalStateException"), "the class of the failure, and nothing the provider said")
+            assertTrue(failed.keyValuePairs.orEmpty().none { email in it.value.toString() }, "no address in the event")
+        } finally {
+            audit.detach()
+        }
         post.broken = false
         hour()
         assertEquals(3, post.sent.size, "what did not leave is sent with the next failure")
@@ -224,7 +245,7 @@ class ImportScheduleTest {
             assertEquals(0, schedule.runDue(due + 5 * MINUTE), "both places are taken")
             assertEquals(1, runs(id).size)
             release.countDown()
-            for (one in others + id) while (runs(one).firstOrNull()?.status == SyncStatus.RUNNING) delay(20)
+            (others + id).forEach { finished(it) }
 
             assertEquals(0, schedule.runDue(due + 9 * MINUTE))
             assertEquals(1, schedule.runDue(due + 10 * MINUTE), "it comes back soon")
@@ -232,7 +253,7 @@ class ImportScheduleTest {
             assertEquals(0, schedule.runDue(due + 6 * HOUR - 1))
         } finally {
             release.countDown()
-            for (one in others + id) while (runs(one).firstOrNull()?.status == SyncStatus.RUNNING) delay(20)
+            (others + id).forEach { finished(it) }
             others.forEach { databases.delete(it, user) }
         }
     }
