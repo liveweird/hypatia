@@ -841,7 +841,7 @@ class McpCatalogToolsTest {
                 assertTrue(written("link.created", "linkId" to linkId.toLong()))
                 assertTrue(written("link.deleted", "linkId" to linkId.toLong()))
                 assertTrue(written("database.created"))
-                assertTrue(written("database.schema_import_started", "preview" to false, "source" to "DOCUMENT"))
+                assertTrue(written("database.schema_import_started", "preview" to false, "source" to "DOCUMENT", "scheduled" to false))
             }
         }
     }

@@ -326,6 +326,7 @@ private fun Server.addImportSchema(context: McpToolContext, services: Integratio
             "runId" to detail.run.id.toLong(),
             "source" to detail.run.source.name,
             "preview" to detail.run.preview,
+            "scheduled" to false,
         )
         toolResult(
             buildJsonObject {
