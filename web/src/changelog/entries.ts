@@ -17,6 +17,26 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.6.0",
+    date: "2026-12-17",
+    en: `- **Links to Toadie.** Say that a database, a schema or a table is the same as an entity of Toadie, or is used by one. Paste the address of the entity's page and Hypatia fills in the rest. The links open Toadie in a new tab, and what is below shows the links of what is above it.
+- **A page for each entity of Toadie.** Toadie can link every resource, dataset and service to its page in Hypatia. The page lists the databases, schemas and tables linked to the entity, with their classifications and owners, and lets you link more.
+- **Your own keys on a local start.** A local stack now makes its own encryption key and signing secret on its first start and keeps them in a volume of their own. No key is in the code any more. You sign in again once. A backup of a local stack now needs its keys too: the README says how to copy them.
+
+**Before you update**
+- Take a backup of the database first.
+- To show the links, an administrator sets \`TOADIE_BROWSER_URL\` to the address of Toadie.
+- If a local stack stored connection passwords with the key that used to be built in, start it once with that key as \`DATA_ENCRYPTION_KEY_PREVIOUS\`, as the README section "Keys" shows. Otherwise those passwords have to be entered again. A deployment with its own keys is not affected.`,
+    pl: `- **Linki do Toadie.** Zaznacz, że baza danych, schemat lub tabela jest tym samym co encja Toadie albo że encja jej używa. Wklej adres strony encji, a Hypatia uzupełni resztę. Linki otwierają Toadie w nowej karcie, a to, co jest niżej, pokazuje linki tego, co jest wyżej.
+- **Strona każdej encji Toadie.** Toadie może podlinkować każdy zasób, zbiór danych i usługę do jego strony w Hypatii. Strona wymienia bazy danych, schematy i tabele powiązane z encją, z ich klasyfikacjami i właścicielami, i pozwala dodać kolejne.
+- **Własne klucze przy lokalnym uruchomieniu.** Lokalna instalacja przy pierwszym starcie tworzy teraz własny klucz szyfrowania i sekret do podpisywania i trzyma je we własnym wolumenie. W kodzie nie ma już żadnego klucza. Raz zalogujesz się ponownie. Kopia zapasowa lokalnej instalacji potrzebuje teraz także jej kluczy: README mówi, jak je skopiować.
+
+**Przed aktualizacją**
+- Najpierw zrób kopię zapasową bazy danych.
+- Aby linki były widoczne, administrator ustawia \`TOADIE_BROWSER_URL\` na adres Toadie.
+- Jeśli lokalna instalacja zapisała hasła połączeń kluczem, który był dawniej wbudowany, uruchom ją raz z tym kluczem jako \`DATA_ENCRYPTION_KEY_PREVIOUS\`, tak jak pokazuje sekcja „Keys” w README. W przeciwnym razie te hasła trzeba wpisać ponownie. Nie dotyczy to wdrożenia z własnymi kluczami.`,
+  },
+  {
     version: "0.5.0",
     date: "2026-12-17",
     en: `- **Owners.** A database, a schema or a table can have an owner: the team that answers for it. What is below inherits the owner, and the nearest one wins. An owner does not limit who may edit.
