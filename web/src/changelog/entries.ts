@@ -17,6 +17,26 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.4.0",
+    date: "2026-12-17",
+    en: `- **Enter the passwords of your connections again.** Passwords stored by an older version can no longer be read, and imports over those connections wait until an administrator enters them again. Administrators see on the page of each database whether its password is needed. Nothing else is lost.
+- **A password stays with its connection.** A stored password now works only with the exact settings it was entered for. If somebody changes the server of a connection outside Hypatia, the password is not sent there.
+- **Trusted certificates.** An administrator can say which certificates a connection trusts, for a server with its own certificate or its own authority. The page of the database lists them and warns before they expire.
+- **Clearer reasons.** When a certificate is the reason a connection fails, Hypatia says what is wrong: nobody vouches for it, it is for another name, or it has expired.
+- **Better on a phone and with the keyboard.** Labels wrap and are no longer cut off, wide tables can be scrolled with the keyboard, hints open without a mouse, and the menu button has a name for screen readers.
+- **Easier to read.** Labels and the titles of notices have enough contrast in every colour, in the light and the dark theme.
+- **Faster.** The graph around a table or a column and the Duplicates page open sooner in large catalogs.
+- **Small repairs.** One damaged import schedule no longer stops the others, the import history shows how many rows a page has, and the message that you have been signed out no longer gets lost.`,
+    pl: `- **Wpisz ponownie hasła swoich połączeń.** Haseł zapisanych przez starszą wersję nie da się już odczytać, a importy przez te połączenia czekają, aż administrator wpisze je ponownie. Administratorzy widzą na stronie każdej bazy, czy trzeba wpisać hasło. Nic innego nie ginie.
+- **Hasło zostaje przy swoim połączeniu.** Zapisane hasło działa teraz tylko z dokładnie tymi ustawieniami, z którymi je wpisano. Jeśli ktoś zmieni serwer połączenia poza Hypatią, hasło tam nie trafi.
+- **Zaufane certyfikaty.** Administrator może wskazać, którym certyfikatom ufa połączenie, gdy serwer ma własny certyfikat albo własny urząd certyfikacji. Strona bazy wymienia je i ostrzega, zanim wygasną.
+- **Jaśniejsze powody.** Gdy połączenie nie udaje się przez certyfikat, Hypatia mówi, co jest nie tak: nikt za niego nie poręcza, jest wystawiony na inną nazwę albo wygasł.
+- **Wygodniej na telefonie i z klawiatury.** Etykiety zawijają się i nie są już ucinane, szerokie tabele można przewijać klawiaturą, podpowiedzi otwierają się bez myszy, a przycisk menu ma nazwę dla czytników ekranu.
+- **Czytelniej.** Etykiety i tytuły komunikatów mają wystarczający kontrast w każdym kolorze, w jasnym i ciemnym motywie.
+- **Szybciej.** Graf wokół tabeli lub kolumny oraz strona Duplikaty otwierają się szybciej w dużych katalogach.
+- **Drobne poprawki.** Jeden uszkodzony harmonogram importu nie zatrzymuje już pozostałych, historia importów pokazuje, ile wierszy ma strona, a komunikat o wylogowaniu już nie ginie.`,
+  },
+  {
     version: "0.3.0",
     date: "2026-12-17",
     en: `- **Agents suggest, people approve.** What an agent enters about your tables and columns now waits on the new Suggestions page until somebody approves it. Decide on one or on a whole table at once, change the words first, or reject with a reason the agent can read. What waits is also shown on the page of each table and column.
