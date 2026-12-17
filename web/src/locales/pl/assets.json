@@ -184,7 +184,7 @@
     "how": "Kolumny w różnych tabelach o tej samej nazwie (bez względu na wielkość liter i podkreślenia) i tym samym typie, bez kluczy. Grupa zostaje, dopóki każda z jej kolumn nie jest powiązana z inną. Hypatia porównuje nazwy i typy, nigdy dane, więc to wskazówka do sprawdzenia.",
     "empty": "Nie znaleziono kandydatów.",
     "filterText": "Nazwa lub opis",
-    "clearText": "Wyczyść filtr tekstu",
+    "clearText": "Wyczyść filtr tekstowy",
     "columnCount_one": "{{count}} kolumna",
     "columnCount_few": "{{count}} kolumny",
     "columnCount_many": "{{count}} kolumn",

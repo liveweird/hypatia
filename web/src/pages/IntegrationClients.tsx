@@ -166,36 +166,39 @@ export default function IntegrationClients() {
 
       <Paper withBorder p="md" radius="md">
         <Stack gap="sm">
-          <Group align="flex-end" gap="md" wrap="wrap">
-            <TextInput
-              label={t("integration.name")}
-              value={name}
-              onChange={(event) => {
-                setName(event.currentTarget.value);
-                setCreateError(null);
-              }}
-              maxLength={MAX_NAME}
-              description={charCountDescription(name.length, MAX_NAME)}
-              w={280}
-            />
-            <Select
-              label={t("integration.scope")}
-              description={t(SCOPE_BADGES[scope].hint)}
-              data={SCOPES.map((value) => ({ value, label: t(SCOPE_BADGES[value].label) }))}
-              value={scope}
-              onChange={(value) => setScope((value as IntegrationScope | null) ?? "read")}
-              allowDeselect={false}
-              w={280}
-            />
-            <Button
-              leftSection={<IconPlus size={16} />}
-              onClick={() => void addClient()}
-              loading={creating}
-              disabled={!nameValid}
-            >
-              {t("integration.addClient")}
-            </Button>
-          </Group>
+          <form
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (nameValid && !creating) void addClient();
+            }}
+          >
+            <Group align="flex-end" gap="md" wrap="wrap">
+              <TextInput
+                label={t("integration.name")}
+                value={name}
+                onChange={(event) => {
+                  setName(event.currentTarget.value);
+                  setCreateError(null);
+                }}
+                maxLength={MAX_NAME}
+                description={charCountDescription(name.length, MAX_NAME)}
+                w={280}
+              />
+              <Select
+                label={t("integration.scope")}
+                description={t(SCOPE_BADGES[scope].hint)}
+                data={SCOPES.map((value) => ({ value, label: t(SCOPE_BADGES[value].label) }))}
+                value={scope}
+                onChange={(value) => setScope((value as IntegrationScope | null) ?? "read")}
+                allowDeselect={false}
+                w={280}
+              />
+              <Button type="submit" leftSection={<IconPlus size={16} />} loading={creating} disabled={!nameValid}>
+                {t("integration.addClient")}
+              </Button>
+            </Group>
+          </form>
           {createError && <Alert color="red" variant="light">{createError}</Alert>}
         </Stack>
       </Paper>

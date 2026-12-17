@@ -168,6 +168,23 @@ describe("IntegrationClients page", () => {
     expect(JSON.parse((post?.[1] as RequestInit).body as string)).toEqual({ name: "bi-export", scope: "read" });
   });
 
+  test("Enter in the name creates one client with the scope Read, and does nothing while the name is empty", async () => {
+    serve();
+    const user = userEvent.setup();
+    renderWithProviders(<IntegrationClients />);
+    await screen.findByText("warehouse-sync");
+    const posts = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
+
+    await user.type(screen.getByLabelText("Client name"), "{Enter}");
+    expect(posts()).toHaveLength(0);
+
+    await user.type(screen.getByLabelText("Client name"), "bi-export{Enter}");
+
+    expect(await screen.findByText("API key for “bi-export” — shown only once")).toBeInTheDocument();
+    expect(posts()).toHaveLength(1);
+    expect(JSON.parse((posts()[0][1] as RequestInit).body as string)).toEqual({ name: "bi-export", scope: "read" });
+  });
+
   test.each([
     ["Write, with approval", "write"],
     ["Write, without approval", "trusted"],
