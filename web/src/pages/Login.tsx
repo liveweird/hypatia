@@ -6,7 +6,7 @@ import { Alert, Anchor, Button, Center, Divider, PasswordInput, PinInput, Stack,
 import { isEmail, isNotEmpty, useForm } from "@mantine/form";
 import { isMfaChallenge, login, loginOptions, startSsoLogin, verifyMfa, type MfaChallenge } from "../api/auth";
 import { saveErrorMessage } from "../utils/saveError";
-import { consumeSignedOut, internalReturnLocation, notifyAuthChange } from "../auth";
+import { forgetSignedOut, internalReturnLocation, isSignedOutFlagged, notifyAuthChange } from "../auth";
 import AuthCard from "../components/AuthCard";
 import { MAX_EMAIL_LENGTH } from "../utils/userForm";
 
@@ -26,7 +26,7 @@ export default function Login() {
   const location = useLocation();
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [signedOut, setSignedOut] = useState<boolean>(() => consumeSignedOut());
+  const [signedOut, setSignedOut] = useState<boolean>(() => isSignedOutFlagged());
   // Email MFA: non-null switches the card to the code-entry step.
   const [challenge, setChallenge] = useState<MfaChallenge | null>(null);
   const [code, setCode] = useState("");
@@ -35,6 +35,8 @@ export default function Login() {
   // A failed read just hides the button: the password form never depends on it.
   const options = useQuery({ queryKey: ["loginOptions"], queryFn: loginOptions, retry: false, staleTime: 60_000 });
   const sso = options.data?.sso ?? null;
+
+  useEffect(forgetSignedOut, []);
 
   useEffect(() => {
     if (location.hash.includes("sso_error")) {
