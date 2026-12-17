@@ -135,6 +135,42 @@ describe("Database page", () => {
     expect(screen.getByText("The server refused the user name or password.")).toBeInTheDocument();
   });
 
+  test("a connection test whose server wanted the password itself says that nothing was sent", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        routes([
+          {
+            method: "POST",
+            match: "/api/v1/databases/1/connection-test",
+            respond: () => jsonResponse(200, { ok: false, problem: "PASSWORD_WITHHELD", serverVersion: null, schemas: [] }),
+          },
+        ]),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText("The connection failed")).toBeInTheDocument();
+    expect(screen.getByText(/^Hypatia did not send the password\. The server asked for the password itself/)).toBeInTheDocument();
+    expect(screen.getByText(/another server in its place/)).toBeInTheDocument();
+  });
+
+  test("a password that may go to a server that was not verified is badged, one that may not is not", async () => {
+    const stored = database();
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(routes([], { ...stored, connection: { ...stored.connection!, tls: "REQUIRED", passwordToUnverifiedServer: true } })),
+    );
+    const { unmount } = renderPage();
+    expect(await screen.findByText("Password sent without verifying the server")).toBeInTheDocument();
+    unmount();
+    vi.stubGlobal("fetch", mockFetch(routes()));
+    renderPage();
+    await screen.findByText("Stored");
+    expect(screen.queryByText("Password sent without verifying the server")).not.toBeInTheDocument();
+  });
+
   test("a connection test on a database that lost its connection says so", async () => {
     vi.stubGlobal(
       "fetch",

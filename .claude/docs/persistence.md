@@ -9,7 +9,7 @@ PostgreSQL is the only database, 13 or later and encoded in UTF8 (`normalize()` 
 
 ### Schema and soft delete
 
-The tables are in `V1`..`V13`: accounts and sessions (V1, V2), the seed admin (V3), `unaccent` (V4), integration clients (V5), the catalog (V6: `databases`, `assets`, `table_keys`, `asset_links`, `classifications`, `asset_classifications`, `asset_events`, `sync_runs`), seed classifications (V7), `saved_queries` (V8) and `suggestions` (V11, what agents propose before a person approves it); V9 adds `assets.allowed_values` and V10 the import schedule, V12 the `trusted` scope of an integration key and V13 the start and time zone of a schedule. The comments in those files say what each column means.
+The tables are in `V1`..`V14`: accounts and sessions (V1, V2), the seed admin (V3), `unaccent` (V4), integration clients (V5), the catalog (V6: `databases`, `assets`, `table_keys`, `asset_links`, `classifications`, `asset_classifications`, `asset_events`, `sync_runs`), seed classifications (V7), `saved_queries` (V8) and `suggestions` (V11, what agents propose before a person approves it); V9 adds `assets.allowed_values` and V10 the import schedule, V12 the `trusted` scope of an integration key, V13 the start and time zone of a schedule and V14 the administrator's word that a password may go to a server whose certificate is not checked. The comments in those files say what each column means.
 
 Closed vocabularies owned by the application (engines, event types, features, languages) carry no CHECK: the Kotlin enum is the whitelist, so a new value needs no migration. The two deliberate CHECKs on accounts are the role and the SSO issuer/subject pair.
 

@@ -34,7 +34,9 @@ class ClickHouseConnectorTest {
         schemas: List<String> = emptyList(),
         host: String = "127.0.0.1",
         port: Int = this.port,
-    ) = ConnectionTarget(host, port, "shop", "reader", password, tls, schemas)
+        // Most of these tests are about something else and speak plain HTTP to a stub, which only an administrator's word allows.
+        permitted: Boolean = true,
+    ) = ConnectionTarget(host, port, "shop", "reader", password, tls, schemas, permitted)
 
     private fun problemOf(block: () -> Unit): ConnectionProblem = assertFailsWith<ConnectorException> { block() }.problem
 
@@ -257,5 +259,48 @@ class ClickHouseConnectorTest {
         val problem = problemOf { connector.test(plain.target(tls = TlsMode.REQUIRED)) }
         assertTrue(problem in setOf(ConnectionProblem.TLS_FAILED, ConnectionProblem.UNREACHABLE))
         assertTrue(plain.queries.isEmpty() || plain.queries.all { it.startsWith("SELECT") })
+    }
+
+    @Test
+    fun `a server whose certificate was not checked is asked nothing, because every request carries the password`() {
+        val plain = stub()
+        val secure = stub(secure = true)
+        val withoutPermission = listOf(
+            "plain HTTP" to plain.target(tls = TlsMode.DISABLED, permitted = false),
+            "an unchecked certificate over plain HTTP" to plain.target(tls = TlsMode.REQUIRED, permitted = false),
+            "an unchecked certificate" to secure.target(tls = TlsMode.REQUIRED, permitted = false),
+        )
+        for ((way, target) in withoutPermission) {
+            assertEquals(ConnectionProblem.PASSWORD_WITHHELD, problemOf { connector.test(target) }, way)
+            assertEquals(ConnectionProblem.PASSWORD_WITHHELD, problemOf { connector.read(target) }, way)
+        }
+        // A checked certificate needs no word, and this one is refused before a single request leaves.
+        assertEquals(ConnectionProblem.TLS_FAILED, problemOf { connector.test(secure.target(tls = TlsMode.VERIFIED, permitted = false)) })
+        val sent = plain.queries.toList() + secure.queries.toList()
+        assertEquals(emptyList(), sent, "something was sent to a server that may not have the password")
+    }
+
+    /** The canary: with the administrator's word the same servers are asked, so that the test above can see a request leave. */
+    @Test
+    fun `the same servers are asked when an administrator allowed it`() {
+        val plain = stub()
+        val secure = stub(secure = true)
+
+        assertEquals("24.8.4.13", connector.test(plain.target(tls = TlsMode.DISABLED, permitted = true)).version)
+        assertEquals("24.8.4.13", connector.test(secure.target(tls = TlsMode.REQUIRED, permitted = true)).version)
+        assertTrue(plain.queries.isNotEmpty() && secure.queries.isNotEmpty())
+    }
+
+    @Test
+    fun `a redirect is not followed, so the password goes to no other server`() {
+        val elsewhere = stub()
+        val plain = stub().apply { fault = StubFault.Redirects("http://127.0.0.1:${elsewhere.port}/") }
+        val secure = stub(secure = true).apply { fault = StubFault.Redirects("http://127.0.0.1:${elsewhere.port}/") }
+
+        assertEquals(ConnectionProblem.FAILED, problemOf { connector.test(plain.target(tls = TlsMode.DISABLED)) })
+        assertEquals(ConnectionProblem.FAILED, problemOf { connector.test(secure.target(tls = TlsMode.REQUIRED)) })
+        assertEquals(1, plain.queries.size)
+        assertEquals(1, secure.queries.size)
+        assertEquals(emptyList(), elsewhere.queries.toList(), "somebody came")
     }
 }

@@ -20,6 +20,9 @@ sealed interface StubFault {
     /** An error status, with ClickHouse's own code in its header when [exceptionCode] is given. */
     class Fails(val status: Int, val exceptionCode: Int? = null) : StubFault
 
+    /** A redirect to [location], before the stub looks at who asks. */
+    class Redirects(val location: String) : StubFault
+
     /** An answer that is not rows. */
     class Garbage(val body: String) : StubFault
 
@@ -97,6 +100,10 @@ class ClickHouseStub(
                 planned is StubFault.Fails -> {
                     planned.exceptionCode?.let { code -> it.responseHeaders.add("X-ClickHouse-Exception-Code", code.toString()) }
                     respond(it, planned.status, "Code: ${planned.exceptionCode}. DB::Exception: with the password $password in it")
+                }
+                planned is StubFault.Redirects -> {
+                    it.responseHeaders.add("Location", planned.location)
+                    respond(it, 302, "")
                 }
                 !authenticated -> {
                     it.responseHeaders.add("X-ClickHouse-Exception-Code", "516")

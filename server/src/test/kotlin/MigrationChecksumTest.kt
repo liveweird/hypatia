@@ -33,6 +33,7 @@ class MigrationChecksumTest {
         "V11__create_suggestions.sql" to -1758765345,
         "V12__add_trusted_scope.sql" to -636077591,
         "V13__add_import_times.sql" to 1308546807,
+        "V14__add_password_to_unverified.sql" to 1321853892,
     )
 
     @Test

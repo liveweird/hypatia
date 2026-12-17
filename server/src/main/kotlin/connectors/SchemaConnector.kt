@@ -19,14 +19,23 @@ class ConnectionTarget(
     val tls: TlsMode,
     /** The schemas to import; empty = every schema that is not the engine's own. */
     val schemas: List<String>,
+    /** An administrator's word that [password] may go to a server whose certificate was not checked (`password_to_unverified`). */
+    val passwordToUnverifiedServer: Boolean = false,
 ) {
+    /**
+     * Whether the password may be handed over as it is, which some servers ask for and ClickHouse always gets: only a server whose
+     * certificate was checked is given it, unless an administrator said otherwise for this connection. Proving that one knows the
+     * password (a scramble, a signature) is never held back.
+     */
+    val mayHandOverPassword: Boolean get() = tls == TlsMode.VERIFIED || passwordToUnverifiedServer
+
     override fun toString(): String = "ConnectionTarget(***)"
 }
 
 /** Why an import failed. The wire vocabulary: the driver's own text can quote the server and is never passed on. */
 enum class ConnectionProblem {
-    UNREACHABLE, TLS_FAILED, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE, INVALID_DOCUMENT,
-    INTERRUPTED, FAILED
+    UNREACHABLE, TLS_FAILED, PASSWORD_WITHHELD, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE,
+    INVALID_DOCUMENT, INTERRUPTED, FAILED
 }
 
 /** A database could not be read. [detail] is text of ours, safe to show. */

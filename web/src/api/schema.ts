@@ -43,6 +43,8 @@ export interface paths {
          * Add a database to the catalog
          * @description ADMIN only. A database starts empty: its schema arrives with the first import, from its `connection`
          *     (PostgreSQL, ClickHouse, MySQL and MariaDB) or from a document. The password is encrypted at rest and never returned.
+         *     `400` for a ClickHouse connection with neither `tls` `VERIFIED` nor `passwordToUnverifiedServer`: ClickHouse gets the
+         *     password with every request.
          */
         post: operations["createDatabase"];
         delete?: never;
@@ -66,8 +68,12 @@ export interface paths {
          * Replace a database's name and connection
          * @description ADMIN only. The engine is immutable. A `connection` without `password` keeps the stored password, but only
          *     while host, port and username stay the same and `tls` does not get weaker: otherwise the password is needed
-         *     again, so a stored one is never sent to a server it was not entered for, nor with less protection.
-         *     `connection: null` forgets the connection. `409` when the name is taken, or when host, port or database name
+         *     again, so a stored one is never sent to a server it was not entered for, nor with less protection, nor to a server
+         *     whose certificate is not checked when `passwordToUnverifiedServer` is switched on by this request. `400` for a
+         *     ClickHouse connection with neither `tls` `VERIFIED` nor `passwordToUnverifiedServer`: ClickHouse gets the password
+         *     with every request; except that a connection stored exactly so (the same `tls`, no word, from before the word existed)
+         *     may be saved as it is, and is not connected to. `passwordToUnverifiedServer` is stored as `false` where it means nothing:
+         *     with `VERIFIED`, and for MySQL and MariaDB with `DISABLED`. `connection: null` forgets the connection. `409` when the name is taken, or when host, port or database name
          *     change while an import runs.
          */
         put: operations["updateDatabase"];
@@ -97,7 +103,9 @@ export interface paths {
         /**
          * Try the stored connection
          * @description ADMIN only. Connects with the stored connection, reads the server version and the importable schemas, and
-         *     disconnects. A server that cannot be reached or refuses is a `200` with `ok: false` and a `problem`.
+         *     disconnects. A server that cannot be reached or refuses is a `200` with `ok: false` and a `problem`. A server that
+         *     wants the password itself, with a certificate that was not checked, is `PASSWORD_WITHHELD`: nothing is sent to it
+         *     unless the connection's `passwordToUnverifiedServer` says so.
          *     `409` when the database has no connection, or its stored password can no longer be read and has to be entered
          *     again.
          */
@@ -1428,20 +1436,24 @@ export interface components {
         /** @enum {string} */
         ClassificationCategory: "CONFIDENTIALITY" | "REGULATION" | "OTHER";
         /**
-         * @description REQUIRED encrypts without checking the certificate; VERIFIED also checks certificate and host name.
+         * @description REQUIRED encrypts without checking the certificate; VERIFIED also checks certificate and host name. Only a server whose
+         *     certificate was checked is handed the password as it is, unless the connection says otherwise
+         *     (`passwordToUnverifiedServer`).
          * @enum {string}
          */
         TlsMode: "DISABLED" | "REQUIRED" | "VERIFIED";
         /**
-         * @description Why a database could not be read. The driver's own text is never returned.
+         * @description Why a database could not be read. The driver's own text is never returned. `PASSWORD_WITHHELD`: the server asked for the
+         *     password itself and not a proof of it, and nothing shows that it is the right server, so Hypatia did not send it (see
+         *     `passwordToUnverifiedServer`).
          * @enum {string}
          */
-        ConnectionProblem: "UNREACHABLE" | "TLS_FAILED" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "INTERRUPTED" | "FAILED";
+        ConnectionProblem: "UNREACHABLE" | "TLS_FAILED" | "PASSWORD_WITHHELD" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "INTERRUPTED" | "FAILED";
         /**
          * @description `ConnectionProblem`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.
          * @enum {string|null}
          */
-        ConnectionProblemOrNull: "UNREACHABLE" | "TLS_FAILED" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "INTERRUPTED" | "FAILED" | null;
+        ConnectionProblemOrNull: "UNREACHABLE" | "TLS_FAILED" | "PASSWORD_WITHHELD" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "INTERRUPTED" | "FAILED" | null;
         DatabaseConnectionRequest: {
             /** @description A host name or an IP address. */
             host: string;
@@ -1456,6 +1468,14 @@ export interface components {
             schemas?: string[];
             /** @description Absent, imports are only started by hand. */
             schedule?: components["schemas"]["ImportScheduleRequest"] | null;
+            /**
+             * @description An administrator's word that the password may be handed over to a server whose certificate was not checked: one
+             *     reached without TLS or with `tls` `REQUIRED`. Without it such a server only gets a proof that the password is known;
+             *     one that wants the password itself (MySQL 8's default sign-in, ClickHouse always) is refused with
+             *     `PASSWORD_WITHHELD`. Always stored as false with `tls` `VERIFIED`. Switching it on needs the password again.
+             * @default false
+             */
+            passwordToUnverifiedServer: boolean;
         };
         ImportScheduleRequest: {
             /**
@@ -1526,6 +1546,8 @@ export interface components {
             tls: components["schemas"]["TlsMode"];
             schemas: string[];
             schedule: components["schemas"]["ImportSchedule"] | null;
+            /** @description See `DatabaseConnectionRequest`. */
+            passwordToUnverifiedServer: boolean;
         };
         AssetCounts: {
             schemas: number;

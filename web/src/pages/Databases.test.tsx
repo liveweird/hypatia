@@ -169,6 +169,7 @@ describe("Databases page", () => {
         tls: "VERIFIED",
         schemas: [],
         schedule: null,
+        passwordToUnverifiedServer: false,
       },
     });
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ message: "Database added", color: "teal" }));

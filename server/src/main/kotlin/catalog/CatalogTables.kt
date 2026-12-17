@@ -50,6 +50,7 @@ object Databases : UIntIdTable("databases") {
     val username = varchar("username", 255).nullable()
     val passwordEnc = text("password_enc").nullable()
     val tls = enumerationByName<TlsMode>("tls", 12).nullable()
+    val passwordToUnverified = bool("password_to_unverified").default(false)
     val schemas = text("schemas")
     val importEveryHours = integer("import_every_hours").nullable()
     val importMail = bool("import_mail").default(false)

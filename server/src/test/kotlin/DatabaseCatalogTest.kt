@@ -5,6 +5,7 @@ import ch.nokillswit.catalog.AssetEventType
 import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.ClassificationResponse
+import ch.nokillswit.catalog.DatabaseConnectionRequest
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabasePage
 import ch.nokillswit.catalog.DatabaseRequest
@@ -14,6 +15,7 @@ import ch.nokillswit.catalog.LinkList
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.infra.crypto.FieldCipher
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.plugins.ProblemDetail
 import io.ktor.client.HttpClient
@@ -41,6 +43,10 @@ class DatabaseCatalogTest {
     private suspend fun storedPassword(id: UInt): String? = suspendTransaction(sharedDatabaseForTests()) {
         SqlText("SELECT password_enc FROM databases WHERE id = ").bind(id)
             .rows { it.textOrNull("password_enc").orEmpty() }.single().takeIf { it.isNotEmpty() }
+    }
+
+    private suspend fun storedPermission(id: UInt): Boolean = suspendTransaction(sharedDatabaseForTests()) {
+        SqlText("SELECT password_to_unverified FROM databases WHERE id = ").bind(id).rows { it.bool("password_to_unverified") }.single()
     }
 
     private suspend fun HttpClient.databasePage(query: String): DatabasePage {
@@ -202,10 +208,11 @@ class DatabaseCatalogTest {
     }
 
     @Test
-    fun `removing the connection forgets the password`() = testApplication {
+    fun `removing the connection forgets the password and the word that it may go to an unverified server`() = testApplication {
         usePostgresTestcontainer()
         val admin = catalogAdmin()
-        val created = admin.addDatabase(connection = connection)
+        val created = admin.addDatabase(connection = connection.copy(passwordToUnverifiedServer = true))
+        assertTrue(storedPermission(created.id))
 
         admin.putJson("/api/v1/databases/${created.id}", DatabaseRequest(created.name, DatabaseEngine.POSTGRESQL))
 
@@ -213,7 +220,79 @@ class DatabaseCatalogTest {
         assertFalse(after.hasConnection)
         assertNull(after.connection)
         assertNull(storedPassword(created.id))
+        assertFalse(storedPermission(created.id))
     }
+
+    @Test
+    fun `sending the password to an unverified server needs the password again to be switched on, never to be kept or switched off`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val admin = catalogAdmin()
+            val created = admin.addDatabase(connection = connection)
+            val before = checkNotNull(storedPassword(created.id))
+            assertFalse(checkNotNull(created.connection).passwordToUnverifiedServer)
+            suspend fun put(connection: DatabaseConnectionRequest) =
+                admin.putJson("/api/v1/databases/${created.id}", DatabaseRequest(created.name, DatabaseEngine.POSTGRESQL, connection))
+            suspend fun shown() = checkNotNull(admin.get("/api/v1/databases/${created.id}").body<DatabaseResponse>().connection)
+
+            // Whoever may edit the connection must not be able to turn it into a way to read the stored password.
+            val switchedOn = put(connection.copy(password = null, passwordToUnverifiedServer = true))
+            assertEquals(HttpStatusCode.BadRequest, switchedOn.status)
+            assertContains(switchedOn.body<ProblemDetail>().detail.orEmpty(), "password is required")
+            assertEquals(before, storedPassword(created.id))
+            assertFalse(storedPermission(created.id))
+
+            assertEquals(HttpStatusCode.NoContent, put(connection.copy(password = "s3cret-pw", passwordToUnverifiedServer = true)).status)
+            assertTrue(shown().passwordToUnverifiedServer)
+            assertTrue(storedPermission(created.id))
+            val kept = checkNotNull(storedPassword(created.id))
+
+            // Already on, it is no more than it was: the password stays.
+            assertEquals(HttpStatusCode.NoContent, put(connection.copy(password = null, passwordToUnverifiedServer = true)).status)
+            assertEquals(kept, storedPassword(created.id))
+            assertTrue(shown().passwordToUnverifiedServer)
+
+            // Off, which exposes nothing.
+            assertEquals(HttpStatusCode.NoContent, put(connection.copy(password = null, passwordToUnverifiedServer = false)).status)
+            assertEquals(kept, storedPassword(created.id))
+            assertFalse(shown().passwordToUnverifiedServer)
+
+            // A certificate that is checked has no use for it: it is stored as off.
+            assertEquals(
+                HttpStatusCode.NoContent,
+                put(connection.copy(password = "s3cret-pw", tls = TlsMode.VERIFIED, passwordToUnverifiedServer = true)).status,
+            )
+            assertFalse(shown().passwordToUnverifiedServer)
+            assertFalse(storedPermission(created.id))
+        }
+
+    @Test
+    fun `ClickHouse is given the password with every request, so it needs a checked certificate or the administrator's word`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val admin = catalogAdmin()
+            val clickHouse = connection.copy(host = "ch.example.test", port = 8123)
+            suspend fun create(connection: DatabaseConnectionRequest) =
+                admin.postJson("/api/v1/databases", DatabaseRequest(freshName("ch"), DatabaseEngine.CLICKHOUSE, connection))
+
+            for (tls in listOf(TlsMode.DISABLED, TlsMode.REQUIRED)) {
+                val refused = create(clickHouse.copy(tls = tls))
+                assertEquals(HttpStatusCode.BadRequest, refused.status, "$tls")
+                assertContains(refused.body<ProblemDetail>().detail.orEmpty(), "ClickHouse is given the password with every request")
+            }
+            assertEquals(HttpStatusCode.Created, create(clickHouse.copy(tls = TlsMode.VERIFIED)).status)
+            val allowed = create(clickHouse.copy(tls = TlsMode.DISABLED, passwordToUnverifiedServer = true))
+            assertEquals(HttpStatusCode.Created, allowed.status)
+            val id = allowed.body<DatabaseResponse>().id
+
+            val withdrawn = admin.putJson(
+                "/api/v1/databases/$id",
+                DatabaseRequest("x", DatabaseEngine.CLICKHOUSE, clickHouse.copy(tls = TlsMode.DISABLED, password = null)),
+            )
+            assertEquals(HttpStatusCode.BadRequest, withdrawn.status)
+            assertContains(withdrawn.body<ProblemDetail>().detail.orEmpty(), "ClickHouse is given the password with every request")
+            assertTrue(storedPermission(id))
+        }
 
     @Test
     fun `the engine cannot change and an unknown database is a 404`() = testApplication {
@@ -329,5 +408,66 @@ class DatabaseCatalogTest {
         admin.addDatabase(db.name)
         val inUse = admin.get("/api/v1/classifications/${classification.id}").body<ClassificationResponse>()
         assertEquals(0L, inUse.assetCount, "a deleted asset no longer holds a classification")
+    }
+
+    @Test
+    fun `a ClickHouse that was made before the word existed stays editable as it is, and nothing is changed into that state`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val admin = catalogAdmin()
+            val clickHouse = connection.copy(host = "ch.example.test", port = 8123)
+            val created = admin.postJson(
+                "/api/v1/databases",
+                DatabaseRequest(freshName("old"), DatabaseEngine.CLICKHOUSE, clickHouse.copy(tls = TlsMode.VERIFIED)),
+            ).body<DatabaseResponse>()
+            // As V14 left every connection that was there: no word, and whatever TLS it had.
+            suspendTransaction(sharedDatabaseForTests()) {
+                SqlText("UPDATE databases SET tls = 'DISABLED', password_to_unverified = FALSE WHERE id = ").bind(created.id).execute()
+            }
+            suspend fun put(name: String, connection: DatabaseConnectionRequest) =
+                admin.putJson("/api/v1/databases/${created.id}", DatabaseRequest(name, DatabaseEngine.CLICKHOUSE, connection))
+            val before = checkNotNull(storedPassword(created.id))
+            val asItIs = clickHouse.copy(password = null, tls = TlsMode.DISABLED)
+
+            assertEquals(HttpStatusCode.NoContent, put("renamed ${created.name}", asItIs).status)
+            assertEquals(before, storedPassword(created.id), "the password stays")
+            assertEquals(HttpStatusCode.NoContent, put("renamed ${created.name}", asItIs.copy(databaseName = "other")).status)
+
+            val toEncrypted = put(created.name, asItIs.copy(tls = TlsMode.REQUIRED))
+            assertEquals(HttpStatusCode.BadRequest, toEncrypted.status)
+            assertContains(toEncrypted.body<ProblemDetail>().detail.orEmpty(), "ClickHouse is given the password with every request")
+            val allowed = asItIs.copy(passwordToUnverifiedServer = true, password = "new-pw")
+            assertEquals(HttpStatusCode.NoContent, put(created.name, allowed).status)
+            assertTrue(storedPermission(created.id))
+            // With the word given, taking it back is a change into that state.
+            assertEquals(HttpStatusCode.BadRequest, put(created.name, asItIs).status)
+        }
+
+    @Test
+    fun `where a MySQL driver hands nothing over the word is not kept, so switching it on later needs the password`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        suspend fun create(engine: DatabaseEngine) = admin.postJson(
+            "/api/v1/databases",
+            DatabaseRequest(freshName("w"), engine, connection.copy(tls = TlsMode.DISABLED, passwordToUnverifiedServer = true)),
+        ).body<DatabaseResponse>()
+
+        val mySql = create(DatabaseEngine.MYSQL)
+        assertFalse(checkNotNull(mySql.connection).passwordToUnverifiedServer)
+        assertFalse(storedPermission(mySql.id))
+        assertFalse(storedPermission(create(DatabaseEngine.MARIADB).id))
+        // PostgreSQL and ClickHouse hand it over even there.
+        assertTrue(checkNotNull(create(DatabaseEngine.POSTGRESQL).connection).passwordToUnverifiedServer)
+
+        val switchedOn = admin.putJson(
+            "/api/v1/databases/${mySql.id}",
+            DatabaseRequest(
+                mySql.name,
+                DatabaseEngine.MYSQL,
+                connection.copy(password = null, tls = TlsMode.REQUIRED, passwordToUnverifiedServer = true),
+            ),
+        )
+        assertEquals(HttpStatusCode.BadRequest, switchedOn.status)
+        assertContains(switchedOn.body<ProblemDetail>().detail.orEmpty(), "password is required")
     }
 }

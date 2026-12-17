@@ -66,8 +66,15 @@ fun Application.configureDatabaseRoutes() {
             post<DatabasesResource> {
                 val caller = call.caller()
                 requireAdmin(caller)
-                val id = databases.create(call.receive<DatabaseRequest>().sanitized(), caller.userId)
-                audit("database.created", "byUserId" to caller.userId.toLong(), "databaseId" to id.toLong())
+                val request = call.receive<DatabaseRequest>().sanitized()
+                val id = databases.create(request, caller.userId)
+                audit(
+                    "database.created",
+                    "byUserId" to caller.userId.toLong(),
+                    "databaseId" to id.toLong(),
+                    "tls" to (request.connection?.tls?.name ?: "NONE"),
+                    "passwordToUnverifiedServer" to (request.connection?.passwordToUnverifiedServer ?: false),
+                )
                 call.response.header(HttpHeaders.Location, call.application.href(DatabasesResource.Id(id = id)))
                 call.respond(HttpStatusCode.Created, databases.read(id).orNotFound("Database"))
             }
@@ -78,8 +85,26 @@ fun Application.configureDatabaseRoutes() {
             put<DatabasesResource.Id> { route ->
                 val caller = call.caller()
                 requireAdmin(caller)
-                databases.update(route.id, call.receive<DatabaseRequest>().sanitized(), caller.userId).orNotFound("Database")
-                audit("database.updated", "byUserId" to caller.userId.toLong(), "databaseId" to route.id.toLong())
+                val request = call.receive<DatabaseRequest>().sanitized()
+                val change = try {
+                    databases.replace(route.id, request, caller.userId).orNotFound("Database")
+                } catch (e: PasswordNotKept) {
+                    // Nothing of where the connection leads or who it signs in as.
+                    audit(
+                        "database.password_not_kept",
+                        "byUserId" to caller.userId.toLong(),
+                        "databaseId" to route.id.toLong(),
+                        "reasons" to e.reasons.joinToString(","),
+                    )
+                    throw e
+                }
+                audit(
+                    "database.updated",
+                    "byUserId" to caller.userId.toLong(),
+                    "databaseId" to route.id.toLong(),
+                    "passwordToUnverifiedServer" to (request.connection?.passwordToUnverifiedServer ?: false),
+                    *change.fields(),
+                )
                 call.respond(HttpStatusCode.NoContent)
             }
             delete<DatabasesResource.Id> { route ->
@@ -98,9 +123,19 @@ fun Application.configureDatabaseRoutes() {
                     "byUserId" to caller.userId.toLong(),
                     "databaseId" to route.parent.id.toLong(),
                     "ok" to result.ok,
+                    // The code only, never what the driver or the server said.
+                    *listOfNotNull(result.problem?.let { "problem" to it.name }).toTypedArray(),
                 )
                 call.respond(result)
             }
         }
     }
 }
+
+/** What changed about how the password is protected, as audit fields; nothing where nothing did. */
+private fun ProtectionChange.fields(): Array<Pair<String, Any?>> = listOfNotNull(
+    tls?.let { "tlsFrom" to it.first },
+    tls?.let { "tlsTo" to it.second },
+    permission?.let { "passwordToUnverifiedServerFrom" to it.first },
+    permission?.let { "passwordToUnverifiedServerTo" to it.second },
+).toTypedArray()

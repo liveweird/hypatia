@@ -396,9 +396,16 @@ function ConnectionFacts({ connection }: { connection: NonNullable<Database["con
     [t("databases.form.username"), connection.username],
     [
       t("databases.form.password"),
-      <Badge key="password" size="sm" variant="outline" color="gray" tt="none">
-        {t(connection.hasPassword ? "databases.page.passwordStored" : "databases.page.passwordNone")}
-      </Badge>,
+      <Group key="password" gap={6}>
+        <Badge size="sm" variant="outline" color="gray" tt="none">
+          {t(connection.hasPassword ? "databases.page.passwordStored" : "databases.page.passwordNone")}
+        </Badge>
+        {connection.passwordToUnverifiedServer && (
+          <Badge size="sm" variant="light" color="orange" tt="none" h="auto" py={2} styles={{ label: { whiteSpace: "normal" } }}>
+            {t("databases.page.passwordToUnverified")}
+          </Badge>
+        )}
+      </Group>,
     ],
     [t("databases.form.tls"), t(TLS_KEYS[connection.tls])],
     [

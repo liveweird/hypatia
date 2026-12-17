@@ -20,12 +20,14 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   typed, so reading its columns takes a real SQL parser.
 - [new] **Computed columns of recursive queries.** What the further rounds of a recursive common table expression do to a value is not seen,
   so `n + 1` can show as copied as is.
-- [todo] **MySQL passwords over unverified TLS.** With `caching_sha2_password` and a certificate that is not verified, an impostor of the
-  server can get the password. Decide whether to refuse it or to warn in the form.
+- [new] **Trust a server's own certificate.** A CA bundle for the deployment, ported from Flow's `CaBundle.kt` (the JVM's trust plus a PEM
+  bundle), so that `VERIFIED` works for a server with its own certificate and the permission to send a password to an unverified server is
+  needed less. Later, perhaps per connection. The drivers read their certificate option as a URL or a file, so Hypatia must parse the
+  certificate itself.
+- [new] **TLS mode and the permission under the seal of a stored password.** Both are stored beside the encrypted password but not bound to it
+  (the host, port and user are). Somebody who can write Hypatia's database could weaken the one or switch on the other.
 - [new] **MySQL hosts with an underscore over TLS.** The driver cannot name such a host in the handshake, so the import ends as failed
   without saying that TLS is the reason, and its socket stays open until the garbage collector finds it.
-- [new] **A line in the release notes of 0.3.0 about MySQL and MariaDB.** A verified connection to an IP address now needs the address among
-  the certificate's alternative names; the common name no longer does, and such an import ends with a TLS failure.
 - [new] **More versions in the tests.** MySQL is tested on 8.4 and MariaDB on 11.8 only.
 - [new] **A limit on notices from PostgreSQL.** A hostile server can send any number of them, and the driver keeps them in memory.
 

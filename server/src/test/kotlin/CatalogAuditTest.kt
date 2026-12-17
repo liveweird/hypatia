@@ -4,16 +4,20 @@ import ch.nokillswit.catalog.AssetBulkMetadataRequest
 import ch.nokillswit.catalog.AssetMetadataRequest
 import ch.nokillswit.catalog.ClassificationCategory
 import ch.nokillswit.catalog.ClassificationRequest
+import ch.nokillswit.catalog.DatabaseConnectionRequest
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkUpdateRequest
+import ch.nokillswit.catalog.TlsMode
+import ch.nokillswit.connectors.ConnectionProblem
 import io.ktor.client.request.delete
 import io.ktor.client.request.post
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -27,10 +31,16 @@ class CatalogAuditTest {
             suspend fun event(name: String, key: String, value: Long) =
                 assertNotNull(capture.awaitEvent { it.message == name && it.hasKeyValue(key, value) }, "$name $key=$value")
 
-            val db = admin.addDatabase(connection = connectionTo("db.example.test", 5432, "orders", "reader", "audit-pw"))
-            event("database.created", "databaseId", db.id.toLong()).also { assertTrue(it.hasKeyValue("byUserId", adminId.toLong())) }
+            val db = admin.addDatabase(
+                connection = connectionTo("db.example.test", 5432, "orders", "reader", "audit-pw", passwordToUnverifiedServer = true),
+            )
+            event("database.created", "databaseId", db.id.toLong()).also {
+                assertTrue(it.hasKeyValue("byUserId", adminId.toLong()))
+                assertTrue(it.hasKeyValue("passwordToUnverifiedServer", true), "who allowed the password to go to an unverified server")
+                assertTrue(it.hasKeyValue("tls", "DISABLED"), "with what protection it was made")
+            }
             admin.putJson("/api/v1/databases/${db.id}", DatabaseRequest(db.name, DatabaseEngine.POSTGRESQL))
-            event("database.updated", "databaseId", db.id.toLong())
+            event("database.updated", "databaseId", db.id.toLong()).also { assertTrue(it.hasKeyValue("passwordToUnverifiedServer", false)) }
             admin.importSchemas(db.id, shopSchema())
 
             val classification = admin.addClassification()
@@ -87,4 +97,83 @@ class CatalogAuditTest {
             assertTrue("never-in-a-log" !in rendered)
         }
     }
+
+    @Test
+    fun `an update says how the protection of the password changed, and a password that was not kept says why and nothing of where`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val admin = catalogAdmin()
+            withAuditCapture { capture ->
+                val connection = connectionTo("db.example.test", 5432, "orders", "reader", "audit-pw", TlsMode.REQUIRED)
+                val db = admin.addDatabase(connection = connection)
+                suspend fun put(changed: DatabaseConnectionRequest) =
+                    admin.putJson("/api/v1/databases/${db.id}", DatabaseRequest(db.name, DatabaseEngine.POSTGRESQL, changed))
+                suspend fun updated(where: (ch.qos.logback.classic.spi.ILoggingEvent) -> Boolean) = assertNotNull(
+                    capture.awaitEvent { it.message == "database.updated" && it.hasKeyValue("databaseId", db.id.toLong()) && where(it) },
+                )
+
+                // Nothing about the protection changes: nothing is said of it.
+                assertEquals(HttpStatusCode.NoContent, put(connection.copy(password = null)).status)
+                updated { true }.also {
+                    assertTrue(it.keyValuePairs.orEmpty().none { pair -> pair.key.endsWith("From") || pair.key.endsWith("To") })
+                }
+
+                val allowed = connection.copy(password = "audit-pw", passwordToUnverifiedServer = true)
+                assertEquals(HttpStatusCode.NoContent, put(allowed).status)
+                updated { it.hasKeyValue("passwordToUnverifiedServerTo", true) }.also {
+                    assertTrue(it.hasKeyValue("passwordToUnverifiedServerFrom", false))
+                    assertTrue(it.hasKeyValue("passwordToUnverifiedServer", true))
+                }
+
+                // The stored password does not go with a connection that is protected less, or leads elsewhere.
+                val weaker = connection.copy(password = null, tls = TlsMode.DISABLED, passwordToUnverifiedServer = true)
+                assertEquals(HttpStatusCode.BadRequest, put(weaker).status)
+                assertNotNull(capture.awaitEvent { it.message == "database.password_not_kept" && it.hasKeyValue("reasons", "tls_weaker") })
+                val elsewhere = connection.copy(password = null, host = "elsewhere.example.test", passwordToUnverifiedServer = true)
+                assertEquals(HttpStatusCode.BadRequest, put(elsewhere).status)
+                assertNotNull(capture.awaitEvent { it.message == "database.password_not_kept" && it.hasKeyValue("reasons", "place") })
+
+                assertEquals(HttpStatusCode.NoContent, put(connection.copy(password = "audit-pw", tls = TlsMode.VERIFIED)).status)
+                updated { it.hasKeyValue("tlsTo", "VERIFIED") }.also {
+                    assertTrue(it.hasKeyValue("tlsFrom", "REQUIRED"))
+                    assertTrue(it.hasKeyValue("passwordToUnverifiedServerFrom", true))
+                    assertTrue(it.hasKeyValue("passwordToUnverifiedServerTo", false))
+                }
+
+                val refusals = capture.events.filter { it.message == "database.password_not_kept" }
+                assertEquals(2, refusals.size)
+                val rendered = refusals.joinToString("\n") { event ->
+                    event.formattedMessage + event.keyValuePairs.orEmpty().joinToString { "${it.key}=${it.value}" }
+                }
+                for (secret in listOf("db.example.test", "elsewhere", "reader", "audit-pw")) assertFalse(secret in rendered, secret)
+            }
+        }
+
+    @Test
+    fun `a connection test says the code of its problem and nothing else, and nothing is refused where no password was stored`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val admin = catalogAdmin()
+            withAuditCapture { capture ->
+                // Nothing listens there.
+                val db = admin.addDatabase(connection = connectionTo("127.0.0.1", 1, "orders", "reader", "audit-pw"))
+                val test = admin.connectionTest(db.id)
+                assertEquals(ConnectionProblem.UNREACHABLE, test.problem)
+                val tested = assertNotNull(
+                    capture.awaitEvent { it.message == "database.connection_tested" && it.hasKeyValue("databaseId", db.id.toLong()) },
+                )
+                assertTrue(tested.hasKeyValue("ok", false))
+                assertTrue(tested.hasKeyValue("problem", "UNREACHABLE"))
+                assertFalse("audit-pw" in tested.keyValuePairs.orEmpty().joinToString { "${it.key}=${it.value}" })
+
+                // No connection, so no stored password: the 400 is the same, and there is nothing to report.
+                val bare = admin.addDatabase()
+                val without = connectionTo("db.example.test", 5432, "orders", "reader", null, TlsMode.REQUIRED)
+                assertEquals(
+                    HttpStatusCode.BadRequest,
+                    admin.putJson("/api/v1/databases/${bare.id}", DatabaseRequest(bare.name, DatabaseEngine.POSTGRESQL, without)).status,
+                )
+                assertTrue(capture.events.none { it.message == "database.password_not_kept" })
+            }
+        }
 }

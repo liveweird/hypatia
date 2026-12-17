@@ -43,6 +43,7 @@
   "problem": {
     "UNREACHABLE": "Nie udało się połączyć z serwerem. Sprawdź host i port oraz czy Hypatia może się z nimi połączyć.",
     "TLS_FAILED": "Nie udało się nawiązać połączenia szyfrowanego. Sprawdź ustawienie TLS i certyfikat serwera.",
+    "PASSWORD_WITHHELD": "Hypatia nie wysłała hasła. Serwer poprosił o samo hasło, a nic nie wskazuje, że to właściwy serwer. Wybierz TLS ze sprawdzaniem certyfikatu. Jeśli to połączenie wcześniej działało, sprawdź, dlaczego serwer teraz o nie prosi: może to inny serwer w jego miejscu.",
     "AUTHENTICATION_FAILED": "Serwer odrzucił nazwę użytkownika lub hasło.",
     "DATABASE_NOT_FOUND": "Na serwerze nie ma bazy danych o tej nazwie.",
     "PERMISSION_DENIED": "Konto nie ma prawa czytać katalogu systemowego.",
@@ -104,8 +105,17 @@
     "password": "Hasło",
     "passwordNew": "Przechowywane w postaci zaszyfrowanej, nigdy więcej nie jest pokazywane.",
     "passwordKeep": "Zostaw puste, aby zachować zapisane hasło.",
-    "passwordAgain": "Wpisz hasło ponownie: zapisane hasło zostaje tylko wtedy, gdy host, port i użytkownik się nie zmieniają, a TLS nie jest osłabiany.",
+    "passwordAgain": "Wpisz hasło ponownie: zapisane hasło zostaje tylko wtedy, gdy host, port i użytkownik się nie zmieniają, TLS nie jest osłabiany, a wysyłanie hasła do niezweryfikowanego serwera nie jest właśnie włączane.",
     "tls": "TLS",
+    "passwordToUnverified": "Wysyłaj hasło do niezweryfikowanego serwera",
+    "passwordToUnverifiedHint": {
+      "POSTGRESQL": "Serwer może poprosić o samo hasło, a nie o dowód jego znajomości (tak robi LDAP). Bez sprawdzonego certyfikatu odczyta je każdy, kto podszyje się pod serwer, a bez TLS także każdy po drodze. Nawet bez tej opcji niezweryfikowany serwer dostaje dowód znajomości hasła, z którego da się odgadnąć słabe hasło. Włącz tylko dla serwera, którego nie da się zweryfikować.",
+      "MYSQL": "MySQL od wersji 8 zwykle loguje, prosząc o samo hasło, a nie o dowód jego znajomości. Bez sprawdzonego certyfikatu odczyta je każdy, kto podszyje się pod serwer. Nawet bez tej opcji niezweryfikowany serwer dostaje dowód znajomości hasła, z którego da się odgadnąć słabe hasło. Włącz tylko dla serwera, którego nie da się zweryfikować.",
+      "MARIADB": "Konto logujące się przez PAM albo jawnym tekstem sprawia, że MariaDB prosi o samo hasło, a nie o dowód jego znajomości. Bez sprawdzonego certyfikatu odczyta je każdy, kto podszyje się pod serwer. Nawet bez tej opcji niezweryfikowany serwer dostaje dowód znajomości hasła, z którego da się odgadnąć słabe hasło. Włącz tylko dla serwera, którego nie da się zweryfikować.",
+      "CLICKHOUSE": "ClickHouse dostaje hasło z każdym zapytaniem. Bez sprawdzonego certyfikatu odczyta je każdy, kto podszyje się pod serwer, a bez TLS także każdy po drodze. Włącz tylko dla serwera, którego nie da się zweryfikować."
+    },
+    "passwordToUnverifiedNeeded": "Bez tego Hypatia nie połączy się z ClickHouse: wybierz TLS ze sprawdzaniem certyfikatu albo włącz tę opcję.",
+    "passwordToUnverifiedLegacy": "To połączenie zapisano, zanim ta opcja istniała. Można je zapisać bez zmian, ale Hypatia nie połączy się z nim, dopóki nie wybierzesz sprawdzanego certyfikatu albo nie włączysz tej opcji.",
     "schemas": "Schematy do zaimportowania",
     "schemasHint": "Wpisz nazwę i naciśnij Enter. Puste oznacza każdy schemat, który nie należy do samego silnika.",
     "schedule": "Importy",
@@ -204,6 +214,7 @@
     "readOnlyNote": "Hypatia czyta tylko katalog systemowy, nigdy wierszy tabel. Wystarczy konto bazy danych tylko do odczytu.",
     "passwordStored": "Zapisane",
     "passwordNone": "Brak",
+    "passwordToUnverified": "Hasło wysyłane bez weryfikacji serwera",
     "everySchema": "Każdy schemat, który nie należy do samego silnika",
     "schedule": "{{interval}}, następny: {{next}}, harmonogram z konta: {{name}}",
     "scheduleNobody": "{{interval}}, następny: {{next}}"

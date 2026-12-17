@@ -53,6 +53,11 @@ data class DatabaseConnectionRequest(
     val tls: TlsMode,
     val schemas: List<String> = emptyList(),
     val schedule: ImportScheduleRequest? = null,
+    /**
+     * An administrator's word that the password may go to a server whose certificate is not checked. Stored as false where it means
+     * nothing: with `VERIFIED`, and without TLS for MySQL and MariaDB (their driver hands nothing over there).
+     */
+    val passwordToUnverifiedServer: Boolean = false,
 ) {
     // The generated toString would print the password into whatever logs the request.
     override fun toString(): String = "DatabaseConnectionRequest(***)"
@@ -71,6 +76,7 @@ data class DatabaseConnection(
     val tls: TlsMode,
     val schemas: List<String>,
     val schedule: ImportScheduleResponse?,
+    val passwordToUnverifiedServer: Boolean,
 )
 
 @Serializable
@@ -106,11 +112,28 @@ fun DatabaseRequest.sanitized(): DatabaseRequest = copy(
             username = sanitizeSingleLine(username, "username"),
             password = password?.takeIf { it.isNotEmpty() },
             schemas = schemas.map { sanitizeSingleLine(it, "schemas") },
+            // A word that means nothing is not kept.
+            passwordToUnverifiedServer = passwordToUnverifiedServer && permissionMeansSomething(engine, tls),
         )
     },
 )
 
-fun validateDatabase(request: DatabaseRequest) {
+/** Where the certificate is checked there is nothing to allow, and MySQL's driver hands the password over nowhere without TLS. */
+private fun permissionMeansSomething(engine: DatabaseEngine, tls: TlsMode) =
+    tls != TlsMode.VERIFIED && !(tls == TlsMode.DISABLED && engine in setOf(DatabaseEngine.MYSQL, DatabaseEngine.MARIADB))
+
+/**
+ * Whether [connection] is one a ClickHouse cannot have: it is given the password with every request, so it needs a checked
+ * certificate or the administrator's word.
+ */
+internal fun DatabaseConnectionRequest.leavesClickHouseUnguarded() = tls != TlsMode.VERIFIED && !passwordToUnverifiedServer
+
+internal fun clickHouseNeedsGuard(): Nothing = throw BadRequestException(
+    "ClickHouse is given the password with every request: choose tls VERIFIED, or allow sending it to an unverified server",
+)
+
+/** [checkClickHouse] is false where the caller has the stored connection to compare with (an update, which may leave one as it is). */
+fun validateDatabase(request: DatabaseRequest, checkClickHouse: Boolean = true) {
     requireLength(request.name, "name", MAX_NAME_LENGTH)
     val connection = request.connection ?: return
     if (request.engine !in CONNECTABLE_ENGINES) {
@@ -124,6 +147,7 @@ fun validateDatabase(request: DatabaseRequest) {
     if (request.engine == DatabaseEngine.CLICKHOUSE && ':' in connection.username) {
         throw BadRequestException("username must not contain a colon: HTTP Basic, which ClickHouse is read over, ends the name there")
     }
+    if (checkClickHouse && request.engine == DatabaseEngine.CLICKHOUSE && connection.leavesClickHouseUnguarded()) clickHouseNeedsGuard()
     validatePassword(connection.password)
     if (connection.schemas.size > MAX_SCHEMAS) throw BadRequestException("schemas must contain at most $MAX_SCHEMAS names")
     connection.schemas.forEach { requireLength(it, "schemas", MAX_SCHEMA_NAME_LENGTH) }

@@ -62,15 +62,93 @@ export default function DatabaseFormModal({
   );
 }
 
-type Account = Pick<NonNullable<Database["connection"]>, "host" | "port" | "username" | "tls">;
+function connectionComplete(f: { host: string; databaseName: string; username: string; portNumber: number; passwordMissing: boolean }) {
+  const port = f.portNumber;
+  const named = f.host.trim() !== "" && f.databaseName.trim() !== "" && f.username.trim() !== "";
+  return named && Number.isInteger(port) && port >= 1 && port <= 65535 && !f.passwordMissing;
+}
 
-/** The server keeps a stored password only for the same account over a connection at least as safe, so asking again is not optional. */
+type Account = Pick<NonNullable<Database["connection"]>, "host" | "port" | "username" | "tls" | "passwordToUnverifiedServer">;
+
+/**
+ * The server keeps a stored password only for the same account over a connection at least as safe, and not while sending it to a
+ * server that was not verified is being switched on, so asking again is not optional.
+ */
 function keepsPassword(stored: Account, next: Account): boolean {
   return (
     next.host === stored.host &&
     next.port === stored.port &&
     next.username === stored.username &&
-    TLS_MODES.indexOf(next.tls) <= TLS_MODES.indexOf(stored.tls)
+    TLS_MODES.indexOf(next.tls) <= TLS_MODES.indexOf(stored.tls) &&
+    (!next.passwordToUnverifiedServer || stored.passwordToUnverifiedServer)
+  );
+}
+
+interface PasswordRules {
+  /** Where the administrator's word means something: the certificate is not checked, and the driver would hand the password over. */
+  unverified: boolean;
+  /** What the server will store: the word is of no use anywhere else, and is stored as off. */
+  sendsToUnverified: boolean;
+  /**
+   * ClickHouse is given the password with every request, so it needs a checked certificate or the word. "warning" for a connection
+   * that was made before and is left as it is (the server lets it be saved, and does not connect to it).
+   */
+  permissionNeeded: "error" | "warning" | null;
+  /** Whether the stored password has to be entered again. */
+  identityChanged: boolean;
+}
+
+function passwordRules(stored: Database["connection"], form: Account & { engine: DatabaseEngine }): PasswordRules {
+  // MySQL's driver hands nothing over without TLS, so there the word is not asked for, and not kept.
+  const meansNothing = form.tls === "DISABLED" && (form.engine === "MYSQL" || form.engine === "MARIADB");
+  const unverified = form.tls !== "VERIFIED" && !meansNothing;
+  const sendsToUnverified = unverified && form.passwordToUnverifiedServer;
+  const unguarded = form.engine === "CLICKHOUSE" && unverified && !form.passwordToUnverifiedServer;
+  const asStored = stored !== null && stored.tls === form.tls && !stored.passwordToUnverifiedServer;
+  return {
+    unverified,
+    sendsToUnverified,
+    permissionNeeded: unguarded ? (asStored ? "warning" : "error") : null,
+    identityChanged: stored !== null && !keepsPassword(stored, { ...form, passwordToUnverifiedServer: sendsToUnverified }),
+  };
+}
+
+/** What the word means for each engine that has one: what its driver hands the password over for. */
+const WORD_HINTS: Partial<Record<DatabaseEngine, ParseKeys>> = {
+  POSTGRESQL: "databases.form.passwordToUnverifiedHint.POSTGRESQL",
+  MYSQL: "databases.form.passwordToUnverifiedHint.MYSQL",
+  MARIADB: "databases.form.passwordToUnverifiedHint.MARIADB",
+  CLICKHOUSE: "databases.form.passwordToUnverifiedHint.CLICKHOUSE",
+};
+
+/** The administrator's word that the password may go to a server whose certificate is not checked. */
+function PasswordToUnverifiedSwitch(props: {
+  engine: DatabaseEngine;
+  checked: boolean;
+  needed: PasswordRules["permissionNeeded"];
+  onChange: (checked: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const hint = t(WORD_HINTS[props.engine] ?? "databases.form.passwordToUnverifiedHint.POSTGRESQL");
+  return (
+    <Switch
+      label={t("databases.form.passwordToUnverified")}
+      description={
+        props.needed === "warning" ? (
+          <>
+            {hint}{" "}
+            <Text span c="orange.8" size="xs">
+              {t("databases.form.passwordToUnverifiedLegacy")}
+            </Text>
+          </>
+        ) : (
+          hint
+        )
+      }
+      error={props.needed === "error" ? t("databases.form.passwordToUnverifiedNeeded") : undefined}
+      checked={props.checked}
+      onChange={(e) => props.onChange(e.currentTarget.checked)}
+    />
   );
 }
 
@@ -103,6 +181,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
   const [username, setUsername] = useState(stored?.username ?? "");
   const [password, setPassword] = useState("");
   const [tls, setTls] = useState<TlsMode>(stored?.tls ?? "VERIFIED");
+  const [passwordToUnverified, setPasswordToUnverified] = useState(stored?.passwordToUnverifiedServer ?? false);
   const [schemas, setSchemas] = useState<string[]>(stored?.schemas ?? []);
   const schedule = useScheduleFields(stored?.schedule ?? null);
 
@@ -110,18 +189,17 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
   const withConnection = connectable && useConnection;
   const note = ENGINE_NOTES[engine];
   const portNumber = typeof port === "number" ? port : Number.NaN;
-  const identityChanged =
-    stored !== null && !keepsPassword(stored, { host: host.trim(), port: portNumber, username: username.trim(), tls });
+  const { unverified, sendsToUnverified, permissionNeeded, identityChanged } = passwordRules(stored, {
+    engine,
+    host: host.trim(),
+    port: portNumber,
+    username: username.trim(),
+    tls,
+    passwordToUnverifiedServer: passwordToUnverified,
+  });
   const needsPassword = withConnection && (stored === null || identityChanged);
-  const connectionValid =
-    host.trim() !== "" &&
-    databaseName.trim() !== "" &&
-    username.trim() !== "" &&
-    Number.isInteger(portNumber) &&
-    portNumber >= 1 &&
-    portNumber <= 65535 &&
-    (!needsPassword || password !== "");
-  const valid = name.trim() !== "" && (!withConnection || (connectionValid && schedule.valid));
+  const connectionValid = connectionComplete({ host, databaseName, username, portNumber, passwordMissing: needsPassword && password === "" });
+  const valid = name.trim() !== "" && (!withConnection || (connectionValid && permissionNeeded !== "error" && schedule.valid));
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -138,6 +216,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
               tls,
               schemas,
               schedule: schedule.body(),
+              passwordToUnverifiedServer: sendsToUnverified,
             }
           : null,
       };
@@ -270,6 +349,14 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
                   onChange={(value) => value && setTls(value as TlsMode)}
                   allowDeselect={false}
                 />
+                {unverified && (
+                  <PasswordToUnverifiedSwitch
+                    engine={engine}
+                    checked={passwordToUnverified}
+                    needed={permissionNeeded}
+                    onChange={setPasswordToUnverified}
+                  />
+                )}
                 <TagsInput
                   label={t("databases.form.schemas")}
                   description={t("databases.form.schemasHint")}

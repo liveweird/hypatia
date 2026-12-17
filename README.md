@@ -45,6 +45,12 @@ Only the right to connect. Hypatia reads PostgreSQL's system catalog, which ever
 without any grant on your tables. For ClickHouse the user needs `SHOW` on the databases to import, for MySQL and MariaDB `REFERENCES`
 (plus `SELECT` and `SHOW VIEW` on the views whose sources you want to see).
 
+Hypatia sends a password only to a server whose certificate it checked (TLS `VERIFIED`), unless you allow it for that connection with
+"Send the password to a server that was not verified", which lets whoever poses as that server read it. You need that for ClickHouse (it
+gets the password with every request), for MySQL 8 and later with TLS `REQUIRED` when the account signs in with `caching_sha2_password` (its default; an account on
+`mysql_native_password` does not need it), and for a PostgreSQL that asks for the password in clear text. Without it the import ends with
+the message "Hypatia did not send the password".
+
 ### A database without a connector
 
 Send its structure as a document, in the UI or over the API (`POST /api/v1/databases/{id}/schema-document`):

@@ -206,8 +206,15 @@ suspend fun HttpClient.addLink(kind: LinkKind, source: UInt, target: UInt): Link
     return response.body()
 }
 
-fun connectionTo(host: String, port: Int, databaseName: String, username: String, password: String?, tls: TlsMode = TlsMode.DISABLED) =
-    DatabaseConnectionRequest(host, port, databaseName, username, password, tls)
+fun connectionTo(
+    host: String,
+    port: Int,
+    databaseName: String,
+    username: String,
+    password: String?,
+    tls: TlsMode = TlsMode.DISABLED,
+    passwordToUnverifiedServer: Boolean = false,
+) = DatabaseConnectionRequest(host, port, databaseName, username, password, tls, passwordToUnverifiedServer = passwordToUnverifiedServer)
 
 fun columnOf(
     name: String,

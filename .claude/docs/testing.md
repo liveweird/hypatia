@@ -245,7 +245,7 @@ Requirements for the tests of the catalog, the sync and the query language (the 
   `ConnectionProblem`, so no live database is needed. The real `PostgresConnector` is exercised against the Testcontainers PostgreSQL
   itself (read-only transaction, `pg_catalog` only, size limits in `SchemaLimits` refuse the whole import); `ClickHouseConnector`
   against a local HTTP fixture; `MySqlConnector` against a MySQL and a MariaDB container, started by the first test that needs them
-  (`MySqlSourceFixture.kt`), and against a server that answers as none should (`FakeMySqlServer.kt`). A connector test pins that no statement touches a user table and that failures map to the closed
+  (`MySqlSourceFixture.kt`), and against a server that answers as none should (`FakeMySqlServer.kt`, which also offers TLS with a certificate nobody vouches for, so that a server which asks for the password itself can be played inside it, once without and once with the administrator's word: the second is the canary that shows the test sees a leak; PostgreSQL and ClickHouse have the same pair). A connector test pins that no statement touches a user table and that failures map to the closed
   `ConnectionProblem` vocabulary with no driver text.
 - **Sync plan purity.** `planSync(stored, snapshots, complete, engine, brings)` (`brings` has no default: say `ImportContent.EVERYTHING`, or `STRUCTURE` for what a write key brings) is a pure function: test it without a database, one case per
   action (`ADDED`, `REMOVED`, `RESTORED`, `RENAMED`, `CHANGED`), a rename told from a drop plus an add by the engine's external id, a

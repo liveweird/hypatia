@@ -10,12 +10,14 @@ import ch.nokillswit.catalog.LinkList
 import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.connectors.ConnectionProblem
+import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.sync.SyncStatus
 import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -24,6 +26,10 @@ import kotlin.test.assertTrue
 
 /** A ClickHouse catalogued over its HTTP interface, read through the whole application. */
 class ClickHouseImportTest {
+    /** The stub speaks plain HTTP and ClickHouse is given the password with every request, so it needs the administrator's word. */
+    private fun clickHouseTo(host: String, port: Int, databaseName: String, username: String, password: String?) =
+        connectionTo(host, port, databaseName, username, password, passwordToUnverifiedServer = true)
+
     @Test
     fun `a ClickHouse database is tested and imported with its keys, its views and its engine's types`() = testApplication {
         usePostgresTestcontainer()
@@ -31,7 +37,7 @@ class ClickHouseImportTest {
         ClickHouseStub().use { stub ->
             val db = admin.addDatabase(
                 engine = DatabaseEngine.CLICKHOUSE,
-                connection = connectionTo("127.0.0.1", stub.port, "shop", "reader", "ch-secret"),
+                connection = clickHouseTo("127.0.0.1", stub.port, "shop", "reader", "ch-secret"),
             )
 
             val test = admin.connectionTest(db.id)
@@ -71,7 +77,7 @@ class ClickHouseImportTest {
         usePostgresTestcontainer()
         val admin = catalogAdmin()
         ClickHouseStub().use { stub ->
-            val connection = connectionTo("127.0.0.1", stub.port, "shop", "reader", "ch-secret").copy(schemas = listOf("logs"))
+            val connection = clickHouseTo("127.0.0.1", stub.port, "shop", "reader", "ch-secret").copy(schemas = listOf("logs"))
             val db = admin.addDatabase(engine = DatabaseEngine.CLICKHOUSE, connection = connection)
 
             admin.importOverConnection(db.id)
@@ -91,14 +97,14 @@ class ClickHouseImportTest {
             ClickHouseStub(user, password).use { stub ->
                 val good = admin.addDatabase(
                     engine = DatabaseEngine.CLICKHOUSE,
-                    connection = connectionTo("127.0.0.1", stub.port, "shop", user, password),
+                    connection = clickHouseTo("127.0.0.1", stub.port, "shop", user, password),
                 )
                 assertTrue(admin.connectionTest(good.id).ok)
                 assertEquals(SyncStatus.SUCCEEDED, admin.importOverConnection(good.id).run.status)
 
                 val wrong = admin.addDatabase(
                     engine = DatabaseEngine.CLICKHOUSE,
-                    connection = connectionTo("127.0.0.1", stub.port, "shop", user, "$password!"),
+                    connection = clickHouseTo("127.0.0.1", stub.port, "shop", user, "$password!"),
                 )
                 assertEquals(ConnectionProblem.AUTHENTICATION_FAILED, admin.connectionTest(wrong.id).problem)
                 assertEquals(ConnectionProblem.AUTHENTICATION_FAILED, admin.importOverConnection(wrong.id).run.problem)
@@ -115,7 +121,7 @@ class ClickHouseImportTest {
         usePostgresTestcontainer()
         val admin = catalogAdmin()
         fun request(engine: DatabaseEngine) =
-            DatabaseRequest(freshName("colon"), engine, connectionTo("db.example.test", 9000, "shop", "team:reader", "pw-for-colon"))
+            DatabaseRequest(freshName("colon"), engine, clickHouseTo("db.example.test", 9000, "shop", "team:reader", "pw-for-colon"))
 
         assertEquals(HttpStatusCode.BadRequest, admin.postJson("/api/v1/databases", request(DatabaseEngine.CLICKHOUSE)).status)
         assertEquals(HttpStatusCode.Created, admin.postJson("/api/v1/databases", request(DatabaseEngine.POSTGRESQL)).status)
@@ -130,7 +136,7 @@ class ClickHouseImportTest {
             ClickHouseStub().use { stub ->
                 val db = admin.addDatabase(
                     engine = DatabaseEngine.CLICKHOUSE,
-                    connection = connectionTo("127.0.0.1", stub.port, "shop", "reader", "wrong-ch-password"),
+                    connection = clickHouseTo("127.0.0.1", stub.port, "shop", "reader", "wrong-ch-password"),
                 )
                 val test = admin.connectionTest(db.id)
                 assertFalse(test.ok)
@@ -138,7 +144,7 @@ class ClickHouseImportTest {
 
                 val good = admin.addDatabase(
                     engine = DatabaseEngine.CLICKHOUSE,
-                    connection = connectionTo("127.0.0.1", stub.port, "shop", "reader", "ch-secret"),
+                    connection = clickHouseTo("127.0.0.1", stub.port, "shop", "reader", "ch-secret"),
                 )
                 stub.fault = StubFault.Fails(500, 497)
                 val denied = admin.importOverConnection(good.id)
@@ -165,6 +171,29 @@ class ClickHouseImportTest {
             }
         } finally {
             root.detach()
+        }
+    }
+
+    @Test
+    fun `a ClickHouse without the word is tested and imported without a single request, and says why`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        ClickHouseStub().use { stub ->
+            val db = admin.addDatabase(
+                engine = DatabaseEngine.CLICKHOUSE,
+                connection = clickHouseTo("127.0.0.1", stub.port, "shop", "reader", "ch-secret"),
+            )
+            // As V14 left a connection that was there before the word: encrypted or not, but no word.
+            suspendTransaction(sharedDatabaseForTests()) {
+                SqlText("UPDATE databases SET password_to_unverified = FALSE WHERE id = ").bind(db.id).execute()
+            }
+
+            val test = admin.connectionTest(db.id)
+            assertEquals(ConnectionProblem.PASSWORD_WITHHELD, test.problem)
+            val run = admin.importOverConnection(db.id).run
+            assertEquals(SyncStatus.FAILED, run.status)
+            assertEquals(ConnectionProblem.PASSWORD_WITHHELD, run.problem)
+            assertEquals(emptyList(), stub.queries.toList(), "a request was sent to a server that may not have the password")
         }
     }
 }

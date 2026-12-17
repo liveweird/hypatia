@@ -5,6 +5,7 @@ import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.connectors.ConnectionTarget
 import ch.nokillswit.connectors.MeteredSocketFactory
 import ch.nokillswit.connectors.MySqlConnector
+import ch.nokillswit.connectors.NativeFirstCredentialPlugin
 import ch.nokillswit.connectors.StrictTlsPlugin
 import org.mariadb.jdbc.Configuration
 import org.mariadb.jdbc.export.SslMode
@@ -17,8 +18,8 @@ import kotlin.test.assertNull
  * release that renames one would take a protection away (`.claude/docs/security.md`) with nothing else to show for it.
  */
 class MySqlDriverOptionsTest {
-    private fun configured(tls: TlsMode): Configuration {
-        val target = ConnectionTarget("db.example.test", 3307, "shop", "reader", "secret", tls, emptyList())
+    private fun configured(tls: TlsMode, permitted: Boolean = false): Configuration {
+        val target = ConnectionTarget("db.example.test", 3307, "shop", "reader", "secret", tls, emptyList(), permitted)
         return MySqlConnector(DatabaseEngine.MARIADB).configuration(target, MAX_BYTES)
     }
 
@@ -54,18 +55,40 @@ class MySqlDriverOptionsTest {
     }
 
     @Test
-    fun `each mode of TLS is the driver's own, and only a checked server may ask for the password as it is`() {
-        val proofs = "mysql_native_password,caching_sha2_password,client_ed25519,parsec"
+    fun `each mode of TLS is the driver's own, and only a checked server, or one allowed, may ask for the password as it is`() {
+        val proofs = "mysql_native_password,client_ed25519,parsec"
+        // Without TLS the driver itself stops what would send it, and MySQL's default way can only prove the password there.
+        val withoutTls = "mysql_native_password,caching_sha2_password,client_ed25519,parsec"
+        val handingOver = "mysql_native_password,caching_sha2_password,client_ed25519,parsec,mysql_clear_password,dialog"
         val expected = mapOf(
-            TlsMode.DISABLED to Triple(SslMode.DISABLE, null, proofs),
-            TlsMode.REQUIRED to Triple(SslMode.TRUST, null, proofs),
-            TlsMode.VERIFIED to Triple(SslMode.VERIFY_FULL, StrictTlsPlugin.TYPE, "$proofs,mysql_clear_password,dialog"),
+            (TlsMode.DISABLED to false) to Triple(SslMode.DISABLE, null, withoutTls),
+            (TlsMode.DISABLED to true) to Triple(SslMode.DISABLE, null, withoutTls),
+            (TlsMode.REQUIRED to false) to Triple(SslMode.TRUST, null, proofs),
+            (TlsMode.REQUIRED to true) to Triple(SslMode.TRUST, null, handingOver),
+            (TlsMode.VERIFIED to false) to Triple(SslMode.VERIFY_FULL, StrictTlsPlugin.TYPE, handingOver),
+            (TlsMode.VERIFIED to true) to Triple(SslMode.VERIFY_FULL, StrictTlsPlugin.TYPE, handingOver),
         )
         assertEquals(
             expected,
-            TlsMode.entries.associateWith { tls -> with(configured(tls)) { Triple(sslMode(), tlsSocketType(), restrictedAuth()) } },
+            expected.keys.associateWith { (tls, permitted) ->
+                with(configured(tls, permitted)) { Triple(sslMode(), tlsSocketType(), restrictedAuth()) }
+            },
         )
         for (tls in TlsMode.entries) assertEquals(false, configured(tls).deferCertificateValidation(), "$tls")
+    }
+
+    /** What a server's greeting is answered with is ours only where nothing may be handed over: the driver would refuse MySQL 8's. */
+    @Test
+    fun `the greeting is answered with a proof of the native kind only where the password may not be handed over`() {
+        for (tls in TlsMode.entries) for (permitted in listOf(false, true)) {
+            val plugin = configured(tls, permitted).credentialPlugin()
+            val expected = if (tls == TlsMode.REQUIRED && !permitted) NativeFirstCredentialPlugin.TYPE else null
+            assertEquals(expected, plugin?.type(), "$tls $permitted")
+            if (plugin != null) assertEquals("mysql_native_password", plugin.defaultAuthenticationPluginType())
+        }
+        with(configured(TlsMode.REQUIRED).credentialPlugin()!!.initialize(configured(TlsMode.REQUIRED), "reader", null).get()) {
+            assertEquals("reader" to "secret", user() to password())
+        }
     }
 
     private companion object {

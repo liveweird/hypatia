@@ -34,7 +34,8 @@ class PostgresSource private constructor(val databaseName: String) : AutoCloseab
         database: String = databaseName,
         hostName: String = host,
         portNumber: Int = port,
-    ) = ConnectionTarget(hostName, portNumber, database, username, password, tls, schemas)
+        permitted: Boolean = false,
+    ) = ConnectionTarget(hostName, portNumber, database, username, password, tls, schemas, permitted)
 
     private val roles = mutableListOf<String>()
 

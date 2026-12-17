@@ -126,6 +126,124 @@ describe("DatabaseFormModal on edit", () => {
     await waitFor(() => expect(sent()?.connection).toMatchObject({ schedule: null }));
   });
 
+  describe("sending the password to a server that was not verified", () => {
+    const unchecked = (overrides: Record<string, unknown> = {}, engine: "POSTGRESQL" | "CLICKHOUSE" | "MYSQL" = "POSTGRESQL") => {
+      const base = database();
+      return { ...base, engine, connection: { ...base.connection!, tls: "REQUIRED" as const, ...overrides } };
+    };
+    const word = () => screen.getByRole("switch", { name: /Send the password to a server that was not verified/ });
+
+    test("is offered only where the certificate is not checked", async () => {
+      setup();
+      const user = userEvent.setup();
+      expect(await screen.findByText("Leave empty to keep the stored password.")).toBeInTheDocument();
+      expect(screen.queryByRole("switch", { name: /Send the password to a server/ })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("combobox", { name: "TLS" }));
+      await user.click(await screen.findByRole("option", { name: /^Off/ }));
+      expect(word()).not.toBeChecked();
+      expect(screen.getByText(/A server may ask for the password itself/)).toBeInTheDocument();
+      expect(screen.getByText(/still gets a proof of the password, from which a weak password can be guessed/)).toBeInTheDocument();
+    });
+
+    test("is told per engine, and is not asked for where MySQL's driver hands nothing over", async () => {
+      setup(undefined, unchecked({}, "MYSQL"));
+      const user = userEvent.setup();
+      expect(await screen.findByText("Leave empty to keep the stored password.")).toBeInTheDocument();
+      expect(screen.getByText(/MySQL 8 and later usually sign in by asking for the password itself/)).toBeInTheDocument();
+      await user.click(screen.getByRole("combobox", { name: "TLS" }));
+      await user.click(await screen.findByRole("option", { name: /^Off/ }));
+      expect(screen.queryByRole("switch", { name: /Send the password to a server/ })).not.toBeInTheDocument();
+    });
+
+    test("for MySQL it is sent as off without TLS, and switching TLS on with it asks for the password again", async () => {
+      const { sent } = setup(undefined, unchecked({ tls: "DISABLED" }, "MYSQL"));
+      const user = userEvent.setup();
+      expect(await screen.findByText("Leave empty to keep the stored password.")).toBeInTheDocument();
+      await user.click(screen.getByRole("combobox", { name: "TLS" }));
+      await user.click(await screen.findByRole("option", { name: /^Encrypted, certificate not checked/ }));
+      await user.click(word());
+      expect(screen.getByText(/Enter the password again/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      await user.click(word());
+      await user.click(screen.getByRole("combobox", { name: "TLS" }));
+      await user.click(await screen.findByRole("option", { name: /^Off/ }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(sent()).not.toBeNull());
+      expect(sent()?.connection).toMatchObject({ tls: "DISABLED", passwordToUnverifiedServer: false });
+    });
+
+    test("a ClickHouse saved before the word existed is a warning, can be saved as it is and is an error once changed", async () => {
+      const { sent } = setup(undefined, unchecked({ passwordToUnverifiedServer: false }, "CLICKHOUSE"));
+      const user = userEvent.setup();
+      expect(await screen.findByText("Leave empty to keep the stored password.")).toBeInTheDocument();
+      expect(screen.getByText(/saved before this switch existed/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+      await user.click(screen.getByRole("combobox", { name: "TLS" }));
+      await user.click(await screen.findByRole("option", { name: /^Off/ }));
+      expect(screen.queryByText(/saved before this switch existed/)).not.toBeInTheDocument();
+      expect(screen.getByText(/is not connected to without this/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      await user.click(screen.getByRole("combobox", { name: "TLS" }));
+      await user.click(await screen.findByRole("option", { name: /^Encrypted, certificate not checked/ }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(sent()).not.toBeNull());
+      expect(sent()?.connection).toMatchObject({ tls: "REQUIRED", passwordToUnverifiedServer: false });
+    });
+
+    test("is not kept for a stored password: switching it on asks for the password again and sends it", async () => {
+      const { sent } = setup(undefined, unchecked());
+      const user = userEvent.setup();
+      expect(await screen.findByText("Leave empty to keep the stored password.")).toBeInTheDocument();
+      await user.click(word());
+      expect(screen.getByText(/Enter the password again/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      await user.type(screen.getByLabelText(/^Password/), "new-secret");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(sent()).not.toBeNull());
+      expect(sent()?.connection).toMatchObject({ password: "new-secret", tls: "REQUIRED", passwordToUnverifiedServer: true });
+    });
+
+    test("once on, it keeps the stored password, and switching it off does not ask for it", async () => {
+      const { sent } = setup(undefined, unchecked({ passwordToUnverifiedServer: true }));
+      const user = userEvent.setup();
+      expect(await screen.findByText("Leave empty to keep the stored password.")).toBeInTheDocument();
+      expect(word()).toBeChecked();
+      await user.click(word());
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(sent()).not.toBeNull());
+      const connection = sent()?.connection as Record<string, unknown>;
+      expect(connection.password).toBeUndefined();
+      expect(connection.passwordToUnverifiedServer).toBe(false);
+    });
+
+    test("is sent as off once the certificate is checked", async () => {
+      const { sent } = setup(undefined, unchecked({ passwordToUnverifiedServer: true }));
+      const user = userEvent.setup();
+      expect(await screen.findByText("Leave empty to keep the stored password.")).toBeInTheDocument();
+      await user.click(screen.getByRole("combobox", { name: "TLS" }));
+      await user.click(await screen.findByRole("option", { name: /^Encrypted, certificate and host name checked/ }));
+      expect(screen.queryByRole("switch", { name: /Send the password to a server/ })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(sent()).not.toBeNull());
+      expect(sent()?.connection).toMatchObject({ tls: "VERIFIED", passwordToUnverifiedServer: false });
+    });
+
+    test("is required for ClickHouse without a checked certificate, which is given the password with every request", async () => {
+      const { sent } = setup(undefined, unchecked({ passwordToUnverifiedServer: true }, "CLICKHOUSE"));
+      const user = userEvent.setup();
+      expect(await screen.findByText("Leave empty to keep the stored password.")).toBeInTheDocument();
+      await user.click(word());
+      expect(screen.getByText(/is not connected to without this/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      await user.click(word());
+      expect(screen.queryByText(/is not connected to without this/)).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(sent()).not.toBeNull());
+      expect(sent()?.connection).toMatchObject({ passwordToUnverifiedServer: true });
+    });
+  });
+
   describe("the time of the next import", () => {
     const DAY = 24 * 3_600_000;
     const stored = () => {

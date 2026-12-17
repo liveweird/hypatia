@@ -61,6 +61,8 @@ class ClickHouseConnector : SchemaConnector {
     }
 
     private fun <T> connected(target: ConnectionTarget, block: (Session) -> T): T {
+        // HTTP Basic puts the password in every request, whatever the mode: a server that may not have it is not asked anything at all.
+        if (!target.mayHandOverPassword) throw ConnectorException(ConnectionProblem.PASSWORD_WITHHELD)
         requireConnectableHost(target.host)
         val pool = ConnectionPool()
         return try {

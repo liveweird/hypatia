@@ -136,15 +136,21 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
     }
 
     /** Replaces name and connection; `0` when there is no such database, `409` when it is led elsewhere while an import runs. */
-    suspend fun update(id: UInt, request: DatabaseRequest, actingUserId: UInt): Int {
-        validateDatabase(request)
+    suspend fun update(id: UInt, request: DatabaseRequest, actingUserId: UInt): Int =
+        if (replace(id, request, actingUserId) == null) 0 else 1
+
+    /** As [update], and says what changed about how the password is protected; null when there is no such database. */
+    suspend fun replace(id: UInt, request: DatabaseRequest, actingUserId: UInt): ProtectionChange? {
+        validateDatabase(request, checkClickHouse = false)
         return suspendTransaction(database) {
-            val stored = lock(id) ?: return@suspendTransaction 0
+            val stored = lock(id) ?: return@suspendTransaction null
             if (stored[Databases.engine] != request.engine) throw BadRequestException("The engine of a database cannot change")
+            request.connection?.let { requireClickHouseGuarded(request.engine, it, stored) }
             val passwordEnc = request.connection?.let { passwordFor(it, stored) }
             val scheduledBy = administrators(listOfNotNull(stored[Databases.importSetBy]?.value)).keys.singleOrNull()
             val schedule = request.connection?.schedule
             val times = schedule?.let { plannedImportTimes(it, stored.importTimes(), System.currentTimeMillis()) }
+            val change = ProtectionChange.of(stored, request.connection)
             Databases.update({ Databases.id eq id }) {
                 it[name] = request.name
                 it.connection(request.connection, passwordEnc)
@@ -157,20 +163,38 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
                 forgetIdentities(id)
             }
             if (stored[Databases.name] != request.name) rename(id, stored[Databases.name], request.name, actingUserId)
-            1
+            change
         }
     }
 
     /**
-     * A stored password is only ever sent to the server and account it was entered for, and never with less protection: whoever
-     * can edit a connection could otherwise point it at a server of their own, or listen on the way, and read the password there.
+     * A ClickHouse connection that was made before the word existed may stay as it is (renamed, its schedule changed): it is not
+     * connected to until somebody decides, and refusing to save it would leave it in a state nobody can edit. Every change into that
+     * state is refused.
+     */
+    private fun requireClickHouseGuarded(engine: DatabaseEngine, wanted: DatabaseConnectionRequest, stored: ResultRow) {
+        if (engine != DatabaseEngine.CLICKHOUSE || !wanted.leavesClickHouseUnguarded()) return
+        val asStored = stored[Databases.tls] == wanted.tls && !stored[Databases.passwordToUnverified]
+        if (!asStored) clickHouseNeedsGuard()
+    }
+
+    /**
+     * A stored password is only ever sent to the server and account it was entered for, never with less protection and never to a
+     * server it may now go to without its certificate being checked: whoever can edit a connection could otherwise point it at a
+     * server of their own, listen on the way, or ask for the password as it is, and read it there.
      */
     private fun passwordFor(wanted: DatabaseConnectionRequest, stored: ResultRow): String {
         wanted.password?.let { return wanted.encrypted(it) }
-        val same = stored[Databases.host] == wanted.host && stored[Databases.port] == wanted.port &&
-            stored[Databases.username] == wanted.username && stored[Databases.tls].let { it == null || wanted.tls >= it }
-        return stored[Databases.passwordEnc]?.takeIf { same }
-            ?: throw BadRequestException("password is required when the host, the port or the username changes, or TLS is weakened")
+        val reasons = buildList {
+            val samePlace = stored[Databases.host] == wanted.host && stored[Databases.port] == wanted.port &&
+                stored[Databases.username] == wanted.username
+            if (!samePlace) add(PasswordNotKept.PLACE)
+            if (stored[Databases.tls].let { it != null && wanted.tls < it }) add(PasswordNotKept.TLS_WEAKER)
+            if (wanted.passwordToUnverifiedServer && !stored[Databases.passwordToUnverified]) add(PasswordNotKept.PERMISSION_ON)
+        }
+        // Nothing was refused where no password was stored: there is nothing that could have been kept.
+        val kept = stored[Databases.passwordEnc] ?: throw BadRequestException(PasswordNotKept.MESSAGE)
+        return kept.takeIf { reasons.isEmpty() } ?: throw PasswordNotKept(reasons)
     }
 
     private fun DatabaseConnectionRequest.encrypted(password: String) = cipher.encrypt(password, account(host, port, username))
@@ -225,6 +249,7 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
             password = row.password() ?: throw ConflictException("The stored password can no longer be read: enter it again"),
             tls = connection.tls,
             schemas = connection.schemas,
+            passwordToUnverifiedServer = connection.passwordToUnverifiedServer,
         )
     }
 
@@ -295,6 +320,36 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
     }
 }
 
+/**
+ * An update that could not keep the stored password: it would have gone to another place, with less protection, or to a server that
+ * is not verified. Says why (never where or to whom), for the audit trail.
+ */
+class PasswordNotKept(val reasons: List<String>) :
+    BadRequestException(MESSAGE) {
+    companion object {
+        const val MESSAGE = "password is required when the host, the port or the username changes, TLS is weakened, " +
+            "or sending the password to an unverified server is switched on"
+        const val PLACE = "place"
+        const val TLS_WEAKER = "tls_weaker"
+        const val PERMISSION_ON = "permission_on"
+    }
+}
+
+/** What an update did to how the password is protected: `from` and `to`, where they differ. Null parts did not change. */
+class ProtectionChange(val tls: Pair<String, String>?, val permission: Pair<Boolean, Boolean>?) {
+    companion object {
+        internal fun of(stored: ResultRow, wanted: DatabaseConnectionRequest?): ProtectionChange {
+            val from = stored[Databases.tls]?.name ?: NO_CONNECTION
+            val to = wanted?.tls?.name ?: NO_CONNECTION
+            val before = stored[Databases.passwordToUnverified]
+            val after = wanted?.passwordToUnverifiedServer ?: false
+            return ProtectionChange((from to to).takeIf { from != to }, (before to after).takeIf { before != after })
+        }
+
+        private const val NO_CONNECTION = "NONE"
+    }
+}
+
 /** [unreadable] are the ids of the databases whose password has to be entered again. */
 class ReencryptedPasswords(val count: Int, val unreadable: List<UInt>)
 
@@ -352,6 +407,7 @@ private fun UpdateBuilder<*>.connection(connection: DatabaseConnectionRequest?, 
     this[Databases.username] = connection?.username
     this[Databases.passwordEnc] = passwordEnc
     this[Databases.tls] = connection?.tls
+    this[Databases.passwordToUnverified] = connection?.passwordToUnverifiedServer ?: false
     this[Databases.schemas] = Json.encodeToString(connection?.schemas.orEmpty())
 }
 
@@ -365,6 +421,7 @@ private fun ResultRow.connection(people: Map<UInt, String>): DatabaseConnection?
         hasPassword = this[Databases.passwordEnc] != null,
         tls = checkNotNull(this[Databases.tls]),
         schemas = Json.decodeFromString<List<String>>(this[Databases.schemas]),
+        passwordToUnverifiedServer = this[Databases.passwordToUnverified],
         schedule = importTimes()?.run {
             ImportScheduleResponse(
                 everyHours, this@connection[Databases.importMail],

@@ -54,6 +54,7 @@ export function database(overrides: Partial<Database> = {}): Database {
       tls: "VERIFIED",
       schemas: [],
       schedule: null,
+      passwordToUnverifiedServer: false,
     },
     lastSync: syncRun(),
     ...overrides,
