@@ -184,6 +184,52 @@
     "gone": "One of the assets or the link no longer exists.",
     "invalid": "The link was refused. Both ends must be tables, or both columns."
   },
+  "toadie": {
+    "title": "Toadie",
+    "add": "Add a reference",
+    "none": "Nothing is said about Toadie yet.",
+    "noneBelow": "Nothing above this column says anything about Toadie.",
+    "columnHint": "A column has no references of its own. These are the ones said about its table and the levels above it.",
+    "loadFailed": "The Toadie references could not be loaded",
+    "group": {
+      "SAME": "Same as",
+      "USED_BY": "Used by"
+    },
+    "phrase": {
+      "SAME": "the same as",
+      "USED_BY": "used by"
+    },
+    "open": "Open {{entity}} in Toadie ({{relation}})",
+    "saidBy": "Said by {{name}}",
+    "saidOn": "Said on",
+    "addTitle": "Add a reference to Toadie",
+    "kind": "This asset is",
+    "kindOption": {
+      "SAME": "The same as this entity",
+      "USED_BY": "Used by this entity"
+    },
+    "link": "Toadie link",
+    "linkHint": "Paste the address of the entity's page in Toadie to fill in the blueprint and the identifier below.",
+    "linkProblem": {
+      "address": "This is not a web address.",
+      "site": "This address does not lie under {{address}}.",
+      "entity": "This is not the address of an entity's page in Toadie, which looks like {{address}}/entities/blueprint/identifier."
+    },
+    "blueprint": "Blueprint",
+    "blueprintPlaceholder": "resource",
+    "identifier": "Identifier",
+    "identifierPlaceholder": "orders-db",
+    "note": "Note",
+    "created": "Reference added",
+    "deleted": "Reference removed",
+    "deleteTitle": "Remove this reference?",
+    "deleteBody": "This asset will no longer be said to be {{relation}} {{entity}}.",
+    "deleteFailed": "The reference was not removed",
+    "saveFailedTitle": "The reference was not saved",
+    "conflict": "This asset already says this, or it already has 50 references of its own.",
+    "gone": "The asset or the reference no longer exists.",
+    "invalid": "The reference was refused. Either the asset is no longer in its database (the page now shows its current state), or the blueprint or identifier is not acceptable: each is one word without spaces, at most 100 characters for the blueprint and 200 for the identifier."
+  },
   "duplicates": {
     "title": "Duplicates",
     "how": "Columns in different tables that have the same name (ignoring case and underscores) and the same type, without keys. A group stays until each of its columns is linked to another one. Hypatia compares names and types, never data, so this is a hint to check.",
@@ -218,6 +264,8 @@
     "linkAdded": "Link added ({{relation}})",
     "linkChanged": "Link changed ({{relation}})",
     "linkRemoved": "Link removed ({{relation}})",
+    "referenceAdded": "Toadie reference added: {{relation}} {{entity}}",
+    "referenceRemoved": "Toadie reference removed: {{relation}} {{entity}}",
     "byAgent": "{{name}} via an agent",
     "fromSuggestion": "From a suggestion by",
     "suggestionEdited": "The approver changed the suggestion before approving it.",

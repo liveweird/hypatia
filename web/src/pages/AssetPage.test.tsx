@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 import AssetPage from "./AssetPage";
-import { asset, column, event, inheritedOwner, link, ownerRef, page, ref } from "../test/assetFixtures";
+import { asset, column, event, inheritedOwner, link, ownerRef, page, ref, toadieReference } from "../test/assetFixtures";
 import { classification, classificationRef } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
@@ -42,6 +42,7 @@ function setup({ subject = asset(), suggestions = [], links = [], events = [], e
     { match: "/api/v1/assets", respond: () => jsonResponse(200, page([column({ name: "id", dataType: "bigint", inPrimaryKey: true })])) },
     { match: "/api/v1/classifications", respond: { status: 200, body: { items: [classification(), classification({ id: 2, key: "pci", name: "PCI DSS" })] } } },
     { match: "/api/v1/owners", respond: { status: 200, body: { items: OWNERS } } },
+    { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: null } } },
   ]);
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
@@ -379,6 +380,28 @@ describe("Asset page", () => {
     expect(within(dialog).getByText(/billing.public.invoices and billing.public.customers/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url) === "/api/v1/links/1" && init?.method === "DELETE")).toBe(true));
+  });
+
+  test("the Toadie card is on the page only where the deployment gives the address of Toadie", async () => {
+    setup();
+    const first = renderPage();
+    expect(await screen.findByRole("heading", { level: 2, name: "invoices" })).toBeInTheDocument();
+    await screen.findByRole("heading", { level: 3, name: "Relationships" });
+    expect(screen.queryByRole("heading", { level: 3, name: "Toadie" })).not.toBeInTheDocument();
+    first.unmount();
+
+    setup({
+      extra: [
+        { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: "https://toadie.example.test" } } },
+        { match: "/api/v1/assets/10/toadie-references", respond: { status: 200, body: { items: [toadieReference()] } } },
+      ],
+    });
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 3, name: "Toadie" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Open dataset / invoices in Toadie (Same as)" })).toHaveAttribute(
+      "href",
+      "https://toadie.example.test/entities/dataset/invoices",
+    );
   });
 
   test("adding a link sends its kind, direction and the other asset", async () => {

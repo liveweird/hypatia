@@ -35,10 +35,14 @@ enum class LinkProvenance { DATABASE, USER, AGENT }
 
 enum class LinkTransformation { COPY, TRANSFORMED, AGGREGATED }
 
+/** What a person says about an asset and an entity of Toadie: it is the same thing, or the entity uses it. */
+enum class ToadieReferenceKind { SAME, USED_BY }
+
 enum class ClassificationCategory { CONFIDENTIALITY, REGULATION, OTHER }
 
 enum class AssetEventType {
-    REMOVED, RESTORED, RENAMED, STRUCTURE_CHANGED, METADATA_CHANGED, LINK_ADDED, LINK_CHANGED, LINK_REMOVED
+    REMOVED, RESTORED, RENAMED, STRUCTURE_CHANGED, METADATA_CHANGED, LINK_ADDED, LINK_CHANGED, LINK_REMOVED, REFERENCE_ADDED,
+    REFERENCE_REMOVED
 }
 
 object Databases : UIntIdTable("databases") {

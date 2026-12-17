@@ -1,0 +1,305 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { screen, waitFor, within } from "@testing-library/react";
+import AssetToadieCard from "./AssetToadieCard";
+import { asset, column, ref, toadieReference } from "../test/assetFixtures";
+import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
+import { renderWithProviders } from "../test/render";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const ADDRESS = "https://toadie.example.test";
+
+function setup({ address = ADDRESS as string | null, references = [] as ReturnType<typeof toadieReference>[], extra = [] as MockRoute[], id = 10 } = {}) {
+  const fetchMock = mockFetch([
+    ...extra,
+    { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: address } } },
+    { match: `/api/v1/assets/${id}/toadie-references`, respond: () => jsonResponse(200, { items: references }) },
+  ]);
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+const callsTo = (fetchMock: ReturnType<typeof setup>, method: string, path: string) =>
+  fetchMock.mock.calls.filter(([url, init]) => String(url) === path && (init?.method ?? "GET") === method);
+const bodyOf = (fetchMock: ReturnType<typeof setup>, method: string, path: string) => {
+  const call = callsTo(fetchMock, method, path)[0];
+  return call ? (JSON.parse(String(call[1]?.body)) as Record<string, unknown>) : undefined;
+};
+
+describe("The Toadie card", () => {
+  test("is not drawn, and asks for no reference, where the deployment gives no address of Toadie", async () => {
+    const fetchMock = setup({ address: null });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    await waitFor(() => expect(callsTo(fetchMock, "GET", "/api/v1/toadie")).toHaveLength(1));
+    expect(screen.queryByText("Toadie")).not.toBeInTheDocument();
+    expect(callsTo(fetchMock, "GET", "/api/v1/assets/10/toadie-references")).toHaveLength(0);
+  });
+
+  test("says nothing yet, when nothing is said", async () => {
+    setup();
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    expect(await screen.findByRole("heading", { name: "Toadie" })).toBeInTheDocument();
+    expect(await screen.findByText("Nothing is said about Toadie yet.")).toBeInTheDocument();
+  });
+
+  test("groups the references as same as and used by, each a link that opens Toadie in a new tab, with who said it and the note", async () => {
+    setup({
+      references: [
+        toadieReference({ id: 1, kind: "USED_BY", blueprint: "service", identifier: "checkout", note: "reads it nightly" }),
+        toadieReference({ id: 2, kind: "SAME", blueprint: "dataset", identifier: "invoices" }),
+        toadieReference({ id: 3, kind: "SAME", blueprint: "a/b", identifier: "it's" }),
+      ],
+    });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    const same = await screen.findByRole("link", { name: "Open dataset / invoices in Toadie (Same as)" });
+    expect(same).toHaveAttribute("href", "https://toadie.example.test/entities/dataset/invoices");
+    expect(same).toHaveAttribute("target", "_blank");
+    expect(same).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.getByRole("link", { name: "Open service / checkout in Toadie (Used by)" })).toHaveAttribute(
+      "href",
+      "https://toadie.example.test/entities/service/checkout",
+    );
+    // A part the path cannot carry takes the query form, encoded.
+    expect(screen.getByRole("link", { name: "Open a/b / it's in Toadie (Same as)" })).toHaveAttribute(
+      "href",
+      "https://toadie.example.test/entities/view?blueprint=a%2Fb&identifier=it%27s",
+    );
+    const labels = screen.getAllByText(/^(Same as|Used by)$/).map((node) => node.textContent);
+    expect(labels).toEqual(["Same as", "Used by"]);
+    expect(screen.getAllByText("Said by Alice Admin")).toHaveLength(3);
+    expect(screen.getByText("reads it nightly")).toBeInTheDocument();
+  });
+
+  test("a reference said above shows where, links there, and is changed only there", async () => {
+    setup({
+      references: [
+        toadieReference({
+          id: 4,
+          blueprint: "resource",
+          identifier: "billing-db",
+          inherited: true,
+          asset: ref({ id: 1, kind: "DATABASE", name: "billing", path: "billing", schemaId: null, tableId: null }),
+        }),
+        toadieReference({ id: 5, identifier: "invoices" }),
+      ],
+    });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    await screen.findByRole("link", { name: "Open resource / billing-db in Toadie (Same as)" });
+    expect(screen.getByText("Said on")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "billing" })).toHaveAttribute("href", "/assets/1");
+    expect(screen.queryByRole("button", { name: "Operations for resource / billing-db (Same as)" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Operations for dataset / invoices (Same as)" })).toBeInTheDocument();
+  });
+
+  test("one entity that is both the same as and used by has links and menus that tell the two apart", async () => {
+    setup({
+      references: [
+        toadieReference({ id: 1, kind: "SAME", blueprint: "service", identifier: "checkout" }),
+        toadieReference({ id: 2, kind: "USED_BY", blueprint: "service", identifier: "checkout" }),
+      ],
+    });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    expect(await screen.findByRole("link", { name: "Open service / checkout in Toadie (Same as)" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open service / checkout in Toadie (Used by)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Operations for service / checkout (Same as)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Operations for service / checkout (Used by)" })).toBeInTheDocument();
+  });
+
+  test("a column can add nothing and shows what is above it", async () => {
+    setup({ id: 20, references: [toadieReference({ inherited: true, asset: ref({ id: 10, kind: "TABLE", name: "invoices" }) })] });
+    renderWithProviders(<AssetToadieCard asset={column()} />);
+    await screen.findByRole("link", { name: "Open dataset / invoices in Toadie (Same as)" });
+    expect(screen.queryByRole("button", { name: "Add a reference" })).not.toBeInTheDocument();
+    expect(screen.getByText(/A column has no references of its own\. These are the ones/)).toBeInTheDocument();
+  });
+
+  test("a column with nothing above it says so", async () => {
+    setup({ id: 20 });
+    renderWithProviders(<AssetToadieCard asset={column()} />);
+    expect(await screen.findByText("Nothing above this column says anything about Toadie.")).toBeInTheDocument();
+  });
+
+  test("an asset that its database no longer has cannot be given a reference, as it cannot be given a link", async () => {
+    setup();
+    renderWithProviders(<AssetToadieCard asset={asset({ state: "REMOVED" })} />);
+    await screen.findByText("Nothing is said about Toadie yet.");
+    expect(screen.queryByRole("button", { name: "Add a reference" })).not.toBeInTheDocument();
+  });
+
+  test("a failed load is said, never as an empty card", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch([
+        { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: ADDRESS } } },
+        { match: "/api/v1/assets/10/toadie-references", respond: { status: 500, body: {} } },
+      ]),
+    );
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    expect(await screen.findByText("The Toadie references could not be loaded")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing is said about Toadie yet.")).not.toBeInTheDocument();
+  });
+
+  test("adds a reference from a blueprint and an identifier, with the kind and a note", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup({
+      extra: [{ method: "POST", match: "/api/v1/assets/10/toadie-references", respond: { status: 201, body: toadieReference({ id: 8 }) } }],
+    });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    await user.click(await screen.findByRole("button", { name: "Add a reference" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.click(within(dialog).getByRole("combobox", { name: "This asset is" }));
+    await user.click(await screen.findByRole("option", { name: "Used by this entity" }));
+    await user.type(within(dialog).getByRole("textbox", { name: /Blueprint/ }), " service ");
+    await user.type(within(dialog).getByRole("textbox", { name: /Identifier/ }), "checkout");
+    await user.type(within(dialog).getByRole("textbox", { name: "Note" }), "reads it nightly");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/v1/assets/10/toadie-references")).toBeDefined());
+    expect(bodyOf(fetchMock, "POST", "/api/v1/assets/10/toadie-references")).toEqual({
+      kind: "USED_BY",
+      blueprint: "service",
+      identifier: "checkout",
+      note: "reads it nightly",
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  test("a pasted Toadie link fills in the blueprint and the identifier, in either public form", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup({
+      extra: [{ method: "POST", match: "/api/v1/assets/10/toadie-references", respond: { status: 201, body: toadieReference({ id: 8 }) } }],
+    });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    await user.click(await screen.findByRole("button", { name: "Add a reference" }));
+    const dialog = await screen.findByRole("dialog");
+    const link = within(dialog).getByRole("textbox", { name: "Toadie link" });
+    await user.click(link);
+    await user.paste("https://toadie.example.test/entities/resource/orders-db");
+    expect(within(dialog).getByRole("textbox", { name: /Blueprint/ })).toHaveValue("resource");
+    expect(within(dialog).getByRole("textbox", { name: /Identifier/ })).toHaveValue("orders-db");
+    await user.clear(link);
+    await user.click(link);
+    await user.paste("https://toadie.example.test/entities/view?blueprint=repository&identifier=org%2Frepo");
+    expect(within(dialog).getByRole("textbox", { name: /Blueprint/ })).toHaveValue("repository");
+    expect(within(dialog).getByRole("textbox", { name: /Identifier/ })).toHaveValue("org/repo");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "POST", "/api/v1/assets/10/toadie-references")).toBeDefined());
+    expect(bodyOf(fetchMock, "POST", "/api/v1/assets/10/toadie-references")).toEqual({
+      kind: "SAME",
+      blueprint: "repository",
+      identifier: "org/repo",
+      note: null,
+    });
+  });
+
+  test("a pasted address that is not one of an entity of this Toadie says why, and blocks saving", async () => {
+    const user = userEvent.setup();
+    setup();
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    await user.click(await screen.findByRole("button", { name: "Add a reference" }));
+    const dialog = await screen.findByRole("dialog");
+    const link = within(dialog).getByRole("textbox", { name: "Toadie link" });
+    await user.type(within(dialog).getByRole("textbox", { name: /Blueprint/ }), "resource");
+    await user.type(within(dialog).getByRole("textbox", { name: /Identifier/ }), "orders-db");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
+
+    await user.click(link);
+    await user.paste("orders-db");
+    expect(within(dialog).getByText("This is not a web address.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await user.clear(link);
+    await user.click(link);
+    await user.paste("https://other.example.test/entities/resource/orders-db");
+    expect(within(dialog).getByText("This address does not lie under https://toadie.example.test.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await user.clear(link);
+    await user.click(link);
+    await user.paste("https://toadie.example.test/blueprints/resource");
+    expect(within(dialog).getByText(/This is not the address of an entity's page in Toadie/)).toBeInTheDocument();
+
+    await user.clear(link);
+    expect(within(dialog).queryByText(/This is not/)).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  test.each([
+    [409, "This asset already says this, or it already has 50 references of its own."],
+    [404, "The asset or the reference no longer exists."],
+    [400, /Either the asset is no longer in its database/],
+  ])("a refusal of %i is said in words", async (status, message) => {
+    const user = userEvent.setup();
+    setup({ extra: [{ method: "POST", match: "/api/v1/assets/10/toadie-references", respond: { status, body: { title: "x", status } } }] });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    await user.click(await screen.findByRole("button", { name: "Add a reference" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByRole("textbox", { name: /Blueprint/ }), "resource");
+    await user.type(within(dialog).getByRole("textbox", { name: /Identifier/ }), "orders-db");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText("The reference was not saved")).toBeInTheDocument();
+    expect(within(dialog).getByText(message)).toBeInTheDocument();
+  });
+
+  test.each([400, 404])("a refusal of %i, which may mean the asset changed meanwhile, reads the page's references again", async (status) => {
+    const user = userEvent.setup();
+    const fetchMock = setup({
+      extra: [{ method: "POST", match: "/api/v1/assets/10/toadie-references", respond: { status, body: { title: "x", status } } }],
+    });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    await user.click(await screen.findByRole("button", { name: "Add a reference" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByRole("textbox", { name: /Blueprint/ }), "resource");
+    await user.type(within(dialog).getByRole("textbox", { name: /Identifier/ }), "orders-db");
+    expect(callsTo(fetchMock, "GET", "/api/v1/assets/10/toadie-references")).toHaveLength(1);
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await within(dialog).findByText("The reference was not saved");
+    await waitFor(() => expect(callsTo(fetchMock, "GET", "/api/v1/assets/10/toadie-references")).toHaveLength(2));
+  });
+
+  test("a refusal of 409 leaves the page as it is", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup({
+      extra: [{ method: "POST", match: "/api/v1/assets/10/toadie-references", respond: { status: 409, body: { title: "x", status: 409 } } }],
+    });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    await user.click(await screen.findByRole("button", { name: "Add a reference" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByRole("textbox", { name: /Blueprint/ }), "resource");
+    await user.type(within(dialog).getByRole("textbox", { name: /Identifier/ }), "orders-db");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await within(dialog).findByText("The reference was not saved");
+    expect(callsTo(fetchMock, "GET", "/api/v1/assets/10/toadie-references")).toHaveLength(1);
+  });
+
+  test("removing asks first, then deletes the reference", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup({
+      references: [toadieReference({ id: 6, kind: "USED_BY", blueprint: "service", identifier: "checkout" })],
+      extra: [{ method: "DELETE", match: "/api/v1/toadie-references/6", respond: new Response(null, { status: 204 }) }],
+    });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    await user.click(await screen.findByRole("button", { name: "Operations for service / checkout (Used by)" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("This asset will no longer be said to be used by service / checkout.")).toBeInTheDocument();
+    expect(callsTo(fetchMock, "DELETE", "/api/v1/toadie-references/6")).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(callsTo(fetchMock, "DELETE", "/api/v1/toadie-references/6")).toHaveLength(1));
+  });
+
+  test("a removal that finds the reference gone says so", async () => {
+    const user = userEvent.setup();
+    setup({
+      references: [toadieReference({ id: 6 })],
+      extra: [{ method: "DELETE", match: "/api/v1/toadie-references/6", respond: { status: 404, body: { title: "x", status: 404 } } }],
+    });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    await user.click(await screen.findByRole("button", { name: "Operations for dataset / invoices (Same as)" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(await within(dialog).findByText("The asset or the reference no longer exists.")).toBeInTheDocument();
+  });
+});

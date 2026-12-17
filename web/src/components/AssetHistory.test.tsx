@@ -55,6 +55,15 @@ describe("AssetHistory lines", () => {
     expect(screen.getByText("SOMETHING_ELSE")).toBeInTheDocument();
   });
 
+  test("a Toadie reference reads as how the asset relates to the entity, and which", async () => {
+    renderHistory([
+      event({ id: 1, type: "REFERENCE_ADDED", params: { kind: "SAME", blueprint: "resource", identifier: "orders-db" } }),
+      event({ id: 2, type: "REFERENCE_REMOVED", params: { kind: "USED_BY", blueprint: "service", identifier: "checkout" } }),
+    ]);
+    expect(await screen.findByText("Toadie reference added: the same as resource / orders-db")).toBeInTheDocument();
+    expect(screen.getByText("Toadie reference removed: used by service / checkout")).toBeInTheDocument();
+  });
+
   test("an owner reads by its key: set, replaced and cleared", async () => {
     renderHistory([
       event({ id: 1, type: "METADATA_CHANGED", params: { changed: "owner", "owner.to": "payments" } }),

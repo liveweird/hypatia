@@ -49,7 +49,7 @@ nodes are the rows the list would return for them. A classification filter match
 or inherits it from its table, schema or database, or, for a table, through one of its columns (`classified()`); `origin` matches
 likewise through a table's columns; `owner` and `unowned` judge the owner in effect (`ownedBy()`: a column has its table's). Which of these facts exist and what they mean is in [catalog-model.md](catalog-model.md).
 
-Unpaged on purpose: `GET /api/v1/classifications` and `GET /api/v1/owners` (short curated registries, at most 100 and 500), `GET /api/v1/assets/{id}/links`, `GET /api/v1/assets/{id}/duplicate-candidates` (at most 50), `GET /api/v1/graph`
+Unpaged on purpose: `GET /api/v1/classifications` and `GET /api/v1/owners` (short curated registries, at most 100 and 500), `GET /api/v1/assets/{id}/links`, `GET /api/v1/assets/{id}/toadie-references` (at most 50 of its own and 50 from each level above: 150), `GET /api/v1/assets/{id}/duplicate-candidates` (at most 50), `GET /api/v1/graph`
 (at most `MAX_GRAPH_NODES` nodes, depth at most `MAX_GRAPH_DEPTH`, and a `truncated` flag), `GET /api/v1/overview`, `GET /api/v1/query/vocabulary`. A new unpaged list states
 its bound in the contract; an unbounded one is paged.
 

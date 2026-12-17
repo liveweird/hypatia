@@ -19,6 +19,8 @@ import ch.nokillswit.catalog.GraphService
 import ch.nokillswit.catalog.GraphServiceKey
 import ch.nokillswit.catalog.LinkService
 import ch.nokillswit.catalog.LinkServiceKey
+import ch.nokillswit.catalog.ToadieReferenceService
+import ch.nokillswit.catalog.ToadieReferenceServiceKey
 import ch.nokillswit.catalog.OwnerService
 import ch.nokillswit.catalog.OwnerServiceKey
 import ch.nokillswit.catalog.OverviewService
@@ -321,6 +323,7 @@ private fun Application.publishCatalog(database: R2dbcDatabase) {
     attributes.put(DatabaseServiceKey, databases)
     attributes.put(AssetServiceKey, AssetService(database))
     attributes.put(LinkServiceKey, LinkService(database))
+    attributes.put(ToadieReferenceServiceKey, ToadieReferenceService(database))
     attributes.put(ClassificationServiceKey, ClassificationService(database))
     attributes.put(OwnerServiceKey, OwnerService(database))
     attributes.put(DuplicateCandidateServiceKey, DuplicateCandidateService(database))

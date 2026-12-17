@@ -1,0 +1,146 @@
+package ch.nokillswit.catalog
+
+import ch.nokillswit.authz.ConflictException
+import ch.nokillswit.authz.NotFoundException
+import ch.nokillswit.infra.db.EventLog
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.text
+import ch.nokillswit.infra.db.textOrNull
+import io.ktor.server.plugins.BadRequestException
+import io.ktor.util.AttributeKey
+import io.r2dbc.spi.Row
+import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+
+val ToadieReferenceServiceKey = AttributeKey<ToadieReferenceService>("ToadieReferenceService")
+
+internal const val DUPLICATE_TOADIE_REFERENCE = "This reference already exists"
+internal const val TOO_MANY_TOADIE_REFERENCES = "An asset can have at most $MAX_TOADIE_REFERENCES_PER_ASSET references of its own"
+private const val NO_COLUMN_REFERENCES = "A column has no references of its own: it shows those of its table and what is above it"
+
+/**
+ * What people say about an asset and an entity of Toadie. Nothing here reads Toadie: a reference is two strings. It is written
+ * under the shared lock on its database like every other write to an asset (`.claude/docs/persistence.md` "Locks and cooperating
+ * writers"), in one transaction with its history line. An import never touches it, and it does not change the asset's revision.
+ */
+class ToadieReferenceService(private val database: R2dbcDatabase) {
+    private val events = EventLog(database, AssetEvents)
+
+    /** What the asset says itself and what is said above it (its table, schema, database), own first; null when there is no such asset. */
+    suspend fun listFor(assetId: UInt): ToadieReferenceList? = suspendTransaction(database) {
+        if (assetRefs(listOf(assetId))[assetId] == null) return@suspendTransaction null
+        val rows = SqlText(
+            """WITH p AS (SELECT id, database_id, schema_id, table_id FROM assets WHERE id = """,
+        ).bind(assetId).sql(
+            """)
+               SELECT $SELECT_REFERENCE, a.id, a.kind, a.name, a.state, a.database_id, a.schema_id, a.table_id,
+                      d.name AS database_name, s.name AS schema_name, t.name AS table_name
+                 FROM p JOIN assets r ON r.database_id = p.database_id AND r.kind = 'DATABASE'
+                 JOIN asset_toadie_references x ON x.asset_id IN (p.id, p.table_id, p.schema_id, r.id)
+                 JOIN assets a ON a.id = x.asset_id
+                 JOIN databases d ON d.id = a.database_id
+                 LEFT JOIN assets s ON s.id = a.schema_id LEFT JOIN assets t ON t.id = a.table_id
+                 LEFT JOIN users u ON u.id = x.created_by""",
+        ).rows { it.toReference(assetId) }
+        ToadieReferenceList(
+            rows.sortedWith(compareBy({ it.inherited }, { -it.asset.kind.ordinal }, { it.createdAt }, { it.id })),
+        )
+    }
+
+    /** One reference as the asset it is said on sees it; null when there is none. */
+    suspend fun read(id: UInt): ToadieReferenceResponse? = suspendTransaction(database) {
+        SqlText(
+            """SELECT $SELECT_REFERENCE, a.id, a.kind, a.name, a.state, a.database_id, a.schema_id, a.table_id,
+                      d.name AS database_name, s.name AS schema_name, t.name AS table_name
+                 FROM asset_toadie_references x JOIN assets a ON a.id = x.asset_id AND a.state <> 'DELETED'
+                 JOIN databases d ON d.id = a.database_id
+                 LEFT JOIN assets s ON s.id = a.schema_id LEFT JOIN assets t ON t.id = a.table_id
+                 LEFT JOIN users u ON u.id = x.created_by WHERE x.id = """,
+        ).bind(id).rows { it.toReference(null) }.singleOrNull()
+    }
+
+    /**
+     * Adds a reference and returns its id. `404` when there is no such asset, `400` for a column or an asset that an import found gone
+     * from its database (as for a link), `409` for the same reference again or one too many. The asset's row is locked `FOR NO KEY
+     * UPDATE` after the database's, so that two writers cannot both count 49 and both add one.
+     */
+    suspend fun create(assetId: UInt, request: ToadieReferenceRequest, actingUserId: UInt): UInt {
+        val wanted = request.normalized()
+        return suspendTransaction(database) {
+            shareDatabasesOf(listOf(assetId))
+            val locked = SqlText("SELECT id FROM assets WHERE state <> 'DELETED' AND id = ").bind(assetId).sql(" FOR NO KEY UPDATE")
+                .rows { it.id("id") }.singleOrNull()
+            if (locked == null) throw NotFoundException("Asset not found")
+            val asset = assetRefs(listOf(assetId)).getValue(assetId)
+            if (asset.kind == AssetKind.COLUMN) throw BadRequestException(NO_COLUMN_REFERENCES)
+            if (asset.state != AssetState.ACTIVE) throw BadRequestException("${asset.path} is no longer in its database")
+            if (exists(assetId, wanted)) throw ConflictException(DUPLICATE_TOADIE_REFERENCE)
+            val own = SqlText("SELECT count(*) FROM asset_toadie_references WHERE asset_id = ").bind(assetId).long()
+            if (own >= MAX_TOADIE_REFERENCES_PER_ASSET) throw ConflictException(TOO_MANY_TOADIE_REFERENCES)
+            val insert = SqlText(
+                "INSERT INTO asset_toadie_references (asset_id, kind, blueprint, identifier, note, created_by, created_at) VALUES (",
+            ).bind(assetId).sql(", ").bind(wanted.kind.name).sql(", ").bind(wanted.blueprint).sql(", ").bind(wanted.identifier).sql(", ")
+            wanted.note?.let { insert.bind(it) } ?: insert.sql("NULL")
+            val id = insert.sql(", ").bind(actingUserId).sql(", ").bind(System.currentTimeMillis()).sql(") RETURNING id")
+                .rows { it.id("id") }.single()
+            events.createInTransaction(
+                assetId, actingUserId, AssetEventType.REFERENCE_ADDED.name, eventParams(wanted.kind, wanted.blueprint, wanted.identifier),
+            )
+            id
+        }
+    }
+
+    /** Removes a reference (also one on an asset that an import found gone) and leaves its history line; `404` when there is none. */
+    suspend fun delete(id: UInt, actingUserId: UInt) = suspendTransaction(database) {
+        val assetId = SqlText("SELECT asset_id FROM asset_toadie_references WHERE id = ").bind(id).rows { it.id("asset_id") }.singleOrNull()
+            ?: throw NotFoundException(REFERENCE_NOT_FOUND)
+        shareDatabasesOf(listOf(assetId))
+        // Read again under the lock: a database that was being deleted has taken its references with it.
+        val gone = SqlText("DELETE FROM asset_toadie_references WHERE id = ").bind(id).sql(" RETURNING kind, blueprint, identifier")
+            .rows { Triple(ToadieReferenceKind.valueOf(it.text("kind")), it.text("blueprint"), it.text("identifier")) }
+            .singleOrNull() ?: throw NotFoundException(REFERENCE_NOT_FOUND)
+        events.createInTransaction(
+            assetId, actingUserId, AssetEventType.REFERENCE_REMOVED.name, eventParams(gone.first, gone.second, gone.third),
+        )
+    }
+
+    /** Blueprint and identifier compare without case, as the unique index does: PostgreSQL's `lower`, never Kotlin's (one fold). */
+    private suspend fun exists(assetId: UInt, reference: ToadieReferenceRequest): Boolean =
+        SqlText("SELECT id FROM asset_toadie_references WHERE asset_id = ").bind(assetId).sql(" AND kind = ").bind(reference.kind.name)
+            .sql(" AND LOWER(blueprint) = LOWER(").bind(reference.blueprint).sql(") AND LOWER(identifier) = LOWER(")
+            .bind(reference.identifier).sql(")")
+            .rows { it.id("id") }.isNotEmpty()
+}
+
+/** Removes every reference on an asset of a database that leaves the catalog, in the caller's transaction (it holds the row). */
+internal suspend fun removeToadieReferencesOfDatabase(databaseId: UInt) {
+    SqlText("DELETE FROM asset_toadie_references x USING assets a WHERE a.id = x.asset_id AND a.database_id = ").bind(databaseId).execute()
+}
+
+private const val REFERENCE_NOT_FOUND = "Reference not found"
+
+private const val SELECT_REFERENCE =
+    "x.id AS reference_id, x.kind AS reference_kind, x.blueprint, x.identifier, x.note, x.created_at, " +
+        "u.name AS created_by_name"
+
+/** What the history of the asset says about a reference: which entity of Toadie, and how it relates. */
+private fun eventParams(kind: ToadieReferenceKind, blueprint: String, identifier: String) =
+    mapOf("kind" to kind.name, "blueprint" to blueprint, "identifier" to identifier)
+
+/** The reference of a row of [SELECT_REFERENCE] with the holder's columns; [askedId] is the asset it was read for, null for none. */
+private fun Row.toReference(askedId: UInt?): ToadieReferenceResponse {
+    val holder = toAssetRef()
+    return ToadieReferenceResponse(
+        id = id("reference_id"),
+        kind = ToadieReferenceKind.valueOf(text("reference_kind")),
+        blueprint = text("blueprint"),
+        identifier = text("identifier"),
+        note = textOrNull("note"),
+        createdAt = long("created_at"),
+        createdByName = textOrNull("created_by_name"),
+        asset = holder,
+        inherited = askedId != null && holder.id != askedId,
+    )
+}

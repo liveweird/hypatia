@@ -196,6 +196,52 @@
     "gone": "Jeden z zasobów lub samo powiązanie już nie istnieje.",
     "invalid": "Powiązanie zostało odrzucone. Oba końce muszą być tabelami albo oba kolumnami."
   },
+  "toadie": {
+    "title": "Toadie",
+    "add": "Dodaj odniesienie",
+    "none": "Nic jeszcze nie powiedziano o Toadie.",
+    "noneBelow": "Nic powyżej tej kolumny nie mówi o Toadie.",
+    "columnHint": "Kolumna nie ma własnych odniesień. Poniżej są te, które dotyczą jej tabeli i poziomów wyżej.",
+    "loadFailed": "Nie udało się wczytać odniesień do Toadie",
+    "group": {
+      "SAME": "To samo co",
+      "USED_BY": "Używane przez"
+    },
+    "phrase": {
+      "SAME": "to samo co",
+      "USED_BY": "używany przez"
+    },
+    "open": "Otwórz {{entity}} w Toadie ({{relation}})",
+    "saidBy": "Dodał(a): {{name}}",
+    "saidOn": "Powiedziane przy",
+    "addTitle": "Dodaj odniesienie do Toadie",
+    "kind": "Ten zasób jest",
+    "kindOption": {
+      "SAME": "Tym samym co ta encja",
+      "USED_BY": "Używany przez tę encję"
+    },
+    "link": "Link do Toadie",
+    "linkHint": "Wklej adres strony encji w Toadie, aby uzupełnić poniżej blueprint i identyfikator.",
+    "linkProblem": {
+      "address": "To nie jest adres internetowy.",
+      "site": "Ten adres nie leży pod {{address}}.",
+      "entity": "To nie jest adres strony encji w Toadie, który wygląda tak: {{address}}/entities/blueprint/identyfikator."
+    },
+    "blueprint": "Blueprint",
+    "blueprintPlaceholder": "resource",
+    "identifier": "Identyfikator",
+    "identifierPlaceholder": "orders-db",
+    "note": "Notatka",
+    "created": "Odniesienie dodane",
+    "deleted": "Odniesienie usunięte",
+    "deleteTitle": "Usunąć to odniesienie?",
+    "deleteBody": "Ten zasób nie będzie już zapisany jako: {{relation}} {{entity}}.",
+    "deleteFailed": "Odniesienie nie zostało usunięte",
+    "saveFailedTitle": "Odniesienie nie zostało zapisane",
+    "conflict": "Ten zasób już to mówi albo ma już 50 własnych odniesień.",
+    "gone": "Zasób lub odniesienie już nie istnieje.",
+    "invalid": "Odniesienie zostało odrzucone. Albo zasób nie istnieje już w swojej bazie (strona pokazuje teraz jego aktualny stan), albo blueprint lub identyfikator jest niedopuszczalny: każdy to jedno słowo bez spacji, blueprint ma najwyżej 100 znaków, identyfikator 200."
+  },
   "duplicates": {
     "title": "Duplikaty",
     "how": "Kolumny w różnych tabelach o tej samej nazwie (bez względu na wielkość liter i podkreślenia) i tym samym typie, bez kluczy. Grupa zostaje, dopóki każda z jej kolumn nie jest powiązana z inną. Hypatia porównuje nazwy i typy, nigdy dane, więc to wskazówka do sprawdzenia.",
@@ -234,6 +280,8 @@
     "linkAdded": "Dodano powiązanie ({{relation}})",
     "linkChanged": "Zmieniono powiązanie ({{relation}})",
     "linkRemoved": "Usunięto powiązanie ({{relation}})",
+    "referenceAdded": "Dodano odniesienie do Toadie: {{relation}} {{entity}}",
+    "referenceRemoved": "Usunięto odniesienie do Toadie: {{relation}} {{entity}}",
     "byAgent": "{{name}} przez agenta",
     "fromSuggestion": "Z propozycji klucza",
     "suggestionEdited": "Osoba zatwierdzająca zmieniła propozycję przed zatwierdzeniem.",

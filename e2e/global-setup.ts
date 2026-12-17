@@ -39,6 +39,8 @@ export default async function globalSetup(): Promise<void> {
     console.log(`[e2e] Starting the stack: docker compose -p ${PROJECT} up -d --build …`);
     execFileSync("docker", ["compose", "-p", PROJECT, "-f", COMPOSE_FILE, "up", "-d", "--build"], {
       cwd: REPO_ROOT,
+      // Links into Toadie are checked and never followed, so a host that does not exist will do.
+      env: { TOADIE_BROWSER_URL: "https://toadie.example.test", ...process.env },
       stdio: "inherit",
     });
     console.log(`[e2e] Waiting for ${BASE_URL} …`);

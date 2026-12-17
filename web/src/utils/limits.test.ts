@@ -23,6 +23,9 @@ import {
   OWNER_KEY_MAX,
   OWNER_NAME_MAX,
   SAVED_QUERY_NAME_MAX,
+  TOADIE_BLUEPRINT_MAX,
+  TOADIE_IDENTIFIER_MAX,
+  TOADIE_NOTE_MAX,
 } from "./limits";
 import { MAX_EMAIL_LENGTH, MAX_PASSWORD_BYTES, MAX_USER_NAME_LENGTH } from "./userForm";
 
@@ -67,6 +70,9 @@ const LIMITS: ReadonlyArray<readonly [name: string, web: number, contractPaths: 
   ["ASSET_DESCRIPTION_MAX", ASSET_DESCRIPTION_MAX, [field("AssetMetadataRequest", "description"), field("SuggestionApproveOneRequest", "text")]],
   ["ORIGIN_NOTE_MAX", ORIGIN_NOTE_MAX, [field("AssetMetadataRequest", "originNote")]],
   ["LINK_NOTE_MAX", LINK_NOTE_MAX, [field("LinkRequest", "note"), field("LinkUpdateRequest", "note")]],
+  ["TOADIE_BLUEPRINT_MAX", TOADIE_BLUEPRINT_MAX, [field("ToadieReferenceRequest", "blueprint")]],
+  ["TOADIE_IDENTIFIER_MAX", TOADIE_IDENTIFIER_MAX, [field("ToadieReferenceRequest", "identifier")]],
+  ["TOADIE_NOTE_MAX", TOADIE_NOTE_MAX, [field("ToadieReferenceRequest", "note")]],
   ["SAVED_QUERY_NAME_MAX", SAVED_QUERY_NAME_MAX, [field("SavedQueryRequest", "name")]],
   ["CLASSIFICATION_KEY_MAX", CLASSIFICATION_KEY_MAX, [field("ClassificationRequest", "key"), "components.parameters.ClassificationFilter.schema.items.maxLength"]],
   ["CLASSIFICATION_NAME_MAX", CLASSIFICATION_NAME_MAX, [field("ClassificationRequest", "name")]],

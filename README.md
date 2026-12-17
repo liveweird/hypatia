@@ -113,6 +113,12 @@ Every setting is an environment variable with its default and reason in
 connection. Kubernetes manifests are in `k8s/`, single
 sign-on over OpenID Connect is described in [security.md](.claude/docs/security.md).
 
+`TOADIE_BROWSER_URL` is optional: the address of [Toadie](https://github.com/liveweird/toadie) that people's browsers reach, such as
+`https://toadie.example.com` (absolute http or https; a path prefix is fine; no user name, query or fragment; anything else refuses
+to start). Where it is set, an asset page has a Toadie card: "this database, schema or table is the same as, or is used by, that entity of
+Toadie", each a link that opens the entity there. Hypatia only draws the link: it never calls Toadie and holds no key to it. Without
+the address the references are kept and served, and the page shows no card.
+
 ### Upgrading to 0.4.0
 
 - **Take a backup first** (database and `DATA_ENCRYPTION_KEY`; [BACKUP-RESTORE.md](k8s/BACKUP-RESTORE.md)).

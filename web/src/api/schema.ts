@@ -437,6 +437,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/toadie": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where links into Toadie start
+         * @description Any authenticated user. `browserUrl` is the address of Toadie that the deployment says its links start at
+         *     (`TOADIE_BROWSER_URL`: absolute http or https, no user info, query, fragment or trailing slash), or null where it says
+         *     none. It is only ever drawn as a link and never fetched: Hypatia does not call Toadie. References can be read and
+         *     written whether or not it is set; only the page that shows them hides.
+         */
+        get: operations["getToadie"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assets/{id}/toadie-references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The references of an asset to entities of Toadie
+         * @description Any authenticated user. What the asset says itself and what is said above it: its table, its schema and its database.
+         *     References add up on the way down, as classifications do, and each says the asset it is said on (`asset`, with
+         *     `inherited` true when it is not the one asked about). Own ones first, then by level from the table up, then oldest
+         *     first. A column has none of its own and shows those above it. At most 50 per asset, so at most 150 in all
+         *     (a table's own, its schema's and its database's; a column's table, schema and database).
+         */
+        get: operations["listAssetToadieReferences"];
+        put?: never;
+        /**
+         * Say that an asset is the same as, or is used by, an entity of Toadie
+         * @description Any authenticated user. On a database, schema or table: `400` for a column and for an asset that its database no longer
+         *     has (the same rule as for adding a link). The `blueprint` and the `identifier` of the entity are two separate values and
+         *     are kept exactly as given; Hypatia does not look the entity up, and nothing in Toadie changes. `409` for the same kind,
+         *     blueprint and identifier (both compared without case) on the same asset, and for a 51st reference of its own.
+         *     Leaves a `REFERENCE_ADDED` line in the history of the asset and does not change its revision. An import never touches it.
+         */
+        post: operations["createAssetToadieReference"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/toadie-references/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /** Get one reference */
+        get: operations["getToadieReference"];
+        put?: never;
+        post?: never;
+        /**
+         * Take a reference away
+         * @description Any authenticated user; it is deleted for good and leaves a `REFERENCE_REMOVED` line in the history of its asset. Allowed
+         *     for an asset that its database no longer has. There is no update: remove it and add it again.
+         */
+        delete: operations["deleteToadieReference"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/classifications": {
         parameters: {
             query?: never;
@@ -2058,7 +2139,7 @@ export interface components {
             /** @description Made over the MCP endpoint. */
             byAgent: boolean;
             /** @enum {string} */
-            type: "REMOVED" | "RESTORED" | "RENAMED" | "STRUCTURE_CHANGED" | "METADATA_CHANGED" | "LINK_ADDED" | "LINK_CHANGED" | "LINK_REMOVED";
+            type: "REMOVED" | "RESTORED" | "RENAMED" | "STRUCTURE_CHANGED" | "METADATA_CHANGED" | "LINK_ADDED" | "LINK_CHANGED" | "LINK_REMOVED" | "REFERENCE_ADDED" | "REFERENCE_REMOVED";
             /**
              * @description `RENAMED`: `name.from`, `name.to`; for a table that moved to another schema both are `schema.table`.
              *     `STRUCTURE_CHANGED` and `METADATA_CHANGED`: `changed` names the fields, comma-separated, and
@@ -2069,7 +2150,8 @@ export interface components {
              *     reads, and its columns' sources as `column → schema.table.column`).
              *     Metadata fields: `description`, `origin`, `originNote`, `classifications` (by key). `LINK_*`: `kind` (a
              *     `LinkKind`), `direction` (`OUT` when this asset is the source, else `IN`), `other` and `otherId` (path and
-             *     id of the other end), `transformation` if set. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED` or
+             *     id of the other end), `transformation` if set. `REFERENCE_*`: `kind` (a `ToadieReferenceKind`), `blueprint` and `identifier` of the
+             *     entity of Toadie. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED` or
              *     `LINK_REMOVED` that applied suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
              *     once, in the order of their suggestions, joined with a comma and a space; a key's name may itself contain
              *     commas, so it is not a list to split); the event's user is the person who approved them. When that person
@@ -2102,6 +2184,42 @@ export interface components {
             pageSize: number;
             /** Format: int64 */
             total: number;
+        };
+        /**
+         * @description `SAME`: the database, schema or table is that entity (a database is usually Toadie's `resource`, a table its `dataset`).
+         *     `USED_BY`: that entity uses it, said here where Toadie has no entity of its own for what is used.
+         * @enum {string}
+         */
+        ToadieReferenceKind: "SAME" | "USED_BY";
+        ToadieReferenceRequest: {
+            kind: components["schemas"]["ToadieReferenceKind"];
+            /** @description The entity's blueprint in Toadie, as Toadie spells it. No space, control or invisible character. */
+            blueprint: string;
+            /** @description The entity's identifier in Toadie, kept as typed (two identifiers that differ only in case are the same entity). No space, control or invisible character. */
+            identifier: string;
+            note?: string | null;
+        };
+        ToadieReferenceResponse: {
+            /** Format: int32 */
+            id: number;
+            kind: components["schemas"]["ToadieReferenceKind"];
+            blueprint: string;
+            identifier: string;
+            note: string | null;
+            /** Format: int64 */
+            createdAt: number;
+            createdByName: string | null;
+            /** @description The asset it is said on. */
+            asset: components["schemas"]["AssetRef"];
+            /** @description True when it is said on an asset above the one that was asked about. Always false in the answer to a create and to a get by id. */
+            inherited: boolean;
+        };
+        ToadieReferenceList: {
+            items: components["schemas"]["ToadieReferenceResponse"][];
+        };
+        ToadieSettings: {
+            /** @description Where links into Toadie start, without a trailing slash; null where the deployment sets none. */
+            browserUrl: string | null;
         };
         LinkRequest: {
             kind: components["schemas"]["LinkKind"];
@@ -3588,6 +3706,137 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getToadie: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address, or null */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToadieSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listAssetToadieReferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The references */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToadieReferenceList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    createAssetToadieReference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToadieReferenceRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    /** @description URL of the new reference */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToadieReferenceResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getToadieReference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reference, with the asset it is said on */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToadieReferenceResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    deleteToadieReference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalServerError"];
         };
     };

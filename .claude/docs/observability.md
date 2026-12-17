@@ -24,6 +24,7 @@
 - `database.schema_import_started` (byUserId/databaseId/runId/`source`=CONNECTION|DOCUMENT/preview/scheduled, plus clientId for an agent's; a scheduled one carries the user who set the schedule) — the run's outcome is its `sync_runs` row, not an audit event / `import_notice.send_failed` (userId/errorType — mail about a scheduled import did not leave),
 - `asset.metadata_updated` (byUserId/assetId — only on an actual change) / `asset.metadata_bulk_updated` (byUserId/assets/changed, plus clientId for an agent's `annotate_assets`) — what changed is the assets' own history (`asset_events`),
 - `link.created` / `link.updated` / `link.deleted` (byUserId/linkId, plus clientId for an agent's) — links the database itself declares are written by an import and audit as that,
+- `toadie_reference.created` / `toadie_reference.deleted` (byUserId/referenceId) — what a person said about an asset and an entity of Toadie, and took away; ids alone, never the blueprint, the identifier or the note (they are in the asset's history, as `REFERENCE_ADDED` and `REFERENCE_REMOVED`),
 - `classification.created` / `classification.updated` (byUserId/classificationId/key) / `classification.deleted` (byUserId/classificationId),
 - `owner.created` / `owner.updated` (byUserId/ownerId/key) / `owner.deleted` (byUserId/ownerId) — never the contact or the description,
 - `saved_query.created` / `saved_query.updated` / `saved_query.deleted` (byUserId/savedQueryId; the first two with visibility) — never the query's text,

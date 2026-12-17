@@ -9,6 +9,10 @@ export const ASSET_DESCRIPTION_MAX = 10000;
 export const ORIGIN_NOTE_MAX = 2000;
 /** The note of a link: `LinkRequest.note`, `LinkUpdateRequest.note`. */
 export const LINK_NOTE_MAX = 2000;
+/** What Toadie allows of an entity's blueprint and identifier, and a note on a reference: `ToadieReferenceRequest`. */
+export const TOADIE_BLUEPRINT_MAX = 100;
+export const TOADIE_IDENTIFIER_MAX = 200;
+export const TOADIE_NOTE_MAX = 2000;
 /** The name of a saved query: `SavedQueryRequest.name`. */
 export const SAVED_QUERY_NAME_MAX = 100;
 

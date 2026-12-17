@@ -12,6 +12,7 @@ import ch.nokillswit.auth.sso.SSO_CALLBACK_PATH
 import ch.nokillswit.auth.sso.SSO_ERROR_FAILED
 import ch.nokillswit.auth.sso.ssoErrorLocation
 import ch.nokillswit.catalog.DUPLICATE_LINK
+import ch.nokillswit.catalog.DUPLICATE_TOADIE_REFERENCE
 import ch.nokillswit.infra.validation.InvalidPayloadException
 import ch.nokillswit.sync.SYNC_RUNNING
 import io.ktor.server.auth.jwt.JWTPrincipal
@@ -180,6 +181,7 @@ private val UNIQUE_CONSTRAINT_DETAILS = mapOf(
     "uq_owners_key_active" to "An owner with this key already exists",
     "uq_owners_name_active" to "An owner with this name already exists",
     "uq_asset_links_edge" to DUPLICATE_LINK,
+    "uq_asset_toadie_references_entity" to DUPLICATE_TOADIE_REFERENCE,
     "uq_saved_queries_owner_name_active" to "You already have a saved query with this name",
     "uq_sync_runs_running" to SYNC_RUNNING,
     "uq_suggestions_pending_fact" to "A suggestion of this key for the same fact is already waiting",

@@ -31,6 +31,7 @@ outer whitespace is written in double quotes (`catalog/AssetPath.kt`).
 | comment in the database, row estimate | classifications |
 | keys and indexes (`table_keys`) | links with provenance USER or AGENT |
 | links with provenance DATABASE | owner of a database, schema or table (people only: no agent tool sets one) |
+| references to entities of Toadie on a database, schema or table (people only: no agent tool sets or reads one yet) |
 
 The database's comment (`db_comment`) and the description are separate on purpose: the first follows the database, the second survives it.
 
@@ -363,12 +364,38 @@ The evidence is the name and the engine's own id of the object (PostgreSQL's oid
 
 Limits are in `SchemaLimits`; a database beyond them is refused whole, never cut.
 
+## References to Toadie
+
+Toadie is a sister app whose entities (a service, a `resource` such as a database, a `dataset`) are each addressed by a **blueprint** and an
+**identifier**. A person says in Hypatia that a database, schema or table **is the same as** (`SAME`) such an entity, or **is used by**
+(`USED_BY`) it, and gets a link that opens the entity in Toadie. **Hypatia never calls Toadie**: a reference is two strings, kept as they were
+given (both compare without case, as Toadie's own unique index does: `LOWER`, PostgreSQL's fold), and nothing of Toadie is read, copied or checked. The two are
+always two separate values, never one `blueprint/identifier` string.
+
+- **Table:** `asset_toadie_references` (`V17`): asset, kind, blueprint (at most 100 characters, as Toadie's blueprints), identifier (at most
+  200, as its entities), note (at most 2,000), who and when. Unique per asset, kind, `LOWER(blueprint)` and `LOWER(identifier)` (`409`); indexed by
+  `(LOWER(blueprint), LOWER(identifier))` for the lookup by entity. No provenance: only people add one. No update: remove it and add it again.
+- **Where:** on a database, schema or table. A column has none of its own (`400`) and shows those above it. They **add up** on the way down
+  as classifications do (they do not replace one another as owners do): `GET /api/v1/assets/{id}/toadie-references` answers the asset's own
+  and those of its table, schema and database, each with the asset it is said on and `inherited`.
+- **At most 50 of its own** per asset (`409` for the 51st; those shown from above do not count), exact under concurrent writers
+  (`.claude/docs/persistence.md` "Locks and cooperating writers"). An asset that an import found gone (REMOVED) cannot be given one (`400`, as for a
+  link) and can lose one; it keeps what it had. A database that leaves the catalog takes its references with it.
+- **History:** `REFERENCE_ADDED` and `REFERENCE_REMOVED` on the asset, with `kind`, `blueprint` and `identifier`, in the transaction of the change. A
+  reference is not metadata: it does not move the asset's revision. An import never touches one.
+- **The address:** `TOADIE_BROWSER_URL` (`toadie.browserUrl`), optional and validated at start (`catalog/ToadieBrowserUrl.kt`), is where links into
+  Toadie start; `GET /api/v1/toadie` hands it to the SPA (null when unset). References are read and written whether or not it is set; only the
+  SPA hides its card. Toadie's two public entity addresses, `/entities/<blueprint>/<identifier>` and `/entities/view?blueprint=&identifier=`,
+  are built and taken apart in the browser (`web/src/utils/toadieLinks.ts`, ported from Toadie's `entityLinks.ts`).
+- **Code:** `catalog/ToadieReferences.kt` (the contract's shapes and validation), `ToadieReferenceService.kt`, `ToadieReferenceRoutes.kt`.
+  What reads them by entity (R2) and what agents see (R3) do not exist yet.
+
 ## Locks
 
 - An import, and an update or deletion of a database, lock its `databases` row `FOR UPDATE`.
 - While an import runs, the database can neither be deleted nor be pointed at another server (`409`): what is read from the old one would
   come back with the old numbers.
-- Everything else that writes to assets or links locks the rows of the databases involved `FOR SHARE`, in id order
+- Everything else that writes to assets, their links or their references locks the rows of the databases involved `FOR SHARE`, in id order
   (`shareDatabasesOf`). So metadata edits run side by side but never interleave with an import of that database.
 - Locked ids are re-read after the lock: what was read before it may be gone.
 - An import settles which links are active, and a deleted database takes its links along, also where the other end is in a database

@@ -36,6 +36,7 @@ class MigrationChecksumTest {
         "V14__add_password_to_unverified.sql" to 1321853892,
         "V15__add_trusted_certificates.sql" to 1706967680,
         "V16__create_owners.sql" to -1650044296,
+        "V17__create_toadie_references.sql" to 1623459179,
     )
 
     @Test

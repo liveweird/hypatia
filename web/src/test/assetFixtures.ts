@@ -1,5 +1,6 @@
 import type { Asset, AssetEvent, AssetRef, Link } from "../api/assets";
 import type { Owner } from "../api/owners";
+import type { ToadieReference } from "../api/toadie";
 
 export function asset(overrides: Partial<Asset> = {}): Asset {
   return {
@@ -113,6 +114,22 @@ export function link(overrides: Partial<Link> = {}): Link {
     note: null,
     createdAt: 1_700_000_000_000,
     createdByName: "Alice Admin",
+    ...overrides,
+  };
+}
+
+/** A reference said on the table `invoices`, as the table's own page reads it. */
+export function toadieReference(overrides: Partial<ToadieReference> = {}): ToadieReference {
+  return {
+    id: 70,
+    kind: "SAME",
+    blueprint: "dataset",
+    identifier: "invoices",
+    note: null,
+    createdAt: 1_700_000_000_000,
+    createdByName: "Alice Admin",
+    asset: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }),
+    inherited: false,
     ...overrides,
   };
 }

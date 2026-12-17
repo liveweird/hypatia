@@ -30,6 +30,8 @@ node --test scripts/backup-restore/*.test.mjs
 - **SSO.** `sso.spec.ts` needs the stub identity provider: start the stack with the overlay, from the repository root,
   `docker compose -p hypatia-e2e -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build`. Without it the journeys skip
   locally and fail under `CI`.
+- **Toadie.** The journeys on references check links that start at `TOADIE_BROWSER_URL` and follow none. A stack the suite starts has a
+  host that does not exist; one you start yourself needs the variable, or those journeys skip.
 
 ## Recovery drill
 
@@ -76,6 +78,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`duplicates.spec.ts`](scenarios/duplicates.md): candidate groups are confirmed and leave the list.
 - [`classifications.spec.ts`](scenarios/classifications.md): create, apply, rename and delete a classification; what a regular user may do.
 - [`owners.spec.ts`](scenarios/owners.md): add, edit and delete an owner; what a regular user may do; an owner on a schema, inherited by its table, replaced and cleared; tables found by an inherited owner or by having none, owners set in bulk, the query for tables nobody answers for.
+- [`toadie-references.spec.ts`](scenarios/toadie-references.md): a table is said to be the same as, or used by, an entity of Toadie by a pasted link or by typing it; the links open Toadie in a new tab; the schema's reference shows on its table and column; removing asks first.
 - [`overview.spec.ts`](scenarios/overview.md): the overview's tiles and classification counts lead to the filtered lists.
 - [`suggestions.spec.ts`](scenarios/suggestions.md): a write key's suggestions wait and look unconfirmed, are approved in bulk, rejected from the keyboard with a reason the agent reads, approved over a change by hand or edited, decided by a regular user; a trusted key applies at once and a write key's import leaves comments out.
 - [`mcp.spec.ts`](scenarios/mcp.md): an agent with a trusted key annotates, links and imports; a read key cannot; the page shows the agent; a write key only suggests, and no key approves.

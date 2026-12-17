@@ -189,6 +189,16 @@ spec:
                   name: hypatia-config
                   key: MAIL_APP_URL
                   optional: true
+            # Where the links of the Toadie card start: the address of Toadie that people's browsers reach (absolute http or https, a
+            # path prefix is fine, no user info, query or fragment). Never fetched. Optional: a missing ConfigMap/key leaves it blank,
+            # which turns the card off; the references are kept and served all the same. A bad value makes the app refuse to start.
+            #   kubectl -n hypatia patch configmap hypatia-config --type merge -p '{"data":{"TOADIE_BROWSER_URL":"https://toadie.example.com"}}'
+            - name: TOADIE_BROWSER_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: hypatia-config
+                  key: TOADIE_BROWSER_URL
+                  optional: true
             # OpenTelemetry passthrough. The literals equal the code's
             # own defaults (core/.../OpenTelemetry.kt), so they change nothing until edited. To ship
             # to a collector, also set OTEL_EXPORTER_OTLP_ENDPOINT (and OTEL_EXPORTER_OTLP_PROTOCOL

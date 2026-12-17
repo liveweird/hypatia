@@ -73,6 +73,9 @@ services:
       # The URL password-reset / MFA / import-notice emails link to. localhost is right for the one-machine
       # demo only — set MAIL_APP_URL to the address other people reach the stack at.
       MAIL_APP_URL: "${MAIL_APP_URL:-http://localhost:8092}"
+      # Your Toadie as a browser reaches it, e.g. http://localhost:8081. Only links start there, Hypatia never calls it. Without it
+      # no page has a Toadie card.
+      TOADIE_BROWSER_URL: "${TOADIE_BROWSER_URL:-}"
       # OpenTelemetry passthrough. The defaults equal the code's own
       # (core/.../OpenTelemetry.kt), so leaving these unset changes nothing. To ship to a collector,
       # also set OTEL_EXPORTER_OTLP_ENDPOINT (and OTEL_EXPORTER_OTLP_PROTOCOL when not http/protobuf)

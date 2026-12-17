@@ -45,6 +45,7 @@ class AuditCatalogTest {
         "link.",
         "classification.",
         "owner.",
+        "toadie_reference.",
         "saved_query.",
         "suggestion.",
     )

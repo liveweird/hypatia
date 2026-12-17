@@ -5,7 +5,9 @@ import type { ParseKeys, TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import { DATA_ORIGINS, TABLE_TYPES, listAssetEvents, type AssetEvent } from "../api/assets";
+import { TOADIE_REFERENCE_KINDS } from "../api/toadie";
 import { RELATION_LABELS, relationOf } from "../utils/assetLinks";
+import { TOADIE_PHRASES } from "../utils/toadieKinds";
 import EventTimeline from "./EventTimeline";
 import MarkedName from "./MarkedName";
 
@@ -87,9 +89,19 @@ function describe(event: AssetEvent, t: TFunction): string {
       return t("assets.history.linkChanged", { relation: linkRelation(event, t) });
     case "LINK_REMOVED":
       return t("assets.history.linkRemoved", { relation: linkRelation(event, t) });
+    case "REFERENCE_ADDED":
+      return t("assets.history.referenceAdded", referenceWords(params, t));
+    case "REFERENCE_REMOVED":
+      return t("assets.history.referenceRemoved", referenceWords(params, t));
     default:
       return event.type;
   }
+}
+
+/** What a reference line says: how the asset relates to an entity of Toadie, and the entity as its blueprint and identifier. */
+function referenceWords(params: Record<string, string>, t: TFunction): { relation: string; entity: string } {
+  const kind = TOADIE_REFERENCE_KINDS.find((k) => k === params.kind);
+  return { relation: kind ? t(TOADIE_PHRASES[kind]) : "", entity: `${params.blueprint ?? ""} / ${params.identifier ?? ""}` };
 }
 
 function linkRelation(event: AssetEvent, t: TFunction): string {

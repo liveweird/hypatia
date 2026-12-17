@@ -150,7 +150,7 @@ data class AssetMetadata(
 )
 
 /** A half of a character outside the basic plane (an emoji cut in the middle); the database would store it as "?". */
-private fun String.hasUnpairedSurrogate(): Boolean {
+internal fun String.hasUnpairedSurrogate(): Boolean {
     var index = 0
     while (index < length) {
         val char = this[index]
