@@ -43,7 +43,7 @@
   "problem": {
     "UNREACHABLE": "The server could not be reached. Check the host and port, and that Hypatia can connect to them.",
     "TLS_FAILED": "The encrypted connection could not be set up. Check the TLS setting and the server's certificate.",
-    "PASSWORD_WITHHELD": "Hypatia did not send the password. The server asked for the password itself, and nothing shows that it is the right server. Choose TLS with a checked certificate. If this connection worked before, find out why the server now asks: it may be another server in its place.",
+    "PASSWORD_WITHHELD": "Hypatia did not send the password. The server asked for the password itself, and nothing shows that it is the right server. Choose TLS with a checked certificate. If this connection worked before, find out why the server now asks: it may be another server in its place. With MySQL, a mistyped user name can look like this too.",
     "AUTHENTICATION_FAILED": "The server refused the user name or password.",
     "DATABASE_NOT_FOUND": "The server has no database with this name.",
     "PERMISSION_DENIED": "The account is not allowed to read the system catalog.",

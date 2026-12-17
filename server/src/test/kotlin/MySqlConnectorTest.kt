@@ -246,13 +246,21 @@ class MySqlConnectorTest {
         }
     }
 
+    /**
+     * MySQL hides who exists: for a name it does not know it draws one of its sign-in plugins, caching_sha2_password among them, and that
+     * looks like an account that wants the password itself. Several names, so that each of the ways comes up.
+     */
     @Test
-    fun `a user the server does not know is a failure to sign in, with or without the word, and says nothing of TLS`() = onBoth {
-        for (permitted in listOf(false, true)) {
-            val failure = failureOf { connector.test(source.target("nobody_" + System.nanoTime(), permitted = permitted)) }
-            assertEquals(ConnectionProblem.AUTHENTICATION_FAILED, failure.problem, "permitted $permitted")
-            assertFalse("TLS" in failure.detail.orEmpty(), "permitted $permitted")
-        }
+    fun `a user the server does not know is a failure to sign in and says nothing of TLS`() = onBoth {
+        fun failures(permitted: Boolean) =
+            List(20) { failureOf { connector.test(source.target("nobody_$it", permitted = permitted)) } }
+        val withheld = setOf(ConnectionProblem.AUTHENTICATION_FAILED, ConnectionProblem.PASSWORD_WITHHELD)
+        val problems = if (engine == DatabaseEngine.MYSQL) withheld else setOf(ConnectionProblem.AUTHENTICATION_FAILED)
+        val without = failures(permitted = false)
+        assertEquals(emptySet(), without.map { it.problem }.toSet() - problems)
+        val with = failures(permitted = true)
+        assertEquals(setOf(ConnectionProblem.AUTHENTICATION_FAILED), with.map { it.problem }.toSet())
+        assertFalse((without + with).any { "TLS" in it.detail.orEmpty() })
     }
 
     @Test
