@@ -202,7 +202,7 @@ export default function DatabasePage() {
 
       <Paper withBorder p="md" radius="md">
         <Stack gap="xs">
-          <Title order={4}>{t("databases.page.about")}</Title>
+          <Title order={3} size="h4">{t("databases.page.about")}</Title>
           {asset.data?.asset.description ? (
             <MarkdownView>{asset.data.asset.description}</MarkdownView>
           ) : (
@@ -227,7 +227,7 @@ export default function DatabasePage() {
       <ConnectionCard database={db} admin={admin} />
 
       <Stack gap="xs">
-        <Title order={4}>{t("databases.history.title")}</Title>
+        <Title order={3} size="h4">{t("databases.history.title")}</Title>
         {history.isError && (
           <Alert color="red" variant="light" title={t("databases.history.loadFailed")}>
             {loadErrorMessage(history.error, t)}
@@ -368,7 +368,7 @@ function ConnectionCard({ database, admin }: { database: Database; admin: boolea
   return (
     <Paper withBorder p="md" radius="md">
       <Stack gap="xs">
-        <Title order={4}>{t("databases.page.connection")}</Title>
+        <Title order={3} size="h4">{t("databases.page.connection")}</Title>
         {connection && admin ? (
           <ConnectionFacts connection={connection} />
         ) : database.hasConnection ? (
@@ -402,7 +402,7 @@ function ConnectionFacts({ connection }: { connection: NonNullable<Database["con
           {t(connection.hasPassword ? "databases.page.passwordStored" : "databases.page.passwordNone")}
         </Badge>
         {connection.passwordToUnverifiedServer && (
-          <Badge size="sm" variant="light" color="orange" tt="none" h="auto" py={2} styles={{ label: { whiteSpace: "normal" } }}>
+          <Badge size="sm" variant="light" color="orange" tt="none">
             {t("databases.page.passwordToUnverified")}
           </Badge>
         )}

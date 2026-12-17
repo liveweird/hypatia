@@ -36,6 +36,7 @@ import PaginationBar from "../components/PaginationBar";
 import RevealablePassword from "../components/RevealablePassword";
 import TableLoadingRow from "../components/TableLoadingRow";
 import { charCountDescription } from "../utils/charCount";
+import { keyboardScroll } from "../utils/keyboardScroll";
 import { INTEGRATION_CLIENT_NAME_MAX } from "../utils/limits";
 import { formatDateTime } from "../utils/relativeTime";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
@@ -236,7 +237,7 @@ export default function IntegrationClients() {
         </Alert>
       )}
 
-      <Table.ScrollContainer minWidth={760}>
+      <Table.ScrollContainer minWidth={760} scrollAreaProps={keyboardScroll(t("integration.title"))}>
         <DataTable label={t("integration.title")}>
           <Table.Thead>
             <Table.Tr>

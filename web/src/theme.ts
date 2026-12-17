@@ -113,6 +113,7 @@ export const theme = createTheme({
     TagsInput: TagsInput.extend({ defaultProps: { filter: foldedOptionsFilter } }),
     Badge: Badge.extend({
       defaultProps: { radius: "sm", variant: "light" },
+      classNames: { root: classes.badge, label: classes.badgeLabel },
       vars: (_theme, { color, variant }) => ({
         root: {
           "--badge-color": readableColor(color, variant),

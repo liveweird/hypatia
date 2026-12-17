@@ -9,6 +9,10 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { toLintDiagnostics, type QueryDiagnostic } from "../utils/queryDiagnostics";
 import classes from "../theme.module.css";
 
+/** `tabindex` says what an editable text does anyway: it takes the focus, so a long line can be scrolled to with the keyboard. */
+const contentAttributes = (ariaLabel: string) =>
+  EditorView.contentAttributes.of({ "aria-label": ariaLabel, "aria-multiline": "true", tabindex: "0" });
+
 /** What a completion source answers for the text before the cursor: the replace-from offset and the options, or `null` for no suggestions. */
 export type QueryCompletionResult = { from: number; options: Completion[] } | null;
 
@@ -88,7 +92,7 @@ export default function QueryEditor({
           }),
           placeholderCompartmentRef.current.of(placeholderExtension(placeholder ?? "")),
           attributesCompartmentRef.current.of(
-            EditorView.contentAttributes.of({ "aria-label": ariaLabel, "aria-multiline": "true" }),
+            contentAttributes(ariaLabel),
           ),
           themeCompartment.of(EditorView.theme({}, { dark: colorScheme === "dark" })),
           EditorView.updateListener.of((update) => {
@@ -137,7 +141,7 @@ export default function QueryEditor({
         effects: [
           placeholderCompartmentRef.current.reconfigure(placeholderExtension(placeholder ?? "")),
           attributesCompartmentRef.current.reconfigure(
-            EditorView.contentAttributes.of({ "aria-label": ariaLabel, "aria-multiline": "true" }),
+            contentAttributes(ariaLabel),
           ),
         ],
       });

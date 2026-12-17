@@ -49,6 +49,21 @@ describe("App shell", () => {
       expect(screen.getByRole("link", { name: "Hypatia" })).toHaveAttribute("href", "/");
     });
 
+    test("the button of the phone menu has a name and says whether the menu is open", async () => {
+      renderApp("/");
+      await screen.findByRole("heading", { level: 2, name: "Overview" });
+      // Hidden at the width of the test DOM, so it has no computed name there; the browser journey asks for the role and the name.
+      const button = document.querySelector(".mantine-Burger-root")!;
+      expect(button).toHaveAttribute("aria-label", "Menu");
+      expect(button).toHaveAttribute("aria-expanded", "false");
+      const navbar = document.querySelector(".mantine-AppShell-navbar")!;
+      expect(navbar).toHaveAttribute("data-closed");
+      expect(button).toHaveAttribute("aria-controls", navbar.id);
+      await userEvent.click(button);
+      expect(button).toHaveAttribute("aria-expanded", "true");
+      expect(navbar).not.toHaveAttribute("data-closed");
+    });
+
     test("the navbar shows the version stamp", async () => {
       renderApp("/");
       expect(await screen.findByText(new RegExp(`v${APP_VERSION.replace(/\./g, "\\.")}`))).toBeInTheDocument();

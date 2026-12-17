@@ -5,6 +5,7 @@ import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import { getSyncRun, type SyncChange, type SyncRunDetail } from "../api/databases";
 import { loadErrorMessage } from "../utils/saveError";
+import { keyboardScroll } from "../utils/keyboardScroll";
 import {
   CHANGE_ACTIONS,
   CHANGED_FIELD_KEYS,
@@ -152,7 +153,7 @@ function RunBody({ detail }: { detail: SyncRunDetail }) {
                 {t("databases.run.noChanges")}
               </Text>
             ) : (
-              <Table.ScrollContainer minWidth={560}>
+              <Table.ScrollContainer minWidth={560} scrollAreaProps={keyboardScroll(t("databases.run.changes"))}>
                 <DataTable label={t("databases.run.changes")}>
                   <Table.Thead>
                     <Table.Tr>
