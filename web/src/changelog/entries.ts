@@ -17,6 +17,22 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.5.0",
+    date: "2026-12-17",
+    en: `- **Owners.** A database, a schema or a table can have an owner: the team that answers for it. What is below inherits the owner, and the nearest one wins. An owner does not limit who may edit.
+- **A list of owners.** Administrators keep the teams, each with a contact and a description. Everybody sees the contact next to what the team owns.
+- **Find by owner.** The lists and the graph filter by owner or show what has none, and the home page counts the tables with an owner. Queries know \`owner\` and \`ownOwner\`.
+- **Many tables at once.** Choose tables in the list and set or clear their owner together.
+- **Agents read owners.** An agent can list the teams, find what a team answers for and see who answers for a table. It cannot change an owner.
+- **A refreshed logo.**`,
+    pl: `- **Właściciele.** Baza, schemat lub tabela może mieć właściciela: zespół, który za nią odpowiada. To, co jest poniżej, dziedziczy właściciela, a wygrywa najbliższy. Właściciel nie ogranicza tego, kto może edytować.
+- **Lista właścicieli.** Administratorzy prowadzą listę zespołów, każdy z kontaktem i opisem. Kontakt widzą wszyscy przy tym, co należy do zespołu.
+- **Szukanie po właścicielu.** Listy i graf filtrują po właścicielu albo pokazują to, co go nie ma, a strona główna liczy tabele z właścicielem. Zapytania znają \`owner\` i \`ownOwner\`.
+- **Wiele tabel naraz.** Zaznacz tabele na liście i razem ustaw lub usuń ich właściciela.
+- **Agenci czytają właścicieli.** Agent może wypisać zespoły, znaleźć to, za co zespół odpowiada, i zobaczyć, kto odpowiada za tabelę. Nie może zmienić właściciela.
+- **Odświeżone logo.**`,
+  },
+  {
     version: "0.4.0",
     date: "2026-12-17",
     en: `- **Enter the passwords of your connections again.** Passwords stored by an older version can no longer be read, and imports over those connections wait until an administrator enters them again. Administrators see on the page of each database whether its password is needed. Nothing else is lost.
