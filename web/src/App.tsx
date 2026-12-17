@@ -117,7 +117,15 @@ function Shell() {
         </a>
         <Group h={48} px="md" justify="space-between" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
-            <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
+            <Burger
+              opened={opened}
+              onClick={toggle}
+              hiddenFrom="sm"
+              size="sm"
+              aria-label={t("appShell.menu")}
+              aria-expanded={opened}
+              aria-controls="app-menu"
+            />
             <Anchor component={RouterLink} to="/" underline="never" c="inherit">
               <Group gap="sm" wrap="nowrap">
                 <BrandLogo />
@@ -134,7 +142,7 @@ function Shell() {
         </Group>
       </AppShell.Header>
 
-      <AppShell.Navbar p="xs">
+      <AppShell.Navbar id="app-menu" p="xs" data-closed={!opened || undefined}>
         {/* The link list scrolls when it outgrows the viewport; the version stamp stays pinned. */}
         <AppShell.Section grow component={ScrollArea} type="hover" scrollbarSize={6} offsetScrollbars>
           {sections.map((section) => (

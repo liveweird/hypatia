@@ -64,7 +64,7 @@ function Share({ label, done, total }: { label: string; done: number; total: num
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <Stack gap="xs">
-      <Title order={4}>{title}</Title>
+      <Title order={3} size="h4">{title}</Title>
       {children}
     </Stack>
   );
@@ -109,7 +109,7 @@ export default function Home() {
         (data.databases === 0 ? (
           <Paper withBorder p="xl" radius="md">
             <Stack gap="sm" align="flex-start">
-              <Title order={4}>{t("home.empty.title")}</Title>
+              <Title order={3} size="h4">{t("home.empty.title")}</Title>
               <Text size="sm" maw={560}>
                 {t(admin ? "home.empty.admin" : "home.empty.other")}
               </Text>

@@ -1,6 +1,6 @@
-import type { Page } from "@playwright/test";
-import { createClient, mcpCall, revokeClient, seedShop, withOwnApi } from "./catalog";
-import { expect, login, openFilters, openSuggestionsOf, test, uniqueText, waitForApi } from "./helpers";
+import type { APIRequestContext, Page } from "@playwright/test";
+import { annotate, bearer, classificationByKey, columnOf, createClient, mcpCall, revokeClient, type Seeded, seedShop, tableOf, withOwnApi } from "./catalog";
+import { expect, expectNoAccessibilityViolations, login, openFilters, openSuggestionsOf, test, uniqueText, waitForApi } from "./helpers";
 
 async function expectContainedPage(page: Page) {
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
@@ -180,4 +180,94 @@ test("the suggestions can be read and decided on a phone without scrolling sidew
     test.setTimeout(test.info().timeout + 15_000);
     await shop.cleanup();
   }
+});
+
+/** Every page a signed-in person can open, with something on it where the database [shop] gives it. */
+async function pagesOf(request: APIRequestContext, shop: Seeded, userId: number): Promise<string[]> {
+  const table = await tableOf(request, shop, "orders");
+  const column = await columnOf(request, shop, "orders", "customer_id");
+  return [
+    "/", "/databases", `/databases/${shop.databaseId}`, `/assets/${shop.assetId}`, `/assets/${table.id}`, `/assets/${column.id}`, "/explorer",
+    "/tables", "/columns", "/duplicates", "/suggestions", `/graph?focusId=${table.id}`, "/query", "/classifications", "/users", "/users/new",
+    `/users/${userId}/edit`, `/users/${userId}/features`, "/feature-flags", "/integration-clients", "/change-password", "/changelog", "/nowhere",
+  ];
+}
+
+/** Opens [path] on a phone and waits for what it loads. */
+async function openOnPhone(page: Page, path: string) {
+  await page.goto(path);
+  await expect(page.getByRole("main").getByRole("heading").first()).toBeVisible();
+  await expect(page.getByRole("main").locator(".mantine-Loader-root, .mantine-Skeleton-root")).toHaveCount(0);
+}
+
+/** The page is no wider than the phone, and no badge in a table lost a part of its words. */
+async function expectNothingCut(page: Page, path: string) {
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth), path).toBeLessThanOrEqual(1);
+  const cut = await page
+    .locator("main table .mantine-Badge-label")
+    .evaluateAll((labels) => labels.filter((label) => label.scrollWidth > label.clientWidth + 1).map((label) => label.textContent));
+  expect(cut, path).toEqual([]);
+}
+
+/** Walks every page of the app at phone width as a person whose language is [language]. */
+async function walkOnPhone(
+  page: Page,
+  request: APIRequestContext,
+  { language, overview }: { language: "en" | "pl"; overview: string },
+) {
+  test.setTimeout(150_000);
+  const shop = await seedShop(request, `phone-${language}`);
+  // A person of its own: the seeded accounts stay English.
+  const name = uniqueText(`E2E Phone ${language}`);
+  const email = `${name.toLowerCase().replace(/[^a-z0-9-]/g, "-")}@hypatia.local`;
+  const password = "e2e-Phone-Passw0rd";
+  let userId: number | undefined;
+  try {
+    const created = await request.post("/api/v1/users", { headers: bearer(shop.token), data: { name, email, password, roles: ["ADMIN"], language } });
+    expect(created.status(), "create the user").toBe(201);
+    const id = ((await created.json()) as { id: number }).id;
+    userId = id;
+    const sensitive = await classificationByKey(request, shop.token, "pci-dss-sensitive");
+    await annotate(request, shop.token, await columnOf(request, shop, "orders", "customer_id"), { classificationIds: [sensitive.id] });
+
+    // The sign-in form is in the language of the browser, which is English; what comes after it in the person's own.
+    await page.goto("/login");
+    await page.getByRole("textbox", { name: "Email" }).fill(email);
+    await page.getByRole("textbox", { name: "Password" }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByRole("heading", { name: overview, exact: true })).toBeVisible();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const path of await pagesOf(request, shop, id)) {
+      await openOnPhone(page, path);
+      await expectNothingCut(page, path);
+      await expectNoAccessibilityViolations(page, { include: ["body"] });
+    }
+
+    // The button of the menu that the phone hides says whether it is open, and leads somewhere.
+    const burger = page.getByRole("button", { name: "Menu", exact: true });
+    await expect(burger).toHaveAttribute("aria-expanded", "false");
+    const link = page.getByRole("link", { name: overview, exact: true });
+    await expect(link, "the closed menu is out of the keyboard's way").toBeHidden();
+    await burger.click();
+    await link.click();
+    await expect(page.getByRole("heading", { name: overview, exact: true })).toBeVisible();
+    await expect(burger).toHaveAttribute("aria-expanded", "false");
+    await expect(link).toBeHidden();
+  } finally {
+    await shop.cleanup();
+    if (userId !== undefined) {
+      await withOwnApi(async (api, token) => {
+        await api.delete(`/api/v1/users/${userId}`, { headers: bearer(token) });
+      });
+    }
+  }
+}
+
+test("every page fits a phone and has no WCAG A/AA violations there, in English", async ({ page, request }) => {
+  await walkOnPhone(page, request, { language: "en", overview: "Overview" });
+});
+
+test("every page fits a phone and has no WCAG A/AA violations there, in Polish", async ({ page, request }) => {
+  await walkOnPhone(page, request, { language: "pl", overview: "Przegląd" });
 });

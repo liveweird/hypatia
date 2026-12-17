@@ -1,6 +1,7 @@
 {
   "brand": "Hypatia",
   "skipToContent": "Skip to main content",
+  "menu": "Menu",
   "nav": {
     "overview": "Overview",
     "databases": "Databases",

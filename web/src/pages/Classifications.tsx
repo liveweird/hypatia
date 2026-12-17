@@ -76,7 +76,7 @@ export default function Classifications() {
           if (rows.length === 0) return null;
           return (
             <Stack key={category} gap="xs">
-              <Title order={4}>{t(CATEGORY_KEYS[category])}</Title>
+              <Title order={3} size="h4">{t(CATEGORY_KEYS[category])}</Title>
               <Table.ScrollContainer minWidth={700}>
                 <DataTable label={t(CATEGORY_KEYS[category])}>
                   <Table.Thead>
