@@ -128,7 +128,7 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
       </AssetFilterPanel>
 
       {selected.size > 0 && (
-        <AssetBulkBar ids={[...selected]} onClear={() => setIds(NO_IDS)} onDone={() => setIds(NO_IDS)} />
+        <AssetBulkBar ids={[...selected]} kind={kind} onClear={() => setIds(NO_IDS)} onDone={() => setIds(NO_IDS)} />
       )}
 
       {isError && (

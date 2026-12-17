@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import Tables from "./Tables";
-import { asset, page } from "../test/assetFixtures";
+import { asset, inheritedOwner, ownerEntry, ownerRef, page } from "../test/assetFixtures";
 import { classification, classificationRef, database } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
@@ -26,10 +26,13 @@ function setup(extra: MockRoute[] = [], items = [invoices, customers]) {
     { match: "/api/v1/assets", respond: () => jsonResponse(200, page(items)) },
     { match: "/api/v1/databases", respond: { status: 200, body: page([]) } },
     { match: "/api/v1/classifications", respond: { status: 200, body: { items: [classification(), classification({ id: 2, key: "pci", name: "PCI DSS" })] } } },
+    { match: "/api/v1/owners", respond: { status: 200, body: { items: owners } } },
   ]);
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
+
+const owners = [ownerEntry(), ownerEntry({ id: 4, key: "retail", name: "Retail tribe" })];
 
 const assetCalls = (fetchMock: ReturnType<typeof setup>) =>
   fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/assets?"));
@@ -204,6 +207,82 @@ describe("Tables page", () => {
     await waitFor(() => expect(lastAssetCall(fetchMock).getAll("classification")).toEqual(["pci"]));
   });
 
+  test("the owner column shows an own owner as text, an inherited one outlined with where it is set, and a dash for none", async () => {
+    setup([], [
+      asset({ id: 10, name: "invoices", owner: ownerRef({ name: "Payments squad" }), inheritedOwner: inheritedOwner({}, { name: "Platform" }) }),
+      asset({ id: 11, name: "customers", inheritedOwner: inheritedOwner({}, { id: 4, name: "Retail tribe" }) }),
+      asset({ id: 12, name: "orders" }),
+    ]);
+    renderWithProviders(<Tables />, { route: "/tables" });
+    await screen.findByText("invoices");
+    const table = screen.getByRole("table", { name: "Tables" });
+    expect(within(table).getByRole("columnheader", { name: "Owner" })).toBeInTheDocument();
+    const own = within(table).getByText("invoices").closest("tr")!;
+    expect(within(own).getByText("Payments squad")).toBeInTheDocument();
+    expect(within(own).queryByText("Platform")).not.toBeInTheDocument();
+    expect(within(own).queryByText(/Inherited from/)).not.toBeInTheDocument();
+    const inherited = within(table).getByText("customers").closest("tr")!;
+    expect(within(inherited).getByText("Retail tribe").closest(".mantine-Badge-root")).not.toHaveAttribute("tabindex");
+    expect(within(inherited).getByText("(Inherited from schema billing)")).toBeInTheDocument();
+    const none = within(table).getByText("orders").closest("tr")!;
+    expect(within(none).getAllByText("—").length).toBeGreaterThan(0);
+  });
+
+  test("the owner filter sends the key, Without an owner sends unowned, and Clear filters forgets either", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup();
+    renderWithProviders(<Tables />, { route: "/tables" });
+    await screen.findByText("invoices");
+    await user.click(screen.getByRole("button", { name: /Filters/ }));
+    const combobox = screen.getByRole("combobox", { name: "Owner" });
+    await user.click(combobox);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Without an owner",
+      "Payments squad",
+      "Retail tribe",
+    ]);
+    await user.click(screen.getByRole("option", { name: "Retail tribe" }));
+    await waitFor(() => expect(lastAssetCall(fetchMock).getAll("owner")).toEqual(["retail"]));
+    expect(lastAssetCall(fetchMock).has("unowned")).toBe(false);
+    expect(screen.getByRole("button", { name: /Filters/ })).toHaveTextContent("1");
+
+    await user.click(combobox);
+    await user.click(await screen.findByRole("option", { name: "Without an owner" }));
+    await waitFor(() => expect(lastAssetCall(fetchMock).get("unowned")).toBe("true"));
+    expect(lastAssetCall(fetchMock).has("owner")).toBe(false);
+    expect(localStorage.getItem("hypatia.viewSettings.tables.filter.owner")).toBe('"_none"');
+
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(lastAssetCall(fetchMock).has("unowned")).toBe(false));
+    expect(lastAssetCall(fetchMock).has("owner")).toBe(false);
+    expect(combobox).toHaveValue("");
+  });
+
+  test("a remembered owner that is no longer in the list is still shown by its key, and clearing it clears the filter", async () => {
+    localStorage.setItem("hypatia.viewSettings.tables.filter.owner", JSON.stringify("gone-team"));
+    localStorage.setItem("hypatia.viewSettings.tables.filtersOpen", "true");
+    const user = userEvent.setup();
+    const fetchMock = setup();
+    renderWithProviders(<Tables />, { route: "/tables" });
+    await screen.findByText("invoices");
+    const combobox = screen.getByRole("combobox", { name: "Owner" });
+    expect(combobox).toHaveValue("gone-team");
+    expect(lastAssetCall(fetchMock).getAll("owner")).toEqual(["gone-team"]);
+    expect(screen.getByRole("button", { name: /Filters/ })).toHaveTextContent("1");
+
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(lastAssetCall(fetchMock).has("owner")).toBe(false));
+    expect(combobox).toHaveValue("");
+  });
+
+  test("a remembered owner that is not a key is ignored", async () => {
+    localStorage.setItem("hypatia.viewSettings.tables.filter.owner", JSON.stringify(7));
+    const fetchMock = setup();
+    renderWithProviders(<Tables />, { route: "/tables" });
+    await screen.findByText("invoices");
+    expect(lastAssetCall(fetchMock).has("owner")).toBe(false);
+  });
+
   test("selecting rows shows the count; a bulk add posts the ids and clears the selection", async () => {
     const user = userEvent.setup();
     const fetchMock = setup([
@@ -221,6 +300,53 @@ describe("Tables page", () => {
     await waitFor(() => expect(screen.queryByText("2 selected")).not.toBeInTheDocument());
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
     expect(JSON.parse(String(post?.[1]?.body))).toEqual({ assetIds: [10, 11], addClassificationIds: [2] });
+  });
+
+  test("Set the owner posts the owner's id, and No owner of its own posts clearOwner", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup([
+      { method: "POST", match: "/api/v1/assets/metadata", respond: { status: 200, body: { changed: 1, unchanged: 0 } } },
+    ]);
+    renderWithProviders(<Tables />, { route: "/tables" });
+    await screen.findByText("invoices");
+    const posted = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([, init]) => JSON.parse(String(init?.body)));
+
+    await user.click(screen.getByRole("checkbox", { name: "Select invoices" }));
+    await user.click(screen.getByRole("button", { name: "Set the owner" }));
+    let dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Apply" })).toBeDisabled();
+    await user.click(within(dialog).getByRole("combobox", { name: "Owner" }));
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "No owner of its own",
+      "Payments squad",
+      "Retail tribe",
+    ]);
+    await user.click(screen.getByRole("option", { name: "Retail tribe" }));
+    await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.queryByText("1 selected")).not.toBeInTheDocument());
+    expect(posted()).toEqual([{ assetIds: [10], ownerId: 4 }]);
+
+    await user.click(screen.getByRole("checkbox", { name: "Select customers" }));
+    await user.click(screen.getByRole("button", { name: "Set the owner" }));
+    dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("combobox", { name: "Owner" }));
+    await user.click(await screen.findByRole("option", { name: "No owner of its own" }));
+    await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(posted()).toHaveLength(2));
+    expect(posted()[1]).toEqual({ assetIds: [11], clearOwner: true });
+  });
+
+  test("the owner action waits for the list of owners and says when it cannot be read", async () => {
+    const user = userEvent.setup();
+    setup([{ match: "/api/v1/owners", respond: { status: 500, body: { title: "x" } } }]);
+    renderWithProviders(<Tables />, { route: "/tables" });
+    await screen.findByText("invoices");
+    await user.click(screen.getByRole("checkbox", { name: "Select invoices" }));
+    await user.click(screen.getByRole("button", { name: "Set the owner" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("The owners could not be loaded")).toBeInTheDocument();
+    expect(within(dialog).getByRole("combobox", { name: "Owner" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Apply" })).toBeDisabled();
   });
 
   test("a failed bulk change keeps the selection and says why", async () => {

@@ -55,6 +55,24 @@ describe("Home page", () => {
     expect(screen.getByRole("progressbar", { name: "Columns with a classification" })).toBeInTheDocument();
   });
 
+  test("shows the tables with an owner beside the described ones, and leads to those without", async () => {
+    serve(overview({ ownedTables: 8 }));
+    renderPage();
+    expect(await screen.findByRole("progressbar", { name: "Tables with an owner" })).toBeInTheDocument();
+    expect(screen.getByText("8 of 20 (40%)")).toBeInTheDocument();
+    localStorage.setItem("hypatia.viewSettings.tables.filter.q", '"left over"');
+    await userEvent.setup().click(screen.getByRole("link", { name: "Tables without an owner: 12" }));
+    expect(localStorage.getItem("hypatia.viewSettings.tables.filter.q")).toBeNull();
+    expect(localStorage.getItem("hypatia.viewSettings.tables.filter.owner")).toBe('"_none"');
+  });
+
+  test("when every table has an owner there is nothing to lead to", async () => {
+    serve(overview({ ownedTables: 20 }));
+    renderPage();
+    expect(await screen.findByText("20 of 20 (100%)")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Tables without an owner/ })).not.toBeInTheDocument();
+  });
+
   test("lists classification usage and the latest imports with a link to the database", async () => {
     serve(
       overview({

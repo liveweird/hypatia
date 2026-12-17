@@ -86,6 +86,14 @@ classifications, owners do not add up, the nearest replaces. Both are read once 
 import never touches `owner_id`, and an asset that is REMOVED keeps it. The owner is no part of what an agent reads yet. Code:
 `catalog/Owners.kt`, `OwnerService.kt`, `OwnerRoutes.kt`; the write is in `MetadataWrites.kt`.
 
+**Finding by owner** judges the owner in effect, in one definition, `ownerInEffect` in `AssetFilter.kt` (the id of the nearest owner of the
+asset, its table, its schema, its database): the list and graph filters `owner` (keys, any of them, at most 50) and `unowned` (both: nothing
+matches; a key no owner has matches nothing), the overview's `ownedTables` (active tables with one), the graph node's `owner` and the query
+properties `owner` and `ownOwner`. The filters ask for the ids of the databases, schemas and tables whose owner in effect matches and
+then for `COALESCE(a.table_id, a.id)` among them, so that a column is found through its table; the subquery does not depend on the row,
+PostgreSQL hashes it once. `unowned` is a `NOT EXISTS` of its own, not a negated `IN`, so that it stays a join once most tables have
+an owner (measured with 100,000 owned tables and 500,000 columns: under 0.1 s). A bulk edit sets `ownerId` or `clearOwner` (both is `400`) on the assets it lists.
+
 ## Suggestions
 
 An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets`, `add_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both, with less for a `write` key (below, and `integration-api.md` "Suggesting and applying"). A suggestion

@@ -111,6 +111,7 @@ export function overview(overrides: Partial<Overview> = {}): Overview {
     counts: { schemas: 3, tables: 20, columns: 200 },
     describedTables: 5,
     describedColumns: 50,
+    ownedTables: 8,
     classifiedColumns: 100,
     columnsWithOrigin: 20,
     references: 12,

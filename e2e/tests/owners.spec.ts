@@ -1,8 +1,20 @@
-import { apiLogin, bearer, createOwner, deleteOwner, schemaOf, seedShop, tableOf } from "./catalog";
-import { cardOf, createUserViaUi, deleteUserRow, expect, login, pickOption, readyFormDialog, test, waitForApi } from "./helpers";
+import { annotate, apiLogin, bearer, createOwner, deleteOwner, schemaOf, seedShop, tableOf } from "./catalog";
+import {
+  badgeIn,
+  cardOf,
+  createUserViaUi,
+  deleteUserRow,
+  expect,
+  login,
+  openFilters,
+  pickOption,
+  readyFormDialog,
+  test,
+  waitForApi,
+} from "./helpers";
 
-// Owns: throwaway owners (key e2e-own-…), in the second journey one throwaway regular user, and in the third one throwaway
-// database (e2e-owned-…) with a source schema of its own. Other owners are only read.
+// Owns: throwaway owners (key e2e-own-…), in the second journey one throwaway regular user, and in the third and fourth one throwaway
+// database each (e2e-owned-…, e2e-ownerfind-…) with a source schema of its own. Other owners are only read.
 
 test("an administrator adds an owner, edits it and deletes it", async ({ page }) => {
   const stamp = Date.now().toString(36);
@@ -178,6 +190,105 @@ test("an owner set on a schema shows on its table as inherited, the table gets i
     await expect(metadata.getByText(schemaOwner.name)).toBeVisible();
     await expect(metadata.getByText(/^Inherited from schema/)).toBeVisible();
     await expect(metadata.getByText(tableOwner.name)).toHaveCount(0);
+  } finally {
+    await shop.cleanup();
+    for (const owner of ownerIds) await deleteOwner(owner.id);
+  }
+});
+
+test("tables are found by the owner they inherit or by having none, owners are set on several at once, and a query finds tables nobody answers for", async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now().toString(36);
+  const schemaOwner = { key: `e2e-own-find-schema-${stamp}`, name: `E2E find schema owner ${stamp}` };
+  const tableOwner = { key: `e2e-own-find-table-${stamp}`, name: `E2E find table owner ${stamp}` };
+  const token = await apiLogin(request);
+  const ownerIds = [await createOwner(request, token, schemaOwner), await createOwner(request, token, tableOwner)];
+  const shop = await seedShop(request, "ownerfind");
+  try {
+    const schema = await schemaOf(request, shop);
+    await login(page);
+
+    // Nobody answers for any table of the database yet.
+    await page.goto("/tables");
+    await openFilters(page);
+    await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), shop.name, { type: true });
+    await pickOption(page, page.getByRole("combobox", { name: "Owner", exact: true }), "Without an owner");
+    const tables = page.getByRole("table", { name: "Tables" });
+    await expect(tables.getByRole("row")).toHaveCount(1 + 6);
+
+    // The query language asks the same, and the example for it is in the reference.
+    await page.goto("/query");
+    const editor = page.getByRole("textbox", { name: "Catalog query", exact: true });
+    await page.getByRole("button", { name: "Language reference" }).click();
+    await page.getByRole("button", { name: /^Tables nobody answers for/ }).click();
+    await expect(editor).toContainText("t.owner IS NULL");
+    const asked = `MATCH (t:Table) WHERE t.database = '${shop.name}' AND t.owner IS NULL RETURN t`;
+    await editor.fill(asked);
+    const [unowned] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/query" }),
+      page.getByRole("button", { name: "Run", exact: true }).click(),
+    ]);
+    expect(unowned.status()).toBe(200);
+    const results = page.getByRole("table", { name: "Query results" });
+    await expect(results.getByRole("row")).toHaveCount(1 + 6);
+
+    // An owner on the schema reaches every table: none is without one now, and each shows it as inherited.
+    await annotate(request, token, schema, { ownerId: ownerIds[0].id });
+    await page.goto("/tables");
+    await expect(page.getByRole("combobox", { name: "Owner", exact: true })).toHaveValue("Without an owner");
+    await expect(page.getByText("No tables match these filters.")).toBeVisible();
+    await pickOption(page, page.getByRole("combobox", { name: "Owner", exact: true }), schemaOwner.name);
+    await expect(tables.getByRole("row")).toHaveCount(1 + 6);
+    const customers = tables.getByRole("row", { name: /customers/ });
+    await expect(badgeIn(customers, schemaOwner.name)).toHaveAttribute("data-variant", "outline");
+    await expect(customers).toContainText("Inherited from schema");
+
+    // Two tables get an owner of their own in one step; the nearest owner replaces the schema's.
+    await tables.getByRole("checkbox", { name: "Select customers", exact: true }).check();
+    await tables.getByRole("checkbox", { name: "Select orders", exact: true }).check();
+    const bar = page.getByRole("region", { name: "Bulk actions" });
+    await bar.getByRole("button", { name: "Set the owner" }).click();
+    const dialog = page.getByRole("dialog", { name: "Set the owner" });
+    await expect(dialog).toContainText("This changes 2 assets.");
+    await pickOption(page, dialog.getByRole("combobox", { name: "Owner", exact: true }), tableOwner.name);
+    const [bulk] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/assets/metadata" }),
+      dialog.getByRole("button", { name: "Apply" }).click(),
+    ]);
+    expect(bulk.status()).toBe(200);
+    await expect(page.getByText("Assets updated")).toBeVisible();
+    await expect(bar).toHaveCount(0);
+    await expect(tables.getByRole("row")).toHaveCount(1 + 4);
+    await pickOption(page, page.getByRole("combobox", { name: "Owner", exact: true }), tableOwner.name);
+    await expect(tables.getByRole("row")).toHaveCount(1 + 2);
+    await expect(badgeIn(tables.getByRole("row", { name: /customers/ }), tableOwner.name)).toHaveCount(0);
+    await expect(tables.getByRole("row", { name: /customers/ })).toContainText(tableOwner.name);
+
+    // Without an owner of its own, a table goes back to the schema's.
+    await tables.getByRole("checkbox", { name: "Select customers", exact: true }).check();
+    await bar.getByRole("button", { name: "Set the owner" }).click();
+    const clearing = page.getByRole("dialog", { name: "Set the owner" });
+    await pickOption(page, clearing.getByRole("combobox", { name: "Owner", exact: true }), "No owner of its own");
+    await clearing.getByRole("button", { name: "Apply" }).click();
+    await expect(tables.getByRole("row")).toHaveCount(1 + 1);
+    await pickOption(page, page.getByRole("combobox", { name: "Owner", exact: true }), schemaOwner.name);
+    await expect(tables.getByRole("row")).toHaveCount(1 + 5);
+
+    // Columns have no owner of their own, so a list of them offers none to set.
+    await page.goto("/columns");
+    await openFilters(page);
+    await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), shop.name, { type: true });
+    await page.getByRole("table", { name: "Columns" }).getByRole("checkbox", { name: "Select email", exact: true }).check();
+    await expect(page.getByRole("region", { name: "Bulk actions" }).getByRole("button", { name: "Set origin" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Set the owner" })).toHaveCount(0);
+
+    // The query now finds nothing that is without an owner.
+    await page.goto("/query");
+    await editor.fill(asked);
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByText("No asset matches this query.")).toBeVisible();
   } finally {
     await shop.cleanup();
     for (const owner of ownerIds) await deleteOwner(owner.id);

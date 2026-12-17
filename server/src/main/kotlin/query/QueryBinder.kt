@@ -47,7 +47,7 @@ internal class BoundQuery(val block: BoundBlock, val returned: List<BoundNode>, 
  * Gives a parsed query its meaning: which variable is which kind of asset, which link a relationship is, whether every property
  * exists and every comparison makes sense. Reports everything it finds wrong, in source order; [bind] answers null then.
  */
-internal class QueryBinder(private val classificationKeys: List<String>) {
+internal class QueryBinder(private val classificationKeys: List<String>, private val ownerKeys: List<String>) {
     private val found = mutableListOf<QueryDiagnostic>()
     private var aliases = 0
 
@@ -338,8 +338,12 @@ internal class QueryBinder(private val classificationKeys: List<String>) {
             ordered && left.type == PropertyType.BOOLEAN ->
                 report(QueryCode.TYPE_MISMATCH, expr.span, "${expr.op.sql} compares numbers or text")
             else -> {
-                (expr.right as? Operand.Value)?.let { checkValue(left.property, it.literal.value, it.span) }
-                (expr.left as? Operand.Value)?.let { checkValue(right.property, it.literal.value, it.span) }
+                // An owner's key is text with an order, so a range may start at a key nobody has.
+                fun check(property: QueryProperty?, value: Operand.Value) {
+                    if (!ordered || property?.ofOwners != true) checkValue(property, value.literal.value, value.span)
+                }
+                (expr.right as? Operand.Value)?.let { check(left.property, it) }
+                (expr.left as? Operand.Value)?.let { check(right.property, it) }
             }
         }
     }
@@ -390,12 +394,18 @@ internal class QueryBinder(private val classificationKeys: List<String>) {
 
     /** A value a closed property can never have would silently match nothing. */
     private fun checkValue(property: QueryProperty?, value: JsonElement, span: Span) {
+        if (property?.ofOwners == true) return checkOwner((value as JsonPrimitive).content, span)
         val known = property?.values ?: return
         val text = (value as JsonPrimitive).content
         if (text !in known) {
             val hint = didYouMean(text, known).ifEmpty { ". It is one of ${known.joinToString()}" }
             report(QueryCode.UNKNOWN_VALUE, span, "`${property.name}` is never '$text'$hint")
         }
+    }
+
+    /** As a classification's key: one no owner has is a typo, not an empty answer. */
+    private fun checkOwner(key: String, span: Span) {
+        if (key !in ownerKeys) report(QueryCode.UNKNOWN_VALUE, span, "There is no owner '$key'${didYouMean(key, ownerKeys)}")
     }
 
     private fun reportTypes(span: Span, expected: PropertyType?, actual: PropertyType?) {

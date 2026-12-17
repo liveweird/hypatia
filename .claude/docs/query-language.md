@@ -28,6 +28,10 @@ comparison = operand (= <> < <= > >= =~ CONTAINS "STARTS WITH" "ENDS WITH" IN) o
   (no direction: an arrow on it changes nothing). Case does not matter for either, nor for keywords.
 - **Properties** are exact. A label that is left out is inferred from the relationships; a property only some of the possible labels have
   is null on the others.
+- `owner` is the key of the owner in effect (the asset's own, else the nearest above it; a column has its table's) and `ownOwner` the key of
+  its own (not on a column); both are text, null when there is none. As a classification's, a key no owner has is a typo (`UNKNOWN_VALUE`) in
+  `=`, `<>`, `IN` and a node's `{owner: …}`, not in a range (`<`, `>=`, …), `STARTS WITH` or `=~`. The vocabulary lists the live keys as the `values` of both, for the
+  editor's completion and the query builder (up to 500, as the owners are); `describe_query_language` leaves them out.
 - `classifications` holds the effective keys, `ownClassifications` the asset's own, `allowedValues` what an enumeration
   allows (of a long one, only the part that is kept). On a list, `'x' IN list` asks for one, a text operator
   asks whether any item fits, and `IS NULL` whether it is empty.

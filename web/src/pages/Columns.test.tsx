@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import Columns from "./Columns";
-import { column, page } from "../test/assetFixtures";
+import { column, inheritedOwner, ownerEntry, page } from "../test/assetFixtures";
 import { classificationRef } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch } from "../test/http";
 import { renderWithProviders } from "../test/render";
@@ -15,13 +15,21 @@ function setup() {
         jsonResponse(
           200,
           page([
-            column({ inPrimaryKey: true, inIndex: true, nullable: false, origin: "MANUAL_INPUT", classifications: [classificationRef()] }),
+            column({
+              inPrimaryKey: true,
+              inIndex: true,
+              nullable: false,
+              origin: "MANUAL_INPUT",
+              classifications: [classificationRef()],
+              inheritedOwner: inheritedOwner(),
+            }),
             column({ id: 21, name: "note", dataType: "text", byteLength: null, nullable: null, comment: "Free text" }),
           ]),
         ),
     },
     { match: "/api/v1/databases", respond: { status: 200, body: page([]) } },
     { match: "/api/v1/classifications", respond: { status: 200, body: { items: [] } } },
+    { match: "/api/v1/owners", respond: { status: 200, body: { items: [ownerEntry()] } } },
   ]);
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
@@ -53,6 +61,23 @@ describe("Columns page", () => {
     expect(within(row).getByText("Manual input")).toBeInTheDocument();
     expect(within(screen.getByText("note").closest("tr")!).getByText("Free text")).toBeInTheDocument();
     expect(lastParams(fetchMock).get("kind")).toBe("COLUMN");
+  });
+
+  test("columns show no owner column and offer no owner to set, but can be filtered by one", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup();
+    renderWithProviders(<Columns />, { route: "/columns" });
+    await screen.findByText("email");
+    expect(screen.queryByRole("columnheader", { name: "Owner" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Payments squad")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Select email" }));
+    expect(screen.getByRole("button", { name: "Set origin" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Set the owner" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Filters/ }));
+    await user.click(screen.getByRole("combobox", { name: "Owner" }));
+    await user.click(await screen.findByRole("option", { name: "Payments squad" }));
+    await waitFor(() => expect(lastParams(fetchMock).getAll("owner")).toEqual(["payments"]));
   });
 
   test("an empty list says there are no columns yet, and with a filter set that nothing matches it", async () => {

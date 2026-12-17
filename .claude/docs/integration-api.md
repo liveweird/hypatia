@@ -84,7 +84,7 @@ Paths name an asset from its database down (`shop.sales.customers.email`; a name
 | `search_assets` | read | schemas, tables or columns by words and by what is known about them (the asset list's filters) |
 | `get_asset` | read | one asset with its keys, links, classifications, children (at most 500 listed), and apart from them the key's own waiting suggestions about it (`suggestions`, at most 20, `suggestionsTruncated`) and how many of other keys' (`suggestionsOfOthers`) |
 | `run_query` | read | a read-only graph query over the metadata, paged |
-| `describe_query_language` | read | the labels, properties, relationships, syntax and examples `run_query` accepts |
+| `describe_query_language` | read | the labels, properties, relationships, syntax and examples `run_query` accepts (`owner` and `ownOwner` are in it; the keys of the owners are not, as the classification keys are) |
 | `list_duplicate_candidates` | read | groups of same-named, same-typed columns, as long as one of them is not linked to another |
 | `list_suggestions` | read | the key's OWN suggestions, waiting (default), approved or rejected, newest first, paged; `within` narrows by place. Empty for a `read` or `trusted` key |
 | `annotate_assets` | write | set description, origin, classifications of up to 100 assets; all or none. A `write` key suggests, a `trusted` key applies |

@@ -12,7 +12,7 @@ import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import SyncRunBadge from "../components/SyncRunBadge";
 import TimeAgo from "../components/TimeAgo";
-import { clearFilters, presetClassification } from "../hooks/useAssetFilters";
+import { clearFilters, presetClassification, presetNoOwner } from "../hooks/useAssetFilters";
 import { usePendingSuggestionCount } from "../hooks/usePendingSuggestionCount";
 import { showWaitingSuggestions } from "../hooks/useSuggestionFilters";
 import { loadErrorMessage } from "../utils/saveError";
@@ -165,11 +165,17 @@ function OverviewBody({ data }: { data: Overview }) {
         <Paper withBorder p="md" radius="md">
           <Stack gap="sm">
             <Share label={t("home.progress.describedTables")} done={data.describedTables} total={data.counts.tables} />
+            <Share label={t("home.progress.ownedTables")} done={data.ownedTables} total={data.counts.tables} />
             <Share label={t("home.progress.describedColumns")} done={data.describedColumns} total={data.counts.columns} />
             <Share label={t("home.progress.classifiedColumns")} done={data.classifiedColumns} total={data.counts.columns} />
             <Share label={t("home.progress.originColumns")} done={data.columnsWithOrigin} total={data.counts.columns} />
           </Stack>
         </Paper>
+        {data.ownedTables < data.counts.tables && (
+          <Anchor component={RouterLink} to="/tables" size="sm" onClick={() => presetNoOwner("tables")}>
+            {t("home.progress.withoutOwner", { formatted: (data.counts.tables - data.ownedTables).toLocaleString(i18n.language) })}
+          </Anchor>
+        )}
         {data.removed > 0 && (
           <Text size="sm" c="dimmed">
             {t("home.removed", { count: data.removed, total: data.removed.toLocaleString(i18n.language) })}

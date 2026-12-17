@@ -1,10 +1,9 @@
 import { useRef } from "react";
 import { Alert, Anchor, Loader, Select, Stack, Text } from "@mantine/core";
-import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import type { Asset } from "../api/assets";
-import { OWNERS_KEY, listOwners } from "../api/owners";
+import { useOwners } from "../hooks/useOwners";
 import { loadErrorMessage } from "../utils/saveError";
 
 const WRAP = { overflowWrap: "anywhere" } as const;
@@ -47,13 +46,23 @@ export function AssetOwnerView({ asset }: { asset: Asset }) {
   );
 }
 
+/** What a picker of owners says beneath itself when the list could not be read. */
+export function OwnersLoadFailed({ error }: { error: unknown }) {
+  const { t } = useTranslation();
+  return (
+    <Alert color="red" variant="light" title={t("assets.owner.loadFailed")}>
+      {loadErrorMessage(error, t)}
+    </Alert>
+  );
+}
+
 /**
  * The owner of a database, schema or table, picked from the list. It loads like the classification picker does: disabled with a
  * loader until the list is there, the asset's own owner named meanwhile, an error beneath when it cannot be read.
  */
 export function AssetOwnerSelect({ asset, value, onChange }: { asset: Asset; value: string | null; onChange: (id: string | null) => void }) {
   const { t } = useTranslation();
-  const owners = useQuery({ queryKey: OWNERS_KEY, queryFn: listOwners });
+  const owners = useOwners();
   const inherited = asset.inheritedOwner;
   const field = useRef<HTMLInputElement>(null);
   return (
@@ -75,11 +84,7 @@ export function AssetOwnerSelect({ asset, value, onChange }: { asset: Asset; val
         onClear={() => field.current?.focus()}
         clearButtonProps={{ "aria-label": t("assets.owner.clear"), tabIndex: 0, "aria-hidden": false }}
       />
-      {owners.isError && (
-        <Alert color="red" variant="light" title={t("assets.owner.loadFailed")}>
-          {loadErrorMessage(owners.error, t)}
-        </Alert>
-      )}
+      {owners.isError && <OwnersLoadFailed error={owners.error} />}
     </>
   );
 }

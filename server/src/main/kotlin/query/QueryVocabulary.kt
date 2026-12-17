@@ -7,6 +7,7 @@ import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.TableType
+import ch.nokillswit.catalog.ownerInEffect
 
 /*
  * What a query may name: labels, relationships and properties, each property with its type and the SQL that reads it. One
@@ -15,7 +16,8 @@ import ch.nokillswit.catalog.TableType
 
 /**
  * [sql] reads the property from the row the alias names. [values] are the only ones it can have, when they are few and fixed. [items]
- * is for a list that is not one of classifications: the rows to look through, each with its text in `v.item`.
+ * is for a list that is not one of classifications: the rows to look through, each with its text in `v.item`. [ofOwners] is a text
+ * that holds the key of an owner: the keys are the live ones, as a classification's, and not a fixed vocabulary.
  */
 internal class QueryProperty(
     val name: String,
@@ -23,6 +25,7 @@ internal class QueryProperty(
     val description: String,
     val values: List<String>? = null,
     val items: ((alias: String) -> String)? = null,
+    val ofOwners: Boolean = false,
     val sql: (alias: String) -> String,
 )
 
@@ -48,6 +51,17 @@ internal const val CLASSIFICATIONS = "classifications"
 /** Only the classifications put on the asset itself. */
 internal const val OWN_CLASSIFICATIONS = "ownClassifications"
 
+/** The owner in effect: the asset's own, else the nearest above it. */
+private const val OWNER = "owner"
+
+/** The owner of the asset itself. */
+internal const val OWN_OWNER = "ownOwner"
+
+/** The owner an asset has itself: its key, or null. */
+private val OWN_OWNER_PROPERTY = QueryProperty(
+    OWN_OWNER, PropertyType.STRING, "Key of the owner put on the asset itself; a column has none.", ofOwners = true,
+) { "(SELECT o.key FROM owners o WHERE o.id = $it.owner_id)" }
+
 private fun classificationList(name: String, description: String) = QueryProperty(name, PropertyType.LIST, description) {
     error("A list is read through its IN condition")
 }
@@ -66,6 +80,10 @@ private val EVERY_ASSET = listOf(
         "Keys of its classifications: its own, inherited ones and, for a table, its columns'. A text operator asks whether any key fits.",
     ),
     classificationList(OWN_CLASSIFICATIONS, "Keys of the classifications put on the asset itself."),
+    QueryProperty(
+        OWNER, PropertyType.STRING, "Key of the owner in effect: the asset's own, else the nearest above it. A column has its table's.",
+        ofOwners = true,
+    ) { "(SELECT o.key FROM owners o WHERE o.id = ${ownerInEffect(it)})" },
 )
 private val ENGINE =
     text("engine", "Database engine.", names<DatabaseEngine>()) { "(SELECT b.engine FROM databases b WHERE b.id = $it.database_id)" }
@@ -75,15 +93,18 @@ private val TABLE = text("table", "Name of its table.") { "(SELECT b.name FROM a
 
 private val PROPERTIES: Map<AssetKind, List<QueryProperty>> = mapOf(
     AssetKind.DATABASE to EVERY_ASSET + listOf(
+        OWN_OWNER_PROPERTY,
         ENGINE,
         children("schemaCount", "Number of schemas."),
     ),
     AssetKind.SCHEMA to EVERY_ASSET + listOf(
+        OWN_OWNER_PROPERTY,
         DATABASE,
         ENGINE,
         children("tableCount", "Number of tables and views."),
     ),
     AssetKind.TABLE to EVERY_ASSET + listOf(
+        OWN_OWNER_PROPERTY,
         DATABASE,
         ENGINE,
         SCHEMA,
@@ -130,7 +151,9 @@ internal fun property(kinds: Set<AssetKind>, name: String): QueryProperty? {
     val having = kinds.filter { kind -> PROPERTIES.getValue(kind).any { it.name == name } }
     val property = having.firstOrNull()?.let(PROPERTIES::getValue)?.first { it.name == name } ?: return null
     if (having.size == kinds.size) return property
-    return QueryProperty(property.name, property.type, property.description, property.values, property.items) { alias ->
+    return QueryProperty(
+        property.name, property.type, property.description, property.values, property.items, property.ofOwners,
+    ) { alias ->
         "CASE WHEN $alias.kind IN (${having.joinToString { "'$it'" }}) THEN ${property.sql(alias)} END"
     }
 }
@@ -185,14 +208,24 @@ internal val EXAMPLES: List<QueryExample> = listOf(
         "undescribed",
         "MATCH (s:Schema)-[:HAS]->(t:Table)\nWHERE s.name = 'public' AND t.description IS NULL\nRETURN t\nLIMIT 100",
     ),
+    QueryExample("unowned", "MATCH (t:Table)\nWHERE t.owner IS NULL\nRETURN t"),
 )
 
-private fun QueryProperty.toResponse(classificationKeys: List<String>) =
-    QueryPropertyResponse(name, type, description, if (type == PropertyType.LIST && items == null) classificationKeys else values)
+private fun QueryProperty.toResponse(classificationKeys: List<String>, ownerKeys: List<String>?) = QueryPropertyResponse(
+    name,
+    type,
+    description,
+    when {
+        type == PropertyType.LIST && items == null -> classificationKeys
+        ofOwners -> ownerKeys
+        else -> values
+    },
+)
 
-internal fun vocabulary(classificationKeys: List<String>) = QueryVocabularyResponse(
+/** [ownerKeys] null leaves the keys of the owners out, as the description an agent reads does: up to 500 of them. */
+internal fun vocabulary(classificationKeys: List<String>, ownerKeys: List<String>?) = QueryVocabularyResponse(
     labels = AssetKind.entries.map { kind ->
-        QueryLabelResponse(label(kind), kind, PROPERTIES.getValue(kind).map { it.toResponse(classificationKeys) })
+        QueryLabelResponse(label(kind), kind, PROPERTIES.getValue(kind).map { it.toResponse(classificationKeys, ownerKeys) })
     },
     relationships = listOf(
         QueryRelationshipResponse(HAS, "Contains: a database its schemas, a schema its tables, a table its columns.", emptyList()),
@@ -202,7 +235,7 @@ internal fun vocabulary(classificationKeys: List<String>) = QueryVocabularyRespo
             LinkKind.DERIVED_FROM -> "Gets its data from: from the copy or result to its source."
             LinkKind.DUPLICATES -> "Holds the same data as; has no direction."
         }
-        QueryRelationshipResponse(kind.name, description, LINK_PROPERTIES.map { it.toResponse(classificationKeys) })
+        QueryRelationshipResponse(kind.name, description, LINK_PROPERTIES.map { it.toResponse(classificationKeys, ownerKeys) })
     },
     examples = EXAMPLES,
 )

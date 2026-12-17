@@ -219,7 +219,7 @@ export interface paths {
         };
         /**
          * List schemas, tables or columns
-         * @description A page of one kind of asset, filtered. All filters combine with AND; a repeated `classification` means any
+         * @description A page of one kind of asset, filtered. All filters combine with AND; a repeated `classification` or `owner` means any
          *     of them. Sortable: `id`, `name`, `path`, `position`, `rowEstimate`, `dataType`, `byteLength`, `annotatedAt`;
          *     by `path` by default.
          */
@@ -243,8 +243,9 @@ export interface paths {
         put?: never;
         /**
          * Classify many assets at once
-         * @description Any authenticated user. Adds and removes classifications and, when given, sets the origin on up to 500
-         *     assets in one transaction. Assets that already match are counted as unchanged.
+         * @description Any authenticated user. Adds and removes classifications and, when given, sets the origin and the owner on up to 500
+         *     assets in one transaction. Assets that already match are counted as unchanged. `ownerId` and `clearOwner` together are
+         *     `400`, and so is `ownerId` among columns, which have no owner of their own; clearing the owner of a column changes nothing.
          */
         post: operations["bulkUpdateAssetMetadata"];
         delete?: never;
@@ -2033,6 +2034,13 @@ export interface components {
             removeClassificationIds?: number[];
             /** @description Absent leaves the origin alone. */
             origin?: components["schemas"]["DataOriginOrNull"];
+            /**
+             * Format: int32
+             * @description Sets this owner on a database, schema or table; absent or null leaves the owner alone.
+             */
+            ownerId?: number | null;
+            /** @description Takes away the own owner of each asset, so that it inherits again; false by default. Not with `ownerId`. */
+            clearOwner?: boolean;
         };
         AssetBulkMetadataResponse: {
             changed: number;
@@ -2202,6 +2210,8 @@ export interface components {
             childCount: number;
             /** @description Own, inherited and, for a table, its columns'. */
             classifications: components["schemas"]["ClassificationRef"][];
+            /** @description The owner in effect: its own, else the nearest above it. */
+            owner: components["schemas"]["OwnerRef"] | null;
         };
         GraphEdge: {
             /** Format: int32 */
@@ -2261,7 +2271,7 @@ export interface components {
             /** @enum {string} */
             type: "STRING" | "NUMBER" | "BOOLEAN" | "LIST";
             description: string;
-            /** @description The only values it can take, if they are few. */
+            /** @description The only values it can take, if they are few; for the classification lists and the owner properties the keys that exist. */
             values: string[] | null;
         };
         QueryLabel: {
@@ -2505,6 +2515,8 @@ export interface components {
             counts: components["schemas"]["AssetCounts"];
             describedTables: number;
             describedColumns: number;
+            /** @description Active tables with an owner in effect. */
+            ownedTables: number;
             /** @description Columns with a classification, their own or inherited. */
             classifiedColumns: number;
             columnsWithOrigin: number;
@@ -2831,6 +2843,13 @@ export interface components {
         ClassificationFilter: string[];
         /** @description Only assets with no classification, neither their own, inherited, nor (for a table) its columns'. */
         UnclassifiedFilter: boolean;
+        /**
+         * @description Owner keys, any of them. An asset matches by the owner in effect: its own, else the nearest above it (table, schema,
+         *     database), which replaces the ones further up; a column has its table's. A key no owner has matches nothing.
+         */
+        OwnerFilter: string[];
+        /** @description Only assets with no owner in effect. With `owner` nothing matches. */
+        UnownedFilter: boolean;
         /** @description The asset's own origin; a table also matches by its columns'. */
         OriginFilter: components["schemas"]["DataOrigin"];
         /** @description Whether the asset has a description (Hypatia's own, or a comment in the database). */
@@ -3216,6 +3235,13 @@ export interface operations {
                 classification?: components["parameters"]["ClassificationFilter"];
                 /** @description Only assets with no classification, neither their own, inherited, nor (for a table) its columns'. */
                 unclassified?: components["parameters"]["UnclassifiedFilter"];
+                /**
+                 * @description Owner keys, any of them. An asset matches by the owner in effect: its own, else the nearest above it (table, schema,
+                 *     database), which replaces the ones further up; a column has its table's. A key no owner has matches nothing.
+                 */
+                owner?: components["parameters"]["OwnerFilter"];
+                /** @description Only assets with no owner in effect. With `owner` nothing matches. */
+                unowned?: components["parameters"]["UnownedFilter"];
                 /** @description The asset's own origin; a table also matches by its columns'. */
                 origin?: components["parameters"]["OriginFilter"];
                 /** @description Whether the asset has a description (Hypatia's own, or a comment in the database). */
@@ -3864,6 +3890,13 @@ export interface operations {
                 classification?: components["parameters"]["ClassificationFilter"];
                 /** @description Only assets with no classification, neither their own, inherited, nor (for a table) its columns'. */
                 unclassified?: components["parameters"]["UnclassifiedFilter"];
+                /**
+                 * @description Owner keys, any of them. An asset matches by the owner in effect: its own, else the nearest above it (table, schema,
+                 *     database), which replaces the ones further up; a column has its table's. A key no owner has matches nothing.
+                 */
+                owner?: components["parameters"]["OwnerFilter"];
+                /** @description Only assets with no owner in effect. With `owner` nothing matches. */
+                unowned?: components["parameters"]["UnownedFilter"];
                 /** @description The asset's own origin; a table also matches by its columns'. */
                 origin?: components["parameters"]["OriginFilter"];
                 /** @description Whether the asset has a description (Hypatia's own, or a comment in the database). */

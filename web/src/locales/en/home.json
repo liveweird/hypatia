@@ -21,7 +21,9 @@
     "describedTables": "Tables with a description",
     "describedColumns": "Columns with a description",
     "classifiedColumns": "Columns with a classification",
-    "originColumns": "Columns with an origin"
+    "originColumns": "Columns with an origin",
+    "ownedTables": "Tables with an owner",
+    "withoutOwner": "Tables without an owner: {{formatted}}"
   },
   "share": "{{done}} of {{total}} ({{percent}}%)",
   "removed_one": "{{total}} table or column is gone from its database but keeps its metadata.",

@@ -19,6 +19,7 @@ export function graphNode(overrides: Partial<GraphNode> = {}): GraphNode {
     dataType: null,
     childCount: 3,
     classifications: [],
+    owner: null,
     ...overrides,
   };
 }

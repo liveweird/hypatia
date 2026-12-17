@@ -7,6 +7,7 @@ import AssetName from "./AssetName";
 import ClassificationBadges from "./ClassificationBadges";
 import DataTable from "./DataTable";
 import EmptyState from "./EmptyState";
+import HintedBadge from "./HintedBadge";
 import KeyMarks from "./KeyMarks";
 import SortHeader, { type SortDir } from "./SortHeader";
 import TableLoadingRow from "./TableLoadingRow";
@@ -25,6 +26,17 @@ export type AssetSelection = {
   onToggle: (id: number) => void;
   onTogglePage: (ids: number[], select: boolean) => void;
 };
+
+/** The owner in effect: the asset's own as plain text, an inherited one outlined and saying where it comes from, as classifications do. */
+function OwnerCell({ asset }: { asset: Asset }) {
+  const { t } = useTranslation();
+  if (asset.owner) return <Text size="sm">{asset.owner.name}</Text>;
+  const inherited = asset.inheritedOwner;
+  if (!inherited) return <Text size="sm">—</Text>;
+  const kind = t(`catalog.kind.${inherited.from.kind}`).toLowerCase();
+  const hint = `${t("assets.owner.inheritedFrom", { kind })} ${inherited.from.name}`;
+  return <HintedBadge color="gray" variant="outline" size="sm" label={inherited.owner.name} hint={hint} tabStop={false} />;
+}
 
 /**
  * The one table of tables or columns: the Tables and Columns pages, and the column list of a table's own page, differ only
@@ -60,13 +72,13 @@ export default function AssetsTable({
     ) : (
       <Table.Th>{text}</Table.Th>
     );
-  const columnCount = (selection ? 1 : 0) + (showPlace ? 1 : 0) + (isColumns ? 8 : 6);
+  const columnCount = (selection ? 1 : 0) + (showPlace ? 1 : 0) + (isColumns ? 8 : 7);
   const pageIds = (rows ?? []).map((row) => row.id);
   const selectedOnPage = selection ? pageIds.filter((id) => selection.ids.has(id)).length : 0;
   const number = (value: number | null) => (value === null ? "—" : value.toLocaleString(i18n.language));
 
   return (
-    <Table.ScrollContainer minWidth={isColumns ? 1200 : 1000}>
+    <Table.ScrollContainer minWidth={isColumns ? 1200 : 1150}>
       <DataTable label={label}>
         <Table.Thead>
           <Table.Tr>
@@ -98,6 +110,7 @@ export default function AssetsTable({
               </>
             )}
             <Table.Th>{t("assets.field.classifications")}</Table.Th>
+            {!isColumns && <Table.Th>{t("assets.field.owner")}</Table.Th>}
             {isColumns && <Table.Th>{t("assets.field.origin")}</Table.Th>}
             <Table.Th miw={200}>{t("assets.field.description")}</Table.Th>
           </Table.Tr>
@@ -167,6 +180,11 @@ export default function AssetsTable({
                     tabStops={false}
                   />
                 </Table.Td>
+                {!isColumns && (
+                  <Table.Td>
+                    <OwnerCell asset={row} />
+                  </Table.Td>
+                )}
                 {isColumns && (
                   <Table.Td>
                     <Text size="sm">{row.origin ? t(`catalog.origin.${row.origin}`) : "—"}</Text>

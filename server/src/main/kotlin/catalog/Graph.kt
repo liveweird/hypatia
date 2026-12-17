@@ -39,6 +39,8 @@ data class GraphNode(
     val dataType: String?,
     val childCount: Int,
     val classifications: List<ClassificationRef>,
+    /** The owner in effect. */
+    val owner: OwnerRef?,
 )
 
 @Serializable
@@ -195,4 +197,5 @@ private fun AssetResponse.toNode() = GraphNode(
     dataType = dataType,
     childCount = childCount,
     classifications = (classifications + inheritedClassifications + columnClassifications).distinctBy { it.id },
+    owner = owner ?: inheritedOwner?.owner,
 )

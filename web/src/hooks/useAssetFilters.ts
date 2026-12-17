@@ -11,6 +11,13 @@ import { isFilterText, isOneOfOrNull, isStringArray, removeStored, useStoredStat
 
 const isIdOrNull = (value: unknown): value is number | null => value === null || Number.isInteger(value);
 
+/** The owner filter's choice that stands for "without an owner": an owner's key never has an underscore. */
+export const NO_OWNER = "_none";
+
+// A key, as long as the server accepts one.
+const isOwnerChoice = (value: unknown): value is string | null =>
+  value === null || (typeof value === "string" && value !== "" && value.length <= 63);
+
 /** For a link to a list that should open unfiltered (an overview tile showing its total): forgets the view's remembered filters. */
 export function clearFilters(settingsKey: string) {
   removeStored(`${settingsKey}.filter.`);
@@ -20,6 +27,12 @@ export function clearFilters(settingsKey: string) {
 export function presetClassification(settingsKey: string, classificationKey: string) {
   clearFilters(settingsKey);
   writeStoredJson(`${settingsKey}.filter.classification`, [classificationKey]);
+}
+
+/** For a link to the tables nobody answers for: the page opens showing exactly those, whatever it was filtered by before. */
+export function presetNoOwner(settingsKey: string) {
+  clearFilters(settingsKey);
+  writeStoredJson(`${settingsKey}.filter.owner`, NO_OWNER);
 }
 
 /**
@@ -40,6 +53,8 @@ export function useAssetFilters(settingsKey: string) {
     null,
     isOneOfOrNull(["unclassified"]),
   );
+  // An owner's key, NO_OWNER, or null for any. A key whose owner is gone stays until it is cleared: the panel shows it.
+  const [owner, setOwner] = useStoredState<string | null>(`${settingsKey}.filter.owner`, null, isOwnerChoice);
   const [origin, setOrigin] = useStoredState<DataOrigin | null>(
     `${settingsKey}.filter.origin`,
     null,
@@ -64,17 +79,20 @@ export function useAssetFilters(settingsKey: string) {
       schemaId: schemaId ?? undefined,
       classification: coverage === null && classification.length > 0 ? classification : undefined,
       unclassified: coverage === "unclassified" ? true : undefined,
+      owner: owner !== null && owner !== NO_OWNER ? [owner] : undefined,
+      unowned: owner === NO_OWNER ? true : undefined,
       origin: origin ?? undefined,
       described: described === null ? undefined : described === "yes",
       tableType: tableType ?? undefined,
     }),
-    [debouncedQ, databaseId, schemaId, classification, coverage, origin, described, tableType],
+    [debouncedQ, databaseId, schemaId, classification, coverage, owner, origin, described, tableType],
   );
   const activeCount = [
     q.trim() !== "",
     databaseId !== null,
     schemaId !== null,
     coverage !== null || classification.length > 0,
+    owner !== null,
     origin !== null,
     described !== null,
     tableType !== null,
@@ -97,6 +115,8 @@ export function useAssetFilters(settingsKey: string) {
     setClassification,
     coverage,
     setCoverage,
+    owner,
+    setOwner,
     origin,
     setOrigin,
     described,
@@ -109,6 +129,7 @@ export function useAssetFilters(settingsKey: string) {
       setSchemaId(null);
       setClassification([]);
       setCoverage(null);
+      setOwner(null);
       setOrigin(null);
       setDescribed(null);
       setTableType(null);

@@ -195,7 +195,7 @@ describe("Owners page", () => {
     expect(screen.getByText("Retail tribe")).toBeInTheDocument();
   });
 
-  test("a deleted owner makes the cached assets stale, since their pages show the owner", async () => {
+  test("a deleted owner makes the cached assets, graph and query vocabulary stale, since they show or offer the owner", async () => {
     vi.stubGlobal(
       "fetch",
       mockFetch([
@@ -205,11 +205,16 @@ describe("Owners page", () => {
     );
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     queryClient.setQueryData(["assets", "detail", 10], { asset: { owner: { id: 1 } } });
+    // The graph's nodes name an owner, and the query vocabulary offers the owners' keys.
+    queryClient.setQueryData(["graph", "TABLE"], { nodes: [] });
+    queryClient.setQueryData(["queries", "vocabulary"], { labels: [] });
     const user = userEvent.setup();
     renderPage(queryClient);
     await user.click(await screen.findByRole("button", { name: "Delete Payments squad" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(queryClient.getQueryState(["assets", "detail", 10])?.isInvalidated).toBe(true));
+    expect(queryClient.getQueryState(["graph", "TABLE"])?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(["queries", "vocabulary"])?.isInvalidated).toBe(true);
   });
 
   test("closing the form returns the focus to the button that opened it, and a new opening starts fresh", async () => {

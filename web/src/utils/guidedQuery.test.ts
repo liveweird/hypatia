@@ -32,6 +32,7 @@ const PROPERTIES = [
   property("byteLength", "NUMBER"),
   property("primaryKey", "BOOLEAN"),
   property("classifications", "LIST", ["gdpr"]),
+  property("owner", "STRING", ["payments"]),
 ];
 const KINDS: AssetKind[] = ["DATABASE", "SCHEMA", "TABLE", "COLUMN"];
 const vocabulary: QueryVocabulary = {
@@ -51,6 +52,9 @@ describe("buildGuidedQuery", () => {
     [where("name", "endsWith", "x"), "a.name =~ '(?i).*x'"],
     [where("origin", "eq", "MANUAL_INPUT"), "a.origin = 'MANUAL_INPUT'"],
     [where("origin", "neq", "MANUAL_INPUT"), "(a.origin <> 'MANUAL_INPUT' OR a.origin IS NULL)"],
+    [where("owner", "eq", "payments"), "a.owner = 'payments'"],
+    [where("owner", "neq", "payments"), "(a.owner <> 'payments' OR a.owner IS NULL)"],
+    [where("owner", "isNull"), "a.owner IS NULL"],
     [where("name", "isNull"), "a.name IS NULL"],
     [where("name", "isNotNull", "ignored"), "a.name IS NOT NULL"],
     [where("byteLength", "lt", " 8 "), "a.byteLength < 8"],

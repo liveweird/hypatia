@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import { useLocation } from "react-router-dom";
 import Graph from "./Graph";
-import { page } from "../test/assetFixtures";
+import { ownerEntry, ownerRef, page } from "../test/assetFixtures";
 import { classification, classificationRef } from "../test/databaseFixtures";
 import { assetDetail, graph, graphEdge, graphNode } from "../test/graphFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
@@ -230,6 +230,21 @@ describe("Graph page", () => {
   });
 
   describe("focus", () => {
+    test("the owner filter narrows the request, Without an owner asks for unowned", async () => {
+      const fetchMock = setup([{ match: "/api/v1/owners", respond: { status: 200, body: { items: [ownerEntry()] } } }]);
+      renderGraph();
+      const user = userEvent.setup();
+      await screen.findByTestId("node:10");
+      await user.click(screen.getByRole("button", { name: /Filters/ }));
+      await user.click(screen.getByRole("combobox", { name: "Owner" }));
+      await user.click(await screen.findByRole("option", { name: "Payments squad" }));
+      await waitFor(() => expect(lastGraph(fetchMock).getAll("owner")).toEqual(["payments"]));
+      await user.click(screen.getByRole("combobox", { name: "Owner" }));
+      await user.click(await screen.findByRole("option", { name: "Without an owner" }));
+      await waitFor(() => expect(lastGraph(fetchMock).get("unowned")).toBe("true"));
+      expect(lastGraph(fetchMock).has("owner")).toBe(false);
+    });
+
     test("a focus from the address shows the neighbourhood, with a chip, a depth and no filters", async () => {
       const fetchMock = setup();
       localStorage.setItem("hypatia.viewSettings.graph.filter.q", JSON.stringify("ignored"));
@@ -303,6 +318,26 @@ describe("Graph page", () => {
       await waitFor(() => expect(location()).toBe("/graph?focusId=11"));
       await waitFor(() => expect(lastGraph(fetchMock).get("focusId")).toBe("11"));
       expect(screen.queryByRole("region", { name: /Details of/ })).not.toBeInTheDocument();
+    });
+
+    test("the panel names the owner in effect, or says there is none", async () => {
+      setup([
+        {
+          match: "/api/v1/graph",
+          respond: () =>
+            jsonResponse(
+              200,
+              graph({ nodes: [graphNode({ owner: ownerRef({ name: "Payments squad" }) }), graphNode({ id: 11, name: "customers" })] }),
+            ),
+        },
+      ]);
+      renderGraph();
+      const user = userEvent.setup();
+      await user.click(await screen.findByTestId("node:10"));
+      expect(within(screen.getByRole("region", { name: "Details of invoices" })).getByText("Owner: Payments squad")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Close details" }));
+      await user.click(screen.getByTestId("node:11"));
+      expect(within(screen.getByRole("region", { name: "Details of customers" })).getByText("No owner")).toBeInTheDocument();
     });
 
     test("closing it, or clicking the canvas, hides it", async () => {

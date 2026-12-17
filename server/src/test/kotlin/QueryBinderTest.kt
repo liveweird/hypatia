@@ -16,15 +16,16 @@ import kotlin.test.assertTrue
 class QueryBinderTest {
 
     private val keys = listOf("public", "internal", "gdpr-personal", "pci-dss-cardholder")
+    private val owners = listOf("payments-squad", "retail")
 
     private fun diagnostics(text: String): List<QueryDiagnostic> {
-        val binder = QueryBinder(keys)
+        val binder = QueryBinder(keys, owners)
         val bound = binder.bind(parseQuery(text))
         assertEquals(bound == null, binder.diagnostics.isNotEmpty(), "bound exactly when nothing was found: $text")
         return binder.diagnostics
     }
 
-    private fun bound(text: String): BoundQuery = QueryBinder(keys).bind(parseQuery(text)) ?: error("`$text` should bind")
+    private fun bound(text: String): BoundQuery = QueryBinder(keys, owners).bind(parseQuery(text)) ?: error("`$text` should bind")
 
     private fun codes(text: String) = diagnostics(text).map { it.code }
 
@@ -409,6 +410,32 @@ class QueryBinderTest {
         assertEquals("There is no classification 'zzzzzz'", single("MATCH (c:Column) WHERE 'zzzzzz' IN c.classifications RETURN c").message)
         bound("MATCH (c:Column) WHERE 'gdpr-personal' IN c.classifications RETURN c")
         bound("MATCH (c:Column) WHERE c.classifications STARTS WITH 'nothing-like-it' RETURN c")
+    }
+
+    @Test
+    fun `an owner key that does not exist is a typo like a classification key, wherever a value is compared`() {
+        val text = "MATCH (t:Table) WHERE t.owner = 'payments-sqad' RETURN t"
+        val found = single(text)
+        assertEquals(QueryCode.UNKNOWN_VALUE.name, found.code)
+        assertEquals(placeOf(text, "'payments-sqad'"), found.place())
+        assertEquals("There is no owner 'payments-sqad'. Did you mean `payments-squad`?", found.message)
+        assertEquals("There is no owner 'zzzzzz'", single("MATCH (t:Table) WHERE t.ownOwner <> 'zzzzzz' RETURN t").message)
+        assertEquals("There is no owner 'zzzzzz'", single("MATCH (t:Table) WHERE t.owner IN ['retail', 'zzzzzz'] RETURN t").message)
+        assertEquals("There is no owner 'zzzzzz'", single("MATCH (t:Table {owner: 'zzzzzz'}) RETURN t").message)
+        for (fine in listOf(
+            "t.owner = 'retail'", "t.owner IN ['retail', 'payments-squad']", "t.owner IS NULL", "t.owner IS NOT NULL",
+            "t.owner STARTS WITH 'nothing-like-it'", "t.owner =~ '(?i).*zzz.*'", "t.ownOwner = 'retail'",
+        )) {
+            bound("MATCH (t:Table) WHERE $fine RETURN t")
+        }
+    }
+
+    @Test
+    fun `ownOwner is for what can have an owner, owner for everything`() {
+        bound("MATCH (c:Column) WHERE c.owner IS NULL RETURN c")
+        bound("MATCH (a:Database|Schema|Table) WHERE a.ownOwner IS NULL RETURN a")
+        bound("MATCH (a:Table|Column) WHERE a.ownOwner IS NULL RETURN a")
+        assertEquals(QueryCode.UNKNOWN_PROPERTY.name, single("MATCH (c:Column) WHERE c.ownOwner IS NULL RETURN c").code)
     }
 
     // --- Patterns that hang together -----------------------------------------------------------------------------------------------

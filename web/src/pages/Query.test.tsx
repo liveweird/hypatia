@@ -189,6 +189,18 @@ describe("Query page", () => {
       expect(screen.getByRole("textbox", { name: "Catalog query" })).toHaveValue("MATCH (c:Column) WHERE c.byteLength > 100 RETURN c");
     });
 
+    test("a long list of values shows its first twenty", async () => {
+      const full = vocabulary();
+      const keys = Array.from({ length: 21 }, (_, i) => `team-${i + 1}`);
+      const owner = { name: "owner", type: "STRING" as const, description: "The owner", values: keys };
+      const labels = full.labels.map((label, i) => (i === 0 ? { ...label, properties: [...label.properties, owner] } : label));
+      setup([{ match: "/api/v1/query/vocabulary", respond: { status: 200, body: { ...full, labels } } }]);
+      renderWithProviders(<Query />);
+      await userEvent.setup().click(screen.getByRole("button", { name: /Language reference/ }));
+      expect(await screen.findByText(/team-1, .*team-20, …\)/)).toBeInTheDocument();
+      expect(screen.queryByText(/team-21/)).not.toBeInTheDocument();
+    });
+
     test("a vocabulary that cannot be loaded says so", async () => {
       setup([{ match: "/api/v1/query/vocabulary", respond: { status: 500, body: { title: "Boom", status: 500 } } }]);
       renderWithProviders(<Query />);

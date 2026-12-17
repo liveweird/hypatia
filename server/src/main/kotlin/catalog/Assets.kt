@@ -121,6 +121,8 @@ data class AssetBulkMetadataRequest(
     val addClassificationIds: List<UInt> = emptyList(),
     val removeClassificationIds: List<UInt> = emptyList(),
     val origin: DataOrigin? = null,
+    val ownerId: UInt? = null,
+    val clearOwner: Boolean = false,
 )
 
 @Serializable
@@ -199,6 +201,7 @@ fun validateBulkMetadata(request: AssetBulkMetadataRequest) {
     if (request.addClassificationIds.any { it in request.removeClassificationIds }) {
         throw BadRequestException("A classification cannot be both added and removed")
     }
+    if (request.ownerId != null && request.clearOwner) throw BadRequestException("ownerId and clearOwner cannot both be given")
 }
 
 internal fun requireClassificationCount(count: Int) {

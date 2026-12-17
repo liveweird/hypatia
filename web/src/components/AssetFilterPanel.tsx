@@ -4,7 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { DATA_ORIGINS, TABLE_TYPES } from "../api/assets";
 import { CLASSIFICATIONS_KEY, listClassifications } from "../api/classifications";
-import type { AssetFilterState } from "../hooks/useAssetFilters";
+import { NO_OWNER, type AssetFilterState } from "../hooks/useAssetFilters";
+import { useOwners } from "../hooks/useOwners";
 import { FILTER_TEXT_MAX_LENGTH } from "../hooks/useStoredState";
 import ClearableTextInput from "./ClearableTextInput";
 import DatabaseSchemaSelects from "./DatabaseSchemaSelects";
@@ -36,7 +37,16 @@ export default function AssetFilterPanel({
 }) {
   const { t } = useTranslation();
   const classifications = useQuery({ queryKey: CLASSIFICATIONS_KEY, queryFn: listClassifications });
+  const owners = useOwners();
   const active = state.activeCount + extraActive;
+  // A remembered owner that is gone, or not loaded yet, is still the filter in force: it shows as its key.
+  const ownerChoices = [
+    { value: NO_OWNER, label: t("catalog.filter.ownerNone") },
+    ...(owners.data ?? []).map((o) => ({ value: o.key, label: o.name })),
+  ];
+  if (state.owner !== null && !ownerChoices.some((choice) => choice.value === state.owner)) {
+    ownerChoices.push({ value: state.owner, label: state.owner });
+  }
 
   return (
     <FilterPanel activeFilterCount={active} storageKey={storageKey} aside={aside} trailing={trailing}>
@@ -73,6 +83,15 @@ export default function AssetFilterPanel({
         searchable
         clearable
         miw={200}
+      />
+      <Select
+        label={t("catalog.filter.owner")}
+        placeholder={t("common.state.any")}
+        data={ownerChoices}
+        value={state.owner}
+        onChange={state.setOwner}
+        searchable
+        clearable
       />
       <Select
         label={t("catalog.filter.origin")}

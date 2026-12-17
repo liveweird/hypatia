@@ -348,6 +348,7 @@ class McpCatalogToolsTest {
         enabled()
         val admin = catalogAdmin()
         val db = admin.shopDatabase()
+        val owner = admin.createOwner()
         reader { agent ->
             val query = "MATCH (d:Database {name: '${db.name}'})-[:HAS*]->(c:Column) WHERE c.name = 'total' RETURN c"
             val outcome = agent.call("run_query", args("query" to query))
@@ -366,6 +367,11 @@ class McpCatalogToolsTest {
             assertTrue(language.data["syntax"]!!.jsonArray.size >= 5)
             assertContains(language.data["syntax"]!!.jsonArray.first().jsonPrimitive.content, "MATCH")
             assertTrue(language.data.size > 1, "the vocabulary follows the syntax")
+            val properties = language.data["labels"]!!.jsonArray.flatMap { it.jsonObject["properties"]!!.jsonArray }.map { it.jsonObject }
+            val owners = properties.filter { it["name"]!!.jsonPrimitive.content in setOf("owner", "ownOwner") }
+            assertEquals(7, owners.size, "owner on four labels, ownOwner on three")
+            assertTrue(owners.all { "values" !in it }, "the keys of up to 500 owners are for list_owners, not for this text: $owners")
+            assertFalse(owner.key in language.data.toString())
         }
     }
 

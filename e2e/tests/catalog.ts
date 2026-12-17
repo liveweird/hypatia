@@ -162,12 +162,12 @@ export async function classificationByKey(request: APIRequestContext, token: str
   return found;
 }
 
-/** Sets an asset's description and classifications the way the page's form does (reads the revision first). */
+/** Sets an asset's description, classifications and owner the way the page's form does (reads the revision first). */
 export async function annotate(
   request: APIRequestContext,
   token: string,
   asset: Pick<Asset, "id">,
-  metadata: { description?: string | null; origin?: string | null; classificationIds?: number[] },
+  metadata: { description?: string | null; origin?: string | null; classificationIds?: number[]; ownerId?: number | null },
 ): Promise<void> {
   const current = await request.get(`/api/v1/assets/${asset.id}`, { headers: bearer(token) });
   const { asset: read } = (await current.json()) as { asset: Asset };
@@ -178,7 +178,7 @@ export async function annotate(
       origin: metadata.origin ?? read.origin,
       classificationIds: metadata.classificationIds ?? read.classifications.map((c) => c.id),
       revision: read.revision,
-      ownerId: read.owner?.id ?? null,
+      ownerId: metadata.ownerId === undefined ? (read.owner?.id ?? null) : metadata.ownerId,
     },
   });
   expect(saved.status(), "save the metadata").toBe(204);

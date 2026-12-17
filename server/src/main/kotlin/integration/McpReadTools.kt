@@ -283,7 +283,7 @@ private fun Server.addDescribeQueryLanguage(context: McpToolContext, services: I
     toolAnnotations = READ_ONLY,
 ) { _ ->
     context.guarded("describe_query_language") {
-        val vocabulary = readBounded { services.queries.vocabulary() }
+        val vocabulary = readBounded { services.queries.vocabulary(withOwnerKeys = false) }
         toolResult(
             buildJsonObject {
                 put("syntax", JsonArray(QUERY_SYNTAX.map(::JsonPrimitive)))
