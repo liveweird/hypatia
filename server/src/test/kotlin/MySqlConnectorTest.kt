@@ -268,11 +268,11 @@ class MySqlConnectorTest {
         val target = source.target(source.createReader(), tls = TlsMode.VERIFIED)
         assertEquals("localhost", target.host)
         // With its defaults the driver would connect to this one.
-        assertEquals(ConnectionProblem.TLS_FAILED, failureOf { connector.test(target) }.problem)
+        assertEquals(ConnectionProblem.CERTIFICATE_NOT_TRUSTED, failureOf { connector.test(target) }.problem)
         source.trusted {
             assertEquals(2, connector.test(target).schemas.size)
             val elsewhere = source.target(target.username, tls = TlsMode.VERIFIED, host = "127.0.0.1")
-            assertEquals(ConnectionProblem.TLS_FAILED, failureOf { connector.test(elsewhere) }.problem)
+            assertEquals(ConnectionProblem.CERTIFICATE_OTHER_HOST, failureOf { connector.test(elsewhere) }.problem)
         }
     }
 

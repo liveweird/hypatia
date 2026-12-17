@@ -190,6 +190,10 @@ class SyncServiceTest {
         for ((failure, expected, detail) in listOf(
             Triple(ConnectorException(ConnectionProblem.AUTHENTICATION_FAILED, "ours"), ConnectionProblem.AUTHENTICATION_FAILED, "ours"),
             Triple(ConnectorException(ConnectionProblem.TOO_LARGE), ConnectionProblem.TOO_LARGE, null),
+            // Each of the three that tell what is wrong with a certificate fits the column of the run and is read back by its name.
+            Triple(ConnectorException(ConnectionProblem.CERTIFICATE_NOT_TRUSTED), ConnectionProblem.CERTIFICATE_NOT_TRUSTED, null),
+            Triple(ConnectorException(ConnectionProblem.CERTIFICATE_OTHER_HOST), ConnectionProblem.CERTIFICATE_OTHER_HOST, null),
+            Triple(ConnectorException(ConnectionProblem.CERTIFICATE_EXPIRED), ConnectionProblem.CERTIFICATE_EXPIRED, null),
             Triple(IllegalStateException("password svc-password rejected by db.example.test"), ConnectionProblem.FAILED, null),
         )) {
             val service = service(FakeConnector(DatabaseEngine.POSTGRESQL, reading = { throw failure }))

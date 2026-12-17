@@ -67,7 +67,10 @@ class MySqlConnector(override val engine: DatabaseEngine) : SchemaConnector {
                     TlsMode.VERIFIED -> "verify-full"
                 },
             )
-            if (target.tls == TlsMode.VERIFIED) setProperty("tlsSocketType", StrictTlsPlugin.TYPE)
+            if (target.tls == TlsMode.VERIFIED) {
+                setProperty("tlsSocketType", StrictTlsPlugin.TYPE)
+                setProperty(StrictTlsPlugin.TRUSTED, ServerTrust.handOver(emptyList()))
+            }
             // A certificate nobody vouches for is refused at once. StrictTlsPlugin does so by itself; this is the driver's own word for it.
             setProperty("deferCertificateValidation", "false")
             setProperty("restrictedAuth", restrictedAuth(target))
@@ -172,7 +175,6 @@ private val UNKNOWN_IN_CATALOG = setOf(1054, 1109, 1146)
 /** The driver's state when it would need the server's key to encrypt the password, which without TLS anybody could have sent. */
 private const val NO_PUBLIC_KEY = "S1009"
 private const val NO_TLS = "ssl not enabled"
-private const val OTHER_HOST = "hostname verification failed"
 private const val DRIVER_REFUSAL_STATE = "08004"
 
 private const val NEEDS_TLS_HINT =
@@ -219,9 +221,11 @@ private fun SQLException.hint(): String? = when {
 
 private fun SQLException.problem(): ConnectionProblem {
     val causes = generateSequence<Throwable>(this) { it.cause }.toList()
+    val certificate = certificateProblem()
     return when {
         causes.any { it is TooMuchReceivedException || it is MaxAllowedPacketException } -> ConnectionProblem.TOO_LARGE
-        causes.any { it is SSLException } || needsTls() || message.orEmpty().contains(OTHER_HOST) -> ConnectionProblem.TLS_FAILED
+        certificate != null -> certificate
+        causes.any { it is SSLException } || needsTls() -> ConnectionProblem.TLS_FAILED
         causes.any { it is SocketTimeoutException } || errorCode in TOOK_TOO_LONG -> ConnectionProblem.TIMED_OUT
         sqlState.orEmpty().startsWith("28") -> ConnectionProblem.AUTHENTICATION_FAILED
         errorCode == UNKNOWN_DATABASE -> ConnectionProblem.DATABASE_NOT_FOUND

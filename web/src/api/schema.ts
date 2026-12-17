@@ -1436,24 +1436,29 @@ export interface components {
         /** @enum {string} */
         ClassificationCategory: "CONFIDENTIALITY" | "REGULATION" | "OTHER";
         /**
-         * @description REQUIRED encrypts without checking the certificate; VERIFIED also checks certificate and host name. Only a server whose
-         *     certificate was checked is handed the password as it is, unless the connection says otherwise
-         *     (`passwordToUnverifiedServer`).
+         * @description REQUIRED encrypts without checking the certificate; VERIFIED also checks certificate and host name, and a refusal says why
+         *     (see `ConnectionProblem`). Only a server whose certificate was checked is handed the password as it is, unless the
+         *     connection says otherwise (`passwordToUnverifiedServer`).
          * @enum {string}
          */
         TlsMode: "DISABLED" | "REQUIRED" | "VERIFIED";
         /**
          * @description Why a database could not be read. The driver's own text is never returned. `PASSWORD_WITHHELD`: the server asked for the
          *     password itself and not a proof of it, and nothing shows that it is the right server, so Hypatia did not send it (see
-         *     `passwordToUnverifiedServer`).
+         *     `passwordToUnverifiedServer`). With `tls` `VERIFIED` a refused certificate says why: `CERTIFICATE_NOT_TRUSTED` (nobody
+         *     that is trusted vouches for it), `CERTIFICATE_OTHER_HOST` (it is for another host name than the connection's; an IP
+         *     address has to be among its alternative names) and `CERTIFICATE_EXPIRED` (a certificate the server presents, or one that was
+         *     given for the connection to vouch for it, has expired or is not valid yet; the dates of an authority that only the JVM trusts
+         *     are not looked at). Nothing is sent to a server whose certificate was refused. `TLS_FAILED` is every other failure to set
+         *     up the encrypted connection.
          * @enum {string}
          */
-        ConnectionProblem: "UNREACHABLE" | "TLS_FAILED" | "PASSWORD_WITHHELD" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "INTERRUPTED" | "FAILED";
+        ConnectionProblem: "UNREACHABLE" | "TLS_FAILED" | "CERTIFICATE_NOT_TRUSTED" | "CERTIFICATE_OTHER_HOST" | "CERTIFICATE_EXPIRED" | "PASSWORD_WITHHELD" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "INTERRUPTED" | "FAILED";
         /**
          * @description `ConnectionProblem`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.
          * @enum {string|null}
          */
-        ConnectionProblemOrNull: "UNREACHABLE" | "TLS_FAILED" | "PASSWORD_WITHHELD" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "INTERRUPTED" | "FAILED" | null;
+        ConnectionProblemOrNull: "UNREACHABLE" | "TLS_FAILED" | "CERTIFICATE_NOT_TRUSTED" | "CERTIFICATE_OTHER_HOST" | "CERTIFICATE_EXPIRED" | "PASSWORD_WITHHELD" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "INTERRUPTED" | "FAILED" | null;
         DatabaseConnectionRequest: {
             /** @description A host name or an IP address. */
             host: string;

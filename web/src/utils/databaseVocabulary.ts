@@ -5,6 +5,9 @@ import type { ConnectionProblem, SyncChange, SyncRun, TlsMode } from "../api/dat
 export const PROBLEM_KEYS: Record<ConnectionProblem, ParseKeys> = {
   UNREACHABLE: "databases.problem.UNREACHABLE",
   TLS_FAILED: "databases.problem.TLS_FAILED",
+  CERTIFICATE_NOT_TRUSTED: "databases.problem.CERTIFICATE_NOT_TRUSTED",
+  CERTIFICATE_OTHER_HOST: "databases.problem.CERTIFICATE_OTHER_HOST",
+  CERTIFICATE_EXPIRED: "databases.problem.CERTIFICATE_EXPIRED",
   PASSWORD_WITHHELD: "databases.problem.PASSWORD_WITHHELD",
   AUTHENTICATION_FAILED: "databases.problem.AUTHENTICATION_FAILED",
   DATABASE_NOT_FOUND: "databases.problem.DATABASE_NOT_FOUND",

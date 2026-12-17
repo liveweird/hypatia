@@ -53,6 +53,8 @@ class ClickHouseStub(
     private val user: String = "reader",
     private val password: String = "ch-secret",
     secure: Boolean = false,
+    /** What a secure stub shows: for 127.0.0.1 and nobody's but its own, unless a test says a JVM trusts it. */
+    val certificate: HeldCertificate = HeldCertificate.Builder().commonName("127.0.0.1").addSubjectAlternativeName("127.0.0.1").build(),
 ) : AutoCloseable {
     val queries = CopyOnWriteArrayList<String>()
     val databasesSeen = CopyOnWriteArrayList<String>()
@@ -63,7 +65,6 @@ class ClickHouseStub(
 
     private val workers = Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
     private val server: HttpServer = if (secure) {
-        val certificate = HeldCertificate.Builder().commonName("127.0.0.1").addSubjectAlternativeName("127.0.0.1").build()
         HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             httpsConfigurator = HttpsConfigurator(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslContext())
         }

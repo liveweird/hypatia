@@ -6,12 +6,14 @@ import ch.nokillswit.connectors.ConnectionTarget
 import ch.nokillswit.connectors.MeteredSocketFactory
 import ch.nokillswit.connectors.MySqlConnector
 import ch.nokillswit.connectors.NativeFirstCredentialPlugin
+import ch.nokillswit.connectors.ServerTrust
 import ch.nokillswit.connectors.StrictTlsPlugin
 import org.mariadb.jdbc.Configuration
 import org.mariadb.jdbc.export.SslMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * What MariaDB's driver makes of the options [MySqlConnector] sets. It puts one it does not know aside and goes on with its default, so a
@@ -23,10 +25,26 @@ class MySqlDriverOptionsTest {
         return MySqlConnector(DatabaseEngine.MARIADB).configuration(target, MAX_BYTES)
     }
 
+    /** Each is an option the driver keeps as given and ours reads: the limit of the socket, and, with a checked certificate, the trust. */
     @Test
-    fun `the driver knows every option but the one for our own socket`() {
+    fun `the driver knows every option but the two that are ours`() {
         for (tls in TlsMode.entries) {
-            assertEquals<Map<*, *>>(mapOf(MeteredSocketFactory.RECEIVE_LIMIT to "$MAX_BYTES"), configured(tls).nonMappedOptions(), "$tls")
+            val ours = mutableMapOf<String, String>(MeteredSocketFactory.RECEIVE_LIMIT to "$MAX_BYTES")
+            if (tls == TlsMode.VERIFIED) ours[StrictTlsPlugin.TRUSTED] = "jvm"
+            assertEquals<Map<*, *>>(ours, configured(tls).nonMappedOptions(), "$tls")
+        }
+    }
+
+    @Test
+    fun `the trust is the one text of ours and nothing a driver would open as a path or a URL`() {
+        val text = configured(TlsMode.VERIFIED).nonMappedOptions().getProperty(StrictTlsPlugin.TRUSTED)
+        assertEquals(ServerTrust.handOver(emptyList()), text)
+        assertTrue(Regex("[A-Za-z0-9_.-]+").matches(text))
+        // The driver's own way of being given a certificate is not used.
+        with(configured(TlsMode.VERIFIED)) {
+            assertNull(serverSslCert())
+            assertNull(keyStore())
+            assertNull(trustStore())
         }
     }
 

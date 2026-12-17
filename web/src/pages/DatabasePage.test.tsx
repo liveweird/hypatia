@@ -156,6 +156,31 @@ describe("Database page", () => {
     expect(screen.getByText(/another server in its place/)).toBeInTheDocument();
   });
 
+  test.each([
+    ["CERTIFICATE_NOT_TRUSTED", /^Nobody that this connection trusts vouches for the server's certificate\./],
+    ["CERTIFICATE_OTHER_HOST", /^The server's certificate is for another name\./],
+    ["CERTIFICATE_EXPIRED", /^A certificate has expired or is not valid yet/],
+  ])("a connection test whose certificate was refused as %s says what is wrong with it", async (problem, text) => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        routes([
+          {
+            method: "POST",
+            match: "/api/v1/databases/1/connection-test",
+            respond: () => jsonResponse(200, { ok: false, problem, serverVersion: null, schemas: [] }),
+          },
+        ]),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText("The connection failed")).toBeInTheDocument();
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryByText("The encrypted connection could not be set up. Check the TLS setting and the server's certificate.")).toBeNull();
+  });
+
   test("a password that may go to a server that was not verified is badged, one that may not is not", async () => {
     const stored = database();
     vi.stubGlobal(

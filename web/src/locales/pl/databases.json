@@ -43,6 +43,9 @@
   "problem": {
     "UNREACHABLE": "Nie udało się połączyć z serwerem. Sprawdź host i port oraz czy Hypatia może się z nimi połączyć.",
     "TLS_FAILED": "Nie udało się nawiązać połączenia szyfrowanego. Sprawdź ustawienie TLS i certyfikat serwera.",
+    "CERTIFICATE_NOT_TRUSTED": "Nikt, komu to połączenie ufa, nie poręcza za certyfikat serwera. Jeśli serwer ma własny certyfikat albo własny urząd certyfikacji, dodaj ten certyfikat do połączenia. Jeśli to połączenie wcześniej działało, sprawdź, dlaczego certyfikat się zmienił: może to inny serwer w jego miejscu.",
+    "CERTIFICATE_OTHER_HOST": "Certyfikat serwera jest wystawiony na inną nazwę. Host tego połączenia musi być wśród alternatywnych nazw w certyfikacie, a adres IP jako adres. Połącz się przez nazwę, którą certyfikat zawiera, albo wystaw serwerowi certyfikat na tę nazwę.",
+    "CERTIFICATE_EXPIRED": "Certyfikat wygasł albo nie jest jeszcze ważny: certyfikat serwera lub ten, który za niego poręcza. Daty certyfikatów zapisanych przy połączeniu widać w jego szczegółach. Odnów certyfikat na serwerze albo dodaj nowy do połączenia.",
     "PASSWORD_WITHHELD": "Hypatia nie wysłała hasła. Serwer poprosił o samo hasło, a nic nie wskazuje, że to właściwy serwer. Wybierz TLS ze sprawdzaniem certyfikatu. Jeśli to połączenie wcześniej działało, sprawdź, dlaczego serwer teraz o nie prosi: może to inny serwer w jego miejscu. W MySQL tak samo może wyglądać literówka w nazwie użytkownika.",
     "AUTHENTICATION_FAILED": "Serwer odrzucił nazwę użytkownika lub hasło.",
     "DATABASE_NOT_FOUND": "Na serwerze nie ma bazy danych o tej nazwie.",

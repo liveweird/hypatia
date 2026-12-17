@@ -27,6 +27,8 @@ class FakeMySqlServer(
     private val secure: Boolean = false,
     private val plugin: String = "mysql_native_password",
     private val instead: ByteArray? = null,
+    /** What the server shows when it offers TLS: by default [ownCertificate], for 127.0.0.1 and nobody's else. */
+    private val certificate: HeldCertificate = ownCertificate,
     private val answer: FakeMySqlServer.(statement: String) -> Boolean,
 ) : AutoCloseable {
     private val listener = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
@@ -43,12 +45,19 @@ class FakeMySqlServer(
     var sentBytes = 0L
         private set
 
+    /** What the client sent before TLS: its request for it, which says what the client can do and not who it is. Empty without TLS. */
+    @Volatile
+    var beforeTls = ByteArray(0)
+        private set
+
     /** Everything the client sent, packet by packet. */
     val received: MutableList<String> = CopyOnWriteArrayList()
 
     init {
         thread(isDaemon = true) { runCatching { listener.accept().use(::serve) } }
     }
+
+    val port: Int get() = listener.localPort
 
     fun target(tls: TlsMode = if (secure) TlsMode.REQUIRED else TlsMode.DISABLED, permitted: Boolean = false) =
         ConnectionTarget("127.0.0.1", listener.localPort, "x", "reader", PASSWORD, tls, emptyList(), permitted)
@@ -61,8 +70,9 @@ class FakeMySqlServer(
         if (secure) {
             output.flush()
             // Straight from the socket: the client starts the TLS handshake right behind its request, and a buffer would swallow it.
-            DataInputStream(socket.getInputStream()).readFully(ByteArray(SSL_REQUEST_BYTES))
-            val tls = tlsContext.socketFactory.createSocket(socket, null, socket.port, true) as SSLSocket
+            beforeTls = ByteArray(SSL_REQUEST_BYTES).also { DataInputStream(socket.getInputStream()).readFully(it) }
+            val context = HandshakeCertificates.Builder().heldCertificate(certificate).build().sslContext()
+            val tls = context.socketFactory.createSocket(socket, null, socket.port, true) as SSLSocket
             tls.useClientMode = false
             tls.startHandshake()
             encrypted = true
@@ -154,9 +164,8 @@ class FakeMySqlServer(
         private const val SSL = 1 shl 11
 
         /** A certificate of its own, as a server in a company has; the client is told to trust it or it is not. */
-        private val tlsContext by lazy {
-            val certificate = HeldCertificate.Builder().commonName("127.0.0.1").addSubjectAlternativeName("127.0.0.1").build()
-            HandshakeCertificates.Builder().heldCertificate(certificate).build().sslContext()
+        val ownCertificate: HeldCertificate by lazy {
+            HeldCertificate.Builder().commonName("127.0.0.1").addSubjectAlternativeName("127.0.0.1").build()
         }
 
         /** In the upper half of the status: what follows says how the session changed. */

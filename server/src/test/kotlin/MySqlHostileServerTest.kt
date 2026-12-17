@@ -225,6 +225,25 @@ class MySqlHostileServerTest {
         }
     }
 
+    /**
+     * The driver's own check of a name is the JDK's, inside our trust manager, so a word of that kind in a server's error is nothing but
+     * the server's error: a server that writes it must not be able to give itself the label of a certificate for another host.
+     */
+    @Test
+    fun `a server's error that says that the host name was not verified is the server's error and nothing else`() {
+        val sentences = listOf("hostname verification failed", "Hostname verification failed: no names", "the hostname verification failed")
+        for (words in sentences) {
+            val packet = byteArrayOf(0xFF.toByte(), 0x15, 0x04, '#'.code.toByte()) + "28000".toByteArray() + words.toByteArray()
+            for (tls in listOf(TlsMode.DISABLED, TlsMode.REQUIRED)) {
+                FakeMySqlServer(secure = tls != TlsMode.DISABLED, instead = packet) { false }.use { server ->
+                    val failure = assertFailsWith<ConnectorException> { connector.test(server.target(tls)) }
+                    assertEquals(ConnectionProblem.AUTHENTICATION_FAILED, failure.problem, "$tls: $words")
+                    assertFalse(server.received.any { FakeMySqlServer.PASSWORD in it })
+                }
+            }
+        }
+    }
+
     /** What a MySQL 8 server says after the proof when it wants the whole password; here, with no switch of plugin before it. */
     @Test
     fun `the request for the whole password straight after a greeting with caching_sha2 is not answered with the password`() {
@@ -247,7 +266,7 @@ class MySqlHostileServerTest {
     fun `a certificate nobody vouches for is not trusted by a connection that verifies, and no password goes`() {
         impostor(CACHING_SHA2, permitted = false, tls = TlsMode.VERIFIED) { server, target ->
             val failure = assertFailsWith<ConnectorException> { connector.test(target) }
-            assertEquals(ConnectionProblem.TLS_FAILED, failure.problem)
+            assertEquals(ConnectionProblem.CERTIFICATE_NOT_TRUSTED, failure.problem)
             assertFalse(server.received.any { FakeMySqlServer.PASSWORD in it })
         }
     }

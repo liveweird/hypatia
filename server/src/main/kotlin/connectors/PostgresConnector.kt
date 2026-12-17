@@ -6,7 +6,9 @@ import ch.nokillswit.catalog.TableType
 import ch.nokillswit.catalog.TlsMode
 import org.postgresql.util.GT
 import org.postgresql.util.PSQLException
+import org.postgresql.util.PSQLState
 import org.slf4j.LoggerFactory
+import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.sql.Connection
@@ -14,6 +16,8 @@ import java.sql.DriverManager
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.util.Properties
+import java.util.logging.Level
+import java.util.logging.Logger
 import javax.net.ssl.SSLException
 
 /**
@@ -24,6 +28,11 @@ import javax.net.ssl.SSLException
 class PostgresConnector : SchemaConnector {
     private val logger = LoggerFactory.getLogger(javaClass)
     override val engine = DatabaseEngine.POSTGRESQL
+
+    init {
+        // Through java.util.logging, which nothing here reads, the driver writes the host of a certificate it refused to stderr.
+        DRIVER_LOG.level = Level.OFF
+    }
 
     override fun test(target: ConnectionTarget): ServerFacts = connected(target) { connection ->
         val schemas = connection.schemas(target, ReadCounter())
@@ -88,14 +97,17 @@ class PostgresConnector : SchemaConnector {
                 TlsMode.DISABLED -> setProperty("sslmode", "disable")
                 TlsMode.REQUIRED -> setProperty("sslmode", "require")
                 TlsMode.VERIFIED -> {
+                    // The driver checks the name after the handshake too, and ServerTrust already asked for it during it.
                     setProperty("sslmode", "verify-full")
-                    // The JVM's trust store, not a file in the server account's home directory.
-                    setProperty("sslfactory", "org.postgresql.ssl.DefaultJavaSSLFactory")
+                    // ServerTrust judges the certificate, not a file in the server account's home directory. The one text of its
+                    // argument is all the factory is given: a class that took the properties would be given the password.
+                    setProperty("sslfactory", PostgresTrustFactory::class.java.name)
+                    setProperty("sslfactoryarg", ServerTrust.handOver(emptyList()))
                 }
             }
         }
         val database = URLEncoder.encode(target.databaseName, Charsets.UTF_8)
-        return DriverManager.getConnection("jdbc:postgresql://${urlHost(target.host)}:${target.port}/$database", properties)
+        return DriverManager.getConnection("jdbc:postgresql://${urlHost(driverHost(target.host))}:${target.port}/$database", properties)
     }
 
     private fun Connection.version(): String = createStatement().use { statement ->
@@ -117,6 +129,8 @@ class PostgresConnector : SchemaConnector {
     }
 
     private companion object {
+        /** Held: java.util.logging keeps a logger only weakly, and the level of one that is collected is lost. */
+        val DRIVER_LOG: Logger = Logger.getLogger("org.postgresql")
         const val ATTEMPTS = 3
         const val INTERNAL_ERROR = "XX000"
         const val CONNECT_SECONDS = 10
@@ -175,17 +189,37 @@ private fun SQLException.rejectionDetail(): String? = when {
     else -> SIGN_IN_REFUSED
 }
 
+/**
+ * The driver's own check of the host name, which comes after the handshake and has no cause: its whole sentence, as it translates it.
+ * It names its verifier by the literal `PgjdbcHostnameVerifier` (what it writes when none was chosen), which is not the name of the class,
+ * `PGjdbcHostnameVerifier`: comparing with the class never matches.
+ */
+internal fun SQLException.refusedItsHostName(host: String) =
+    this is PSQLException && serverErrorMessage == null && cause == null && sqlState == PSQLState.CONNECTION_FAILURE.state &&
+        message == GT.tr("The hostname {0} could not be verified by hostnameverifier {1}.", host, DRIVER_VERIFIER)
+
+private const val DRIVER_VERIFIER = "PgjdbcHostnameVerifier"
+
+/**
+ * [host] as the driver has to be told it. It compares an IPv6 address as text with the long form that Java writes the certificate's in,
+ * so `::1` would never be the host of any certificate. A literal is not looked up, and the address stays the same one.
+ */
+internal fun driverHost(host: String): String = if (':' in host) InetAddress.getByName(host).hostAddress else host
+
 private fun SQLException.toConnectorException(target: ConnectionTarget): ConnectorException = when {
-    !refusedByRequireAuth() -> ConnectorException(problem(), rejectionDetail(), this)
+    !refusedByRequireAuth() -> ConnectorException(problem(target), rejectionDetail(), this)
     // The password was asked for as it is.
     !target.mayHandOverPassword -> ConnectorException(ConnectionProblem.PASSWORD_WITHHELD, cause = this)
     else -> ConnectorException(ConnectionProblem.AUTHENTICATION_FAILED, UNSUPPORTED_SIGN_IN, this)
 }
 
-private fun SQLException.problem(): ConnectionProblem {
+private fun SQLException.problem(target: ConnectionTarget): ConnectionProblem {
     val causes = generateSequence<Throwable>(this) { it.cause }.toList()
     val state = sqlState.orEmpty()
+    val certificate = certificateProblem()
     return when {
+        certificate != null -> certificate
+        refusedItsHostName(driverHost(target.host)) -> ConnectionProblem.CERTIFICATE_OTHER_HOST
         causes.any { it is SSLException } -> ConnectionProblem.TLS_FAILED
         causes.any { it is SocketTimeoutException } || state == "57014" -> ConnectionProblem.TIMED_OUT
         state.startsWith("28") -> ConnectionProblem.AUTHENTICATION_FAILED

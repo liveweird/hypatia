@@ -176,4 +176,30 @@ class CatalogAuditTest {
                 assertTrue(capture.events.none { it.message == "database.password_not_kept" })
             }
         }
+
+    @Test
+    fun `a connection test that was refused over a certificate says which, audits the code, and nothing of the account went`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val admin = catalogAdmin()
+            val stranger = TestCertificates.server("127.0.0.1", issuer = TestCertificates.authority("stranger"))
+            FakeTlsServer(TestCertificates.serving(stranger), speaksPostgres = true).use { server ->
+                withAuditCapture { capture ->
+                    val db = admin.addDatabase(
+                        connection = connectionTo("127.0.0.1", server.port, "orders", "reader", "audit-pw", TlsMode.VERIFIED),
+                    )
+                    val test = admin.connectionTest(db.id)
+                    assertFalse(test.ok)
+                    assertEquals(ConnectionProblem.CERTIFICATE_NOT_TRUSTED, test.problem)
+                    val tested = assertNotNull(
+                        capture.awaitEvent { it.message == "database.connection_tested" && it.hasKeyValue("databaseId", db.id.toLong()) },
+                    )
+                    assertTrue(tested.hasKeyValue("problem", "CERTIFICATE_NOT_TRUSTED"))
+                    val rendered = tested.formattedMessage + tested.keyValuePairs.orEmpty().joinToString { "${it.key}=${it.value}" }
+                    val named = listOf("127.0.0.1", "stranger", "audit-pw").filter { it in rendered }
+                    assertEquals(emptyList(), named, "the audit event names the server or the account")
+                    assertEquals(0, server.next().insideTls.size, "something was sent to a server whose certificate was refused")
+                }
+            }
+        }
 }

@@ -43,6 +43,9 @@
   "problem": {
     "UNREACHABLE": "The server could not be reached. Check the host and port, and that Hypatia can connect to them.",
     "TLS_FAILED": "The encrypted connection could not be set up. Check the TLS setting and the server's certificate.",
+    "CERTIFICATE_NOT_TRUSTED": "Nobody that this connection trusts vouches for the server's certificate. If the server has its own certificate or its own authority, add that certificate to the connection. If this connection worked before, find out why the certificate changed: it may be another server in its place.",
+    "CERTIFICATE_OTHER_HOST": "The server's certificate is for another name. It has to carry the host of this connection among its alternative names; an IP address as an address. Connect by a name the certificate carries, or give the server a certificate for this one.",
+    "CERTIFICATE_EXPIRED": "A certificate has expired or is not valid yet: the server's, or one that vouches for it. The connection shows the dates of the certificates stored with it. Renew the certificate on the server, or add the new one to the connection.",
     "PASSWORD_WITHHELD": "Hypatia did not send the password. The server asked for the password itself, and nothing shows that it is the right server. Choose TLS with a checked certificate. If this connection worked before, find out why the server now asks: it may be another server in its place. With MySQL, a mistyped user name can look like this too.",
     "AUTHENTICATION_FAILED": "The server refused the user name or password.",
     "DATABASE_NOT_FOUND": "The server has no database with this name.",

@@ -34,8 +34,8 @@ class ConnectionTarget(
 
 /** Why an import failed. The wire vocabulary: the driver's own text can quote the server and is never passed on. */
 enum class ConnectionProblem {
-    UNREACHABLE, TLS_FAILED, PASSWORD_WITHHELD, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE,
-    INVALID_DOCUMENT, INTERRUPTED, FAILED
+    UNREACHABLE, TLS_FAILED, CERTIFICATE_NOT_TRUSTED, CERTIFICATE_OTHER_HOST, CERTIFICATE_EXPIRED, PASSWORD_WITHHELD, AUTHENTICATION_FAILED,
+    DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE, INVALID_DOCUMENT, INTERRUPTED, FAILED
 }
 
 /** A database could not be read. [detail] is text of ours, safe to show. */
