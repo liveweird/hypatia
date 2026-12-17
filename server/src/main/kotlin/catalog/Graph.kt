@@ -126,9 +126,16 @@ class GraphService(private val database: R2dbcDatabase, private val queries: Que
     /** Walks out from the asset, its nearest nodes first when there are too many. */
     private suspend fun around(level: GraphLevel, links: String, selection: GraphSelection.Around): Nodes {
         val start = startOf(level, selection.assetId)
-        val steps = "SELECT p.s AS a, p.t AS b FROM ($links) p UNION ALL SELECT p.t, p.s FROM ($links) p"
+        // Between schemas a pair is the join of the links with their tables: it cannot be looked up by an index, so it is made once a
+        // round. Between tables and between columns the pair is a column of the link itself, and each round looks up only its own
+        // nodes by the indexes on `asset_links`.
+        val step = if (level == GraphLevel.SCHEMA) {
+            "JOIN (SELECT p.s AS a, p.t AS b FROM ($links) p UNION ALL SELECT p.t, p.s FROM ($links) p) e ON e.a = w.id"
+        } else {
+            "CROSS JOIN LATERAL (SELECT p.t AS b FROM ($links) p WHERE p.s = w.id UNION ALL SELECT p.s FROM ($links) p WHERE p.t = w.id) e"
+        }
         val rows = SqlText("WITH RECURSIVE walk(id, depth) AS (SELECT a.id, 0 FROM assets a WHERE a.id = ").bindAnyId(start).sql(
-            """ UNION SELECT e.b, w.depth + 1 FROM walk w JOIN ($steps) e ON e.a = w.id WHERE w.depth < """,
+            " UNION SELECT e.b, w.depth + 1 FROM walk w $step WHERE w.depth < ",
         ).bind(selection.depth.toLong()).sql(
             """) SELECT w.id, min(w.depth) AS depth, count(*) OVER () AS total FROM walk w GROUP BY w.id
                  ORDER BY depth, w.id LIMIT $MAX_GRAPH_NODES""",
