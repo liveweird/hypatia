@@ -273,7 +273,18 @@
     "version": "Server version: {{version}}",
     "schemas_one": "{{count}} schema can be imported: {{list}}",
     "schemas_other": "{{count}} schemas can be imported: {{list}}",
-    "noSchemas": "The account sees no schema to import."
+    "noSchemas": "The account sees no schema to import.",
+    "presented": "The certificate the server presented",
+    "presentedNote": "Compare the fingerprint with the one the server's administrator gives you before you trust a certificate. Hypatia has not checked it, unless the connection checks certificates and this test succeeded. Trusting it opens the connection form with the certificate added; saving it asks for the password again.",
+    "presentedNoteChecked": "The connection checks certificates against what this installation trusts by default, and this one passed. Trusting the server's own certificate would stop working when it is renewed, so it is not offered; trust its authority in the connection form if you need to.",
+    "leftOutSome": "The server presented more than is shown here: more than ten certificates, or one above 8 KiB or one that cannot be shown, is left out.",
+    "leftOutAll": "The server's own certificate is above 8 KiB or cannot be shown, so nothing it presented is shown or can be trusted here.",
+    "trust": "Trust this certificate",
+    "trustAria": "Trust this certificate: {{subject}}",
+    "alreadyTrusted": "This connection trusts it already.",
+    "issuer": "Issued by {{issuer}}",
+    "selfSigned": "self-signed",
+    "presentedNotePassed": "The connection checks certificates and this server's was accepted: it failed for another reason, so there is nothing to trust here."
   },
   "history": {
     "title": "Import history",
@@ -295,5 +306,9 @@
     "day": "Every day",
     "week": "Every week",
     "other": "Every {{hours}} h"
-  }
+  },
+  "certificateSoon": "Certificate expires soon",
+  "certificateSoonHint": "A certificate that this connection trusts runs out within 30 days. The page of the database lists them with their dates. Add the renewed certificate to the connection before the imports start to fail. Where another certificate that stays valid is trusted too, this is not marked: the rule takes it to be the replacement.",
+  "certificateExpired": "Certificate expired",
+  "certificateExpiredHint": "A certificate that this connection trusts has run out or is not valid yet. A certificate that has run out vouches for nobody. Add the renewed certificate to the connection. Where another certificate that stays valid is trusted too, this is not marked: the rule takes it to be the replacement."
 }

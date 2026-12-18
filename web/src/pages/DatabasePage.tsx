@@ -25,6 +25,7 @@ import {
 } from "../api/databases";
 import { isAdmin } from "../api/session";
 import { AssetOwnerView } from "../components/AssetOwner";
+import CertificateFacts from "../components/CertificateFacts";
 import ClassificationBadges from "../components/ClassificationBadges";
 import DataTable from "../components/DataTable";
 import DatabaseFormModal from "../components/DatabaseFormModal";
@@ -33,6 +34,7 @@ import LoadingBlock from "../components/LoadingBlock";
 import MarkdownView from "../components/MarkdownView";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
+import PresentedCertificates from "../components/PresentedCertificates";
 import SchemaDocumentModal from "../components/SchemaDocumentModal";
 import SyncRunBadge from "../components/SyncRunBadge";
 import SyncRunDrawer from "../components/SyncRunDrawer";
@@ -47,8 +49,6 @@ import { loadErrorMessage, saveErrorMessage, unreadableConnectionKey } from "../
 
 const RUN_POLL_MILLIS = 1500;
 const HISTORY_PAGE_SIZES = [10, 20, 40];
-// A certificate that runs out within this is marked, so that it can be renewed before an import fails on it.
-const EXPIRES_SOON_MILLIS = 30 * 24 * 60 * 60 * 1000;
 
 type OpenRun = { id: number; justStarted: boolean };
 
@@ -60,6 +60,8 @@ export default function DatabasePage() {
   const id = Number(idParam);
   const admin = isAdmin();
   const [editing, setEditing] = useState(false);
+  // A certificate that a connection test showed and an administrator chose to trust: the form opens with it added.
+  const [trustPem, setTrustPem] = useState<string | null>(null);
   const [documentOpen, setDocumentOpen] = useState(false);
   const [openRun, setOpenRun] = useState<OpenRun | null>(() => {
     const runId = (location.state as { runId?: number } | null)?.runId;
@@ -164,7 +166,14 @@ export default function DatabasePage() {
             </Button>
             {admin && (
               <>
-                <Button variant="default" leftSection={<IconPencil size={16} />} onClick={() => setEditing(true)}>
+                <Button
+                  variant="default"
+                  leftSection={<IconPencil size={16} />}
+                  onClick={() => {
+                    setTrustPem(null);
+                    setEditing(true);
+                  }}
+                >
                   {t("common.action.edit")}
                 </Button>
                 <Button variant="default" leftSection={<IconFileImport size={16} />} onClick={() => setDocumentOpen(true)}>
@@ -204,7 +213,16 @@ export default function DatabasePage() {
           {syncError}
         </Alert>
       )}
-      <TestResult test={test} />
+      <TestResult
+        test={test}
+        trusted={new Set((db.connection?.trustedCertificates ?? []).map((certificate) => certificate.sha256))}
+        verified={db.connection?.tls === "VERIFIED"}
+        trustsNone={(db.connection?.trustedCertificates ?? []).length === 0}
+        onTrust={(certificate) => {
+          setTrustPem(certificate.pem);
+          setEditing(true);
+        }}
+      />
 
       <Paper withBorder p="md" radius="md">
         <Stack gap="xs">
@@ -313,7 +331,7 @@ export default function DatabasePage() {
         onClose={() => setOpenRun(null)}
       />
       {/* Kept mounted and toggled, so closing returns the focus to the button that opened it. */}
-      {admin && <DatabaseFormModal opened={editing} database={db} onClose={() => setEditing(false)} />}
+      {admin && <DatabaseFormModal opened={editing} database={db} trustPem={trustPem} onClose={() => setEditing(false)} />}
       {admin && (
         <SchemaDocumentModal
           databaseId={id}
@@ -330,7 +348,21 @@ export default function DatabasePage() {
   );
 }
 
-function TestResult({ test }: { test: UseMutationResult<ConnectionTest, Error, void> }) {
+function TestResult({
+  test,
+  trusted,
+  verified,
+  trustsNone,
+  onTrust,
+}: {
+  test: UseMutationResult<ConnectionTest, Error, void>;
+  trusted: ReadonlySet<string>;
+  /** The connection checks certificates. */
+  verified: boolean;
+  /** It trusts none of its own: it relies on what the installation trusts. */
+  trustsNone: boolean;
+  onTrust: (certificate: TrustedCertificate) => void;
+}) {
   const { t } = useTranslation();
   if (test.isError) {
     return (
@@ -352,6 +384,14 @@ function TestResult({ test }: { test: UseMutationResult<ConnectionTest, Error, v
     return (
       <Alert color="red" variant="light" title={t("databases.test.problemTitle")}>
         {result.problem ? t(PROBLEM_KEYS[result.problem]) : t("databases.problem.FAILED")}
+        <PresentedCertificates
+          certificates={result.serverCertificates}
+          leftOut={result.serverCertificatesLeftOut}
+          // A failure of the certificate is what pinning is for; any other failure of a checked connection came after it was accepted.
+          withheld={verified && !result.problem?.startsWith("CERTIFICATE_") ? "passed" : null}
+          trusted={trusted}
+          onTrust={onTrust}
+        />
       </Alert>
     );
   }
@@ -365,6 +405,13 @@ function TestResult({ test }: { test: UseMutationResult<ConnectionTest, Error, v
             : t("databases.test.noSchemas")}
         </Text>
       </Stack>
+      <PresentedCertificates
+        certificates={result.serverCertificates}
+        leftOut={result.serverCertificatesLeftOut}
+        withheld={verified && trustsNone ? "default" : null}
+        trusted={trusted}
+        onTrust={onTrust}
+      />
     </Alert>
   );
 }
@@ -395,10 +442,6 @@ function ConnectionCard({ database, admin }: { database: Database; admin: boolea
   );
 }
 
-type Expiry = "expired" | "soon" | "valid";
-
-const EXPIRY_COLORS: Record<Expiry, string | undefined> = { expired: "red.8", soon: "orange.8", valid: undefined };
-
 /** Whom the connection trusts, for an administrator: what each certificate is and how long it vouches, so that it is renewed in time. */
 function TrustedCertificates({ certificates, unreadable }: { certificates: TrustedCertificate[]; unreadable: boolean }) {
   const { t } = useTranslation();
@@ -410,7 +453,7 @@ function TrustedCertificates({ certificates, unreadable }: { certificates: Trust
     <List listStyleType="none" spacing="xs" aria-label={t("databases.page.trustedCertificates")}>
       {certificates.map((certificate) => (
         <List.Item key={certificate.sha256}>
-          <TrustedCertificateFacts certificate={certificate} now={now} />
+          <CertificateFacts certificate={certificate} now={now} />
         </List.Item>
       ))}
     </List>
@@ -433,45 +476,6 @@ function UnreadableTrustedCertificates() {
     <Text size="sm" c="red.8" data-unreadable="certificates">
       {t("databases.page.trustedCertificatesUnreadable")}
     </Text>
-  );
-}
-
-function TrustedCertificateFacts({ certificate, now }: { certificate: TrustedCertificate; now: number }) {
-  const { t, i18n } = useTranslation();
-  const date = (epoch: number) => formatDateTime(epoch, i18n.language);
-  // Past its dates a certificate vouches for nobody: the words say it, and the colour only helps.
-  const [expiry, validity]: [Expiry, string] =
-    certificate.notAfter < now
-      ? ["expired", t("databases.page.certificateExpired", { date: date(certificate.notAfter) })]
-      : certificate.notBefore > now
-        ? ["expired", t("databases.page.certificateNotYetValid", { date: date(certificate.notBefore) })]
-        : certificate.notAfter - now < EXPIRES_SOON_MILLIS
-          ? ["soon", t("databases.page.certificateExpiresSoon", { date: date(certificate.notAfter) })]
-          : ["valid", t("databases.page.certificateValidUntil", { date: date(certificate.notAfter) })];
-  return (
-    <Stack gap={2}>
-      <Group gap={6} wrap="wrap">
-        <Text size="sm" style={{ overflowWrap: "anywhere" }}>
-          {certificate.subject}
-        </Text>
-        {certificate.authority && (
-          <Badge size="sm" variant="outline" color="gray" tt="none">
-            {t("databases.page.certificateAuthority")}
-          </Badge>
-        )}
-      </Group>
-      <Text size="xs" c={EXPIRY_COLORS[expiry]} data-expiry={expiry}>
-        {validity}
-      </Text>
-      {certificate.names.length > 0 && (
-        <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
-          {t("databases.page.certificateNames", { names: certificate.names.join(", ") })}
-        </Text>
-      )}
-      <Text size="xs" c="dimmed" ff="monospace" style={{ overflowWrap: "anywhere" }}>
-        {t("databases.page.certificateFingerprint", { fingerprint: certificate.sha256 })}
-      </Text>
-    </Stack>
   );
 }
 

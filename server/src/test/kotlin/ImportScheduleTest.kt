@@ -8,14 +8,18 @@ import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.DatabaseService
+import ch.nokillswit.catalog.DueImport
 import ch.nokillswit.catalog.ImportScheduleRequest
 import ch.nokillswit.catalog.TlsMode
+import ch.nokillswit.catalog.TrustedCertificate
 import ch.nokillswit.catalog.importTimeAfter
+import ch.nokillswit.catalog.sanitized
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.ConnectionTarget
 import ch.nokillswit.connectors.ConnectorException
 import ch.nokillswit.connectors.SchemaConnector
 import ch.nokillswit.connectors.SchemaSnapshot
+import ch.nokillswit.connectors.sha256
 import ch.nokillswit.connectors.ServerFacts
 import ch.nokillswit.infra.crypto.FieldCipher
 import ch.nokillswit.infra.db.SqlText
@@ -32,6 +36,7 @@ import ch.nokillswit.sync.SyncService
 import ch.nokillswit.sync.SyncSource
 import ch.nokillswit.sync.SyncStatus
 import ch.nokillswit.sync.SyncSummary
+import ch.nokillswit.sync.expiringBody
 import ch.nokillswit.sync.importNoticeBody
 import ch.nokillswit.users.UserRole
 import ch.nokillswit.users.UserService
@@ -53,19 +58,23 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import okhttp3.tls.HeldCertificate
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 private const val MINUTE = 60_000L
 private const val HOUR = 60 * MINUTE
+private const val DAY = 24 * HOUR
 
 /** Imports that start themselves: when, in whose name, what they leave behind and what they tell. */
 class ImportScheduleTest {
@@ -81,8 +90,10 @@ class ImportScheduleTest {
     private class Post : Mailer {
         val sent = mutableListOf<Triple<String, String, String>>()
         var broken = false
+        var cancelled = false
 
         override suspend fun send(to: String, subject: String, body: String) {
+            if (cancelled) throw CancellationException("the application is stopping")
             if (broken) error("smtp says no to $to")
             sent += Triple(to, subject, body)
         }
@@ -99,10 +110,17 @@ class ImportScheduleTest {
     @AfterTest
     fun close() = sync.close()
 
-    private fun request(schedule: ImportScheduleRequest?, name: String = freshName("plan")) = DatabaseRequest(
-        name, DatabaseEngine.POSTGRESQL,
-        DatabaseConnectionRequest("db.example.test", 5432, "x", "u", "pw", TlsMode.DISABLED, listOf("public"), schedule),
-    )
+    private fun request(
+        schedule: ImportScheduleRequest?,
+        name: String = freshName("plan"),
+        certificates: List<HeldCertificate> = emptyList(),
+    ): DatabaseRequest {
+        val tls = if (certificates.isEmpty()) TlsMode.DISABLED else TlsMode.VERIFIED
+        val pem = certificates.takeIf { it.isNotEmpty() }?.joinToString("") { it.certificatePem() }
+        val connection =
+            DatabaseConnectionRequest("db.example.test", 5432, "x", "u", "pw", tls, listOf("public"), schedule, trustedCertificates = pem)
+        return DatabaseRequest(name, DatabaseEngine.POSTGRESQL, connection).sanitized()
+    }
 
     private suspend fun next(id: UInt): Long? = checkNotNull(databases.read(id)).connection?.schedule?.nextAt
 
@@ -117,12 +135,13 @@ class ImportScheduleTest {
     private fun scheduled(
         hours: Int,
         mail: Boolean = false,
+        certificates: List<HeldCertificate> = emptyList(),
         block: suspend (id: UInt, user: UInt, email: String) -> Unit,
     ) = testApplication {
         usePostgresTestcontainer()
         val email = uniqueEmail("schedule")
         val user = TestUsers.seed(email, "pw")
-        val id = databases.create(request(ImportScheduleRequest(hours, mail)), user)
+        val id = databases.create(request(ImportScheduleRequest(hours, mail), certificates = certificates), user)
         try {
             block(id, user, email)
         } finally {
@@ -692,5 +711,189 @@ class ImportScheduleTest {
         val failed = importNoticeBody("Anna", "shop", run.copy(status = SyncStatus.FAILED), "https://h.example", "en")
         assertContains(failed, "A scheduled import of the database shop failed.")
         assertContains(failed, "https://h.example/databases/7")
+    }
+
+    // Certificates that run out: a mail, once, to whoever scheduled the imports and asked for mail.
+
+    private fun ending(inDays: Long, name: String) = TestCertificates.server(
+        name, dates = (System.currentTimeMillis() - 3 * DAY)..(System.currentTimeMillis() + inDays * DAY + HOUR),
+    )
+
+    private fun certificateMails() = post.sent.filter { "a certificate of" in it.second || "certyfikat" in it.second }
+
+    private suspend fun noticed(id: UInt): String? = suspendTransaction(database) {
+        SqlText("SELECT certificate_expiry_noticed FROM databases WHERE id = ").bind(id)
+            .rows { it.textOrNull("certificate_expiry_noticed").orEmpty() }.single().ifEmpty { null }
+    }
+
+    @Test
+    fun `a certificate that comes within a month of its end is written about once, and only that one`() {
+        val soon = ending(10, "soon.internal")
+        val alsoSoon = ending(20, "also-soon.internal")
+        val lapsed = TestCertificates.server("lapsed.internal", dates = TestCertificates.expired())
+        scheduled(1, mail = true, certificates = listOf(soon, alsoSoon, lapsed)) { id, user, email ->
+            suspend fun hour() = schedule.runDue(checkNotNull(next(id)))
+            val name = checkNotNull(databases.read(id)).name
+            withAuditCapture { audit ->
+                hour()
+                val (to, subject, body) = certificateMails().single()
+                assertEquals(email, to)
+                assertEquals("Hypatia: a certificate of $name runs out soon", subject)
+                assertContains(body, soon.certificate.sha256())
+                assertContains(body, alsoSoon.certificate.sha256())
+                assertContains(body, "https://hypatia.example/databases/$id")
+                assertFalse(lapsed.certificate.sha256() in body, "one that has run out is told by the failed import")
+                assertEquals(setOf(soon.certificate.sha256(), alsoSoon.certificate.sha256()), noticed(id)?.split(",")?.toSet())
+                val sent = assertNotNull(
+                    audit.awaitEvent { it.message == "import_notice.certificates_sent" && it.hasKeyValue("userId", user.toLong()) },
+                )
+                assertTrue(sent.hasKeyValue("count", 2))
+                val fingerprint = soon.certificate.sha256()
+                assertTrue(sent.keyValuePairs.orEmpty().none { fingerprint in it.value.toString() }, "no fingerprint in the trail")
+            }
+            repeat(3) { hour() }
+            assertEquals(1, certificateMails().size, "once per certificate, not with every import")
+        }
+    }
+
+    @Test
+    fun `a certificate that could not be written about is tried again, and nobody who asked for no mail is written to`() {
+        val soon = ending(5, "soon.internal")
+        scheduled(1, mail = true, certificates = listOf(soon)) { id, _, _ ->
+            suspend fun hour() = schedule.runDue(checkNotNull(next(id)))
+            post.broken = true
+            hour()
+            assertEquals(emptyList(), certificateMails())
+            assertNull(noticed(id), "what did not leave is not counted as told")
+            post.broken = false
+            hour()
+            assertEquals(1, certificateMails().size)
+        }
+        post.sent.clear()
+        scheduled(1, mail = false, certificates = listOf(soon)) { id, _, _ ->
+            schedule.runDue(checkNotNull(next(id)))
+            assertEquals(emptyList(), post.sent, "nobody asked for mail")
+            assertNull(noticed(id), "and so nothing is recorded: asking later still brings the mail")
+        }
+    }
+
+    @Test
+    fun `an account that is gone is not written to, and what is no longer trusted is forgotten`() {
+        val soon = ending(5, "soon.internal")
+        scheduled(1, mail = true, certificates = listOf(soon)) { id, user, _ ->
+            UserService(database).deleteGuarded(user)
+            schedule.runDue(checkNotNull(next(id)))
+            assertEquals(emptyList(), post.sent)
+            assertNull(noticed(id))
+            databases.settleCertificatesTold(id, listOf(soon.certificate.sha256(), "ab".repeat(32)))
+            assertEquals(soon.certificate.sha256(), noticed(id), "a fingerprint that is not one of the connection's is not kept")
+        }
+    }
+
+    @Test
+    fun `a certificate that is replaced already is no alarm, and the alarm comes when the replacement runs out too`() {
+        val old = ending(10, "old.internal")
+        val replacement = ending(200, "replacement.internal")
+        scheduled(1, mail = true, certificates = listOf(old, replacement)) { id, _, _ ->
+            schedule.runDue(checkNotNull(next(id)))
+            assertEquals(emptyList(), certificateMails(), "an in-date certificate that stays is a rotation, and imports will not fail")
+            assertNull(noticed(id))
+            val name = checkNotNull(databases.read(id)).name
+            val both = listOf(old, ending(12, "next.internal"))
+            databases.update(id, request(ImportScheduleRequest(1, true), name, both), TestUsers.seed(uniqueEmail("editor"), "pw"))
+            schedule.runDue(checkNotNull(next(id)))
+            assertEquals(1, certificateMails().size, "nothing that stays is left")
+            val body = certificateMails().single().third
+            assertContains(body, old.certificate.sha256())
+            assertContains(body, both.last().certificate.sha256())
+        }
+    }
+
+    @Test
+    fun `a certificate that is taken away and comes back is written about anew`() {
+        val soon = ending(5, "soon.internal")
+        scheduled(1, mail = true, certificates = listOf(soon)) { id, user, _ ->
+            val name = checkNotNull(databases.read(id)).name
+            schedule.runDue(checkNotNull(next(id)))
+            assertEquals(1, certificateMails().size)
+            databases.update(id, request(ImportScheduleRequest(1, true), name, listOf(ending(300, "other.internal"))), user)
+            assertNull(noticed(id), "saving the connection forgets what it no longer trusts")
+            databases.update(id, request(ImportScheduleRequest(1, true), name, listOf(soon)), user)
+            schedule.runDue(checkNotNull(next(id)))
+            assertEquals(2, certificateMails().size)
+        }
+    }
+
+    @Test
+    fun `a notice that cannot be recorded never ends the round of imports`() {
+        val soon = ending(5, "soon.internal")
+        scheduled(1, mail = true, certificates = listOf(soon)) { id, _, _ ->
+            val trigger = "never_note_$id"
+            suspendTransaction(database) {
+                exec("CREATE OR REPLACE FUNCTION $trigger() RETURNS trigger AS 'BEGIN RAISE EXCEPTION ''no''; END' LANGUAGE plpgsql")
+                exec(
+                    "CREATE TRIGGER $trigger BEFORE UPDATE OF certificate_expiry_noticed ON databases " +
+                        "FOR EACH ROW WHEN (NEW.id = $id) EXECUTE FUNCTION $trigger()",
+                )
+            }
+            try {
+                val ran = schedule.runDue(checkNotNull(next(id)))
+                assertEquals(1, ran, "the import ran, and the failure of the notice is no failure of the round")
+                assertEquals(1, certificateMails().size)
+                assertNull(noticed(id))
+            } finally {
+                suspendTransaction(database) {
+                    exec("DROP TRIGGER IF EXISTS $trigger ON databases")
+                    exec("DROP FUNCTION IF EXISTS $trigger()")
+                }
+            }
+            schedule.runDue(checkNotNull(next(id)))
+            assertEquals(2, certificateMails().size, "what was not recorded is written about again")
+            assertEquals(soon.certificate.sha256(), noticed(id))
+        }
+    }
+
+    @Test
+    fun `a database whose TLS mode is damaged has no certificate to write about, and nothing breaks`() {
+        val soon = ending(5, "soon.internal")
+        scheduled(1, mail = true, certificates = listOf(soon)) { id, _, _ ->
+            assertEquals(1, databases.certificatesRunningOut(id, System.currentTimeMillis()).size)
+            suspendTransaction(database) { SqlText("UPDATE databases SET tls = 'NOT_A_MODE' WHERE id = ").bind(id).execute() }
+            assertEquals(emptyList(), databases.certificatesRunningOut(id, System.currentTimeMillis()))
+            assertEquals(emptyList(), certificateMails())
+        }
+    }
+
+    @Test
+    fun `a notice that is cancelled is not swallowed by the courtesy that guards it`() {
+        val soon = ending(5, "soon.internal")
+        scheduled(1, mail = true, certificates = listOf(soon)) { id, _, _ ->
+            post.cancelled = true
+            try {
+                assertFailsWith<CancellationException> { schedule.runDue(checkNotNull(next(id))) }
+            } finally {
+                post.cancelled = false
+            }
+            assertNull(noticed(id))
+        }
+    }
+
+    @Test
+    fun `the subject of a certificate cannot start a line of the mail`() {
+        val subject = "CN=db\r\nBcc: x@evil.test\u0000"
+        val due = TrustedCertificate("pem", subject, "CN=ca", 0, 1_798_675_200_000, "f".repeat(64), false, false, emptyList())
+        val body = expiringBody("Anna", DueImport(7u, "shop", 1u, mail = true, tellFailure = false), listOf(due), null, "en")
+        assertContains(body, "- CN=dbBcc: x@evil.test, valid until 2026-12-31 (SHA-256")
+        assertTrue(body.lines().none { it.startsWith("Bcc:") }, "no header-looking line")
+        assertTrue(body.none { it.isISOControl() && it != '\n' })
+    }
+
+    @Test
+    fun `a notice about certificates speaks the language of its reader`() {
+        val due = TrustedCertificate("pem", "CN=db.internal", "CN=ca", 0, 1_798_675_200_000, "f".repeat(64), false, false, emptyList())
+        val pl = expiringBody("Anna", DueImport(7u, "sklep", 1u, mail = true, tellFailure = false), listOf(due), "https://h.example", "pl")
+        assertContains(pl, "Cześć Anna,")
+        assertContains(pl, "- CN=db.internal, ważny do 2026-12-31 (SHA-256 ${"f".repeat(64)})")
+        assertContains(pl, "https://h.example/databases/7")
     }
 }

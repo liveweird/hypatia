@@ -75,7 +75,7 @@ class CertificateRefused(val refusal: CertificateRefusal) : CertificateException
  * A host name that the JDK cannot judge at all (an underscore, a trailing dot: not [isJudgedByJdk]) is matched here, after the JDK has
  * proven the path, by [dnsNamesMatch].
  */
-class ServerTrust(val given: List<X509Certificate>) {
+class ServerTrust(val given: List<X509Certificate>, private val presented: PresentedChain? = PresentedChain.current()) {
     val manager: X509ExtendedTrustManager = Judge()
 
     /**
@@ -109,6 +109,9 @@ class ServerTrust(val given: List<X509Certificate>) {
         @Suppress("TooGenericExceptionCaught") // A failure of any kind to judge a certificate is a refusal of it.
         override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) {
             try {
+                // Before it is judged: a chain that is refused is what an administrator has to see. Inside the try: nothing that
+                // goes wrong in recording it may become anything but a refusal.
+                presented?.record(chain)
                 decide(chain, authType, socket)
             } catch (_: RuntimeException) {
                 throw CertificateRefused(CertificateRefusal.OTHER)
@@ -339,11 +342,17 @@ internal fun Throwable.certificateProblem(): ConnectionProblem? = certificateRef
 
 private const val MAX_THROWABLES = 64
 
-/** [ch.nokillswit.catalog.TlsMode.REQUIRED] is "encrypt, do not check": the administrator's choice for a self-signed server. */
-internal object UncheckedCertificates : X509TrustManager {
+/**
+ * [ch.nokillswit.catalog.TlsMode.REQUIRED] is "encrypt, do not check": the administrator's choice for a self-signed server. It looks at
+ * the chain only to hand it to [presented], which a connection test shows.
+ */
+internal class UncheckedCertificates(private val presented: PresentedChain? = PresentedChain.current()) : X509TrustManager {
     override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String) = Unit
 
-    override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) = Unit
+    override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) {
+        // Only a note for the connection test: whatever goes wrong in taking it, a connection that accepts everything still does.
+        runCatching { presented?.record(chain) }
+    }
 
     override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 }

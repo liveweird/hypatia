@@ -342,7 +342,10 @@ and has the import. They run one at a time per instance, which leaves the other 
 import that found no place, met another one or was cut off by a restart is tried again within minutes (`import_retry_at`; that alone never
 moves the next time). They run in the name of whoever set the schedule. While that
 is an active administrator they can get mail (`ImportNotices.kt`) when an import finds changes and when imports start to fail: counts
-and a link, never names of columns. Of scheduled runs that found nothing new only the latest is kept.
+and a link, never names of columns. They also get one when a trusted certificate of the connection comes within 30 days of its end
+(`CERTIFICATE_WARNING_MILLIS`; the list of databases marks the same, for an administrator): once per certificate, before the import
+that would fail on it (not while another certificate of the connection is in its dates and stays so: that is a rotation: the rule assumes that the certificate that stays in its dates is the replacement, and the list's mark yields in the same way), counted as told (`databases.certificate_expiry_noticed`, the fingerprints) only when the mail left (saving the connection forgets the fingerprints it no longer trusts, so that one that comes back is new; a failure of the notice is logged by its class and never ends the round of imports). Of scheduled
+runs that found nothing new only the latest is kept.
 
 **Redis** (`connectors/Redis*.kt`) is read over its own RESP2 client (no driver). A Redis has no schema, so what is catalogued is how its keys
 are named: a logical database is a schema (`db0`), a key pattern is a table (`KEY_PATTERN`, `user:{id}`), the fields of a hash or the

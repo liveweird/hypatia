@@ -5,6 +5,7 @@ import ch.nokillswit.authz.TypedConflictException
 import ch.nokillswit.connectors.ConnectionTarget
 import ch.nokillswit.connectors.RedisScan
 import ch.nokillswit.connectors.RedisSettings
+import ch.nokillswit.connectors.sha256
 import ch.nokillswit.infra.crypto.FieldCipher
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.FieldChange
@@ -218,6 +219,8 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
             Databases.update({ Databases.id eq id }) {
                 it[name] = request.name
                 it.connection(request.connection, passwordEnc)
+                // A certificate that is no longer trusted is forgotten here, so that one that comes back is new.
+                it[certificateExpiryNoticed] = stillNoticed(stored, request.connection)
                 // Whoever saves the form for another reason takes the schedule over only from somebody who is gone.
                 if (schedule.differsFrom(stored) || times != null || scheduledBy == null) it.schedule(schedule, actingUserId, times)
             }
@@ -402,6 +405,38 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         SqlText("UPDATE databases SET import_retry_at = ").bind(retryAt).sql(", next_import_at = ").bind(next)
             .sql(" WHERE id = ").bind(due.import.databaseId).execute()
         due.import
+    }
+
+    /**
+     * The trusted certificates of [id] that come within [CERTIFICATE_WARNING_MILLIS] of their end at [now] and that nobody has been
+     * told of: still in their dates (one that has run out is told by the failed import), and only where the certificate is checked.
+     * None while another certificate that is in its dates and does not run out soon is trusted as well: that is a rotation, with its
+     * replacement already added, and "imports will fail" would be a false alarm.
+     */
+    internal suspend fun certificatesRunningOut(id: UInt, now: Long): List<TrustedCertificate> = suspendTransaction(database) {
+        // A database whose TLS mode or engine is damaged is left out of the catalog (`DamagedDatabases.kt`): there is nothing to
+        // tell of it, and its row is not read as an enum.
+        val sound = SqlText("SELECT d.id FROM databases d WHERE NOT d.marked_as_deleted AND ${soundDatabase("d")} AND d.id = ")
+            .bind(id).rows { it.id("id") }.isNotEmpty()
+        if (!sound) return@suspendTransaction emptyList()
+        val row = Databases.selectAll().where { Databases.id eq id }.toList().singleOrNull()
+        if (row == null || row[Databases.tls] != TlsMode.VERIFIED) return@suspendTransaction emptyList()
+        val told = row.noticedCertificates()
+        val stored = row.storedCertificates().orEmpty()
+        if (stored.any { it.isInDate(now) && !it.runsOutSoon(now) }) return@suspendTransaction emptyList()
+        stored.filter { it.runsOutSoon(now) && it.sha256() !in told }.map { it.toTrustedCertificate() }
+    }
+
+    /**
+     * [told] were written about. What is no longer among the connection's certificates is forgotten here and when the connection is
+     * saved, so that a certificate that comes back is new.
+     */
+    internal suspend fun settleCertificatesTold(id: UInt, told: Collection<String>) = suspendTransaction(database) {
+        val row = Databases.selectAll().where { (Databases.id eq id) and (Databases.markedAsDeleted eq false) }.forUpdate().toList()
+            .singleOrNull() ?: return@suspendTransaction
+        val current = row.storedCertificates().orEmpty().mapTo(HashSet()) { it.sha256() }
+        val kept = (row.noticedCertificates() + told).filter { it in current }.distinct()
+        Databases.update({ Databases.id eq id }) { it[certificateExpiryNoticed] = kept.joinToString(",").ifEmpty { null } }
     }
 
     /** A zone this JVM does not know counts as UTC for that schedule, and nobody else is the worse for it. */
@@ -612,6 +647,20 @@ private fun UpdateBuilder<*>.schedule(schedule: ImportScheduleRequest?, setBy: U
         this[Databases.importRetryAt] = null
     }
 }
+
+/** What of the fingerprints already written about is still among the certificates [wanted] trusts; null for none. */
+private fun stillNoticed(stored: ResultRow, wanted: DatabaseConnectionRequest?): String? {
+    val trusted = trustedFingerprints(wanted?.trustedCertificates).orEmpty().toSet()
+    return stored.noticedCertificates().filter { it in trusted }.joinToString(",").ifEmpty { null }
+}
+
+/** The fingerprints of the certificates that their approaching end was written about. */
+private fun ResultRow.noticedCertificates(): List<String> =
+    this[Databases.certificateExpiryNoticed]?.split(',')?.filter { it.isNotEmpty() }.orEmpty()
+
+private fun X509Certificate.isInDate(now: Long): Boolean = notBefore.time <= now && notAfter.time > now
+
+private fun X509Certificate.runsOutSoon(now: Long): Boolean = isInDate(now) && notAfter.time - now < CERTIFICATE_WARNING_MILLIS
 
 /** The certificates stored with the connection: none for no text, null for text that no longer parses. */
 private fun ResultRow.storedCertificates(): List<X509Certificate>? {

@@ -2,6 +2,8 @@ package ch.nokillswit.connectors
 
 import java.net.InetAddress
 import java.net.Socket
+import java.security.SecureRandom
+import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocketFactory
 
 /**
@@ -15,9 +17,20 @@ import javax.net.ssl.SSLSocketFactory
  *
  * Found by the driver by name, so the class has to stay public and in this package.
  */
-class PostgresTrustFactory(argument: String?) : SSLSocketFactory() {
-    private val inner: SSLSocketFactory = ServerTrust.fromHandOver(argument).socketFactory()
+class PostgresTrustFactory(argument: String?) : DelegatingSocketFactory(ServerTrust.fromHandOver(argument).socketFactory())
 
+/**
+ * What PostgreSQL's driver is given as `sslfactory` for `TlsMode.REQUIRED`: encrypt and check nothing, as the driver's own
+ * `sslmode=require` does, but looking at the chain so that a connection test can show it ([UncheckedCertificates]). **No constructor
+ * but the one without arguments**, for the reason [PostgresTrustFactory] gives. Found by the driver by name.
+ */
+class PostgresUncheckedFactory :
+    DelegatingSocketFactory(
+        SSLContext.getInstance("TLS").apply { init(null, arrayOf(UncheckedCertificates()), SecureRandom()) }.socketFactory,
+    )
+
+/** A socket factory that makes what [inner] makes: public because a driver finds its subclasses by name. */
+abstract class DelegatingSocketFactory(private val inner: SSLSocketFactory) : SSLSocketFactory() {
     override fun createSocket(socket: Socket, host: String?, port: Int, autoClose: Boolean): Socket =
         inner.createSocket(socket, host, port, autoClose)
 

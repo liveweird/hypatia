@@ -28,3 +28,18 @@
    - *Expected*: the page says the connection is checked and lists no trusted certificates.
 2. The administrator tests the connection.
    - *Expected*: **The connection failed**, saying that nobody the connection trusts vouches for the server's certificate; no **Connected**.
+
+## Scenario: the connection test shows the certificate the server presents, and trusting it from there lets the connection in
+
+1. The same server is catalogued with TLS checked and no trusted certificate (created through the API), and the administrator opens it
+   and tests the connection.
+   - *Expected*: **The connection failed**, and below it **The certificate the server presented** lists one certificate, with the name
+     `postgres-tls` and the SHA-256 fingerprint of the certificate the server was made with.
+2. They choose **Trust this certificate** on it.
+   - *Expected*: the form **Edit database** opens with that certificate in **Trusted certificates** and asks for the password again;
+     nothing is saved yet (the API still lists no trusted certificate).
+3. They enter the password of the throwaway server and save.
+   - *Expected*: the page lists one trusted certificate with the same fingerprint.
+4. They test the connection again.
+   - *Expected*: **Connected**, with the one schema that can be imported; the certificate is marked as trusted already and offers no
+     **Trust this certificate**.

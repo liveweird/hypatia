@@ -102,7 +102,11 @@ class PostgresConnector : SchemaConnector {
             setProperty("requireAuth", if (target.mayHandOverPassword) "$PROVING_AUTH,password" else PROVING_AUTH)
             when (target.tls) {
                 TlsMode.DISABLED -> setProperty("sslmode", "disable")
-                TlsMode.REQUIRED -> setProperty("sslmode", "require")
+                TlsMode.REQUIRED -> {
+                    setProperty("sslmode", "require")
+                    // What `require` does (encrypt, check nothing), but looking at the chain, which a connection test shows.
+                    setProperty("sslfactory", PostgresUncheckedFactory::class.java.name)
+                }
                 TlsMode.VERIFIED -> {
                     // The driver checks the name after the handshake too, and ServerTrust already asked for it during it.
                     setProperty("sslmode", "verify-full")

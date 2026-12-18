@@ -277,7 +277,18 @@
     "schemas_few": "Można zaimportować {{count}} schematy: {{list}}",
     "schemas_many": "Można zaimportować {{count}} schematów: {{list}}",
     "schemas_other": "Można zaimportować {{count}} schematu: {{list}}",
-    "noSchemas": "Konto nie widzi żadnego schematu do zaimportowania."
+    "noSchemas": "Konto nie widzi żadnego schematu do zaimportowania.",
+    "presented": "Certyfikat, który przedstawił serwer",
+    "presentedNote": "Zanim zaufasz certyfikatowi, porównaj jego odcisk z tym, który poda Ci administrator/ka serwera. Hypatia go nie sprawdziła, chyba że połączenie sprawdza certyfikaty i ten test się powiódł. Zaufanie otwiera formularz połączenia z dodanym certyfikatem; zapis znowu poprosi o hasło.",
+    "presentedNoteChecked": "Połączenie sprawdza certyfikaty według tego, czemu ta instalacja ufa domyślnie, i ten przeszedł sprawdzenie. Zaufanie certyfikatowi samego serwera przestałoby działać po jego odnowieniu, więc nie jest oferowane; jeśli trzeba, zaufaj jego urzędowi w formularzu połączenia.",
+    "leftOutSome": "Serwer przedstawił więcej, niż tu widać: pominięto więcej niż dziesięć certyfikatów, certyfikat większy niż 8 KiB lub taki, którego nie da się pokazać.",
+    "leftOutAll": "Certyfikat samego serwera jest większy niż 8 KiB lub nie da się go pokazać, więc nic z tego, co przedstawił, nie jest tu pokazane ani nie można mu tu zaufać.",
+    "trust": "Zaufaj temu certyfikatowi",
+    "trustAria": "Zaufaj temu certyfikatowi: {{subject}}",
+    "alreadyTrusted": "To połączenie już mu ufa.",
+    "issuer": "Wystawił: {{issuer}}",
+    "selfSigned": "samopodpisany",
+    "presentedNotePassed": "Połączenie sprawdza certyfikaty i certyfikat tego serwera został przyjęty: nie udało się z innego powodu, więc nie ma tu czemu ufać."
   },
   "history": {
     "title": "Historia importów",
@@ -299,5 +310,9 @@
     "day": "Codziennie",
     "week": "Co tydzień",
     "other": "Co {{hours}} godz."
-  }
+  },
+  "certificateSoon": "Certyfikat wkrótce wygasa",
+  "certificateSoonHint": "Certyfikat, któremu ufa to połączenie, wygasa w ciągu 30 dni. Strona bazy wymienia je z datami. Dodaj odnowiony certyfikat do połączenia, zanim importy zaczną się nie udawać. Jeśli połączenie ufa też innemu certyfikatowi, który pozostaje ważny, nie ma oznaczenia: reguła zakłada, że to on jest zamiennikiem.",
+  "certificateExpired": "Certyfikat wygasł",
+  "certificateExpiredHint": "Certyfikat, któremu ufa to połączenie, wygasł albo jeszcze nie jest ważny. Certyfikat, który wygasł, nie ręczy za nikogo. Dodaj odnowiony certyfikat do połączenia. Jeśli połączenie ufa też innemu certyfikatowi, który pozostaje ważny, nie ma oznaczenia: reguła zakłada, że to on jest zamiennikiem."
 }

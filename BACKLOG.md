@@ -28,8 +28,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   so `n + 1` can show as copied as is.
 - [new] **A certificate that is exactly the server's, whatever name it carries.** MySQL 8 makes itself one without the server's name; one
   that was pasted and is the one presented could do without the check of the name.
-- [new] **Show which certificate a server presents**, so that an administrator compares it instead of fetching it by hand.
-- [new] **Certificates that run out soon**: a mark on the list of databases and a mail before the import fails.
 - [new] **A CA bundle for the deployment**, ported from Flow's `CaBundle.kt`, for an authority that many connections share. Today it is the
   trust store of the JVM, or the certificate pasted into each connection.
 - [new] **MySQL hosts with an underscore over TLS.** The driver cannot name such a host in the handshake, so the import ends as failed

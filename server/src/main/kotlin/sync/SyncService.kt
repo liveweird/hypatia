@@ -10,11 +10,15 @@ import ch.nokillswit.catalog.CertificatesUnreadable
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseService
 import ch.nokillswit.catalog.PasswordUnreadable
+import ch.nokillswit.catalog.TrustedCertificate
+import ch.nokillswit.catalog.toTrustedCertificate
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.ConnectionTarget
 import ch.nokillswit.connectors.ConnectorException
+import ch.nokillswit.connectors.PresentedChain
 import ch.nokillswit.connectors.SchemaConnector
 import ch.nokillswit.connectors.SchemaSnapshot
+import ch.nokillswit.connectors.ServerFacts
 import ch.nokillswit.connectors.Unseen
 import ch.nokillswit.infra.concurrency.awaitBounded
 import ch.nokillswit.infra.paging.PageRequest
@@ -141,15 +145,47 @@ class SyncService(
     /** Tries the stored connection; null when there is no such database, `409` when it has no connection. */
     suspend fun testConnection(databaseId: UInt): ConnectionTestResponse? {
         val (engine, target) = databases.connectionTarget(databaseId) ?: return null
+        // Whatever the server presented, a refused chain included: it is what an administrator has to compare.
+        val presented = PresentedChain()
+        fun answer(ok: Boolean, problem: ConnectionProblem?, facts: ServerFacts? = null): ConnectionTestResponse {
+            val shown = presented.shown()
+            return ConnectionTestResponse(
+                ok = ok,
+                problem = problem,
+                serverVersion = facts?.version,
+                schemas = facts?.schemas.orEmpty(),
+                serverCertificates = shown,
+                serverCertificatesLeftOut = presented.leftOut() || shown.size < presented.certificates().size,
+            )
+        }
         return try {
-            val facts = withTimeout(TEST_TIMEOUT) { read { connectors.getValue(engine).test(target) } }
-            ConnectionTestResponse(ok = true, problem = null, serverVersion = facts.version, schemas = facts.schemas)
+            val facts = withTimeout(TEST_TIMEOUT) {
+                read { PresentedChain.listeningTo(presented) { connectors.getValue(engine).test(target) } }
+            }
+            answer(ok = true, problem = null, facts)
         } catch (e: ConnectorException) {
             logger.info("Connection test of database {} failed: {} ({})", databaseId, e.problem, e.cause?.origin())
-            ConnectionTestResponse(ok = false, problem = e.problem, serverVersion = null, schemas = emptyList())
+            answer(ok = false, problem = e.problem)
         } catch (_: TimeoutCancellationException) {
-            ConnectionTestResponse(ok = false, problem = ConnectionProblem.TIMED_OUT, serverVersion = null, schemas = emptyList())
+            answer(ok = false, problem = ConnectionProblem.TIMED_OUT)
         }
+    }
+
+    /**
+     * The chain as an administrator is shown it. A certificate that cannot be shown is left out, never a failed answer, and where it is
+     * the server's own the rest is left out too: what stood behind it would look like the server's own.
+     */
+    @Suppress("TooGenericExceptionCaught", "SwallowedException") // The JDK throws plain runtime exceptions for what it cannot read.
+    private fun PresentedChain.shown(): List<TrustedCertificate> {
+        val shown = certificates().map { certificate ->
+            try {
+                certificate.toTrustedCertificate()
+            } catch (e: RuntimeException) {
+                logger.warn("A presented certificate cannot be shown: {}", e.javaClass.name)
+                null
+            }
+        }
+        return if (shown.firstOrNull() == null) emptyList() else shown.filterNotNull()
     }
 
     private suspend fun <T> read(block: () -> T): T = try {

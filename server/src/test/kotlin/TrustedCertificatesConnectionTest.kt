@@ -5,6 +5,7 @@ import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.connectors.ConnectionProblem
+import ch.nokillswit.connectors.sha256
 import ch.nokillswit.sync.SyncStatus
 import io.ktor.client.HttpClient
 import io.ktor.server.testing.ApplicationTestBuilder
@@ -193,6 +194,55 @@ class TrustedCertificatesConnectionTest {
             assertEquals(ConnectionProblem.CERTIFICATE_NOT_TRUSTED, admin.connectionTest(db.id).problem)
             server.assertNothingCame()
         }
+    }
+
+    @Test
+    fun `a refused server's chain is in the answer, and what it says to trust lets the server in`() = testApplication {
+        val admin = admin()
+        val own = TestCertificates.server("127.0.0.1")
+        FakeTlsServer(TestCertificates.serving(own), speaksPostgres = true).use { server ->
+            val db = admin.addDatabase(connection = postgres(server.port, null))
+            val refused = admin.connectionTest(db.id)
+            assertEquals(ConnectionProblem.CERTIFICATE_NOT_TRUSTED, refused.problem)
+            val shown = refused.serverCertificates.single()
+            assertEquals(own.certificate.sha256(), shown.sha256)
+            assertEquals(listOf("127.0.0.1"), shown.names)
+            assertTrue(shown.selfSigned)
+            assertFalse(refused.serverCertificatesLeftOut)
+            server.assertNothingCame()
+            // The one click of the page: the certificate as it was shown goes into the connection (and so asks for the password again).
+            val trusting = postgres(server.port, shown.pem).copy(password = "pg-secret")
+            admin.putJson("/api/v1/databases/${db.id}", DatabaseRequest(db.name, DatabaseEngine.POSTGRESQL, trusting))
+            val let = admin.connectionTest(db.id)
+            assertFalse(let.problem in aboutCertificates)
+            assertEquals(listOf(shown.sha256), let.serverCertificates.map { it.sha256 }, "a server that is let in shows it too")
+            server.assertGoneOnFrom()
+        }
+    }
+
+    @Test
+    fun `a server whose own certificate is too large to be trusted shows no certificate, and the answer says that one was left out`() =
+        testApplication {
+            val admin = admin()
+            val big = TestCertificates.server(*Array(400) { "a-very-long-name-for-a-host-number-$it.internal" })
+            FakeTlsServer(TestCertificates.serving(big), speaksPostgres = true).use { server ->
+                val db = admin.addDatabase(connection = postgres(server.port, null))
+                val result = admin.connectionTest(db.id)
+                assertEquals(ConnectionProblem.CERTIFICATE_NOT_TRUSTED, result.problem)
+                assertEquals(emptyList(), result.serverCertificates)
+                assertTrue(result.serverCertificatesLeftOut)
+            }
+        }
+
+    @Test
+    fun `a connection that never got as far as TLS shows no certificate`() = testApplication {
+        val admin = admin()
+        // Nothing listens on port 1.
+        val db = admin.addDatabase(connection = postgres(1, null))
+        val result = admin.connectionTest(db.id)
+        assertEquals(ConnectionProblem.UNREACHABLE, result.problem)
+        assertEquals(emptyList(), result.serverCertificates)
+        assertFalse(result.serverCertificatesLeftOut)
     }
 
     // A real PostgreSQL with ssl=on, and its own certificate: the driver, our factory and a server that does what it says.

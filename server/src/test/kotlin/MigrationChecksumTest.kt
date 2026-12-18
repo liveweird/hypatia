@@ -39,6 +39,7 @@ class MigrationChecksumTest {
         "V17__create_toadie_references.sql" to 1623459179,
         "V18__add_redis_scan_limits.sql" to -1068048541,
         "V19__create_telemetry.sql" to 2017763243,
+        "V20__add_certificate_expiry_noticed.sql" to -1273894211,
     )
 
     @Test

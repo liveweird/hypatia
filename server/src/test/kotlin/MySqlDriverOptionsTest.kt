@@ -8,6 +8,7 @@ import ch.nokillswit.connectors.MySqlConnector
 import ch.nokillswit.connectors.NativeFirstCredentialPlugin
 import ch.nokillswit.connectors.ServerTrust
 import ch.nokillswit.connectors.StrictTlsPlugin
+import ch.nokillswit.connectors.UncheckedTlsPlugin
 import org.mariadb.jdbc.Configuration
 import org.mariadb.jdbc.export.SslMode
 import kotlin.test.Test
@@ -81,8 +82,8 @@ class MySqlDriverOptionsTest {
         val expected = mapOf(
             (TlsMode.DISABLED to false) to Triple(SslMode.DISABLE, null, withoutTls),
             (TlsMode.DISABLED to true) to Triple(SslMode.DISABLE, null, withoutTls),
-            (TlsMode.REQUIRED to false) to Triple(SslMode.TRUST, null, proofs),
-            (TlsMode.REQUIRED to true) to Triple(SslMode.TRUST, null, handingOver),
+            (TlsMode.REQUIRED to false) to Triple(SslMode.TRUST, UncheckedTlsPlugin.TYPE, proofs),
+            (TlsMode.REQUIRED to true) to Triple(SslMode.TRUST, UncheckedTlsPlugin.TYPE, handingOver),
             (TlsMode.VERIFIED to false) to Triple(SslMode.VERIFY_FULL, StrictTlsPlugin.TYPE, handingOver),
             (TlsMode.VERIFIED to true) to Triple(SslMode.VERIFY_FULL, StrictTlsPlugin.TYPE, handingOver),
         )

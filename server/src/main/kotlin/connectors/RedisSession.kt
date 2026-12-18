@@ -111,7 +111,7 @@ internal class RedisSession private constructor(
             val factory = when (target.tls) {
                 TlsMode.DISABLED -> return socket
                 TlsMode.REQUIRED ->
-                    SSLContext.getInstance("TLS").apply { init(null, arrayOf(UncheckedCertificates), SecureRandom()) }.socketFactory
+                    SSLContext.getInstance("TLS").apply { init(null, arrayOf(UncheckedCertificates()), SecureRandom()) }.socketFactory
                 // The host name is asked for during the handshake, and so a certificate for another one never gets as far as AUTH.
                 TlsMode.VERIFIED -> ServerTrust(target.trustedCertificates).socketFactory()
             }

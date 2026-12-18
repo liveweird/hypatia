@@ -1,1 +1,2 @@
 ch.nokillswit.connectors.StrictTlsPlugin
+ch.nokillswit.connectors.UncheckedTlsPlugin

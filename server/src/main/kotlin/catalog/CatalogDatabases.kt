@@ -114,6 +114,12 @@ data class DatabaseConnection(
     val scanMaxSeconds: Int?,
 )
 
+/**
+ * A trusted certificate that runs out within this is marked on the list of databases and written about, once, to whoever scheduled the
+ * imports. The page of a database marks the same (`EXPIRES_SOON_MILLIS` in `web/src/utils/certificateExpiry.ts`).
+ */
+const val CERTIFICATE_WARNING_MILLIS = 30L * 24 * 60 * 60 * 1000
+
 /** A certificate stored with a connection, as shown to an administrator. [pem] is what is sent back to keep it. */
 @Serializable
 data class TrustedCertificate(

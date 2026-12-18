@@ -106,10 +106,13 @@ export default function DatabaseFormModal({
   opened,
   onClose,
   database,
+  trustPem = null,
 }: {
   opened: boolean;
   onClose: () => void;
   database: Database | null;
+  /** A certificate a connection test showed, which the form starts with among the trusted ones (and so asks for the password). */
+  trustPem?: string | null;
 }) {
   const { t } = useTranslation();
   return (
@@ -120,7 +123,7 @@ export default function DatabaseFormModal({
       centered
       size="lg"
     >
-      <DatabaseForm database={database} onClose={onClose} />
+      <DatabaseForm database={database} onClose={onClose} trustPem={trustPem} />
     </Modal>
   );
 }
@@ -160,6 +163,14 @@ function storedCertificateText(connection: Database["connection"]): string {
   return (connection?.trustedCertificates ?? []).map((certificate) => certificate.pem.trim()).join("\n");
 }
 
+/** The field's text with [added] after what it holds, unless that certificate is in it already. */
+function withCertificate(text: string, added: string | null): string {
+  if (added === null) return text;
+  const body = certificateBodies(added)[0];
+  if (body === undefined || certificateBodies(text).includes(body)) return text;
+  return text === "" ? added.trim() : `${text}\n${added.trim()}`;
+}
+
 /** What is wrong with the text of the certificates: what the page found in it, or what the server refused after it was sent. */
 type CertificateFieldProblem = CertificateTextProblem | "refused";
 
@@ -186,8 +197,8 @@ function isCertificatesRefused(error: unknown): boolean {
  * What is pasted counts where the certificate is checked, and nowhere else: there the field is not shown, what is wrong in it stops
  * nothing and nothing of it is sent. [bodies] are what the server would keep, for the rule about the password.
  */
-function useTrustedCertificates(stored: Database["connection"], tls: TlsMode) {
-  const [text, setText] = useState(storedCertificateText(stored));
+function useTrustedCertificates(stored: Database["connection"], tls: TlsMode, added: string | null) {
+  const [text, setText] = useState(() => withCertificate(storedCertificateText(stored), added));
   const [refused, setRefused] = useState(false);
   const shown = tls === "VERIFIED";
   const problem = shown ? certificateTextProblem(text) : null;
@@ -389,7 +400,7 @@ function SaveFailed({ creating, error }: { creating: boolean; error: unknown }) 
   );
 }
 
-function DatabaseForm({ database, onClose }: { database: Database | null; onClose: () => void }) {
+function DatabaseForm({ database, onClose, trustPem }: { database: Database | null; onClose: () => void; trustPem: string | null }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const stored = database?.connection ?? null;
@@ -401,9 +412,10 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
   const [databaseName, setDatabaseName] = useState(stored?.databaseName ?? "");
   const [username, setUsername] = useState(initialUsername(database));
   const [password, setPassword] = useState("");
-  const [tls, setTls] = useState<TlsMode>(stored?.tls ?? "VERIFIED");
+  // Trusting a certificate means checking it: the field is shown, and what the test refused or did not check is checked from now on.
+  const [tls, setTls] = useState<TlsMode>(trustPem === null ? (stored?.tls ?? "VERIFIED") : "VERIFIED");
   const [passwordToUnverified, setPasswordToUnverified] = useState(stored?.passwordToUnverifiedServer ?? false);
-  const trust = useTrustedCertificates(stored, tls);
+  const trust = useTrustedCertificates(stored, tls, trustPem);
   // The server asked for the password where the form could not tell.
   const [refusal, setRefusal] = useState<PasswordRefusal>(null);
   const [schemas, setSchemas] = useState<string[]>(stored?.schemas ?? []);

@@ -226,6 +226,11 @@ export function pgTlsCaCertificate(): string {
   return readFileSync(resolve(PG_TLS_DIRECTORY, "ca.pem"), "utf8");
 }
 
+/** The certificate the server presents (public: the key stays in the service), for the journey that compares what a test shows. */
+export function pgTlsServerCertificate(): string {
+  return readFileSync(resolve(PG_TLS_DIRECTORY, "server.pem"), "utf8");
+}
+
 /**
  * Starts the service with the certificates of this run, and waits until it is healthy. Always from scratch: a service that is up
  * already (an earlier run's, another project's files) holds certificates this run cannot name to the journey.

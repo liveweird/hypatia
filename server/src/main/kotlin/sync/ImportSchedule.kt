@@ -4,6 +4,7 @@ import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.catalog.DatabaseService
 import ch.nokillswit.catalog.DatabaseServiceKey
+import ch.nokillswit.catalog.DueImport
 import ch.nokillswit.infra.mail.mailAppUrl
 import ch.nokillswit.infra.mail.mailer
 import ch.nokillswit.plugins.safeForLog
@@ -45,6 +46,7 @@ class ImportSchedule(private val databases: DatabaseService, private val sync: S
                 count++
                 val told = notices.tell(due, run)
                 databases.settleImport(due.databaseId, failureMailed = told && run.run.status == SyncStatus.FAILED)
+                warnOfCertificates(due, now)
             } catch (_: TooManyRequestsException) {
                 databases.settleImport(due.databaseId, retryAt = now + RETRY_AFTER.inWholeMilliseconds)
                 return count
@@ -53,6 +55,25 @@ class ImportSchedule(private val databases: DatabaseService, private val sync: S
                 databases.settleImport(due.databaseId, retryAt = now + RETRY_AFTER.inWholeMilliseconds)
                 logger.info("Scheduled import of database {} put off: {}", due.databaseId, e.message)
             }
+        }
+    }
+
+    /**
+     * A certificate that comes within a month of its end is written about once, before an import fails on it. It is only a courtesy:
+     * whatever goes wrong here, the round of imports goes on, and the log gets the class of the failure and no text of it.
+     */
+    @Suppress("TooGenericExceptionCaught") // A notice that cannot be prepared must never stop the schedule.
+    private suspend fun warnOfCertificates(due: DueImport, now: Long) {
+        if (!due.mail) return
+        try {
+            val running = databases.certificatesRunningOut(due.databaseId, now)
+            if (running.isNotEmpty() && notices.tellExpiring(due, running)) {
+                databases.settleCertificatesTold(due.databaseId, running.map { it.sha256 })
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.error("The notice about certificates of database {} could not be prepared ({})", due.databaseId, e.javaClass.simpleName)
         }
     }
 }

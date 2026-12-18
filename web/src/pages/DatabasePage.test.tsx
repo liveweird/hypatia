@@ -143,8 +143,8 @@ describe("Database page", () => {
               jsonResponse(
                 200,
                 ok
-                  ? { ok: true, problem: null, serverVersion: "PostgreSQL 16.2", schemas: ["public", "sales"] }
-                  : { ok: false, problem: "AUTHENTICATION_FAILED", serverVersion: null, schemas: [] },
+                  ? { ok: true, problem: null, serverVersion: "PostgreSQL 16.2", schemas: ["public", "sales"], serverCertificates: [], serverCertificatesLeftOut: false }
+                  : { ok: false, problem: "AUTHENTICATION_FAILED", serverVersion: null, schemas: [], serverCertificates: [], serverCertificatesLeftOut: false },
               ),
           },
         ]),
@@ -171,7 +171,7 @@ describe("Database page", () => {
           {
             method: "POST",
             match: "/api/v1/databases/1/connection-test",
-            respond: () => jsonResponse(200, { ok: false, problem: "PASSWORD_WITHHELD", serverVersion: null, schemas: [] }),
+            respond: () => jsonResponse(200, { ok: false, problem: "PASSWORD_WITHHELD", serverVersion: null, schemas: [], serverCertificates: [], serverCertificatesLeftOut: false }),
           },
         ]),
       ),
@@ -196,7 +196,7 @@ describe("Database page", () => {
           {
             method: "POST",
             match: "/api/v1/databases/1/connection-test",
-            respond: () => jsonResponse(200, { ok: false, problem, serverVersion: null, schemas: [] }),
+            respond: () => jsonResponse(200, { ok: false, problem, serverVersion: null, schemas: [], serverCertificates: [], serverCertificatesLeftOut: false }),
           },
         ]),
       ),
@@ -331,7 +331,7 @@ describe("Database page", () => {
               {
                 method: "POST",
                 match: "/api/v1/databases/1/connection-test",
-                respond: () => jsonResponse(200, { ok: false, problem: "CERTIFICATE_EXPIRED", serverVersion: null, schemas: [] }),
+                respond: () => jsonResponse(200, { ok: false, problem: "CERTIFICATE_EXPIRED", serverVersion: null, schemas: [], serverCertificates: [], serverCertificatesLeftOut: false }),
               },
             ],
             withCertificates([gone]),

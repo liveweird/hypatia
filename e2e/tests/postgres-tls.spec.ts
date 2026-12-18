@@ -1,7 +1,7 @@
 import { X509Certificate } from "node:crypto";
 import { apiLogin, bearer, deleteDatabase } from "./catalog";
 import { expect, login, pickOption, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
-import { createPgTlsShopSchema, dropPgTlsSchema, PG_TLS_CONNECTION, pgTlsCaCertificate, uniqueSchema } from "../stack";
+import { createPgTlsShopSchema, dropPgTlsSchema, PG_TLS_CONNECTION, pgTlsCaCertificate, pgTlsServerCertificate, uniqueSchema } from "../stack";
 
 // Owns: the throwaway databases of its journeys (e2e-pgtls-…) and their source schemas in the e2e_shop database of the stack's PostgreSQL
 // with TLS (compose.pg-tls.yaml, started by global setup with a certificate made for the run). Nothing else of the suite uses that server.
@@ -111,6 +111,66 @@ test("without the certificate of its authority, the connection test says that no
     const verdict = page.getByRole("alert").filter({ hasText: "The connection failed" });
     await expect(verdict).toContainText("Nobody that this connection trusts vouches for the server's certificate.");
     await expect(page.getByRole("alert").filter({ hasText: "Connected" })).toHaveCount(0);
+  } finally {
+    if (databaseId !== undefined) await deleteDatabase(databaseId);
+    dropPgTlsSchema(schema);
+  }
+});
+
+test("the connection test shows the certificate the server presents, and trusting it from there lets the connection in", async ({ page, request }) => {
+  const schema = uniqueSchema("pgtlsshow");
+  const name = uniqueText("e2e-pgtls-show");
+  const presented = new X509Certificate(pgTlsServerCertificate());
+  const fingerprint = presented.fingerprint256.replaceAll(":", "").toLowerCase();
+  createPgTlsShopSchema(schema);
+  const token = await apiLogin(request);
+  let databaseId: number | undefined;
+  try {
+    const created = await request.post("/api/v1/databases", {
+      headers: bearer(token),
+      data: { name, engine: "POSTGRESQL", connection: { ...PG_TLS_CONNECTION, tls: "VERIFIED", schemas: [schema] } },
+    });
+    expect(created.status(), "create the database").toBe(201);
+    databaseId = ((await created.json()) as { id: number }).id;
+
+    await login(page);
+    await page.goto(`/databases/${databaseId}`);
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Test connection" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "The connection failed" })).toBeVisible();
+
+    // The refused server is not left a riddle: the test says which certificate it presented, with the fingerprint to compare with the owner's.
+    const shown = page.getByRole("list", { name: "The certificate the server presented" }).getByRole("listitem");
+    await expect(shown).toHaveCount(1);
+    await expect(shown).toContainText(PG_TLS_CONNECTION.host);
+    await expect(shown).toContainText(`SHA-256 fingerprint: ${fingerprint}`);
+
+    // Trusting it opens the connection's form with the certificate added; nothing is saved by the click, and the password is asked for again.
+    await page.getByRole("button", { name: /^Trust this certificate/ }).click();
+    const form = await readyFormDialog(page, "Edit database");
+    const field = form.getByRole("textbox", { name: /^Trusted certificates/ });
+    expect(new X509Certificate(await field.inputValue()).fingerprint256.replaceAll(":", "").toLowerCase()).toBe(fingerprint);
+    await expect(form.getByText(/Enter the password again/)).toBeVisible();
+    const before = await request.get(`/api/v1/databases/${databaseId}`, { headers: bearer(token) });
+    expect(((await before.json()) as { connection: { trustedCertificates: unknown[] } }).connection.trustedCertificates).toHaveLength(0);
+
+    await form.locator('input[type="password"]').fill(PG_TLS_CONNECTION.password);
+    const [saved] = await Promise.all([
+      waitForApi(page, { method: "PUT", path: `/api/v1/databases/${databaseId}` }),
+      form.getByRole("button", { name: "Save", exact: true }).click(),
+    ]);
+    expect(saved.status()).toBe(204);
+    await expect(form).toBeHidden();
+    const trusted = page.getByRole("list", { name: "Trusted certificates" }).getByRole("listitem");
+    await expect(trusted).toHaveCount(1);
+    await expect(trusted).toContainText(`SHA-256 fingerprint: ${fingerprint}`);
+
+    await page.getByRole("button", { name: "Test connection" }).click();
+    const verdict = page.getByRole("alert").filter({ hasText: "Connected" });
+    await expect(verdict).toContainText(`1 schema can be imported: ${schema}`);
+    // It trusts the certificate now: there is nothing left to offer.
+    await expect(verdict.getByText("This connection trusts it already.")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Trust this certificate/ })).toHaveCount(0);
   } finally {
     if (databaseId !== undefined) await deleteDatabase(databaseId);
     dropPgTlsSchema(schema);

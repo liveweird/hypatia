@@ -89,8 +89,9 @@ class ClickHouseConnector : SchemaConnector {
             .callTimeout(CALL_TIMEOUT)
         when (target.tls) {
             TlsMode.REQUIRED -> {
-                val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(UncheckedCertificates), SecureRandom()) }
-                builder.sslSocketFactory(context.socketFactory, UncheckedCertificates).hostnameVerifier { _, _ -> true }
+                val unchecked = UncheckedCertificates()
+                val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(unchecked), SecureRandom()) }
+                builder.sslSocketFactory(context.socketFactory, unchecked).hostnameVerifier { _, _ -> true }
             }
             // The host name is asked for during the handshake, and OkHttp's own check of it, which stays, comes after.
             TlsMode.VERIFIED -> ServerTrust(target.trustedCertificates).let { builder.sslSocketFactory(it.socketFactory(), it.manager) }

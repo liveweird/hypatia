@@ -127,6 +127,8 @@ export interface paths {
          *     `tls` `VERIFIED`) its stored `trustedCertificates` can no longer be read (problem type
          *     `urn:hypatia:trusted-certificates-unreadable`; audited with reason `certificates`): nothing is connected to and they have to
          *     be entered again.
+         *     The answer carries the certificate chain the server presented (`serverCertificates`), a refused one included, so that
+         *     it can be compared and, with one click, added to the connection's `trustedCertificates`.
          */
         post: operations["testDatabaseConnection"];
         delete?: never;
@@ -1855,6 +1857,7 @@ export interface components {
             /** @description See `DatabaseConnectionRequest`. What was set, null where none was: for Redis an import is then held to the default (60 seconds); null for every other engine. */
             scanMaxSeconds: number | null;
         };
+        /** @description A certificate stored with a connection, or one a server presented in a connection test (`serverCertificates`). */
         TrustedCertificate: {
             /** @description The certificate as Hypatia stores it; send it back to keep it. */
             pem: string;
@@ -1915,6 +1918,22 @@ export interface components {
             serverVersion: string | null;
             /** @description The importable schemas the account can see. */
             schemas: string[];
+            /**
+             * @description The certificate chain the server presented in the handshake, the server's own first, as the trust manager saw it, whatever
+             *     the test came to: a refused chain (`CERTIFICATE_NOT_TRUSTED`, `CERTIFICATE_OTHER_HOST`, `CERTIFICATE_EXPIRED`) is the
+             *     reason to look at it. For `tls` `VERIFIED` and `REQUIRED`; empty without TLS, for a server that never got as far as the
+             *     handshake, and for a Redis or ClickHouse connection whose password is withheld (nothing is opened then). A certificate
+             *     above 8 KiB is left out, as one that could not be trusted. Nothing here has been checked by Hypatia unless the test
+             *     succeeded with `VERIFIED`: compare the fingerprints with what the server's administrator gives before trusting one.
+             *     The password is never sent to a server before its certificate is checked, as without this field.
+             */
+            serverCertificates: components["schemas"]["TrustedCertificate"][];
+            /**
+             * @description The server presented more than `serverCertificates` shows: more than 10 certificates, or one above 8 KiB or that cannot be
+             *     shown, which could not be trusted. Where it is the server's own certificate that was left out, the list is empty (what stood
+             *     behind it would look like the server's own).
+             */
+            serverCertificatesLeftOut: boolean;
         };
         SyncRequest: {
             /** @default false */

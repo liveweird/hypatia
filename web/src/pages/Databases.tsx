@@ -14,6 +14,7 @@ import DataTable from "../components/DataTable";
 import DatabaseFormModal from "../components/DatabaseFormModal";
 import EmptyState from "../components/EmptyState";
 import FilterPanel from "../components/FilterPanel";
+import HintedBadge from "../components/HintedBadge";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
 import RowActionsMenu from "../components/RowActionsMenu";
@@ -25,6 +26,7 @@ import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
 import { useModalTarget } from "../hooks/useModalTarget";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
 import { FILTER_TEXT_MAX_LENGTH, isFilterText, isOneOfOrNull, useStoredState } from "../hooks/useStoredState";
+import { worstExpiry } from "../utils/certificateExpiry";
 import { invalidateAfterImport } from "../utils/importInvalidation";
 import { loadErrorMessage, saveErrorMessage, unreadableConnectionKey } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
@@ -36,6 +38,21 @@ const SETTINGS_KEY = "databases";
 function connectionText(database: Database, t: TFunction) {
   if (database.connection) return `${database.connection.host}:${database.connection.port}`;
   return t(database.hasConnection ? "databases.connectionSet" : "databases.schemaDocumentOnly");
+}
+
+/** A trusted certificate of the connection has run out or runs out within a month, which an administrator is the only one to see. */
+function CertificateMark({ expiry }: { expiry: "expired" | "soon" | null }) {
+  const { t } = useTranslation();
+  if (expiry === null) return null;
+  return (
+    <HintedBadge
+      size="sm"
+      color={expiry === "expired" ? "red" : "orange"}
+      label={t(expiry === "expired" ? "databases.certificateExpired" : "databases.certificateSoon")}
+      hint={t(expiry === "expired" ? "databases.certificateExpiredHint" : "databases.certificateSoonHint")}
+      tabStop={false}
+    />
+  );
 }
 
 export default function Databases() {
@@ -57,6 +74,8 @@ export default function Databases() {
     admin && (location.state as { openCreate?: boolean } | null)?.openCreate ? { database: null } : null,
   );
   const [importTarget, setImportTarget] = useState<string | null>(null);
+  // The moment the list was opened: a page left open does not turn a mark on by itself, a reload does.
+  const [now] = useState(() => Date.now());
 
   const { page, setPage, pageSize, setPageSize, sortField, sortDir, sortParam, toggleSort } =
     usePagedSort<SortField>("name", [debouncedQ, engine], { key: SETTINGS_KEY, sortFields: SORT_FIELDS });
@@ -172,6 +191,7 @@ export default function Databases() {
                     <Text size="sm" c={database.hasConnection ? undefined : "dimmed"} style={{ overflowWrap: "anywhere" }}>
                       {connectionText(database, t)}
                     </Text>
+                    <CertificateMark expiry={worstExpiry(database.connection, now)} />
                   </Table.Td>
                   <Table.Td ta="right">{database.counts.schemas.toLocaleString(i18n.language)}</Table.Td>
                   <Table.Td ta="right">{database.counts.tables.toLocaleString(i18n.language)}</Table.Td>

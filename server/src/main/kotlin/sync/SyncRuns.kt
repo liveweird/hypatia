@@ -5,6 +5,7 @@ import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.catalog.AssetCounts
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.Databases
+import ch.nokillswit.catalog.TrustedCertificate
 import ch.nokillswit.catalog.soundDatabase
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.SchemaSnapshot
@@ -91,6 +92,10 @@ data class ConnectionTestResponse(
     val problem: ConnectionProblem?,
     val serverVersion: String?,
     val schemas: List<String>,
+    /** The chain the server presented in the handshake, whatever the test came to: empty without TLS, or when it never got that far. */
+    val serverCertificates: List<TrustedCertificate>,
+    /** Something the server presented is not in [serverCertificates]: too many, or one too large to be trusted (the server's own: none). */
+    val serverCertificatesLeftOut: Boolean,
 )
 
 object SyncRuns : UIntIdTable("sync_runs") {
