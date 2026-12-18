@@ -17,6 +17,26 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.7.0",
+    date: "2026-12-18",
+    en: `- **Redis over a connection.** Add a Redis like any other database and import it again whenever you like. Each logical database becomes a schema, each family of keys a key pattern such as \`session:{uuid}\`, with its type and whether its keys expire. The field names of hashes and JSON documents become columns.
+- **Patterns, never key names.** Hypatia keeps only patterns: a part of a key name stays as written only when at least 20 keys share it, and everything else becomes a placeholder such as \`{id}\`, \`{email}\` or \`{x}\`. No value of any key is read.
+- **Light on your Redis.** One import reads at most 100,000 keys or for 60 seconds, and an administrator can change both for each connection. An import that stopped early is marked "Sampled" and keeps what it did not reach.
+- **A password only to a checked server.** Redis is given the password as it is, so Hypatia sends it only to a server whose certificate was checked, unless an administrator allows it for that connection.
+
+**Before you update**
+- Take a backup of the database first. The update changes the database.
+- Redis Cluster and Sentinel, and a Redis without a password, cannot be connected yet.`,
+    pl: `- **Redis przez połączenie.** Dodaj Redisa jak każdą inną bazę danych i importuj go ponownie, kiedy chcesz. Każda logiczna baza danych staje się schematem, a każda rodzina kluczy wzorcem kluczy, na przykład \`session:{uuid}\`, z typem i informacją, czy klucze wygasają. Nazwy pól haszy i dokumentów JSON stają się kolumnami.
+- **Wzorce, nigdy nazwy kluczy.** Hypatia zachowuje tylko wzorce: część nazwy klucza zostaje w tej postaci tylko wtedy, gdy ma ją co najmniej 20 kluczy, a wszystko inne zastępuje symbol, na przykład \`{id}\`, \`{email}\` albo \`{x}\`. Żadna wartość żadnego klucza nie jest odczytywana.
+- **Oszczędnie dla Redisa.** Jeden import czyta najwyżej 100 000 kluczy albo przez 60 sekund, a administrator może zmienić oba limity dla każdego połączenia. Import przerwany wcześniej jest oznaczony jako „Częściowy” i zachowuje to, do czego nie dotarł.
+- **Hasło tylko do sprawdzonego serwera.** Redis dostaje hasło w postaci jawnej, więc Hypatia wysyła je tylko do serwera, którego certyfikat został sprawdzony, chyba że administrator zezwoli na to dla danego połączenia.
+
+**Przed aktualizacją**
+- Najpierw zrób kopię zapasową bazy danych. Aktualizacja zmienia bazę danych.
+- Redis Cluster i Sentinel oraz Redis bez hasła nie mogą być jeszcze podłączone.`,
+  },
+  {
     version: "0.6.0",
     date: "2026-12-17",
     en: `- **Links to Toadie.** Say that a database, a schema or a table is the same as an entity of Toadie, or is used by one. Paste the address of the entity's page and Hypatia fills in the rest. The links open Toadie in a new tab, and what is below shows the links of what is above it.
