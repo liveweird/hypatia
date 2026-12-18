@@ -1,0 +1,99 @@
+# Who may open a connection to whom inside the namespace. Only INGRESS is denied by default; the
+# one egress rule is PostgreSQL's (below). The app's egress is left open on purpose, see the app
+# policy's note. The rules and how to adapt them: .claude/docs/security.md "Network policies".
+#
+# A NetworkPolicy does nothing unless the cluster's network plugin enforces it. OrbStack's built-in
+# Kubernetes may not (check it, or install a plugin that does, Calico or Cilium); applying these
+# there is harmless and also protects nothing. Kubelet probes, `kubectl exec` and `kubectl
+# port-forward` start on the node and stay allowed by the usual plugins.
+#
+# The selectors repeat the pod labels of k8s/app-deployment.yaml and k8s/postgres-deployment.yaml
+# (`io.kompose.service`); web/src/test/infrastructure.test.js pins the match.
+---
+# Default: nothing reaches any pod of the namespace. The policies below open what is needed.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: hypatia
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+# PostgreSQL accepts the app on 5432 and nobody else (not a debugging pod, not another namespace).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-from-app
+  namespace: hypatia
+spec:
+  podSelector:
+    matchLabels:
+      io.kompose.service: postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              io.kompose.service: app
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+# PostgreSQL starts no connection: it has no replica, no archive and no name to resolve, so it gets
+# no egress at all (a compromised database cannot call out). Answers to the app's connections are
+# not egress and still flow.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-no-egress
+  namespace: hypatia
+spec:
+  podSelector:
+    matchLabels:
+      io.kompose.service: postgres
+  policyTypes:
+    - Egress
+---
+# The app accepts the ingress controller on 8092 and nobody else.
+#
+# The controller is ingress-nginx in its default namespace (k8s/templates/app-ingress.yaml has
+# ingressClassName nginx). The namespace and the pod selector sit in ONE `from` entry on purpose:
+# both must match (two entries would mean either). `kubernetes.io/metadata.name` is set by
+# Kubernetes itself on every namespace. A controller on the host network (hostNetwork: true, common on bare
+# metal) arrives from the node's address and needs an ipBlock instead. For another controller change both selectors to its
+# namespace and its pod labels (`kubectl -n <ns> get pods --show-labels`), for example Traefik
+# (`traefik`, app.kubernetes.io/name: traefik), or a Gateway API data plane, which runs in the
+# namespace the implementation names. The Ingress and this policy move together.
+#
+# No egress policy selects the app: the schema sync opens connections to the database servers an
+# ADMIN names, on any host and port, and the app also reaches PostgreSQL, DNS, the SMTP relay and
+# the OIDC provider (and may reach an OTLP collector). A deny-by-default egress would break every
+# sync with a connection error, and the host cannot be listed in advance. An operator who knows the
+# address ranges of the databases adds an egress policy of their own for pods labelled
+# `io.kompose.service: app` and lists those ranges plus the targets above, DNS included (UDP and
+# TCP 53 to kube-dns).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: app-from-ingress
+  namespace: hypatia
+spec:
+  podSelector:
+    matchLabels:
+      io.kompose.service: app
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8092

@@ -29,11 +29,12 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        # No NetworkPolicy is applied to this pod, on purpose: the schema sync opens outbound
+        # No egress policy selects this pod, on purpose: the schema sync opens outbound
         # connections to the database servers an ADMIN configures, on arbitrary hosts
         # and ports. Should the namespace ever get a default-deny egress policy, it must allow
         # TCP to those database endpoints (plus the PostgreSQL pod, DNS and the SMTP relay), or
-        # every sync fails with a connection error.
+        # every sync fails with a connection error. Who may reach this pod (only the ingress
+        # controller) is k8s/network-policies.yaml.
         - env:
             # Secrets come from the `hypatia-secrets` Secret — see k8s/templates/secret.yaml for how to
             # create it (never commit real values). The app fail-closes on placeholder or published

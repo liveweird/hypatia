@@ -63,7 +63,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 ## Operations
 
 - [new] **Telemetry panel** for administrators, as Toadie has.
-- [new] **Network policies** for Kubernetes: only the app reaches PostgreSQL, only the ingress reaches the app.
 - [new] **One damaged row does not stop a search.** A database whose engine was overwritten with SQL is left out of the list, but a search
   or a graph that finds one of its tables fails. It can only be repaired with SQL.
 - [new] **Remove deleted databases for good** after a time. Their rows stay, and a catalog that lost many large ones gets slower.

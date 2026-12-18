@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { parse } from "yaml";
+import { parse, parseAllDocuments } from "yaml";
 import { lockfiles } from "./repoLockfiles.js";
 
 // Read repository configuration as test data without exposing it through Vite's dev server.
@@ -26,6 +26,9 @@ const appDeploymentSource = readFileSync(resolve(repoRoot, "k8s/app-deployment.y
 const applicationYamlSource = readFileSync(resolve(repoRoot, "server/src/main/resources/application.yaml"), "utf8");
 const openTelemetrySource = readFileSync(resolve(repoRoot, "core/src/commonMain/kotlin/OpenTelemetry.kt"), "utf8");
 const postgresDeploymentSource = readFileSync(resolve(repoRoot, "k8s/postgres-deployment.yaml"), "utf8");
+const appServiceSource = readFileSync(resolve(repoRoot, "k8s/app-service.yaml"), "utf8");
+const postgresServiceSource = readFileSync(resolve(repoRoot, "k8s/postgres-service.yaml"), "utf8");
+const networkPoliciesSource = readFileSync(resolve(repoRoot, "k8s/network-policies.yaml"), "utf8");
 const secretTemplateSource = readFileSync(resolve(repoRoot, "k8s/templates/secret.yaml"), "utf8");
 const cryptoSource = readFileSync(resolve(repoRoot, "server/src/main/kotlin/infra/crypto/Crypto.kt"), "utf8");
 const fixupWorkflowSource = readFileSync(resolve(repoRoot, ".github/workflows/dependabot-gradle-fixup.yml"), "utf8");
@@ -627,6 +630,61 @@ describe("deployment and verification safety defaults", () => {
     const postgres = parse(postgresDeploymentSource);
     expect(postgres.spec.replicas).toBe(1);
     expect(postgres.spec.strategy.type).toBe("Recreate");
+  });
+
+  it("limits who reaches the app and PostgreSQL with NetworkPolicies whose selectors match the pods and ports", () => {
+    // The rules and how to adapt the ingress selector: .claude/docs/security.md "Network policies".
+    const policies = Object.fromEntries(parseAllDocuments(networkPoliciesSource).map((d) => d.toJS()).map((p) => [p.metadata.name, p]));
+    expect(Object.keys(policies).sort()).toEqual(["app-from-ingress", "default-deny-ingress", "postgres-from-app", "postgres-no-egress"]);
+    for (const policy of Object.values(policies)) {
+      expect(policy.apiVersion).toBe("networking.k8s.io/v1");
+      expect(policy.kind).toBe("NetworkPolicy");
+      expect(policy.metadata.namespace).toBe("hypatia");
+    }
+    const app = parse(appDeploymentSource).spec.template;
+    const postgres = parse(postgresDeploymentSource).spec.template;
+    const appPort = app.spec.containers[0].ports[0].containerPort;
+    const postgresPort = postgres.spec.containers[0].ports[0].containerPort;
+    // A Service's targetPort is what a policy sees: the ports must agree all the way down.
+    expect(parse(appServiceSource).spec.ports[0].targetPort).toBe(appPort);
+    expect(parse(postgresServiceSource).spec.ports[0].targetPort).toBe(postgresPort);
+
+    // Everything is denied first: every pod, ingress only, no rule.
+    const denyAll = policies["default-deny-ingress"].spec;
+    expect(denyAll.podSelector).toEqual({});
+    expect(denyAll.policyTypes).toEqual(["Ingress"]);
+    expect(denyAll.ingress).toBeUndefined();
+
+    // PostgreSQL: the app pods and its own port, nothing else.
+    const toPostgres = policies["postgres-from-app"].spec;
+    expect(toPostgres.podSelector.matchLabels).toEqual(postgres.metadata.labels);
+    expect(toPostgres.policyTypes).toEqual(["Ingress"]);
+    expect(toPostgres.ingress).toHaveLength(1);
+    expect(toPostgres.ingress[0].from).toEqual([{ podSelector: { matchLabels: app.metadata.labels } }]);
+    expect(toPostgres.ingress[0].ports).toEqual([{ protocol: "TCP", port: postgresPort }]);
+    expect(app.spec.containers[0].env.find((e) => e.name === "POSTGRES_R2DBC_URL").value).toContain(`postgres:${postgresPort}/`);
+
+    // The app: the ingress controller (namespace AND pod in one entry, or the rule would read "either") on the app's port.
+    const toApp = policies["app-from-ingress"].spec;
+    expect(toApp.podSelector.matchLabels).toEqual(app.metadata.labels);
+    expect(toApp.policyTypes).toEqual(["Ingress"]);
+    expect(toApp.ingress).toHaveLength(1);
+    expect(toApp.ingress[0].from).toHaveLength(1);
+    const [controller] = toApp.ingress[0].from;
+    expect(Object.keys(controller).sort()).toEqual(["namespaceSelector", "podSelector"]);
+    expect(Object.keys(controller.namespaceSelector.matchLabels)).toEqual(["kubernetes.io/metadata.name"]);
+    expect(Object.keys(controller.podSelector.matchLabels).length).toBeGreaterThan(0);
+    expect(toApp.ingress[0].ports).toEqual([{ protocol: "TCP", port: appPort }]);
+
+    // PostgreSQL gets no egress; the app gets none denied: the schema sync connects to databases on any host and port.
+    const noEgress = policies["postgres-no-egress"].spec;
+    expect(noEgress.podSelector.matchLabels).toEqual(postgres.metadata.labels);
+    expect(noEgress.policyTypes).toEqual(["Egress"]);
+    expect(noEgress.egress).toBeUndefined();
+    for (const policy of Object.values(policies)) {
+      if (!(policy.spec.policyTypes ?? []).includes("Egress")) continue;
+      expect(policy.spec.podSelector.matchLabels).toEqual(postgres.metadata.labels);
+    }
   });
 
   it("keeps the k8s startupProbe budget above Ktor's startup timeout, which must cover Flyway's cold-start wait", () => {

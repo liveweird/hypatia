@@ -114,7 +114,7 @@ to the development stack or its `postgres-data` volume. After an uncatchable pro
 inspect the exact project name printed at startup and remove only that project's resources;
 never use a blanket volume prune.
 
-For a real recovery rehearsal, use a separately named namespace or cluster and a new empty PVC.
+For a real recovery rehearsal, use a separately named namespace or cluster and a new empty PVC. The network policies name the namespace `hypatia`, so a rehearsal namespace has none unless they are applied there too.
 Keep the production and development namespaces out of the active kubectl context. Restore with a
 PostgreSQL image at the captured major version, run `pg_restore --exit-on-error --no-owner
 --no-acl` into an empty `hypatia` database, then start the matching Hypatia release so Flyway can
