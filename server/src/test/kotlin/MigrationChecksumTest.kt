@@ -38,6 +38,7 @@ class MigrationChecksumTest {
         "V16__create_owners.sql" to -1650044296,
         "V17__create_toadie_references.sql" to 1623459179,
         "V18__add_redis_scan_limits.sql" to -1068048541,
+        "V19__create_telemetry.sql" to 2017763243,
     )
 
     @Test

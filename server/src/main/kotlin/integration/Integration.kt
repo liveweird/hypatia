@@ -36,6 +36,7 @@ fun Application.configureIntegration() {
         ?.also { require(it >= 0) { "integration.admissionPermits must be >= 0" } }
         ?.let { IntegrationLimits(concurrentRequests = it) }
         ?: IntegrationLimits()
+    attributes.put(IntegrationPressureKey) { limits.pressure() }
 
     routing {
         // The per-IP bucket (registered in configureAuthRoutes, where the plugin is installed) fronts every integration

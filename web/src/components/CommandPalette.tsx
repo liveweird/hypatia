@@ -3,8 +3,9 @@ import { useTranslation } from "react-i18next";
 import { ActionIcon, Kbd, Text, UnstyledButton } from "@mantine/core";
 import { useOs } from "@mantine/hooks";
 import { Spotlight, type SpotlightActionGroupData } from "@mantine/spotlight";
-import { IconPlus, IconSearch } from "@tabler/icons-react";
+import { IconActivity, IconPlus, IconSearch } from "@tabler/icons-react";
 import { isAdmin } from "../api/session";
+import { setTelemetryPanelOpen, useTelemetryPanelOpen } from "../hooks/useTelemetryPanel";
 import { ACCOUNT_NAV, sectionsFor } from "../utils/navigation";
 import { palette, paletteStore } from "../utils/commandPalette";
 import classes from "../theme.module.css";
@@ -18,6 +19,7 @@ import classes from "../theme.module.css";
  */
 export default function CommandPalette() {
   const { t } = useTranslation();
+  const telemetryOpen = useTelemetryPanelOpen();
   const navigate = useNavigate();
   const os = useOs();
 
@@ -48,6 +50,17 @@ export default function CommandPalette() {
               label: t("users.createUser"),
               leftSection: <IconPlus size={18} stroke={1.5} />,
               onClick: () => go("/users/new"),
+            },
+            {
+              // The same flag as the account menu's item.
+              id: "action:telemetry-panel",
+              label: telemetryOpen ? t("telemetry.palette.hide") : t("telemetry.palette.show"),
+              keywords: t("telemetry.palette.keywords").split(" "),
+              leftSection: <IconActivity size={18} stroke={1.5} />,
+              onClick: () => {
+                palette.close();
+                setTelemetryPanelOpen(!telemetryOpen);
+              },
             },
           ],
         },

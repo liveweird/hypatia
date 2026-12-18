@@ -23,7 +23,7 @@ internal const val MAX_REPORTER_INTERVAL_SECONDS = 3600
 /**
  * An integer `application.yaml` property within [min]..[max], boot-validated the `readPoolBounds` way (a range failure throws
  * [IllegalArgumentException] naming the key); a non-numeric value fails the same way instead of with a bare
- * `NumberFormatException` that does not name the key. Shared by the `monitoring.*` readers.
+ * `NumberFormatException` that does not name the key. Shared by the `monitoring.*` and `telemetry.*` readers.
  */
 internal fun boundedIntProperty(config: ApplicationConfig, key: String, min: Int, max: Int): Int {
     val raw = config.property(key).getString()
@@ -46,13 +46,42 @@ internal fun reporterIntervalSeconds(config: ApplicationConfig): Int? {
     return seconds.takeIf { it != 0 }
 }
 
-/** The request timers keep this much history (see [RequestMetricRegistry]). */
+/** `telemetry.sampleIntervalSeconds` bounds (the sampler's cadence, `telemetry/TelemetryConfig.kt`; read here for the timers' window). */
+internal const val MIN_TELEMETRY_SAMPLE_INTERVAL_SECONDS = 60
+internal const val MAX_TELEMETRY_SAMPLE_INTERVAL_SECONDS = 1800
+
+/** One hour: the sample interval must divide it, so an hour's raw samples tile it exactly (the stored `resolution` is the interval). */
+private const val SECONDS_PER_HOUR = 3600
+
+/** The request timers never keep more than this much history, whatever the sample interval (see [RequestMetricRegistry]). */
 internal const val TIMER_WINDOW_SECONDS = 300L
 
 /**
- * The Dropwizard registry whose ROUTE timers keep a TRUE sliding window ([SlidingTimeWindowArrayReservoir], [TIMER_WINDOW_SECONDS])
- * instead of Dropwizard's default exponentially-decaying reservoir, whose percentiles lag a burst for minutes. Ktor's global
- * `ktor.calls.duration` timer ([KTOR_CALLS_DURATION]) keeps the default reservoir. Ktor's plugin creates every timer through
+ * `telemetry.sampleIntervalSeconds` (env `TELEMETRY_SAMPLE_INTERVAL_SECONDS`, default 300), boot-validated: an integer in
+ * [MIN_TELEMETRY_SAMPLE_INTERVAL_SECONDS]..[MAX_TELEMETRY_SAMPLE_INTERVAL_SECONDS] that divides 3600. Read by this plugin because
+ * the registry's request timers are windowed by it ([RequestMetricRegistry]) and the telemetry package sits ABOVE `plugins/` (nothing
+ * may import it from here), so the one bound lives here and `telemetry/TelemetryConfig.kt` calls it.
+ */
+internal fun telemetrySampleIntervalSeconds(config: ApplicationConfig): Int {
+    val key = "telemetry.sampleIntervalSeconds"
+    val seconds = boundedIntProperty(
+        config, key, min = MIN_TELEMETRY_SAMPLE_INTERVAL_SECONDS, max = MAX_TELEMETRY_SAMPLE_INTERVAL_SECONDS,
+    )
+    require(SECONDS_PER_HOUR % seconds == 0) { "$key must divide 3600, so the samples tile an hour (was \"$seconds\")" }
+    return seconds
+}
+
+/** The timers' window: the sample interval, capped at [TIMER_WINDOW_SECONDS]. */
+internal fun timerWindowSeconds(sampleIntervalSeconds: Int): Long = minOf(sampleIntervalSeconds.toLong(), TIMER_WINDOW_SECONDS)
+
+/**
+ * The Dropwizard registry whose ROUTE timers keep a TRUE sliding window ([SlidingTimeWindowArrayReservoir], [timerWindowSeconds]:
+ * the last sample interval, at most 5 minutes) instead of Dropwizard's default exponentially-decaying reservoir, whose percentiles
+ * lag a burst for minutes: the telemetry sampler reads p50/p95 of the window since its previous tick from the route timers
+ * (`ktor.calls.<route>.timer`). Ktor's global `ktor.calls.duration` timer ([KTOR_CALLS_DURATION]) keeps the default reservoir: nothing
+ * reads it windowed, and a second sliding timer would double the cost. A sliding reservoir keeps every measurement of its window
+ * (two longs, about 16 bytes, per update) until it ages out, so a route timer holds about `requests/s x window x 16 B`. Ktor's
+ * plugin creates every timer through
  * [MetricRegistry.timer], which is the one method overridden. [clock] is injectable for tests.
  */
 class RequestMetricRegistry(
@@ -132,7 +161,10 @@ private val GLOBAL_CALL_NAMES = setOf(KTOR_CALLS_DURATION, "ktor.calls.active", 
 /** The most `ktor.calls.` names a [RequestMetricRegistry] registers (routed series are ~4 per route: well under it). */
 const val MAX_CALL_METRIC_NAMES = 2_000
 
-/** Published by [configureMonitoring]: the Dropwizard registry Ktor's request meters write into. */
+/**
+ * Published by [configureMonitoring]: the Dropwizard registry Ktor's request meters write into. The telemetry sampler reads the timers
+ * from it (`telemetry/`); the registry is the seam, so nothing below `telemetry/` imports that package.
+ */
 val MetricRegistryKey = AttributeKey<MetricRegistry>("MetricRegistry")
 
 /** The `metrics` log reporter once started, with the period in seconds it was started at (absent when the reporter is off). */
@@ -143,7 +175,7 @@ val MetricsReporterKey = AttributeKey<StartedReporter>("MetricsReporter")
 
 fun Application.configureMonitoring() {
     val intervalSeconds = reporterIntervalSeconds(environment.config)
-    val metricRegistry = RequestMetricRegistry(TIMER_WINDOW_SECONDS)
+    val metricRegistry = RequestMetricRegistry(timerWindowSeconds(telemetrySampleIntervalSeconds(environment.config)))
     attributes.put(MetricRegistryKey, metricRegistry)
     var reporter: Slf4jReporter? = null
     install(DropwizardMetrics) {

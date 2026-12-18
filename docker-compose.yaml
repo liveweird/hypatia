@@ -36,6 +36,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      # Optional build identity for the telemetry process row (unset = empty = recorded as null).
+      args:
+        HYPATIA_BUILD_VERSION: ${HYPATIA_BUILD_VERSION:-}
+        HYPATIA_BUILD_COMMIT: ${HYPATIA_BUILD_COMMIT:-}
     container_name: hypatia-app
     restart: unless-stopped
     depends_on:

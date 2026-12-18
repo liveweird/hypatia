@@ -21,6 +21,7 @@ import enIntegration from "./locales/en/integration.json";
 import enOwners from "./locales/en/owners.json";
 import enQueries from "./locales/en/queries.json";
 import enSuggestions from "./locales/en/suggestions.json";
+import enTelemetry from "./locales/en/telemetry.json";
 import enUsers from "./locales/en/users.json";
 
 /**
@@ -72,6 +73,7 @@ export const en = {
   owners: enOwners,
   queries: enQueries,
   suggestions: enSuggestions,
+  telemetry: enTelemetry,
   users: enUsers,
 };
 

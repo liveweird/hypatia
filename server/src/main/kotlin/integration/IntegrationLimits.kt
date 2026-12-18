@@ -1,7 +1,9 @@
 package ch.nokillswit.integration
 
+import io.ktor.util.AttributeKey
 import java.util.LinkedHashMap
 import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicLong
 
 /** The encoded size one tool result may have; a larger one is refused with `RESULT_TOO_LARGE` instead of being buffered whole. */
 internal const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -68,6 +70,15 @@ internal class ClientBudget(
 }
 
 /**
+ * What the integration API's limits hold at this moment, for the telemetry panel: the admission permits taken of [permits], and the
+ * requests turned away since the process started ([refusals]: admission full or a client's allowance used up). Counts only.
+ */
+class IntegrationPressure(val inUse: Int, val permits: Int, val refusals: Long)
+
+/** Published by `configureIntegration` when the API is enabled: the telemetry sampler and its read API are the readers. */
+val IntegrationPressureKey = AttributeKey<() -> IntegrationPressure>("IntegrationPressure")
+
+/**
  * Bounded admission (taken after authentication) and a bounded, authenticated-client-only request allowance. Invalid
  * credentials never become map keys, and saturation never queues a coroutine.
  */
@@ -78,6 +89,8 @@ internal class IntegrationLimits(
     bucketCapacity: Int = CLIENT_BUCKET_CAPACITY,
 ) {
     private val admission = Semaphore(concurrentRequests)
+    private val totalPermits = concurrentRequests
+    private val refused = AtomicLong()
     private val requestWindows = ClientBudget(nowMillis, requestsPerMinute, bucketCapacity)
 
     internal class Lease(private val semaphore: Semaphore) : AutoCloseable {
@@ -91,9 +104,15 @@ internal class IntegrationLimits(
         }
     }
 
-    fun tryAcquire(): Lease? = if (admission.tryAcquire()) Lease(admission) else null
+    fun tryAcquire(): Lease? {
+        if (admission.tryAcquire()) return Lease(admission)
+        refused.incrementAndGet()
+        return null
+    }
 
-    fun allow(clientId: UInt): Boolean = requestWindows.take(clientId)
+    fun allow(clientId: UInt): Boolean = requestWindows.take(clientId).also { if (!it) refused.incrementAndGet() }
+
+    fun pressure(): IntegrationPressure = IntegrationPressure(totalPermits - admission.availablePermits(), totalPermits, refused.get())
 
     /** Whole seconds (1..60) until [clientId]'s request window reopens — the `Retry-After` of a per-key refusal. */
     fun retryAfterSeconds(clientId: UInt): Int = requestWindows.retryAfterSeconds(clientId)

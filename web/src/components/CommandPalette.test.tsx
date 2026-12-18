@@ -69,4 +69,34 @@ describe("CommandPalette", () => {
     await user.type(await screen.findByPlaceholderText(/jump to a page/i), "zzzzzz");
     expect(await screen.findByText("Nothing found")).toBeInTheDocument();
   });
+
+  describe("the telemetry action", () => {
+    test("an admin's palette has it; it toggles the panel flag and says what it will do", async () => {
+      localStorage.setItem("hypatia.auth.roles", JSON.stringify(["ADMIN"]));
+      const user = userEvent.setup();
+      renderPalette();
+      palette.open();
+      await user.click(await screen.findByRole("button", { name: /Show telemetry panel/ }));
+      expect(localStorage.getItem("hypatia.viewSettings.telemetry.panelOpen")).toBe("true");
+      palette.open();
+      await user.click(await screen.findByRole("button", { name: /Hide telemetry panel/ }));
+      expect(localStorage.getItem("hypatia.viewSettings.telemetry.panelOpen")).toBe("false");
+    });
+
+    test("it is found by its keywords, not only its label", async () => {
+      localStorage.setItem("hypatia.auth.roles", JSON.stringify(["ADMIN"]));
+      const user = userEvent.setup();
+      renderPalette();
+      palette.open();
+      await user.type(await screen.findByPlaceholderText(/jump to a page/i), "vitals");
+      expect(await screen.findByRole("button", { name: /Show telemetry panel/ })).toBeInTheDocument();
+    });
+
+    test("a regular session's palette has no telemetry action", async () => {
+      renderPalette();
+      palette.open();
+      await screen.findByRole("button", { name: /Change password/ });
+      expect(screen.queryByRole("button", { name: /telemetry/i })).not.toBeInTheDocument();
+    });
+  });
 });

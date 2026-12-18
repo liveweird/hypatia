@@ -224,6 +224,24 @@ every journey:
 - **Quality gate** needs all of them to succeed (a skipped or cancelled dependency fails it); it is a required status only if the
   repository ruleset says so, which YAML cannot enforce.
 
+#### Telemetry
+
+- **Applies when:** writing or changing a test that boots the application, or a test of `telemetry/`.
+- **Requirement:** the suite starts no sampler: `configureApp` (`TestEnvironment.kt`) sets `telemetry.enabled=false`, so no test application samples into the shared container. A telemetry test builds `TelemetrySampler` directly over `telemetryStore()` with a pinned clock and fake probes, or opts in with `configureApp("telemetry.enabled" to "true")` plus a `TelemetryOverridesKey` (clock, identity, `firstTickDelayMillis = 0`), as `TelemetryLifecycleTest` does. The two tables `telemetry_processes`/`telemetry_samples` belong to the telemetry tests: each empties them in a `@BeforeTest` (`wipeTelemetry`) and scopes its assertions by its own process ids, because the hourly rollup reads the tables globally. `testIdentity()` mints a unique process per call.
+- **Reference:** `TelemetryFixtures.kt` (`telemetryStore`, `testIdentity`, `wipeTelemetry`), `TelemetryRoutesFixtures.kt` (`rawRow`, `hourlyRow`, `put`, `seedProcess`) with `TelemetryRoutesTest` (the read API over rows seeded straight into the tables, the clock pinned through `TelemetryOverridesKey`), `TelemetryStoreTest`, `TelemetrySamplerTest`, `TelemetryLifecycleTest`, `TelemetryCommitTest`.
+- **Enforcement:** manual review (a stray `"telemetry.enabled" to "true"` outside the telemetry tests); `TelemetryLifecycleTest` pins that the default boot publishes no `TelemetrySamplerKey`.
+- **Exception:** none.
+
+The pure suites need no database: `JvmProbeTest`, `CgroupProbeTest`, `ProcessIdentityTest`, `TelemetryConfigTest`, `TelemetryMetricsTest` and `TelemetryLayeringTest`. `TelemetryStoreTest` pins the rollup, the strict prune boundaries and cascade, the exclusive advisory lock, the V19 CHECK and that `RAW_RESOLUTIONS` equals the widths it allows; `TelemetrySamplerTest` the tick, the failure isolation, the savepoint undo, the once-per-interval cluster section and the tick budget. The collectors: `LatencyCollectorTest` (deltas, p50/p95, 5xx/429 over synthetic routes, the exclusions, every real rate-limited route counting each 429 once, and the `isLabelled` rule against the real routing tree, which names the labelled routes so a new heavy route fails here), `StorageCollectorsTest` (every `public` table but Flyway's history in exactly one group, counts against an independent `count(*)`), `HeavyCollectorsTest`, `PressureCollectorTest` (with `ImportBusyTest` for the import refusals) and `TelemetryCommitTest` (a failed insert loses no interval). `MigrationChecksumTest` pins V19.
+
+**The telemetry panel's web and e2e tests.**
+
+- **Applies when:** writing or changing a test of the SPA's telemetry panel (`web/src/components/Telemetry*.tsx`, `FiguresDisclosure.tsx`, `hooks/useTelemetryPanel.ts`, `utils/telemetry*.ts`, `utils/chartColors.ts`) or of `e2e/tests/telemetry.spec.ts`.
+- **Requirement:** (1) `vi.mock("@mantine/charts")` in every test that can reach the lazy chart chunk, with a stub `LineChart` that records its `series` (recharts has no layout under happy-dom); `src/test/telemetryFixtures.ts` holds the shared `current`/`history` answers. (2) Under the test provider Mantine's `Collapse` may mount a panel's body twice in its first render, so a test of "which history was requested" compares the SET of URLs, never a call count. (3) Colours are pinned from the theme: `chartColors.test.ts` recomputes the contrast on the chart surfaces and the distance between neighbouring colours. (4) E2E waits for the sampler THROUGH THE API, bounded (the file sets a longer timeout), for the first sample of the most recently started live process AND the first catalog measurement, polling slowly (the read API shares a 30-per-minute per-user bucket with the panel). (5) The panel lives in the shell's `<aside>`, outside `<main>`, so its axe scan includes both.
+- **Reference:** `TelemetryPanel.test.tsx`, `TelemetryTrend.test.tsx`, `TelemetryTrendChart.test.tsx`, `chartColors.test.ts`, `App.test.tsx` ("the telemetry panel"), `e2e/tests/telemetry.spec.ts`.
+- **Enforcement:** `cd web && npm run test:coverage` (`unusedKeys` and `parity` included); `cd e2e && npm run typecheck && npm run check:scenarios`.
+- **Exception:** none.
+
 #### Gradle advisory scan
 
 The `gradle-vulnerability-scan` CI job runs Trivy (pinned by tag and digest) over every committed Gradle lockfile and fails on any

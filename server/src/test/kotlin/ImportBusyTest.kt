@@ -5,6 +5,7 @@ import ch.nokillswit.plugins.ProblemDetail
 import ch.nokillswit.sync.SchemaDocumentRequest
 import ch.nokillswit.sync.SyncRequest
 import ch.nokillswit.sync.SyncRunResponse
+import ch.nokillswit.sync.SyncServiceKey
 import ch.nokillswit.sync.SyncStatus
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -69,6 +70,14 @@ class ImportBusyTest {
                     it.id to started.body<SyncRunResponse>().id
                 }
                 withTimeout(30_000) { while (holds.held.get() < 2) delay(25) }
+                val service = application.attributes[SyncServiceKey]
+                val held = service.pressure()
+                assertEquals(
+                    listOf(2, 2, 2, 2),
+                    listOf(held.running, held.permits, held.connectorActive, held.connectorWorkers),
+                    "the telemetry sees both",
+                )
+                assertEquals(0L, held.refusals)
 
                 admin.assertBusy(admin.postJson("/api/v1/databases/${third.id}/sync-runs", SyncRequest(preview = false)), "sync-runs")
                 admin.assertBusy(
@@ -97,6 +106,8 @@ class ImportBusyTest {
                 for ((databaseId, runId) in runs) {
                     assertEquals(SyncStatus.SUCCEEDED, admin.awaitRun(databaseId, runId).run.status)
                 }
+                val free = service.pressure()
+                assertEquals(3L, free.refusals, "each turned-away import and connection test is counted once")
                 // And once the room is free again, the same calls are answered.
                 assertEquals(HttpStatusCode.OK, admin.post("/api/v1/databases/${third.id}/connection-test").status)
             } finally {

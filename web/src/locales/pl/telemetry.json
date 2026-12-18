@@ -1,0 +1,153 @@
+{
+  "title": "Telemetria",
+  "menuItem": "Panel telemetrii",
+  "noSample": "Brak próbki",
+  "sampledAt": "Próbka z {{time}}",
+  "firstSample": "Brak jeszcze próbki.",
+  "of": "{{used}} z {{limit}}",
+  "processName": "{{instance}} (uruchomiona {{started}})",
+  "processNameStale": "{{instance}} (nieaktualna, uruchomiona {{started}})",
+  "scrollRegion": "Przewijany obszar: {{name}}",
+  "palette": {
+    "show": "Pokaż panel telemetrii",
+    "hide": "Ukryj panel telemetrii",
+    "keywords": "telemetria pamięć katalog magazyn limity obciążenie żądania kondycja telemetry memory catalog pressure requests"
+  },
+  "stale": {
+    "badge": "Nieaktualne",
+    "title": "Proces przestał raportować",
+    "message": "Instancja {{instance}} nie wysłała próbki od ponad trzech interwałów: proces mógł się zatrzymać, a poniższe wartości pochodzą z jego ostatniej próbki."
+  },
+  "range": {
+    "label": "Zakres historii",
+    "24h": "24 godz.",
+    "7d": "7 dni",
+    "90d": "90 dni"
+  },
+  "section": {
+    "memory": "Pamięć",
+    "catalog": "Katalog",
+    "pressure": "Obciążenie",
+    "requests": "Żądania",
+    "jvm": "JVM"
+  },
+  "memory": {
+    "tableAria": "Pamięć instancji {{process}}",
+    "limit": "Limit kontenera",
+    "noLimit": "Bez limitu",
+    "noLimitNote": "Proces nie działa w kontenerze: nie ma limitu, więc nie ma też udziału w limicie.",
+    "workingSet": "Working set",
+    "percentOfLimit": "Udział w limicie",
+    "containerPeak": "Szczyt kontenera (od startu)",
+    "heapUsed": "Sterta użyta",
+    "heapCommitted": "Sterta przydzielona",
+    "heapMax": "Sterta maksymalna",
+    "oldGenPeak": "Szczyt starej generacji",
+    "nonHeap": "Poza stertą",
+    "direct": "Bufory bezpośrednie",
+    "rss": "Pamięć rezydentna (RSS)",
+    "high": "Wysoki",
+    "critical": "Krytyczny"
+  },
+  "catalog": {
+    "notYet": "Jeszcze nie zmierzono.",
+    "measuredAt": "Zmierzono {{time}}",
+    "sizeAria": "Rozmiar bazy według grup tabel",
+    "rowsAria": "Co zawiera katalog",
+    "database": "Baza danych",
+    "group": {
+      "structure": "Struktura (bazy, tabele, kolumny, powiązania)",
+      "metadata": "Metadane (klasyfikacje, właściciele, propozycje, zapytania)",
+      "history": "Historia (zmiany i importy)",
+      "accounts": "Konta i sesje",
+      "telemetry": "Telemetria (jej własny koszt)"
+    },
+    "kind": {
+      "databases": "Bazy danych",
+      "tables": "Tabele i widoki",
+      "columns": "Kolumny",
+      "links": "Powiązania",
+      "classifications": "Klasyfikacje",
+      "owners": "Właściciele",
+      "suggestions_pending": "Propozycje czekające",
+      "asset_events": "Zdarzenia historii",
+      "sync_runs": "Importy"
+    }
+  },
+  "pressure": {
+    "tableAria": "Limity: {{process}}",
+    "importRunning": "Importy schematów w toku",
+    "importRefusals": "Importy i testy połączenia odrzucone, bo serwer był zajęty",
+    "connectorActive": "Zajęte czytniki baz danych",
+    "connectorQueued": "Odczyty baz danych w kolejce",
+    "integrationInUse": "Żądania integracji w toku",
+    "integrationRefusals": "Żądania integracji odrzucone (ostatni interwał)",
+    "integrationOff": "API integracji jest wyłączone: nie ma dla niego wartości."
+  },
+  "jvm": {
+    "tableAria": "Wartości JVM instancji {{process}}",
+    "cpu": "CPU",
+    "threads": "Wątki",
+    "gcCount": "Odśmiecania pamięci (ostatni interwał)",
+    "gcTime": "Czas odśmiecania pamięci (ostatni interwał)",
+    "poolAcquired": "Połączenia z bazą w użyciu",
+    "poolIdle": "Połączenia z bazą bezczynne",
+    "poolPending": "Oczekujące na połączenie z bazą",
+    "poolAllocated": "Otwarte połączenia z bazą"
+  },
+  "requests": {
+    "none": "Żaden proces nie ma świeżej próbki, więc nie ma jeszcze wartości dla żądań.",
+    "window": "Liczniki: ostatnie {{minutes}} min. Percentyle: ostatnie {{percentileMinutes}} min. Próbka z {{time}}. Żądania samej telemetrii są pominięte; trasy są wymienione tylko dla ciężkich odczytów i importów.",
+    "tableAria": "Żądania według tras",
+    "route": "Trasa",
+    "count": "Żądania",
+    "p50": "p50 ({{minutes}} min)",
+    "p95": "p95 ({{minutes}} min)",
+    "serverErrors": "5xx",
+    "rateLimited": "429",
+    "total": "Wszystkie trasy"
+  },
+  "trend": {
+    "empty": "Nie ma jeszcze historii dla tego zakresu.",
+    "chartAria": "Trend: {{section}}",
+    "tableAria": "Wartości trendu: {{section}}",
+    "showTable": "Pokaż wartości",
+    "hideTable": "Ukryj wartości",
+    "time": "Czas",
+    "historyFrom": "Historia zaczyna się {{date}}.",
+    "truncated": "Jest więcej wyników, niż pokazujemy.",
+    "sizeTitle": "Rozmiar",
+    "rowsTitle": "Liczby",
+    "shareOfLimit": "Udział w limicie (średnia)",
+    "shareOfLimitPeak": "Udział w limicie (szczyt)",
+    "workingSet": "Working set (średnia)",
+    "workingSetPeak": "Working set (szczyt)",
+    "heapUsed": "Sterta użyta (średnia)",
+    "oldGenPeak": "Szczyt starej generacji",
+    "database": "Baza danych",
+    "integrationRefusals": "Odrzucenia integracji",
+    "importRefusals": "Odrzucone importy i testy połączenia",
+    "importRunning": "Importy w toku (szczyt)",
+    "connectorActive": "Zajęte czytniki (szczyt)",
+    "connectorQueued": "Odczyty w kolejce (szczyt)",
+    "integrationInUse": "Integracja w toku (szczyt)",
+    "p50": "p50",
+    "p95": "p95",
+    "requests": "Żądania",
+    "serverErrors": "5xx",
+    "rateLimited": "429",
+    "cpu": "CPU (średnia)",
+    "cpuPeak": "CPU (szczyt)",
+    "threads": "Wątki (średnia)",
+    "gcCount": "Odśmiecania",
+    "gcTime": "Czas GC",
+    "poolAcquired": "Pula w użyciu (szczyt)",
+    "poolPending": "Pula oczekuje (szczyt)"
+  },
+  "crash": {
+    "title": "Panel telemetrii przestał działać",
+    "message": "Coś w panelu nie wyświetliło się poprawnie. Zamknij go i otwórz ponownie z menu konta.",
+    "close": "Zamknij panel"
+  },
+  "refreshFailed": "Nie udało się odświeżyć wartości, mogą być nieaktualne"
+}

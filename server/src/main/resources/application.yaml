@@ -33,6 +33,9 @@ ktor:
       - ch.nokillswit.infra.db.FlywayKt.configureFlyway
       - ch.nokillswit.infra.db.DatabaseKt.configureDatabase
       - ch.nokillswit.infra.db.BootstrapKt.configureBootstrap
+      # The in-app telemetry sampler (`.claude/docs/observability.md` "Telemetry"): reads DatabaseKey and ConnectionPoolKey, so after
+      # the database group; the pressure seams it samples are read at ApplicationStarted, after every module has published them.
+      - ch.nokillswit.telemetry.TelemetryKt.configureTelemetry
       # Health endpoints (/healthz liveness, /readyz readiness) — the readiness handler reads the
       # database from attributes, so after the infrastructure group; a real route, so
       # before the SPA catch-all below.
@@ -44,6 +47,9 @@ ktor:
       # OIDC sign-in (`.claude/docs/security.md` "SSO login (OIDC)"): after configureAuthRoutes, which installs the RateLimit plugin and
       # registers the `sso` bucket these routes mount. GET /login/options is always registered; the three flow routes only when sso.enabled.
       - ch.nokillswit.auth.sso.SsoRoutesKt.configureSso
+      # The ADMIN telemetry reads (`.claude/docs/observability.md` "Telemetry"): after configureAuthRoutes, which installs the
+      # RateLimit plugin and registers the per-user `telemetry` bucket the routes mount; the import and integration seams are read per request.
+      - ch.nokillswit.telemetry.TelemetryRoutesKt.configureTelemetryRoutes
       - ch.nokillswit.catalog.DatabaseRoutesKt.configureDatabaseRoutes
       - ch.nokillswit.sync.SyncRoutesKt.configureSyncRoutes
       - ch.nokillswit.sync.ImportScheduleKt.configureImportSchedule
@@ -263,6 +269,16 @@ monitoring:
   # collected); otherwise 30..3600. Was a fixed 10 s: a dump every 10 s, with the JVM gauge sets enumerating every thread, was a
   # steady idle-allocation and log-volume cost for lines nothing consumes; five minutes still leaves a trail to look back on.
   reporterIntervalSeconds: "$METRICS_REPORT_INTERVAL_SECONDS:300"
+
+telemetry:
+  # The in-app telemetry sampler (telemetry/, `.claude/docs/observability.md` "Telemetry"): the process writes its own
+  # memory/JVM/pool/pressure/requests/catalog-size figures to telemetry_samples. All values are validated on every boot, enabled or not.
+  enabled: "$TELEMETRY_ENABLED:true"
+  # How often the process samples itself (whole seconds, 60..1800 and a divisor of 3600, so an hour's samples tile it); stored as
+  # the raw rows' `resolution`. Also the window of the request timers, capped at 300.
+  sampleIntervalSeconds: "$TELEMETRY_SAMPLE_INTERVAL_SECONDS:300"
+  # How often the catalog's sizes and row counts are measured (900..86400).
+  storageIntervalSeconds: "$TELEMETRY_STORAGE_INTERVAL_SECONDS:3600"
 
 # Toadie, the sister app whose entities a database, schema or table can be said to be or to be used by (`.claude/docs/security.md` "Toadie").
 # Hypatia never calls Toadie: this is only the address its links start at, drawn in the SPA and never fetched. Blank (the default) = no

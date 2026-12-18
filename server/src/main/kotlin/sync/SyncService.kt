@@ -28,6 +28,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
@@ -66,6 +67,20 @@ internal val IMPORT_TIMEOUT = 10.minutes
 private val TEST_TIMEOUT = 1.minutes
 private const val INVALID_SCHEMA_DOCUMENT = "The document is not a valid schema"
 
+/**
+ * What the import machinery holds at this moment, for the telemetry panel (`telemetry/PressureCollector.kt`): counts and capacities
+ * only. [refusals] only grows (the imports and connection tests turned away since the process started).
+ */
+class ImportPressure(
+    val running: Int,
+    val permits: Int,
+    val connectorActive: Int,
+    val connectorWorkers: Int,
+    val connectorQueued: Int,
+    val connectorQueueCapacity: Int,
+    val refusals: Long,
+)
+
 /** A finished document import: its run, and what a structure-only import did not bring. */
 class ImportedDocument(val detail: SyncRunDetail, val leftOut: LeftOut)
 
@@ -85,6 +100,7 @@ class SyncService(
     private val logger = LoggerFactory.getLogger(javaClass)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val permits = Semaphore(MAX_CONCURRENT_IMPORTS)
+    private val refused = AtomicLong()
 
     // Planning and writing hold the stored catalog of a database, the new one and the plan: the heap has room for one large set.
     private val planning = Mutex()
@@ -106,6 +122,22 @@ class SyncService(
         readers.shutdownNow()
     }
 
+    /** The permits taken, the connector workers busy and waiting, and the refusals so far: what the telemetry sampler reads. */
+    fun pressure(): ImportPressure = ImportPressure(
+        running = MAX_CONCURRENT_IMPORTS - permits.availablePermits,
+        permits = MAX_CONCURRENT_IMPORTS,
+        connectorActive = readers.activeCount,
+        connectorWorkers = MAX_CONCURRENT_IMPORTS,
+        connectorQueued = readers.queue.size,
+        connectorQueueCapacity = MAX_WAITING_READS,
+        refusals = refused.get(),
+    )
+
+    private fun busy(): TooManyRequestsException {
+        refused.incrementAndGet()
+        return TooManyRequestsException(BUSY)
+    }
+
     /** Tries the stored connection; null when there is no such database, `409` when it has no connection. */
     suspend fun testConnection(databaseId: UInt): ConnectionTestResponse? {
         val (engine, target) = databases.connectionTarget(databaseId) ?: return null
@@ -123,7 +155,7 @@ class SyncService(
     private suspend fun <T> read(block: () -> T): T = try {
         readers.awaitBounded { reading(block) }
     } catch (_: RejectedExecutionException) {
-        throw TooManyRequestsException(BUSY)
+        throw busy()
     }
 
     /**
@@ -261,7 +293,7 @@ class SyncService(
     private class Run(val id: UInt, val databaseId: UInt, val preview: Boolean, val startedBy: UInt, val scheduled: Boolean = false)
 
     private fun acquirePermit() {
-        if (!permits.tryAcquire()) throw TooManyRequestsException(BUSY)
+        if (!permits.tryAcquire()) throw busy()
     }
 
     /** Not cancellable: a caller that left between the commit and the answer would leave a run nobody works on. */

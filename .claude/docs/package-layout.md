@@ -40,6 +40,11 @@ query/             the query language: lexer, parser, AST, binder, SQL compiler,
 integration/       the machine API: MCP over HTTP at /integration/mcp, integration-client keys (admin routes under
                    /api/v1/integration-clients), per-client limits, body scan, the read and write tools and McpSchemas
                    (the builders of their JSON schemas)
+telemetry/         the process's own vital signs (observability.md "Telemetry"): the sampler (TelemetrySampler, configureTelemetry),
+                   its collectors (JvmProbe, CgroupProbe, LatencyCollector, PressureCollector, StorageCollectors/HeavyCollectors),
+                   the store (TelemetryStore, the V19 tables, retention) and the ADMIN read API (TelemetryRoutes, TelemetryReads,
+                   TelemetryCurrent, TelemetryHistory, TelemetryWire). The TOP layer: it reaches everything below through
+                   attribute keys and nothing outside it imports it (TelemetryLayeringTest)
 infra/Failures.kt  catchingFailures: the cancellation-safe catch
 infra/db/          Flyway bootstrap, the R2DBC pool and composition root (Database.kt publishes every service into
                    Application.attributes), statement-timeout cache, response deadline, seed-admin bootstrap, Sql.kt /

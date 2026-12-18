@@ -17,13 +17,17 @@ import { RedirectIfAuthed, RequireAuth } from "./auth";
 import BrandLogo from "./components/BrandLogo";
 import CommandPalette from "./components/CommandPalette";
 import LoadingBlock from "./components/LoadingBlock";
+import TelemetryPanelCrash from "./components/TelemetryPanelCrash";
 import UserMenu from "./components/UserMenu";
 import VersionStamp from "./components/VersionStamp";
 import ErrorBoundary, { RouteErrorBoundary } from "./components/ErrorBoundary";
+import { setTelemetryPanelOpen, useTelemetryPanelOpen } from "./hooks/useTelemetryPanel";
 import { usePendingSuggestionCount } from "./hooks/usePendingSuggestionCount";
 import { activeNavPath, sectionsFor, type NavLeaf } from "./utils/navigation";
 import classes from "./theme.module.css";
 
+// The ADMIN telemetry panel: a lazy chunk (with the charts) a non-admin never downloads; it is only mounted for an ADMIN with the panel open.
+const TelemetryPanel = lazy(() => import("./components/TelemetryPanel"));
 const Home = lazy(() => import("./pages/Home"));
 const Databases = lazy(() => import("./pages/Databases"));
 const DatabasePage = lazy(() => import("./pages/DatabasePage"));
@@ -62,6 +66,10 @@ function Shell() {
   const { t } = useTranslation();
   const [opened, { toggle, close }] = useDisclosure();
   const { pathname } = useLocation();
+  // The telemetry panel: the stored flag is device-level, but a stored `true` shows nothing to a non-admin.
+  const panelStored = useTelemetryPanelOpen();
+  const showPanel = isAdmin() && panelStored;
+  const closePanel = () => setTelemetryPanelOpen(false);
 
   // The nav model lives in utils/navigation.ts (shared with the command palette): admin-only
   // leaves filtered per session (the routes are guarded too), an empty section disappearing
@@ -111,6 +119,9 @@ function Shell() {
     <AppShell
       header={{ height: 48 }}
       navbar={{ width: 240, breakpoint: "sm", collapsed: { mobile: !opened } }}
+      // The telemetry panel pushes the page on a wide screen; below `lg` it covers the page edge to edge, since a pushed 420 px next to
+      // the navbar would leave a sliver.
+      aside={{ width: 420, breakpoint: "lg", collapsed: { desktop: !showPanel, mobile: !showPanel } }}
       padding="md"
     >
       <AppShell.Header>
@@ -173,6 +184,17 @@ function Shell() {
           </Suspense>
         </RouteErrorBoundary>
       </AppShell.Main>
+
+      {showPanel && (
+        <AppShell.Aside aria-label={t("telemetry.title")}>
+          {/* Outside every route boundary: its own, with a way to close it (the open flag survives a reload). */}
+          <ErrorBoundary fallback={<TelemetryPanelCrash onClose={closePanel} />}>
+            <Suspense fallback={<LoadingBlock />}>
+              <TelemetryPanel onClose={closePanel} />
+            </Suspense>
+          </ErrorBoundary>
+        </AppShell.Aside>
+      )}
     </AppShell>
   );
 }

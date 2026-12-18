@@ -92,6 +92,14 @@ ENV MAIL_TRANSPORT=disabled
 # glibc malloc otherwise keeps up to 8 x cores arenas, and each of the ~100 JVM threads pins its own
 # 2 MiB; two arenas bound that native memory inside the container's memory limit.
 ENV MALLOC_ARENA_MAX=2
+# The build identity the telemetry sampler records beside the process (`telemetry_processes.build_version`/`build_commit`,
+# observability.md "Telemetry"). Empty by default (a plain `docker build` or `docker compose up --build` leaves them unset and the
+# columns null); pass `--build-arg HYPATIA_BUILD_VERSION=... --build-arg HYPATIA_BUILD_COMMIT=...` to stamp them. Declared after
+# every COPY and RUN of the stage on purpose: an ARG value change only invalidates the layers after it, never the COPY layers above.
+ARG HYPATIA_BUILD_VERSION=""
+ARG HYPATIA_BUILD_COMMIT=""
+ENV HYPATIA_BUILD_VERSION=$HYPATIA_BUILD_VERSION \
+    HYPATIA_BUILD_COMMIT=$HYPATIA_BUILD_COMMIT
 EXPOSE 8092
 # Plain `docker run` gets a health status too. docker-compose.yaml keeps its explicit copy of this
 # check (development mode, no redirect); Kubernetes ignores HEALTHCHECK and uses the probes in

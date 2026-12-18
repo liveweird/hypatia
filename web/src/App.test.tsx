@@ -8,6 +8,10 @@ import { appRoutes } from "./App";
 import { APP_VERSION } from "./changelog/version";
 import { overview } from "./test/databaseFixtures";
 import { mockFetch } from "./test/http";
+import { currentFixture, historyFixture } from "./test/telemetryFixtures";
+
+// The telemetry panel's lazy chart chunk draws with recharts, which has no layout under happy-dom.
+vi.mock("@mantine/charts", () => ({ LineChart: () => <div data-testid="line-chart" /> }));
 
 const TOKEN_KEY = "hypatia.auth.token";
 
@@ -198,6 +202,75 @@ describe("App shell", () => {
       // The Shell mounted around it — an unmatched URL must never render a blank document.
       expect(screen.getByText("Hypatia")).toBeInTheDocument();
       expect(screen.getByRole("link", { name: "Back to home" })).toHaveAttribute("href", "/");
+    });
+
+    describe("the telemetry panel", () => {
+      const PANEL_KEY = "hypatia.viewSettings.telemetry.panelOpen";
+
+      function stubTelemetry(current: unknown = currentFixture()) {
+        const fetchMock = mockFetch([
+          { match: "/api/v1/telemetry/current", respond: { status: 200, body: current } },
+          { match: "/api/v1/telemetry/history", respond: { status: 200, body: historyFixture("memory", "24h", []) } },
+        ]);
+        vi.stubGlobal("fetch", fetchMock);
+        return fetchMock;
+      }
+
+      test("an admin opens it from the account menu (it lands in an aside), and closes it with its own button, which hands focus to the page", async () => {
+        localStorage.setItem("hypatia.auth.roles", JSON.stringify(["ADMIN"]));
+        stubTelemetry();
+        const user = userEvent.setup();
+        renderApp("/changelog");
+        await user.click(await screen.findByRole("button", { name: /Account menu$/ }));
+        const item = await screen.findByRole("menuitem", { name: "Telemetry panel" });
+        expect(item).not.toHaveAttribute("aria-current");
+        await user.click(item);
+        const aside = await screen.findByRole("complementary", { name: "Telemetry" });
+        expect(await within(aside).findByRole("button", { name: "Memory" })).toHaveAttribute("aria-expanded", "true");
+        expect(localStorage.getItem(PANEL_KEY)).toBe("true");
+        await user.click(within(aside).getByRole("button", { name: "Close" }));
+        await waitFor(() => expect(screen.queryByRole("complementary", { name: "Telemetry" })).not.toBeInTheDocument());
+        expect(localStorage.getItem(PANEL_KEY)).toBe("false");
+        expect(document.getElementById("main-content")).toHaveFocus();
+      });
+
+      test("a stored open flag never shows it to a regular user, and nothing is requested", async () => {
+        localStorage.setItem(PANEL_KEY, "true");
+        const fetchMock = stubTelemetry();
+        renderApp("/changelog");
+        await screen.findByRole("heading", { level: 2, name: "Changelog" });
+        expect(screen.queryByRole("complementary", { name: "Telemetry" })).not.toBeInTheDocument();
+        expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/telemetry/"))).toBe(false);
+      });
+
+      test("an admin with the flag stored finds it open after a reload", async () => {
+        localStorage.setItem("hypatia.auth.roles", JSON.stringify(["ADMIN"]));
+        localStorage.setItem(PANEL_KEY, "true");
+        stubTelemetry();
+        renderApp("/changelog");
+        expect(await screen.findByRole("complementary", { name: "Telemetry" })).toBeInTheDocument();
+      });
+
+      test("a render crash inside the panel keeps the page and offers Close panel, which clears the stored flag", async () => {
+        localStorage.setItem("hypatia.auth.roles", JSON.stringify(["ADMIN"]));
+        localStorage.setItem(PANEL_KEY, "true");
+        // A malformed answer (no processes) crashes the panel's render.
+        stubTelemetry({ generatedAt: 1 });
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+        const user = userEvent.setup();
+        try {
+          renderApp("/changelog");
+          const aside = await screen.findByRole("complementary", { name: "Telemetry" });
+          expect(await within(aside).findByText("The telemetry panel stopped working")).toBeInTheDocument();
+          // The shell around it survives.
+          expect(screen.getByRole("heading", { level: 2, name: "Changelog" })).toBeInTheDocument();
+          await user.click(within(aside).getByRole("button", { name: "Close panel" }));
+          await waitFor(() => expect(screen.queryByRole("complementary", { name: "Telemetry" })).not.toBeInTheDocument());
+          expect(localStorage.getItem(PANEL_KEY)).toBe("false");
+        } finally {
+          consoleError.mockRestore();
+        }
+      });
     });
 
     test("logout clears the session and lands on the login page", async () => {
