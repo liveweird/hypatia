@@ -15,6 +15,7 @@ import org.jetbrains.exposed.v1.r2dbc.batchInsert
 import org.jetbrains.exposed.v1.r2dbc.selectAll
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -83,6 +84,15 @@ class MultiRowInsertTest {
             )
             exec("TRUNCATE mri_samples, mri_runs")
         }
+    }
+
+    /**
+     * The two tables are the test's own and must not outlive it: the database of a fork is shared by the classes that run in it, and
+     * `StorageCollectorsTest` says that every table of the public schema belongs to a storage group, whichever class ran before it.
+     */
+    @AfterTest
+    fun dropTables() = runBlocking {
+        suspendTransaction(sharedDatabaseForTests()) { exec("DROP TABLE IF EXISTS mri_samples, mri_runs") }
     }
 
     private suspend fun <T> transaction(block: suspend R2dbcTransaction.() -> T): T =
