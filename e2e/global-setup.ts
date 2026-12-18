@@ -3,12 +3,23 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BASE_URL } from "./playwright.config";
-import { COMPOSE_FILE, ensureSourceDatabase, PROJECT, redisSourceRunning, REPO_ROOT, startRedisSource } from "./stack";
+import {
+  COMPOSE_FILE,
+  ensureSourceDatabase,
+  makePgTlsCertificates,
+  PROJECT,
+  redisSourceRunning,
+  REPO_ROOT,
+  startPgTlsSource,
+  startRedisSource,
+} from "./stack";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const STARTED_MARKER = resolve(here, ".playwright", "stack-started");
 /** The suite added the Redis service to a stack it did not start, so it takes only that service away again. */
 export const REDIS_MARKER = resolve(here, ".playwright", "redis-started");
+/** The suite added the PostgreSQL with TLS to a stack it did not start, so it takes only that service away again. */
+export const PG_TLS_MARKER = resolve(here, ".playwright", "pg-tls-started");
 
 async function responds(url: string): Promise<boolean> {
   try {
@@ -70,5 +81,15 @@ export default async function globalSetup(): Promise<void> {
     startRedisSource();
   } catch (error) {
     throw new Error(`[e2e] Cannot start the Redis service of Compose project "${PROJECT}": ${(error as Error).message}`);
+  }
+  // The PostgreSQL with TLS the journeys catalogue: a service of its own beside the others, with a certificate made for this run. It is
+  // always started again with the new certificates, so it is always the suite's to take away (the marker comes first, as for the Redis).
+  try {
+    mkdirSync(dirname(PG_TLS_MARKER), { recursive: true });
+    writeFileSync(PG_TLS_MARKER, "started-by-e2e");
+    makePgTlsCertificates();
+    startPgTlsSource();
+  } catch (error) {
+    throw new Error(`[e2e] Cannot start the PostgreSQL with TLS of Compose project "${PROJECT}": ${(error as Error).message}`);
   }
 }

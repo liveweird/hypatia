@@ -32,7 +32,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Certificates that run out soon**: a mark on the list of databases and a mail before the import fails.
 - [new] **A CA bundle for the deployment**, ported from Flow's `CaBundle.kt`, for an authority that many connections share. Today it is the
   trust store of the JVM, or the certificate pasted into each connection.
-- [new] **A PostgreSQL with TLS in the compose stack**, so that the browser journeys show a verified connection.
 - [new] **MySQL hosts with an underscore over TLS.** The driver cannot name such a host in the handshake, so the import ends as failed
   without saying that TLS is the reason, and its socket stays open until the garbage collector finds it.
 - [new] **More versions in the tests.** MySQL is tested on 8.4 and MariaDB on 11.8 only.

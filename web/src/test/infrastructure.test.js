@@ -14,6 +14,7 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const composeSource = readFileSync(resolve(repoRoot, "docker-compose.yaml"), "utf8");
 const ssoOverlaySource = readFileSync(resolve(repoRoot, "e2e/compose.sso.yaml"), "utf8");
 const redisOverlaySource = readFileSync(resolve(repoRoot, "e2e/compose.redis.yaml"), "utf8");
+const pgTlsOverlaySource = readFileSync(resolve(repoRoot, "e2e/compose.pg-tls.yaml"), "utf8");
 const e2eStackSource = readFileSync(resolve(repoRoot, "e2e/stack.ts"), "utf8");
 const ciSource = readFileSync(resolve(repoRoot, ".github/workflows/ci.yml"), "utf8");
 const imageCheckPath = resolve(repoRoot, ".github/scripts/image-check.sh");
@@ -336,9 +337,10 @@ describe("deployment and verification safety defaults", () => {
     expect(workflow.on).toHaveProperty("workflow_call");
     const steps = workflow.jobs.e2e.steps ?? [];
     // Every compose call carries the SSO overlay pair, so the stub identity provider is started, logged and removed too. The suite's
-    // setup adds the Redis service of the e2e overlay to the project, so what reads or removes the project names that file as well.
+    // setup adds the Redis service and the PostgreSQL with TLS of the e2e overlays to the project, so what reads or removes the project
+    // names those files as well.
     const files = "-f docker-compose.yaml -f e2e/compose.sso.yaml";
-    const allFiles = `${files} -f e2e/compose.redis.yaml`;
+    const allFiles = `${files} -f e2e/compose.redis.yaml -f e2e/compose.pg-tls.yaml`;
     expect(steps.some((step) => step.run === `docker compose -p hypatia-ci ${files} up -d --build`)).toBe(true);
     const cleanup = steps.find((step) => step.run?.includes("down --volumes"));
     expect(cleanup?.if).toBe("${{ always() }}");
@@ -394,6 +396,28 @@ describe("deployment and verification safety defaults", () => {
     expect(password).toBeTruthy();
     expect(e2eStackSource).toContain(`password: "${password}"`);
     expect(redis.healthcheck.test).toContain(password);
+  });
+
+  it("keeps the e2e PostgreSQL with TLS to one service of its own: the stack's image, TLS on, a key that is never in the repository, no name, no port, no volume", () => {
+    const overlay = parse(pgTlsOverlaySource);
+    expect(Object.keys(overlay.services)).toEqual(["postgres-tls"]);
+    const server = overlay.services["postgres-tls"];
+    // The very image of the stack's own PostgreSQL, tag and digest (Dependabot bumps both files; a bump of only one is a red test).
+    expect(server.image).toMatch(/^postgres:[\w.-]+@sha256:[0-9a-f]{64}$/);
+    expect(server.image).toBe(parse(composeSource).services.postgres.image);
+    // Nothing is published, named or kept: the suite seeds it through `docker compose exec`, and a name would collide between projects.
+    for (const key of ["container_name", "ports"]) expect(server).not.toHaveProperty(key);
+    expect(server.tmpfs).toContain("/var/lib/postgresql");
+    // TLS is on, with the key and certificate the suite makes for the run into the git-ignored directory, mounted read-only and by nothing else.
+    const startup = server.entrypoint.join("\n");
+    expect(startup).toContain("-c ssl=on");
+    expect(server.volumes).toEqual(["./e2e/.playwright/pg-tls:/tls-src:ro"]);
+    expect(readFileSync(resolve(repoRoot, "e2e/.gitignore"), "utf8")).toMatch(/^\.playwright\/$/m);
+    expect(readdirSync(resolve(repoRoot, "e2e")).filter((file) => /\.(pem|key|crt)$/.test(file))).toEqual([]);
+    // The password is the one the suite's constants name, and the name of the service is the one of the certificate it makes.
+    expect(e2eStackSource).toContain(`password: "${server.environment.POSTGRES_PASSWORD}"`);
+    expect(e2eStackSource).toContain(`host: "postgres-tls"`);
+    expect(server.healthcheck.test.join(" ")).toContain("-h 127.0.0.1");
   });
 
   it("runs the container as a non-root user", () => {

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,6 +12,8 @@ export const REPO_ROOT = resolve(here, "..");
 export const COMPOSE_FILE = resolve(REPO_ROOT, "docker-compose.yaml");
 /** The one service the base file does not have: the Redis the journeys catalogue (e2e only; see its header). */
 export const REDIS_OVERLAY = resolve(here, "compose.redis.yaml");
+/** The other one: a PostgreSQL that serves TLS with a certificate made for the run (e2e only; see its header). */
+export const PG_TLS_OVERLAY = resolve(here, "compose.pg-tls.yaml");
 
 /**
  * The Compose project the suite starts, reuses and removes. `E2E_COMPOSE_PROJECT` names it. Without it, a stack that is
@@ -51,9 +53,9 @@ export const SOURCE_CONNECTION = {
 
 const SHOP_SQL = readFileSync(resolve(here, "fixtures", "shop.sql"), "utf8");
 
-/** `docker compose -p <project> -f docker-compose.yaml -f e2e/compose.redis.yaml <args>` from the repository root. */
+/** `docker compose -p <project> -f docker-compose.yaml -f e2e/compose.redis.yaml -f e2e/compose.pg-tls.yaml <args>` from the repository root. */
 export function compose(args: string[], options: { input?: string; inherit?: boolean } = {}): string {
-  return execFileSync("docker", ["compose", "-p", PROJECT, "-f", COMPOSE_FILE, "-f", REDIS_OVERLAY, ...args], {
+  return execFileSync("docker", ["compose", "-p", PROJECT, "-f", COMPOSE_FILE, "-f", REDIS_OVERLAY, "-f", PG_TLS_OVERLAY, ...args], {
     cwd: REPO_ROOT,
     input: options.input,
     encoding: "utf8",
@@ -62,8 +64,8 @@ export function compose(args: string[], options: { input?: string; inherit?: boo
 }
 
 /** Runs SQL in a database of the stack's PostgreSQL, through `docker compose exec`. Throws on the first error. */
-export function psql(database: string, sql: string, variables: Record<string, string> = {}): string {
-  const args = ["exec", "-T", "postgres", "psql", "-X", "-q", "-A", "-t", "-U", "hypatia", "-d", database];
+export function psql(database: string, sql: string, variables: Record<string, string> = {}, service = "postgres"): string {
+  const args = ["exec", "-T", service, "psql", "-X", "-q", "-A", "-t", "-U", "hypatia", "-d", database];
   args.push("-v", "ON_ERROR_STOP=1");
   for (const [name, value] of Object.entries(variables)) args.push("-v", `${name}=${value}`);
   args.push("-f", "-");
@@ -125,4 +127,118 @@ export function seedRedis(database: number, lua: string): void {
 /** Removes every key of one logical database: a journey's own, never another's. */
 export function flushRedisDatabase(database: number): void {
   redisCli(database, ["FLUSHDB"]);
+}
+
+/** Where the certificates of the run are made: git-ignored (`e2e/.gitignore`), and the directory the overlay mounts read-only. */
+const PG_TLS_DIRECTORY = resolve(here, ".playwright", "pg-tls");
+
+/**
+ * The PostgreSQL with TLS, inside the stack's own project: how the APPLICATION reaches it (the Compose-internal service name, which is
+ * also the one name its certificate carries) and the password of the throwaway server (`compose.pg-tls.yaml`). It holds the same
+ * `e2e_shop` database as the stack's own PostgreSQL, and the journey puts a schema of its own in it.
+ */
+export const PG_TLS_CONNECTION = {
+  host: "postgres-tls",
+  port: 5432,
+  databaseName: SOURCE_DATABASE,
+  username: "hypatia",
+  password: "e2e-pg-tls-not-a-secret",
+} as const;
+
+function openssl(args: string[]): void {
+  execFileSync("openssl", args, { cwd: PG_TLS_DIRECTORY, stdio: ["ignore", "ignore", "pipe"] });
+}
+
+/** `YYMMDDHHMMSSZ`, the one date format that every OpenSSL and LibreSSL reads for `-startdate`. */
+function opensslDate(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(date.getUTCFullYear() % 100)}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`;
+}
+
+/**
+ * Makes the certificates of this run: a CA that exists only to sign (its key is deleted at once) and a server certificate for the host
+ * name the app uses, `postgres-tls`, issued by it. Both are valid from a day ago, so that the clock of a Docker VM that runs behind the host's
+ * never makes them "not valid yet". Nothing is committed and nothing outlives `.playwright/`. The journey pastes `ca.pem`; the service
+ * mounts `server.pem` and `server.key`. Needs `openssl`, which every runner and development machine has.
+ */
+export function makePgTlsCertificates(): void {
+  rmSync(PG_TLS_DIRECTORY, { recursive: true, force: true });
+  mkdirSync(PG_TLS_DIRECTORY, { recursive: true });
+  const distinguished = (common: string) => ["[req]", "distinguished_name = dn", "prompt = no", "[dn]", "O = Hypatia end-to-end", `CN = ${common}`, ""].join("\n");
+  writeFileSync(resolve(PG_TLS_DIRECTORY, "ca.cnf"), distinguished("Hypatia end-to-end PostgreSQL CA"));
+  writeFileSync(resolve(PG_TLS_DIRECTORY, "server.cnf"), distinguished(PG_TLS_CONNECTION.host));
+  // `openssl ca` is the portable way to choose the start of the validity (`req -x509` and `x509 -req` only know `-days` from now); the
+  // extensions go through this file, not `-addext`, for the same reason.
+  writeFileSync(
+    resolve(PG_TLS_DIRECTORY, "sign.cnf"),
+    [
+      "[ca]",
+      "default_ca = signer",
+      "[signer]",
+      "database = index.txt",
+      "serial = serial",
+      "new_certs_dir = .",
+      "default_md = sha256",
+      "policy = anything",
+      "unique_subject = no",
+      "[anything]",
+      "organizationName = optional",
+      "commonName = supplied",
+      "[ca_ext]",
+      "basicConstraints = critical, CA:TRUE, pathlen:0",
+      "keyUsage = critical, keyCertSign, cRLSign",
+      "subjectKeyIdentifier = hash",
+      "[server_ext]",
+      "basicConstraints = critical, CA:FALSE",
+      "keyUsage = critical, digitalSignature",
+      "extendedKeyUsage = serverAuth",
+      `subjectAltName = DNS:${PG_TLS_CONNECTION.host}`,
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(resolve(PG_TLS_DIRECTORY, "index.txt"), "");
+  writeFileSync(resolve(PG_TLS_DIRECTORY, "serial"), "1000\n");
+  const startdate = opensslDate(new Date(Date.now() - 24 * 3600 * 1000));
+  // Keys are made readable to nobody else from the first byte, not narrowed afterwards.
+  const previousMask = process.umask(0o077);
+  try {
+    openssl(["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "ca.key"]);
+    openssl(["req", "-new", "-key", "ca.key", "-config", "ca.cnf", "-out", "ca.csr"]);
+    openssl(["ca", "-batch", "-selfsign", "-config", "sign.cnf", "-keyfile", "ca.key", "-in", "ca.csr", "-extensions", "ca_ext"]
+      .concat(["-startdate", startdate, "-days", "9", "-notext", "-out", "ca.pem"]));
+    openssl(["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "server.key"]);
+    openssl(["req", "-new", "-key", "server.key", "-config", "server.cnf", "-out", "server.csr"]);
+    openssl(["ca", "-batch", "-config", "sign.cnf", "-cert", "ca.pem", "-keyfile", "ca.key", "-in", "server.csr", "-extensions", "server_ext"]
+      .concat(["-startdate", startdate, "-days", "9", "-notext", "-out", "server.pem"]));
+  } finally {
+    process.umask(previousMask);
+  }
+  for (const leftover of readdirSync(PG_TLS_DIRECTORY)) {
+    if (!["ca.pem", "server.pem", "server.key"].includes(leftover)) rmSync(resolve(PG_TLS_DIRECTORY, leftover), { force: true });
+  }
+  // Certificates are public; the service reads them as root, and the key stays 0600.
+  chmodSync(resolve(PG_TLS_DIRECTORY, "ca.pem"), 0o644);
+  chmodSync(resolve(PG_TLS_DIRECTORY, "server.pem"), 0o644);
+}
+
+/** The certificate of the authority the journey pastes as a trusted certificate of the connection (public: the key is gone). */
+export function pgTlsCaCertificate(): string {
+  return readFileSync(resolve(PG_TLS_DIRECTORY, "ca.pem"), "utf8");
+}
+
+/**
+ * Starts the service with the certificates of this run, and waits until it is healthy. Always from scratch: a service that is up
+ * already (an earlier run's, another project's files) holds certificates this run cannot name to the journey.
+ */
+export function startPgTlsSource(): void {
+  compose(["up", "-d", "--wait", "--force-recreate", "postgres-tls"]);
+}
+
+/** Creates the sample shop (fixtures/shop.sql) in a schema of its own in the TLS PostgreSQL. */
+export function createPgTlsShopSchema(schema: string): void {
+  psql(SOURCE_DATABASE, SHOP_SQL, { schema }, "postgres-tls");
+}
+
+export function dropPgTlsSchema(schema: string): void {
+  psql(SOURCE_DATABASE, `DROP SCHEMA IF EXISTS ${schema} CASCADE;`, {}, "postgres-tls");
 }

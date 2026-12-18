@@ -33,6 +33,16 @@ node --test scripts/backup-restore/*.test.mjs
   docker-compose.yaml -f e2e/compose.redis.yaml up -d --wait redis`), the journey fills a logical database of its own through
   `docker compose exec` (`seedRedis`) and flushes it in `finally`, and the app reaches it at the Compose-internal host `redis`. A stack
   the suite starts takes it down with everything else; for one that was already running the teardown removes only this service.
+- **The PostgreSQL with TLS.** `postgres-tls.spec.ts` catalogues a PostgreSQL that serves TLS, so that the browser shows a verified
+  connection. It is one more service of the stack's own project, `postgres-tls` in `compose.pg-tls.yaml` (an e2e-only overlay: the image
+  of the stack's own PostgreSQL by tag and digest, no published port, no volume, a throwaway password, the `e2e_shop` database).
+  `global-setup.ts` first makes the certificates of the run with `openssl` (`makePgTlsCertificates` in `stack.ts`: a CA whose key is
+  deleted at once, and a server certificate issued by it whose name is the service name the app uses; both valid from a day ago, so a Docker VM whose clock runs behind never finds them not yet valid), into `e2e/.playwright/pg-tls/`, which
+  git ignores: no key is committed. Then it starts the service next to whatever stack answers (`docker compose -f docker-compose.yaml -f
+  e2e/compose.pg-tls.yaml up -d --wait --force-recreate postgres-tls`, every run, so that the service never keeps the certificates of another; only the server's key and certificate are mounted, read-only). The journey pastes
+  `ca.pem` as a trusted certificate of the connection (`pgTlsCaCertificate`), seeds the shop in a schema of its own
+  (`createPgTlsShopSchema`) and drops it in `finally`; the app reaches the service at `postgres-tls`. It needs `openssl` on the machine
+  that runs the suite. Teardown works as for the Redis: with a stack the suite started everything goes, otherwise only this service (always the suite's).
 - **Mailpit** at `E2E_MAILPIT_URL` (default `http://localhost:8032`) holds the password-reset and MFA mail the journeys read.
 - `E2E_WORKERS` (default 4) sets how many spec files run in parallel. `CI` turns on two retries and fails a flaky test anyway.
 - **SSO.** `sso.spec.ts` needs the stub identity provider: start the stack with the overlay, from the repository root,
@@ -50,7 +60,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 ## Rules for a spec
 
 - **One file, one journey owner.** Files run in parallel, tests inside a file in order. A file owns exactly what its scenario's
-  **Owns** line lists: throwaway databases named `e2e-<topic>-…`, a source schema of its own (or a logical database of the Redis),
+  **Owns** line lists: throwaway databases named `e2e-<topic>-…`, a source schema of its own (or a logical database of the Redis, or a schema of the PostgreSQL with TLS),
   throwaway users and keys, all removed at the end. Never assert shared state absolutely (the seed admin, the seeded classifications, workspace-wide
   counts); scope a query or list to the journey's own database.
 - **Locators by role and label**, the English labels of `web/src/locales/en`. A Mantine dialog is entered with `readyDialog` /
@@ -81,6 +91,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`query-account-boundary.spec.ts`](scenarios/query-account-boundary.md): a private saved query stays with its author, a public one is read-only for others.
 - [`databases.spec.ts`](scenarios/databases.md): add a PostgreSQL database, test, preview and import; rename and drop a column and re-import; read-only for non-admins; a Redis by schema document; a scheduled import at a chosen time and its email; an administrator adds a server's certificate to a connection and sees whom it trusts.
 - [`redis.spec.ts`](scenarios/redis.md): an administrator adds a Redis (ACL user, logical databases, scan limits, the word for an unverified server), imports key patterns and a hash's field names, sees a cut-short scan called sampled, and no key name reaches a page.
+- [`postgres-tls.spec.ts`](scenarios/postgres-tls.md): an administrator adds a PostgreSQL with TLS and pastes the certificate of its authority, tests the connection, imports it and sees the connection verified; without that certificate the test says nobody vouches for the server's certificate.
 - [`explorer-and-lists.spec.ts`](scenarios/explorer-and-lists.md): the tree and its search, list filters that survive a reload, bulk classification.
 - [`asset-page.spec.ts`](scenarios/asset-page.md): description, origin, classifications and inheritance; lineage and duplicate links; history; edit conflicts; unsaved text.
 - [`graph.spec.ts`](scenarios/graph.md): levels, filters, focus and depth, following a node to its page.
