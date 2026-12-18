@@ -17,6 +17,36 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.8.0",
+    date: "2026-12-18",
+    en: `- **The certificate a server presents.** Testing a connection now shows the certificates the server sent, who they were issued to, who issued them and when they run out. When the test failed because of a certificate, "Trust this certificate" opens the connection form with that certificate filled in; nothing changes until you save.
+- **A warning before a certificate runs out.** For administrators, the list of databases marks a trusted certificate that expires within 30 days, and whoever scheduled the imports of that database gets one mail about it.
+- **Faster search.** Searching by name and the Duplicates page are many times faster in a large catalog.
+- **A telemetry panel for administrators.** Memory, requests, imports and the size of the catalog over time, from the user menu.
+- **One damaged row breaks nothing.** A row changed by hand in Hypatia's own database so that it can no longer be read no longer breaks a list, search, the graph or a query. It is simply left out.
+- **Safer imports from PostgreSQL.** A server cannot overwhelm Hypatia with notices or oversized messages; such an import stops with an error.
+- **Signing out with single sign-on** now always signs you out at the identity provider too, even while a page is still loading.
+- **Kubernetes:** network policies let only Hypatia reach its PostgreSQL, and only the ingress reach Hypatia.
+
+**Before you update**
+- Take a backup of the database first. The update changes the database and adds indexes, which may take a moment on a large catalog.
+- Saving a large import takes a little longer than before, in exchange for the faster search.
+- A column whose name or type is longer than 600 bytes is no longer offered as a duplicate.`,
+    pl: `- **Certyfikat, który przedstawia serwer.** Test połączenia pokazuje teraz certyfikaty wysłane przez serwer: dla kogo i przez kogo zostały wydane oraz do kiedy są ważne. Gdy test nie powiódł się z powodu certyfikatu, „Zaufaj temu certyfikatowi” otwiera formularz połączenia z już wpisanym certyfikatem; nic się nie zmienia, dopóki go nie zapiszesz.
+- **Ostrzeżenie, zanim certyfikat wygaśnie.** Lista baz danych oznacza administratorom zaufany certyfikat, który wygasa w ciągu 30 dni, a osoba, która zaplanowała importy tej bazy, dostaje o tym jedną wiadomość.
+- **Szybsze wyszukiwanie.** Wyszukiwanie po nazwie i strona Duplikaty działają w dużym katalogu wielokrotnie szybciej.
+- **Panel telemetrii dla administratorów.** Pamięć, żądania, importy i rozmiar katalogu w czasie, z menu użytkownika.
+- **Jeden uszkodzony wiersz niczego nie psuje.** Wiersz zmieniony ręcznie we własnej bazie Hypatii tak, że nie da się go odczytać, nie psuje już listy, wyszukiwania, grafu ani zapytania. Jest po prostu pomijany.
+- **Bezpieczniejsze importy z PostgreSQL.** Serwer nie może zalać Hypatii komunikatami ani zbyt dużymi wiadomościami; taki import kończy się błędem.
+- **Wylogowanie przy logowaniu jednokrotnym** zawsze wylogowuje teraz także u dostawcy tożsamości, nawet gdy strona jeszcze się ładuje.
+- **Kubernetes:** reguły sieciowe pozwalają łączyć się z bazą PostgreSQL Hypatii tylko samej Hypatii, a z Hypatią tylko ingressowi.
+
+**Przed aktualizacją**
+- Najpierw zrób kopię zapasową bazy danych. Aktualizacja zmienia bazę danych i dodaje indeksy, co w dużym katalogu może chwilę potrwać.
+- Zapis dużego importu trwa nieco dłużej niż wcześniej, w zamian za szybsze wyszukiwanie.
+- Kolumna, której nazwa lub typ ma więcej niż 600 bajtów, nie jest już proponowana jako duplikat.`,
+  },
+  {
     version: "0.7.0",
     date: "2026-12-18",
     en: `- **Redis over a connection.** Add a Redis like any other database and import it again whenever you like. Each logical database becomes a schema, each family of keys a key pattern such as \`session:{uuid}\`, with its type and whether its keys expire. The field names of hashes and JSON documents become columns.
