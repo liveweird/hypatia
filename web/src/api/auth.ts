@@ -122,7 +122,11 @@ export async function logout(): Promise<string | null> {
     // Best-effort revoke: offline/timeout must not block the LOCAL sign-out — a rejected
     // fetch skipping clearSession would leave the user apparently signed in.
   }
-  if (!ownsCurrentSession(owner)) return null;
+  // The server revokes the session before it answers, so a request still in flight (a page that was
+  // loading when Sign out was clicked) can meet a 401, fail its refresh and clear this session first.
+  // That is still this sign-out: only a login that has since taken its place (a token held, not ours)
+  // must be left alone, or the identity provider's session would outlive the click.
+  if (getToken() !== null && !ownsCurrentSession(owner)) return null;
   clearSession();
   return endSessionUrl;
 }

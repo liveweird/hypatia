@@ -705,6 +705,41 @@ describe("auth flows", () => {
     expect(getToken()).toBe(NEXT_SESSION.token);
   });
 
+  test("a logout whose session a 401 already cleared still hands back the end-session URL", async () => {
+    persistSession(SESSION);
+    const revoke = deferred<Response>();
+    fetchMock()
+      .mockReturnValueOnce(revoke.promise)
+      .mockResolvedValueOnce(jsonResponse(401, {}))
+      .mockResolvedValueOnce(jsonResponse(401, {}));
+    const logoutPromise = logout();
+    await vi.waitFor(() => expect(fetchMock()).toHaveBeenCalledTimes(1));
+    // The server revoked the session before answering, so a request still in flight meets a 401 and its
+    // refresh is rejected: the real transport clears the session while the sign-out waits for the answer.
+    await expect(authedFetch("/api/v1/overview")).resolves.toMatchObject({ status: 401 });
+    expect(getToken()).toBeNull();
+    const endSessionUrl = "https://idp.example.test/logout";
+    revoke.resolve(jsonResponse(200, { endSessionUrl }));
+    await expect(logoutPromise).resolves.toBe(endSessionUrl);
+    expect(getToken()).toBeNull();
+  });
+
+  test("a logout whose session another tab already removed still hands back the end-session URL", async () => {
+    persistSession(SESSION);
+    const revoke = deferred<Response>();
+    fetchMock().mockReturnValueOnce(revoke.promise);
+    const logoutPromise = logout();
+    await vi.waitFor(() => expect(fetchMock()).toHaveBeenCalledTimes(1));
+    // Another tab signed out: the keys are gone, but this tab's clear-session generation did not move.
+    for (const key of Object.keys(localStorage).filter((k) => k.startsWith("hypatia.auth."))) {
+      localStorage.removeItem(key);
+    }
+    const endSessionUrl = "https://idp.example.test/logout";
+    revoke.resolve(jsonResponse(200, { endSessionUrl }));
+    await expect(logoutPromise).resolves.toBe(endSessionUrl);
+    expect(getToken()).toBeNull();
+  });
+
   test("logout without a stored token is a no-op fetch-wise", async () => {
     localStorage.setItem(TOKEN_KEY, "");
     clearSession();
