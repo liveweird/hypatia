@@ -180,6 +180,8 @@ dependencies {
 // OpenApiConformance.kt). `-Dopenapi.conformance=warn|off` relaxes it for drift triage.
 tasks.withType<Test> {
     systemProperty("openapi.conformance", System.getProperty("openapi.conformance", "fail"))
+    // The flags of the server, for the tests that run a child JVM as the server runs (`PostgresHeapTest`).
+    systemProperty("server.jvm.args", application.applicationDefaultJvmArgs.joinToString(" "))
     // The coverage report (`OpenApiCoverage`) is re-rendered from the raw hits of every JVM of every Test task; each task clears only
     // its own raw directory when it starts, so a rerun never keeps another run's hits.
     systemProperty("openapi.coverage.task", name)

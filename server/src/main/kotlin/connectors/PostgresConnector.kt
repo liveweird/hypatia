@@ -15,6 +15,8 @@ import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.ResultSet
 import java.sql.SQLException
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.Properties
 import java.util.logging.Level
 import java.util.logging.Logger
@@ -25,7 +27,12 @@ import javax.net.ssl.SSLException
  * REPEATABLE READ transaction so the parts agree with each other. Partitions are folded into their partitioned table, and objects an
  * extension owns are left out.
  */
-class PostgresConnector : SchemaConnector {
+class PostgresConnector internal constructor(
+    /** Where the columns of a view come from, by its rule: a seam for the tests of what is not handed to it. */
+    private val originsOf: (String) -> Map<Int, Origins<CatalogColumn>>,
+) : SchemaConnector {
+    constructor() : this(::postgresColumnOrigins)
+
     private val logger = LoggerFactory.getLogger(javaClass)
     override val engine = DatabaseEngine.POSTGRESQL
 
@@ -57,7 +64,7 @@ class PostgresConnector : SchemaConnector {
 
     private fun readOnce(target: ConnectionTarget): List<SchemaSnapshot> = connected(target) { connection ->
         val counter = ReadCounter()
-        PostgresCatalogReader(connection, connection.schemas(target, counter), counter).read()
+        PostgresCatalogReader(connection, connection.schemas(target, counter), counter, originsOf).read()
     }
 
     private fun <T> connected(target: ConnectionTarget, block: (Connection) -> T): T {
@@ -69,7 +76,11 @@ class PostgresConnector : SchemaConnector {
                 connection.transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ
                 // Signed in: from here on an honest statement may take its time.
                 connection.setNetworkTimeout(Runnable::run, SOCKET_SECONDS * MILLIS)
-                connection.createStatement().use { it.execute("SET LOCAL statement_timeout = '${STATEMENT_SECONDS}s'") }
+                connection.createStatement().use {
+                    it.execute("SET LOCAL statement_timeout = '${STATEMENT_SECONDS}s'")
+                    // An honest server then has no notice to send, whatever the catalog functions it runs have to say.
+                    it.execute("SET LOCAL client_min_messages = warning")
+                }
                 block(connection).also { connection.rollback() }
             }
         } catch (e: SQLException) {
@@ -94,14 +105,18 @@ class PostgresConnector : SchemaConnector {
             // time would keep for ever. On this thread the time limit of the import or the test closes the socket.
             setProperty("socketTimeout", LOGIN_SECONDS.toString())
             setProperty("gssEncMode", "disable")
-            // What one fetch may bring into memory; honest rows are far below it, their long texts are cut by the server.
-            setProperty("maxResultBuffer", "32M")
+            // No maxResultBuffer: what one fetch may bring into memory is bounded by ServerMessageGuard, which the driver's own limit would
+            // fight with (it counts over the connection, and where it trips it goes on from the middle of a row).
             // Only the ways to sign in that use the password, and no other the driver knows (GSS and SSPI would use what this machine
             // happens to hold). A server may ask for the password in clear text (LDAP does): only one whose certificate was checked gets
             // it that way, or one an administrator allowed it for; the others only get a proof (SCRAM, MD5).
             setProperty("requireAuth", if (target.mayHandOverPassword) "$PROVING_AUTH,password" else PROVING_AUTH)
             when (target.tls) {
-                TlsMode.DISABLED -> setProperty("sslmode", "disable")
+                TlsMode.DISABLED -> {
+                    setProperty("sslmode", "disable")
+                    // The messages come in on the socket itself, and a server may send any number of notices among them.
+                    setProperty("socketFactory", PostgresPlainSocketFactory::class.java.name)
+                }
                 TlsMode.REQUIRED -> {
                     setProperty("sslmode", "require")
                     // What `require` does (encrypt, check nothing), but looking at the chain, which a connection test shows.
@@ -129,7 +144,7 @@ class PostgresConnector : SchemaConnector {
 
     private fun Connection.schemas(target: ConnectionTarget, counter: ReadCounter): List<SchemaSnapshot> = buildList {
         val wanted = target.schemas.toSet()
-        eachRow(SCHEMAS_SQL) { row ->
+        eachRow(SCHEMAS_SQL, FETCH_ROWS) { row ->
             val name = row.getString("name")
             if (wanted.isNotEmpty() && name !in wanted) return@eachRow
             counter.count("schemas", SchemaLimits.MAX_SCHEMAS)
@@ -138,7 +153,7 @@ class PostgresConnector : SchemaConnector {
         }
     }
 
-    private companion object {
+    internal companion object {
         /** Held: java.util.logging keeps a logger only weakly, and the level of one that is collected is lost. */
         val DRIVER_LOG: Logger = Logger.getLogger("org.postgresql")
         const val ATTEMPTS = 3
@@ -161,7 +176,20 @@ private const val SENT_COMMENT = SchemaLimits.MAX_COMMENT + 1
 private const val SENT_EXPRESSION = SchemaLimits.MAX_EXPRESSION + 1
 
 /** A view's query of more characters is left alone. */
-private const val MAX_RULE = 1_000_000
+internal const val MAX_RULE = 1_000_000
+
+/**
+ * How many rows one fetch brings: with the text-heavy columns (a comment of 10,000 characters and an expression of 2,000, of four bytes
+ * each) a fetch is 12,000,000 bytes at most, three quarters of what `ServerMessageGuard` lets one be. The driver holds the fetch it
+ * has and the one it is reading, so both together are what a connection holds (`PostgresLimitsTest`, `PostgresHeapTest`).
+ */
+internal const val FETCH_ROWS = 250
+
+/**
+ * How many view rules one fetch brings. A rule is up to [MAX_RULE] characters of at most four bytes, and the guard allows
+ * [MAX_FETCH_BYTES] to a fetch: three of them are 12,000,000 of 16,777,216 (`PostgresLimitsTest` pins the margin).
+ */
+internal const val RULES_AT_ONCE = 3
 
 /** The driver's state when it turns a server away: no TLS where asked for, a way to sign in `requireAuth` forbids, a failed proof. */
 private const val CONNECTION_REJECTED = "08004"
@@ -169,6 +197,7 @@ private const val NO_TLS = "The server offers no TLS"
 private const val SERVER_PROOF_FAILED =
     "The server could not prove that it knows the password, which is what a server in the place of the right one would do"
 private const val SIGN_IN_REFUSED = "The server did not go on with signing in: what it answered is not what Hypatia can use"
+private const val NOT_POSTGRESQL = "The server sent a message that a PostgreSQL server does not send"
 private const val UNSUPPORTED_SIGN_IN = "The server asks for a way of signing in with a password that Hypatia does not use"
 
 /** What `requireAuth` lets through without handing the password over: SCRAM and MD5 prove it, and `none` is a server that asks for none. */
@@ -216,11 +245,37 @@ private const val DRIVER_VERIFIER = "PgjdbcHostnameVerifier"
  */
 internal fun driverHost(host: String): String = if (':' in host) InetAddress.getByName(host).hostAddress else host
 
-private fun SQLException.toConnectorException(target: ConnectionTarget): ConnectorException = when {
+private fun SQLException.toConnectorException(target: ConnectionTarget): ConnectorException = stoppedByGuard() ?: when {
     !refusedByRequireAuth() -> ConnectorException(problem(target), rejectionDetail(), this)
     // The password was asked for as it is.
     !target.mayHandOverPassword -> ConnectorException(ConnectionProblem.PASSWORD_WITHHELD, cause = this)
     else -> ConnectorException(ConnectionProblem.AUTHENTICATION_FAILED, UNSUPPORTED_SIGN_IN, this)
+}
+
+/**
+ * What [ServerMessageGuard] made the driver stop with, if it did. Its exception is the cause that is kept, and not the error that came
+ * first, which may quote the server.
+ */
+private fun SQLException.stoppedByGuard(): ConnectorException? {
+    guarded<TooMuchReceivedException>()?.let { return ConnectorException(ConnectionProblem.TOO_LARGE, it.message, it) }
+    return guarded<UnexpectedMessageException>()?.let { ConnectorException(ConnectionProblem.FAILED, NOT_POSTGRESQL, it) }
+}
+
+/**
+ * The guard of what the server sends ([ServerMessageGuard]) is why the driver stopped. Its exception is a cause, and where a statement
+ * had failed first, it is chained to that error as the next one (the driver keeps what went wrong later behind what went wrong first).
+ */
+private inline fun <reified T : Throwable> SQLException.guarded(): T? {
+    val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+    val queue = ArrayDeque<Throwable>().apply { add(this@guarded) }
+    while (queue.isNotEmpty()) {
+        val next = queue.removeFirst()
+        if (!seen.add(next)) continue
+        if (next is T) return next
+        next.cause?.let(queue::add)
+        (next as? SQLException)?.nextException?.let(queue::add)
+    }
+    return null
 }
 
 private fun SQLException.problem(target: ConnectionTarget): ConnectionProblem {
@@ -320,6 +375,7 @@ private class PostgresCatalogReader(
     private val connection: Connection,
     private val schemas: List<SchemaSnapshot>,
     private val counter: ReadCounter,
+    private val originsOf: (String) -> Map<Int, Origins<CatalogColumn>>,
 ) {
     private class TableParts(val schema: String, val name: String) {
         val columns = ArrayList<ColumnSnapshot>()
@@ -335,7 +391,7 @@ private class PostgresCatalogReader(
 
     fun read(): List<SchemaSnapshot> {
         val tables = ArrayList<TableRow>()
-        connection.eachRow(queries.tables) { row ->
+        connection.eachRow(queries.tables, FETCH_ROWS) { row ->
             val schema = schemaOfOid[row.getString("schema_oid")] ?: return@eachRow
             counter.count("tables", SchemaLimits.MAX_TABLES)
             parts[row.getLong("oid")] = TableParts(schema.name, counter.name(row.getString("name")))
@@ -372,7 +428,7 @@ private class PostgresCatalogReader(
     /** The columns that are read, by the oid of their type. */
     private fun readColumns(): Map<Long, List<ColumnSnapshot>> {
         val byType = HashMap<Long, ArrayList<ColumnSnapshot>>()
-        connection.eachRow(queries.columns) { row ->
+        connection.eachRow(queries.columns, FETCH_ROWS) { row ->
             val table = parts[row.getLong("table_oid")] ?: return@eachRow
             counter.count("columns", SchemaLimits.MAX_COLUMNS)
             val generated = !row.getString("generated").isNullOrBlank()
@@ -409,7 +465,7 @@ private class PostgresCatalogReader(
             columns.getValue(type).forEach { it.facts = it.facts?.copy(allowedValues = allowed) }
             values.clear()
         }
-        connection.eachRow(ENUMERATIONS_SQL) { row ->
+        connection.eachRow(ENUMERATIONS_SQL, FETCH_ROWS) { row ->
             val next = row.getLong("type_oid")
             if (next != type) finish()
             type = next
@@ -420,7 +476,7 @@ private class PostgresCatalogReader(
     }
 
     private fun readConstraints() {
-        connection.eachRow(queries.constraints) { row ->
+        connection.eachRow(queries.constraints, FETCH_ROWS) { row ->
             val table = parts[row.getLong("table_oid")] ?: return@eachRow
             val name = counter.name(row.getString("name"))
             val columns = row.names("columns")
@@ -441,7 +497,7 @@ private class PostgresCatalogReader(
     }
 
     private fun readIndexes() {
-        connection.eachRow(queries.indexes) { row ->
+        connection.eachRow(queries.indexes, FETCH_ROWS) { row ->
             val table = parts[row.getLong("table_oid")] ?: return@eachRow
             counter.count("keys and indexes", SchemaLimits.MAX_KEYS)
             val kind = if (row.getBoolean("is_unique")) KeyKind.UNIQUE else KeyKind.INDEX
@@ -451,7 +507,7 @@ private class PostgresCatalogReader(
     }
 
     private fun readViewSources() {
-        connection.eachRow(VIEW_SOURCES_SQL) { row ->
+        connection.eachRow(VIEW_SOURCES_SQL, FETCH_ROWS) { row ->
             val view = parts[row.getLong("view_oid")] ?: return@eachRow
             val source = parts[row.getLong("source_oid")] ?: return@eachRow
             counter.count("foreign key columns and view dependencies", SchemaLimits.MAX_LINKS)
@@ -468,7 +524,11 @@ private class PostgresCatalogReader(
         }
         connection.eachRow(queries.viewRules, RULES_AT_ONCE) { row ->
             val view = parts[row.getLong("view_oid")] ?: return@eachRow
-            val sources = counter.columnSources(postgresColumnOrigins(row.getString("rule")), ::named)
+            val rule = row.getString("rule")
+            // The select leaves out what is longer (in characters, as it counts them), and a server may not keep to it: the text is
+            // parsed into some forty times its size.
+            if (rule.codePointCount(0, rule.length) > MAX_RULE) return@eachRow
+            val sources = counter.columnSources(originsOf(rule), ::named)
             view.columns.replaceAll { column -> sources[checkNotNull(column.externalId).toInt()]?.let(column::withSources) ?: column }
         }
     }
@@ -478,7 +538,7 @@ private class PostgresCatalogReader(
         return counter.keyColumns((array.array as Array<*>).map { it as String })
     }
 
-    private companion object {
+    internal companion object {
         val TABLE_TYPES = mapOf(
             "r" to TableType.TABLE, "p" to TableType.PARTITIONED_TABLE, "v" to TableType.VIEW,
             "m" to TableType.MATERIALIZED_VIEW, "f" to TableType.FOREIGN_TABLE,
@@ -504,8 +564,19 @@ private class PostgresCatalogReader(
             JOIN pg_catalog.pg_class v ON v.oid = r.ev_class AND v.relkind IN ('v', 'm')
            ORDER BY 1, 2"""
 
-        const val RULES_AT_ONCE = 8
     }
+}
+
+/**
+ * Every select the connector sends, for the test that none has more columns than a row of the guard may have ([MAX_ROW_COLUMNS]):
+ * the widest, the columns, has 15. Internal and for that test only: nothing in the server reads it.
+ */
+internal fun postgresSelects(): List<String> {
+    val queries = PostgresQueries(emptyList())
+    return listOf(
+        PostgresConnector.SCHEMAS_SQL, queries.tables, queries.columns, queries.constraints, queries.indexes, queries.viewRules,
+        PostgresCatalogReader.ENUMERATIONS_SQL, PostgresCatalogReader.VIEW_SOURCES_SQL,
+    )
 }
 
 private const val HEADER = 4

@@ -646,7 +646,8 @@ class PostgresConnectorTest {
                         input.readNBytes(input.readInt() - Int.SIZE_BYTES)
                         // AuthenticationOk, then a parameter that never ends.
                         client.getOutputStream().write(byteArrayOf('R'.code.toByte(), 0, 0, 0, 8, 0, 0, 0, 0))
-                        client.getOutputStream().write(byteArrayOf('S'.code.toByte(), 1, 0, 0, 0))
+                        // 8 KiB of it: more than the guard of what a server sends allows is refused at once.
+                        client.getOutputStream().write(byteArrayOf('S'.code.toByte(), 0, 0, 0x20, 0))
                         while (true) {
                             client.getOutputStream().write('x'.code)
                             Thread.sleep(20)

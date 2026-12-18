@@ -25,6 +25,14 @@ internal class PostgresNode(val kind: String, private val fields: Map<String, An
 internal fun parsePostgresNodes(text: String): List<PostgresNode> =
     (PostgresNodeParser(text).value(keep = true) as? List<*>).orEmpty().filterIsInstance<PostgresNode>()
 
+/**
+ * What a rule of [MAX_RULE] characters can hold at the most: a node takes three characters (`{A}`), and `(1)` holds two items (itself
+ * and the word in it) in three. The server decides how long the text is, and a text of four million characters is 1.4 million nodes,
+ * some 170 MiB. Past these a rule is not read, whatever its length.
+ */
+private const val MAX_NODES = MAX_RULE / 3
+private const val MAX_ITEMS = MAX_RULE * 2 / 3
+
 /** Deeper than an honest query nests, and shallow enough for the stack. */
 private const val MAX_DEPTH = 800
 
@@ -44,6 +52,8 @@ private val PASSED_OVER = setOf(
 private class PostgresNodeParser(private val text: String) {
     private var at = 0
     private var depth = 0
+    private var nodes = 0
+    private var items = 0
 
     /** A node, a list or a plain value; null when it is not to be kept. */
     fun value(keep: Boolean): Any? {
@@ -62,6 +72,7 @@ private class PostgresNodeParser(private val text: String) {
     }
 
     private fun node(keep: Boolean): PostgresNode? {
+        if (keep && ++nodes > MAX_NODES) throw UnreadableQueryException("more nodes than a rule of $MAX_RULE characters can hold")
         val kind = word(keep).orEmpty()
         val fields = if (keep) HashMap<String, Any>() else null
         while (true) {
@@ -87,14 +98,19 @@ private class PostgresNodeParser(private val text: String) {
     }
 
     private fun list(keep: Boolean): List<Any>? {
-        val items = if (keep) ArrayList<Any>() else null
+        val kept = if (keep) ArrayList<Any>() else null
         while (true) {
             skipBlanks()
             if (peek() == ')') {
                 at++
-                return items
+                return kept
             }
-            value(keep)?.let { items?.add(it) }
+            value(keep)?.let {
+                if (kept != null && ++items > MAX_ITEMS) {
+                    throw UnreadableQueryException("more items than a rule of $MAX_RULE characters can hold")
+                }
+                kept?.add(it)
+            }
         }
     }
 

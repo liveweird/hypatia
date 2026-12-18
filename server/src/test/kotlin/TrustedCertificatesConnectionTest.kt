@@ -5,6 +5,8 @@ import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.connectors.ConnectionProblem
+import ch.nokillswit.connectors.ConnectionTarget
+import ch.nokillswit.connectors.PostgresConnector
 import ch.nokillswit.connectors.sha256
 import ch.nokillswit.sync.SyncStatus
 import io.ktor.client.HttpClient
@@ -264,6 +266,18 @@ class TrustedCertificatesConnectionTest {
         assertTrue(tested.ok, "${tested.problem}")
         assertTrue(tested.schemas.isNotEmpty())
         assertEquals(SyncStatus.SUCCEEDED, admin.importOverConnection(own.id).run.status)
+    }
+
+    /** TLS that nobody checks, against a real server: the guard on the decrypted bytes lets an honest one through. */
+    @Test
+    fun `a real PostgreSQL over TLS that nobody checked is tested and read, with what the guard of its messages lets through`() {
+        val connector = PostgresConnector()
+        val target = ConnectionTarget(
+            "127.0.0.1", TlsPostgres.port, "postgres", "postgres", TlsPostgres.PASSWORD, TlsMode.REQUIRED, emptyList(), false,
+        )
+
+        assertTrue(connector.test(target).schemas.isNotEmpty())
+        assertTrue(connector.read(target).isNotEmpty())
     }
 
     /** `postgres` with `ssl=on`: the key has to belong to the account the server runs as, which a copy into the container does not do. */
