@@ -61,8 +61,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Operations
 
-- [new] **One damaged row does not stop a search.** A database whose engine was overwritten with SQL is left out of the list, but a search
-  or a graph that finds one of its tables fails. It can only be repaired with SQL.
 - [new] **Remove deleted databases for good** after a time. Their rows stay, and a catalog that lost many large ones gets slower.
 - [new] **Mail settings from the ConfigMap** in Kubernetes. An unset key would fall back to a transport that production refuses, so it
   needs a decision on the default.

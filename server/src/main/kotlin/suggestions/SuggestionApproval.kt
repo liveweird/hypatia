@@ -54,7 +54,7 @@ internal data class Ready(
 internal suspend fun readRows(ids: Collection<UInt>): List<Ready> = SqlText(
     """SELECT sg.id, sg.asset_id, sg.kind, sg.action, sg.text_value, sg.origin, sg.classification_id, ic.name AS key_name,
               sg.link_kind, sg.target_id, sg.transformation, sg.link_id, sg.client_id
-         FROM suggestions sg JOIN integration_clients ic ON ic.id = sg.client_id WHERE sg.id = """,
+         FROM suggestions sg JOIN integration_clients ic ON ic.id = sg.client_id WHERE ${soundSuggestion("sg")} AND sg.id = """,
 ).bindAnyId(ids).sql(" ORDER BY sg.id").rows { row ->
     Ready(
         id = row.id("id"),
@@ -183,7 +183,9 @@ internal suspend fun approveSuggestions(ids: List<UInt>, actingUserId: UInt, eve
     val approved = (written.applied + links.applied).mapTo(HashSet()) { it.id } + alreadySo
     markDecided(approved, SuggestionStatus.APPROVED, actingUserId, reason = null)
     val skips = wanted.mapNotNull { id ->
-        if (id !in locked) SuggestionSkip(id, SuggestionSkipReason.NOT_PENDING) else skipped[id]?.let { SuggestionSkip(id, it) }
+        // A row that cannot be read (it was damaged outside the app) is not one that can be decided: it is not pending for this.
+        val readable = id in locked && rows.any { it.id == id }
+        if (!readable) SuggestionSkip(id, SuggestionSkipReason.NOT_PENDING) else skipped[id]?.let { SuggestionSkip(id, it) }
     }
     val response = SuggestionDecisionResponse(approved.size, (written.changed + links.changed).size, skips)
     val clientIds = rows.filter { it.id in approved }.map { it.clientId }.distinct().sorted()

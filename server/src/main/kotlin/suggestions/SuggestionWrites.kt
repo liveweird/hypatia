@@ -14,11 +14,13 @@ import ch.nokillswit.catalog.normalized
 import ch.nokillswit.catalog.optionalAgentText
 import ch.nokillswit.catalog.shareDatabasesOf
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.StoredRow
 import ch.nokillswit.infra.db.id
-import ch.nokillswit.infra.db.int
-import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.insertRows
+import ch.nokillswit.infra.db.int
 import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.optionalEnum
+import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.infra.validation.requireNoInvisibleCharacters
 import io.ktor.server.plugins.BadRequestException
@@ -113,7 +115,7 @@ private fun Confirmed.says(proposal: Proposal): Boolean = when (proposal.kind) {
 /** The key's own waiting row for a fact: all a repeat is compared with. */
 private class PendingRow(
     val id: UInt,
-    val action: SuggestionAction,
+    val action: SuggestionAction?,
     val text: String?,
     val origin: DataOrigin?,
     val transformation: LinkTransformation?,
@@ -224,10 +226,11 @@ private suspend fun lockPending(clientId: UInt, wanted: List<Proposal>): Map<Pai
         .sql(" ORDER BY s.id FOR UPDATE OF s").rows { row ->
             (row.id("asset_id") to row.text("subject")) to PendingRow(
                 id = row.id("id"),
-                action = SuggestionAction.valueOf(row.text("action")),
+                // A row the key left waiting and that was damaged since is replaced by whatever the key says now: it is not "the same".
+                action = row.optionalEnum<SuggestionAction>("action", StoredRow("Suggestion", row.id("id"))),
                 text = row.textOrNull("text_value"),
-                origin = row.textOrNull("origin")?.let(DataOrigin::valueOf),
-                transformation = row.textOrNull("transformation")?.let(LinkTransformation::valueOf),
+                origin = row.optionalEnum<DataOrigin>("origin", StoredRow("Suggestion", row.id("id"))),
+                transformation = row.optionalEnum<LinkTransformation>("transformation", StoredRow("Suggestion", row.id("id"))),
                 baseHash = row.textOrNull("base_hash"),
                 createdAt = row.long("created_at"),
             )
@@ -282,7 +285,7 @@ private suspend fun readConfirmed(assetIds: Set<UInt>): Map<UInt, Confirmed> {
     ).bindAnyId(assetIds).rows { row ->
         row.id("id") to Confirmed(
             description = row.textOrNull("description"),
-            origin = row.textOrNull("origin")?.let(DataOrigin::valueOf),
+            origin = row.optionalEnum<DataOrigin>("origin", StoredRow("Asset", row.id("id"))),
             originNote = row.textOrNull("origin_note"),
             classificationIds = classified[row.id("id")].orEmpty().toSet(),
             hashes = mapOf(

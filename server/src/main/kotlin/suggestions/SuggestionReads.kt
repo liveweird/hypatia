@@ -9,15 +9,18 @@ import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.assetRefs
+import ch.nokillswit.catalog.inSoundDatabase
 import ch.nokillswit.catalog.page
 import ch.nokillswit.catalog.toClassificationRef
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.StoredRow
 import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.idOrNull
 import ch.nokillswit.infra.db.joined
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.longOrNull
+import ch.nokillswit.infra.db.optionalEnum
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.infra.paging.PageRequest
@@ -154,7 +157,8 @@ private const val HAS_RIVAL = """(EXISTS (SELECT 1 FROM suggestions r
  * advisory. It says nothing about the suggestion's own status.
  */
 internal val SUGGESTION_CONDITION = """CASE
-    WHEN a.state <> 'ACTIVE' OR (sg.target_id IS NOT NULL AND ta.state <> 'ACTIVE') THEN 'ASSET_REMOVED'
+    WHEN a.state <> 'ACTIVE' OR NOT ${inSoundDatabase("a")}
+        OR (sg.target_id IS NOT NULL AND (ta.state <> 'ACTIVE' OR NOT ${inSoundDatabase("ta")})) THEN 'ASSET_REMOVED'
     WHEN sg.kind = 'CLASSIFICATION' AND c.marked_as_deleted THEN 'CLASSIFICATION_GONE'
     WHEN ($SAYS_ALREADY) THEN 'ALREADY_SO'
     WHEN ($CHANGED) THEN 'CHANGED_SINCE'
@@ -190,6 +194,7 @@ internal suspend fun suggestionPage(filter: SuggestionFilter, paging: PageReques
 
 /** [suggestionPage] with each row's stored subject beside it, for what words the fact itself (`OwnSuggestion.fact`). */
 internal suspend fun listedPage(filter: SuggestionFilter, paging: PageRequest): Pair<List<ListedSuggestion>, Long> {
+    noticeDamagedSuggestions()
     val total = SqlText("SELECT count(*) FROM assets a $SUGGESTION_JOINS WHERE ").add(filter.where()).long()
     return if (total == 0L) emptyList<ListedSuggestion>() to 0L else listedRows(filter, paging) to total
 }
@@ -211,6 +216,7 @@ private suspend fun listedRows(filter: SuggestionFilter, paging: PageRequest): L
 internal class PendingAbout(val own: List<ListedSuggestion>, val ownTotal: Long, val ofOthers: Long)
 
 internal suspend fun pendingAbout(clientId: UInt, assetId: UInt, limit: Int): PendingAbout {
+    noticeDamagedSuggestions()
     val filter = SuggestionFilter(assetId = assetId)
     val counts = SqlText("SELECT count(*) FILTER (WHERE sg.client_id = ").bind(clientId)
         .sql(") AS own, count(*) FILTER (WHERE sg.client_id <> ").bind(clientId)
@@ -285,7 +291,7 @@ private fun Row.toResponse(refs: Map<UInt, AssetRef>, classifications: Map<UInt,
     target = idOrNull("target_id")?.let(refs::get),
     transformation = textOrNull("transformation")?.let(LinkTransformation::valueOf),
     linkId = idOrNull("link_id"),
-    current = SuggestionCurrent(textOrNull("current_text"), textOrNull("current_origin")?.let(DataOrigin::valueOf)),
+    current = SuggestionCurrent(textOrNull("current_text"), optionalEnum<DataOrigin>("current_origin", StoredRow("Asset", id("asset_id")))),
     condition = textOrNull("suggestion_condition")?.let(SuggestionCondition::valueOf),
     assetRevision = long("asset_revision"),
     client = SuggestionClient(id("client_id"), text("client_name"), bool("client_revoked")),

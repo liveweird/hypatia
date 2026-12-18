@@ -14,6 +14,7 @@ import ch.nokillswit.catalog.lockCrossDatabaseLinks
 import ch.nokillswit.connectors.KeySnapshot
 import ch.nokillswit.infra.StringPool
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.StoredRow
 import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.boolOrNull
 import ch.nokillswit.infra.db.encodeParams
@@ -24,6 +25,8 @@ import ch.nokillswit.infra.db.int
 import ch.nokillswit.infra.db.intOrNull
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.longOrNull
+import ch.nokillswit.infra.db.optionalEnum
+import ch.nokillswit.infra.db.requiredEnum
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
 import io.r2dbc.spi.Row
@@ -95,11 +98,13 @@ internal suspend fun loadStoredCatalog(databaseId: UInt, brings: ImportContent):
              FROM assets WHERE state <> 'DELETED' AND database_id = """,
     ).bind(databaseId).sql(" ORDER BY id").rows { it.toStoredAsset(texts) }
     val keys = SqlText(
-        "SELECT k.table_id, k.kind, k.name, k.columns, k.definition FROM table_keys k JOIN assets a ON a.id = k.table_id " +
+        "SELECT k.id, k.table_id, k.kind, k.name, k.columns, k.definition FROM table_keys k JOIN assets a ON a.id = k.table_id " +
             "WHERE a.database_id = ",
     ).bind(databaseId).sql(" ORDER BY k.id").rows { row ->
+        // A key whose kind was damaged outside the app is not known to be there, so the import writes the table's keys again.
+        val kind = row.requiredEnum<KeyKind>("kind", StoredRow("Table key", row.id("id"))) ?: return@rows null
         val columns = Json.decodeFromString<List<String>>(row.text("columns"))
-        row.id("table_id") to KeySnapshot(KeyKind.valueOf(row.text("kind")), row.text("name"), columns, row.textOrNull("definition"))
+        row.id("table_id") to KeySnapshot(kind, row.text("name"), columns, row.textOrNull("definition"))
     }.groupBy({ it.first }, { it.second })
     val links = SqlText(
         """SELECT l.id, l.kind, l.source_id, l.target_id, l.constraint_name, l.transformation, l.source_table_id
@@ -111,7 +116,7 @@ internal suspend fun loadStoredCatalog(databaseId: UInt, brings: ImportContent):
             sourceId = row.id("source_id"),
             targetId = row.id("target_id"),
             constraintName = row.text("constraint_name"),
-            transformation = row.textOrNull("transformation")?.let(LinkTransformation::valueOf),
+            transformation = row.optionalEnum<LinkTransformation>("transformation", StoredRow("Link", row.id("id"))),
             sourceTableId = row.id("source_table_id"),
         )
     }
@@ -134,7 +139,7 @@ private fun Row.toStoredAsset(texts: StringPool) = StoredAsset(
         position = int("position"),
         externalId = texts.shared(textOrNull("external_id")),
         comment = textOrNull("db_comment"),
-        tableType = textOrNull("table_type")?.let(TableType::valueOf),
+        tableType = optionalEnum<TableType>("table_type", StoredRow("Asset", id("id"))),
         rowEstimate = longOrNull("row_estimate"),
         dataType = texts.shared(textOrNull("data_type")),
         typeName = texts.shared(textOrNull("type_name")),

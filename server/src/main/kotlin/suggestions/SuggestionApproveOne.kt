@@ -7,14 +7,17 @@ import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.MAX_DESCRIPTION_LENGTH
 import ch.nokillswit.catalog.MAX_NOTE_LENGTH
 import ch.nokillswit.catalog.LinkTransformation
+import ch.nokillswit.catalog.inSoundDatabase
 import ch.nokillswit.catalog.optionalText
 import ch.nokillswit.catalog.requireTransformationFits
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.StoredRow
 import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.idOrNull
 import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.optionalEnum
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
 import io.ktor.server.plugins.BadRequestException
@@ -28,15 +31,15 @@ import io.ktor.server.plugins.BadRequestException
  * What is refused, with `409` and a problem type that names why (`SuggestionSkipReason.problemType`, the bulk approval's vocabulary),
  * where the bulk approval would have skipped the row and said so: without `force` every condition but `OK` and `ALREADY_SO`; with
  * `force` (which needs the asset's revision as the person saw it) still what no `force` passes: `CLASSIFICATION_GONE`, the asset's
- * limit of classifications (`LIMIT`), for a link also `ASSET_REMOVED` (an end that is gone cannot be joined or told apart), and a
- * suggestion that is not pending.
+ * limit of classifications (`LIMIT`), for a link also `ASSET_REMOVED` (an end that is gone cannot be joined or told apart), the same for
+ * an asset in a database that was damaged outside the app, and a suggestion that is not pending.
  *
  * The order of the answers, every one before the next: `400` for a request wrong on its face (`force` without `revision`, a text
- * that is blank or has a control character), `404` (no such suggestion, one replaced, one whose asset is DELETED: all alike, whatever
- * the body), `409` not pending, `400` for an edit that does not fit the kind, `409` for what `force` cannot pass (as far as it is
- * known before the write; for a link also a link that is there already when the person changed it: its own problem type), `409` for a
- * `revision` that is not the asset's (for a link: its source's, read and not locked), and last `409` for the conditions `force`
- * passes.
+ * that is blank or has a control character), `404` (no such suggestion, one replaced, one that cannot be read because a name of it
+ * was damaged outside the app, one whose asset is DELETED: all alike, whatever the body), `409` not pending, `400` for an edit that
+ * does not fit the kind, `409` for what `force` cannot pass (as far as it is known before the write; for a link also a link that is
+ * there already when the person changed it: its own problem type), `409` for a `revision` that is not the asset's (for a link: its
+ * source's, read and not locked), and last `409` for the conditions `force` passes.
  *
  * A link (`approveOneLink`) is applied as the bulk approval applies it (`SuggestionLinkApproval.kt`); the one thing a person may
  * change is the transformation of a link to add.
@@ -96,7 +99,7 @@ private suspend fun readCurrent(assetId: UInt): Current {
     val classifications = SqlText("SELECT classification_id FROM asset_classifications WHERE asset_id = ").bind(assetId)
         .rows { it.id("classification_id") }.toSet()
     return SqlText("SELECT description, origin, origin_note, owner_id, revision FROM assets WHERE id = ").bind(assetId).rows {
-        val origin = it.textOrNull("origin")?.let(DataOrigin::valueOf)
+        val origin = it.optionalEnum<DataOrigin>("origin", StoredRow("Asset", assetId))
         val metadata = AssetMetadata(
             it.textOrNull("description"),
             origin,
@@ -168,6 +171,8 @@ internal suspend fun approveOneSuggestion(
     val applied = row.withEdit(requireEdit(row, request, text))
     val raw = judge(listOf(row))[id] ?: SuggestionCondition.ASSET_REMOVED
     if (row.kind == SuggestionKind.LINK) return approveOneLink(row, applied, raw, request, actingUserId, events)
+    // The asset of a database that cannot be told (`DamagedRows`) is not found: `force` carries a person over a removed one, not this.
+    if (raw == SuggestionCondition.ASSET_REMOVED && inDamagedDatabase(row.assetId)) throw SuggestionSkipReason.ASSET_REMOVED.conflict()
     val current = readCurrent(row.assetId)
     val condition = effectiveCondition(raw, row, applied, current)
     requireWhatForceCannotPass(row, applied, condition, current)
@@ -181,6 +186,10 @@ internal suspend fun approveOneSuggestion(
     markDecided(setOf(id), SuggestionStatus.APPROVED, actingUserId, reason = null, edited = edited)
     return SingleApproval(row.assetId, written?.changed?.isNotEmpty() == true, edited, forced, row.clientId)
 }
+
+/** Whether the asset [id] is in a database whose engine or TLS mode was damaged outside the app. */
+private suspend fun inDamagedDatabase(id: UInt): Boolean =
+    SqlText("SELECT a.id FROM assets a WHERE NOT ${inSoundDatabase("a")} AND a.id = ").bind(id).rows { it.id("id") }.isNotEmpty()
 
 /** The conditions `force` carries a person over for a link: what changed since is for them to see, but an end that is gone is not. */
 private val LINK_FORCEABLE = setOf(SuggestionCondition.CHANGED_SINCE, SuggestionCondition.REJECTED_BEFORE, SuggestionCondition.RIVAL)

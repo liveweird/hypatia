@@ -2,6 +2,7 @@ package ch.nokillswit.catalog
 
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.int
+import ch.nokillswit.infra.db.known
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.sync.SyncRunResponse
 import ch.nokillswit.sync.recentRuns
@@ -43,18 +44,22 @@ class OverviewService(private val database: R2dbcDatabase) {
     private class KindCount(val total: Int, val described: Int, val withOrigin: Int)
 
     suspend fun read(): OverviewResponse = suspendTransaction(database, readOnly = true) {
+        noticeDamagedDatabases()
         val kinds = SqlText(
-            """SELECT a.kind, count(*) AS total, count(${description("a")}) AS described, count(a.origin) AS with_origin
-                 FROM assets a WHERE a.state = 'ACTIVE' GROUP BY a.kind""",
+            """SELECT a.kind, count(*) AS total, count(${description("a")}) AS described, count(a.origin) FILTER (WHERE ${known<DataOrigin>("a.origin")}) AS with_origin
+                 FROM assets a WHERE a.state = 'ACTIVE' AND ${inSoundDatabase("a")} GROUP BY a.kind""",
         ).rows { AssetKind.valueOf(it.text("kind")) to KindCount(it.int("total"), it.int("described"), it.int("with_origin")) }.toMap()
-        val links = SqlText("SELECT kind, count(*) AS number FROM asset_links WHERE active GROUP BY kind")
+        val links = SqlText("SELECT kind, count(*) AS number FROM asset_links l WHERE l.active AND ${linkEndsSound("l")} GROUP BY kind")
             .rows { LinkKind.valueOf(it.text("kind")) to it.int("number") }.toMap()
         val classified = SqlText("SELECT count(*) FROM assets a WHERE a.state = 'ACTIVE' AND a.kind = 'COLUMN' AND ")
+            .sql("${inSoundDatabase("a")} AND ")
             .add(classified("a") { SqlText("TRUE") }).long()
         val owned = SqlText("SELECT count(*) FROM assets a WHERE a.state = 'ACTIVE' AND a.kind = 'TABLE' AND ")
+            .sql("${inSoundDatabase("a")} AND ")
             .add(ownedBy("a") { SqlText("TRUE") }).long()
         val removed = SqlText(
-            """SELECT count(*) FROM assets a WHERE a.state = 'REMOVED' AND (a.description IS NOT NULL OR a.origin IS NOT NULL
+            """SELECT count(*) FROM assets a WHERE a.state = 'REMOVED' AND ${inSoundDatabase("a")}
+                  AND (a.description IS NOT NULL OR a.origin IS NOT NULL
                   OR a.owner_id IS NOT NULL OR a.id IN (SELECT asset_id FROM asset_classifications))""",
         ).long()
         OverviewResponse(
@@ -74,11 +79,15 @@ class OverviewService(private val database: R2dbcDatabase) {
         )
     }
 
-    /** How many tables and columns each classification covers: the assets the list filter finds (see [classified]). */
+    /**
+     * How many tables and columns each classification covers: the assets the list filter finds (see [classified]). Only what carries
+     * a classification is judged for its database (`carried`); what it covers is in that same database, and a test of it again in the
+     * last join made PostgreSQL read every asset for a hash instead of looking up the few.
+     */
     private suspend fun usage(): List<ClassificationUsage> = SqlText(
         """WITH carried AS (
              SELECT ac.classification_id, a.id, a.kind, a.table_id, a.database_id
-               FROM asset_classifications ac JOIN assets a ON a.id = ac.asset_id AND a.state = 'ACTIVE'
+               FROM asset_classifications ac JOIN assets a ON a.id = ac.asset_id AND a.state = 'ACTIVE' AND ${inSoundDatabase("a")}
            ), covered AS (
              SELECT classification_id, id FROM carried
               UNION SELECT c.classification_id, a.id FROM carried c JOIN assets a ON a.table_id = c.id WHERE c.kind = 'TABLE'
@@ -91,5 +100,5 @@ class OverviewService(private val database: R2dbcDatabase) {
              FROM classifications c LEFT JOIN covered v ON v.classification_id = c.id
              LEFT JOIN assets a ON a.id = v.id AND a.state = 'ACTIVE'
             WHERE NOT c.marked_as_deleted GROUP BY c.id ORDER BY c.position, LOWER(c.name)""",
-    ).rows { ClassificationUsage(it.toClassificationRef(), it.int("tables"), it.int("columns")) }
+    ).rows { row -> row.toClassificationRef()?.let { ClassificationUsage(it, row.int("tables"), row.int("columns")) } }
 }

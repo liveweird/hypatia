@@ -8,10 +8,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.JoinType
+import org.jetbrains.exposed.v1.core.Op
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
 import org.jetbrains.exposed.v1.core.dao.id.UIntIdTable
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import org.jetbrains.exposed.v1.r2dbc.insert
 import org.jetbrains.exposed.v1.r2dbc.selectAll
@@ -108,26 +111,32 @@ class EventLog(private val database: R2dbcDatabase, private val table: EventLogT
         }[table.id].value
     }
 
-    /** The record's history page with acting user names; count + rows on one predicate, one transaction. */
-    suspend fun listFor(ownerId: UInt, paging: PageRequest): EventLogPage = suspendTransaction(database) {
-        val total = joined().selectAll().where { table.ownerId eq ownerId }.count()
-        val rows = joined().selectAll()
-            .where { table.ownerId eq ownerId }
-            .applyPaging(paging, sortableColumns)
-            .map { row ->
-                EventLogRow(
-                    id = row[table.id].value,
-                    ownerId = ownerId,
-                    userId = row[table.userId].value,
-                    userName = row[UserService.Users.name],
-                    userDeleted = row[UserService.Users.markedAsDeleted],
-                    userServiceAccount = row[UserService.Users.serviceAccount],
-                    timestamp = row[table.timestamp],
-                    type = row[table.eventType],
-                    params = decodeParams(row[table.params]),
-                )
-            }
-            .toList()
-        EventLogPage(items = rows, total = total)
-    }
+    /**
+     * The record's history page with acting user names; count + rows on one predicate, one transaction. Of [types], when given,
+     * only the events of those types: the ones of a type nobody knows (written past the application) are in neither the count nor
+     * the page.
+     */
+    suspend fun listFor(ownerId: UInt, paging: PageRequest, types: Collection<String>? = null): EventLogPage =
+        suspendTransaction(database) {
+            val wanted = if (types == null) Op.TRUE else table.eventType inList types
+            val total = joined().selectAll().where { (table.ownerId eq ownerId) and wanted }.count()
+            val rows = joined().selectAll()
+                .where { (table.ownerId eq ownerId) and wanted }
+                .applyPaging(paging, sortableColumns)
+                .map { row ->
+                    EventLogRow(
+                        id = row[table.id].value,
+                        ownerId = ownerId,
+                        userId = row[table.userId].value,
+                        userName = row[UserService.Users.name],
+                        userDeleted = row[UserService.Users.markedAsDeleted],
+                        userServiceAccount = row[UserService.Users.serviceAccount],
+                        timestamp = row[table.timestamp],
+                        type = row[table.eventType],
+                        params = decodeParams(row[table.params]),
+                    )
+                }
+                .toList()
+            EventLogPage(items = rows, total = total)
+        }
 }

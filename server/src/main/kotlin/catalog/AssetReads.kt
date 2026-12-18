@@ -1,6 +1,7 @@
 package ch.nokillswit.catalog
 
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.StoredRow
 import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.boolOrNull
 import ch.nokillswit.infra.db.id
@@ -10,6 +11,8 @@ import ch.nokillswit.infra.db.intOrNull
 import ch.nokillswit.infra.db.joined
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.longOrNull
+import ch.nokillswit.infra.db.optionalEnum
+import ch.nokillswit.infra.db.requiredEnum
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.infra.paging.PageRequest
@@ -22,10 +25,16 @@ import kotlinx.serialization.json.Json
  * everything the response needs, so the expensive parts (child counts, inherited classifications) are paid for one page only.
  */
 
-/** An asset with the assets above it: `a` the asset, `d` its database, `s` its schema, `t` its table. */
-internal const val ASSET_WITH_PARENTS =
-    "assets a JOIN databases d ON d.id = a.database_id " +
-        "LEFT JOIN assets s ON s.id = a.schema_id LEFT JOIN assets t ON t.id = a.table_id"
+private const val PARENTS = "LEFT JOIN assets s ON s.id = a.schema_id LEFT JOIN assets t ON t.id = a.table_id"
+
+/**
+ * An asset with the assets above it: `a` the asset, `d` its database, `s` its schema, `t` its table. An asset of a database that is
+ * damaged ([soundDatabase]) has no row here: nothing that reads through this finds it.
+ */
+internal val ASSET_WITH_PARENTS = "assets a JOIN databases d ON d.id = a.database_id AND ${soundDatabase("d")} $PARENTS"
+
+/** [ASSET_WITH_PARENTS] for the one reader that must see an asset of a damaged database too: the removal of that database. */
+private const val ASSET_WITH_PARENTS_OF_ANY_DATABASE = "assets a JOIN databases d ON d.id = a.database_id $PARENTS"
 
 private const val PATH_ORDER =
     "LOWER(d.name), d.id, LOWER(s.name) NULLS FIRST, s.id NULLS FIRST, LOWER(t.name) NULLS FIRST, t.id NULLS FIRST"
@@ -66,6 +75,7 @@ private fun orderBy(sort: List<SortField>): String {
 
 /** One page of the assets matching [filter], and how many match. */
 internal suspend fun assetPage(filter: AssetFilter, paging: PageRequest): Pair<List<AssetResponse>, Long> {
+    noticeDamagedDatabases()
     val where = { filter.conditions("a").joined(" AND ") }
     val total = SqlText("SELECT count(*) FROM assets a WHERE ").add(where()).long()
     if (total == 0L) return emptyList<AssetResponse>() to 0L
@@ -85,6 +95,7 @@ internal fun SqlText.page(paging: PageRequest): SqlText =
  */
 internal suspend fun assets(ids: List<UInt>): List<AssetResponse> {
     if (ids.isEmpty()) return emptyList()
+    noticeDamagedDatabases()
     val rows = SqlText(
         """SELECT a.*, d.name AS database_name, d.engine, s.name AS schema_name, t.name AS table_name, u.name AS annotated_by_name,
                   (SELECT count(*) FROM assets k WHERE k.parent_id = a.id AND k.state = 'ACTIVE') AS child_count
@@ -114,52 +125,59 @@ internal fun Row.pathOf(): String = AssetPath.format(
     },
 )
 
-/** The asset's own row; what hangs on it (classifications, owners) is read after it, see [assets]. */
-private fun Row.toAsset() = AssetResponse(
-    id = id("id"),
-    kind = AssetKind.valueOf(text("kind")),
-    name = text("name"),
-    path = pathOf(),
-    state = AssetState.valueOf(text("state")),
-    databaseId = id("database_id"),
-    databaseName = text("database_name"),
-    engine = DatabaseEngine.valueOf(text("engine")),
-    schemaId = idOrNull("schema_id"),
-    schemaName = textOrNull("schema_name"),
-    tableId = idOrNull("table_id"),
-    tableName = textOrNull("table_name"),
-    parentId = idOrNull("parent_id"),
-    position = int("position"),
-    childCount = int("child_count"),
-    comment = textOrNull("db_comment"),
-    tableType = textOrNull("table_type")?.let(TableType::valueOf),
-    rowEstimate = longOrNull("row_estimate"),
-    dataType = textOrNull("data_type"),
-    typeName = textOrNull("type_name"),
-    byteLength = longOrNull("byte_length"),
-    charLength = intOrNull("char_length"),
-    numericPrecision = intOrNull("numeric_precision"),
-    numericScale = intOrNull("numeric_scale"),
-    nullable = boolOrNull("nullable"),
-    defaultExpression = textOrNull("default_expression"),
-    generated = bool("generated"),
-    inPrimaryKey = bool("in_primary_key"),
-    inUnique = bool("in_unique"),
-    inForeignKey = bool("in_foreign_key"),
-    inIndex = bool("in_index"),
-    allowedValues = textOrNull("allowed_values")?.let { Json.decodeFromString<List<String>>(it) },
-    description = textOrNull("description"),
-    origin = textOrNull("origin")?.let(DataOrigin::valueOf),
-    originNote = textOrNull("origin_note"),
-    annotatedAt = longOrNull("annotated_at"),
-    annotatedByName = textOrNull("annotated_by_name"),
-    revision = long("revision"),
-    classifications = emptyList(),
-    inheritedClassifications = emptyList(),
-    columnClassifications = emptyList(),
-    owner = null,
-    inheritedOwner = null,
-)
+/**
+ * The asset's own row; what hangs on it (classifications, owners) is read after it, see [assets]. Null for a row that cannot be told,
+ * which is left out. An origin or a table type that is damaged is read as not set (`infra/db/DamagedRows.kt`).
+ */
+private fun Row.toAsset(): AssetResponse? {
+    val id = id("id")
+    val of = StoredRow("Asset", id)
+    return AssetResponse(
+        id = id,
+        kind = requiredEnum<AssetKind>("kind", of) ?: return null,
+        name = text("name"),
+        path = pathOf(),
+        state = requiredEnum<AssetState>("state", of) ?: return null,
+        databaseId = id("database_id"),
+        databaseName = text("database_name"),
+        engine = requiredEnum<DatabaseEngine>("engine", StoredRow("Database", id("database_id"))) ?: return null,
+        schemaId = idOrNull("schema_id"),
+        schemaName = textOrNull("schema_name"),
+        tableId = idOrNull("table_id"),
+        tableName = textOrNull("table_name"),
+        parentId = idOrNull("parent_id"),
+        position = int("position"),
+        childCount = int("child_count"),
+        comment = textOrNull("db_comment"),
+        tableType = optionalEnum<TableType>("table_type", of),
+        rowEstimate = longOrNull("row_estimate"),
+        dataType = textOrNull("data_type"),
+        typeName = textOrNull("type_name"),
+        byteLength = longOrNull("byte_length"),
+        charLength = intOrNull("char_length"),
+        numericPrecision = intOrNull("numeric_precision"),
+        numericScale = intOrNull("numeric_scale"),
+        nullable = boolOrNull("nullable"),
+        defaultExpression = textOrNull("default_expression"),
+        generated = bool("generated"),
+        inPrimaryKey = bool("in_primary_key"),
+        inUnique = bool("in_unique"),
+        inForeignKey = bool("in_foreign_key"),
+        inIndex = bool("in_index"),
+        allowedValues = textOrNull("allowed_values")?.let { Json.decodeFromString<List<String>>(it) },
+        description = textOrNull("description"),
+        origin = optionalEnum<DataOrigin>("origin", of),
+        originNote = textOrNull("origin_note"),
+        annotatedAt = longOrNull("annotated_at"),
+        annotatedByName = textOrNull("annotated_by_name"),
+        revision = long("revision"),
+        classifications = emptyList(),
+        inheritedClassifications = emptyList(),
+        columnClassifications = emptyList(),
+        owner = null,
+        inheritedOwner = null,
+    )
+}
 
 /** The classifications that bear on one asset. [inherited] and [ofColumns] leave out what the asset already carries itself. */
 internal class AssetClassificationRefs(
@@ -189,7 +207,7 @@ internal suspend fun classificationsOf(ids: List<UInt>): Map<UInt, AssetClassifi
               WHERE p.kind = 'TABLE')
            SELECT x.id AS asset_id, x.via, c.* FROM x JOIN classifications c ON c.id = x.classification_id
             ORDER BY c.position, LOWER(c.name)""",
-    ).rows { Triple(it.id("asset_id"), it.text("via"), it.toClassificationRef()) }
+    ).rows { row -> row.toClassificationRef()?.let { Triple(row.id("asset_id"), row.text("via"), it) } }
     return rows.groupBy { it.first }.mapValues { (_, own) ->
         fun via(name: String) = own.filter { it.second == name }.map { it.third }
         val carried = via("OWN")
@@ -197,13 +215,17 @@ internal suspend fun classificationsOf(ids: List<UInt>): Map<UInt, AssetClassifi
     }
 }
 
-internal fun Row.toClassificationRef() = ClassificationRef(
-    id = id("id"),
-    key = text("key"),
-    name = text("name"),
-    category = ClassificationCategory.valueOf(text("category")),
-    color = text("color"),
-)
+/** Null for a classification whose category was damaged outside the app: it cannot be told, so it is left out (`DamagedRows`). */
+internal fun Row.toClassificationRef(): ClassificationRef? {
+    val id = id("id")
+    return ClassificationRef(
+        id = id,
+        key = text("key"),
+        name = text("name"),
+        category = requiredEnum<ClassificationCategory>("category", StoredRow("Classification", id)) ?: return null,
+        color = text("color"),
+    )
+}
 
 /** The owner an asset has itself and the nearest one above it. */
 internal class AssetOwners(val own: OwnerRef?, val inherited: InheritedOwner?)
@@ -236,13 +258,15 @@ internal suspend fun ownersOf(ids: List<UInt>): Map<UInt, AssetOwners> {
 
 private class OwnerRow(val assetId: UInt, val own: Boolean, val owner: OwnerRef, val holder: OwnerHolder)
 
-/** The assets with [ids] by name and place. */
-internal suspend fun assetRefs(ids: Collection<UInt>): Map<UInt, AssetRef> {
+/** The assets with [ids] by name and place; [ofDamagedDatabases] also those of a database that cannot be told (it is being removed). */
+internal suspend fun assetRefs(ids: Collection<UInt>, ofDamagedDatabases: Boolean = false): Map<UInt, AssetRef> {
     if (ids.isEmpty()) return emptyMap()
+    noticeDamagedDatabases()
+    val from = if (ofDamagedDatabases) ASSET_WITH_PARENTS_OF_ANY_DATABASE else ASSET_WITH_PARENTS
     return SqlText(
         """SELECT a.id, a.kind, a.name, a.state, a.database_id, a.schema_id, a.table_id,
                   d.name AS database_name, s.name AS schema_name, t.name AS table_name
-             FROM $ASSET_WITH_PARENTS WHERE a.state <> 'DELETED' AND a.id = """,
+             FROM $from WHERE a.state <> 'DELETED' AND a.id = """,
     ).bindAnyId(ids).rows { it.toAssetRef() }.associateBy { it.id }
 }
 
@@ -274,11 +298,12 @@ internal suspend fun assetIdAt(names: List<String>): UInt? {
     return query.sql(" ORDER BY exact DESC, a.id LIMIT 1").rows { it.id("id") }.firstOrNull()
 }
 
+/** The keys of the table; one whose kind was damaged outside the app is left out (`DamagedRows`). */
 internal suspend fun tableKeys(tableId: UInt): List<TableKey> =
-    SqlText("SELECT kind, name, columns, definition FROM table_keys WHERE table_id = ").bind(tableId).sql(" ORDER BY id")
+    SqlText("SELECT id, kind, name, columns, definition FROM table_keys WHERE table_id = ").bind(tableId).sql(" ORDER BY id")
         .rows { row ->
             TableKey(
-                kind = KeyKind.valueOf(row.text("kind")),
+                kind = row.requiredEnum<KeyKind>("kind", StoredRow("Table key", row.id("id"))) ?: return@rows null,
                 name = row.text("name"),
                 columns = Json.decodeFromString<List<String>>(row.text("columns")),
                 definition = row.textOrNull("definition"),
@@ -289,8 +314,9 @@ internal suspend fun linkCounts(asset: AssetResponse): LinkCounts {
     val end = if (asset.kind == AssetKind.TABLE) "_table_id" else "_id"
     val rows = SqlText("SELECT kind, count(*) FILTER (WHERE source$end = ").bind(asset.id)
         .sql(") AS outgoing, count(*) FILTER (WHERE target$end = ").bind(asset.id)
-        .sql(") AS incoming, count(*) AS links FROM asset_links WHERE source$end = ").bind(asset.id).sql(" OR target$end = ").bind(asset.id)
-        .sql(" GROUP BY kind").rows { LinkKind.valueOf(it.text("kind")) to Triple(it.int("outgoing"), it.int("incoming"), it.int("links")) }
+        .sql(") AS incoming, count(*) AS links FROM asset_links WHERE (source$end = ").bind(asset.id)
+        .sql(" OR target$end = ").bind(asset.id).sql(") AND ${linkEndsSound("asset_links")} GROUP BY kind")
+        .rows { LinkKind.valueOf(it.text("kind")) to Triple(it.int("outgoing"), it.int("incoming"), it.int("links")) }
         .toMap()
     val none = Triple(0, 0, 0)
     val references = rows[LinkKind.REFERENCES] ?: none

@@ -2,6 +2,9 @@ package ch.nokillswit.catalog
 
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.infra.db.EventLog
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.known
+import ch.nokillswit.infra.db.noticeDamaged
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.infra.paging.toPage
@@ -74,7 +77,14 @@ class AssetService(private val database: R2dbcDatabase) {
     /** The asset's history, or null when there is no such asset. */
     suspend fun events(id: UInt, paging: PageRequest): PageResponse<AssetEventResponse>? {
         suspendTransaction(database) { assetRefs(listOf(id)) }[id] ?: return null
-        val page = events.listFor(id, paging)
+        // An event of a type nobody knows (written past the application) is in neither the page nor the total; the log names it.
+        val page = events.listFor(id, paging, AssetEventType.entries.map { it.name })
+        suspendTransaction(database) {
+            noticeDamaged(
+                "events/$id", "Asset event", "asset_events", "event_type", "NOT ${known<AssetEventType>("t.event_type")}",
+                scope = SqlText("t.asset_id = ").bind(id),
+            )
+        }
         return paging.toPage(
             page.items.map {
                 AssetEventResponse(

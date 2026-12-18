@@ -5,11 +5,11 @@ import ch.nokillswit.catalog.DatabaseConnectionRequest
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DatabaseResponse
-import ch.nokillswit.catalog.DatabaseService
 import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.catalog.PasswordUnreadable
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.infra.crypto.FieldCipher
+import ch.nokillswit.infra.db.DamagedRows
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.plugins.ProblemDetail
@@ -511,7 +511,8 @@ class PasswordSealTest {
                 configureApp(*settings.toTypedArray())
                 startApplication() // it started
                 val admin = catalogAdmin()
-                val logs = LogCapture(DatabaseService::class.java.name)
+                DamagedRows.forget() // what a row's damage says is said once; each start says it again
+                val logs = LogCapture(DamagedRows::class.java.name)
                 val list = try {
                     admin.get("/api/v1/databases?pageSize=100")
                 } finally {

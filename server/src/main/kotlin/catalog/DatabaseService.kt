@@ -9,10 +9,12 @@ import ch.nokillswit.infra.crypto.FieldCipher
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.FieldChange
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.StoredRow
 import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.encodeChanges
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.int
+import ch.nokillswit.infra.db.isReadable
 import ch.nokillswit.infra.db.joined
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.longOrNull
@@ -66,8 +68,9 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
      */
     suspend fun list(search: String?, engine: DatabaseEngine?, paging: PageRequest, asAdministrator: Boolean = false): DatabasePage {
         val (loaded, total) = suspendTransaction(database) {
+            noticeDamagedDatabases()
             fun where() = listOfNotNull(
-                SqlText("NOT d.marked_as_deleted"),
+                SqlText("NOT d.marked_as_deleted AND ${soundDatabase("d")}"),
                 search?.let { SqlText().containsNormalized("d.name", it) },
                 engine?.let { SqlText("d.engine = ").bind(it.name) },
             ).joined(" AND ")
@@ -80,12 +83,15 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
     }
 
     /** See [list] for [asAdministrator]. */
-    suspend fun read(id: UInt, asAdministrator: Boolean = false): DatabaseResponse? =
-        suspendTransaction(database) { load(listOf(id)) }.responses(asAdministrator).singleOrNull()
+    suspend fun read(id: UInt, asAdministrator: Boolean = false): DatabaseResponse? = suspendTransaction(database) {
+        noticeDamagedDatabases()
+        load(SqlText("SELECT d.id FROM databases d WHERE ${soundDatabase("d")} AND d.id = ").bind(id).rows { it.id("id") })
+    }.responses(asAdministrator).singleOrNull()
 
     /** The active database named [name], ignoring case. */
     suspend fun findByName(name: String): DatabaseResponse? = suspendTransaction(database) {
-        val ids = SqlText("SELECT id FROM databases WHERE NOT marked_as_deleted AND LOWER(name) = LOWER(").bind(name).sql(")")
+        val ids = SqlText("SELECT d.id FROM databases d WHERE NOT d.marked_as_deleted AND ${soundDatabase("d")} AND LOWER(d.name) = LOWER(")
+            .bind(name).sql(")")
         load(ids.rows { it.id("id") })
     }.responses(asAdministrator = false).singleOrNull()
 
@@ -103,17 +109,16 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
     )
 
     /**
-     * A row whose engine or TLS mode is none of ours (written past this service) cannot be told as a database at all. It is left out,
-     * so that one such row does not make the list, or a read of any other, an error, and the log names it, because only SQL repairs
-     * it; using it is a `409` as for any password that cannot be read.
+     * A row whose engine or TLS mode is none of ours (written past this service) cannot be told as a database at all, and is left out
+     * of every list and read (`DamagedDatabases.kt`: the statements that find the rows ask [soundDatabase], so that the total counts
+     * what is listed). This is what is left of it for a row damaged between that statement and this read: it is left out too, and the
+     * log names it, because only SQL repairs it; using one is a `409`, as for any password that cannot be read.
      */
     private fun Loaded.responses(asAdministrator: Boolean): List<DatabaseResponse> = ids.mapNotNull(rows::get).mapNotNull { row ->
-        try {
-            shown(row, asAdministrator)
-        } catch (_: IllegalStateException) { // Exposed: a text that is no value of the enumeration; its message holds that text
-            logger.warn("Database {} is left out: its row was damaged outside the app", row[Databases.id].value)
-            null
-        }
+        val of = StoredRow("Database", row[Databases.id].value)
+        val readable = row.isReadable(Databases.engine, of, "engine", leftOut = true) &&
+            row.isReadable(Databases.tls, of, "tls", leftOut = true)
+        if (readable) shown(row, asAdministrator) else null
     }
 
     private fun Loaded.shown(row: ResultRow, asAdministrator: Boolean): DatabaseResponse {
@@ -197,6 +202,11 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         validateDatabase(request, checkGuard = false)
         return suspendTransaction(database) {
             val stored = lock(id) ?: return@suspendTransaction null
+            // Nothing is made of a row whose engine or TLS mode is none of ours; only SQL repairs it (`DamagedDatabases.kt`).
+            val of = StoredRow("Database", id)
+            val readable = stored.isReadable(Databases.engine, of, "engine", leftOut = true) &&
+                stored.isReadable(Databases.tls, of, "tls", leftOut = true)
+            if (!readable) throw ConflictException(DAMAGED_DATABASE)
             if (stored[Databases.engine] != request.engine) throw BadRequestException("The engine of a database cannot change")
             request.connection?.let { requirePasswordGuarded(request.engine, it, stored) }
             val passwordEnc = request.connection?.let { passwordFor(it, stored) }
@@ -548,6 +558,9 @@ class ProtectionChange(
 }
 
 private const val NO_CONNECTION = "NONE"
+
+/** Said of a database whose engine or TLS mode somebody wrote past the application: it is changed with SQL only. */
+private const val DAMAGED_DATABASE = "The database was damaged outside the application and cannot be changed here"
 private const val KNOWN_PATTERN_LIMIT = 50_000L
 
 private fun ResultRow.host() = this[Databases.host] != null
@@ -611,20 +624,22 @@ private fun ResultRow.storedCertificates(): List<X509Certificate>? {
  * What the stored password is sealed with ([PasswordSeal]), as the row says now; null for a row that has no connection to seal it
  * with, or settings that cannot be part of a seal (somebody wrote them past this service).
  */
-private fun ResultRow.seal(): String? = try {
-    PasswordSeal.of(
-        this[Databases.engine],
-        this[Databases.host] ?: return null,
-        this[Databases.port] ?: return null,
-        this[Databases.username] ?: return null,
-        this[Databases.tls] ?: return null,
-        this[Databases.passwordToUnverified],
-        this[Databases.trustedCertificates],
-    )
-} catch (_: SealRefused) {
-    null
-} catch (_: IllegalStateException) { // Exposed: an engine or a TLS mode that is no value of the enumeration
-    null
+private fun ResultRow.seal(): String? {
+    val of = StoredRow("Database", this[Databases.id].value)
+    if (!isReadable(Databases.engine, of, "engine", leftOut = true) || !isReadable(Databases.tls, of, "tls", leftOut = true)) return null
+    return try {
+        PasswordSeal.of(
+            this[Databases.engine],
+            this[Databases.host] ?: return null,
+            this[Databases.port] ?: return null,
+            this[Databases.username] ?: return null,
+            this[Databases.tls] ?: return null,
+            this[Databases.passwordToUnverified],
+            this[Databases.trustedCertificates],
+        )
+    } catch (_: SealRefused) {
+        null
+    }
 }
 
 private fun UpdateBuilder<*>.connection(connection: DatabaseConnectionRequest?, passwordEnc: String?) {

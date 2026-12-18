@@ -152,7 +152,10 @@ internal suspend fun editableLink(id: UInt): Triple<StoredLink, AssetRef, AssetR
         throw ConflictException(LINK_FROM_DATABASE)
     }
     val ends = assetRefs(listOf(link.sourceId, link.targetId))
-    return Triple(link, ends.getValue(link.sourceId), ends.getValue(link.targetId))
+    // An end in a database that cannot be told (`DamagedRows`) is not found, so the link is not: as by its asset.
+    val source = ends[link.sourceId] ?: throw NotFoundException("Link not found")
+    val target = ends[link.targetId] ?: throw NotFoundException("Link not found")
+    return Triple(link, source, target)
 }
 
 /** A link is history for both of its ends. */

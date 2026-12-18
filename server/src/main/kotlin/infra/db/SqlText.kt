@@ -57,8 +57,8 @@ class SqlText(text: String = "") {
         args += type to value
     }
 
-    /** Runs the statement in the caller's transaction and maps every row. */
-    suspend fun <T : Any> rows(map: (Row) -> T): List<T> =
+    /** Runs the statement in the caller's transaction and maps every row; a row [map] has no answer for (null) is left out. */
+    suspend fun <T : Any> rows(map: (Row) -> T?): List<T> =
         TransactionManager.current().exec(builder.toString(), args, StatementType.SELECT) { row -> map(row) }
             ?.toList().orEmpty().filterNotNull()
 

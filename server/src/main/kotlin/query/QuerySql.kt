@@ -5,6 +5,8 @@ import ch.nokillswit.catalog.ASSET_WITH_PARENTS
 import ch.nokillswit.catalog.BY_PATH
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.classified
+import ch.nokillswit.catalog.inSoundDatabase
+import ch.nokillswit.catalog.linkEndsSound
 import ch.nokillswit.catalog.ownClassified
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.joined
@@ -41,7 +43,9 @@ private fun BoundBlock.conditions(): SqlText {
     return parts.joined(" AND ")
 }
 
-private fun BoundNode.isActive() = SqlText("$alias.state = 'ACTIVE' AND $alias.kind IN (${kinds.joinToString { "'$it'" }})")
+/** An asset of a database that is damaged is no node: it is not in the catalog (`catalog/DamagedDatabases.kt`). */
+private fun BoundNode.isActive() =
+    SqlText("$alias.state = 'ACTIVE' AND ${inSoundDatabase(alias)} AND $alias.kind IN (${kinds.joinToString { "'$it'" }})")
 
 // --- Relationships -----------------------------------------------------------------------------------------------------------------
 
@@ -90,7 +94,7 @@ private fun BoundEdge.links(direction: EdgeDirection): String {
     fun read(kinds: List<LinkKind>, from: String, to: String) =
         "SELECT l.provenance, l.transformation, l.constraint_name, l.note, l.${from}_id AS from_id, l.${from}_table_id AS from_table_id, " +
             "l.${to}_id AS to_id, l.${to}_table_id AS to_table_id FROM asset_links l " +
-            "WHERE l.active AND l.kind IN (${kinds.joinToString { "'$it'" }})"
+            "WHERE l.active AND ${linkEndsSound("l")} AND l.kind IN (${kinds.joinToString { "'$it'" }})"
     val (forward, backward) = readings(direction)
     return listOfNotNull(
         forward.takeIf { it.isNotEmpty() }?.let { read(it, "source", "target") },
@@ -106,7 +110,7 @@ private fun BoundEdge.links(direction: EdgeDirection): String {
 private fun BoundEdge.steps(direction: EdgeDirection): String {
     fun step(kinds: List<LinkKind>, from: String, to: String) =
         "SELECT l.${to}_id AS next FROM asset_links l " +
-            "WHERE l.active AND l.kind IN (${kinds.joinToString { "'$it'" }}) AND l.${from}_id = w.id"
+            "WHERE l.active AND ${linkEndsSound("l")} AND l.kind IN (${kinds.joinToString { "'$it'" }}) AND l.${from}_id = w.id"
     val (forward, backward) = readings(direction)
     return listOfNotNull(
         forward.takeIf { it.isNotEmpty() }?.let { step(it, "source", "target") },

@@ -58,8 +58,12 @@ class OwnerService(private val database: R2dbcDatabase) {
     }
 
     private companion object {
+        /** Every asset that has one, also in a database that is left out: deleting it would strip what people recorded there. */
         const val HOLDERS = "SELECT count(*) FROM assets a WHERE a.state <> 'DELETED'"
-        const val SELECT = "SELECT o.*, ($HOLDERS AND a.owner_id = o.id) AS asset_count FROM owners o WHERE NOT o.marked_as_deleted"
+
+        /** The count shown is the one of the assets a list shows, so a database that is left out (`DamagedRows`) is not counted. */
+        val SELECT = "SELECT o.*, ($HOLDERS AND ${inSoundDatabase("a")} AND a.owner_id = o.id) AS asset_count " +
+            "FROM owners o WHERE NOT o.marked_as_deleted"
     }
 }
 

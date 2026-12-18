@@ -2,6 +2,8 @@ package ch.nokillswit.query
 
 import ch.nokillswit.authz.ForbiddenException
 import ch.nokillswit.authz.NotFoundException
+import ch.nokillswit.infra.db.StoredRow
+import ch.nokillswit.infra.db.enumOrNull
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.infra.paging.SortField
@@ -143,10 +145,12 @@ class SavedQueryService(private val database: R2dbcDatabase) {
         this[SavedQueries.updatedAt] = now
     }
 
+    /** A visibility that was damaged outside the app reads as PRIVATE, which is what the statements that find it already take it for. */
     private fun ResultRow.toResponse() = SavedQueryResponse(
         id = this[SavedQueries.id].value,
         name = this[SavedQueries.name],
-        visibility = this[SavedQueries.visibility],
+        visibility = enumOrNull(SavedQueries.visibility, StoredRow("Saved query", this[SavedQueries.id].value), "visibility")
+            ?: QueryVisibility.PRIVATE,
         query = this[SavedQueries.query],
         createdBy = this[SavedQueries.createdBy].value,
         createdByName = this[UserService.Users.name],

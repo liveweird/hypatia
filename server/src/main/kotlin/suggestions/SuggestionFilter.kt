@@ -1,5 +1,6 @@
 package ch.nokillswit.suggestions
 
+import ch.nokillswit.catalog.inSoundDatabase
 import ch.nokillswit.catalog.optionalId
 import ch.nokillswit.catalog.searchText
 import ch.nokillswit.infra.db.SqlText
@@ -64,6 +65,7 @@ fun Parameters.suggestionFilter(): SuggestionFilter {
  */
 internal fun SuggestionFilter.conditions(): List<SqlText> = buildList {
     add(SqlText("a.state <> 'DELETED'"))
+    add(SqlText("${inSoundDatabase("a")} AND ${soundSuggestion("sg")}"))
     add(SqlText("sg.status = ").bind(status.name))
     kind?.let { add(SqlText("sg.kind = ").bind(it.name)) }
     condition?.let { add(SqlText("($SUGGESTION_CONDITION) = ").bind(it.name)) }

@@ -6,6 +6,7 @@ import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.FieldChange
 import ch.nokillswit.infra.db.Leaf
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.StoredRow
 import ch.nokillswit.infra.db.changeFor
 import ch.nokillswit.infra.db.encodeChanges
 import ch.nokillswit.infra.db.id
@@ -13,6 +14,7 @@ import ch.nokillswit.infra.db.idOrNull
 import ch.nokillswit.infra.db.insertRows
 import ch.nokillswit.infra.db.int
 import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.optionalEnum
 import ch.nokillswit.infra.db.quantizedForInList
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
@@ -94,8 +96,8 @@ internal suspend fun changeMetadata(
  */
 internal suspend fun lockAssetsAndClassifications(assetIds: Collection<UInt>, classificationIds: Collection<UInt>) {
     if (assetIds.isNotEmpty()) {
-        SqlText("SELECT id FROM assets WHERE state <> 'DELETED' AND id = ").bindAnyId(assetIds).sql(" ORDER BY id FOR NO KEY UPDATE")
-            .rows { it.id("id") }
+        SqlText("SELECT id FROM assets WHERE state <> 'DELETED' AND ${inSoundDatabase("assets")} AND id = ").bindAnyId(assetIds)
+            .sql(" ORDER BY id FOR NO KEY UPDATE").rows { it.id("id") }
     }
     if (classificationIds.isNotEmpty()) {
         SqlText("SELECT id FROM classifications WHERE id = ").bindAnyId(classificationIds).sql(" ORDER BY id FOR SHARE")
@@ -107,12 +109,14 @@ private suspend fun lockMetadata(assetIds: Collection<UInt>): Map<UInt, StoredMe
     val own = SqlText("SELECT asset_id, classification_id FROM asset_classifications WHERE asset_id = ").bindAnyId(assetIds)
     // NO KEY, so that a link being added to one of them, which shares their keys in an order of its own, never waits for this.
     val rows = SqlText(
-        "SELECT id, kind, description, origin, origin_note, owner_id, revision FROM assets WHERE state <> 'DELETED' AND id = ",
+        "SELECT id, kind, description, origin, origin_note, owner_id, revision FROM assets " +
+            "WHERE state <> 'DELETED' AND ${inSoundDatabase("assets")} AND id = ",
     ).bindAnyId(assetIds).sql(" ORDER BY id FOR NO KEY UPDATE").rows { row ->
             row.id("id") to StoredMetadata(
                 AssetMetadata(
                     description = row.textOrNull("description"),
-                    origin = row.textOrNull("origin")?.let(DataOrigin::valueOf),
+                    // Damaged outside the app, an origin reads as not set (`DamagedRows`) and is written only where it is changed.
+                    origin = row.optionalEnum<DataOrigin>("origin", StoredRow("Asset", row.id("id"))),
                     originNote = row.textOrNull("origin_note"),
                     classificationIds = emptySet(),
                     ownerId = row.idOrNull("owner_id"),
@@ -154,7 +158,7 @@ private suspend fun ownerKeys(changing: Map<UInt, AssetMetadata>, stored: Map<UI
 private suspend fun writeMetadata(id: UInt, before: StoredMetadata, after: AssetMetadata, actingUserId: UInt, now: Long) {
     Assets.update({ Assets.id eq id }) {
         it[description] = after.description
-        it[origin] = after.origin
+        if (before.metadata.origin != after.origin) it[origin] = after.origin
         it[originNote] = after.originNote
         it[ownerId] = after.ownerId
         it[annotatedBy] = actingUserId

@@ -72,7 +72,7 @@ class GraphService(private val database: R2dbcDatabase, private val queries: Que
         selection: GraphSelection,
         userId: UInt,
     ): GraphResponse {
-        val links = linksBetween(level, kinds)
+        val links = linksBetween(level, kinds, probed = selection is GraphSelection.Around)
         return when (selection) {
             is GraphSelection.Around -> suspendTransaction(database, readOnly = true) {
                 respond(level, links, around(level, links, selection))
@@ -101,8 +101,8 @@ class GraphService(private val database: R2dbcDatabase, private val queries: Que
     }
 
     /** Active links as (`s`, `t`) pairs of nodes. Inside one schema there is nothing to draw between schemas. */
-    private fun linksBetween(level: GraphLevel, kinds: Set<LinkKind>): String {
-        val chosen = "l.active AND l.kind IN (${kinds.joinToString { "'$it'" }})"
+    private fun linksBetween(level: GraphLevel, kinds: Set<LinkKind>, probed: Boolean): String {
+        val chosen = "l.active AND ${linkEndsSound("l", probed)} AND l.kind IN (${kinds.joinToString { "'$it'" }})"
         return when (level) {
             GraphLevel.SCHEMA ->
                 "SELECT l.*, b.schema_id AS s, c.schema_id AS t FROM asset_links l JOIN assets b ON b.id = l.source_table_id " +
@@ -147,21 +147,28 @@ class GraphService(private val database: R2dbcDatabase, private val queries: Que
 
     /** The nodes of [level] that stand for the asset: itself, what holds it, or what it holds. */
     private suspend fun startOf(level: GraphLevel, assetId: UInt): List<UInt> {
-        val found = SqlText("SELECT id FROM assets WHERE state = 'ACTIVE' AND id = ").bind(assetId).rows { it.id("id") }
+        val found = SqlText("SELECT id FROM assets WHERE state = 'ACTIVE' AND ${inSoundDatabase("assets")} AND id = ").bind(assetId)
+            .rows { it.id("id") }
         if (found.isEmpty()) throw NotFoundException("Asset not found")
         val related = "a.id IN (f.id, f.table_id, f.schema_id) OR f.id IN (a.table_id, a.schema_id)"
         return SqlText("SELECT a.id FROM assets f JOIN assets a ON $related ")
-            .sql("OR (f.kind = 'DATABASE' AND a.database_id = f.database_id) WHERE a.state = 'ACTIVE' AND a.kind = ").bind(level.kind.name)
+            .sql("OR (f.kind = 'DATABASE' AND a.database_id = f.database_id) WHERE a.state = 'ACTIVE' AND ${inSoundDatabase("a")} ")
+            .sql("AND a.kind = ").bind(level.kind.name)
             .sql(" AND f.id = ").bind(assetId).rows { it.id("id") }
     }
 
-    private suspend fun respond(level: GraphLevel, links: String, nodes: Nodes) = GraphResponse(
-        level = level,
-        nodes = assets(nodes.ids).map { it.toNode() },
-        edges = if (nodes.ids.isEmpty()) emptyList() else edges(level, links, nodes.ids),
-        total = nodes.total,
-        truncated = nodes.total > nodes.ids.size,
-    )
+    private suspend fun respond(level: GraphLevel, links: String, nodes: Nodes): GraphResponse {
+        // The edges are between nodes that are shown: an asset that could not be read (it was damaged since the ids were found) is not.
+        val shown = assets(nodes.ids).map { it.toNode() }
+        val ids = shown.map { it.id }
+        return GraphResponse(
+            level = level,
+            nodes = shown,
+            edges = if (ids.isEmpty()) emptyList() else edges(level, links, ids),
+            total = nodes.total,
+            truncated = nodes.total > nodes.ids.size,
+        )
+    }
 
     private suspend fun edges(level: GraphLevel, links: String, ids: List<UInt>): List<GraphEdge> {
         // Two tables can duplicate each other's columns both ways round; that is still one relationship.

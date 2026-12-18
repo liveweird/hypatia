@@ -11,7 +11,7 @@ PostgreSQL is the only database, 13 or later and encoded in UTF8 (`normalize()` 
 
 The tables are in `V1`..`V19`: accounts and sessions (V1, V2), the seed admin (V3), `unaccent` (V4), integration clients (V5), the catalog (V6: `databases`, `assets`, `table_keys`, `asset_links`, `classifications`, `asset_classifications`, `asset_events`, `sync_runs`), seed classifications (V7), `saved_queries` (V8) and `suggestions` (V11, what agents propose before a person approves it); V9 adds `assets.allowed_values` and V10 the import schedule, V12 the `trusted` scope of an integration key, V13 the start and time zone of a schedule and V14 the administrator's word that a password may go to a server whose certificate is not checked and V15 the certificates an administrator trusts for a connection (`databases.trusted_certificates`, PEM text that Hypatia wrote itself: public data, not a secret) and V16 `owners` and `assets.owner_id` (a rule, not a list: the CHECK `ck_assets_owner_not_column` says a column has none). V17 holds the references to Toadie (`asset_toadie_references`) and V18 how far a Redis scan may go (`databases.scan_max_keys` and `scan_max_seconds`, bounded by CHECKs; NULL is the code's default). V19 is the telemetry tables, described in "Telemetry (V19)" below. The comments in those files say what each column means.
 
-Closed vocabularies owned by the application mostly carry no CHECK: engines, event types, features and languages are whitelisted by their Kotlin enum, so a new value needs no migration. Eight carry one, and a new value of any of them fails at insert until a migration replaces the CHECK (V12 did it for the `trusted` scope): `assets.kind`, `assets.state`, `asset_links.kind`, `asset_links.provenance`, `suggestions.status`, `integration_clients.scope`, `asset_toadie_references.kind` and `users.role`. `users` has three more, which are rules and not lists: the SSO issuer/subject pair, and that a service account is never an ADMIN and has no SSO identity.
+Closed vocabularies owned by the application mostly carry no CHECK: engines, event types, features and languages are whitelisted by their Kotlin enum, so a new value needs no migration. Eight carry one, and a new value of any of them fails at insert until a migration replaces the CHECK (V12 did it for the `trusted` scope): `assets.kind`, `assets.state`, `asset_links.kind`, `asset_links.provenance`, `suggestions.status`, `integration_clients.scope`, `asset_toadie_references.kind` and `users.role`. Those eight keep `valueOf`: the database refuses a damaged value, so none can be read. `users` has three more, which are rules and not lists: the SSO issuer/subject pair, and that a service account is never an ADMIN and has no SSO identity.
 
 Business rows are soft-deleted: `marked_as_deleted BOOLEAN NOT NULL DEFAULT FALSE`, every read filters it, and uniqueness is a **partial unique index over active rows** (`WHERE NOT marked_as_deleted`), so a deleted row frees its value. Today: `users`, `databases`, `classifications`, `owners`, `saved_queries`. A unique violation (`23505`) becomes a `409` in `plugins/ErrorHandling.kt`, whose `UNIQUE_CONSTRAINT_DETAILS` names what clashed; add an entry for every new unique index a request can run into. `UniqueConstraintDetailsTest` pins the map. The two unique indexes of `assets` (`uq_assets_name_active`, `uq_assets_database_root`) have no entry: the import writes the assets under the lock of their database, and the root asset is made once, with its database.
 
@@ -89,6 +89,37 @@ A table may hard-delete only if it is listed here with its reason:
 - **Reference:** `infra/db/StatementTimeoutCache.kt`, `infra/db/Database.kt`.
 - **Enforcement:** `StatementTimeoutCachingConnectionTest` (a recording fake connection: the skip, the generation guard, forgetting on rollback, savepoint rollback, `setAutoCommit(true)` and a failed or cancelled commit, every other method delegates); `StatementTimeoutCacheTest` (one-connection pools built like `Database.kt`'s: every borrower converges to its own value including 0, a rolled-back `SET`, an aborted transaction, a killed backend); `ConnectionPoolTest`'s statement-timeout cases. The rule that nothing else sets the timeout is enforced by review.
 - **Exception:** none.
+
+### A damaged row
+
+A closed vocabulary without a CHECK can be overwritten past the application, with SQL. One such row never stops an answer about the rest
+(`infra/db/DamagedRows.kt`; `DamagedRowsTest`, `DamagedRowTest`). The columns: `databases.engine` and `tls`, `assets.origin` and
+`table_type`, `asset_links.transformation`, `classifications.category`, `table_keys.kind`, `asset_events.event_type`,
+`sync_runs.source`, `status` and `problem`, `suggestions.kind`, `action`, `origin`, `link_kind` and `transformation`,
+`saved_queries.visibility`. (`user_disabled_features.feature` belongs to the sign-in code and is not covered.)
+
+- **A value that is only an attribute** (an origin, a table type, a transformation, a problem, a visibility) is read as not set: the row
+  stays, and the next write that does not touch it leaves the stored text alone. `Row.optionalEnum` reads it.
+- **A value without which the row cannot be told** (the engine or TLS mode of a database, a category, a key kind, an event type, a run's
+  source and status, a suggestion's kind and action) leaves the row out. A database left out takes its assets and their links along, so no
+  path runs through it. Pages and totals leave it out in SQL (`known<E>(column)`, `soundDatabase`, `inSoundDatabase`, `linkEndsSound`,
+  `soundRun`, `soundSuggestion`), from one predicate, so a total counts what its pages list; `Row.requiredEnum` is the fallback of a reader
+  that was not filtered, and `SqlText.rows` leaves out what a mapper answers with null.
+- **The log** says `<Kind> <id> is left out: its <column> was damaged outside the app` or `... is read without its <column> ...`
+  (WARN, `ch.nokillswit.infra.db.DamagedRows`): the id and the column, never the text. One line per row and column each hour, bounded to
+  1000 remembered rows. Rows SQL filters out are never read, so `noticeDamaged` names them from a query that runs at most every 10
+  seconds. Tests call `DamagedRows.forget()` after they damage a row.
+- **Cost.** The predicates are uncorrelated `NOT IN` subqueries, which PostgreSQL hashes once per statement and which find nothing in a
+  catalog without a damaged row. Measured on 200 000 assets and 10 000 links, a list, search, query, overview and graph cost what they did
+  without them (within noise). Two shapes are tuned: a walk around one asset (`linkEndsSound(..., probed = true)`) asks about each link it
+  visits, because the hashed form was rebuilt for every round of the walk; and the overview's `usage()` judges only what carries a
+  classification, because a test on the last join made PostgreSQL read every asset.
+- **A write** to a damaged database is refused with `409` (`DatabaseService.replace`); deleting it works. An import rewrites the
+  structure it owns, and so mends a table type or a key kind it can read. A write that names an asset by id (metadata, bulk edits,
+  references, a link by its id, a forced approval) finds none in a damaged database: `404`, as by its path, and a bulk edit that names
+  one changes none (`lockMetadata` asks `inSoundDatabase`). A person can still reject a suggestion nobody can read. A count shown
+  (`assetCount` of an owner or a classification) counts what is listed, but the guard of a deletion counts every asset, so a count of
+  0 can still refuse the deletion with `409` while a database that is left out holds one. `DamagedRowWritesTest` pins these.
 
 ### Locks and cooperating writers
 

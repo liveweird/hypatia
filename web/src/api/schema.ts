@@ -87,8 +87,9 @@ export interface paths {
          *     change of the schedule alone keeps it as it is. A stored password that does not open by the connection as it is, but
          *     opens under exactly the settings sent, was stored for them (the connection was changed outside Hypatia and is set
          *     back) and is kept. `400` too for a host or username that holds a line break. `400` for `trustedCertificates`
-         *     that hold anything but certificates; a private key is refused and stored nowhere. `connection: null` forgets the connection. `409` when the name is taken, or when host, port or database name
-         *     change while an import runs.
+         *     that hold anything but certificates; a private key is refused and stored nowhere. `connection: null` forgets the connection. `409` when the name is taken, when host, port or database name
+         *     change while an import runs, or when the stored engine or TLS mode was damaged outside the application (the database is then
+         *     left out of every list and answer, `404` for a read, and can only be deleted or repaired where it is stored).
          */
         put: operations["updateDatabase"];
         post?: never;
@@ -246,7 +247,8 @@ export interface paths {
          * Classify many assets at once
          * @description Any authenticated user. Adds and removes classifications and, when given, sets the origin and the owner on up to 500
          *     assets in one transaction. Assets that already match are counted as unchanged. `ownerId` and `clearOwner` together are
-         *     `400`, and so is `ownerId` among columns, which have no owner of their own; clearing the owner of a column changes nothing.
+         *     `400`, and so is `ownerId` among columns, which have no owner of their own; clearing the owner of a column changes nothing. `404` when an asset is not found, which is also an asset of a database that was
+         *     damaged outside the application: nothing is changed then.
          */
         post: operations["bulkUpdateAssetMetadata"];
         delete?: never;

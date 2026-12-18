@@ -449,6 +449,20 @@ always two separate values, never one `blueprint/identifier` string.
 - **Code:** `catalog/ToadieReferences.kt` (the contract's shapes and validation), `ToadieReferenceService.kt`, `ToadieReferenceRoutes.kt`.
   Agents see nothing of them, and no list, graph or query filters by them.
 
+## A damaged row
+
+Somebody with a console can overwrite what Hypatia reads as a closed vocabulary. The catalog then answers as if the row were not there,
+and never fails (`.claude/docs/persistence.md` "A damaged row"):
+
+- A database whose engine or TLS mode is none of ours is left out of lists, searches, the graph, the query language, the overview and
+  the MCP tools, with its assets; a link with one end in it is left out of the other end's links and counts. Its page is a `404`, a change
+  a `409`, and deleting it works. What names one of its assets by id (a metadata edit, a bulk edit, a reference, a link, a forced
+  approval) is a `404` (an approval of a suggestion about it is skipped as `ASSET_REMOVED`, and `force` does not pass it).
+- An asset's origin or table type, a link's transformation, a key's kind (omitted) or a classification's category (the classification is
+  left out) that is damaged is read as not set. A suggestion, an import run or a history event with a damaged name is left out of its list
+  and its total; a person can still reject a suggestion that is left out. The count of assets of an owner or a classification is of
+  what is listed, but deleting one counts every asset: a count of 0 can still be a `409`.
+
 ## Locks
 
 - An import, and an update or deletion of a database, lock its `databases` row `FOR UPDATE`.

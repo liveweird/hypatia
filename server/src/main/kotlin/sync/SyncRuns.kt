@@ -5,14 +5,20 @@ import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.catalog.AssetCounts
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.Databases
+import ch.nokillswit.catalog.soundDatabase
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.StoredRow
 import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.int
+import ch.nokillswit.infra.db.known
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.longOrNull
+import ch.nokillswit.infra.db.noticeDamaged
+import ch.nokillswit.infra.db.optionalEnum
+import ch.nokillswit.infra.db.requiredEnum
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.infra.paging.PageRequest
@@ -108,26 +114,46 @@ private const val SELECT_RUN = """
            u.name AS started_by_name, u.service_account AS started_by_agent
       FROM sync_runs r JOIN users u ON u.id = r.started_by"""
 
-private fun Row.toRun() = SyncRunResponse(
-    id = id("id"),
-    databaseId = id("database_id"),
-    source = SyncSource.valueOf(text("source")),
-    preview = bool("preview"),
-    scheduled = bool("scheduled"),
-    status = SyncStatus.valueOf(text("status")),
-    startedAt = long("started_at"),
-    finishedAt = longOrNull("finished_at"),
-    startedByName = text("started_by_name"),
-    startedByAgent = bool("started_by_agent"),
-    problem = textOrNull("problem")?.let(ConnectionProblem::valueOf),
-    problemDetail = textOrNull("problem_detail"),
-    summary = Json.decodeFromString<SyncSummary>(text("summary")),
+/**
+ * A run whose source or status is none of ours (written past the application) cannot be told, and is left out of every read: the
+ * statements that find runs ask [soundRun], so that a total counts what is listed, and [noticeDamagedRuns] names them in the log.
+ */
+private fun soundRun(r: String) = "(${known<SyncSource>("$r.source")} AND ${known<SyncStatus>("$r.status")})"
+
+/** Names, in the log, the runs that are left out, each once: those of [databaseId], or of every database. */
+private suspend fun noticeDamagedRuns(databaseId: UInt? = null) = noticeDamaged(
+    "runs/${databaseId ?: "all"}", "Sync run", "sync_runs", "source or status", "NOT ${soundRun("t")}",
+    scope = databaseId?.let { SqlText("t.database_id = ").bind(it) },
 )
 
+/** The run of a row; a problem that was damaged reads as none. */
+private fun Row.toRun(): SyncRunResponse? {
+    val id = id("id")
+    val of = StoredRow("Sync run", id)
+    return SyncRunResponse(
+        id = id,
+        databaseId = id("database_id"),
+        source = requiredEnum<SyncSource>("source", of) ?: return null,
+        preview = bool("preview"),
+        scheduled = bool("scheduled"),
+        status = requiredEnum<SyncStatus>("status", of) ?: return null,
+        startedAt = long("started_at"),
+        finishedAt = longOrNull("finished_at"),
+        startedByName = text("started_by_name"),
+        startedByAgent = bool("started_by_agent"),
+        problem = optionalEnum<ConnectionProblem>("problem", of),
+        problemDetail = textOrNull("problem_detail"),
+        summary = Json.decodeFromString<SyncSummary>(text("summary")),
+    )
+}
+
 /** The latest applied import of each database, whatever its outcome. */
-internal suspend fun latestRuns(databaseIds: List<UInt>): Map<UInt, SyncRunResponse> =
-    SqlText("$SELECT_RUN WHERE r.id IN (SELECT max(m.id) FROM sync_runs m WHERE NOT m.preview AND m.database_id = ").bindAnyId(databaseIds)
-        .sql(" GROUP BY m.database_id)").rows { it.toRun() }.associateBy { it.databaseId }
+internal suspend fun latestRuns(databaseIds: List<UInt>): Map<UInt, SyncRunResponse> {
+    noticeDamagedRuns()
+    return SqlText("$SELECT_RUN WHERE r.id IN (SELECT max(m.id) FROM sync_runs m WHERE NOT m.preview ")
+        .sql("AND ${soundRun("m")} AND m.database_id = ").bindAnyId(databaseIds).sql(" GROUP BY m.database_id)")
+        .rows { it.toRun() }.associateBy { it.databaseId }
+}
 
 /** An import has succeeded: the next one that fails is news again (`ImportNotices.kt`). */
 internal suspend fun noteRecovery(databaseId: UInt) {
@@ -145,7 +171,9 @@ internal suspend fun forgetQuietRuns(databaseId: UInt, before: UInt) {
  * and of those that failed only a database's latest is shown: one that stays away would fill the list alone.
  */
 internal suspend fun recentRuns(limit: Int): List<Pair<String, SyncRunResponse>> {
+    noticeDamagedRuns()
     val runs = SqlText("$SELECT_RUN JOIN databases d ON d.id = r.database_id WHERE NOT r.preview AND NOT d.marked_as_deleted")
+        .sql(" AND ${soundRun("r")} AND ${soundDatabase("d")}")
         .sql(" AND (NOT r.scheduled OR r.changes_total > 0 OR r.status <> 'SUCCEEDED' AND NOT EXISTS")
         .sql(" (SELECT 1 FROM sync_runs later WHERE later.database_id = r.database_id AND NOT later.preview AND later.id > r.id))")
         .sql(" ORDER BY r.id DESC LIMIT $limit").rows { it.toRun() }
@@ -155,15 +183,16 @@ internal suspend fun recentRuns(limit: Int): List<Pair<String, SyncRunResponse>>
 }
 
 internal suspend fun runPage(databaseId: UInt, paging: PageRequest): Pair<List<SyncRunResponse>, Long> {
-    val total = SqlText("SELECT count(*) FROM sync_runs WHERE database_id = ").bind(databaseId).long()
+    noticeDamagedRuns(databaseId)
+    val total = SqlText("SELECT count(*) FROM sync_runs r WHERE ${soundRun("r")} AND r.database_id = ").bind(databaseId).long()
     val direction = if (paging.sort.first().descending) "DESC" else "ASC"
-    val runs = SqlText("$SELECT_RUN WHERE r.database_id = ").bind(databaseId).sql(" ORDER BY r.id $direction LIMIT ")
+    val runs = SqlText("$SELECT_RUN WHERE ${soundRun("r")} AND r.database_id = ").bind(databaseId).sql(" ORDER BY r.id $direction LIMIT ")
         .bind(paging.pageSize.toLong()).sql(" OFFSET ").bind((paging.page - 1L) * paging.pageSize).rows { it.toRun() }
     return runs to total
 }
 
 internal suspend fun runDetail(databaseId: UInt, runId: UInt): SyncRunDetail? {
-    val run = SqlText("$SELECT_RUN WHERE r.id = ").bind(runId).sql(" AND r.database_id = ").bind(databaseId)
+    val run = SqlText("$SELECT_RUN WHERE ${soundRun("r")} AND r.id = ").bind(runId).sql(" AND r.database_id = ").bind(databaseId)
         .rows { it.toRun() }.singleOrNull()
         ?: return null
     return SqlText("SELECT changes, changes_total FROM sync_runs WHERE id = ").bind(runId)

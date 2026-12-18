@@ -80,6 +80,7 @@ fun Parameters.searchText(name: String): String? = optionalString(name)?.trim()?
 
 /** The filter as conditions over `assets` aliased [a]. */
 fun AssetFilter.conditions(a: String): List<SqlText> = buildList {
+    add(SqlText(inSoundDatabase(a)))
     add(SqlText("$a.kind = ").bind(kind.name))
     add(SqlText("$a.state = ").bind(state.name))
     parentId?.let { add(SqlText("$a.parent_id = ").bind(it)) }
@@ -164,7 +165,7 @@ private fun originCondition(a: String, origin: DataOrigin): SqlText =
 
 private fun linkedCondition(a: String, kind: AssetKind, link: LinkKind): SqlText {
     fun end(column: String) =
-        SqlText("SELECT l.$column FROM asset_links l WHERE l.active AND l.kind = ").bind(link.name)
+        SqlText("SELECT l.$column FROM asset_links l WHERE l.active AND ${linkEndsSound("l")} AND l.kind = ").bind(link.name)
     return when (kind) {
         AssetKind.COLUMN -> SqlText("$a.id IN (").add(end("source_id")).sql(") OR $a.id IN (").add(end("target_id")).sql(")")
         AssetKind.TABLE ->

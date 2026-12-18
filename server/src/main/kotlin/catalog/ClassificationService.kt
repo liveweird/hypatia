@@ -2,10 +2,12 @@ package ch.nokillswit.catalog
 
 import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.StoredRow
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.int
 import ch.nokillswit.infra.db.lockingTransaction
 import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.requiredEnum
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
 import io.ktor.util.AttributeKey
@@ -67,20 +69,27 @@ class ClassificationService(private val database: R2dbcDatabase) {
     }
 
     private companion object {
+        /** Every asset that carries one, also in a database that is left out: deleting it would strip what people recorded there. */
         const val CARRIERS =
             "SELECT count(*) FROM asset_classifications ac JOIN assets a ON a.id = ac.asset_id WHERE a.state <> 'DELETED'"
-        const val SELECT =
-            "SELECT c.*, ($CARRIERS AND ac.classification_id = c.id) AS asset_count FROM classifications c WHERE NOT c.marked_as_deleted"
+
+        /** The count shown is the one of the assets a list shows, so a database that is left out (`DamagedRows`) is not counted. */
+        val SELECT = "SELECT c.*, ($CARRIERS AND ${inSoundDatabase("a")} AND ac.classification_id = c.id) AS asset_count " +
+            "FROM classifications c WHERE NOT c.marked_as_deleted"
     }
 }
 
-private fun Row.toClassification() = ClassificationResponse(
-    id = id("id"),
-    key = text("key"),
-    name = text("name"),
-    category = ClassificationCategory.valueOf(text("category")),
-    description = textOrNull("description"),
-    color = text("color"),
-    position = int("position"),
-    assetCount = long("asset_count"),
-)
+/** Null for a classification whose category was damaged outside the app: it cannot be told, so it is left out (`DamagedRows`). */
+private fun Row.toClassification(): ClassificationResponse? {
+    val id = id("id")
+    return ClassificationResponse(
+        id = id,
+        key = text("key"),
+        name = text("name"),
+        category = requiredEnum<ClassificationCategory>("category", StoredRow("Classification", id)) ?: return null,
+        description = textOrNull("description"),
+        color = text("color"),
+        position = int("position"),
+        assetCount = long("asset_count"),
+    )
+}

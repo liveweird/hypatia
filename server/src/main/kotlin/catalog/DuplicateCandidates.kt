@@ -42,7 +42,7 @@ private fun notAKey(a: String) = "NOT $a.in_primary_key AND NOT $a.in_foreign_ke
 private val LINKED = """
     WITH pairs AS (
         SELECT s.id AS one, t.id AS other FROM asset_links l JOIN assets s ON s.id = l.source_id JOIN assets t ON t.id = l.target_id
-         WHERE l.active AND s.data_type = t.data_type AND ${foldedName("s")} = ${foldedName("t")})
+         WHERE l.active AND ${linkEndsSound("l")} AND s.data_type = t.data_type AND ${foldedName("s")} = ${foldedName("t")})
     SELECT one FROM pairs UNION ALL SELECT other FROM pairs"""
 
 /**
@@ -64,7 +64,7 @@ class DuplicateCandidateService(private val database: R2dbcDatabase) {
         }
 
     private fun candidates(search: String?, databaseId: UInt?): SqlText {
-        val where = SqlText("a.kind = 'COLUMN' AND a.state = 'ACTIVE' AND ${notAKey("a")}")
+        val where = SqlText("a.kind = 'COLUMN' AND a.state = 'ACTIVE' AND ${inSoundDatabase("a")} AND ${notAKey("a")}")
         databaseId?.let { where.sql(" AND a.database_id = ").bind(it) }
         search?.let { where.sql(" AND ").containsNormalized("a.name", it) }
         return where
@@ -129,7 +129,7 @@ class DuplicateCandidateService(private val database: R2dbcDatabase) {
         if (asset.kind != AssetKind.COLUMN || asset.state != AssetState.ACTIVE) return@suspendTransaction AssetList(emptyList())
         val ids = SqlText(
             """SELECT a.id FROM assets x JOIN assets a ON a.kind = 'COLUMN' AND a.state = 'ACTIVE' AND a.table_id <> x.table_id
-                 AND a.data_type = x.data_type AND ${foldedName("a")} = ${foldedName("x")}
+                 AND ${inSoundDatabase("a")} AND a.data_type = x.data_type AND ${foldedName("a")} = ${foldedName("x")}
                  AND ${notAKey("a")} AND ${notAKey("x")}
                WHERE x.id = """,
         ).bind(id).sql(

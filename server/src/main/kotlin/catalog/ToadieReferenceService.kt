@@ -60,14 +60,17 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
         fun entity(query: SqlText) = query
             .sql(" WHERE LOWER(x.blueprint) = LOWER(").bind(blueprint)
             .sql(") AND LOWER(x.identifier) = LOWER(").bind(identifier).sql(")")
-        val counted = SqlText("SELECT count(*) FROM asset_toadie_references x JOIN assets a ON a.id = x.asset_id AND a.state <> 'DELETED'")
+        val counted = SqlText(
+            "SELECT count(*) FROM asset_toadie_references x JOIN assets a ON a.id = x.asset_id AND a.state <> 'DELETED' " +
+                "AND ${inSoundDatabase("a")}",
+        )
         val total = entity(counted).long()
         if (total == 0L) return@suspendTransaction paging.toPage(emptyList(), 0)
         val rows = entity(
             SqlText(
                 """SELECT x.id, x.kind, x.note, x.created_at, u.name AS created_by_name, a.id AS asset_id
                      FROM asset_toadie_references x JOIN assets a ON a.id = x.asset_id AND a.state <> 'DELETED'
-                     JOIN databases d ON d.id = a.database_id
+                     JOIN databases d ON d.id = a.database_id AND ${soundDatabase("d")}
                      LEFT JOIN assets s ON s.id = a.schema_id LEFT JOIN assets t ON t.id = a.table_id
                      LEFT JOIN users u ON u.id = x.created_by""",
             ),
@@ -94,7 +97,7 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
             """SELECT $SELECT_REFERENCE, a.id, a.kind, a.name, a.state, a.database_id, a.schema_id, a.table_id,
                       d.name AS database_name, s.name AS schema_name, t.name AS table_name
                  FROM asset_toadie_references x JOIN assets a ON a.id = x.asset_id AND a.state <> 'DELETED'
-                 JOIN databases d ON d.id = a.database_id
+                 JOIN databases d ON d.id = a.database_id AND ${soundDatabase("d")}
                  LEFT JOIN assets s ON s.id = a.schema_id LEFT JOIN assets t ON t.id = a.table_id
                  LEFT JOIN users u ON u.id = x.created_by WHERE x.id = """,
         ).bind(id).rows { it.toReference(null) }.singleOrNull()
@@ -109,8 +112,8 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
         val wanted = request.normalized()
         return suspendTransaction(database) {
             shareDatabasesOf(listOf(assetId))
-            val locked = SqlText("SELECT id FROM assets WHERE state <> 'DELETED' AND id = ").bind(assetId).sql(" FOR NO KEY UPDATE")
-                .rows { it.id("id") }.singleOrNull()
+            val locked = SqlText("SELECT id FROM assets WHERE state <> 'DELETED' AND ${inSoundDatabase("assets")} AND id = ")
+                .bind(assetId).sql(" FOR NO KEY UPDATE").rows { it.id("id") }.singleOrNull()
             if (locked == null) throw NotFoundException("Asset not found")
             val asset = assetRefs(listOf(assetId)).getValue(assetId)
             if (asset.kind == AssetKind.COLUMN) throw BadRequestException(NO_COLUMN_REFERENCES)

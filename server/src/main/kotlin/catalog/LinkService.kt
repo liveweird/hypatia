@@ -3,11 +3,13 @@ package ch.nokillswit.catalog
 import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.StoredRow
 import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.encodeParams
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.insertRows
 import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.optionalEnum
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
 import io.ktor.server.plugins.BadRequestException
@@ -44,8 +46,9 @@ class LinkService(private val database: R2dbcDatabase) {
     suspend fun listFor(assetId: UInt): LinkList? = suspendTransaction(database) {
         val asset = assetRefs(listOf(assetId))[assetId] ?: return@suspendTransaction null
         val end = if (asset.kind == AssetKind.TABLE) "_table_id" else "_id"
-        val links = SqlText("$SELECT_LINK WHERE l.source$end = ").bind(assetId).sql(" OR l.target$end = ").bind(assetId)
-            .sql(" ORDER BY l.kind, l.constraint_name, l.position, l.id LIMIT ${MAX_LISTED_LINKS + 1}").rows { it.toLink() }
+        val links = SqlText("$SELECT_LINK WHERE (l.source$end = ").bind(assetId).sql(" OR l.target$end = ").bind(assetId)
+            .sql(") AND ${linkEndsSound("l")} ORDER BY l.kind, l.constraint_name, l.position, l.id LIMIT ${MAX_LISTED_LINKS + 1}")
+            .rows { it.toLink() }
         LinkList(links.take(MAX_LISTED_LINKS).toResponses(), truncated = links.size > MAX_LISTED_LINKS)
     }
 
@@ -107,12 +110,14 @@ class LinkService(private val database: R2dbcDatabase) {
 
     private suspend fun List<StoredLink>.toResponses(): List<LinkResponse> {
         val ends = assetRefs(flatMapTo(HashSet()) { listOf(it.sourceId, it.targetId) })
-        return map { link ->
+        // An end that cannot be read (its database is damaged, `DamagedDatabases.kt`) leaves the link out; the list asks for the same
+        // links, so none is missing from it but a link that was made since.
+        return mapNotNull { link ->
             LinkResponse(
                 id = link.id,
                 kind = link.kind,
-                source = ends.getValue(link.sourceId),
-                target = ends.getValue(link.targetId),
+                source = ends[link.sourceId] ?: return@mapNotNull null,
+                target = ends[link.targetId] ?: return@mapNotNull null,
                 provenance = link.provenance,
                 constraintName = link.constraintName,
                 transformation = link.transformation,
@@ -153,7 +158,7 @@ private class LostLink(
 internal suspend fun removeLinksOfDatabase(databaseId: UInt, actingUserId: UInt) {
     lockCrossDatabaseLinks()
     val lost = SqlText(
-        """SELECT l.kind, l.transformation, t.database_id = """,
+        """SELECT l.id, l.kind, l.transformation, t.database_id = """,
     ).bind(databaseId).sql(
         """ AS kept_is_source, l.source_id, l.target_id
              FROM asset_links l JOIN assets s ON s.id = l.source_id JOIN assets t ON t.id = l.target_id
@@ -166,10 +171,11 @@ internal suspend fun removeLinksOfDatabase(databaseId: UInt, actingUserId: UInt)
             keptId = if (keptIsSource) ends.first() else ends.last(),
             lostId = if (keptIsSource) ends.last() else ends.first(),
             keptIsSource = keptIsSource,
-            transformation = row.textOrNull("transformation")?.let(LinkTransformation::valueOf),
+            transformation = row.optionalEnum<LinkTransformation>("transformation", StoredRow("Link", row.id("id"))),
         )
     }
-    val refs = assetRefs(lost.mapTo(HashSet()) { it.lostId })
+    // The end in the database that is removed is one of this one's, whether or not that database can be told any more.
+    val refs = assetRefs(lost.mapTo(HashSet()) { it.lostId }, ofDamagedDatabases = true)
     val now = System.currentTimeMillis()
     AssetEvents.insertRows(lost) {
         val direction = if (it.keptIsSource) "OUT" else "IN"
@@ -192,7 +198,7 @@ private fun Row.toLink() = StoredLink(
     targetId = id("target_id"),
     provenance = LinkProvenance.valueOf(text("provenance")),
     constraintName = text("constraint_name").takeIf { it.isNotEmpty() },
-    transformation = textOrNull("transformation")?.let(LinkTransformation::valueOf),
+    transformation = optionalEnum<LinkTransformation>("transformation", StoredRow("Link", id("id"))),
     note = textOrNull("note"),
     createdAt = long("created_at"),
     createdByName = textOrNull("created_by_name"),
