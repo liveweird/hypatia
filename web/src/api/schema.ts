@@ -42,9 +42,10 @@ export interface paths {
         /**
          * Add a database to the catalog
          * @description ADMIN only. A database starts empty: its schema arrives with the first import, from its `connection`
-         *     (PostgreSQL, ClickHouse, MySQL and MariaDB) or from a document. The password is encrypted at rest and never returned.
-         *     `400` for a ClickHouse connection with neither `tls` `VERIFIED` nor `passwordToUnverifiedServer`: ClickHouse gets the
-         *     password with every request. `400` for `trustedCertificates` that hold anything but certificates; a private key is refused
+         *     (PostgreSQL, ClickHouse, MySQL, MariaDB and Redis) or from a document. The password is encrypted at rest and never returned.
+         *     `400` for a ClickHouse or Redis connection with neither `tls` `VERIFIED` nor `passwordToUnverifiedServer`: ClickHouse gets
+         *     the password with every request and Redis with `AUTH`, as it is. `400` for `scanMaxKeys` or `scanMaxSeconds` on any engine
+         *     but Redis, or outside their bounds. `400` for `trustedCertificates` that hold anything but certificates; a private key is refused
          *     and stored nowhere.
          */
         post: operations["createDatabase"];
@@ -71,8 +72,8 @@ export interface paths {
          *     while host, port and username stay the same and `tls` does not get weaker: otherwise the password is needed
          *     again, so a stored one is never sent to a server it was not entered for, nor with less protection, nor to a server
          *     whose certificate is not checked when `passwordToUnverifiedServer` is switched on by this request. `400` for a
-         *     ClickHouse connection with neither `tls` `VERIFIED` nor `passwordToUnverifiedServer`: ClickHouse gets the password
-         *     with every request; except that a connection stored exactly so (the same `tls`, no word, from before the word existed)
+         *     ClickHouse or Redis connection with neither `tls` `VERIFIED` nor `passwordToUnverifiedServer`: ClickHouse gets the password
+         *     with every request and Redis with `AUTH`; except that a ClickHouse connection stored exactly so (the same `tls`, no word, from before the word existed)
          *     may be saved as it is, and is not connected to. `passwordToUnverifiedServer` is stored as `false` where it means nothing:
          *     with `VERIFIED`, and for MySQL and MariaDB with `DISABLED`. `trustedCertificates` is another thing that has to be
          *     entered with the password again when it would let the stored password reach a server it could not reach before: a
@@ -1647,16 +1648,31 @@ export interface components {
             /** @description A host name or an IP address. */
             host: string;
             port: number;
+            /** @description The database to read. Redis has none to name (its logical databases are the `schemas`): send `0`, anything else is `400`. */
             databaseName: string;
-            /** @description For ClickHouse without a colon, which HTTP Basic ends the name at. */
+            /**
+             * @description For ClickHouse without a colon, which HTTP Basic ends the name at. For Redis the ACL user, and `default` for the
+             *     server's default user, which is the one a plain `requirepass` signs in.
+             */
             username: string;
             /** @description Required on create. On update, absent keeps the stored one (see the operation). */
             password?: string | null;
             tls: components["schemas"]["TlsMode"];
-            /** @description The schemas to import; empty means every schema that is not the engine's own. */
+            /**
+             * @description The schemas to import; empty means every schema that is not the engine's own. For Redis the logical databases, by their
+             *     names `db0`, `db1`, ... (`400` for another name); empty means every one that has keys, and `db0` of a Redis with none. A named
+             *     database that has no keys is there with no tables.
+             */
             schemas?: string[];
             /** @description Absent, imports are only started by hand. */
             schedule?: components["schemas"]["ImportScheduleRequest"] | null;
+            /**
+             * @description Redis only (`400` for another engine). The most keys one import scans, over all the logical databases of the connection;
+             *     absent means 100,000. An import that stops at it, or at `scanMaxSeconds`, says it was `sampled`.
+             */
+            scanMaxKeys?: number | null;
+            /** @description Redis only (`400` for another engine). The most seconds one import scans keys for; absent means 60. */
+            scanMaxSeconds?: number | null;
             /**
              * @description An administrator's word that the password may be handed over to a server whose certificate was not checked: one
              *     reached without TLS or with `tls` `REQUIRED`. Without it such a server only gets a proof that the password is known;
@@ -1766,6 +1782,10 @@ export interface components {
              *     The connection cannot be used until the certificates are entered again, which also needs the password.
              */
             trustedCertificatesUnreadable: boolean;
+            /** @description See `DatabaseConnectionRequest`. What was set, null where none was: for Redis an import is then held to the default (100,000 keys); null for every other engine. */
+            scanMaxKeys: number | null;
+            /** @description See `DatabaseConnectionRequest`. What was set, null where none was: for Redis an import is then held to the default (60 seconds); null for every other engine. */
+            scanMaxSeconds: number | null;
         };
         TrustedCertificate: {
             /** @description The certificate as Hypatia stores it; send it back to keep it. */
@@ -1845,6 +1865,13 @@ export interface components {
             /** @description Foreign keys (per column) and view dependencies. */
             linksAdded: number;
             linksRemoved: number;
+            /**
+             * @description The import stopped before it had seen everything: a Redis scan reached `scanMaxKeys` or `scanMaxSeconds`, or the weight of
+             *     the key names it may hold (20 MiB), or the keys had more shapes than patterns may be made of (they are then `{x}`). What it
+             *     did not see is not taken for gone, so a key pattern it missed stays active, and the row estimates of the patterns
+             *     are scaled up from what it saw.
+             */
+            sampled: boolean;
         };
         SyncRunResponse: {
             /** Format: int32 */

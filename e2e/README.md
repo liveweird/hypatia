@@ -27,6 +27,12 @@ node --test scripts/backup-restore/*.test.mjs
   PostgreSQL (through `docker compose exec`) and, per journey, a schema of its own from `fixtures/shop.sql` under a unique name.
   The app reaches it at the Compose-internal host `postgres`. Every journey drops its schema and deletes its catalogued database
   in `finally`, so a run does not depend on the leftovers of another.
+- **The Redis.** `redis.spec.ts` catalogues a Redis. It is one more service of the stack's own Compose project, `redis` in
+  `compose.redis.yaml` (an e2e-only overlay: no published port, no volume, a throwaway password, the image of the server tests' Redis by
+  digest). `global-setup.ts` starts it next to whatever stack answers (`startRedisSource` in `stack.ts`, `docker compose -f
+  docker-compose.yaml -f e2e/compose.redis.yaml up -d --wait redis`), the journey fills a logical database of its own through
+  `docker compose exec` (`seedRedis`) and flushes it in `finally`, and the app reaches it at the Compose-internal host `redis`. A stack
+  the suite starts takes it down with everything else; for one that was already running the teardown removes only this service.
 - **Mailpit** at `E2E_MAILPIT_URL` (default `http://localhost:8032`) holds the password-reset and MFA mail the journeys read.
 - `E2E_WORKERS` (default 4) sets how many spec files run in parallel. `CI` turns on two retries and fails a flaky test anyway.
 - **SSO.** `sso.spec.ts` needs the stub identity provider: start the stack with the overlay, from the repository root,
@@ -44,8 +50,8 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 ## Rules for a spec
 
 - **One file, one journey owner.** Files run in parallel, tests inside a file in order. A file owns exactly what its scenario's
-  **Owns** line lists: throwaway databases named `e2e-<topic>-…`, a source schema of its own, throwaway users and keys, all
-  removed at the end. Never assert shared state absolutely (the seed admin, the seeded classifications, workspace-wide
+  **Owns** line lists: throwaway databases named `e2e-<topic>-…`, a source schema of its own (or a logical database of the Redis),
+  throwaway users and keys, all removed at the end. Never assert shared state absolutely (the seed admin, the seeded classifications, workspace-wide
   counts); scope a query or list to the journey's own database.
 - **Locators by role and label**, the English labels of `web/src/locales/en`. A Mantine dialog is entered with `readyDialog` /
   `readyFormDialog` (it waits for the entrance transition); no sleeps, no click retries, no disabled animations.
@@ -73,6 +79,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`responsive-layout.spec.ts`](scenarios/responsive-layout.md): lists, tree, graph and query editor stay usable at 390 px; every page fits a phone and passes axe there, in both languages.
 - [`query-account-boundary.spec.ts`](scenarios/query-account-boundary.md): a private saved query stays with its author, a public one is read-only for others.
 - [`databases.spec.ts`](scenarios/databases.md): add a PostgreSQL database, test, preview and import; rename and drop a column and re-import; read-only for non-admins; a Redis by schema document; a scheduled import at a chosen time and its email; an administrator adds a server's certificate to a connection and sees whom it trusts.
+- [`redis.spec.ts`](scenarios/redis.md): an administrator adds a Redis (ACL user, logical databases, scan limits, the word for an unverified server), imports key patterns and a hash's field names, sees a cut-short scan called sampled, and no key name reaches a page.
 - [`explorer-and-lists.spec.ts`](scenarios/explorer-and-lists.md): the tree and its search, list filters that survive a reload, bulk classification.
 - [`asset-page.spec.ts`](scenarios/asset-page.md): description, origin, classifications and inheritance; lineage and duplicate links; history; edit conflicts; unsaved text.
 - [`graph.spec.ts`](scenarios/graph.md): levels, filters, focus and depth, following a node to its page.

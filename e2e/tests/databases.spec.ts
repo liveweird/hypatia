@@ -240,8 +240,9 @@ test("a database without a connection takes its schema from a document, here the
     const form = await readyFormDialog(page, "New database");
     await form.getByRole("textbox", { name: "Name", exact: true }).fill(name);
     await pickOption(page, form.getByRole("combobox", { name: "Engine" }), "Redis");
-    // No connection fields: Redis is described in a document.
-    await expect(form.getByText("Redis is not read over a connection.")).toBeVisible();
+    // A Redis is read over a connection too; this one is described in a document, so the connection is switched off.
+    await form.getByRole("switch", { name: "Read the schema over a connection" }).uncheck();
+    await expect(form.getByRole("textbox", { name: "Host" })).toHaveCount(0);
     const [created] = await Promise.all([
       waitForApi(page, { method: "POST", path: "/api/v1/databases" }),
       form.getByRole("button", { name: "Create", exact: true }).click(),

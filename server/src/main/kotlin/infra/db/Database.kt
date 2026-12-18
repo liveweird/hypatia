@@ -28,6 +28,7 @@ import ch.nokillswit.catalog.OverviewServiceKey
 import ch.nokillswit.connectors.ClickHouseConnector
 import ch.nokillswit.connectors.MySqlConnector
 import ch.nokillswit.connectors.PostgresConnector
+import ch.nokillswit.connectors.RedisConnector
 import ch.nokillswit.infra.crypto.FieldCipherKey
 import ch.nokillswit.integration.IntegrationClientService
 import ch.nokillswit.integration.IntegrationClientServiceKey
@@ -316,8 +317,10 @@ suspend fun Application.configureDatabase() {
 private fun Application.publishCatalog(database: R2dbcDatabase) {
     val databases = DatabaseService(database, attributes[FieldCipherKey])
     val queries = QueryService(database)
-    val connectors =
-        listOf(PostgresConnector(), ClickHouseConnector(), MySqlConnector(DatabaseEngine.MYSQL), MySqlConnector(DatabaseEngine.MARIADB))
+    val connectors = listOf(
+        PostgresConnector(), ClickHouseConnector(), MySqlConnector(DatabaseEngine.MYSQL), MySqlConnector(DatabaseEngine.MARIADB),
+        RedisConnector(),
+    )
     val sync = SyncService(database, databases, connectors.associateBy { it.engine })
     monitor.subscribe(ApplicationStopping) { sync.close() }
     attributes.put(DatabaseServiceKey, databases)

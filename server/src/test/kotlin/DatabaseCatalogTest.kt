@@ -327,7 +327,7 @@ class DatabaseCatalogTest {
         val name = freshName("v")
         refused(DatabaseRequest(" ", DatabaseEngine.POSTGRESQL), "name")
         refused(DatabaseRequest("x".repeat(101), DatabaseEngine.POSTGRESQL), "name must be between 1 and 100")
-        refused(DatabaseRequest(name, DatabaseEngine.REDIS, connection), "has no connection")
+        refused(DatabaseRequest(name, DatabaseEngine.MONGODB, connection), "has no connection")
         refused(DatabaseRequest(name, DatabaseEngine.POSTGRESQL, connection.copy(password = null)), "password is required")
         refused(DatabaseRequest(name, DatabaseEngine.POSTGRESQL, connection.copy(password = "")), "password is required")
         refused(DatabaseRequest(name, DatabaseEngine.POSTGRESQL, connection.copy(host = "not a host!")), "host must be")

@@ -37,6 +37,67 @@ describe("Database page", () => {
     expect(screen.getByRole("combobox", { name: "Rows per page" })).toHaveValue("10 / page");
   });
 
+  test("a Redis shows its ACL user, its logical databases and what an import is held to, and no database name", async () => {
+    const stored = database();
+    const redis = {
+      ...stored,
+      engine: "REDIS" as const,
+      connection: { ...stored.connection!, port: 6379, databaseName: "0", username: "default", schemas: [], scanMaxKeys: null, scanMaxSeconds: null },
+    };
+    vi.stubGlobal("fetch", mockFetch(routes([], redis)));
+    renderPage();
+    expect(await screen.findByText("ACL user")).toBeInTheDocument();
+    expect(screen.getByText("default")).toBeInTheDocument();
+    expect(screen.queryByText("Database name")).not.toBeInTheDocument();
+    expect(screen.getByText("Logical databases to import")).toBeInTheDocument();
+    expect(screen.getByText("Every logical database that has keys")).toBeInTheDocument();
+    expect(screen.getByText("Most keys per import")).toBeInTheDocument();
+    expect(screen.getByText("100,000 (default)")).toBeInTheDocument();
+    expect(screen.getByText("Most seconds per import")).toBeInTheDocument();
+    expect(screen.getByText("60 s (default)")).toBeInTheDocument();
+  });
+
+  test("a Redis whose limits were set shows them as they are, not as the default", async () => {
+    const stored = database();
+    const redis = { ...stored, engine: "REDIS" as const, connection: { ...stored.connection!, databaseName: "0", schemas: ["db1"], scanMaxKeys: 5000, scanMaxSeconds: 30 } };
+    vi.stubGlobal("fetch", mockFetch(routes([], redis)));
+    renderPage();
+    expect(await screen.findByText("5,000")).toBeInTheDocument();
+    expect(screen.getByText("30 s")).toBeInTheDocument();
+    expect(screen.queryByText(/\(default\)/)).not.toBeInTheDocument();
+  });
+
+  test("another engine has no scan limits to show", async () => {
+    vi.stubGlobal("fetch", mockFetch(routes()));
+    renderPage();
+    await screen.findByText("hypatia_ro");
+    expect(screen.queryByText("Most keys per import")).not.toBeInTheDocument();
+    expect(screen.queryByText("Most seconds per import")).not.toBeInTheDocument();
+  });
+
+  test("an import that stopped at its limit says so in the history and in its own view, and what it left", async () => {
+    const stopped = syncRun({ id: 12, summary: { ...syncRun().summary, sampled: true } });
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(routes([{ match: "/api/v1/databases/1/sync-runs/12", respond: { status: 200, body: { run: stopped, changes: [], changesTotal: 0 } } }], database(), [stopped])),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    const history = await screen.findByRole("table", { name: "Import history" });
+    expect(within(history).getByText("Sampled")).toBeInTheDocument();
+    await user.click(within(history).getByRole("button", { name: /^Details of import 12/ }));
+    const drawer = await screen.findByRole("dialog", { name: "Import" });
+    expect(await within(drawer).findByText("The scan stopped early")).toBeInTheDocument();
+    expect(within(drawer).getByText(/What it did not reach was kept as it was/)).toBeInTheDocument();
+  });
+
+  test("an import that saw everything says nothing of stopping", async () => {
+    vi.stubGlobal("fetch", mockFetch(routes()));
+    renderPage();
+    const history = await screen.findByRole("table", { name: "Import history" });
+    expect(within(history).queryByText("Sampled")).not.toBeInTheDocument();
+  });
+
   test("shows when the next import runs and which imports were scheduled", async () => {
     const stored = database();
     const schedule = { everyHours: 24, mail: true, setByName: "Bob", nextAt: Date.UTC(2026, 11, 17, 9), timeZone: "UTC" };

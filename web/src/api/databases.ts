@@ -19,7 +19,7 @@ export type SyncChange = Schemas["SyncChange"];
 export type SchemaDocumentRequest = Schemas["SchemaDocumentRequest"];
 
 /** The engines Hypatia can read over a connection; the others arrive as a schema document. */
-export const CONNECTABLE_ENGINES: ReadonlyArray<DatabaseEngine> = ["POSTGRESQL", "CLICKHOUSE", "MYSQL", "MARIADB"];
+export const CONNECTABLE_ENGINES: ReadonlyArray<DatabaseEngine> = ["POSTGRESQL", "CLICKHOUSE", "REDIS", "MYSQL", "MARIADB"];
 
 export const DATABASE_ENGINES: ReadonlyArray<DatabaseEngine> = [
   "POSTGRESQL",

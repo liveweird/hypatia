@@ -3,10 +3,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BASE_URL } from "./playwright.config";
-import { COMPOSE_FILE, ensureSourceDatabase, PROJECT, REPO_ROOT } from "./stack";
+import { COMPOSE_FILE, ensureSourceDatabase, PROJECT, redisSourceRunning, REPO_ROOT, startRedisSource } from "./stack";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const STARTED_MARKER = resolve(here, ".playwright", "stack-started");
+/** The suite added the Redis service to a stack it did not start, so it takes only that service away again. */
+export const REDIS_MARKER = resolve(here, ".playwright", "redis-started");
 
 async function responds(url: string): Promise<boolean> {
   try {
@@ -57,5 +59,16 @@ export default async function globalSetup(): Promise<void> {
       `[e2e] Cannot reach the PostgreSQL service of Compose project "${PROJECT}" (set E2E_COMPOSE_PROJECT to the ` +
         `project the running stack belongs to): ${(error as Error).message}`,
     );
+  }
+  // The Redis the journeys catalogue: a service of its own beside the PostgreSQL, in the same project and network.
+  try {
+    if (!redisSourceRunning()) {
+      // The marker comes first: a run that is interrupted between the start and the end of this call still takes the service away.
+      mkdirSync(dirname(REDIS_MARKER), { recursive: true });
+      writeFileSync(REDIS_MARKER, "started-by-e2e");
+    }
+    startRedisSource();
+  } catch (error) {
+    throw new Error(`[e2e] Cannot start the Redis service of Compose project "${PROJECT}": ${(error as Error).message}`);
   }
 }

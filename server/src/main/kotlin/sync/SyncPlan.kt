@@ -11,6 +11,7 @@ import ch.nokillswit.catalog.countOf
 import ch.nokillswit.connectors.KeySnapshot
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
+import ch.nokillswit.connectors.Unseen
 import ch.nokillswit.infra.db.FieldChange
 import ch.nokillswit.infra.db.Leaf
 import ch.nokillswit.infra.db.changeFor
@@ -89,13 +90,15 @@ internal fun planSync(
     complete: Boolean,
     engine: DatabaseEngine,
     brings: ImportContent,
-): SyncPlan = SyncPlanner(stored, complete, engine, brings).plan(schemas)
+    unseen: Unseen = Unseen.REMOVE,
+): SyncPlan = SyncPlanner(stored, complete, engine, brings, unseen).plan(schemas)
 
 private class SyncPlanner(
     private val stored: StoredCatalog,
     private val complete: Boolean,
     private val engine: DatabaseEngine,
     private val brings: ImportContent,
+    private val unseen: Unseen,
 ) {
     private val plan = SyncPlan()
 
@@ -136,8 +139,15 @@ private class SyncPlanner(
     private fun String.sameAs(other: String?): Boolean = other != null && trim() == other.trim()
 
     private fun planChildren(parent: Node) {
-        matcher.goneUnder(parent.id).filter { complete || it.kind != AssetKind.SCHEMA }.forEach(::remove)
+        matcher.goneUnder(parent.id).filter { complete || it.kind != AssetKind.SCHEMA }.filter(::mayBeGone).forEach(::remove)
         parent.children.forEach(::visit)
+    }
+
+    /** What an import that only sampled does not see is not gone: a column of a sample, and when it stopped early, a table as well. */
+    private fun mayBeGone(asset: StoredAsset): Boolean = when (unseen) {
+        Unseen.REMOVE -> true
+        Unseen.KEEP_COLUMNS -> asset.kind != AssetKind.COLUMN
+        Unseen.KEEP_ALL -> asset.kind != AssetKind.COLUMN && asset.kind != AssetKind.TABLE
     }
 
     private fun visit(node: Node) {

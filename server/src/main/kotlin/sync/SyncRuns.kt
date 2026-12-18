@@ -49,6 +49,8 @@ data class SyncSummary(
     val changed: AssetCounts = AssetCounts(),
     val linksAdded: Int = 0,
     val linksRemoved: Int = 0,
+    /** The import stopped before it had seen everything (a Redis scan that hit its limit), so what it did not see is not taken for gone. */
+    val sampled: Boolean = false,
 )
 
 /** One line of what an import found different. [details] speaks the vocabulary of the asset history. */

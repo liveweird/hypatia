@@ -1,6 +1,7 @@
 package ch.nokillswit.catalog
 
 import ch.nokillswit.connectors.CertificatesRefused
+import ch.nokillswit.connectors.RedisScan
 import ch.nokillswit.connectors.isAuthority
 import ch.nokillswit.connectors.isHostSyntax
 import ch.nokillswit.connectors.isSelfSigned
@@ -30,7 +31,10 @@ private const val MAX_DISTINGUISHED_NAME = 500
 
 /** The engines with a connector (`connectors/`); the others are imported from a document. */
 val CONNECTABLE_ENGINES: Set<DatabaseEngine> =
-    setOf(DatabaseEngine.POSTGRESQL, DatabaseEngine.CLICKHOUSE, DatabaseEngine.MYSQL, DatabaseEngine.MARIADB)
+    setOf(DatabaseEngine.POSTGRESQL, DatabaseEngine.CLICKHOUSE, DatabaseEngine.MYSQL, DatabaseEngine.MARIADB, DatabaseEngine.REDIS)
+
+/** The engines that are given the password as it is with every connection (HTTP Basic, AUTH), whatever they are asked for. */
+private val PASSWORD_AS_IT_IS = setOf(DatabaseEngine.CLICKHOUSE, DatabaseEngine.REDIS)
 
 /**
  * An import every [everyHours] from [nextAt] (epoch milliseconds; absent: one interval from now for a new schedule or a new
@@ -75,6 +79,9 @@ data class DatabaseConnectionRequest(
      * canonical by [sanitized] and stored as none unless `tls` is `VERIFIED`. Public data, but never echoed back in a refusal.
      */
     val trustedCertificates: String? = null,
+    /** Redis only: the most keys one import scans (absent: 100,000), and the most seconds it scans for (absent: 60). */
+    val scanMaxKeys: Int? = null,
+    val scanMaxSeconds: Int? = null,
 ) {
     // The generated toString would print the password into whatever logs the request.
     override fun toString(): String = "DatabaseConnectionRequest(***)"
@@ -102,6 +109,9 @@ data class DatabaseConnection(
      * have trust of its own must not be taken for one that has not). They have to be entered again.
      */
     val trustedCertificatesUnreadable: Boolean,
+    /** Redis only: what was set, null where none was (the default then holds: 100,000 keys, 60 seconds); null for every other engine. */
+    val scanMaxKeys: Int?,
+    val scanMaxSeconds: Int?,
 )
 
 /** A certificate stored with a connection, as shown to an administrator. [pem] is what is sent back to keep it. */
@@ -237,17 +247,22 @@ private fun permissionMeansSomething(engine: DatabaseEngine, tls: TlsMode) =
     tls != TlsMode.VERIFIED && !(tls == TlsMode.DISABLED && engine in setOf(DatabaseEngine.MYSQL, DatabaseEngine.MARIADB))
 
 /**
- * Whether [connection] is one a ClickHouse cannot have: it is given the password with every request, so it needs a checked
- * certificate or the administrator's word.
+ * Whether [engine] is given the password as it is, which ClickHouse is with every request and Redis with `AUTH`, and [this] connection
+ * would send it to a server nobody vouched for without the administrator's word.
  */
-internal fun DatabaseConnectionRequest.leavesClickHouseUnguarded() = tls != TlsMode.VERIFIED && !passwordToUnverifiedServer
+internal fun DatabaseConnectionRequest.leavesPasswordUnguarded(engine: DatabaseEngine) =
+    engine in PASSWORD_AS_IT_IS && tls != TlsMode.VERIFIED && !passwordToUnverifiedServer
 
-internal fun clickHouseNeedsGuard(): Nothing = throw BadRequestException(
-    "ClickHouse is given the password with every request: choose tls VERIFIED, or allow sending it to an unverified server",
+internal fun passwordNeedsGuard(engine: DatabaseEngine): Nothing = throw BadRequestException(
+    if (engine == DatabaseEngine.REDIS) {
+        "Redis is given the password as it is, by AUTH: choose tls VERIFIED, or allow sending it to an unverified server"
+    } else {
+        "ClickHouse is given the password with every request: choose tls VERIFIED, or allow sending it to an unverified server"
+    },
 )
 
-/** [checkClickHouse] is false where the caller has the stored connection to compare with (an update, which may leave one as it is). */
-fun validateDatabase(request: DatabaseRequest, checkClickHouse: Boolean = true) {
+/** [checkGuard] is false where the caller has the stored connection to compare with (an update, which may leave one as it is). */
+fun validateDatabase(request: DatabaseRequest, checkGuard: Boolean = true) {
     requireLength(request.name, "name", MAX_NAME_LENGTH)
     val connection = request.connection ?: return
     if (request.engine !in CONNECTABLE_ENGINES) {
@@ -258,15 +273,44 @@ fun validateDatabase(request: DatabaseRequest, checkClickHouse: Boolean = true) 
     if (connection.port !in 1..MAX_PORT) throw BadRequestException("port must be between 1 and $MAX_PORT")
     requireLength(connection.databaseName, "databaseName", MAX_CONNECTION_FIELD_LENGTH)
     requireLength(connection.username, "username", MAX_CONNECTION_FIELD_LENGTH)
+    if (request.engine == DatabaseEngine.REDIS) validateRedisNames(connection)
     if (request.engine == DatabaseEngine.CLICKHOUSE && ':' in connection.username) {
         throw BadRequestException("username must not contain a colon: HTTP Basic, which ClickHouse is read over, ends the name there")
     }
-    if (checkClickHouse && request.engine == DatabaseEngine.CLICKHOUSE && connection.leavesClickHouseUnguarded()) clickHouseNeedsGuard()
+    if (checkGuard && connection.leavesPasswordUnguarded(request.engine)) passwordNeedsGuard(request.engine)
+    validateScanLimits(request.engine, connection)
     validatePassword(connection.password)
     if (connection.schemas.size > MAX_SCHEMAS) throw BadRequestException("schemas must contain at most $MAX_SCHEMAS names")
     connection.schemas.forEach { requireLength(it, "schemas", MAX_SCHEMA_NAME_LENGTH) }
     requireNoDuplicates(connection.schemas, "schemas must not repeat a name")
     connection.schedule?.let(::validateSchedule)
+}
+
+private val REDIS_SCHEMA = Regex("db(0|[1-9][0-9]{0,4})")
+
+/** A Redis has no database name to give (its logical databases are chosen in `schemas`) and its schemas are `db` and an index. */
+private fun validateRedisNames(connection: DatabaseConnectionRequest) {
+    if (connection.databaseName != "0") {
+        throw BadRequestException("databaseName must be 0 for Redis: choose its logical databases in schemas, as db0, db1, ...")
+    }
+    if (!connection.schemas.all { REDIS_SCHEMA.matches(it) }) {
+        throw BadRequestException("schemas of a Redis must be db and a number, such as db0")
+    }
+}
+
+private fun validateScanLimits(engine: DatabaseEngine, connection: DatabaseConnectionRequest) {
+    if (engine != DatabaseEngine.REDIS) {
+        if (connection.scanMaxKeys != null || connection.scanMaxSeconds != null) {
+            throw BadRequestException("scanMaxKeys and scanMaxSeconds are for a Redis connection only")
+        }
+        return
+    }
+    connection.scanMaxKeys?.let {
+        if (it !in 1..RedisScan.MAX_KEYS) throw BadRequestException("scanMaxKeys must be between 1 and ${RedisScan.MAX_KEYS}")
+    }
+    connection.scanMaxSeconds?.let {
+        if (it !in 1..RedisScan.MAX_SECONDS) throw BadRequestException("scanMaxSeconds must be between 1 and ${RedisScan.MAX_SECONDS}")
+    }
 }
 
 private fun validateSchedule(schedule: ImportScheduleRequest) {

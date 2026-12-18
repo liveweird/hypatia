@@ -11,12 +11,10 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.Proxy
 import java.security.SecureRandom
-import java.security.cert.X509Certificate
 import java.time.Duration
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLPeerUnverifiedException
-import javax.net.ssl.X509TrustManager
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -99,15 +97,6 @@ class ClickHouseConnector : SchemaConnector {
             TlsMode.DISABLED -> Unit
         }
         return builder.build()
-    }
-
-    /** [TlsMode.REQUIRED] is "encrypt, do not check": the administrator's explicit choice for a server with its own certificate. */
-    private object UncheckedCertificates : X509TrustManager {
-        override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String) = Unit
-
-        override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) = Unit
-
-        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }
 
     private companion object {

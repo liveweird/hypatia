@@ -107,6 +107,11 @@ function RunBody({ detail }: { detail: SyncRunDetail }) {
           {run.problemDetail && <Text size="sm">{run.problemDetail}</Text>}
         </Alert>
       )}
+      {run.status === "SUCCEEDED" && run.summary.sampled && (
+        <Alert color="orange" variant="light" title={t("databases.run.sampled")}>
+          {t("databases.run.sampledBody")}
+        </Alert>
+      )}
       {run.preview && run.status !== "FAILED" && (
         <Text size="sm" c="dimmed">
           {t("databases.run.previewNote")}

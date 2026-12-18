@@ -13,6 +13,8 @@ import { lockfiles } from "./repoLockfiles.js";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const composeSource = readFileSync(resolve(repoRoot, "docker-compose.yaml"), "utf8");
 const ssoOverlaySource = readFileSync(resolve(repoRoot, "e2e/compose.sso.yaml"), "utf8");
+const redisOverlaySource = readFileSync(resolve(repoRoot, "e2e/compose.redis.yaml"), "utf8");
+const e2eStackSource = readFileSync(resolve(repoRoot, "e2e/stack.ts"), "utf8");
 const ciSource = readFileSync(resolve(repoRoot, ".github/workflows/ci.yml"), "utf8");
 const imageCheckPath = resolve(repoRoot, ".github/scripts/image-check.sh");
 const imageCheckSource = readFileSync(imageCheckPath, "utf8");
@@ -330,14 +332,16 @@ describe("deployment and verification safety defaults", () => {
     const workflow = parse(e2eSource);
     expect(workflow.on).toHaveProperty("workflow_call");
     const steps = workflow.jobs.e2e.steps ?? [];
-    // Every compose call carries the SSO overlay pair, so the stub identity provider is started, logged and removed too.
+    // Every compose call carries the SSO overlay pair, so the stub identity provider is started, logged and removed too. The suite's
+    // setup adds the Redis service of the e2e overlay to the project, so what reads or removes the project names that file as well.
     const files = "-f docker-compose.yaml -f e2e/compose.sso.yaml";
+    const allFiles = `${files} -f e2e/compose.redis.yaml`;
     expect(steps.some((step) => step.run === `docker compose -p hypatia-ci ${files} up -d --build`)).toBe(true);
     const cleanup = steps.find((step) => step.run?.includes("down --volumes"));
     expect(cleanup?.if).toBe("${{ always() }}");
-    expect(cleanup?.run).toBe(`docker compose -p hypatia-ci ${files} down --volumes --remove-orphans`);
+    expect(cleanup?.run).toBe(`docker compose -p hypatia-ci ${allFiles} down --volumes --remove-orphans`);
     const logs = steps.find((step) => step.run?.includes("logs --no-color"));
-    expect(logs?.run).toBe(`docker compose -p hypatia-ci ${files} logs --no-color > e2e/stack.log`);
+    expect(logs?.run).toBe(`docker compose -p hypatia-ci ${allFiles} logs --no-color > e2e/stack.log`);
     const wait = steps.find((step) => step.run?.includes("/readyz"));
     expect(wait?.run).toContain("http://localhost:18090/healthz");
     expect(steps.some((step) => step.run?.includes("npm run typecheck && npm run check:scenarios"))).toBe(true);
@@ -370,6 +374,23 @@ describe("deployment and verification safety defaults", () => {
     expect(overlay.services["stub-idp"].healthcheck.test.join(" ")).toContain("http://127.0.0.1:");
     // The overlay relies on the base file running the app in development mode (the only mode accepting an http issuer).
     expect(parse(composeSource).services.app.environment.KTOR_DEVELOPMENT).toBe("true");
+  });
+
+  it("keeps the e2e Redis to one service of its own: pinned like the server tests' Redis, no name, no port, no volume, a password", () => {
+    const overlay = parse(redisOverlaySource);
+    expect(Object.keys(overlay.services)).toEqual(["redis"]);
+    const redis = overlay.services.redis;
+    // Tag AND digest (Dependabot's docker-compose ecosystem over /e2e bumps the pair), and the digest of the server tests' fixture.
+    expect(redis.image).toMatch(/^redis:[\w.-]+@sha256:[0-9a-f]{64}$/);
+    const fixture = readFileSync(resolve(repoRoot, "server/src/test/kotlin/RedisSourceFixture.kt"), "utf8");
+    expect(fixture).toContain(`"redis@${redis.image.split("@")[1]}"`);
+    // Nothing is published, named or kept: the suite seeds it through `docker compose exec`, and a name would collide between projects.
+    for (const key of ["container_name", "ports", "volumes"]) expect(redis).not.toHaveProperty(key);
+    // A password is the only way Hypatia catalogues a Redis, and the suite's constant is the one the server is started with.
+    const password = redis.command[redis.command.indexOf("--requirepass") + 1];
+    expect(password).toBeTruthy();
+    expect(e2eStackSource).toContain(`password: "${password}"`);
+    expect(redis.healthcheck.test).toContain(password);
   });
 
   it("runs the container as a non-root user", () => {

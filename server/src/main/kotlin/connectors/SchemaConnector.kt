@@ -24,7 +24,12 @@ class ConnectionTarget(
     val passwordToUnverifiedServer: Boolean = false,
     /** Who vouches for the server where [tls] is `VERIFIED`: only these, and the JVM's trust when there are none. */
     val trustedCertificates: List<X509Certificate> = emptyList(),
+    val redis: RedisSettings = RedisSettings(),
 ) {
+    val scanMaxKeys: Int get() = redis.scanMaxKeys
+    val scanMaxSeconds: Int get() = redis.scanMaxSeconds
+    val knownKeyPatterns: Map<String, Set<String>> get() = redis.knownKeyPatterns
+
     /**
      * Whether the password may be handed over as it is, which some servers ask for and ClickHouse always gets: only a server whose
      * certificate was checked is given it, unless an administrator said otherwise for this connection. Proving that one knows the
@@ -34,6 +39,16 @@ class ConnectionTarget(
 
     override fun toString(): String = "ConnectionTarget(***)"
 }
+
+/**
+ * What only a Redis import is told: the most keys it scans and the most seconds it scans for, whichever comes first, and the key
+ * patterns the catalog has, by the name of the schema (a word that is literal in one stays literal where a partial scan saw few keys).
+ */
+class RedisSettings(
+    val scanMaxKeys: Int = RedisScan.DEFAULT_KEYS,
+    val scanMaxSeconds: Int = RedisScan.DEFAULT_SECONDS,
+    val knownKeyPatterns: Map<String, Set<String>> = emptyMap(),
+)
 
 /** Why an import failed. The wire vocabulary: the driver's own text can quote the server and is never passed on. */
 enum class ConnectionProblem {
@@ -49,6 +64,40 @@ class ConnectorException(val problem: ConnectionProblem, val detail: String? = n
 /** What a connection test learns. */
 data class ServerFacts(val version: String, val schemas: List<String>)
 
+/** The limits of what one import of a Redis scans (`RedisConnector.kt`), and what an administrator may set them to. */
+object RedisScan {
+    const val DEFAULT_KEYS = 100_000
+    const val DEFAULT_SECONDS = 60
+    const val MAX_KEYS = 250_000
+    const val MAX_SECONDS = 300
+
+    /** What the field names of a few keys of each pattern may take: as long as the scan, and never more than this. */
+    const val MAX_FIELD_SECONDS = 120
+
+    /** Time for the sign-in, the handshake and the answers that are already on their way once the work has used its time. */
+    const val SLACK_SECONDS = 30
+
+    fun fieldSeconds(scanMaxSeconds: Int): Int = minOf(scanMaxSeconds, MAX_FIELD_SECONDS)
+
+    /** What one import may take in all, whatever the server does; the longest of them is under the import's own timeout. */
+    fun hardSeconds(scanMaxSeconds: Int): Long = scanMaxSeconds.toLong() + fieldSeconds(scanMaxSeconds) + SLACK_SECONDS
+}
+
+/** What an import does with what it did not see this time. */
+enum class Unseen {
+    /** It saw everything, so what it did not see is gone. */
+    REMOVE,
+
+    /** The columns are only the ones in a sample: one that was not seen this time is not gone. */
+    KEEP_COLUMNS,
+
+    /** It stopped before it had seen everything, so no table, and no column, that it did not see is gone. */
+    KEEP_ALL,
+}
+
+/** What a connector read: the schemas, and whether it [sampled] (stopped early) and so what [unseen] may be taken to say. */
+class ConnectorRead(val schemas: List<SchemaSnapshot>, val sampled: Boolean = false, val unseen: Unseen = Unseen.REMOVE)
+
 /**
  * Reads the STRUCTURE of a live database from its system catalog. An implementation never issues a statement that touches a
  * user's table, opens the session read-only and bounds connecting, every statement and the size of what it returns. Both calls block
@@ -60,6 +109,9 @@ interface SchemaConnector {
     fun test(target: ConnectionTarget): ServerFacts
 
     fun read(target: ConnectionTarget): List<SchemaSnapshot>
+
+    /** What an import is made from. A connector that can stop early, and so say less than it might, overrides it. */
+    fun import(target: ConnectionTarget): ConnectorRead = ConnectorRead(read(target))
 }
 
 /** The most one database may hold; beyond it an import is refused as a whole, never silently cut. */

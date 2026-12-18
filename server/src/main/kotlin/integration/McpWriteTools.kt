@@ -285,8 +285,9 @@ private fun Server.addRemoveLink(context: McpToolContext, services: IntegrationS
 
 private fun Server.addImportSchema(context: McpToolContext, services: IntegrationServices) = addTool(
     name = "import_schema",
-    description = "Import the structure of a database Hypatia cannot connect to: Redis key patterns, or a schema you read from " +
-        "migrations or code. Creates the database when it is new. Structure only: never send rows, values or samples. " +
+    description = "Import the structure of a database that has no connection in Hypatia: an engine it cannot connect to, " +
+        "or a schema you read from migrations or code (for Redis, key patterns). Creates the database when it is new. " +
+        "Structure only: never send rows, values or samples. " +
         "Set preview to see what would change. A database that is imported over its connection is refused. $IMPORT_HELP",
     inputSchema = objectSchema(
         mapOf(

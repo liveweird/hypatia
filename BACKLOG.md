@@ -13,8 +13,14 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Importing
 
-- [new] **Redis connector.** Derive key patterns and types by scanning keys. Keys can hold personal data, so it needs a decision on what may be
-  read and kept. Until then Redis comes in as a document.
+- [new] **Redis Cluster and Sentinel.** The connector reads one standalone server and says so when `INFO` reports another mode. A cluster
+  needs `SCAN` on every primary and follows `MOVED`.
+- [new] **Redis without a password.** The connector needs one, because `AUTH` is the only thing that gets the connection checked. A Redis
+  on a private network with no `requirepass` cannot be catalogued yet.
+- [new] **Field names of Redis streams.** Only hashes and RedisJSON documents have columns. A stream's field names need `XRANGE`, which
+  returns values with them.
+- [new] **Redis: known words only from connection imports.** On a scan that stops early a word the catalog already has stays
+  literal; that should count only patterns a connection import made, not ones entered from a document, so guesses reveal nothing.
 - [new] **More connectors**: SQL Server, Oracle, MongoDB.
 - [new] **Column lineage of ClickHouse views.** They bring lineage between tables only: ClickHouse returns a view's query as it was
   typed, so reading its columns takes a real SQL parser.

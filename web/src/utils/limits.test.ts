@@ -15,6 +15,8 @@ import {
   CONNECTION_FIELD_MAX,
   CONNECTION_PASSWORD_MAX,
   DATABASE_NAME_MAX,
+  SCAN_MAX_KEYS,
+  SCAN_MAX_SECONDS,
   INTEGRATION_CLIENT_NAME_MAX,
   LINK_NOTE_MAX,
   ORIGIN_NOTE_MAX,
@@ -90,6 +92,8 @@ const LIMITS: ReadonlyArray<readonly [name: string, web: number, contractPaths: 
     [field("DatabaseConnectionRequest", "host"), field("DatabaseConnectionRequest", "databaseName"), field("DatabaseConnectionRequest", "username")],
   ],
   ["CONNECTION_PASSWORD_MAX", CONNECTION_PASSWORD_MAX, [field("DatabaseConnectionRequest", "password")]],
+  ["SCAN_MAX_KEYS", SCAN_MAX_KEYS, [field("DatabaseConnectionRequest", "scanMaxKeys", "maximum")]],
+  ["SCAN_MAX_SECONDS", SCAN_MAX_SECONDS, [field("DatabaseConnectionRequest", "scanMaxSeconds", "maximum")]],
   ["INTEGRATION_CLIENT_NAME_MAX", INTEGRATION_CLIENT_NAME_MAX, [field("IntegrationClientRequest", "name")]],
 ];
 

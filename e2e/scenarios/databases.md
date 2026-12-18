@@ -50,7 +50,7 @@
 
 ## Scenario: a database without a connection takes its schema from a document, here the key patterns of a Redis
 
-1. The administrator creates a database with the engine **Redis**.
+1. The administrator creates a database with the engine **Redis** and switches off **Read the schema over a connection**.
    - *Expected*: the form has no connection fields; the database page says it has no connection and offers no
      **Import now**.
 2. They open **Import a schema document** and type something that is not JSON.

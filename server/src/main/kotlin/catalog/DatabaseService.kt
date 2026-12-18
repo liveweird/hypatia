@@ -3,6 +3,8 @@ package ch.nokillswit.catalog
 import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.TypedConflictException
 import ch.nokillswit.connectors.ConnectionTarget
+import ch.nokillswit.connectors.RedisScan
+import ch.nokillswit.connectors.RedisSettings
 import ch.nokillswit.infra.crypto.FieldCipher
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.FieldChange
@@ -192,11 +194,11 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
 
     /** As [update], and says what changed about how the password is protected; null when there is no such database. */
     suspend fun replace(id: UInt, request: DatabaseRequest, actingUserId: UInt): ProtectionChange? {
-        validateDatabase(request, checkClickHouse = false)
+        validateDatabase(request, checkGuard = false)
         return suspendTransaction(database) {
             val stored = lock(id) ?: return@suspendTransaction null
             if (stored[Databases.engine] != request.engine) throw BadRequestException("The engine of a database cannot change")
-            request.connection?.let { requireClickHouseGuarded(request.engine, it, stored) }
+            request.connection?.let { requirePasswordGuarded(request.engine, it, stored) }
             val passwordEnc = request.connection?.let { passwordFor(it, stored) }
             val scheduledBy = administrators(listOfNotNull(stored[Databases.importSetBy]?.value)).keys.singleOrNull()
             val schedule = request.connection?.schedule
@@ -222,12 +224,12 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
     /**
      * A ClickHouse connection that was made before the word existed may stay as it is (renamed, its schedule changed): it is not
      * connected to until somebody decides, and refusing to save it would leave it in a state nobody can edit. Every change into that
-     * state is refused.
+     * state is refused. (Redis has had the rule from the start, and no such connection exists; the same code serves both.)
      */
-    private fun requireClickHouseGuarded(engine: DatabaseEngine, wanted: DatabaseConnectionRequest, stored: ResultRow) {
-        if (engine != DatabaseEngine.CLICKHOUSE || !wanted.leavesClickHouseUnguarded()) return
+    private fun requirePasswordGuarded(engine: DatabaseEngine, wanted: DatabaseConnectionRequest, stored: ResultRow) {
+        if (!wanted.leavesPasswordUnguarded(engine)) return
         val asStored = stored[Databases.tls] == wanted.tls && !stored[Databases.passwordToUnverified]
-        if (!asStored) clickHouseNeedsGuard()
+        if (!asStored) passwordNeedsGuard(engine)
     }
 
     /**
@@ -345,7 +347,8 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
             TlsMode.VERIFIED -> row.storedCertificates() ?: throw CertificatesUnreadable()
             else -> emptyList()
         }
-        row[Databases.engine] to ConnectionTarget(
+        val engine = row[Databases.engine]
+        engine to ConnectionTarget(
             host = connection.host,
             port = connection.port,
             databaseName = connection.databaseName,
@@ -355,8 +358,20 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
             schemas = connection.schemas,
             passwordToUnverifiedServer = connection.passwordToUnverifiedServer,
             trustedCertificates = certificates,
+            redis = RedisSettings(
+                scanMaxKeys = row[Databases.scanMaxKeys] ?: RedisScan.DEFAULT_KEYS,
+                scanMaxSeconds = row[Databases.scanMaxSeconds] ?: RedisScan.DEFAULT_SECONDS,
+                knownKeyPatterns = if (engine == DatabaseEngine.REDIS) knownKeyPatterns(id) else emptyMap(),
+            ),
         )
     }
+
+    /** The active key patterns of a Redis database by schema: what a scan that saw only a part of it is told to keep as it is. */
+    private suspend fun knownKeyPatterns(databaseId: UInt): Map<String, Set<String>> =
+        SqlText("SELECT s.name AS schema_name, t.name AS pattern FROM assets t JOIN assets s ON s.id = t.schema_id WHERE t.database_id = ")
+            .bind(databaseId).sql(" AND t.kind = 'TABLE' AND t.state = 'ACTIVE' ORDER BY t.id LIMIT ").bind(KNOWN_PATTERN_LIMIT)
+            .rows { it.text("schema_name") to it.text("pattern") }
+            .groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
 
     /**
      * Takes the import that has been due the longest at [now]. Until it is settled it stays due again at [retryAt], so one that is
@@ -533,6 +548,7 @@ class ProtectionChange(
 }
 
 private const val NO_CONNECTION = "NONE"
+private const val KNOWN_PATTERN_LIMIT = 50_000L
 
 private fun ResultRow.host() = this[Databases.host] != null
 
@@ -620,6 +636,8 @@ private fun UpdateBuilder<*>.connection(connection: DatabaseConnectionRequest?, 
     this[Databases.tls] = connection?.tls
     this[Databases.passwordToUnverified] = connection?.passwordToUnverifiedServer ?: false
     this[Databases.trustedCertificates] = connection?.trustedCertificates
+    this[Databases.scanMaxKeys] = connection?.scanMaxKeys
+    this[Databases.scanMaxSeconds] = connection?.scanMaxSeconds
     this[Databases.schemas] = Json.encodeToString(connection?.schemas.orEmpty())
 }
 
@@ -647,6 +665,8 @@ private fun ResultRow.connection(people: Map<UInt, String>, shown: Shown): Datab
         trustedCertificates = shown.certificates,
         passwordUnreadable = shown.passwordUnreadable,
         trustedCertificatesUnreadable = shown.certificatesUnreadable,
+        scanMaxKeys = this[Databases.scanMaxKeys],
+        scanMaxSeconds = this[Databases.scanMaxSeconds],
         schedule = importTimes()?.run {
             ImportScheduleResponse(
                 everyHours, this@connection[Databases.importMail],

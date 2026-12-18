@@ -51,7 +51,8 @@ jobs:
 
       # Own the stack outside Playwright so failed setup still gets logs and cleanup. The SSO
       # overlay (e2e/compose.sso.yaml) adds the stub identity provider and turns SSO on; every
-      # compose call below carries the same -f pair so the stub is started, logged and removed.
+      # compose call below carries that -f pair so the stub is started, logged and removed. The suite's own setup adds the Redis service of
+      # e2e/compose.redis.yaml to this project, so the log and removal calls name that file as well.
       - name: Start isolated stack
         env:
           TOADIE_BROWSER_URL: https://toadie.example.test # no such host: the journeys check links into Toadie and follow none
@@ -75,7 +76,7 @@ jobs:
 
       - name: Collect stack diagnostics
         if: ${{ always() }}
-        run: docker compose -p hypatia-ci -f docker-compose.yaml -f e2e/compose.sso.yaml logs --no-color > e2e/stack.log
+        run: docker compose -p hypatia-ci -f docker-compose.yaml -f e2e/compose.sso.yaml -f e2e/compose.redis.yaml logs --no-color > e2e/stack.log
 
       - name: Upload report
         if: ${{ !cancelled() }}
@@ -90,4 +91,4 @@ jobs:
 
       - name: Remove this runner's disposable stack and database
         if: ${{ always() }}
-        run: docker compose -p hypatia-ci -f docker-compose.yaml -f e2e/compose.sso.yaml down --volumes --remove-orphans
+        run: docker compose -p hypatia-ci -f docker-compose.yaml -f e2e/compose.sso.yaml -f e2e/compose.redis.yaml down --volumes --remove-orphans

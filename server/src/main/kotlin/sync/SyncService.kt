@@ -15,6 +15,7 @@ import ch.nokillswit.connectors.ConnectionTarget
 import ch.nokillswit.connectors.ConnectorException
 import ch.nokillswit.connectors.SchemaConnector
 import ch.nokillswit.connectors.SchemaSnapshot
+import ch.nokillswit.connectors.Unseen
 import ch.nokillswit.infra.concurrency.awaitBounded
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.toPage
@@ -196,10 +197,10 @@ class SyncService(
         // Asked for again now that the run is on record: from here on nobody leads the database elsewhere.
         val (engine, target) = databases.connectionTarget(run.databaseId) ?: throw NotFoundException("Database not found")
         withTimeout(importTimeout) {
-            val schemas = read { connectors.getValue(engine).read(target) }
-            requireSeen(schemas, target)
-            // What the database says is complete and current, and nobody has to approve it.
-            apply(run, schemas, complete = true, engine, ImportContent.EVERYTHING)
+            val read = read { connectors.getValue(engine).import(target) }
+            requireSeen(read.schemas, target)
+            // What the database says is complete and current, and nobody has to approve it. Unless the connector stopped early.
+            apply(run, read.schemas, complete = true, engine, ImportContent.EVERYTHING, read.unseen, read.sampled)
         }
     }
 
@@ -309,10 +310,13 @@ class SyncService(
         complete: Boolean,
         engine: DatabaseEngine,
         brings: ImportContent,
+        unseen: Unseen = Unseen.REMOVE,
+        sampled: Boolean = false,
     ): LeftOut = planning.withLock {
         suspendTransaction(database) {
             if (!lockDatabase(run.databaseId)) throw NotFoundException("Database not found")
-            val plan = planSync(loadStoredCatalog(run.databaseId, brings), schemas, complete, engine, brings)
+            val plan = planSync(loadStoredCatalog(run.databaseId, brings), schemas, complete, engine, brings, unseen)
+            plan.summary = plan.summary.copy(sampled = sampled)
             if (!run.preview) SyncWriter(run.databaseId, run.startedBy).write(plan)
             SyncRuns.update({ SyncRuns.id eq run.id }) {
                 it[status] = SyncStatus.SUCCEEDED

@@ -11,6 +11,7 @@ import {
   IconBinaryTree,
   IconHistory,
 } from "@tabler/icons-react";
+import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import { getAsset } from "../api/assets";
 import {
@@ -40,6 +41,7 @@ import TimeAgo from "../components/TimeAgo";
 import { useLastPageFallback } from "../hooks/usePagedSort";
 import { PROBLEM_KEYS, SYNC_SOURCE_KEYS, TLS_KEYS, intervalLabel } from "../utils/databaseVocabulary";
 import { invalidateAfterImport } from "../utils/importInvalidation";
+import { SCAN_DEFAULT_KEYS, SCAN_DEFAULT_SECONDS } from "../utils/limits";
 import { formatDateTime } from "../utils/relativeTime";
 import { loadErrorMessage, saveErrorMessage, unreadableConnectionKey } from "../utils/saveError";
 
@@ -375,7 +377,7 @@ function ConnectionCard({ database, admin }: { database: Database; admin: boolea
       <Stack gap="xs">
         <Title order={3} size="h4">{t("databases.page.connection")}</Title>
         {connection && admin ? (
-          <ConnectionFacts connection={connection} />
+          <ConnectionFacts connection={connection} engine={database.engine} />
         ) : database.hasConnection ? (
           <Text size="sm" c="dimmed">
             {t("databases.page.connectionHidden")}
@@ -473,13 +475,19 @@ function TrustedCertificateFacts({ certificate, now }: { certificate: TrustedCer
   );
 }
 
-function ConnectionFacts({ connection }: { connection: NonNullable<Database["connection"]> }) {
+function ConnectionFacts({ connection, engine }: { connection: NonNullable<Database["connection"]>; engine: Database["engine"] }) {
   const { t, i18n } = useTranslation();
+  const isRedis = engine === "REDIS";
+  const scanLimitText = (stored: number | null, standard: number, key: ParseKeys) => {
+    const text = t(key, { n: (stored ?? standard).toLocaleString(i18n.language) });
+    return stored === null ? t("databases.page.scanDefault", { value: text }) : text;
+  };
   const rows: Array<[string, ReactNode]> = [
     [t("databases.form.host"), connection.host],
     [t("databases.form.port"), connection.port],
-    [t("databases.form.databaseName"), connection.databaseName],
-    [t("databases.form.username"), connection.username],
+    // A Redis has no database to name: its logical databases are the schemas below.
+    ...(isRedis ? [] : [[t("databases.form.databaseName"), connection.databaseName] as [string, ReactNode]]),
+    [t(isRedis ? "databases.form.aclUser" : "databases.form.username"), connection.username],
     [
       t("databases.form.password"),
       <Group key="password" gap={6}>
@@ -510,9 +518,18 @@ function ConnectionFacts({ connection }: { connection: NonNullable<Database["con
       ? [[t("databases.page.trustedCertificates"), <TrustedCertificates key="trusted" certificates={connection.trustedCertificates} unreadable={connection.trustedCertificatesUnreadable} />] as [string, ReactNode]]
       : []),
     [
-      t("databases.form.schemas"),
-      connection.schemas.length > 0 ? connection.schemas.join(", ") : t("databases.page.everySchema"),
+      t(isRedis ? "databases.form.logicalDatabases" : "databases.form.schemas"),
+      connection.schemas.length > 0
+        ? connection.schemas.join(", ")
+        : t(isRedis ? "databases.page.everyLogicalDatabase" : "databases.page.everySchema"),
     ],
+    // What one import of a Redis is held to: null is unset, which means the default (marked as such).
+    ...(isRedis
+      ? ([
+          [t("databases.form.scanMaxKeys"), scanLimitText(connection.scanMaxKeys, SCAN_DEFAULT_KEYS, "databases.page.scanKeys")],
+          [t("databases.form.scanMaxSeconds"), scanLimitText(connection.scanMaxSeconds, SCAN_DEFAULT_SECONDS, "databases.page.scanSeconds")],
+        ] as Array<[string, ReactNode]>)
+      : []),
     [
       t("databases.form.schedule"),
       connection.schedule

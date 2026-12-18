@@ -103,7 +103,13 @@ internal fun SchemaSnapshot.toNode(database: Node, engine: DatabaseEngine): Node
 
 private fun TableSnapshot.toNode(schema: Node, engine: DatabaseEngine): Node {
     val structure =
-        Structure(externalId = externalId, comment = comment.orNullIfBlank(), tableType = type, rowEstimate = rowEstimate)
+        Structure(
+            externalId = externalId,
+            comment = comment.orNullIfBlank(),
+            tableType = type,
+            rowEstimate = rowEstimate,
+            dataType = dataType,
+        )
     val node = Node(AssetKind.TABLE, name, schema, structure, keys)
     val roles = ColumnRoles(this)
     columns.mapIndexedTo(node.children) { index, column -> column.toNode(node, index, engine, roles) }

@@ -32,6 +32,10 @@ data class TableSnapshot(
     @Transient
     var externalId: String? = null
 
+    /** What a connector says of the table as a whole (a Redis key pattern's type and expiry); a document brings none. */
+    @Transient
+    var dataType: String? = null
+
     /** The columns of foreign keys into tables that are not part of the import: keys all the same, though there is no link to draw. */
     @Transient
     var columnsReferringOutside: Set<String> = emptySet()

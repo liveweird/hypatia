@@ -23,6 +23,7 @@ import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManager
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509ExtendedTrustManager
+import javax.net.ssl.X509TrustManager
 import org.slf4j.LoggerFactory
 
 /** Why a certificate was refused, as far as that is told: what a person can act on, and nothing the server wrote. */
@@ -337,3 +338,12 @@ internal fun Throwable.certificateProblem(): ConnectionProblem? = certificateRef
 }
 
 private const val MAX_THROWABLES = 64
+
+/** [ch.nokillswit.catalog.TlsMode.REQUIRED] is "encrypt, do not check": the administrator's choice for a self-signed server. */
+internal object UncheckedCertificates : X509TrustManager {
+    override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String) = Unit
+
+    override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) = Unit
+
+    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+}

@@ -6,7 +6,7 @@ A schema says that a column is called `cust_eml` and holds text. It does not say
 nightly job copies it from the CRM, or that three other tables hold the same thing. Hypatia imports what the schema says and keeps the rest
 beside it.
 
-- **Import and re-import.** PostgreSQL, MySQL, MariaDB and ClickHouse over a read-only connection, by hand or on a schedule; any other database, such as Redis, from a JSON document.
+- **Import and re-import.** PostgreSQL, MySQL, MariaDB, ClickHouse and Redis over a read-only connection (Redis as key patterns and field names, never a value), by hand or on a schedule; any other database from a JSON document.
   A later import adds what is new, marks what is gone and follows renames, and never touches what people added. Preview it first.
 - **Metadata on every level** (database, schema, table, column): description, classifications (confidential, GDPR, PCI DSS, or your
   own), data origin, lineage, duplicates. Classify a schema and everything in it is covered.

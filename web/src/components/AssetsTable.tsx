@@ -163,6 +163,12 @@ export default function AssetsTable({
                   <>
                     <Table.Td>
                       <Text size="sm">{row.tableType ? t(`catalog.tableType.${row.tableType}`) : "—"}</Text>
+                      {/* The Redis types of the keys of a pattern and whether they expire: `hash+string (ttl: mixed)`. */}
+                      {row.tableType === "KEY_PATTERN" && row.dataType && (
+                        <Text size="xs" c="dimmed" ff="monospace" style={{ overflowWrap: "anywhere" }}>
+                          {row.dataType}
+                        </Text>
+                      )}
                     </Table.Td>
                     <Table.Td>
                       <Text size="sm">{row.childCount.toLocaleString(i18n.language)}</Text>

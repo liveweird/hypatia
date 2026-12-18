@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { column } from "../test/assetFixtures";
+import { asset, column } from "../test/assetFixtures";
 import { renderWithProviders } from "../test/render";
 import AssetFacts from "./AssetFacts";
 
@@ -21,5 +21,16 @@ describe("AssetFacts", () => {
   it("says nothing of values for any other type", () => {
     renderWithProviders(<AssetFacts asset={column()} />);
     expect(screen.queryByText("Allowed values")).not.toBeInTheDocument();
+  });
+
+  it("tells a key pattern what its keys are and whether they expire, and a table nothing of the kind", () => {
+    const { unmount } = renderWithProviders(
+      <AssetFacts asset={asset({ tableType: "KEY_PATTERN", dataType: "hash+string (ttl: mixed)" })} />,
+    );
+    expect(screen.getByText("Data type")).toBeInTheDocument();
+    expect(screen.getByText("hash+string (ttl: mixed)")).toBeInTheDocument();
+    unmount();
+    renderWithProviders(<AssetFacts asset={asset()} />);
+    expect(screen.queryByText("Data type")).not.toBeInTheDocument();
   });
 });

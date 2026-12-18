@@ -17,7 +17,9 @@ users/             accounts: ADMIN user management, own password and language, f
 catalog/           the catalog domain, and the template for a new feature (below): databases, assets, links,
                    classifications, owners, references to Toadie (`ToadieReference*`, and `ToadieBrowserUrl`: the address of its links), graph, overview, duplicate candidates, metadata writes, ImportTimes (when a schedule's imports fall)
 connectors/        read the STRUCTURE of a live database: PostgresConnector and MySqlConnector (JDBC; the latter
-                   for MariaDB too), ClickHouseConnector (HTTP), the readers of view queries (*ViewColumns),
+                   for MariaDB too), ClickHouseConnector (HTTP), RedisConnector (its own RESP2 client:
+                   RedisSession, RedisProtocol; RedisKeyPatterns derives the key patterns),
+                   the readers of view queries (*ViewColumns),
                    the engine-neutral SchemaSnapshot, TypeFacts, limits (SchemaLimits), and who vouches for a server's
                    certificate for all three (ServerTrust, the strict PEM reader CertificateText, PostgresTrustFactory)
 suggestions/       what agents propose and a person decides: the model, the table, SuggestionService (suggest, list, listOwn and aboutAsset for an agent, reject, approve, approveOne), its writes,

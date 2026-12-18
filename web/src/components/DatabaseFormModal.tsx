@@ -28,7 +28,10 @@ import { TLS_KEYS } from "../utils/databaseVocabulary";
 import { CONNECTION_FIELD_MAX, CONNECTION_PASSWORD_MAX, DATABASE_NAME_MAX } from "../utils/limits";
 import { isImportRunningConflict, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
+import { logicalDatabasesProblem } from "../utils/logicalDatabases";
+import { useScanLimits } from "../hooks/useScanLimits";
 import { useScheduleFields } from "../hooks/useScheduleFields";
+import RedisScanFields from "./RedisScanFields";
 import ScheduleFields from "./ScheduleFields";
 
 const TLS_MODES: ReadonlyArray<TlsMode> = ["VERIFIED", "REQUIRED", "DISABLED"];
@@ -38,13 +41,65 @@ const DEFAULT_PORTS: Partial<Record<DatabaseEngine, number>> = {
   CLICKHOUSE: 8123,
   MYSQL: 3306,
   MARIADB: 3306,
+  REDIS: 6379,
+};
+
+/** Redis has no database to name: its logical databases are the schemas, and the connection always opens the first. */
+const REDIS_DATABASE_NAME = "0";
+/** The user a plain `requirepass` signs in as. */
+const REDIS_DEFAULT_USER = "default";
+
+/** What the account and the schemas are called, and what is said under them: a Redis has an ACL user and logical databases. */
+interface FieldWords {
+  user: ParseKeys;
+  userHint?: ParseKeys;
+  schemas: ParseKeys;
+  schemasHint: ParseKeys;
+  schemasExample?: string;
+}
+const PLAIN_WORDS: FieldWords = { user: "databases.form.username", schemas: "databases.form.schemas", schemasHint: "databases.form.schemasHint" };
+const REDIS_WORDS: FieldWords = {
+  user: "databases.form.aclUser",
+  userHint: "databases.form.aclUserHint",
+  schemas: "databases.form.logicalDatabases",
+  schemasHint: "databases.form.logicalDatabasesHint",
+  schemasExample: "db0",
 };
 
 const ENGINE_NOTES: Partial<Record<DatabaseEngine, ParseKeys>> = {
   CLICKHOUSE: "databases.form.clickhouseNote",
   MYSQL: "databases.form.mysqlNote",
   MARIADB: "databases.form.mysqlNote",
+  REDIS: "databases.form.redisNote",
 };
+
+/**
+ * What the port and the user become when the engine changes: the port follows the engine while it is still the previous one's default;
+ * the user a plain requirepass signs in as is offered to a Redis while none has been typed, and taken away again with the engine.
+ */
+function accountAfterEngineChange(
+  from: DatabaseEngine,
+  to: DatabaseEngine,
+  account: { port: number | string; username: string },
+): { port: number | string; username: string } {
+  const previousPort = DEFAULT_PORTS[from];
+  const nextPort = DEFAULT_PORTS[to];
+  const port = previousPort !== undefined && account.port === previousPort && nextPort !== undefined ? nextPort : account.port;
+  if (to === "REDIS" && account.username === "") return { port, username: REDIS_DEFAULT_USER };
+  if (from === "REDIS" && account.username === REDIS_DEFAULT_USER) return { port, username: "" };
+  return { port, username: account.username };
+}
+
+/** The user a stored connection signs in as; a new Redis starts with the one a plain requirepass has. */
+function initialUsername(database: Database | null): string {
+  if (database?.connection) return database.connection.username;
+  return database?.engine === "REDIS" ? REDIS_DEFAULT_USER : "";
+}
+
+/** The database a connection names: a Redis has none, and its server opens the first. */
+function databaseNameToSend(engine: DatabaseEngine, typed: string): string {
+  return engine === "REDIS" ? REDIS_DATABASE_NAME : typed.trim();
+}
 
 /** One form for adding and for editing a database; `database` null means add. */
 export default function DatabaseFormModal({
@@ -217,7 +272,7 @@ interface PasswordRules {
   /** What the server will store: the word is of no use anywhere else, and is stored as off. */
   sendsToUnverified: boolean;
   /**
-   * ClickHouse is given the password with every request, so it needs a checked certificate or the word. "warning" for a connection
+   * ClickHouse is given the password with every request and Redis with AUTH, so they need a checked certificate or the word. "warning" for a connection
    * that was made before and is left as it is (the server lets it be saved, and does not connect to it).
    */
   permissionNeeded: "error" | "warning" | null;
@@ -230,8 +285,10 @@ function passwordRules(stored: Database["connection"], form: Account & { engine:
   const meansNothing = form.tls === "DISABLED" && (form.engine === "MYSQL" || form.engine === "MARIADB");
   const unverified = form.tls !== "VERIFIED" && !meansNothing;
   const sendsToUnverified = unverified && form.passwordToUnverifiedServer;
-  const unguarded = form.engine === "CLICKHOUSE" && unverified && !form.passwordToUnverifiedServer;
-  const asStored = stored !== null && stored.tls === form.tls && !stored.passwordToUnverifiedServer;
+  // ClickHouse gets the password with every request and Redis with AUTH, as it is.
+  const unguarded = (form.engine === "CLICKHOUSE" || form.engine === "REDIS") && unverified && !form.passwordToUnverifiedServer;
+  // Only ClickHouse has connections saved before the word existed; the server refuses a Redis without it from the start.
+  const asStored = form.engine === "CLICKHOUSE" && stored !== null && stored.tls === form.tls && !stored.passwordToUnverifiedServer;
   return {
     unverified,
     sendsToUnverified,
@@ -251,6 +308,7 @@ const WORD_HINTS: Partial<Record<DatabaseEngine, ParseKeys>> = {
   MYSQL: "databases.form.passwordToUnverifiedHint.MYSQL",
   MARIADB: "databases.form.passwordToUnverifiedHint.MARIADB",
   CLICKHOUSE: "databases.form.passwordToUnverifiedHint.CLICKHOUSE",
+  REDIS: "databases.form.passwordToUnverifiedHint.REDIS",
 };
 
 /**
@@ -294,9 +352,23 @@ function PasswordToUnverifiedSwitch(props: {
           hint
         )
       }
-      error={props.needed === "error" ? t("databases.form.passwordToUnverifiedNeeded") : undefined}
+      error={props.needed === "error" ? t("databases.form.passwordToUnverifiedNeeded", { engine: t(`catalog.engine.${props.engine}`) }) : undefined}
       checked={props.checked}
       onChange={(e) => props.onChange(e.currentTarget.checked)}
+    />
+  );
+}
+
+function DatabaseNameField(props: { engine: DatabaseEngine; value: string; onChange: (value: string) => void }) {
+  const { t } = useTranslation();
+  if (props.engine === "REDIS") return null;
+  return (
+    <TextInput
+      label={t("databases.form.databaseName")}
+      value={props.value}
+      onChange={(e) => props.onChange(e.currentTarget.value)}
+      maxLength={CONNECTION_FIELD_MAX}
+      required
     />
   );
 }
@@ -327,7 +399,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
   const [host, setHost] = useState(stored?.host ?? "");
   const [port, setPort] = useState<number | string>(stored?.port ?? DEFAULT_PORTS[database?.engine ?? "POSTGRESQL"] ?? "");
   const [databaseName, setDatabaseName] = useState(stored?.databaseName ?? "");
-  const [username, setUsername] = useState(stored?.username ?? "");
+  const [username, setUsername] = useState(initialUsername(database));
   const [password, setPassword] = useState("");
   const [tls, setTls] = useState<TlsMode>(stored?.tls ?? "VERIFIED");
   const [passwordToUnverified, setPasswordToUnverified] = useState(stored?.passwordToUnverifiedServer ?? false);
@@ -338,6 +410,11 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
   const schedule = useScheduleFields(stored?.schedule ?? null);
 
   const connectable = CONNECTABLE_ENGINES.includes(engine);
+  const isRedis = engine === "REDIS";
+  const words = isRedis ? REDIS_WORDS : PLAIN_WORDS;
+  const scan = useScanLimits(stored, isRedis);
+  const schemasProblem = logicalDatabasesProblem(engine, schemas);
+  const sentDatabaseName = databaseNameToSend(engine, databaseName);
   const withConnection = connectable && useConnection;
   const note = ENGINE_NOTES[engine];
   const portNumber = typeof port === "number" ? port : Number.NaN;
@@ -354,10 +431,10 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
   const demanded = refusal !== null || unreadable.certificatesAgain;
   const passwordAgain = identityChanged || demanded;
   const needsPassword = withConnection && (stored === null || passwordAgain);
-  const connectionValid = connectionComplete({ host, databaseName, username, portNumber, passwordMissing: needsPassword && password === "" });
-  const valid =
-    name.trim() !== "" &&
-    (!withConnection || (connectionValid && permissionNeeded !== "error" && !trust.blocked && schedule.valid));
+  const connectionValid = connectionComplete({ host, databaseName: sentDatabaseName, username, portNumber, passwordMissing: needsPassword && password === "" });
+  // What a connection has to satisfy, each said by its own part of the form.
+  const connectionChecks = [schemasProblem === null, connectionValid, permissionNeeded !== "error", !trust.blocked, schedule.valid, scan.valid];
+  const valid = name.trim() !== "" && (!withConnection || connectionChecks.every(Boolean));
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -368,7 +445,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
           ? {
               host: host.trim(),
               port: portNumber,
-              databaseName: databaseName.trim(),
+              databaseName: sentDatabaseName,
               username: username.trim(),
               password: password === "" ? undefined : password,
               tls,
@@ -376,6 +453,7 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
               schedule: schedule.body(),
               passwordToUnverifiedServer: sendsToUnverified,
               trustedCertificates: trust.sent,
+              ...scan.body,
             }
           : null,
       };
@@ -401,12 +479,13 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
 
   function changeEngine(next: string | null) {
     if (!next) return;
-    const previous = DEFAULT_PORTS[engine];
     const following = next as DatabaseEngine;
     setEngine(following);
-    if (previous !== undefined && port === previous && DEFAULT_PORTS[following] !== undefined) {
-      setPort(DEFAULT_PORTS[following]);
-    }
+    // What was typed for one engine's schemas means nothing for another's (public, db0).
+    setSchemas([]);
+    const account = accountAfterEngineChange(engine, following, { port, username });
+    setPort(account.port);
+    setUsername(account.username);
   }
 
   function submit(event: FormEvent) {
@@ -473,16 +552,12 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
                     style={{ flex: 1 }}
                   />
                 </Group>
-                <TextInput
-                  label={t("databases.form.databaseName")}
-                  value={databaseName}
-                  onChange={(e) => setDatabaseName(e.currentTarget.value)}
-                  maxLength={CONNECTION_FIELD_MAX}
-                  required
-                />
+                {/* A Redis has no database to name: its logical databases are the schemas. */}
+                <DatabaseNameField engine={engine} value={databaseName} onChange={setDatabaseName} />
                 <Group align="flex-start" grow wrap="wrap">
                   <TextInput
-                    label={t("databases.form.username")}
+                    label={t(words.user)}
+                    description={words.userHint ? t(words.userHint) : undefined}
                     value={username}
                     onChange={(e) => setUsername(e.currentTarget.value)}
                     maxLength={CONNECTION_FIELD_MAX}
@@ -521,11 +596,22 @@ function DatabaseForm({ database, onClose }: { database: Database | null; onClos
                   />
                 )}
                 <TagsInput
-                  label={t("databases.form.schemas")}
-                  description={t("databases.form.schemasHint")}
+                  label={t(words.schemas)}
+                  description={t(words.schemasHint)}
+                  placeholder={words.schemasExample}
+                  error={schemasProblem && t(schemasProblem)}
                   value={schemas}
                   onChange={setSchemas}
                   maxTags={500}
+                />
+                <RedisScanFields
+                  engine={engine}
+                  keys={scan.keys}
+                  seconds={scan.seconds}
+                  onKeys={scan.setKeys}
+                  onSeconds={scan.setSeconds}
+                  keysValid={scan.keysValid}
+                  secondsValid={scan.secondsValid}
                 />
                 <ScheduleFields fields={schedule} stored={stored?.schedule ?? null} />
               </>

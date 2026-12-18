@@ -50,4 +50,14 @@ describe("SyncRunBadge", () => {
     expect(document.body).toHaveFocus();
     expect(screen.getByText(`(${REASON})`)).toBeInTheDocument();
   });
+
+  test("an import that stopped at its limit says it was sampled, and a failed or complete one does not", () => {
+    const sampled = { ...syncRun().summary, sampled: true };
+    const { rerender } = renderWithProviders(<SyncRunBadge run={syncRun({ summary: sampled })} />);
+    expect(screen.getByText("Sampled")).toBeInTheDocument();
+    rerender(<SyncRunBadge run={syncRun({ summary: sampled, status: "FAILED", problem: null })} />);
+    expect(screen.queryByText("Sampled")).not.toBeInTheDocument();
+    rerender(<SyncRunBadge run={syncRun()} />);
+    expect(screen.queryByText("Sampled")).not.toBeInTheDocument();
+  });
 });

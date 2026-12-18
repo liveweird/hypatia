@@ -22,6 +22,11 @@ export default function SyncRunBadge({ run, explained = false, tabStop = true }:
           {t(status.label)}
         </Badge>
       )}
+      {run.status === "SUCCEEDED" && run.summary.sampled && (
+        <Badge size="sm" variant="outline" color="orange" tt="none">
+          {t("databases.run.sampledBadge")}
+        </Badge>
+      )}
       {run.preview && (
         <Badge size="sm" variant="outline" color="gray" tt="none">
           {t("databases.preview")}

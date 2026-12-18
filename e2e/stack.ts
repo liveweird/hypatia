@@ -10,6 +10,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 export const REPO_ROOT = resolve(here, "..");
 export const COMPOSE_FILE = resolve(REPO_ROOT, "docker-compose.yaml");
+/** The one service the base file does not have: the Redis the journeys catalogue (e2e only; see its header). */
+export const REDIS_OVERLAY = resolve(here, "compose.redis.yaml");
 
 /**
  * The Compose project the suite starts, reuses and removes. `E2E_COMPOSE_PROJECT` names it. Without it, a stack that is
@@ -49,9 +51,9 @@ export const SOURCE_CONNECTION = {
 
 const SHOP_SQL = readFileSync(resolve(here, "fixtures", "shop.sql"), "utf8");
 
-/** `docker compose -p <project> -f docker-compose.yaml <args>` from the repository root. */
+/** `docker compose -p <project> -f docker-compose.yaml -f e2e/compose.redis.yaml <args>` from the repository root. */
 export function compose(args: string[], options: { input?: string; inherit?: boolean } = {}): string {
-  return execFileSync("docker", ["compose", "-p", PROJECT, "-f", COMPOSE_FILE, ...args], {
+  return execFileSync("docker", ["compose", "-p", PROJECT, "-f", COMPOSE_FILE, "-f", REDIS_OVERLAY, ...args], {
     cwd: REPO_ROOT,
     input: options.input,
     encoding: "utf8",
@@ -91,4 +93,36 @@ export function changeSource(schema: string, sql: string): void {
 
 export function dropSourceSchema(schema: string): void {
   psql(SOURCE_DATABASE, `DROP SCHEMA IF EXISTS ${schema} CASCADE;`);
+}
+
+/**
+ * The Redis the journeys catalogue, inside the stack's own project: how the APPLICATION reaches it (the Compose-internal host name,
+ * as for the PostgreSQL above), and the password of the throwaway server (`compose.redis.yaml`).
+ */
+export const REDIS_CONNECTION = { host: "redis", port: 6379, username: "default", password: "e2e-redis-not-a-secret" } as const;
+
+/** Whether the Redis service is up already: a stack of somebody's own may have it, and then the suite leaves it as it found it. */
+export function redisSourceRunning(): boolean {
+  return compose(["ps", "--status", "running", "-q", "redis"]).trim() !== "";
+}
+
+/** Starts the Redis service next to the stack and waits until it is healthy. */
+export function startRedisSource(): void {
+  compose(["up", "-d", "--wait", "redis"]);
+}
+
+/** One `redis-cli` call inside the service, in a logical database of its own, the way an administrator would type it. */
+function redisCli(database: number, args: string[]): string {
+  return compose(["exec", "-T", "redis", "redis-cli", "-a", REDIS_CONNECTION.password, "--no-auth-warning", "-n", String(database), ...args]).trim();
+}
+
+/** Runs a Lua script that makes keys in logical database [database]; throws when Redis refuses it. */
+export function seedRedis(database: number, lua: string): void {
+  const answer = redisCli(database, ["EVAL", lua, "0"]);
+  if (/^(\(error\)|ERR\b|WRONGTYPE|NOAUTH)/.test(answer)) throw new Error(`Redis refused the seed script: ${answer.slice(0, 200)}`);
+}
+
+/** Removes every key of one logical database: a journey's own, never another's. */
+export function flushRedisDatabase(database: number): void {
+  redisCli(database, ["FLUSHDB"]);
 }

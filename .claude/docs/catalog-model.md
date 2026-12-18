@@ -12,7 +12,7 @@ DATABASE > SCHEMA > TABLE > COLUMN
 ```
 
 All four levels carry the same metadata, history and classifications, which is why they share a table. A TABLE is anything with columns: a
-table, view, materialized view, foreign or partitioned table, or a Redis key pattern (`session:{id}`). An engine without schemas has one
+table, view, materialized view, foreign or partitioned table, or a Redis key pattern (`session:{id}`, see "Imports"). An engine without schemas has one
 named `default`; a Redis logical database is a schema (`db0`).
 
 An asset's **state** is ACTIVE (in its database), REMOVED (an import no longer found it) or DELETED (its whole database was deleted from
@@ -343,6 +343,56 @@ import that found no place, met another one or was cut off by a restart is tried
 moves the next time). They run in the name of whoever set the schedule. While that
 is an active administrator they can get mail (`ImportNotices.kt`) when an import finds changes and when imports start to fail: counts
 and a link, never names of columns. Of scheduled runs that found nothing new only the latest is kept.
+
+**Redis** (`connectors/Redis*.kt`) is read over its own RESP2 client (no driver). A Redis has no schema, so what is catalogued is how its keys
+are named: a logical database is a schema (`db0`), a key pattern is a table (`KEY_PATTERN`, `user:{id}`), the fields of a hash or the
+root keys of a RedisJSON document are its columns. No value is read, and no key name is kept: only patterns.
+
+- **What is asked, and nothing else**: `INFO server` (version, `redis_mode`: Cluster and Sentinel are refused), `INFO keyspace`, `SELECT`,
+  `SCAN` in batches of 500 (never `KEYS`), `TYPE` and `PTTL` of each key scanned, `HRANDFIELD key 200` (no `WITHVALUES`; Redis 6.2 or
+  later, an older server leaves the pattern without columns) and `JSON.OBJKEYS key .` of 25 sample keys of each pattern. Nothing of a
+  list, set, sorted set or stream is opened (a stream's field names are a backlog item); a string's value is never read. The permission
+  list is in `security.md`.
+- **The pattern rule** (`RedisKeyPatterns.kt`, pure, with its own tests). A key is cut into parts at `: / |` (and, within a part, at
+  `. - _`). A part that is a number is `{id}`, a dashed UUID `{uuid}`, an address `{email}`, a hexadecimal or random-looking token
+  `{hash}`, an ISO date or datetime `{date}`, and `{x}` is any other part. A part that is a plain word stays as it is **only when at
+  least 20 scanned keys share it in that place under the same pattern so far, and the place is a namespace**: where more than 32
+  different words each have 20 keys (128 at the first place, where the namespaces of a shared Redis are), none is kept: a user name, a
+  tenant. That is a cliff: the 33rd word of a place makes every word there `{x}`, and what the catalog has under them goes REMOVED
+  with its metadata (a test pins it). Fewer than 20 keys, and it is `{x}`, because a name that only one key has may be a person's.
+  **Hysteresis**: on a scan that stopped early (and only then) a word that the catalog has as literal at that place stays literal where
+  its count scaled to the database (`count * keys in INFO / keys seen`) reaches 20, and counts toward the crowding of the place. A scan
+  that saw all the keys does not look at the catalog's patterns at all, which anybody may have entered from a document: else a catalog
+  full of guesses would show which names a database has. What remains: on a database so large that every scan stops early (20
+  times `scanMaxKeys` and more), a guess entered from a document BEFORE the connection was added (by an administrator or a `write` or
+  `trusted` key) and seen once in a sample is kept as literal; the backlog has the fix (known words only from connection imports). What cannot be told: a name that alone has 20 keys under a prefix is a
+  namespace as far as the keys say. The tree of prefixes the patterns are made of has at most 100,000 nodes; past it a key is `{x}` and
+  the scan a sample. Hash tags (`{user1}:cart`) are text, not placeholders. A key that is not valid UTF-8 or longer than 4 KiB is counted as
+  `{x}` and never kept, and a key of over 512 characters has its pattern end in `{x}`. A pattern is cut at 400 characters.
+- **Field names** are asked for 25 sample keys of each pattern and type, only for a pattern of 20 keys or more, and generalised by the
+  same rule (a field that is an address is `{email}`). A name stays only if at least 20 of the sampled keys have it: a pattern of fewer
+  keys has no columns, and a hash with one field per key has none. Hash fields are columns of type `string`, JSON keys of type `json`.
+  A document with more keys than a reply may hold has no columns.
+- **Type and expiry**: the table's `dataType` (`hash (ttl: yes)`, `string (ttl: no)`, `hash+string (ttl: mixed)`) says the Redis types of
+  its keys and whether they have a TTL (`PTTL`), steady against a few keys so that a pattern does not change at every import: a type
+  is listed when 1 key in 10 has it (the most common always), keys expire (`yes`) when 9 in 10 do, do not (`no`) when 1 in 10 or fewer
+  do, and are `mixed` between. **Mixed types are one pattern**, not split: the types are listed together, sorted, with `+`. A module
+  type is the name `TYPE` gives, lower case, or `json` for RedisJSON, else `other`. `rowEstimate` is the number of keys; when the scan
+  was cut short it is scaled to the logical database's key count (`INFO keyspace`).
+- **Limits**: one import scans 100,000 keys or 60 seconds (the field names get as long again, at most 120 s), all databases together,
+  and weighs at most 20 MiB of key names as they come (a scan of long names is a sample before it is `TOO_LARGE`). An administrator sets the keys and seconds per connection (`scanMaxKeys` up to
+  250,000, `scanMaxSeconds` up to 300; `databases.scan_max_keys` / `scan_max_seconds`, NULL is the default and is what the connection
+  shows) because the server's heap is small and two imports run at once. A scan cut by any of them is **sampled**: the run's summary
+  says so (`sampled`) and `ConnectorRead.unseen` is `KEEP_ALL`, so **nothing the import did not reach is taken for gone**, no table and
+  no column. Fields cut short (time, commands or bytes) are not a sample of the keys and say nothing. A complete scan is
+  `KEEP_COLUMNS`: a pattern that is gone is REMOVED with its metadata as always, but columns never are, because the fields are a
+  sample and one that it missed is not a field that is gone.
+- **The connection**: `username` is the ACL user (`default` for a plain `requirepass`), `databaseName` is `0` (anything else is `400`),
+  the password is required (a Redis with no password cannot be catalogued yet), `schemas` lists the logical databases as `db` and a
+  number (`400` otherwise), else every one that has keys, or `db0` of a Redis with none. A database that is named and has no keys is
+  there without tables, and what was in it is REMOVED. `AUTH` sends the password as it is, so, as for ClickHouse, it goes only to a
+  server whose certificate is checked (`VERIFIED`) or one the administrator named (`passwordToUnverifiedServer`); otherwise the import
+  fails with `PASSWORD_WITHHELD` before it connects.
 
 **Matching** (`SyncMatch.kt`) decides which stored asset an imported one continues; that asset keeps its id, metadata, links and history.
 The evidence is the name and the engine's own id of the object (PostgreSQL's oid and column number, ClickHouse's uuid):

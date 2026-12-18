@@ -33,5 +33,11 @@ export const DATABASE_NAME_MAX = 100;
 /** The host, the database name and the user of a connection: `DatabaseConnectionRequest`. */
 export const CONNECTION_FIELD_MAX = 255;
 export const CONNECTION_PASSWORD_MAX = 1000;
+/** What one Redis import is held to, up to: `DatabaseConnectionRequest.scanMaxKeys` and `scanMaxSeconds`. */
+export const SCAN_MAX_KEYS = 250_000;
+export const SCAN_MAX_SECONDS = 300;
+/** What an import is held to where none is set (the contract says so in words, not in a number it keeps). */
+export const SCAN_DEFAULT_KEYS = 100_000;
+export const SCAN_DEFAULT_SECONDS = 60;
 
 export const INTEGRATION_CLIENT_NAME_MAX = 100;

@@ -27,6 +27,7 @@ export function syncRun(overrides: Partial<SyncRun> = {}): SyncRun {
       changed: { schemas: 0, tables: 1, columns: 0 },
       linksAdded: 3,
       linksRemoved: 0,
+      sampled: false,
     },
     ...overrides,
   };
@@ -81,6 +82,8 @@ export function database(overrides: Partial<Database> = {}): Database {
       trustedCertificates: [],
       passwordUnreadable: false,
       trustedCertificatesUnreadable: false,
+      scanMaxKeys: null,
+      scanMaxSeconds: null,
     },
     lastSync: syncRun(),
     ...overrides,

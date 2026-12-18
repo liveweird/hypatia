@@ -57,6 +57,13 @@ export default function AssetFacts({ asset }: { asset: Asset }) {
             <>
               <Fact label={t("assets.field.tableType")}>{asset.tableType ? t(`catalog.tableType.${asset.tableType}`) : "—"}</Fact>
               <Fact label={t("assets.field.columnCount")}>{number(asset.childCount)}</Fact>
+              {asset.tableType === "KEY_PATTERN" && (
+                <Fact label={t("assets.field.dataType")}>
+                  <Text span ff="monospace" size="sm">
+                    {asset.dataType ?? "—"}
+                  </Text>
+                </Fact>
+              )}
               <Fact label={t("assets.field.rowEstimate")}>{number(asset.rowEstimate)}</Fact>
             </>
           )}
