@@ -16,8 +16,8 @@ is `server/src/main/kotlin/infra/paging/` (`Paging.kt`, `QueryParams.kt`, `PageR
   (`singleValue`), except for a parameter whose documented meaning is any-of, read through `repeatedValues` (today the asset
   `classification` and `owner` filters and the `linkKind` of the graph). Dependent filters are decided together (`feature` and `featureEnabled` on the users list).
 - **Free text.** `q` is a case- and accent-insensitive substring, at most 200 characters (`searchText`). Both sides go through
-  PostgreSQL `unaccent` and `lower` (`containsNormalized`, `infra/db/Sql.kt`), and LIKE metacharacters are escaped, so the
-  folding rules cannot drift between the query and the stored text. The asset search splits on whitespace into at most ten words;
+  PostgreSQL `unaccent` and `lower` (`containsNormalized`, `infra/db/Sql.kt`; `persistence.md` "Search indexes (V21)" for the
+  indexes behind it), and LIKE metacharacters are escaped, so the folding rules cannot drift between the query and the stored text. The asset search splits on whitespace into at most ten words;
   every word must match the name, the description or the database comment.
 - **Naming and contract.** `Page`, `PageSize` and `Sort` are shared `#/components/parameters` in `documentation.yaml`, referenced
   from every list path; each list has one `*Page` schema. The sortable and filterable fields are documented on the path.

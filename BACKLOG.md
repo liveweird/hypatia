@@ -52,8 +52,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Saved and shareable filters** on the lists and the graph, like Toadie's lenses. Each page remembers its filters per person, but
   there is no link to send. Queries on the graph have one, and saved queries cover part of the rest.
 - [new] **Positions on the graph** that a person arranged and that stay.
-- [new] **Faster name search** with a trigram index, if a catalog grows beyond what a scan answers quickly.
-- [new] **Faster duplicates page** with an index on the folded column name, for catalogs of a hundred thousand columns and more.
 - [new] **One list of invisible characters** for the server and the web. It needs a decision on which of them a text may keep, because some
   languages need two of them.
 

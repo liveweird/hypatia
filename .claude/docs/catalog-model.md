@@ -61,7 +61,7 @@ Provenance says who claims it: DATABASE (only an import changes it), USER, AGENT
 entered, both stay, because the person's may carry a note. A link to a REMOVED asset is kept but inactive.
 
 **Duplicate candidates** are computed, not stored: columns of different tables with the same folded name and type, not keys, not yet
-linked. A group is listed whole until each of its columns is linked to another one of it. Hypatia never compares values, so a candidate
+linked. A column whose name or data type is longer than 600 bytes is never a candidate (the index behind the page cannot hold it; `persistence.md` "Search indexes (V21)"). A group is listed whole until each of its columns is linked to another one of it. Hypatia never compares values, so a candidate
 stays a question until somebody links it.
 
 ## Classifications

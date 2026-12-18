@@ -103,7 +103,7 @@ cold-start wait (a relay that comes up late); `DatabaseFailureLogTest` that a da
 enum column that has no CHECK with SQL and asks the list, the search, the graph, the query language, the overview, the asset page and the
 MCP tools (restore every damaged row in `finally`, call `DamagedRows.forget()` after damaging, name things with a tag, never assert
 an absolute count: the container is shared); `DamagedRowWritesTest` the writes that name a row by id, the suggestions' five names and
-the counts. `MigrationChecksumTest` pins the byte checksum of every applied migration. A red checksum means revert the edit (clarifications go into
+the counts. `SearchIndexTest` pins that the planner uses V21's indexes for the name search and the duplicates page (20,000 rows inserted and rolled back in one transaction, `EXPLAIN`). `MigrationChecksumTest` pins the byte checksum of every applied migration. A red checksum means revert the edit (clarifications go into
 `persistence.md`), never update the pin; a new migration adds one line.
 
 #### Authentication and sessions

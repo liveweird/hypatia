@@ -106,8 +106,8 @@ fun description(a: String): String = "COALESCE($a.description, $a.db_comment)"
 
 private fun searchConditions(a: String, search: String): List<SqlText> =
     search.split(WHITESPACE).filter { it.isNotEmpty() }.take(MAX_SEARCH_WORDS).map { word ->
-        SqlText().containsNormalized("$a.name", word).sql(" OR ")
-            .containsNormalized("$a.description", word).sql(" OR ").containsNormalized("$a.db_comment", word)
+        SqlText().containsAssetText("$a.name", word).sql(" OR ")
+            .containsAssetText("$a.description", word).sql(" OR ").containsAssetText("$a.db_comment", word)
     }
 
 /**

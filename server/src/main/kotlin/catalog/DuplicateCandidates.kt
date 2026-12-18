@@ -32,11 +32,25 @@ val DuplicateCandidateServiceKey = AttributeKey<DuplicateCandidateService>("Dupl
 private const val MAX_LISTED_PER_GROUP = 20
 private const val MAX_CANDIDATES_PER_COLUMN = 50
 
-/** The form of a column name in which `customerId`, `customer_id` and `CUSTOMER_ID` are one. */
+/** The longest name or data type, in bytes, that the duplicates page and its index consider; the same number is in V21. */
+private const val MAX_INDEXED_BYTES = 600
+
+/**
+ * The form of a column name in which `customerId`, `customer_id` and `CUSTOMER_ID` are one. Spelled exactly as the expression of
+ * `idx_assets_duplicate_group` (V21) and with the same conditions as its predicate ([notAKey], a column that is ACTIVE), or the
+ * index is not used.
+ */
 private fun foldedName(a: String) = "REPLACE(LOWER($a.name), '_', '')"
 
-/** An `id` in every table is not a duplicate, and repeating a key is what a foreign key is for. */
-private fun notAKey(a: String) = "NOT $a.in_primary_key AND NOT $a.in_foreign_key"
+/**
+ * An `id` in every table is not a duplicate, and repeating a key is what a foreign key is for. A name or a type of more than
+ * [MAX_INDEXED_BYTES] bytes is not a candidate either: the entry of a btree index may not pass about 2.7 kB, and a column
+ * whose name or type is a thousand characters of Chinese must not fail an import or the migration, so `idx_assets_duplicate_group`
+ * (V21) leaves those columns out and so does every statement that reads the groups, as its partial predicate must be implied.
+ */
+private fun notAKey(a: String) =
+    "NOT $a.in_primary_key AND NOT $a.in_foreign_key AND octet_length($a.name) <= $MAX_INDEXED_BYTES " +
+        "AND COALESCE(octet_length($a.data_type), 0) <= $MAX_INDEXED_BYTES"
 
 /** The columns with a link of any kind to another one of their own group: how the two relate is known. */
 private val LINKED = """
@@ -66,11 +80,11 @@ class DuplicateCandidateService(private val database: R2dbcDatabase) {
     private fun candidates(search: String?, databaseId: UInt?): SqlText {
         val where = SqlText("a.kind = 'COLUMN' AND a.state = 'ACTIVE' AND ${inSoundDatabase("a")} AND ${notAKey("a")}")
         databaseId?.let { where.sql(" AND a.database_id = ").bind(it) }
-        search?.let { where.sql(" AND ").containsNormalized("a.name", it) }
+        search?.let { where.sql(" AND ").containsAssetText("a.name", it) }
         return where
     }
 
-    private fun groups(search: String?, databaseId: UInt?): SqlText =
+    internal fun groups(search: String?, databaseId: UInt?): SqlText =
         SqlText("SELECT ${foldedName("a")} AS folded, a.data_type, count(*) AS members FROM assets a WHERE ")
             .add(candidates(search, databaseId))
             .sql(" GROUP BY folded, a.data_type HAVING count(DISTINCT a.table_id) > 1")
@@ -127,16 +141,27 @@ class DuplicateCandidateService(private val database: R2dbcDatabase) {
     suspend fun listFor(id: UInt): AssetList? = suspendTransaction(database) {
         val asset = assetRefs(listOf(id))[id] ?: return@suspendTransaction null
         if (asset.kind != AssetKind.COLUMN || asset.state != AssetState.ACTIVE) return@suspendTransaction AssetList(emptyList())
-        val ids = SqlText(
-            """SELECT a.id FROM assets x JOIN assets a ON a.kind = 'COLUMN' AND a.state = 'ACTIVE' AND a.table_id <> x.table_id
-                 AND ${inSoundDatabase("a")} AND a.data_type = x.data_type AND ${foldedName("a")} = ${foldedName("x")}
-                 AND ${notAKey("a")} AND ${notAKey("x")}
-               WHERE x.id = """,
-        ).bind(id).sql(
-            """ AND NOT EXISTS (SELECT 1 FROM asset_links l
-                                 WHERE (l.source_id = x.id AND l.target_id = a.id) OR (l.source_id = a.id AND l.target_id = x.id))
-               ORDER BY a.id LIMIT $MAX_CANDIDATES_PER_COLUMN""",
-        ).rows { it.id("id") }
+        val ids = sameGroupAs(id).rows { it.id("id") }
         AssetList(assets(ids))
     }
+
+    /**
+     * The ids of the columns that may hold the same data as the column [id], as a statement: the group is read first, on its own,
+     * because asked for `ORDER BY a.id LIMIT` in one statement, PostgreSQL walks the primary key in order looking for the first 50
+     * members, which in a large catalog is most of the table.
+     */
+    internal fun sameGroupAs(id: UInt): SqlText =
+        SqlText(
+            """WITH same AS MATERIALIZED (
+                 SELECT a.id, x.id AS from_id FROM assets x JOIN assets a ON a.kind = 'COLUMN' AND a.state = 'ACTIVE' AND a.table_id <> x.table_id
+                   AND ${inSoundDatabase("a")} AND a.data_type = x.data_type AND ${foldedName("a")} = ${foldedName("x")}
+                   AND ${notAKey("a")} AND ${notAKey("x")}
+                 WHERE x.id = """,
+        ).bind(id).sql(
+            """)
+               SELECT s.id FROM same s
+                WHERE NOT EXISTS (SELECT 1 FROM asset_links l
+                                   WHERE (l.source_id = s.from_id AND l.target_id = s.id) OR (l.source_id = s.id AND l.target_id = s.from_id))
+                ORDER BY s.id LIMIT $MAX_CANDIDATES_PER_COLUMN""",
+        )
 }

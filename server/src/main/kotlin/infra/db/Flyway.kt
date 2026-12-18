@@ -2,6 +2,7 @@ package ch.nokillswit.infra.db
 
 import io.ktor.server.application.*
 import io.ktor.server.config.ApplicationConfig
+import java.sql.DriverManager
 import org.flywaydb.core.Flyway
 
 private const val JDBC_PLACEHOLDER = "<unparseable jdbc url>"
@@ -88,4 +89,6 @@ fun Application.configureFlyway() {
     log.info("Running Flyway migrations against ${jdbcUrlForLogging(url)} (connect retries: $connectRetries)")
     val result = buildFlyway(url, user, password, connectRetries).migrate()
     log.info("Flyway applied ${result.migrationsExecuted} migration(s); schema at version ${result.targetSchemaVersion}")
+    SearchIndexes.trigram = DriverManager.getConnection(url, user, password).use(SearchIndexes::trigramIndexesExist)
+    if (!SearchIndexes.trigram) log.warn("The trigram indexes of V21 do not exist (pg_trgm was not available): name search is a scan")
 }

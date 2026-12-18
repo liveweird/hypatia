@@ -42,10 +42,23 @@ class SqlText(text: String = "") {
         sql("ANY(ARRAY(SELECT jsonb_array_elements_text(CAST(").bind(JsonArray(values.map(::JsonPrimitive)).toString())
             .sql(" AS jsonb))))")
 
-    /** Case- and diacritics-insensitive substring match of [expression], the raw-SQL form of [containsNormalized]. */
+    /** Case- and diacritics-insensitive substring match of [expression], the raw-SQL form of [containsNormalized] (a scan). */
     fun containsNormalized(expression: String, value: String): SqlText =
-        sql("LOWER(public.unaccent($expression)) LIKE LOWER(public.unaccent(").bind(containsPattern(value).pattern)
-            .sql(")) ESCAPE '\\'")
+        sql("LOWER(public.unaccent($expression)) LIKE public.fold_contains_pattern(")
+            .bind(value.lowercaseByCodePoint()).sql(") ESCAPE '\\'")
+
+    /**
+     * As [containsNormalized], for `assets.name`, `assets.description` and `assets.db_comment` ONLY: the three texts that have a
+     * trigram index over `public.fold_text(column)` (V21), which this spells so that the index applies. `fold_text` is never inlined,
+     * so on a column without an index it would cost a function call per row: do not use it elsewhere. A needle without a trigram
+     * ([hasTrigram]) is left to the scan spelling, and so is every needle where the indexes do not exist ([SearchIndexes]).
+     */
+    fun containsAssetText(expression: String, value: String): SqlText =
+        if (!SearchIndexes.trigram || !hasTrigram(value)) {
+            containsNormalized(expression, value)
+        } else {
+            sql("public.fold_text($expression) LIKE public.fold_contains_pattern(").bind(value.lowercaseByCodePoint()).sql(") ESCAPE '\\'")
+        }
 
     fun add(other: SqlText): SqlText = apply {
         builder.append(other.builder)
