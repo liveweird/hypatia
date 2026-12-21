@@ -391,5 +391,10 @@
     "database_many": "{{formatted}} propozycji czeka na decyzję dla zawartości tej bazy danych.",
     "database_other": "{{formatted}} propozycji czeka na decyzję dla zawartości tej bazy danych.",
     "review": "Przejrzyj"
+  },
+  "mail": {
+    "label": "Powiadamiaj mnie e-mailem o oczekujących propozycjach",
+    "hint": "Najwyżej raz na dobę i tylko wtedy, gdy czeka coś nowego.",
+    "unavailable": "Ta instalacja nie może wysyłać poczty, więc ta opcja jest niedostępna."
   }
 }

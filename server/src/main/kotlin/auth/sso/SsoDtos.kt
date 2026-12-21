@@ -6,9 +6,13 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class SsoOption(val label: String)
 
-/** `GET /api/v1/login/options`: what the sign-in page may offer besides the password form. `sso` is null with the flag off. */
+/**
+ * `GET /api/v1/login/options`: what the sign-in page may offer besides the password form. `sso` is null with the flag off.
+ * `mailEnabled` is whether this deployment sends mail at all (`mail.transport` is not `disabled`): the one place the SPA learns it,
+ * for whatever is offered only where mail can go out (the switch for the mail about suggestions).
+ */
 @Serializable
-data class LoginOptionsResponse(val sso: SsoOption?)
+data class LoginOptionsResponse(val sso: SsoOption?, val mailEnabled: Boolean)
 
 /** `POST /api/v1/login/sso/exchange`: the one-time code the callback put in the redirect fragment. */
 @Serializable

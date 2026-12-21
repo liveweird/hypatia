@@ -1121,10 +1121,11 @@ export interface paths {
         /**
          * What the sign-in page may offer besides the password form
          * @description Public. Always registered, so a deployment with single sign-on disabled
-         *     (`SSO_ENABLED=false`, the default) answers `{"sso": null}` instead of `404`. With SSO
+         *     (`SSO_ENABLED=false`, the default) answers `{"sso": null, ...}` instead of `404`. With SSO
          *     enabled, `sso.label` is the provider name for the "Sign in with ..." button
-         *     (`SSO_LABEL`, default `Okta`). Never cached (`Cache-Control: no-store`); deliberately
-         *     outside the SSO rate-limit bucket, since the answer is a constant.
+         *     (`SSO_LABEL`, default `Okta`). `mailEnabled` says whether the deployment sends mail at all, for what is offered only
+         *     where mail can go out. Never cached (`Cache-Control: no-store`); deliberately outside the SSO rate-limit bucket, since
+         *     the answer is a constant.
          */
         get: operations["getLoginOptions"];
         put?: never;
@@ -1476,6 +1477,39 @@ export interface paths {
          *     the whole-user PUT deliberately never touches it.
          */
         put: operations["setUserLanguage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{id}/suggestion-mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn the mail about waiting suggestions on or off (the person themselves only)
+         * @description Whether this person is written to when suggestions wait for a decision. **Off until the person turns it on, and the person
+         *     themselves only: an administrator is refused like anybody else** (`403`), so that nobody can sign somebody else up for mail; a
+         *     service account never has it. The mail comes at most once in 24 hours, only when a pending suggestion that was first made after
+         *     the last mail has waited an hour, says how many wait in total and per database (the same numbers the list of suggestions
+         *     shows, never a suggested text) and links to the Suggestions page when the deployment has an address (`MAIL_APP_URL`). It is
+         *     written in the person's language. Switching it off and on again does not get around the 24 hours; switching it on makes
+         *     everything that waits news again.
+         *
+         *     The guard runs before the body is judged (`403` wins over `400`). Idempotent (a same-value re-PUT is `204` again). Turning it
+         *     ON on a deployment that cannot send mail (`mailEnabled` of `GET /api/v1/login/options` is false) is `503`; turning it off
+         *     always works. Audited as `user.suggestion_mail_changed` (`from`/`to`) on an actual change. The choice is read as
+         *     `UserResponse.suggestionMail` (`GET /api/v1/users/{id}`).
+         */
+        put: operations["setUserSuggestionMail"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2899,6 +2933,8 @@ export interface components {
             hasPassword: boolean;
         };
         LoginOptionsResponse: {
+            /** @description Whether this deployment sends mail at all (`MAIL_TRANSPORT` is not `disabled`). What is offered only where mail can go out (the switch for the mail about suggestions) asks it here. */
+            mailEnabled: boolean;
             /** @description The single sign-on option; null when SSO is disabled on this deployment. */
             sso: {
                 /** @description The provider name for the "Sign in with ..." button. */
@@ -2926,6 +2962,9 @@ export interface components {
         Language: "en" | "pl";
         UserLanguageUpdateRequest: {
             language: components["schemas"]["Language"];
+        };
+        UserSuggestionMailRequest: {
+            enabled: boolean;
         };
         UserFeaturesUpdateRequest: {
             /** @description The complete new DISABLED set — an empty array enables everything. */
@@ -2993,6 +3032,8 @@ export interface components {
             sso: boolean;
             /** @description False for a passwordless (SSO-only) account; an admin can still set one through `PUT /api/v1/users/{id}/password`. */
             hasPassword: boolean;
+            /** @description Whether this person gets the mail about waiting suggestions: their own choice (off until they turn it on), set only by `PUT /api/v1/users/{id}/suggestion-mail`. */
+            suggestionMail: boolean;
         };
         UserPage: {
             items: components["schemas"]["UserResponse"][];
@@ -5789,6 +5830,52 @@ export interface operations {
             };
             404: components["responses"]["NotFound"];
             500: components["responses"]["InternalServerError"];
+        };
+    };
+    setUserSuggestionMail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserSuggestionMailRequest"];
+            };
+        };
+        responses: {
+            /** @description The choice is set */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Caller is not the target user (an administrator is not either) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+            /** @description This deployment cannot send mail, so the mail cannot be turned on */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
         };
     };
     unlinkUserSso: {

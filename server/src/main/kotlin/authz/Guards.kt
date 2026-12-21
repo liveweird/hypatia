@@ -26,3 +26,11 @@ fun requireSelfOrAdmin(caller: CallerPrincipal, targetUserId: UInt) {
     if (caller.isAdmin()) return
     if (caller.userId != targetUserId) throw ForbiddenException("Caller may only act on their own user")
 }
+
+/**
+ * Only the person themselves: an administrator has no more say than anybody else. For what only its owner may switch on, such as the
+ * mail about suggestions (`PUT /users/{id}/suggestion-mail`), which an administrator must not be able to sign somebody up for.
+ */
+fun requireSelf(caller: CallerPrincipal, targetUserId: UInt) {
+    if (caller.userId != targetUserId) throw ForbiddenException("Caller may only act on their own user")
+}

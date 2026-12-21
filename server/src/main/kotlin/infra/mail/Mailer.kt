@@ -2,19 +2,42 @@ package ch.nokillswit.infra.mail
 
 import jakarta.mail.Authenticator
 import jakarta.mail.Message
+import jakarta.mail.MessagingException
 import jakarta.mail.PasswordAuthentication
+import jakarta.mail.SendFailedException
 import jakarta.mail.Session
-import jakarta.mail.Transport
 import jakarta.mail.internet.InternetAddress
 import jakarta.mail.internet.MimeMessage
 import java.util.Properties
+import kotlinx.coroutines.CopyableThrowable
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 
 /** Outbound email. One transactional message at a time — this app sends no bulk mail. */
 interface Mailer {
     suspend fun send(to: String, subject: String, body: String)
+
+    /**
+     * [send] for a sender that must never send twice, and so must be told what a failure proves: it throws [MailNotSentException] only
+     * when the server certainly did not take the message, and any other exception means it MAY have (a reply that never came, a
+     * connection that broke after the message was handed over). A mailer that cannot tell, like this default, never claims the first.
+     */
+    suspend fun sendOnce(to: String, subject: String, body: String) = send(to, subject, body)
+}
+
+/**
+ * The server certainly did not take the message: it could not be reached, refused the sign-in, or answered with an explicit refusal
+ * (a `4xx` or `5xx` to the sender, a recipient or the end of the message) with nobody having received it. [cause] is the original
+ * failure; only its class may be reported, never its text, which is the provider's.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class MailNotSentException(cause: Throwable) :
+    Exception("The mail server did not take the message", cause),
+    CopyableThrowable<MailNotSentException> {
+    // Crossing a coroutine boundary must not wrap it in a copy of itself: the cause is the point of it.
+    override fun createCopy(): MailNotSentException? = null
 }
 
 /**
@@ -29,6 +52,7 @@ class SmtpMailer(
     private val password: String,
     private val from: String,
     private val startTls: Boolean,
+    private val timeoutMillis: Int = DEFAULT_TIMEOUT_MILLIS,
 ) : Mailer {
     private val session: Session by lazy {
         val props = Properties().apply {
@@ -38,9 +62,9 @@ class SmtpMailer(
             // Refuse to silently downgrade: when STARTTLS is on, require the server to support it.
             put("mail.smtp.starttls.required", startTls.toString())
             put("mail.smtp.auth", (user.isNotBlank()).toString())
-            put("mail.smtp.connectiontimeout", "10000")
-            put("mail.smtp.timeout", "10000")
-            put("mail.smtp.writetimeout", "10000")
+            put("mail.smtp.connectiontimeout", timeoutMillis.toString())
+            put("mail.smtp.timeout", timeoutMillis.toString())
+            put("mail.smtp.writetimeout", timeoutMillis.toString())
         }
         if (user.isNotBlank()) {
             Session.getInstance(props, object : Authenticator() {
@@ -51,7 +75,26 @@ class SmtpMailer(
         }
     }
 
+    /** Throws what the transport threw, as it always did: whoever calls this cannot tell a refusal from an answer that never came. */
+    @Suppress("SwallowedException") // The wrapper is only the classification; what the transport threw is what goes on.
     override suspend fun send(to: String, subject: String, body: String) {
+        try {
+            transmit(to, subject, body)
+        } catch (e: MailNotSentException) {
+            throw e.cause as Exception
+        }
+    }
+
+    override suspend fun sendOnce(to: String, subject: String, body: String) = transmit(to, subject, body)
+
+    /**
+     * The message goes through the three steps of a transport itself, so that each failure can be told: before the message is
+     * offered (connect, TLS, sign-in) it was not sent; a refusal that names no address that took it (`SendFailedException`: the
+     * sender or the recipient refused, or the server answered the end of the message with an error) was not sent either. Anything
+     * else after the offer, a timeout above all, may have been taken. Closing is the last step and never fails the send: the server
+     * has answered by then, whether it still says goodbye or not.
+     */
+    private suspend fun transmit(to: String, subject: String, body: String) {
         withContext(Dispatchers.IO) {
             // No `apply {}` here: inside it, `from`/`subject` would resolve to MimeMessage's own
             // (empty) properties instead of the parameters.
@@ -60,8 +103,32 @@ class SmtpMailer(
             message.setRecipient(Message.RecipientType.TO, InternetAddress(to))
             message.setSubject(subject, "UTF-8")
             message.setText(body, "UTF-8")
-            Transport.send(message)
+            message.saveChanges()
+            val transport = session.getTransport("smtp")
+            try {
+                try {
+                    transport.connect(host, port, user.ifBlank { null }, password.ifBlank { null })
+                } catch (e: MessagingException) {
+                    throw MailNotSentException(e)
+                }
+                try {
+                    transport.sendMessage(message, message.allRecipients)
+                } catch (e: SendFailedException) {
+                    if (e.validSentAddresses.isNullOrEmpty()) throw MailNotSentException(e)
+                    throw e
+                }
+            } finally {
+                try {
+                    transport.close()
+                } catch (_: MessagingException) {
+                    // Whatever the server did after its answer is of no interest to the answer.
+                }
+            }
         }
+    }
+
+    private companion object {
+        const val DEFAULT_TIMEOUT_MILLIS = 10_000
     }
 }
 

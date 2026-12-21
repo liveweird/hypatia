@@ -62,6 +62,8 @@ ktor:
       - ch.nokillswit.query.QueryRoutesKt.configureQueryRoutes
       - ch.nokillswit.query.SavedQueryRoutesKt.configureSavedQueryRoutes
       - ch.nokillswit.suggestions.SuggestionRoutesKt.configureSuggestionRoutes
+      # The clock of the mail about waiting suggestions (suggestions/SuggestionMail.kt): needs the mailer and the database, both published above.
+      - ch.nokillswit.suggestions.SuggestionMailKt.configureSuggestionMail
       - ch.nokillswit.integration.IntegrationClientRoutesKt.configureIntegrationClientRoutes
       - ch.nokillswit.integration.IntegrationKt.configureIntegration
       # — catch-all router
@@ -202,6 +204,12 @@ mail:
 imports:
   # How often the schedules of databases are looked at (sync/ImportSchedule.kt). 0 turns scheduled imports off in this instance.
   scheduleTickSeconds: "$IMPORT_SCHEDULE_TICK_SECONDS:60"
+
+suggestions:
+  # How often the people who asked for the mail about waiting suggestions are looked at (suggestions/SuggestionMail.kt). Each person gets
+  # at most one mail in 24 hours whatever this is; 5 minutes only bounds how late after the hour of waiting it can come. 0 turns the
+  # clock off in this instance (another one may run it); nothing runs where mail is disabled.
+  mailTickSeconds: "$SUGGESTION_MAIL_TICK_SECONDS:300"
 
 postgres:
   # Local-dev defaults point at the docker-compose Postgres, which maps host port

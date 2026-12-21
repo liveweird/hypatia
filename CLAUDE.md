@@ -75,7 +75,7 @@ Settings are environment variables read in `server/src/main/resources/applicatio
 deployment must set: `POSTGRES_PASSWORD`, `JWT_SECRET`, `DATA_ENCRYPTION_KEY` (encrypts the passwords of catalogued databases; rotate it with
 `DATA_ENCRYPTION_KEY_PREVIOUS`), `ADMIN_INITIAL_PASSWORD`, `MAIL_TRANSPORT`. Production mode refuses to start on a blank or demo value of any of
 them. No key is committed: in development mode (compose, `:server:run`) a blank `DATA_ENCRYPTION_KEY` and `JWT_SECRET` are generated on the first
-start and kept in a volume or `.local/keys` (`.claude/docs/security.md` "Local keys"). `INTEGRATION_ENABLED=true` turns the MCP endpoint on. `TELEMETRY_ENABLED` (default `true`), `TELEMETRY_SAMPLE_INTERVAL_SECONDS` and `TELEMETRY_STORAGE_INTERVAL_SECONDS` steer the administrator's telemetry panel (`.claude/docs/observability.md` "Telemetry").
+start and kept in a volume or `.local/keys` (`.claude/docs/security.md` "Local keys"). `INTEGRATION_ENABLED=true` turns the MCP endpoint on. `SUGGESTION_MAIL_TICK_SECONDS` (default 300; `0` turns off in this instance the clock of the mail about waiting suggestions that people ask for themselves, `.claude/docs/catalog-model.md` "Suggestions") and `TELEMETRY_ENABLED` (default `true`), `TELEMETRY_SAMPLE_INTERVAL_SECONDS` and `TELEMETRY_STORAGE_INTERVAL_SECONDS` steer the administrator's telemetry panel (`.claude/docs/observability.md` "Telemetry").
 
 ## Architecture
 

@@ -11,7 +11,10 @@ import ch.nokillswit.authz.PasswordNotSetException
 import ch.nokillswit.authz.caller
 import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.authz.requireAdmin
+import ch.nokillswit.authz.requireSelf
 import ch.nokillswit.authz.requireSelfOrAdmin
+import ch.nokillswit.infra.mail.mailer
+import ch.nokillswit.infra.mail.respondMailUnavailable
 import ch.nokillswit.infra.db.orVanished
 import ch.nokillswit.infra.paging.optionalBoolean
 import ch.nokillswit.infra.paging.optionalEnum
@@ -83,11 +86,15 @@ class Users {
         @Serializable
         @Resource("language")
         class Language(val parent: Id)
+
+        @Resource("suggestion-mail")
+        class SuggestionMail(val parent: Id)
     }
 }
 
 fun Application.configureUserRoutes() {
     val userService = attributes[UserServiceKey]
+    val canSendMail = mailer() != null
 
     routing {
         authenticate {
@@ -317,6 +324,26 @@ fun Application.configureUserRoutes() {
                         "targetUserId" to route.parent.id.toLong(),
                         "from" to existing.language,
                         "to" to req.language,
+                    )
+                }
+                call.respond(HttpStatusCode.NoContent)
+            }
+            // The mail about suggestions that wait: the person themselves ONLY, an administrator included (nobody may sign somebody else
+            // up for mail). Guard before receive, so 403 wins over 400; idempotent; a deployment that cannot send mail does not take it
+            // ON (503, the answer of every feature that needs mail), but always takes it OFF.
+            put<Users.Id.SuggestionMail> { route ->
+                val caller = call.caller()
+                requireSelf(caller, route.parent.id)
+                val req = call.receive<UserSuggestionMailRequest>()
+                if (req.enabled && !canSendMail) return@put call.respondMailUnavailable("the mail about suggestions")
+                val existing = userService.setSuggestionMail(route.parent.id, req.enabled).orNotFound("User")
+                if (req.enabled != existing.suggestionMail) {
+                    audit(
+                        "user.suggestion_mail_changed",
+                        "byUserId" to caller.userId.toLong(),
+                        "targetUserId" to route.parent.id.toLong(),
+                        "from" to existing.suggestionMail,
+                        "to" to req.enabled,
                     )
                 }
                 call.respond(HttpStatusCode.NoContent)

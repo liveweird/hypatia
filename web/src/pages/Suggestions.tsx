@@ -11,6 +11,7 @@ import SuggestionDecideAllDialog from "../components/SuggestionDecideAllDialog";
 import SuggestionDecisionModal, { type DecisionModal } from "../components/SuggestionDecisionModal";
 import SuggestionDecisionReport from "../components/SuggestionDecisionReport";
 import SuggestionFilterPanel from "../components/SuggestionFilterPanel";
+import SuggestionMailSwitch from "../components/SuggestionMailSwitch";
 import SuggestionShortcutsModal from "../components/SuggestionShortcutsModal";
 import SuggestionsTable, { type SuggestionRowCommand, type SuggestionSortField } from "../components/SuggestionsTable";
 import { SUGGESTIONS_KEY } from "../hooks/usePendingSuggestionCount";
@@ -308,6 +309,8 @@ export default function Suggestions() {
         onPageChange={setPage}
         onPageSizeChange={setPageSize}
       />
+
+      <SuggestionMailSwitch />
 
       {decideAll.phase && (
         <SuggestionDecideAllDialog

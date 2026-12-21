@@ -323,5 +323,10 @@
     "database_one": "{{formatted}} suggestion is waiting for what is in this database.",
     "database_other": "{{formatted}} suggestions are waiting for what is in this database.",
     "review": "Review"
+  },
+  "mail": {
+    "label": "Email me when suggestions are waiting",
+    "hint": "At most once a day, and only when something new waits.",
+    "unavailable": "This deployment cannot send email, so this is not available."
   }
 }

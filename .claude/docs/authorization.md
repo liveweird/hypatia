@@ -58,6 +58,7 @@ answers a uniform `401` without a bearer.
 | `POST /api/v1/suggestions/{id}/approve` | any user, as the bulk approval, whose guard it has (`requireHumanDecider` first in the service, the route having decoded the body before; no route for a key). A person may change the value while approving it, and may approve over a newer value with `force` and the revision they saw: both are things they could have typed by hand, so neither needs more than a signed-in person |
 | `/api/v1/users` list, create, `PUT`/`DELETE {id}`, `DELETE {id}/sso`, `PUT {id}/features` | ADMIN, reads included |
 | `GET /api/v1/users/{id}`, `PUT {id}/password`, `PUT {id}/language` | the target user or ADMIN (`requireSelfOrAdmin`, guard before read) |
+| `PUT /api/v1/users/{id}/suggestion-mail` | the target user ONLY (`requireSelf`): an administrator is refused like anybody else, because nobody may sign somebody else up for mail. Guard before the body (`403` over `400`), idempotent; `503` when turning it on where the deployment sends no mail (turning it off always works); an integration key never reaches it |
 | `/api/v1/integration-clients` (list, create, `GET {id}`, `POST {id}/revoke`) | ADMIN, reads included |
 | `GET /api/v1/telemetry/current`, `GET /api/v1/telemetry/history?group=&range=` | ADMIN, reads included (operational data: process sizes, container limits, pressure and storage figures): `requireAdmin(call.caller())` is the FIRST statement, before any query parameter is read, so a non-ADMIN gets `403` for any query and 403 outranks the history's `400`. Read-only: no audit event of their own, a denial is the generic `authz.denied`. Per-user rate limit (`security.md` "Telemetry"); shapes and the stale-process rule in `observability.md` "Telemetry". `TelemetryRoutesTest` |
 | `/integration/mcp` | an integration key, never a login JWT ([integration-api.md](integration-api.md)). A `write` or `trusted` key may do two things a USER may not: create a database without a connection and import a schema document into one, at once. An ADMIN decides that by minting the key. What a `write` key enters through `annotate_assets`, `add_links` and `remove_link` is only suggested, and no key of any scope can approve or reject it (the routes take login tokens only). Its imports are not suggestions: they apply at once and unreviewed, but bring the structure only (names, types, default expressions, allowed values, keys, foreign keys): its comments and `derivedFrom` lineage are left out and counted (`leftOut`), since they wait for a person everywhere else. A `trusted` key's import brings those too (comments shown as the description where there is none; the links cannot be removed by hand). Every text that is structure (names, type texts, default expressions, allowed values, key definitions, constraint names), and a `trusted` key's comments, reach other agents as they are. Whether a `write` key may keep doing that is a decision of the product, not a property of the guard |
@@ -109,6 +110,11 @@ is `401`), so a change reaches the target at the next refresh or login. The user
 
 `PUT /users/{id}/language` changes the one per-user language (the UI at sign-in and every email); an unsupported code is `400`
 after the guard. The whole-user `PUT` never touches it.
+
+`PUT /users/{id}/suggestion-mail` is the one `/users/{id}` write that is **self only**, `requireSelf` (`Guards.kt`): it chooses the mail about waiting
+suggestions (`catalog-model.md` "Suggestions"), and an administrator has no more say over it than anybody else. The choice is read in
+`UserResponse.suggestionMail` (the person or an administrator reads it with `GET /users/{id}`), the whole-user `PUT` never touches it, and a
+service account cannot have it (CHECK `ck_users_suggestion_mail_human`).
 
 #### Service accounts
 

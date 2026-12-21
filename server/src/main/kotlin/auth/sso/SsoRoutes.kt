@@ -9,6 +9,7 @@ import ch.nokillswit.auth.authResponse
 import ch.nokillswit.authz.UnauthorizedException
 import ch.nokillswit.infra.fetch.OperatorHttp
 import ch.nokillswit.infra.mail.mailAppUrl
+import ch.nokillswit.infra.mail.mailer
 import ch.nokillswit.plugins.JwtConfigKey
 import ch.nokillswit.plugins.normalizedPath
 import ch.nokillswit.users.UserServiceKey
@@ -66,7 +67,7 @@ fun Application.configureSso() {
     intercept(ApplicationCallPipeline.Setup) {
         if (call.request.normalizedPath() in NO_STORE_PATHS) call.response.header("Cache-Control", "no-store")
     }
-    val options = LoginOptionsResponse(config?.let { SsoOption(it.label) })
+    val options = LoginOptionsResponse(config?.let { SsoOption(it.label) }, mailer() != null)
     // Outside the `sso` bucket on purpose: a constant answer costs nothing, and many people signing in behind one NAT
     // must never lose the SSO button to a 429 (the `/healthz` posture).
     routing {

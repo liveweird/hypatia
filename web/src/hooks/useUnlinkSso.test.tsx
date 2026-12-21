@@ -11,7 +11,7 @@ vi.mock("../utils/toast", () => ({ showSuccessToast: vi.fn() }));
 
 type FetchMock = ReturnType<typeof vi.fn>;
 
-const TARGET: UserResponse = { id: 2, name: "Bob Basic", email: "bob@example.com", roles: [], disabledFeatures: [], language: "en" as const, sso: true, hasPassword: false };
+const TARGET: UserResponse = { id: 2, name: "Bob Basic", email: "bob@example.com", roles: [], disabledFeatures: [], language: "en" as const, sso: true, hasPassword: false, suggestionMail: false };
 
 describe("useUnlinkSso", () => {
   let mockFetch: FetchMock;

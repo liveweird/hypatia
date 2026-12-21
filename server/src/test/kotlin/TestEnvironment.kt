@@ -67,6 +67,8 @@ fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) 
                 "mail.appUrl" to "http://localhost:8092",
                 // Every test class shares one database: a clock of its own would run the schedules of the others.
                 "imports.scheduleTickSeconds" to "0",
+                // Likewise for the mail about waiting suggestions: its tests build the schedule directly or opt in.
+                "suggestions.mailTickSeconds" to "0",
                 // The suite starts no telemetry sampler: no test application may sample into the one shared container
                 // (.claude/docs/testing.md "Telemetry"); telemetry tests build the sampler directly or opt in with "true".
                 "telemetry.enabled" to "false",

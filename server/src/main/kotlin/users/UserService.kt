@@ -132,6 +132,11 @@ class UserService(private val database: R2dbcDatabase) {
         // not partial — a soft-deleted row keeps its link until an ADMIN releases it (persistence.md "Exceptions").
         val ssoIssuer = varchar("sso_issuer", length = 512).nullable()
         val ssoSubject = varchar("sso_subject", length = 255).nullable()
+        // The mail about suggestions that wait (V22): the person's choice, the earliest time of the next mail and the time up to
+        // which suggestions were counted in one. The schedule of the mail moves the last two (`suggestions/SuggestionMail.kt`).
+        val suggestionMail = bool("suggestion_mail").default(false)
+        val suggestionMailNextAt = long("suggestion_mail_next_at").default(0)
+        val suggestionMailToldUntil = long("suggestion_mail_told_until").default(0)
     }
 
     // Per-user feature flags — the DISABLED set; no row = enabled.
@@ -288,6 +293,21 @@ class UserService(private val database: R2dbcDatabase) {
         val previous = lockedUser(id) ?: return@suspendTransaction null
         Users.update({ (Users.id eq id) and human() }) {
             it[Users.language] = language
+        }
+        previous
+    }
+
+    /**
+     * Sets the person's choice to be written to about suggestions that wait, returning its locked predecessor for a truthful audit
+     * delta, or null when the row is absent (a service account included). Idempotent. Turning it ON starts the choice afresh as far as
+     * WHAT is news (what already waits counts as new: `told_until` back to 0) and never as far as WHEN: the earliest time of the next
+     * mail stays, so that switching off and on again does not get around the day between two mails.
+     */
+    suspend fun setSuggestionMail(id: UInt, enabled: Boolean): User? = suspendTransaction(database) {
+        val previous = lockedUser(id) ?: return@suspendTransaction null
+        Users.update({ (Users.id eq id) and human() }) {
+            it[suggestionMail] = enabled
+            if (enabled && !previous.suggestionMail) it[suggestionMailToldUntil] = 0
         }
         previous
     }
@@ -476,6 +496,7 @@ class UserService(private val database: R2dbcDatabase) {
         serviceAccount = this[Users.serviceAccount],
         ssoIssuer = this[Users.ssoIssuer],
         ssoSubject = this[Users.ssoSubject],
+        suggestionMail = this[Users.suggestionMail],
     )
 }
 

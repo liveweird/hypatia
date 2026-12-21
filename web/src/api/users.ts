@@ -16,6 +16,8 @@ type PasswordUpdateBody =
   paths["/api/v1/users/{id}/password"]["put"]["requestBody"]["content"]["application/json"];
 type FeaturesUpdateBody =
   paths["/api/v1/users/{id}/features"]["put"]["requestBody"]["content"]["application/json"];
+type SuggestionMailBody =
+  paths["/api/v1/users/{id}/suggestion-mail"]["put"]["requestBody"]["content"]["application/json"];
 export type Feature = FeaturesUpdateBody["disabledFeatures"][number];
 
 type UserListQuery = {
@@ -90,4 +92,13 @@ export async function setUserLanguage(id: number, language: string): Promise<voi
 
 export async function changeUserPassword(id: number, body: PasswordUpdateBody): Promise<void> {
   await voidRequest(`/api/v1/users/${id}/password`, { method: "PUT", body: JSON.stringify(body) });
+}
+
+/**
+ * Turn the mail about waiting suggestions on or off. The person themselves only (204; an administrator is refused with 403, whoever
+ * the target is); turning it ON where the deployment cannot send mail is 503.
+ */
+export async function setUserSuggestionMail(id: number, enabled: boolean): Promise<void> {
+  const body: SuggestionMailBody = { enabled };
+  await voidRequest(`/api/v1/users/${id}/suggestion-mail`, { method: "PUT", body: JSON.stringify(body) });
 }

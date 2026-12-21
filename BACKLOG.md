@@ -32,6 +32,8 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   trust store of the JVM, or the certificate pasted into each connection.
 - [new] **MySQL hosts with an underscore over TLS.** The driver cannot name such a host in the handshake, so the import ends as failed
   without saying that TLS is the reason, and its socket stays open until the garbage collector finds it.
+- [new] **Import mails that can come twice.** A mail server that takes a mail and answers too late counts as a failure, so the notice about
+  a certificate goes out again with the next import. The mail about suggestions already tells the two apart (`Mailer.sendOnce`).
 - [new] **More versions in the tests.** MySQL is tested on 8.4 and MariaDB on 11.8 only.
 - [next] **A PostgreSQL server cannot fill the driver's type cache.** The guard should refuse a RowDescription with a non-text format or a
   type oid outside those the connector's selects return (pinned against a real PostgreSQL), so a hostile server cannot make the
@@ -43,8 +45,8 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Metadata
 
-- [next] **Suggestions where people already look**: a marker and a filter on the lists of tables and columns, suggested links in the graph,
-  and an email that says what waits.
+- [next] **Suggested links on the graph.** The lists mark and filter what waits, and an email says how much; the graph shows confirmed
+  links only.
 - [new] **Taking a decision back**: an agent withdraws its suggestion, a person reopens one that was rejected.
 - [new] **Who may approve.** Anybody who is signed in can; a right of its own would narrow it.
 - [new] **Limits for keys**: which databases a key may see and change, and another scope without a new key.

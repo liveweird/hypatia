@@ -6,6 +6,7 @@ import ch.nokillswit.catalog.DueImport
 import ch.nokillswit.catalog.TrustedCertificate
 import ch.nokillswit.infra.mail.LocalizedText
 import ch.nokillswit.infra.mail.Mailer
+import ch.nokillswit.infra.mail.withoutControls
 import ch.nokillswit.users.UserRole
 import ch.nokillswit.users.UserService
 import kotlinx.coroutines.CancellationException
@@ -140,9 +141,6 @@ internal fun importNoticeBody(name: String, database: String, run: SyncRunRespon
 }
 
 private fun AssetCounts.text(language: String) = COUNTS.of(language).format(schemas, tables, columns)
-
-/** A subject is the certificate's own text: a line break or any control character in it must not start a line of the mail. */
-private fun String.withoutControls() = filterNot { it.isISOControl() }
 
 internal fun expiringBody(name: String, due: DueImport, certificates: List<TrustedCertificate>, appUrl: String?, language: String) =
     buildString {

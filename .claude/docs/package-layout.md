@@ -9,7 +9,7 @@ plugins/           cross-cutting Ktor wiring, one configureXxx per concern: Http
                    OpenTelemetry, AutoHeadResponse, Resources, Health (/healthz, /readyz), Routing (SPA catch-all),
                    RequestPath (the one normalized path form), ResponseEncoding
 audit/             audit(event, fields...): AUDIT-marked structured logs (observability.md)
-authz/             CallerPrincipal, requireAdmin / requireSelfOrAdmin / requireFeatureEnabled, the typed exceptions
+authz/             CallerPrincipal, requireAdmin / requireSelfOrAdmin / requireSelf / requireFeatureEnabled, the typed exceptions
                    the error handler maps to 401/403/404/409/429
 auth/              login, refresh, logout, MFA by email, password reset, login/reset throttles, token blocklist
 auth/sso/          optional OIDC sign-in (SSO_ENABLED); its own bounded HTTP client lives in infra/fetch
@@ -28,7 +28,8 @@ suggestions/       what agents propose and a person decides: the model, the tabl
                    with an edit or over a newer value, whose `409`s are the skip reasons of the bulk one; SuggestionLinkWrites: what `suggest()`
                    does for links; SuggestionLinkApproval: how approved links are written), its reads and the one definition of a suggestion's
                    condition (SuggestionReads), SuggestionMemory (what a person rejected before: the SQL its readers and writers share),
-                   the list, reject and approve routes and the list's filter;
+                   the list, reject and approve routes and the list's filter, and the mail about waiting suggestions (SuggestionMail: the
+                   schedule, the texts and `configureSuggestionMail`, its clock; SuggestionMailStore: its SQL, the claim and the counts);
                    nothing outside it reads the table
 sync/              schema imports: SyncService (runs, permits, timeouts), SyncMatch (which stored asset each imported one
                    continues), SyncPlan (pure diff of a snapshot against the stored catalog), SyncModel (what an import
@@ -51,7 +52,7 @@ infra/db/          Flyway bootstrap, the R2DBC pool and composition root (Databa
                    SqlText.kt (query builders and folding helpers), InListQuantization, MultiRowInsert, JsonParams,
                    EventLog + EventChanges (history tables), Locking (lockingTransaction)
 infra/crypto/      FieldCipher (AES-256-GCM for stored secrets), the key check at boot and the local keys development mode generates
-infra/mail/        Mailer (smtp / log / disabled transport) and localized text
+infra/mail/        Mailer (smtp / log / disabled transport), localized text (`LocalizedText`, `CountedText` with the forms of Polish) and `withoutControls`
 infra/paging/      PageRequest, parsePaging, PageResponse, strict query-parameter readers
 infra/validation/  sanitizeSingleLine and friends, InvalidPayloadException, JsonShapeScan
 infra/concurrency/ BoundedExecution (awaitBounded), BoundedTtlStore (instance-local TTL maps)

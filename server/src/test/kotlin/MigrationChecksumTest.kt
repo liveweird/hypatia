@@ -41,6 +41,7 @@ class MigrationChecksumTest {
         "V19__create_telemetry.sql" to 2017763243,
         "V20__add_certificate_expiry_noticed.sql" to -1273894211,
         "V21__add_search_indexes.sql" to -1780529640,
+        "V22__add_suggestion_mail.sql" to -1585968745,
     )
 
     @Test

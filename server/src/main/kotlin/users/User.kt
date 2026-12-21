@@ -61,6 +61,11 @@ data class User(
      */
     val ssoIssuer: String? = null,
     val ssoSubject: String? = null,
+    /**
+     * Whether the person asked to be written to about suggestions that wait (`suggestions/SuggestionMail.kt`). Off until they turn it
+     * on, for themselves only (`PUT /users/{id}/suggestion-mail`): no whole-user write, no admin and no service account sets it.
+     */
+    val suggestionMail: Boolean = false,
 ) {
     /** True when the account is linked to an external identity. */
     val sso: Boolean
@@ -113,6 +118,8 @@ data class UserResponse(
     val sso: Boolean,
     /** False for a passwordless account — it cannot sign in with, or change, a password. */
     val hasPassword: Boolean,
+    /** Whether this person gets the mail about suggestions that wait: their own choice, off until they turn it on. */
+    val suggestionMail: Boolean,
 )
 
 fun User.toResponse(id: UInt) = UserResponse(
@@ -124,11 +131,16 @@ fun User.toResponse(id: UInt) = UserResponse(
     language = language,
     sso = sso,
     hasPassword = hasPassword,
+    suggestionMail = suggestionMail,
 )
 
 /** Body of PUT /users/{id}/language (target user or ADMIN — the switcher's save). */
 @Serializable
 data class UserLanguageUpdateRequest(val language: String)
+
+/** Body of PUT /users/{id}/suggestion-mail (the person themselves only). */
+@Serializable
+data class UserSuggestionMailRequest(val enabled: Boolean)
 
 /** Wholesale replacement of a user's disabled-feature set (PUT /users/{id}/features). */
 @Serializable
