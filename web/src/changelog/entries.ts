@@ -17,6 +17,20 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.11.0",
+    date: "2026-12-21",
+    en: `- **Agents suggest owners.** An agent can now propose the team that answers for a database, schema or table, also where one is already set. You approve it on the Suggestions page like any other suggestion, which shows the change as "From A to B", or pick another owner before approving. A key that may write without approval sets it at once. If a suggested owner is deleted before anyone decides, the suggestion can no longer be approved.
+- **Suggested links on the graph.** Turn on "Show suggested links" on the graph to see the links agents suggested, drawn in their own style: a suggested removal marks the line it would remove. The graph does not move when you switch them on. Click a line, or use the list below the graph, to open exactly the suggestions behind it and decide there. The switch is off until you turn it on, and Hypatia remembers your choice.
+
+**Before you update**
+- Take a backup of the database first. The update adds the suggested owner to the suggestions, which takes a moment only.`,
+    pl: `- **Agenci proponują właścicieli.** Agent może teraz zaproponować zespół odpowiedzialny za bazę danych, schemat lub tabelę, także tam, gdzie jakiś już jest. Zatwierdzasz to na stronie Propozycje jak każdą inną propozycję. Zmiana jest pokazana jako „Zmiana: A → B”, a przed zatwierdzeniem możesz wybrać innego właściciela. Klucz z prawem zapisu bez zatwierdzenia ustawia właściciela od razu. Jeśli proponowany właściciel zostanie usunięty, zanim ktoś zdecyduje, propozycji nie da się już zatwierdzić.
+- **Proponowane powiązania na grafie.** Włącz „Pokaż proponowane powiązania” na grafie, aby zobaczyć powiązania zaproponowane przez agentów, narysowane własnym stylem: proponowane usunięcie oznacza linię, którą by usunęło. Po włączeniu graf się nie przesuwa. Kliknij linię albo skorzystaj z listy pod grafem, aby otworzyć dokładnie stojące za nią propozycje i tam zdecydować. Przełącznik jest wyłączony, dopóki go nie włączysz, a Hypatia pamięta Twój wybór.
+
+**Przed aktualizacją**
+- Najpierw zrób kopię zapasową bazy danych. Aktualizacja dodaje do propozycji proponowanego właściciela, co trwa tylko chwilę.`,
+  },
+  {
     version: "0.10.0",
     date: "2026-12-21",
     en: `- **Views you can share.** The filters and the sort order of Tables, Columns, Graph, Suggestions, Duplicates and Explorer are now part of the page's address. Bookmark a view, or send it with the new "Copy link" button. Whoever opens it signs in as usual and sees the same filters.
