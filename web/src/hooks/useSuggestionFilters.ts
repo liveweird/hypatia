@@ -29,6 +29,14 @@ export function showWaitingSuggestions() {
   clearFilters(SUGGESTIONS_SETTINGS_KEY);
 }
 
+/**
+ * For the link of an integration key to what it suggested: forgets every remembered filter (the status included, it defaults to
+ * waiting) and pins the key, as the "Only this key" button of a row does. A revoked key has its suggestions too.
+ */
+export function showSuggestionsOfKey(key: { id: number; name: string }) {
+  clearFilters(SUGGESTIONS_SETTINGS_KEY);
+  writeStoredJson(`${SUGGESTIONS_SETTINGS_KEY}.filter.client`, { id: key.id, label: key.name } satisfies Pin);
+}
 
 /**
  * For the link of an asset's page to all of what is suggested about it: forgets every remembered filter (the status included, it

@@ -3,12 +3,14 @@ import { Alert, Anchor, Button, Group, List, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import type { DecisionReport } from "../hooks/useSuggestionDecisions";
+import { saveErrorMessage } from "../utils/saveError";
 import { changeLabelKey, qualifiedName } from "../utils/suggestionRules";
 import MarkedName from "./MarkedName";
 
 /**
  * What a decision did, until it is dismissed: how many were decided, and each one that was left as it was with the reason and a
- * link to its asset. It takes the focus when a decision made from the bar or a button has removed what had it (`focus`).
+ * link to its asset (the first few: the rest are counted). A run that stopped or failed says so and how many still wait. It takes
+ * the focus when a decision made from the bar or a button has removed what had it (`focus`).
  */
 export default function SuggestionDecisionReport({
   report,
@@ -27,7 +29,8 @@ export default function SuggestionDecisionReport({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new report takes the focus
   }, [report]);
   const format = (count: number) => count.toLocaleString(i18n.language);
-  const { kind, decided, changed, skipped } = report;
+  const { kind, decided, changed, batches, skipped, moreSkipped, run } = report;
+  const skippedCount = skipped.length + moreSkipped;
   const done =
     decided === 0
       ? t("suggestions.report.nothing")
@@ -39,7 +42,7 @@ export default function SuggestionDecisionReport({
       role="group"
       data-report
       aria-label={t("suggestions.report.region")}
-      color={skipped.length === 0 ? "teal" : "orange"}
+      color={run?.outcome === "failed" ? "red" : skippedCount === 0 && !run ? "teal" : "orange"}
       variant="light"
       withCloseButton={false}
     >
@@ -47,15 +50,29 @@ export default function SuggestionDecisionReport({
         <Group justify="space-between" align="flex-start" gap="sm">
           <Text size="sm" fw={500}>
             {done}
-            {kind === "approve" && changed > 0 && ` ${t("suggestions.report.changed", { count: changed, formatted: format(changed) })}`}
+            {kind === "approve" &&
+              changed > 0 &&
+              // Summed over the batches of a run: an asset whose facts fall in two of them is counted twice, so it is only an upper bound.
+              ` ${t(batches > 1 ? "suggestions.report.changedUpTo" : "suggestions.report.changed", { count: changed, formatted: format(changed) })}`}
           </Text>
           <Button size="compact-xs" variant="default" onClick={onDismiss}>
             {t("suggestions.report.dismiss")}
           </Button>
         </Group>
-        {skipped.length > 0 && (
+        {run?.outcome === "stopped" && (
+          <Text size="sm">{t("suggestions.report.stopped", { count: run.left, formatted: format(run.left) })}</Text>
+        )}
+        {run?.outcome === "failed" && (
+          <Text size="sm">
+            {t("suggestions.report.failed")}{" "}
+            {saveErrorMessage(run.error, t, { failedStatus: "common.error.saveFailedStatus", failed: "common.error.saveFailedNetwork" })}{" "}
+            {run.left > 0 && `${t("suggestions.report.failedNeverSent", { count: run.left, formatted: format(run.left) })} `}
+            {t("suggestions.report.failedMaybe", { count: run.uncertain, formatted: format(run.uncertain) })}
+          </Text>
+        )}
+        {skippedCount > 0 && (
           <>
-            <Text size="sm">{t("suggestions.report.skipped", { count: skipped.length, formatted: format(skipped.length) })}</Text>
+            <Text size="sm">{t("suggestions.report.skipped", { count: skippedCount, formatted: format(skippedCount) })}</Text>
             <List size="sm" spacing={4}>
               {skipped.map(({ row, why }) => (
                 <List.Item key={row.id}>
@@ -71,6 +88,9 @@ export default function SuggestionDecisionReport({
                 </List.Item>
               ))}
             </List>
+            {moreSkipped > 0 && (
+              <Text size="sm">{t("suggestions.report.moreSkipped", { count: moreSkipped, formatted: format(moreSkipped) })}</Text>
+            )}
           </>
         )}
       </Stack>

@@ -14,7 +14,7 @@ import {
 import { badgeIn, cardOf, expect, login, openFilters, openSuggestionsOf, pickOption, readyDialog, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
 
 // Owns: one throwaway database per journey (e2e-suggest-…, e2e-suggest-no-…, e2e-suggest-edit-…, e2e-suggest-user-…,
-// e2e-suggest-trusted-…, and e2e-suggest-doc-… for the import) with its own source schema, the keys (revoked in `finally`), in the
+// e2e-suggest-trusted-…, e2e-suggest-all-… and e2e-suggest-doc-… for the import) with its own source schema, the keys (revoked in `finally`), in the
 // first journey one classification of its own and in the fourth one throwaway regular user. Every journey narrows the Suggestions page to
 // its own database: the list and the badge of the navigation are workspace-wide and other journeys keep suggestions of their own.
 
@@ -418,6 +418,98 @@ test("a person who is not an administrator approves and rejects suggestions too"
     await withOwnApi(async (api, token) => {
       await revokeClient(api, token, writer.id);
       await api.delete(`/api/v1/users/${reviewer.id}`, { headers: bearer(token) });
+    });
+    await shop.cleanup();
+  }
+});
+
+test("everything the filters find is decided in one go, after it is counted: what would be left out and what nobody read are told first", async ({ page, request }) => {
+  // More than a page: one table of 30 columns, so that the list (20 a page) holds fewer than the filters find.
+  const columns = Array.from({ length: 30 }, (_, index) => `c${String(index + 1).padStart(2, "0")}`);
+  const shop = await seedShop(request, "suggest-all", `CREATE TABLE bulk_items (${columns.map((column) => `${column} int`).join(", ")});`);
+  const agent = uniqueText("e2e-suggest-bulk");
+  const rival = uniqueText("e2e-suggest-rival");
+  const writer = await createClient(request, shop.token, agent, "write");
+  const other = await createClient(request, shop.token, rival, "write");
+  const longText = `${"What this column holds, told at length so that the list cuts it short. ".repeat(6)}The end.`;
+  try {
+    const where = `${shop.name}.${shop.schema}`;
+    const annotated = await mcpCall(request, writer.apiKey, "annotate_assets", {
+      items: columns.map((column) => ({ path: `${where}.bulk_items.${column}`, description: column === "c10" ? longText : `The ${column} of the bulk items` })),
+    });
+    expect(annotated.isError, JSON.stringify(annotated.data)).toBe(false);
+    expect(annotated.data).toMatchObject({ mode: "suggested", suggested: 30 });
+    // Another key says something else about the first column: the two disagree, so an approval cannot take either of them.
+    const disputed = await mcpCall(request, other.apiKey, "annotate_assets", {
+      items: [{ path: `${where}.bulk_items.c01`, description: "Something else about the first column" }],
+    });
+    expect(disputed.isError, JSON.stringify(disputed.data)).toBe(false);
+
+    const count = async (query: string): Promise<number> => {
+      const answer = await request.get(`/api/v1/suggestions?databaseId=${shop.databaseId}&pageSize=1&${query}`, { headers: bearer(shop.token) });
+      return ((await answer.json()) as { total: number }).total;
+    };
+    const found = await count("status=PENDING");
+    const needLook = await count("status=PENDING&condition=RIVAL");
+    expect(found).toBe(31);
+    expect(needLook).toBeGreaterThan(0);
+    const ready = found - needLook;
+
+    await login(page);
+    const table = await openSuggestionsOf(page, shop);
+    // Twenty rows are on the page, and the button says how many the filters find.
+    await expect(table.getByRole("checkbox", { name: /^Select: / })).toHaveCount(20);
+    const open = page.getByRole("button", { name: `Decide all ${found} found…`, exact: true });
+    await expect(open).toBeEnabled();
+
+    // The dialog counts first and decides nothing: kinds, what an approval would leave, the filter in force, a long text nobody opened.
+    await open.click();
+    const review = await readyDialog(page, `Decide all ${found} found`);
+    await expect(review).toContainText(`${found} waiting suggestions were found by the filters on screen.`);
+    await expect(review.getByRole("group", { name: "How many of each kind" })).toContainText(`Description: ${found}`);
+    await expect(review).toContainText(new RegExp(`${needLook} ${needLook === 1 ? "needs" : "need"} a closer look`));
+    await expect(review).toContainText(/1 of the suggestions to be approved has a long text that was shown cut off and that nobody opened in full\. It is approved as it is\./);
+    await expect(review.getByRole("list", { name: "Filters in force:" })).toContainText(shop.name);
+    await expect(review.getByRole("button", { name: `Approve ${ready}`, exact: true })).toBeEnabled();
+    await review.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(review).toHaveCount(0);
+    expect(await count("status=PENDING")).toBe(found);
+
+    // Reading the text in the list is what takes the warning away.
+    await rowOf(table, "Set the description", "bulk_items.c10", agent)
+      .getByRole("button", { name: /^Show all/ })
+      .click();
+    await open.click();
+    const again = await readyDialog(page, `Decide all ${found} found`);
+    await expect(again.getByRole("button", { name: `Approve ${ready}`, exact: true })).toBeEnabled();
+    await expect(again).not.toContainText("nobody opened in full");
+
+    // Approving sends what was counted, in batches, and one report tells it.
+    const [approved] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/suggestions/approve" }),
+      again.getByRole("button", { name: `Approve ${ready}`, exact: true }).click(),
+    ]);
+    expect(approved.status()).toBe(200);
+    const report = page.getByRole("group", { name: "What the decision did" });
+    await expect(report).toContainText(`${ready} suggestions approved.`);
+    await expect(report).toContainText(new RegExp(`${needLook} suggestions? (was|were) left as (it was|they were):`));
+    await expect(report).toContainText("It needs a closer look, so it was not sent.");
+    await expect(report).toBeFocused();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    // What was decided is the catalog's; what needed a look still waits; nothing is left to decide in bulk.
+    expect(await count("status=PENDING")).toBe(needLook);
+    const long = await columnOf(request, shop, "bulk_items", "c10");
+    const read = await request.get(`/api/v1/assets/${long.id}`, { headers: bearer(shop.token) });
+    expect(((await read.json()) as { asset: { description: string | null } }).asset.description).toBe(longText);
+    const disputedColumn = await columnOf(request, shop, "bulk_items", "c01");
+    const unread = await request.get(`/api/v1/assets/${disputedColumn.id}`, { headers: bearer(shop.token) });
+    expect(((await unread.json()) as { asset: { description: string | null } }).asset.description).toBeNull();
+    await expect(page.getByRole("button", { name: /^Decide all/ })).toHaveCount(0);
+  } finally {
+    await withOwnApi(async (api, token) => {
+      await revokeClient(api, token, writer.id);
+      await revokeClient(api, token, other.id);
     });
     await shop.cleanup();
   }

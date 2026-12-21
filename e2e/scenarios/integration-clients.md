@@ -24,6 +24,8 @@
 4. The administrator returns, opens the final list page containing the newly created client
    (its row shows the **Write, with approval** Scope column badge), presses the **Revoke** button of its row (no menu
    first) and confirms **Revoke** in the dialog.
-   - *Expected*: revocation returns `204`; replaying the same MCP request with that key returns `401`.
+   - *Expected*: before revoking, the row has a "Suggestions of the API key …" link beside **Revoke**; revocation returns `204`
+     and the row has no **Revoke** button any more but still has that link; following it opens Suggestions with the key as the filter
+     ("Stop filtering by …"); replaying the same MCP request with that key returns `401`.
 5. Cleanup deletes the disposable user. A `finally` cleanup also revokes the client and deletes
    the user if an earlier assertion fails; already-revoked/missing responses are accepted.

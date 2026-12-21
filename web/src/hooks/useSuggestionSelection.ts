@@ -15,7 +15,7 @@ const none = (scope: string): Selection => ({ scope, rows: new Map(), shown: nul
 
 /**
  * The rows a person ticked, for one filter set (`scope`): another filter starts again, because the rows of another list are not on
- * screen and must not be decided unseen. Only ids of rows that were on screen are ever in it, at most `DECISION_LIMIT`. It spans pages
+ * screen and must not be decided unseen. Only rows that were on screen are ever in it (the rows of "decide all found" are not a selection: `useDecideAll` loads and counts its own), at most `DECISION_LIMIT`. It spans pages
  * (the caller says how many are on other pages). `rows` is the page that is on screen, with the `listKey` that says which page it is:
  * a row that was on this page and is not on it any more (decided, taken back, closed) leaves the selection, and the rest are refreshed.
  */

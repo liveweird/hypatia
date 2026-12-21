@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ParseKeys } from "i18next";
-import { Navigate } from "react-router-dom";
+import { Link as RouterLink, Navigate } from "react-router-dom";
 import {
   Alert,
   Badge,
@@ -14,7 +14,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { IconKey, IconKeyOff, IconPlus } from "@tabler/icons-react";
+import { IconChecklist, IconKey, IconKeyOff, IconPlus } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import DataTable from "../components/DataTable";
 import {
@@ -29,6 +29,7 @@ import { ApiError, ownsCurrentSession, sessionBoundary } from "../api/http";
 import { isAdmin } from "../api/session";
 import { subscribeAuthLifecycle } from "../auth";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
+import { showSuggestionsOfKey } from "../hooks/useSuggestionFilters";
 import ConfirmActionModal from "../components/ConfirmActionModal";
 import EmptyState from "../components/EmptyState";
 import PageHeader from "../components/PageHeader";
@@ -276,21 +277,35 @@ export default function IntegrationClients() {
                     </Text>
                   </Table.Td>
                   <Table.Td style={{ width: 1 }} ta="right">
-                    {!client.revoked && (
+                    <Group gap={6} wrap="nowrap" justify="flex-end">
+                      {/* A revoked key keeps what it suggested, waiting for a person: its way to it stays. */}
                       <Button
+                        component={RouterLink}
+                        to="/suggestions"
                         size="compact-xs"
-                        color="red"
                         variant="light"
-                        leftSection={<IconKeyOff size={14} />}
-                        aria-label={t("integration.revokeAria", { name: client.name })}
-                        onClick={() => {
-                          setRevokeError(null);
-                          setRevokeTarget(client);
-                        }}
+                        leftSection={<IconChecklist size={14} />}
+                        aria-label={t("integration.suggestionsAria", { name: client.name })}
+                        onClick={() => showSuggestionsOfKey(client)}
                       >
-                        {t("integration.revoke")}
+                        {t("integration.suggestions")}
                       </Button>
-                    )}
+                      {!client.revoked && (
+                        <Button
+                          size="compact-xs"
+                          color="red"
+                          variant="light"
+                          leftSection={<IconKeyOff size={14} />}
+                          aria-label={t("integration.revokeAria", { name: client.name })}
+                          onClick={() => {
+                            setRevokeError(null);
+                            setRevokeTarget(client);
+                          }}
+                        >
+                          {t("integration.revoke")}
+                        </Button>
+                      )}
+                    </Group>
                   </Table.Td>
                 </Table.Tr>
               ))

@@ -18,6 +18,10 @@ export type SuggestionApproveOneRequest = Schemas["SuggestionApproveOneRequest"]
 export const DECISION_LIMIT = 500;
 /** The longest reason for a rejection, in characters. */
 export const REASON_MAX = 500;
+/** The most rows one "decide all found" run takes: more than that needs another run. */
+export const RUN_LIMIT = 2000;
+/** The rows of one page while the run loads what the filters find: the contract's largest. */
+export const FOUND_PAGE_SIZE = 100;
 
 export const SUGGESTION_STATUSES: ReadonlyArray<SuggestionStatus> = ["PENDING", "APPROVED", "REJECTED", "OBSOLETE"];
 export const SUGGESTION_KINDS: ReadonlyArray<SuggestionKind> = [
@@ -93,4 +97,38 @@ export function decidingText(suggestion: Suggestion): string | null {
   const { kind, action, text } = suggestion;
   const sets = action === "SET" && (kind === "DESCRIPTION" || kind === "ORIGIN_NOTE");
   return sets || kind === "LINK" ? text : null;
+}
+
+/** What a run found: the rows it loaded (oldest first) and how many the filters found when it began. */
+export type FoundSuggestions = {
+  rows: Suggestion[];
+  /** The `total` of the first page: how many waited under the filters when the loading began. */
+  total: number;
+  /** More were found than `RUN_LIMIT` takes: how many of them the rows leave for another run. */
+  more: number;
+};
+
+/**
+ * Loads the rows the filters find, a page of `FOUND_PAGE_SIZE` after another in the order of `id`, deduplicated by id and at most
+ * `RUN_LIMIT`. This only reads: what is decided later is the rows it returns, never the filter. A row that arrives while it loads
+ * has a larger id and is not in it; one that slips through between two pages (the list moved) is simply not in it and stays waiting.
+ * `isCancelled` is asked before every page; null comes back when it said yes.
+ */
+export async function loadFoundSuggestions(
+  filters: SuggestionFilters,
+  { isCancelled, onProgress }: { isCancelled: () => boolean; onProgress: (loaded: number, total: number) => void },
+): Promise<FoundSuggestions | null> {
+  const rows = new Map<number, Suggestion>();
+  let total = 0;
+  for (let page = 1; ; page++) {
+    if (isCancelled()) return null;
+    const answer = await listSuggestions({ ...filters, page, pageSize: FOUND_PAGE_SIZE, sort: "id" });
+    if (isCancelled()) return null;
+    if (page === 1) total = answer.total;
+    for (const row of answer.items) if (rows.size < RUN_LIMIT) rows.set(row.id, row);
+    onProgress(rows.size, Math.min(total, RUN_LIMIT));
+    // The last page of what the first answer announced: whatever arrived since is for another run.
+    if (answer.items.length < FOUND_PAGE_SIZE || rows.size >= RUN_LIMIT || page * FOUND_PAGE_SIZE >= total) break;
+  }
+  return { rows: [...rows.values()], total, more: rows.size >= RUN_LIMIT ? Math.max(0, total - rows.size) : 0 };
 }

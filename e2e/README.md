@@ -81,7 +81,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`users.spec.ts`](scenarios/users.md): an administrator manages users; a regular user has no management surface.
 - [`sso.spec.ts`](scenarios/sso.md): single sign-on through the stub identity provider (needs the overlay).
 - [`i18n.spec.ts`](scenarios/i18n.md): the language choice persists across reload and a fresh device.
-- [`integration-clients.spec.ts`](scenarios/integration-clients.md): an MCP key is created, used, hidden from non-admins and revoked.
+- [`integration-clients.spec.ts`](scenarios/integration-clients.md): an MCP key is created, used, hidden from non-admins and revoked, and a revoked key still leads to its waiting suggestions.
 - [`changelog.spec.ts`](scenarios/changelog.md): the what's-new dot leads to the changelog and clears.
 - [`command-palette.spec.ts`](scenarios/command-palette.md): Ctrl K jumps to pages and offers the administrator's quick action.
 - [`telemetry.spec.ts`](scenarios/telemetry.md): the ADMIN telemetry panel (Hypatia's own vital signs): opened from the account menu, it reads memory against the container limit, the catalog's size and the import permits, survives a reload, and never shows to a regular user.
@@ -102,5 +102,5 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`toadie-references.spec.ts`](scenarios/toadie-references.md): a table is said to be the same as, or used by, an entity of Toadie by a pasted link or by typing it; the links open Toadie in a new tab; the schema's reference shows on its table and column; removing asks first.
 - [`toadie-entity.spec.ts`](scenarios/toadie-entity.md): the page Toadie opens (`/toadie/<blueprint>/<identifier>`, a public address): what is linked to an entity in two groups, with classifications and owners, never redirecting; nothing linked yet, then a table linked from there; the sign-in round trip with an encoded slash, and a hard load.
 - [`overview.spec.ts`](scenarios/overview.md): the overview's tiles and classification counts lead to the filtered lists.
-- [`suggestions.spec.ts`](scenarios/suggestions.md): a write key's suggestions wait and look unconfirmed, are approved in bulk, rejected from the keyboard with a reason the agent reads, approved over a change by hand or edited, decided by a regular user; a trusted key applies at once and a write key's import leaves comments out.
+- [`suggestions.spec.ts`](scenarios/suggestions.md): a write key's suggestions wait and look unconfirmed, are approved in bulk, rejected from the keyboard with a reason the agent reads, approved over a change by hand or edited, decided by a regular user; everything the filters find is counted and decided in one go; a trusted key applies at once and a write key's import leaves comments out.
 - [`mcp.spec.ts`](scenarios/mcp.md): an agent with a trusted key annotates, links and imports; a read key cannot; the page shows the agent; a write key only suggests, and no key approves.

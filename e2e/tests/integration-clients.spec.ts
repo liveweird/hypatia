@@ -64,6 +64,7 @@ test("an administrator creates a client whose key speaks MCP, non-admin access i
     await lastIntegrationClientsPage(page);
     const row = page.getByRole("row").filter({ hasText: clientName });
     await expect(row.getByText("Write, with approval", { exact: true })).toBeVisible();
+    await expect(row.getByRole("link", { name: `Suggestions of the API key ${clientName}`, exact: true })).toBeVisible();
     await row.getByRole("button", { name: `Revoke API key for ${clientName}`, exact: true }).click();
     const dialog = await readyDialog(page, "Revoke this API key?");
     const [revoked] = await Promise.all([
@@ -73,6 +74,13 @@ test("an administrator creates a client whose key speaks MCP, non-admin access i
     expect(revoked.status()).toBe(204);
     await expect(dialog).not.toBeVisible();
     clientId = null;
+
+    // A revoked key keeps what it suggested, waiting for a person: its row still leads there, with the key as the filter.
+    await expect(row.getByRole("button", { name: `Revoke API key for ${clientName}`, exact: true })).toHaveCount(0);
+    await row.getByRole("link", { name: `Suggestions of the API key ${clientName}`, exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Suggestions", exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/\/suggestions$/);
+    await expect(page.getByRole("button", { name: `Stop filtering by ${clientName}`, exact: true })).toBeVisible();
 
     const rejected = await request.post("/integration/mcp", {
       headers: { Authorization: `Bearer ${createdBody.apiKey}`, Accept: "application/json, text/event-stream" },

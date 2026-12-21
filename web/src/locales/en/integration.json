@@ -28,6 +28,8 @@
   },
   "revoke": "Revoke",
   "revokeAria": "Revoke API key for {{name}}",
+  "suggestions": "Suggestions",
+  "suggestionsAria": "Suggestions of the API key {{name}}",
   "revokeTitle": "Revoke this API key?",
   "revokeMessage": "The API key for “{{name}}” will stop working immediately. This cannot be undone.",
   "revokeFailed": "Failed to revoke API key",

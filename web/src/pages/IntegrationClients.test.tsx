@@ -150,6 +150,32 @@ describe("IntegrationClients page", () => {
     expect(screen.queryByRole("button", { name: "Revoke API key for old-reporting" })).not.toBeInTheDocument();
   });
 
+  test("every key, a revoked one too, leads to its waiting suggestions: the key preset and every remembered filter forgotten", async () => {
+    localStorage.setItem("hypatia.viewSettings.suggestions.filter.status", JSON.stringify("APPROVED"));
+    localStorage.setItem("hypatia.viewSettings.suggestions.filter.q", JSON.stringify("orders"));
+    serve();
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <IntegrationClients />
+        <LocationProbe />
+      </>,
+      { route: "/integration-clients" },
+    );
+    await screen.findByText("warehouse-sync");
+    expect(screen.getByRole("link", { name: "Suggestions of the API key warehouse-sync" })).toHaveAttribute("href", "/suggestions");
+
+    await user.click(screen.getByRole("link", { name: "Suggestions of the API key old-reporting" }));
+
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/suggestions"));
+    expect(JSON.parse(localStorage.getItem("hypatia.viewSettings.suggestions.filter.client") ?? "null")).toEqual({
+      id: 2,
+      label: "old-reporting",
+    });
+    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.status")).toBeNull();
+    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.q")).toBeNull();
+  });
+
   test("remembers the page size like the other lists, and asks for it", async () => {
     localStorage.setItem("hypatia.viewSettings.integrationClients.paging", JSON.stringify({ sortField: "id", sortDir: "asc", pageSize: 40 }));
     serve();

@@ -4,7 +4,7 @@
 - **Actors**: the seed administrator, write-scope and trusted-scope integration keys (always more than one in the second journey),
   and in the fourth journey a throwaway regular user
 - **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-suggest-…`, `e2e-suggest-no-…`,
-  `e2e-suggest-edit-…`, `e2e-suggest-user-…`, `e2e-suggest-trusted-…`, each from a source schema of its own; `e2e-suggest-doc-…`
+  `e2e-suggest-edit-…`, `e2e-suggest-user-…`, `e2e-suggest-all-…`, `e2e-suggest-trusted-…`, each from a source schema of its own; `e2e-suggest-doc-…`
   for the import, which has no source), the keys (revoked in `finally`), in the first journey one classification of its own
   (`e2e-sug-…`, deleted after its database) and in the fourth the regular user (deleted in `finally`). The Suggestions page and the
   badge of the navigation are workspace-wide and other files keep suggestions of their own, so every journey narrows the page to
@@ -76,6 +76,27 @@
    - *Expected*: the description is shown and the History says "From a suggestion by <key>" and names the user, not "via an agent";
      `list_suggestions` gives one APPROVED and one REJECTED row with the reason.
 
+## Scenario: everything the filters find is decided in one go, after it is counted: what would be left out and what nobody read are told first
+
+1. A write key proposes descriptions of the 30 columns of one table (one of them a long text), and a second write key a different
+   description of the first column.
+   - *Expected*: 31 wait; the API says how many of them are "Disputed" (the first column's two), which is what an approval cannot take.
+2. The administrator opens Suggestions narrowed to the database.
+   - *Expected*: twenty rows are on the page, and the button says "Decide all 31 found…".
+3. The button is pressed.
+   - *Expected*: the dialog "Decide all 31 found" says that 31 waiting suggestions were found by the filters on screen, how many of
+     each kind (all descriptions), how many need a closer look and are left out of an approval, that one of the suggestions to be
+     approved has a long text that was shown cut off and that nobody opened in full (it is approved as it is), and the database
+     as the filter in force; "Approve" counts only the ready ones. Cancel closes it and nothing was decided (31 still wait).
+4. The long text is opened in the list ("Show all") and the button is pressed again.
+   - *Expected*: the warning about a text nobody opened is gone.
+5. The administrator approves.
+   - *Expected*: the request is answered with `200`; the dialog closes and one report says how many were approved and that the
+     disputed rows were left as they were because they needed a closer look and were not sent; the report has the focus.
+6. The column with the long text and the disputed column are read through the API.
+   - *Expected*: the first has the description (the whole long text); the second has none; the API counts only the disputed rows
+     as waiting, and the page no longer offers "Decide all".
+
 ## Scenario: a trusted key applies at once and nothing of it waits for a person
 
 1. A trusted key annotates a column with a description and a classification.
@@ -97,6 +118,9 @@
 
 ## Not covered here (and why)
 
+- The progress of a run in batches, Stop, a failed batch, more than 2,000 found, a reason the server refuses and leaving the page
+  during a run: they depend on timing and on thousands of rows, so the page tests (`SuggestionsDecideAll.test.tsx`) and the hook
+  tests pin them against a scripted server; the journey keeps to what one person sees on the way from a count to a report.
 - Link suggestions of a removal (`remove_link`), origin and origin-note suggestions and the rival of two keys with different texts:
   their rules are pinned by the server tests (`SuggestionApprovalTest`, `SuggestionLinkTest`); the browser journeys keep to what a
   reviewer does about descriptions, a classification and a link.

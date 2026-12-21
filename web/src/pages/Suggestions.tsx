@@ -7,12 +7,14 @@ import { listSuggestions, type Suggestion } from "../api/suggestions";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
 import SuggestionBulkBar from "../components/SuggestionBulkBar";
+import SuggestionDecideAllDialog from "../components/SuggestionDecideAllDialog";
 import SuggestionDecisionModal, { type DecisionModal } from "../components/SuggestionDecisionModal";
 import SuggestionDecisionReport from "../components/SuggestionDecisionReport";
 import SuggestionFilterPanel from "../components/SuggestionFilterPanel";
 import SuggestionShortcutsModal from "../components/SuggestionShortcutsModal";
 import SuggestionsTable, { type SuggestionRowCommand, type SuggestionSortField } from "../components/SuggestionsTable";
 import { SUGGESTIONS_KEY } from "../hooks/usePendingSuggestionCount";
+import { useDecideAll } from "../hooks/useDecideAll";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
 import { useReturnFocus } from "../hooks/useReturnFocus";
 import { useSuggestionDecisions } from "../hooks/useSuggestionDecisions";
@@ -21,6 +23,7 @@ import { SUGGESTIONS_SETTINGS_KEY, useSuggestionFilters } from "../hooks/useSugg
 import { useTextDisclosure } from "../hooks/useTextDisclosure";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { canEdit, canForce, isReady } from "../utils/suggestionRules";
+import type { DecisionKind, RunResult } from "../hooks/useSuggestionDecisions";
 
 const SORT_FIELDS: readonly SuggestionSortField[] = ["path", "createdAt", "decidedAt"];
 
@@ -30,10 +33,11 @@ type Modal = DecisionModal | { kind: "help" };
  * What agents suggested, for a person to look at and decide on: the waiting ones by default, grouped by table and in the order of the
  * catalog. Filters, paging and sort live in the browser, the answer is the server's. Rows are ticked into a selection that belongs to
  * the filter set; approving, rejecting and the rest of what a person may do with one go through the decisions of
- * `useSuggestionDecisions`, which send only the ids of rows that were on screen.
+ * `useSuggestionDecisions`, which send only the ids of rows that were ticked, or (`useDecideAll`) that were loaded and counted in
+ * the dialog of "decide all found".
  */
 export default function Suggestions() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const state = useSuggestionFilters();
   const { filters } = state;
   const paging = usePagedSort<SuggestionSortField>("path", [JSON.stringify(filters)], {
@@ -89,7 +93,8 @@ export default function Suggestions() {
   // selection that still held them would say "nothing is ready" under a list that was just dealt with.
   const decisions = useSuggestionDecisions((decided, left) => selection.remove([...decided, ...left]));
   const { clearError } = decisions;
-  const locked = decisions.busy || stale;
+  const decideAll = useDecideAll(decisions);
+  const locked = decisions.busy || stale || decideAll.active;
 
   /** `decided`: the dialog's own decision made the report that is on screen, which is then where the focus goes if its row is gone. */
   const closeModal = (decided: boolean) => {
@@ -102,6 +107,31 @@ export default function Suggestions() {
         (decided && reportFocus ? document.querySelector<HTMLElement>("[data-report]") : null) ??
         document.querySelector<HTMLElement>('tr[data-row-id][tabindex="0"]'),
     );
+  };
+
+  /** Decide all that the filters on screen find: loads them first, asks, and only then decides the rows that were loaded. */
+  // The filters are the debounced set: while typed text is not applied yet, what the list shows is not what the box says, and the
+  // run would be about the old text.
+  const typing = state.q.trim() !== (filters.q ?? "");
+  const openDecideAll = () => {
+    if (locked || typing) return;
+    setNotice(null);
+    clearError();
+    returnFocus.remember();
+    void decideAll.start({ filters, table: state.table, asset: state.asset, client: state.client });
+  };
+  const closeDecideAll = () => {
+    decideAll.close();
+    returnFocus.restore(() => document.querySelector<HTMLElement>('tr[data-row-id][tabindex="0"]'));
+  };
+  const runDecideAll = async (kind: DecisionKind, reason: string | null) => {
+    setReportFocus(true);
+    clearError();
+    const result: RunResult | null = await decideAll.run(kind, reason);
+    // A report was made (a run that ended, stopped or failed): it is the news, so it has the focus, not the button that opened this.
+    if (result && result.outcome !== "refused") {
+      returnFocus.restore(() => document.querySelector<HTMLElement>("[data-report]"), true);
+    }
   };
 
   const pageIds = new Set(stale ? [] : (items ?? []).map((row) => row.id));
@@ -234,13 +264,21 @@ export default function Suggestions() {
       )}
 
       {waiting && (
-        <Group gap="xs">
-          <Text size="xs" c="dimmed">
-            {t("suggestions.keys.hint")}
-          </Text>
-          <Button size="compact-xs" variant="subtle" color="gray" onClick={() => openModal({ kind: "help" })}>
-            {t("suggestions.keys.show")}
-          </Button>
+        <Group gap="xs" justify="space-between">
+          <Group gap="xs">
+            <Text size="xs" c="dimmed">
+              {t("suggestions.keys.hint")}
+            </Text>
+            <Button size="compact-xs" variant="subtle" color="gray" onClick={() => openModal({ kind: "help" })}>
+              {t("suggestions.keys.show")}
+            </Button>
+          </Group>
+          {/* More are found than this page holds: they can all be decided, after they were loaded and counted. */}
+          {data && data.total > data.items.length && (
+            <Button size="xs" variant="light" onClick={openDecideAll} disabled={locked || typing}>
+              {t("suggestions.all.open", { formatted: data.total.toLocaleString(i18n.language) })}
+            </Button>
+          )}
         </Group>
       )}
 
@@ -271,6 +309,17 @@ export default function Suggestions() {
         onPageSizeChange={setPageSize}
       />
 
+      {decideAll.phase && (
+        <SuggestionDecideAllDialog
+          phase={decideAll.phase}
+          wasOpened={disclosure.wasOpened}
+          onClose={closeDecideAll}
+          onApprove={() => void runDecideAll("approve", null)}
+          onReject={(reason) => void runDecideAll("reject", reason)}
+          onRefusalEdited={decideAll.clearRefusal}
+          onStop={decideAll.stop}
+        />
+      )}
       {modal && modal.kind !== "help" && <SuggestionDecisionModal modal={modal} decisions={decisions} onClose={closeModal} />}
       {modal?.kind === "help" && <SuggestionShortcutsModal onClose={() => closeModal(false)} />}
     </Stack>

@@ -28,6 +28,8 @@
   },
   "revoke": "Unieważnij",
   "revokeAria": "Unieważnij klucz API klienta {{name}}",
+  "suggestions": "Propozycje",
+  "suggestionsAria": "Propozycje klucza API klienta {{name}}",
   "revokeTitle": "Unieważnić ten klucz API?",
   "revokeMessage": "Klucz API klienta „{{name}}” natychmiast przestanie działać. Tej operacji nie można cofnąć.",
   "revokeFailed": "Nie udało się unieważnić klucza API",

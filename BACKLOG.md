@@ -43,8 +43,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Metadata
 
-- [next] **Deciding more suggestions at once**: everything a filter finds, or everything of one key, also when the key is revoked. Today a
-  decision covers what was selected.
 - [next] **Suggestions where people already look**: a marker and a filter on the lists of tables and columns, suggested links in the graph,
   and an email that says what waits.
 - [new] **Taking a decision back**: an agent withdraws its suggestion, a person reopens one that was rejected.
