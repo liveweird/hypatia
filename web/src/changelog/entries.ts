@@ -17,6 +17,26 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.10.0",
+    date: "2026-12-21",
+    en: `- **Views you can share.** The filters and the sort order of Tables, Columns, Graph, Suggestions, Duplicates and Explorer are now part of the page's address. Bookmark a view, or send it with the new "Copy link" button. Whoever opens it signs in as usual and sees the same filters.
+- **Your own filters stay yours.** Opening a link does not change the filters Hypatia remembers for you, until you change one yourself. If a part of a link no longer applies, such as a database that was removed, the page leaves it out and says so.
+- **Links that open in a new tab.** The tiles on the overview, the "3 suggested" badges and the links to suggestions are now ordinary addresses too.
+- **Filter by links to Toadie.** Tables, Columns and Graph can show what is the same as something in Toadie, what is used by something there, or what has no link at all. A link on a database or schema counts for everything below it. The filter appears where Hypatia knows the address of your Toadie.
+- **Links to Toadie in queries.** For example, \`MATCH (t:Table) WHERE 'service checkout' IN t.toadieUsedBy RETURN t\` finds the tables the checkout service uses. Agents can ask this too, but they cannot add or remove a link.
+
+**Before you update**
+- Take a backup first, as always. This update does not change the database.`,
+    pl: `- **Widoki, które można udostępnić.** Filtry i kolejność sortowania na stronach Tabele, Kolumny, Graf, Propozycje, Duplikaty i Eksplorator są teraz częścią adresu strony. Dodaj widok do zakładek albo wyślij go nowym przyciskiem „Kopiuj link”. Kto go otworzy, loguje się jak zwykle i widzi te same filtry.
+- **Twoje filtry pozostają Twoje.** Otwarcie linku nie zmienia filtrów, które Hypatia dla Ciebie pamięta, dopóki sam/a któregoś nie zmienisz. Jeśli część linku już nie obowiązuje, na przykład baza danych została usunięta, strona ją pomija i o tym mówi.
+- **Linki, które otwierają się w nowej karcie.** Kafelki na stronie głównej, plakietki z liczbą propozycji i linki do propozycji są teraz także zwykłymi adresami.
+- **Filtr odniesień do Toadie.** Tabele, Kolumny i Graf mogą pokazać to, co jest tym samym co coś w Toadie, to, czego coś tam używa, albo to, co nie ma żadnego odniesienia. Odniesienie na bazie danych lub schemacie dotyczy też wszystkiego poniżej. Filtr pojawia się tam, gdzie Hypatia zna adres Waszego Toadie.
+- **Odniesienia do Toadie w zapytaniach.** Na przykład \`MATCH (t:Table) WHERE 'service checkout' IN t.toadieUsedBy RETURN t\` znajduje tabele, których używa usługa checkout. Agenci też mogą o to pytać, ale nie mogą dodać ani usunąć odniesienia.
+
+**Przed aktualizacją**
+- Jak zawsze, najpierw zrób kopię zapasową. Ta aktualizacja nie zmienia bazy danych.`,
+  },
+  {
     version: "0.9.0",
     date: "2026-12-21",
     en: `- **Decide everything the filters find.** On the Suggestions page, "Decide all found" approves or rejects every suggestion the filters on screen find, up to 2,000 at a time. A dialog first counts them and says how many need a closer look, which an approval leaves waiting, and how many long texts nobody has opened. You can stop a long run between batches.
