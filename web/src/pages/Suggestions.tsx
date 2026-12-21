@@ -127,7 +127,14 @@ export default function Suggestions() {
     setNotice(null);
     clearError();
     returnFocus.remember();
-    void decideAll.start({ filters, table: state.table, asset: state.asset, client: state.client });
+    void decideAll.start({
+      filters,
+      table: state.table,
+      asset: state.asset,
+      client: state.client,
+      linkFrom: state.linkFrom,
+      linkTo: state.linkTo,
+    });
   };
   const closeDecideAll = () => {
     decideAll.close();

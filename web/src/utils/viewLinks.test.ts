@@ -3,6 +3,7 @@ import {
   classifiedListLink,
   suggestionsBeneathLink,
   suggestionsOfAssetLink,
+  suggestedLinksLink,
   suggestionsOfKeyLink,
   unfilteredDuplicatesLink,
   unfilteredListLink,
@@ -31,5 +32,14 @@ describe("the links the application itself offers", () => {
     expect(suggestionsBeneathLink({ kind: "DATABASE", id: 1, databaseId: 1 })).toBe("/suggestions?databaseId=1");
     expect(suggestionsBeneathLink({ kind: "SCHEMA", id: 5, databaseId: 1 })).toBe("/suggestions?databaseId=1&schemaId=5");
     expect(suggestionsBeneathLink({ kind: "TABLE", id: 10, databaseId: 1 })).toBe("/suggestions?tableId=10");
+  });
+
+  test("the suggestions behind a line of the graph: its two ends, its kind and add or remove, as ids and words only", () => {
+    expect(suggestedLinksLink({ sourceId: 10, targetId: 11, kind: "REFERENCES", action: "ADD" })).toBe(
+      "/suggestions?linkFromId=10&linkToId=11&linkKind=REFERENCES&linkAction=ADD",
+    );
+    expect(suggestedLinksLink({ sourceId: 3, targetId: 4, kind: "DUPLICATES", action: "REMOVE" })).toBe(
+      "/suggestions?linkFromId=3&linkToId=4&linkKind=DUPLICATES&linkAction=REMOVE",
+    );
   });
 });

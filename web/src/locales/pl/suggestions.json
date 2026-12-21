@@ -85,9 +85,17 @@
     "table": "Tabela:",
     "asset": "Zasób:",
     "key": "Klucz:",
+    "linkFrom": "Powiązanie od:",
+    "linkTo": "Powiązanie do:",
+    "linkKind": "Rodzaj powiązania:",
+    "linkAction": "Proponuje:",
     "remove": "Przestań filtrować: {{name}}",
     "onlyTable": "Tylko propozycje dla {{name}}",
     "onlyKey": "Tylko propozycje klucza {{name}}"
+  },
+  "linkAction": {
+    "ADD": "dodanie powiązania",
+    "REMOVE": "usunięcie powiązania"
   },
   "filter": {
     "text": "Zasób lub proponowany tekst",

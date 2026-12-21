@@ -108,6 +108,11 @@ const DYNAMIC_KEY_PREFIXES: ReadonlyArray<string> = [
   "suggestions.invisible.",
   "suggestions.skip.",
   "suggestions.keys.",
+  // t(`suggestions.linkAction.${action}`) — components/SuggestionFilterPanel.tsx, SuggestionDecideAllDialog.tsx (add or remove, the
+  // SuggestedLinkAction enum of the contract); t(`graph.suggested.${action}`) — components/GraphSuggestedLinks.tsx.
+  "suggestions.linkAction.",
+  "graph.suggested.ADD",
+  "graph.suggested.REMOVE",
 ];
 
 function usedDynamically(key: string): boolean {

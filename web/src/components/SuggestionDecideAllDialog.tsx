@@ -16,7 +16,7 @@ import RejectReasonFields from "./RejectReasonFields";
 /** The filters in force, one chip each: the status is always "waiting" and is not one of them. */
 function useScopeChips(scope: RunScope): Array<{ key: string; label: string; value: ReactNode }> {
   const { t } = useTranslation();
-  const { filters, table, asset, client } = scope;
+  const { filters, table, asset, client, linkFrom, linkTo } = scope;
   const databases = useQuery({
     queryKey: ["databases", "options"],
     queryFn: () => listDatabases({ page: 1, pageSize: 100, sort: "name" }),
@@ -44,6 +44,14 @@ function useScopeChips(scope: RunScope): Array<{ key: string; label: string; val
   if (table) chips.push({ key: "table", label: t("suggestions.pin.table").replace(/:$/, ""), value: <MarkedName text={pinName(table)} /> });
   if (asset) chips.push({ key: "asset", label: t("suggestions.pin.asset").replace(/:$/, ""), value: <MarkedName text={pinName(asset)} /> });
   if (client) chips.push({ key: "key", label: t("suggestions.pin.key").replace(/:$/, ""), value: <MarkedName text={pinName(client)} /> });
+  if (linkFrom) chips.push({ key: "linkFrom", label: t("suggestions.pin.linkFrom").replace(/:$/, ""), value: <MarkedName text={pinName(linkFrom)} /> });
+  if (linkTo) chips.push({ key: "linkTo", label: t("suggestions.pin.linkTo").replace(/:$/, ""), value: <MarkedName text={pinName(linkTo)} /> });
+  if (filters.linkKind) {
+    chips.push({ key: "linkKind", label: t("suggestions.pin.linkKind").replace(/:$/, ""), value: t(`catalog.link.${filters.linkKind}`) });
+  }
+  if (filters.linkAction) {
+    chips.push({ key: "linkAction", label: t("suggestions.pin.linkAction").replace(/:$/, ""), value: t(`suggestions.linkAction.${filters.linkAction}`) });
+  }
   return chips;
 }
 

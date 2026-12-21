@@ -81,6 +81,9 @@ export function useSuggestionFilters() {
   const clientId = unnamed(applied.client, remembered.client);
   const tableName = useAssetPath(tableId);
   const assetName = useAssetPath(assetId);
+  // The two ends of a line of the graph's suggested links are named by the API alone: nothing remembers a name for them.
+  const fromName = useAssetPath(applied.linkFrom?.id ?? null);
+  const toName = useAssetPath(applied.linkTo?.id ?? null);
   // The rows of the list name a key too, and they come with the list: the API is asked only for what they leave unnamed.
   const learnedName = applied.client ? learned[applied.client.id] : undefined;
   const keyName = useKeyName(learnedName === undefined ? clientId : null);
@@ -95,6 +98,15 @@ export function useSuggestionFilters() {
   }, [assetName.gone, assetId]);
 
   useEffect(() => {
+    if (fromName.gone) drop({ linkFrom: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fromName.gone, applied.linkFrom?.id]);
+  useEffect(() => {
+    if (toName.gone) drop({ linkTo: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [toName.gone, applied.linkTo?.id]);
+
+  useEffect(() => {
     if (keyName.gone) drop({ client: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keyName.gone, clientId]);
@@ -104,6 +116,8 @@ export function useSuggestionFilters() {
   const table = named(applied.table, remembered.table, tableName.path);
   const asset = named(applied.asset, remembered.asset, assetName.path);
   const client = named(applied.client, remembered.client, learnedName ?? keyName.name);
+  const linkFrom = named(applied.linkFrom, null, fromName.path);
+  const linkTo = named(applied.linkTo, null, toName.path);
 
   const filters = view.params<SuggestionFilters>() as SuggestionFilters;
   const waiting = applied.status === "PENDING";
@@ -141,8 +155,17 @@ export function useSuggestionFilters() {
     setAsset: (pin: Pin | null) => set({ asset: pin }),
     client,
     setClient: (pin: Pin | null) => set({ client: pin }),
+    /** The suggested links of one line of the graph: where they start and end, their kind, and whether they add or remove. */
+    linkFrom,
+    setLinkFrom: (pin: Pin | null) => set({ linkFrom: pin }),
+    linkTo,
+    setLinkTo: (pin: Pin | null) => set({ linkTo: pin }),
+    linkKind: applied.linkKind,
+    setLinkKind: (linkKind: SuggestionValues["linkKind"]) => set({ linkKind }),
+    linkAction: applied.linkAction,
+    setLinkAction: (linkAction: SuggestionValues["linkAction"]) => set({ linkAction }),
     /** A pin whose name the API is still being asked for: nothing is decided about a set the person cannot yet name. */
-    resolving: tableName.loading || assetName.loading || keyName.loading,
+    resolving: tableName.loading || assetName.loading || keyName.loading || fromName.loading || toName.loading,
     /** The key of a pin is named by the rows the list answers with (they say whom they are from), before the API is asked. */
     learnKeys: (rows: ReadonlyArray<{ client: { id: number; name: string } }> | undefined) => {
       const pinned = applied.client?.id;

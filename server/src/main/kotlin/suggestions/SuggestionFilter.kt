@@ -31,6 +31,8 @@ data class SuggestionFilter(
     val classificationKey: String? = null,
     val clientId: UInt? = null,
     val search: String? = null,
+    /** The link suggestions between two places of the catalog: what one line of the graph stands for (`SuggestionLinkScope.kt`). */
+    val link: SuggestedLinkScope? = null,
 )
 
 fun Parameters.suggestionFilter(): SuggestionFilter {
@@ -55,6 +57,7 @@ fun Parameters.suggestionFilter(): SuggestionFilter {
         classificationKey = classificationKey,
         clientId = optionalId("clientId"),
         search = searchText("q"),
+        link = suggestedLinkScope(),
     )
 }
 
@@ -77,4 +80,5 @@ internal fun SuggestionFilter.conditions(): List<SqlText> = buildList {
     classificationKey?.let { add(SqlText("c.key = ").bind(it)) }
     clientId?.let { add(SqlText("sg.client_id = ").bind(it)) }
     search?.let { add(SqlText().containsNormalized("a.name", it).sql(" OR ").containsNormalized("sg.text_value", it)) }
+    link?.let { addAll(it.conditions()) }
 }

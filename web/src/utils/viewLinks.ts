@@ -3,6 +3,7 @@
 // its id only: its name is the API's to say.
 
 import type { Asset } from "../api/assets";
+import type { SuggestedGraphLine } from "../api/graph";
 import { DUPLICATE_FIELDS, LIST_FIELDS, NO_OWNER, SUGGESTION_FIELDS, viewLink } from "./filterFields";
 import type { Values } from "./viewAddress";
 
@@ -37,3 +38,15 @@ export function suggestionsBeneathLink(asset: Pick<Asset, "kind" | "id" | "datab
     ...(asset.kind === "SCHEMA" ? { schemaId: asset.id } : {}),
   });
 }
+
+/**
+ * The suggestions behind one line of the graph's suggested links: the ends, the kind and add or remove, nothing else (so the list
+ * opens with exactly them whatever the person remembers, and its total is the number on the line). The ends carry their ids only.
+ */
+export const suggestedLinksLink = (line: Pick<SuggestedGraphLine, "sourceId" | "targetId" | "kind" | "action">) =>
+  viewLink("/suggestions", SUGGESTION_FIELDS, {
+    linkFrom: { id: line.sourceId, label: "" },
+    linkTo: { id: line.targetId, label: "" },
+    linkKind: line.kind,
+    linkAction: line.action,
+  });

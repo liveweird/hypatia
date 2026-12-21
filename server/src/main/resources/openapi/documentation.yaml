@@ -1238,6 +1238,26 @@ paths:
           in: query
           schema: { type: integer, format: int32, minimum: 0 }
           description: The integration client (key) that suggested.
+        - name: linkFromId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: |
+            Only suggested links that start at this asset or within it (a schema: its tables and their columns; a table: its
+            columns). For a `DUPLICATES` link, which has no direction, either end. Together with `linkToId` and the next two it is
+            what one line of the graph's suggested links stands for (`POST /api/v1/graph/suggested-links`): the `total` equals the
+            line's `count`. Any of the four finds link suggestions only.
+        - name: linkToId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: Only suggested links that end at this asset or within it; for a `DUPLICATES` link, either end.
+        - name: linkKind
+          in: query
+          schema: { $ref: '#/components/schemas/LinkKind' }
+          description: Only suggested links of this kind.
+        - name: linkAction
+          in: query
+          schema: { $ref: '#/components/schemas/SuggestedLinkAction' }
+          description: Only suggestions to add (`ADD`) or to remove (`REMOVE`) a link.
         - $ref: '#/components/parameters/SuggestionSearch'
       responses:
         '200':
@@ -1247,6 +1267,41 @@ paths:
               schema: { $ref: '#/components/schemas/SuggestionPage' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/graph/suggested-links:
+    post:
+      tags: [suggestions]
+      operationId: findSuggestedGraphLinks
+      summary: The suggested links between the nodes of the graph
+      description: |
+        Any signed-in person (an integration key is `401`). A read, sent as a `POST` because it names up to 500 nodes, which
+        do not fit in an address (as `POST /api/v1/query`). For the nodes the graph shows at `level` it answers the lines that
+        `PENDING` link suggestions stand for between them, rolled up as the graph rolls up confirmed links: at `SCHEMA` between
+        schemas (what lies inside one schema is not drawn), at `TABLE` between tables (a suggested link of two columns is a line
+        between their tables), at `COLUMN` between columns. One line is one kind, one direction (`DUPLICATES` has none: the
+        smaller id first) and one action, `ADD` or `REMOVE`, and its `count` is the `total` of `GET /api/v1/suggestions` with
+        `linkFromId`, `linkToId`, `linkKind` and `linkAction` of the line. Waiting is the list's notion (a deleted asset, a
+        damaged database or row are out). It never adds a node, and it is not part of `GET /api/v1/graph`, whose answer does
+        not change with what waits.
+
+        It tells where a line runs, of which kind and how many stand behind it, and nothing of what was suggested: no text, note,
+        key or person. At most 1000 lines, the most suggested first; `truncated` says there were more. `nodeIds` are one to 500
+        ids, each once; none or more is `400`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuggestedGraphLinksRequest' }
+      responses:
+        '200':
+          description: The lines
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuggestedGraphLinks' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/suggestions/counts:
@@ -3733,6 +3788,38 @@ components:
         page: { type: integer }
         pageSize: { type: integer }
         total: { type: integer, format: int64 }
+    SuggestedLinkAction:
+      type: string
+      description: Whether a suggestion proposes to add a link or to remove one.
+      enum: [ADD, REMOVE]
+    SuggestedGraphLinksRequest:
+      type: object
+      required: [level, nodeIds]
+      properties:
+        level: { $ref: '#/components/schemas/GraphLevel' }
+        nodeIds:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items: { type: integer, format: int32, minimum: 0 }
+          description: The nodes the graph shows at `level`, each once.
+    SuggestedGraphLine:
+      type: object
+      required: [sourceId, targetId, kind, action, count]
+      properties:
+        sourceId: { type: integer, format: int32, minimum: 0, description: 'As `GraphEdge`: where the link starts; for `DUPLICATES` the smaller id.' }
+        targetId: { type: integer, format: int32, minimum: 0 }
+        kind: { $ref: '#/components/schemas/LinkKind' }
+        action: { $ref: '#/components/schemas/SuggestedLinkAction' }
+        count: { type: integer, format: int32, minimum: 1, description: How many suggestions stand behind the line; the `total` of the list it leads to. }
+    SuggestedGraphLinks:
+      type: object
+      description: Unpaged, at most 1000 lines (API-STRUCT-004).
+      required: [level, lines, truncated]
+      properties:
+        level: { $ref: '#/components/schemas/GraphLevel' }
+        lines: { type: array, maxItems: 1000, items: { $ref: '#/components/schemas/SuggestedGraphLine' } }
+        truncated: { type: boolean, description: There were more lines than are listed. }
     SuggestionCounts:
       type: object
       description: Unpaged, at most 100 entries (API-STRUCT-004).

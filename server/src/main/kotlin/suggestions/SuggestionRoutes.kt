@@ -39,6 +39,14 @@ class SuggestionsResource {
     }
 }
 
+/**
+ * The lines the graph lays over the nodes it shows: a read, so its own resource under the graph's path,
+ * and a `POST` for the ids it takes.
+ */
+@Serializable
+@Resource("/api/v1/graph/suggested-links")
+class SuggestedGraphLinksResource
+
 /** The ids of the keys whose suggestions a decision decided, as one field of an audit event: each once, comma apart, in order. */
 private fun List<UInt>.toAuditIds(): String = joinToString(",")
 
@@ -121,6 +129,11 @@ fun Application.configureSuggestionRoutes() {
                 approval.linkCreated?.let { audit("link.created", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
                 approval.linkRemoved?.let { audit("link.deleted", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
                 call.respond(HttpStatusCode.NoContent)
+            }
+            // A read with a body: up to 500 ids do not fit in an address (API-RES-004 is about GET; `POST /query` is the precedent).
+            post<SuggestedGraphLinksResource> {
+                val request = call.receive<SuggestedGraphLinksRequest>()
+                call.respond(suggestions.graphLinks(request.level, request.distinctNodeIds()))
             }
             get<SuggestionsResource.Counts> {
                 call.respond(suggestions.counts(call.request.queryParameters.repeatedValues("assetId").toCountedIds()))

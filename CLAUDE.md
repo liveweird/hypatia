@@ -103,8 +103,14 @@ when Hypatia needs something a sister app has, take that implementation.
 - **Every change goes through the lock on its database** (`.claude/docs/catalog-model.md` "Locks") and writes its history in the same
   transaction.
 - **A suggestion is not metadata**: nothing that reads confirmed metadata reads `suggestions`, and only a person's approval turns one into metadata.
-  The one named exception: a person's list of tables or columns may be narrowed to those with a suggestion waiting (`hasWaitingSuggestions`) and
-  told how many (`GET /api/v1/suggestions/counts`), never what was suggested, and never through the graph, the query language, a saved query or a key's tools (a key cannot search, filter or enumerate by what waits; only the per-asset number `suggestionsOfOthers` of `get_asset` exists).
+  Two named exceptions, both for a person and none for a key:
+  (1) a person's list of tables or columns may be narrowed to those with a suggestion waiting (`hasWaitingSuggestions`) and
+  told how many (`GET /api/v1/suggestions/counts`), never what was suggested;
+  (2) the graph may draw, behind a switch, the lines that waiting LINK suggestions make between the nodes on screen
+  (`POST /api/v1/graph/suggested-links`: the two ends, the kind, add or remove, and how many, never a text, a note or a key), a read of its own that
+  `GET /api/v1/graph` knows nothing of; a click leads to the suggestions list narrowed to that line (`linkFromId`, `linkToId`, `linkKind`,
+  `linkAction`), whose total equals the number on the line, and nothing is decided on the graph.
+  Neither goes through `GET /api/v1/graph`, the query language, a saved query or a key's tools (a key cannot search, filter or enumerate by what waits, nor read the overlay; only the per-asset number `suggestionsOfOthers` of `get_asset` exists).
   What a `write` key enters through `annotate_assets`, `add_links` and `remove_link` is only suggested; no key of any scope approves.
   `import_schema` applies at once for both and is not reviewed, but what it brings depends on the key: a `trusted` key's brings everything
   (comments, shown as the description where there is none, foreign keys and `derivedFrom` lineage, which nobody can remove by hand), a

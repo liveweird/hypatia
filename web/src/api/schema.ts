@@ -823,6 +823,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/graph/suggested-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The suggested links between the nodes of the graph
+         * @description Any signed-in person (an integration key is `401`). A read, sent as a `POST` because it names up to 500 nodes, which
+         *     do not fit in an address (as `POST /api/v1/query`). For the nodes the graph shows at `level` it answers the lines that
+         *     `PENDING` link suggestions stand for between them, rolled up as the graph rolls up confirmed links: at `SCHEMA` between
+         *     schemas (what lies inside one schema is not drawn), at `TABLE` between tables (a suggested link of two columns is a line
+         *     between their tables), at `COLUMN` between columns. One line is one kind, one direction (`DUPLICATES` has none: the
+         *     smaller id first) and one action, `ADD` or `REMOVE`, and its `count` is the `total` of `GET /api/v1/suggestions` with
+         *     `linkFromId`, `linkToId`, `linkKind` and `linkAction` of the line. Waiting is the list's notion (a deleted asset, a
+         *     damaged database or row are out). It never adds a node, and it is not part of `GET /api/v1/graph`, whose answer does
+         *     not change with what waits.
+         *
+         *     It tells where a line runs, of which kind and how many stand behind it, and nothing of what was suggested: no text, note,
+         *     key or person. At most 1000 lines, the most suggested first; `truncated` says there were more. `nodeIds` are one to 500
+         *     ids, each once; none or more is `400`.
+         */
+        post: operations["findSuggestedGraphLinks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/suggestions/counts": {
         parameters: {
             query?: never;
@@ -2814,6 +2846,39 @@ export interface components {
             pageSize: number;
             /** Format: int64 */
             total: number;
+        };
+        /**
+         * @description Whether a suggestion proposes to add a link or to remove one.
+         * @enum {string}
+         */
+        SuggestedLinkAction: "ADD" | "REMOVE";
+        SuggestedGraphLinksRequest: {
+            level: components["schemas"]["GraphLevel"];
+            /** @description The nodes the graph shows at `level`, each once. */
+            nodeIds: number[];
+        };
+        SuggestedGraphLine: {
+            /**
+             * Format: int32
+             * @description As `GraphEdge`: where the link starts; for `DUPLICATES` the smaller id.
+             */
+            sourceId: number;
+            /** Format: int32 */
+            targetId: number;
+            kind: components["schemas"]["LinkKind"];
+            action: components["schemas"]["SuggestedLinkAction"];
+            /**
+             * Format: int32
+             * @description How many suggestions stand behind the line; the `total` of the list it leads to.
+             */
+            count: number;
+        };
+        /** @description Unpaged, at most 1000 lines (API-STRUCT-004). */
+        SuggestedGraphLinks: {
+            level: components["schemas"]["GraphLevel"];
+            lines: components["schemas"]["SuggestedGraphLine"][];
+            /** @description There were more lines than are listed. */
+            truncated: boolean;
         };
         /** @description Unpaged, at most 100 entries (API-STRUCT-004). */
         SuggestionCounts: {
@@ -5098,6 +5163,19 @@ export interface operations {
                 classification?: string;
                 /** @description The integration client (key) that suggested. */
                 clientId?: number;
+                /**
+                 * @description Only suggested links that start at this asset or within it (a schema: its tables and their columns; a table: its
+                 *     columns). For a `DUPLICATES` link, which has no direction, either end. Together with `linkToId` and the next two it is
+                 *     what one line of the graph's suggested links stands for (`POST /api/v1/graph/suggested-links`): the `total` equals the
+                 *     line's `count`. Any of the four finds link suggestions only.
+                 */
+                linkFromId?: number;
+                /** @description Only suggested links that end at this asset or within it; for a `DUPLICATES` link, either end. */
+                linkToId?: number;
+                /** @description Only suggested links of this kind. */
+                linkKind?: components["schemas"]["LinkKind"];
+                /** @description Only suggestions to add (`ADD`) or to remove (`REMOVE`) a link. */
+                linkAction?: components["schemas"]["SuggestedLinkAction"];
                 /** @description Case- and diacritics-insensitive substring of the asset's name or of the suggested text. */
                 q?: components["parameters"]["SuggestionSearch"];
             };
@@ -5118,6 +5196,34 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    findSuggestedGraphLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestedGraphLinksRequest"];
+            };
+        };
+        responses: {
+            /** @description The lines */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestedGraphLinks"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalServerError"];
         };
     };

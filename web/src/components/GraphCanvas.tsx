@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Paper, useComputedColorScheme } from "@mantine/core";
 import { Background, Controls, ReactFlow, type ReactFlowInstance } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import type { Graph, GraphNode } from "../api/graph";
+import type { Graph, GraphNode, SuggestedGraphLine } from "../api/graph";
 import { useGraphLayoutWorker } from "../hooks/useGraphLayoutWorker";
 import {
   boundaryFrames,
@@ -10,17 +10,21 @@ import {
   toFlowEdges,
   toFlowNodes,
   toLayoutRequest,
+  toSuggestedEdges,
   type AssetFlowNode,
+  type SuggestedEdgeData,
 } from "../utils/catalogGraph";
 import { GRAPH_MIN_ZOOM, isVirtualized, LARGE_GRAPH_NODES } from "../utils/graphLayout";
 import CatalogGraphNode from "./CatalogGraphNode";
 import GraphFrames from "./GraphFrames";
 import GraphLayoutGate from "./GraphLayoutGate";
 import GraphLinkEdge from "./GraphLinkEdge";
+import GraphSuggestedEdge from "./GraphSuggestedEdge";
 import GraphNodePanel from "./GraphNodePanel";
 
 const NODE_TYPES = { asset: CatalogGraphNode };
-const EDGE_TYPES = { link: GraphLinkEdge };
+const EDGE_TYPES = { link: GraphLinkEdge, suggested: GraphSuggestedEdge };
+const NO_LINES: ReadonlyArray<SuggestedGraphLine> = [];
 
 /**
  * Lays a graph out off the main thread and draws it: the large-graph gate, the computing and failed states, then
@@ -35,6 +39,8 @@ export default function GraphCanvas({
   onFocus,
   canShowTopLevel,
   onShowTopLevel,
+  suggestedLines = NO_LINES,
+  onOpenSuggested,
 }: {
   graph: Graph;
   focusId: number | undefined;
@@ -44,6 +50,10 @@ export default function GraphCanvas({
   /** Whether a coarser level exists to fall back to; the gates offer it when there is one. */
   canShowTopLevel: boolean;
   onShowTopLevel: () => void;
+  /** The lines the waiting link suggestions make between the nodes: drawn over the graph, never part of its layout. */
+  suggestedLines?: ReadonlyArray<SuggestedGraphLine>;
+  /** A click on a suggested line: the person goes to the suggestions behind it. Nothing is decided on the graph. */
+  onOpenSuggested?: (line: SuggestedGraphLine) => void;
 }) {
   const colorScheme = useComputedColorScheme("light");
   // "Show everything" is an answer about THIS graph; a different one asks again.
@@ -63,7 +73,12 @@ export default function GraphCanvas({
     () => (drawn ? toFlowNodes(drawn.source.graph, drawn.positions, selectedId, focusId) : []),
     [drawn, selectedId, focusId],
   );
-  const edges = useMemo(() => (drawn ? toFlowEdges(drawn.source.graph) : []), [drawn]);
+  // The confirmed edges alone are what the layout was made from: the suggested ones are added after it, so they cannot move a box.
+  const edges = useMemo(() => {
+    if (!drawn) return [];
+    const suggested = toSuggestedEdges(drawn.source.graph, suggestedLines);
+    return [...suggested.under, ...toFlowEdges(drawn.source.graph), ...suggested.over];
+  }, [drawn, suggestedLines]);
   const frames = useMemo(() => (drawn ? boundaryFrames(drawn.source.graph, drawn.positions) : []), [drawn]);
 
   // A fresh layout is a different picture: look at all of it again. Not `fitView`, which would leave the frames out.
@@ -103,6 +118,10 @@ export default function GraphCanvas({
         onInit={setFlow}
         onNodeClick={(_event, node) => onSelect(Number(node.id))}
         onPaneClick={() => onSelect(null)}
+        onEdgeClick={(_event, edge) => {
+          const line = (edge.data as SuggestedEdgeData | undefined)?.line;
+          if (line) onOpenSuggested?.(line);
+        }}
         forceColorMode={colorScheme}
         onlyRenderVisibleElements={isVirtualized(nodes.length)}
         // React Flow forwards unknown props to its wrapper; tests read the drawn count here because a

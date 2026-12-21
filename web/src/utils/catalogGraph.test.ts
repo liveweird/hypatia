@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { graph, graphEdge, graphNode } from "../test/graphFixtures";
-import { boundaryFrames, flowDirection, pictureBounds, toFlowEdges, toFlowNodes, toLayoutRequest } from "./catalogGraph";
+import { boundaryFrames, flowDirection, pictureBounds, toFlowEdges, toFlowNodes, toLayoutRequest, toSuggestedEdges } from "./catalogGraph";
 import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, LARGE_GRAPH_NODES } from "./graphLayout";
 
 const two = graph();
@@ -229,5 +229,34 @@ describe("boundaryFrames", () => {
       ["database", "billing"],
       ["database", "cache"],
     ]);
+  });
+});
+
+describe("toSuggestedEdges", () => {
+  const shown = graph({ nodes: [graphNode({ id: 10 }), graphNode({ id: 11 })], edges: [graphEdge({ sourceId: 10, targetId: 11 })] });
+  const lines = [
+    { sourceId: 10, targetId: 11, kind: "REFERENCES" as const, action: "REMOVE" as const, count: 2 },
+    { sourceId: 10, targetId: 11, kind: "DERIVED_FROM" as const, action: "ADD" as const, count: 1 },
+    { sourceId: 10, targetId: 99, kind: "REFERENCES" as const, action: "ADD" as const, count: 5 },
+  ];
+
+  test("a suggested line wins the pointer where it lies on a confirmed one: drawn above it and with a wider hit area", () => {
+    const confirmed = toFlowEdges(shown);
+    const { under, over } = toSuggestedEdges(shown, lines);
+    for (const edge of [...under, ...over]) {
+      for (const own of confirmed) {
+        expect(edge.zIndex ?? 0, `${edge.id} above ${own.id}`).toBeGreaterThan(own.zIndex ?? 0);
+        expect(edge.interactionWidth ?? 0, `${edge.id} is as easy to hit as ${own.id}`).toBeGreaterThanOrEqual(own.interactionWidth ?? 20);
+      }
+    }
+  });
+
+  test("a removal is drawn before an addition, a line to a node that is not shown is left out, and the ends are the line's", () => {
+    const { under, over } = toSuggestedEdges(shown, lines);
+    expect(under.map((edge) => edge.id)).toEqual(["suggested:REFERENCES:REMOVE:10:11"]);
+    expect(over.map((edge) => edge.id)).toEqual(["suggested:DERIVED_FROM:ADD:10:11"]);
+    // Lineage is drawn the way the data flows: from the target to the source.
+    expect(over[0]).toMatchObject({ source: "11", target: "10", label: "+1" });
+    expect(under[0]).toMatchObject({ source: "10", target: "11", label: "\u22122" });
   });
 });

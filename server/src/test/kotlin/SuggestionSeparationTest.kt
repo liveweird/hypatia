@@ -10,16 +10,25 @@ import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.catalog.DuplicateCandidate
+import ch.nokillswit.catalog.GraphLevel
 import ch.nokillswit.catalog.GraphResponse
 import ch.nokillswit.integration.IntegrationScope
+import ch.nokillswit.suggestions.SuggestedGraphLinks
+import ch.nokillswit.suggestions.SuggestedGraphLinksRequest
 import ch.nokillswit.suggestions.SuggestionApproveRequest
 import ch.nokillswit.suggestions.SuggestionDecisionResponse
 import ch.nokillswit.suggestions.SuggestionPage
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
 import java.nio.file.Files
 import java.nio.file.Path
@@ -39,6 +48,10 @@ import kotlinx.serialization.json.jsonPrimitive
  * that have something waiting (`hasWaitingSuggestions`) and told how many (`GET /api/v1/suggestions/counts`), and then it still shows
  * no text of any suggestion. The filter is for people: the graph, the query language, saved queries and the tools of a key do not
  * have it: a key cannot search, filter or enumerate by what waits (only the per-asset number `suggestionsOfOthers` of `get_asset` exists).
+ * The SECOND named exception, also for people only: the graph may ask for the lines that waiting link suggestions make between the nodes
+ * it shows (`POST /api/v1/graph/suggested-links`), told as where a line runs, its kind, add or remove and how many, and never what was
+ * suggested. It is a read of its own: `GET /api/v1/graph` answers the same whether or not anything waits, and no tool of a key, no
+ * query and no saved query has it.
  *
  * Part 1 pins SOURCE PATTERNS: no SQL outside `suggestions/` names the table, nothing outside it reaches its Exposed object by any
  * spelling of an import or a qualified name, the package and its directory agree, and the one exception is reached from one place.
@@ -90,6 +103,26 @@ class SuggestionSeparationTest {
         val sets = Regex("""hasWaitingSuggestions\s*=""").findAll(filterSource).toList()
         assertEquals(1, sets.size, "the flag is set in one place")
         assertTrue(sets.single().range.first > filterSource.indexOf("fun Parameters.assetListFilter()"), "and it is the list's")
+    }
+
+    @Test
+    fun `suggested lines of the graph are named in the suggestions package only, and the graph does not know them`() {
+        val root = Path.of("src/main/kotlin")
+        val sources = Files.walk(root).use { paths -> paths.filter { it.extension == "kt" }.toList() }
+        fun relative(path: Path) = root.relativize(path).invariantSeparatorsPathString
+        val naming =
+            Regex("""suggestedGraphLinks|SuggestedGraphLink|SuggestedLinkScope|SuggestedLinkAction|suggested-links|linkFromId|linkToId""")
+        val outside = sources.filter { !relative(it).startsWith("suggestions/") && naming.containsMatchIn(Files.readString(it)) }
+        assertEquals(emptyList(), outside.map(::relative), "the graph, the query language, the tools: none")
+        assertEquals(
+            listOf("suggestions/SuggestionRoutes.kt"),
+            sources.filter { Files.readString(it).contains("/api/v1/graph/suggested-links") }.map(::relative),
+            "its one route is registered with the suggestions' routes, not the graph's",
+        )
+        // The graph's own code never mentions a suggestion, so its answer cannot depend on what waits.
+        listOf("catalog/Graph.kt", "catalog/GraphRoutes.kt").forEach {
+            assertFalse(Files.readString(root.resolve(it)).contains("uggest", ignoreCase = true), it)
+        }
     }
 
     @Test
@@ -388,6 +421,71 @@ class SuggestionSeparationTest {
                         assertEquals(plain.items.map { it["path"] }, asked.items.map { it["path"] }, "hasWaitingSuggestions=$flag")
                     }
                     assertEquals(AssetKind.TABLE.name, plain.items.first()["kind"]!!.jsonPrimitive.content)
+                }
+            }
+        }
+
+    @Test
+    fun `the graph answers the same whether or not link suggestions wait or their lines were asked for, and no key has them`() =
+        testApplication {
+            configureApp("integration.enabled" to "true")
+            startApplication()
+            val admin = catalogAdmin()
+            val db = admin.shopDatabase()
+            val customers = admin.assetAt(db.id, "${db.name}.public.customers")
+            val orders = admin.assetAt(db.id, "${db.name}.public.orders")
+            val view = admin.assetAt(db.id, "${db.name}.public.order_totals")
+            val name = admin.assetAt(db.id, "${db.name}.public.customers.name").id
+            val total = admin.assetAt(db.id, "${db.name}.public.orders.total").id
+            val person = admin.addLink(LinkKind.DUPLICATES, minOf(name, total), maxOf(name, total))
+            val graphs = listOf(
+                "/api/v1/graph?databaseId=${db.id}&level=SCHEMA",
+                "/api/v1/graph?databaseId=${db.id}&level=TABLE",
+                "/api/v1/graph?databaseId=${db.id}&level=TABLE&linkedOnly=true",
+                "/api/v1/graph?level=COLUMN&focusId=${orders.id}&depth=2",
+                "/api/v1/graph?level=TABLE&focusId=${customers.id}&depth=3",
+            )
+            suspend fun bodies() = graphs.map { path ->
+                val response = admin.get(path)
+                assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+                response.bodyAsText()
+            }
+            val before = bodies()
+            withMcpAgent(IntegrationScope.WRITE) { agent ->
+                val linked = agent.call(
+                    "add_links",
+                    mcpArgs(
+                        "links" to listOf(
+                            mapOf("kind" to "DERIVED_FROM", "source" to customers.path, "target" to view.path),
+                            mapOf("kind" to "REFERENCES", "source" to "${orders.path}.customer_id", "target" to "${customers.path}.email"),
+                        ),
+                    ),
+                )
+                assertEquals(2, linked.int("suggested"))
+                val removed = agent.call("remove_link", mcpArgs("linkId" to person.id.toInt()))
+                assertFalse(removed.isError, removed.message)
+                assertEquals(before, bodies(), "the graph, at every level and with a focus, is as it was")
+
+                // The lines are there for a person who asks, and asking changes nothing of the graph.
+                val tables = admin.get("/api/v1/assets?kind=TABLE&databaseId=${db.id}&pageSize=100").body<AssetPage>().items.map { it.id }
+                val lines = admin.postJson("/api/v1/graph/suggested-links", SuggestedGraphLinksRequest(GraphLevel.TABLE, tables))
+                assertEquals(HttpStatusCode.OK, lines.status, lines.bodyAsText())
+                assertTrue(lines.body<SuggestedGraphLinks>().lines.isNotEmpty(), "something waits, and a person sees where")
+                assertEquals(before, bodies(), "still as it was")
+
+                // No tool of a key reads them, and the query language knows no word for it.
+                val tools = agent.http.post("/integration/mcp") {
+                    contentType(ContentType.Application.Json)
+                    header(HttpHeaders.Accept, "application/json, text/event-stream")
+                    header(HttpHeaders.Authorization, "Bearer ${agent.key}")
+                    setBody("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+                }.bodyAsText()
+                assertTrue("search_assets" in tools, "the list of tools was read")
+                assertFalse(Regex("suggested-links|linkFromId|linkToId|SuggestedGraph", RegexOption.IGNORE_CASE).containsMatchIn(tools))
+                assertFalse(Regex("\"name\":\"[a-z_]*graph[a-z_]*\"").containsMatchIn(tools), "no tool of the graph")
+                listOf("t.suggestedLinks", "t.suggestedLinkCount", "t.waitingLinks").forEach {
+                    val refused = admin.runQuery("MATCH (t:Table) WHERE $it > 0 RETURN t")
+                    assertEquals(HttpStatusCode.BadRequest, refused.status, "$it: ${refused.bodyAsText()}")
                 }
             }
         }

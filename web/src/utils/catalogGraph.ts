@@ -5,7 +5,7 @@
 import type { Edge, Node } from "@xyflow/react";
 import { MarkerType, Position } from "@xyflow/react";
 import type { LinkKind } from "../api/assets";
-import type { Graph, GraphEdge, GraphLevel, GraphNode } from "../api/graph";
+import type { Graph, GraphEdge, GraphLevel, GraphNode, SuggestedGraphLine } from "../api/graph";
 import {
   GRAPH_NODE_HEIGHT,
   GRAPH_NODE_WIDTH,
@@ -49,7 +49,7 @@ function boundariesOf(node: GraphNode, level: GraphLevel): Boundary[] {
 }
 
 /** A link as drawn: data flows from the target of a `DERIVED_FROM` to its source, so that edge is turned around. */
-export function flowDirection(edge: GraphEdge): { source: number; target: number } {
+export function flowDirection(edge: Pick<GraphEdge, "kind" | "sourceId" | "targetId">): { source: number; target: number } {
   return edge.kind === "DERIVED_FROM"
     ? { source: edge.targetId, target: edge.sourceId }
     : { source: edge.sourceId, target: edge.targetId };
@@ -193,4 +193,71 @@ export function boundaryFrames(graph: Graph, positions: GraphPositions): GraphFr
 /** The whole picture: every node is in a frame, so the frames say it all. */
 export function pictureBounds(frames: ReadonlyArray<GraphFrame>): Rect {
   return union(frames);
+}
+
+/**
+ * How the lines of suggested links are drawn: nothing confirmed. Colour is never the only cue: an addition is a thicker
+ * dash-dot line, a removal a wide band under the line it would take away, and each says "+" or "-" and a count.
+ */
+export const SUGGESTED_STYLE = {
+  ADD: {
+    stroke: "light-dark(var(--mantine-color-orange-8), var(--mantine-color-orange-4))",
+    dash: "10 3 2 3",
+    width: 2.5,
+    opacity: 1,
+  },
+  REMOVE: {
+    stroke: "light-dark(var(--mantine-color-red-7), var(--mantine-color-red-4))",
+    dash: undefined,
+    width: 8,
+    opacity: 0.4,
+  },
+} as const;
+
+/** The sign before the count of a suggested line: a plus for an addition, a minus (not a hyphen) for a removal. */
+export const SUGGESTED_SIGN = { ADD: "+", REMOVE: "\u2212" } as const;
+
+export type SuggestedEdgeData = { line: SuggestedGraphLine };
+
+/**
+ * The lines suggested links make between nodes that are on the canvas, as edges of their own. They are not part of the layout
+ * request, so showing them can never move a box. A removal is drawn `under` the confirmed lines (its band marks the line it would take away), an addition `over` them.
+ */
+export function toSuggestedEdges(
+  graph: Graph,
+  lines: ReadonlyArray<SuggestedGraphLine>,
+): { under: Edge<SuggestedEdgeData>[]; over: Edge<SuggestedEdgeData>[] } {
+  const shown = new Set(graph.nodes.map((node) => node.id));
+  const edges = lines
+    .filter((line) => shown.has(line.sourceId) && shown.has(line.targetId))
+    .map((line): Edge<SuggestedEdgeData> => {
+      const { source, target } = flowDirection(line);
+      const look = SUGGESTED_STYLE[line.action];
+      const arrow = line.action === "ADD" && LINK_STYLE[line.kind].arrow;
+      return {
+        id: `suggested:${line.kind}:${line.action}:${line.sourceId}:${line.targetId}`,
+        type: "suggested",
+        source: String(source),
+        target: String(target),
+        label: `${SUGGESTED_SIGN[line.action]}${line.count}`,
+        labelStyle: { fill: "var(--mantine-color-text)", fontSize: 11, fontWeight: 600 },
+        labelBgStyle: { fill: "var(--mantine-color-body)" },
+        style: { stroke: look.stroke, strokeWidth: look.width, strokeOpacity: look.opacity, strokeDasharray: look.dash, strokeLinecap: "round" },
+        markerEnd: arrow ? { type: MarkerType.ArrowClosed, color: look.stroke, width: 16, height: 16 } : undefined,
+        // Above the confirmed line it follows, and at least as easy to hit: where the two lie on one path the pointer is the suggestion's.
+        zIndex: 1,
+        interactionWidth: 24,
+        data: { line },
+        focusable: false,
+      };
+    });
+  return {
+    under: edges.filter((edge) => edge.data?.line.action === "REMOVE"),
+    over: edges.filter((edge) => edge.data?.line.action === "ADD"),
+  };
+}
+
+/** What a node is called in a list: a column with its table, the rest by name. */
+export function nodeLabel(node: GraphNode): string {
+  return node.kind === "COLUMN" && node.tableName ? `${node.tableName}.${node.name}` : node.name;
 }

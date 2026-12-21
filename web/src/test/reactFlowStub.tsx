@@ -22,8 +22,12 @@ type StubEdge = {
   source: string;
   target: string;
   label?: unknown;
+  type?: string;
   style?: { strokeDasharray?: unknown };
   markerEnd?: unknown;
+  data?: unknown;
+  zIndex?: number;
+  interactionWidth?: number;
 };
 
 /** The sorted node ids at every `fitBounds()` call: pins that a new layout is fitted. */
@@ -58,6 +62,7 @@ export function ReactFlow({
   onInit,
   onNodeClick,
   onPaneClick,
+  onEdgeClick,
   onlyRenderVisibleElements,
   "data-drawn-nodes": drawnNodes,
   children,
@@ -68,6 +73,7 @@ export function ReactFlow({
   onInit?: (instance: { fitBounds: () => void }) => void;
   onNodeClick?: (event: unknown, node: StubNode) => void;
   onPaneClick?: () => void;
+  onEdgeClick?: (event: unknown, edge: StubEdge) => void;
   onlyRenderVisibleElements?: boolean;
   "data-drawn-nodes"?: number;
   children?: ReactNode;
@@ -90,9 +96,13 @@ export function ReactFlow({
       {edges.map((edge) => (
         <span
           key={edge.id}
-          data-testid={`edge:${edge.source}>${edge.target}`}
+          // A suggested line is told apart by its id (kind, action and ends); a confirmed one by its ends.
+          data-testid={edge.type === "suggested" ? edge.id : `edge:${edge.source}>${edge.target}`}
           data-dash={String(edge.style?.strokeDasharray ?? "")}
           data-arrow={String(edge.markerEnd !== undefined)}
+          data-z={String(edge.zIndex ?? 0)}
+          data-hit={String(edge.interactionWidth ?? 20)}
+          onClick={(event) => onEdgeClick?.(event, edge)}
         >
           {String(edge.label ?? "")}
         </span>

@@ -17,6 +17,7 @@ import {
   textField,
   triStateField,
   viewChoiceField,
+  viewFlagField,
   type Values,
 } from "./viewAddress";
 
@@ -198,5 +199,38 @@ describe("what an address is made of", () => {
     expect(activeFilters(FIELDS, values)).toBe(3);
     expect(isFiltered(FIELDS, values)).toBe(true);
     expect(isFiltered(FIELDS, { ...nothingRemembered(), depth: 3, sort: values.sort })).toBe(false);
+  });
+});
+
+describe("a switch of the view that is not a filter", () => {
+  const SWITCH = { suggested: viewFlagField("suggestedLinks", "suggestedLinks"), q: textField("q", "q") };
+  const resolve = (search: string, remembered: boolean) =>
+    resolveValues(SWITCH, readAddress(SWITCH, search), { suggested: remembered, q: "" });
+
+  test("is off unless the address or what is remembered says so, and the address wins", () => {
+    expect(resolve("", false).suggested).toBe(false);
+    expect(resolve("", true).suggested).toBe(true);
+    expect(resolve("?suggestedLinks=true", false).suggested).toBe(true);
+    expect(resolve("?suggestedLinks=false", true).suggested).toBe(false);
+  });
+
+  test("a word that is neither is not a value", () => {
+    const read = readAddress(SWITCH, "?suggestedLinks=yes");
+    expect(read.invalid).toContain("suggested");
+    expect(resolve("?suggestedLinks=yes", false).suggested).toBe(false);
+  });
+
+  test("is written to the address only when on, and a copied link says it either way", () => {
+    const off = { suggested: false, q: "" };
+    const on = { suggested: true, q: "" };
+    expect(buildSearch(new URLSearchParams(), SWITCH, off, false, off)).toBe("");
+    expect(buildSearch(new URLSearchParams(), SWITCH, on, false, off)).toBe("?suggestedLinks=true");
+    expect(buildSearch(new URLSearchParams(), SWITCH, off, false, true)).toBe("?suggestedLinks=false");
+  });
+
+  test("is no filter: a link that has only it opens with the filters one remembers, and it is not counted", () => {
+    expect(readAddress(SWITCH, "?suggestedLinks=true").carries).toBe(false);
+    expect(activeFilters(SWITCH, { suggested: true, q: "" })).toBe(0);
+    expect(isFiltered(SWITCH, { suggested: true, q: "" })).toBe(false);
   });
 });

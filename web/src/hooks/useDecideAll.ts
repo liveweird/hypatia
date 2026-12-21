@@ -12,7 +12,15 @@ import type { Pin } from "./useSuggestionFilters";
 import type { DecisionKind, RunControl, RunProgress, RunResult } from "./useSuggestionDecisions";
 
 /** The filter set a run is about, as it was on screen when the person pressed the button, with the names of the pins. */
-export type RunScope = { filters: SuggestionFilters; table: Pin | null; asset: Pin | null; client: Pin | null };
+export type RunScope = {
+  filters: SuggestionFilters;
+  table: Pin | null;
+  asset: Pin | null;
+  client: Pin | null;
+  /** The two ends of the line of the graph's suggested links the list was opened from. */
+  linkFrom: Pin | null;
+  linkTo: Pin | null;
+};
 
 export type DecideAllPhase =
   /** Reading the rows the filters find, page by page. Nothing is decided. */

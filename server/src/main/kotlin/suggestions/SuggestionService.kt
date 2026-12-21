@@ -1,6 +1,7 @@
 package ch.nokillswit.suggestions
 
 import ch.nokillswit.catalog.AssetEvents
+import ch.nokillswit.catalog.GraphLevel
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.PageResponse
@@ -60,6 +61,13 @@ class SuggestionService(private val database: R2dbcDatabase, private val maxPend
      * list of suggestions narrowed to that table or column), in one statement.
      */
     suspend fun counts(ids: List<UInt>): SuggestionCounts = suspendTransaction(database, readOnly = true) { waitingCounts(ids) }
+
+    /**
+     * The lines that the waiting link suggestions make between [nodeIds] of the graph at [level] (`SuggestedGraphLinks.kt`): where
+     * they run and how many, never what was suggested. For a person's graph only.
+     */
+    suspend fun graphLinks(level: GraphLevel, nodeIds: List<UInt>, limit: Int = MAX_SUGGESTED_GRAPH_LINES): SuggestedGraphLinks =
+        suspendTransaction(database, readOnly = true) { suggestedGraphLinks(level, nodeIds, limit) }
 
     /**
      * One page of the suggestions of the key [clientId] and of NOBODY else's, as that key reads them (`OwnSuggestion`): the key comes

@@ -1,5 +1,6 @@
 // What agents suggest, for a person to approve or reject.
 
+import type { LinkKind } from "./assets";
 import { buildQuery, jsonRequest, voidRequest } from "./http";
 import type { components } from "./schema";
 
@@ -14,6 +15,8 @@ export type SuggestionDecision = Schemas["SuggestionDecisionResponse"];
 export type SuggestionSkipReason = Schemas["SuggestionSkipReason"];
 export type SuggestionApproveOneRequest = Schemas["SuggestionApproveOneRequest"];
 export type SuggestionCounts = Schemas["SuggestionCounts"];
+export type SuggestedLinkAction = Schemas["SuggestedLinkAction"];
+export const SUGGESTED_LINK_ACTIONS: ReadonlyArray<SuggestedLinkAction> = ["ADD", "REMOVE"];
 
 /** The most assets one question of counts names (the contract's; a page of a list is never more). */
 export const COUNTED_ASSETS_LIMIT = 100;
@@ -58,6 +61,14 @@ export type SuggestionFilters = {
   /** Either end of a link, or the asset itself. */
   assetId?: number;
   clientId?: number;
+  /**
+   * The suggested links of one line of the graph: starting at or within `linkFromId`, ending at or within `linkToId` (a link without
+   * a direction, either way), of this kind and proposing to add or to remove it. The total is the number on the line.
+   */
+  linkFromId?: number;
+  linkToId?: number;
+  linkKind?: LinkKind;
+  linkAction?: SuggestedLinkAction;
   q?: string;
 };
 

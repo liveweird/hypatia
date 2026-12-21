@@ -29,7 +29,25 @@
     "title": "Legend",
     "REFERENCES": "points to the referenced asset",
     "DERIVED_FROM": "points in the direction the data flows",
-    "DUPLICATES": "holds the same data"
+    "DUPLICATES": "holds the same data",
+    "suggestedAdd": "Suggested addition",
+    "suggestedAddHint": "a link an agent suggested; nobody has confirmed it",
+    "suggestedRemove": "Suggested removal",
+    "suggestedRemoveHint": "a band under a link an agent suggested to remove"
+  },
+  "suggested": {
+    "switch": "Show suggested links",
+    "title": "Suggested links",
+    "hint": "Agents suggested these. Nothing is decided here: open a line to see the suggestions behind it.",
+    "ADD": "suggested to add",
+    "REMOVE": "suggested to remove",
+    "line_one": "{{from}} to {{to}}: {{kind}}, {{action}}, {{count}} suggestion",
+    "line_other": "{{from}} to {{to}}: {{kind}}, {{action}}, {{count}} suggestions",
+    "loading": "Looking for suggested links…",
+    "failed": "The suggested links could not be loaded. The graph is as it was.",
+    "retry": "Try again",
+    "truncated": "There are more suggested lines than are shown: only the busiest ones are.",
+    "legend": "Legend of the suggested links"
   },
   "node": {
     "tables_one": "{{count}} table",

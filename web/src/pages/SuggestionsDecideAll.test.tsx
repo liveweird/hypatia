@@ -8,6 +8,7 @@ import { page, ref } from "../test/assetFixtures";
 import { jsonResponse, mockFetch } from "../test/http";
 import { renderWithProviders } from "../test/render";
 import { suggestion } from "../test/suggestionFixtures";
+import { assetDetail } from "../test/graphFixtures";
 
 // Deciding everything the filters find: the rows are loaded first and counted in a dialog, then decided in batches of 500.
 
@@ -75,6 +76,9 @@ function serve(
       },
     },
     { match: "/api/v1/databases", respond: { status: 200, body: page([]) } },
+    // The two ends of a line of the graph's suggested links are named by the API.
+    { match: "/api/v1/assets/10", respond: { status: 200, body: assetDetail({ id: 10, kind: "TABLE", name: "customers", path: "billing.public.customers" }) } },
+    { match: "/api/v1/assets/11", respond: { status: 200, body: assetDetail({ id: 11, kind: "TABLE", name: "orders", path: "billing.public.orders" }) } },
   ]);
   vi.stubGlobal("fetch", fetchMock);
   return { fetchMock, posts };
@@ -367,6 +371,27 @@ describe("deciding all that the filters find", () => {
         expect.stringContaining("Check: Ready"),
         expect.stringContaining("Table: billing.public.customers"),
         expect.stringContaining("Asset: billing.public.customers.email"),
+      ]);
+      expect(posts).toEqual([]);
+    });
+
+    test("the line of the graph that the list was opened from is in the requests that load the rows, and in the chips of the dialog", async () => {
+      const { fetchMock, posts } = serve(rows(130));
+      const user = userEvent.setup();
+      renderWithProviders(<Suggestions />, { route: "/suggestions?linkFromId=10&linkToId=11&linkKind=DERIVED_FROM&linkAction=REMOVE" });
+      await screen.findByRole("button", { name: "Stop filtering by billing.public.orders" });
+      await user.click(await openButton());
+      const review = await dialog();
+      await within(review).findByText("130 waiting suggestions were found by the filters on screen.");
+      for (const query of listCalls(fetchMock, 100)) {
+        expect(Object.fromEntries(query)).toMatchObject({ linkFromId: "10", linkToId: "11", linkKind: "DERIVED_FROM", linkAction: "REMOVE" });
+      }
+      const chips = within(within(review).getByRole("list", { name: "Filters in force:" })).getAllByRole("listitem");
+      expect(chips.map((chip) => chip.textContent)).toEqual([
+        expect.stringContaining("Link from: billing.public.customers"),
+        expect.stringContaining("Link to: billing.public.orders"),
+        expect.stringContaining("Link kind: Lineage"),
+        expect.stringContaining("Proposes: to remove the link"),
       ]);
       expect(posts).toEqual([]);
     });

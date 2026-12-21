@@ -85,9 +85,17 @@
     "table": "Table:",
     "asset": "Asset:",
     "key": "Key:",
+    "linkFrom": "Link from:",
+    "linkTo": "Link to:",
+    "linkKind": "Link kind:",
+    "linkAction": "Proposes:",
     "remove": "Stop filtering by {{name}}",
     "onlyTable": "Only suggestions for {{name}}",
     "onlyKey": "Only suggestions of {{name}}"
+  },
+  "linkAction": {
+    "ADD": "to add the link",
+    "REMOVE": "to remove the link"
   },
   "filter": {
     "text": "Asset or suggested text",

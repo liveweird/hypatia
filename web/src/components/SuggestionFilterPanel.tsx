@@ -27,6 +27,20 @@ function PinChip({ pin, prefix, onRemove }: { pin: Pin; prefix: string; onRemove
   );
 }
 
+/** A chip for a filter that is a word (the kind or the action of a line of the graph), removable like a pin's. */
+function WordChip({ prefix, value, onRemove }: { prefix: string; value: string; onRemove: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Pill
+      withRemoveButton
+      onRemove={onRemove}
+      removeButtonProps={{ "aria-label": t("suggestions.pin.remove", { name: value }), "aria-hidden": false, tabIndex: 0 }}
+    >
+      {prefix} {value}
+    </Pill>
+  );
+}
+
 /** The filter drawer of the suggestions list, over `useSuggestionFilters`. */
 export default function SuggestionFilterPanel({ state }: { state: SuggestionFilterState }) {
   const { t } = useTranslation();
@@ -38,7 +52,7 @@ export default function SuggestionFilterPanel({ state }: { state: SuggestionFilt
       storageKey="suggestions"
       link={state.link}
       aside={
-        (state.table || state.asset || state.client) && (
+        (state.table || state.asset || state.client || state.linkFrom || state.linkTo || state.linkKind || state.linkAction) && (
           <Group gap={6}>
             {state.table && (
               <PinChip pin={state.table} prefix={t("suggestions.pin.table")} onRemove={() => state.setTable(null)} />
@@ -48,6 +62,26 @@ export default function SuggestionFilterPanel({ state }: { state: SuggestionFilt
             )}
             {state.client && (
               <PinChip pin={state.client} prefix={t("suggestions.pin.key")} onRemove={() => state.setClient(null)} />
+            )}
+            {state.linkFrom && (
+              <PinChip pin={state.linkFrom} prefix={t("suggestions.pin.linkFrom")} onRemove={() => state.setLinkFrom(null)} />
+            )}
+            {state.linkTo && (
+              <PinChip pin={state.linkTo} prefix={t("suggestions.pin.linkTo")} onRemove={() => state.setLinkTo(null)} />
+            )}
+            {state.linkKind && (
+              <WordChip
+                prefix={t("suggestions.pin.linkKind")}
+                value={t(`catalog.link.${state.linkKind}`)}
+                onRemove={() => state.setLinkKind(null)}
+              />
+            )}
+            {state.linkAction && (
+              <WordChip
+                prefix={t("suggestions.pin.linkAction")}
+                value={t(`suggestions.linkAction.${state.linkAction}`)}
+                onRemove={() => state.setLinkAction(null)}
+              />
             )}
           </Group>
         )

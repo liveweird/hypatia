@@ -95,6 +95,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`explorer-and-lists.spec.ts`](scenarios/explorer-and-lists.md): the tree and its search, list filters that survive a reload, bulk classification.
 - [`asset-page.spec.ts`](scenarios/asset-page.md): description, origin, classifications and inheritance; lineage and duplicate links; history; edit conflicts; unsaved text.
 - [`graph.spec.ts`](scenarios/graph.md): levels, filters, focus and depth, following a node to its page.
+- [`suggested-links-graph.spec.ts`](scenarios/suggested-links-graph.md): the graph draws the links agents suggested only behind a switch that is off at first and remembered, lists them as links, leads to exactly the suggestions behind a line, and shows the link as confirmed once a person approves them.
 - [`query.spec.ts`](scenarios/query.md): the product-brief questions, marked mistakes, saved queries, a question built in a form.
 - [`duplicates.spec.ts`](scenarios/duplicates.md): candidate groups are confirmed and leave the list.
 - [`classifications.spec.ts`](scenarios/classifications.md): create, apply, rename and delete a classification; what a regular user may do.

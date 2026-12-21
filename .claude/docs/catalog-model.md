@@ -102,8 +102,8 @@ An agent whose entries need approval does not change the catalog: it **suggests*
 (`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, an owner (of a database, schema or table), one
 classification added or removed, or one link added or removed (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
 filters, effective classifications, the query language, the graph, the overview, duplicate candidates), so an unconfirmed fact never
-looks confirmed. There is ONE exception, for people (below, "Waiting suggestions in the lists"): the lists of tables and columns can be told
-which rows have something waiting, and how many, and are never told what. `SuggestionSeparationTest` keeps the table out of all other code (part 1, source patterns) and asks every surface that shows the
+looks confirmed. There are TWO exceptions, both for people and neither for a key: the lists of tables and columns can be told
+which rows have something waiting, and how many, and are never told what (below, "Waiting suggestions in the lists"); and the graph can draw, behind a switch, the lines that waiting link suggestions make between the nodes on screen (below, "Suggested links on the graph"), told where they run, of what kind, add or remove, and how many, never what. `SuggestionSeparationTest` keeps the table out of all other code (part 1, source patterns) and asks every surface that shows the
 confirmed catalog (asset list, detail, query language, graph, overview, duplicate candidates, `search_assets`, `get_asset`) before and
 after a person approves (part 2, behaviour). A suggestion leaves no history and does not change the asset's revision.
 
@@ -119,6 +119,20 @@ database. The filter is a hashed `COALESCE(a.id IN (...), FALSE)` like `classifi
 200,000 columns). Only `assetListFilter` sets `AssetFilter.hasWaitingSuggestions`, so the graph, the query language, saved queries and the tools
 of a key do not have it (a key cannot search, filter or enumerate by what waits; only the per-asset number `suggestionsOfOthers` of `get_asset` exists), and nothing that was suggested is in the
 answer: `SuggestionSeparationTest` pins all of it, and `SuggestionCountsTest` the agreement of the number, the filter and the list.
+
+**Suggested links on the graph** (`suggestions/SuggestedGraphLinks.kt`, `SuggestionLinkScope.kt`). The second exception. `POST /api/v1/graph/suggested-links`
+takes the level and the ids of the nodes on screen (1 to 500, the graph's own cap; a read sent as a POST because 500 ids do not fit in an address,
+as `POST /query` is) and answers the lines that waiting (`PENDING`) LINK suggestions stand for between those nodes, rolled up as the graph rolls up
+confirmed links (schema, table or column of each end; a line from a node to itself is left out; `DUPLICATES` has no direction), with the link kind,
+`ADD` or `REMOVE`, and `count`; at most 1,000 lines, the busiest first, `truncated` when there were more. It is a read of its own that lives in `suggestions/`
+(`GET /graph` and `catalog/Graph*.kt` contain no mention of suggestions: `SuggestionSeparationTest` pins both, and that `/graph` is byte-identical with and without waiting
+suggestions), it reads through the one definition of "waiting" (`SuggestionFilter().conditions()`, the same as the counts), and the answer has no field for a text, a note, a
+key or a person. Its statement joins the nodes as a `MATERIALIZED` CTE of `unnest` and runs under `SET LOCAL plan_cache_mode = force_custom_plan`: `= ANY(CAST($1 AS bigint[]))` re-parsed
+the array for every row (1.5 s) and the generic plan took the ten-row estimate for `unnest($1)` (1.4 s); joined, 60 to 150 ms for 500 nodes and 9,000 to 69,000 waiting
+link suggestions among 200,000 columns. A click leads to the suggestions list narrowed to the line: `GET /suggestions` takes `linkFromId` and `linkToId` (the
+asset or anything inside it, as the graph rolls them up; the other way too for `DUPLICATES`), `linkKind` and `linkAction`, which read the same `within` and lift definitions as the overlay (`SuggestionLinkScope`),
+so the `total` of the list equals the `count` of the line at every level (`SuggestedGraphLinksTest` checks every line of every level, and that an answer cut at its limit says `truncated` and keeps the busiest lines in order). Only a person's session reaches it (an integration key of any scope gets `401`, like the counts); no tool, query-language property or saved query has it.
+Where the exception ends: nothing on the graph decides, approves or rejects anything.
 
 **Who reads suggestions.** People read all of them (`GET /api/v1/suggestions`, the whole page). An agent reads only its OWN, through the
 tools `list_suggestions` and `get_asset` (`integration-api.md` "What a key reads"): `SuggestionService.listOwn` and `aboutAsset` take the

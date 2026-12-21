@@ -266,3 +266,69 @@ describe("suggestions in the address", () => {
     });
   });
 });
+
+describe("the suggested links behind a line of the graph, in the address", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  const LINE = "/suggestions?linkFromId=10&linkToId=11&linkKind=REFERENCES&linkAction=ADD";
+  const detail = (id: number, path: string) => ({
+    match: `/api/v1/assets/${id}`,
+    respond: { status: 200, body: assetDetail({ id, kind: "TABLE", name: path.split(".").at(-1), path }) },
+  });
+
+  test("the ends are named by the API and the list is asked with exactly them, whatever the address says they are called", async () => {
+    const fetchMock = serve([detail(11, "billing.public.orders")]);
+    renderWithRouter(ROUTES, { entries: [`${LINE}&linkFromName=Trust%20me&label=Approve`] });
+    expect(await screen.findByRole("button", { name: "Stop filtering by billing.public.customers" })).toBeInTheDocument();
+    expect(chip("billing.public.customers")).toHaveTextContent("Link from: billing.public.customers");
+    expect(chip("billing.public.orders")).toHaveTextContent("Link to: billing.public.orders");
+    expect(chip("Reference")).toHaveTextContent("Link kind: Reference");
+    expect(chip("to add the link")).toHaveTextContent("Proposes: to add the link");
+    expect(screen.queryByText(/Trust me/)).not.toBeInTheDocument();
+    await waitFor(() => {
+      const asked = listCalls(fetchMock).at(-1);
+      expect(asked?.get("linkFromId")).toBe("10");
+      expect(asked?.get("linkToId")).toBe("11");
+      expect(asked?.get("linkKind")).toBe("REFERENCES");
+      expect(asked?.get("linkAction")).toBe("ADD");
+    });
+    // Opening a link decides nothing and writes nothing: the line is not what the person remembers for the list.
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+    expect(Object.keys(localStorage).filter((key) => key.includes("link"))).toEqual([]);
+  });
+
+  test("a chip is removable, and the list is then asked without that end", async () => {
+    const user = userEvent.setup();
+    const fetchMock = serve([detail(11, "billing.public.orders")]);
+    const { router } = renderWithRouter(ROUTES, { entries: [LINE] });
+    await screen.findByRole("button", { name: "Stop filtering by billing.public.orders" });
+    await user.click(screen.getByRole("button", { name: "Stop filtering by billing.public.orders" }));
+    await waitFor(() => expect(router.state.location.search).not.toContain("linkToId"));
+    expect(router.state.location.search).toContain("linkFromId=10");
+    await waitFor(() => expect(listCalls(fetchMock).at(-1)?.has("linkToId")).toBe(false));
+    await user.click(screen.getByRole("button", { name: "Stop filtering by to add the link" }));
+    await waitFor(() => expect(router.state.location.search).not.toContain("linkAction"));
+    await waitFor(() => expect(listCalls(fetchMock).at(-1)?.has("linkAction")).toBe(false));
+  });
+
+  test("an end that the API does not know is dropped", async () => {
+    serve([{ match: "/api/v1/assets/11", respond: { status: 404, body: { title: "Not found" } } }]);
+    const { router } = renderWithRouter(ROUTES, { entries: [LINE] });
+    await waitFor(() => expect(router.state.location.search).not.toContain("linkToId"));
+    expect(router.state.location.search).toContain("linkFromId=10");
+  });
+
+  test("a word that is not a kind or an action is left out of the address", async () => {
+    const fetchMock = serve();
+    const { router } = renderWithRouter(ROUTES, { entries: ["/suggestions?linkKind=EVERYTHING&linkAction=APPROVE"] });
+    await waitFor(() => expect(router.state.location.search).not.toContain("EVERYTHING"));
+    expect(router.state.location.search).not.toContain("APPROVE");
+    expect(listCalls(fetchMock).every((asked) => !asked.has("linkKind") && !asked.has("linkAction"))).toBe(true);
+  });
+});

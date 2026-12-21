@@ -4,19 +4,32 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { IconTopologyStar3 } from "@tabler/icons-react";
 import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import { getAsset, LINK_KINDS, type AssetKind, type AssetFilters } from "../api/assets";
-import { GRAPH_DEPTHS, GRAPH_LEVELS, getGraph, type GraphLevel, type GraphNode, type GraphParams } from "../api/graph";
+import {
+  GRAPH_DEPTHS,
+  GRAPH_LEVELS,
+  getGraph,
+  type GraphLevel,
+  type GraphNode,
+  type GraphParams,
+  type SuggestedGraphLine,
+} from "../api/graph";
 import AssetFilterPanel from "../components/AssetFilterPanel";
 import EmptyState from "../components/EmptyState";
 import GraphCanvas from "../components/GraphCanvas";
 import GraphLegend from "../components/GraphLegend";
 import GraphQueryBar from "../components/GraphQueryBar";
+import GraphSuggestedLinks from "../components/GraphSuggestedLinks";
+import GraphSuggestedOverlay from "../components/GraphSuggestedOverlay";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
+import { useSuggestedGraphLinks } from "../hooks/useSuggestedGraphLinks";
 import { useViewFilters } from "../hooks/useViewFilters";
 import { GRAPH_FIELDS, withoutOrphanSchema } from "../utils/filterFields";
 import { queryProblemDiagnostics } from "../utils/queryProblem";
 import { loadErrorMessage } from "../utils/saveError";
+import { suggestedLinksLink } from "../utils/viewLinks";
 
 const SETTINGS_KEY = "graph";
 const LEVELS = GRAPH_LEVELS;
@@ -50,6 +63,8 @@ export default function Graph() {
   const depth = view.depth;
   const linkKinds = view.linkKinds;
   const linkedOnly = view.linkedOnly;
+  const showSuggested = view.suggestedLinks;
+  const navigate = useNavigate();
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [draft, setDraft] = useState(applied);
   const [seenApplied, setSeenApplied] = useState(applied);
@@ -84,6 +99,12 @@ export default function Graph() {
     enabled: ready,
     placeholderData: keepPreviousData,
   });
+
+  const suggested = useSuggestedGraphLinks(graph, showSuggested);
+  // Lines that are no longer known to be so are not drawn: while the last answer is an error there are none, even if an earlier one
+  // had some.
+  const suggestedLines = suggested.isError ? undefined : suggested.data?.lines;
+  const openSuggested = (line: SuggestedGraphLine) => void navigate(suggestedLinksLink(line));
 
   const focusOn = (node: GraphNode) => {
     set({ focusId: node.id, ...(node.kind !== "DATABASE" ? { level: node.kind } : {}) });
@@ -135,6 +156,12 @@ export default function Graph() {
             />
           </>
         )}
+        <Switch
+          size="sm"
+          label={t("graph.suggested.switch")}
+          checked={showSuggested}
+          onChange={(event) => set({ suggestedLinks: event.currentTarget.checked })}
+        />
       </Group>
       <AssetFilterPanel
         state={filterState}
@@ -220,9 +247,19 @@ export default function Graph() {
               if (focusId !== undefined) clearFocus();
               else set({ level: "SCHEMA" });
             }}
+            suggestedLines={showSuggested ? suggestedLines : undefined}
+            onOpenSuggested={openSuggested}
           />
+          {showSuggested && (
+            <GraphSuggestedOverlay
+              status={suggested.isError ? "failed" : suggested.isLoading ? "loading" : null}
+              truncated={suggested.data?.truncated === true}
+              onRetry={() => void suggested.refetch()}
+            />
+          )}
         </Box>
       ) : null}
+      {showSuggested && data && suggestedLines && !graph.isPlaceholderData && <GraphSuggestedLinks graph={data} lines={suggestedLines} />}
     </Stack>
   );
 }

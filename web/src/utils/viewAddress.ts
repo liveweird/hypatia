@@ -218,6 +218,28 @@ export function flagField(param: string, stored: string | null) {
 /** A key of a classification or an owner, as long as the contract says (`maxLength`; both are 63). */
 export const isKey = (value: unknown): value is string => typeof value === "string" && value !== "" && value.length <= CLASSIFICATION_KEY_MAX;
 
+/**
+ * A switch of the view that is not a filter (the graph's suggested links): remembered, in the address like the level and the depth
+ * (`filter: false`, so a link that has only it still opens with the person's filters), and said by a copied link either way, so that
+ * the link shows the exact view whatever the reader remembers. Only "on" is written to the live address.
+ */
+export function viewFlagField(param: string, stored: string | null) {
+  return defineField<boolean>({
+    params: [param],
+    stored,
+    initial: false,
+    valid: (v) => typeof v === "boolean",
+    decode: (address) => {
+      const text = one(address, param);
+      if (text === undefined || text === INVALID) return text;
+      return text === "true" ? true : text === "false" ? false : INVALID;
+    },
+    encode: (value, full) => (value || full ? [[param, String(value)]] : []),
+    filter: false,
+    explicit: true,
+  });
+}
+
 /** A list written as the parameter repeated (`classification=pii&classification=gdpr`); `isItem` judges each value. */
 export function listField<T extends string>(param: string, stored: string | null, isItem: (v: unknown) => v is T, rest: Pick<Options, "group"> = {}) {
   const valid = (v: unknown): v is T[] => Array.isArray(v) && v.length <= FILTER_LIST_MAX_ITEMS && v.every(isItem);

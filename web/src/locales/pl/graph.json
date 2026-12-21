@@ -29,7 +29,27 @@
     "title": "Legenda",
     "REFERENCES": "wskazuje zasób, do którego się odwołuje",
     "DERIVED_FROM": "wskazuje kierunek przepływu danych",
-    "DUPLICATES": "zawiera te same dane"
+    "DUPLICATES": "zawiera te same dane",
+    "suggestedAdd": "Proponowane dodanie",
+    "suggestedAddHint": "powiązanie zaproponowane przez agenta; nikt go nie potwierdził",
+    "suggestedRemove": "Proponowane usunięcie",
+    "suggestedRemoveHint": "pas pod powiązaniem, które agent proponuje usunąć"
+  },
+  "suggested": {
+    "switch": "Pokaż proponowane powiązania",
+    "title": "Proponowane powiązania",
+    "hint": "Zaproponowali je agenci. Tu nic się nie rozstrzyga: otwórz linię, aby zobaczyć propozycje, które za nią stoją.",
+    "ADD": "propozycja dodania",
+    "REMOVE": "propozycja usunięcia",
+    "line_one": "{{from}} do {{to}}: {{kind}}, {{action}}, {{count}} propozycja",
+    "line_few": "{{from}} do {{to}}: {{kind}}, {{action}}, {{count}} propozycje",
+    "line_many": "{{from}} do {{to}}: {{kind}}, {{action}}, {{count}} propozycji",
+    "line_other": "{{from}} do {{to}}: {{kind}}, {{action}}, {{count}} propozycji",
+    "loading": "Szukam proponowanych powiązań…",
+    "failed": "Nie udało się wczytać proponowanych powiązań. Graf jest taki jak był.",
+    "retry": "Spróbuj ponownie",
+    "truncated": "Linii z propozycjami jest więcej, niż widać: pokazano tylko te z największą liczbą propozycji.",
+    "legend": "Legenda proponowanych powiązań"
   },
   "node": {
     "tables_one": "{{count}} tabela",

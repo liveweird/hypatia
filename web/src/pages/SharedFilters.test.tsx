@@ -473,9 +473,9 @@ describe("filters in the address", () => {
       await waitFor(() => expect(router.state.location.search).toBe("?origin=API_IMPORT&level=SCHEMA&depth=3"));
       expect(stored("graph.level")).toBe('"SCHEMA"');
       expect(stored("graph.depth")).toBe("3");
-      // Even at the default, a copied link says the level and the depth.
+      // Even at the default, a copied link says the level, the depth and whether suggested links are shown.
       await user.click(screen.getByRole("button", { name: "Copy link" }));
-      expect(write).toHaveBeenCalledWith(`${window.location.origin}/graph?origin=API_IMPORT&level=SCHEMA&depth=3`);
+      expect(write).toHaveBeenCalledWith(`${window.location.origin}/graph?origin=API_IMPORT&level=SCHEMA&depth=3&suggestedLinks=false`);
     });
 
     test("a focus from the address leaves the filters alone, and clearing it goes through the address too", async () => {

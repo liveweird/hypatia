@@ -8,9 +8,11 @@ import { GRAPH_DEPTHS, GRAPH_LEVELS } from "../api/graph";
 import { MAX_QUERY_LENGTH } from "../api/queries";
 import { TOADIE_LINK_FILTERS, type ToadieLinkFilter } from "../api/toadie";
 import {
+  SUGGESTED_LINK_ACTIONS,
   SUGGESTION_CONDITIONS,
   SUGGESTION_KINDS,
   SUGGESTION_STATUSES,
+  type SuggestedLinkAction,
   type SuggestionCondition,
   type SuggestionKind,
 } from "../api/suggestions";
@@ -31,6 +33,7 @@ import {
   textField,
   triStateField,
   viewChoiceField,
+  viewFlagField,
   type FieldSet,
   type Pin,
   type Values,
@@ -162,6 +165,9 @@ export const GRAPH_FIELDS = {
   depth: numberChoiceField("depth", "depth", GRAPH_DEPTHS, 1),
   focusId: idField("focusId", null, { filter: false }),
   query: textField("query", null, { max: MAX_QUERY_LENGTH, typed: false, filter: false }),
+  // The switch "Show suggested links": off at first, remembered, and in the address, but never a filter and never a parameter of the
+  // graph's request: what it asks for is a read of its own (`POST /graph/suggested-links`).
+  suggestedLinks: viewFlagField("suggestedLinks", "suggestedLinks"),
 };
 /** The explorer's search is not remembered. */
 export const EXPLORER_FIELDS = { q: textField("q", null) };
@@ -177,6 +183,12 @@ export const SUGGESTION_FIELDS = {
   table: pinField("tableId", "filter.table"),
   asset: pinField("assetId", "filter.asset"),
   client: pinField("clientId", "filter.client"),
+  // The suggested links behind one line of the graph (`utils/viewLinks.ts` `suggestedLinksLink`): the two ends are ids, the names are
+  // the API's. Not remembered: they are about one line, and what the person remembers for the list is not.
+  linkFrom: pinField("linkFromId", null),
+  linkTo: pinField("linkToId", null),
+  linkKind: choiceField<LinkKind>("linkKind", null, LINK_KINDS),
+  linkAction: choiceField<SuggestedLinkAction>("linkAction", null, SUGGESTED_LINK_ACTIONS),
   sort: sortField(["path", "createdAt", "decidedAt"] as const, "path"),
 };
 
