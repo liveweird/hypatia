@@ -8,6 +8,7 @@ import ch.nokillswit.catalog.ClassificationRef
 import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkTransformation
+import ch.nokillswit.catalog.OwnerRef
 import ch.nokillswit.catalog.assetRefs
 import ch.nokillswit.catalog.inSoundDatabase
 import ch.nokillswit.catalog.page
@@ -34,16 +35,20 @@ import io.r2dbc.spi.Row
 
 /**
  * What a suggestion is read with, appended to a FROM that starts at `assets a` (a plain `FROM assets a` or [ASSET_WITH_PARENTS]):
- * `sg` the suggestion about `a`, `ta` the other end of a link, `c` the classification. [SUGGESTION_CONDITION] needs exactly these.
+ * `sg` the suggestion about `a`, `ta` the other end of a link, `c` the classification, `so` the owner suggested (whether or not it
+ * is deleted). [SUGGESTION_CONDITION] needs exactly these.
  */
 internal const val SUGGESTION_JOINS =
     "JOIN suggestions sg ON sg.asset_id = a.id " +
         "LEFT JOIN assets ta ON ta.id = sg.target_id " +
-        "LEFT JOIN classifications c ON c.id = sg.classification_id"
+        "LEFT JOIN classifications c ON c.id = sg.classification_id " +
+        "LEFT JOIN owners so ON so.id = sg.owner_id"
 
 /**
  * Whether the catalog already says what the suggestion `sg` would make it say. A classification is judged by the asset's OWN marks,
- * never by those it inherits. A link to add is already so when the edge (kind, source, target) is there, whoever entered or declared
+ * never by those it inherits, and an owner by the asset's OWN owner (`a.owner_id`), never the inherited one; a NULL on both sides is
+ * the same ("it has none" and "take it away"), hence IS NOT DISTINCT FROM. A link to add is already so when the edge (kind, source,
+ * target) is there, whoever entered or declared
  * it and whatever its note or transformation say: a suggestion never changes a link that exists, that is what editing it is for. A
  * link to remove is already so when the link (by its id, which is never used again) is gone.
  */
@@ -51,6 +56,7 @@ private const val SAYS_ALREADY = """CASE sg.kind
     WHEN 'DESCRIPTION' THEN a.description IS NOT DISTINCT FROM sg.text_value
     WHEN 'ORIGIN_NOTE' THEN a.origin_note IS NOT DISTINCT FROM sg.text_value
     WHEN 'ORIGIN' THEN a.origin IS NOT DISTINCT FROM sg.origin
+    WHEN 'OWNER' THEN a.owner_id IS NOT DISTINCT FROM sg.owner_id
     WHEN 'CLASSIFICATION' THEN EXISTS (SELECT 1 FROM asset_classifications ac
         WHERE ac.asset_id = sg.asset_id AND ac.classification_id = sg.classification_id) = (sg.action = 'ADD')
     WHEN 'LINK' THEN CASE sg.action
@@ -114,11 +120,14 @@ private const val LINK_TOUCHED = """sg.kind = 'LINK' AND (
 
 /**
  * Whether what `sg` would change is no longer what it was when it was suggested. A text or origin: its md5 is not `base_hash` (fails
- * closed: one without a base, which no step stores, counts as changed). A classification has no base; it is judged by the asset's
- * history, [CLASSIFICATION_TOUCHED]. A link has none either: [LINK_TOUCHED].
+ * closed: one without a base, which no step stores, counts as changed). An owner: the base is md5 of the id of the asset's own owner
+ * when the suggestion was made (md5 of the empty text when it had none, which is not the same as no base: NULL), compared with the
+ * same of the owner it has now, so the IDENTITY is compared and a renamed key changes nothing; fails closed like a text. A
+ * classification has no base; it is judged by the asset's history, [CLASSIFICATION_TOUCHED]. A link has none either: [LINK_TOUCHED].
  */
 private const val CHANGED = """(sg.kind IN ('DESCRIPTION', 'ORIGIN', 'ORIGIN_NOTE') AND (sg.base_hash IS NULL OR sg.base_hash <> md5(COALESCE(
     CASE sg.kind WHEN 'DESCRIPTION' THEN a.description WHEN 'ORIGIN_NOTE' THEN a.origin_note WHEN 'ORIGIN' THEN a.origin END, ''))))
+    OR (sg.kind = 'OWNER' AND (sg.base_hash IS NULL OR sg.base_hash <> md5(COALESCE(CAST(a.owner_id AS text), ''))))
     OR ($CLASSIFICATION_TOUCHED) OR ($LINK_TOUCHED)"""
 
 /**
@@ -142,7 +151,7 @@ private const val HAS_RIVAL = """(EXISTS (SELECT 1 FROM suggestions r
     WHERE r.status = 'PENDING' AND r.asset_id = sg.asset_id AND r.subject = sg.subject AND r.id <> sg.id
       AND NOT (r.action = sg.action AND r.text_value IS NOT DISTINCT FROM sg.text_value AND r.origin IS NOT DISTINCT FROM sg.origin
         AND r.link_kind IS NOT DISTINCT FROM sg.link_kind AND r.target_id IS NOT DISTINCT FROM sg.target_id
-        AND r.transformation IS NOT DISTINCT FROM sg.transformation AND r.link_id IS NOT DISTINCT FROM sg.link_id))
+        AND r.owner_id IS NOT DISTINCT FROM sg.owner_id AND r.transformation IS NOT DISTINCT FROM sg.transformation AND r.link_id IS NOT DISTINCT FROM sg.link_id))
     OR (sg.kind = 'LINK' AND EXISTS (SELECT 1 FROM suggestions r
         WHERE r.status = 'PENDING' AND r.kind = 'LINK' AND r.asset_id = sg.asset_id AND r.target_id = sg.target_id
           AND r.link_kind = sg.link_kind AND r.action <> sg.action
@@ -152,7 +161,7 @@ private const val HAS_RIVAL = """(EXISTS (SELECT 1 FROM suggestions r
  * THE definition of a pending suggestion's [SuggestionCondition], as a SQL expression over the joins of [SUGGESTION_JOINS]: the
  * first that holds wins. The list filters and shows with it, and a decision judges with the same text, so a suggestion shown as
  * ready is the one a decision finds ready. A decision evaluates it in its own transaction in a SEPARATE statement AFTER it took its
- * locks (databases, suggestion rows, asset rows, classifications), which is what makes the answer hold for the write; the rival
+ * locks (databases, suggestion rows, asset rows, classifications, owners), which is what makes the answer hold for the write; the rival
  * check, and the one of a rejection (another row's, which a decision does not lock), read other rows nobody locked, so they are
  * advisory. It says nothing about the suggestion's own status.
  */
@@ -160,6 +169,7 @@ internal val SUGGESTION_CONDITION = """CASE
     WHEN a.state <> 'ACTIVE' OR NOT ${inSoundDatabase("a")}
         OR (sg.target_id IS NOT NULL AND (ta.state <> 'ACTIVE' OR NOT ${inSoundDatabase("ta")})) THEN 'ASSET_REMOVED'
     WHEN sg.kind = 'CLASSIFICATION' AND c.marked_as_deleted THEN 'CLASSIFICATION_GONE'
+    WHEN sg.kind = 'OWNER' AND sg.owner_id IS NOT NULL AND COALESCE(so.marked_as_deleted, TRUE) THEN 'OWNER_GONE'
     WHEN ($SAYS_ALREADY) THEN 'ALREADY_SO'
     WHEN ($CHANGED) THEN 'CHANGED_SINCE'
     WHEN ($REJECTED_BEFORE) THEN 'REJECTED_BEFORE'
@@ -247,12 +257,15 @@ private suspend fun listed(ids: List<UInt>): List<ListedSuggestion> {
         """SELECT sg.id, sg.status, sg.kind, sg.action, sg.subject, sg.asset_id, sg.asset_path, sg.target_id, sg.target_path, sg.text_value,
                   sg.origin, sg.classification_id, sg.link_kind, sg.transformation, sg.link_id, sg.client_id, sg.created_at,
                   sg.decided_at, sg.reason, sg.edited, a.table_id AS asset_table_id, a.revision AS asset_revision,
+                  so.id AS so_id, so.key AS so_key, so.name AS so_name, so.contact AS so_contact,
+                  co.id AS co_id, co.key AS co_key, co.name AS co_name, co.contact AS co_contact,
                   CASE sg.kind WHEN 'DESCRIPTION' THEN a.description WHEN 'ORIGIN_NOTE' THEN a.origin_note END AS current_text,
                   CASE WHEN sg.kind = 'ORIGIN' THEN a.origin END AS current_origin,
                   CASE WHEN sg.status = 'PENDING' THEN $SUGGESTION_CONDITION END AS suggestion_condition,
                   ic.name AS client_name, ic.revoked_at IS NOT NULL AS client_revoked, du.name AS decided_by_name,
                   eb.decided_at AS earlier_at, eb.reason AS earlier_reason, eu.name AS earlier_by_name
              FROM assets a $SUGGESTION_JOINS
+             LEFT JOIN owners co ON co.id = CASE WHEN sg.kind = 'OWNER' THEN a.owner_id END
              JOIN integration_clients ic ON ic.id = sg.client_id
              LEFT JOIN users du ON du.id = sg.decided_by
              LEFT JOIN LATERAL (SELECT rj.decided_at, rj.reason, rj.decided_by FROM suggestions rj
@@ -287,11 +300,16 @@ private fun Row.toResponse(refs: Map<UInt, AssetRef>, classifications: Map<UInt,
     text = textOrNull("text_value"),
     origin = textOrNull("origin")?.let(DataOrigin::valueOf),
     classification = idOrNull("classification_id")?.let(classifications::get),
+    owner = ownerRef("so"),
     linkKind = textOrNull("link_kind")?.let(LinkKind::valueOf),
     target = idOrNull("target_id")?.let(refs::get),
     transformation = textOrNull("transformation")?.let(LinkTransformation::valueOf),
     linkId = idOrNull("link_id"),
-    current = SuggestionCurrent(textOrNull("current_text"), optionalEnum<DataOrigin>("current_origin", StoredRow("Asset", id("asset_id")))),
+    current = SuggestionCurrent(
+        textOrNull("current_text"),
+        optionalEnum<DataOrigin>("current_origin", StoredRow("Asset", id("asset_id"))),
+        ownerRef("co"),
+    ),
     condition = textOrNull("suggestion_condition")?.let(SuggestionCondition::valueOf),
     assetRevision = long("asset_revision"),
     client = SuggestionClient(id("client_id"), text("client_name"), bool("client_revoked")),
@@ -302,3 +320,10 @@ private fun Row.toResponse(refs: Map<UInt, AssetRef>, classifications: Map<UInt,
     reason = textOrNull("reason"),
     edited = bool("edited"),
 )
+
+/**
+ * The owner read under the prefix [prefix] (`so` the owner suggested, `co` the asset's own now), or null where there is none. It is
+ * read whether or not the owner was deleted: the condition says that, and a page never fails for it.
+ */
+private fun Row.ownerRef(prefix: String): OwnerRef? =
+    idOrNull("${prefix}_id")?.let { OwnerRef(it, text("${prefix}_key"), text("${prefix}_name"), textOrNull("${prefix}_contact")) }

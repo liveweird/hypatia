@@ -5,7 +5,7 @@ import { QueryClient } from "@tanstack/react-query";
 import SuggestionApproveModal from "./SuggestionApproveModal";
 import type { Link } from "../api/assets";
 import type { Suggestion, SuggestionCondition } from "../api/suggestions";
-import { asset, link, page, ref } from "../test/assetFixtures";
+import { asset, link, ownerEntry, ownerRef, page, ref } from "../test/assetFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
 import { suggestion } from "../test/suggestionFixtures";
@@ -31,6 +31,7 @@ type Setup = {
 function serve(row: Suggestion, { waiting = [row], revision = 9, links = [], approve = approvedOk, readAsset }: Setup = {}) {
   const fetchMock = mockFetch([
     { method: "POST", match: /\/api\/v1\/suggestions\/\d+\/approve$/, respond: approve },
+    { match: "/api/v1/owners", respond: () => jsonResponse(200, { items: [ownerEntry(), ownerEntry({ id: 4, key: "data", name: "Data platform" })] }) },
     { match: "/api/v1/suggestions", respond: () => jsonResponse(200, page(waiting)) },
     { match: /\/api\/v1\/assets\/\d+\/links$/, respond: () => jsonResponse(200, { items: links, total: links.length }) },
     {
@@ -177,6 +178,59 @@ describe("what is sent", () => {
   });
 });
 
+describe("an owner", () => {
+  const owner = (overrides: Partial<Suggestion> = {}) =>
+    suggestion({ id: 30, kind: "OWNER", action: "SET", text: null, owner: ownerRef(), current: { text: null, origin: null, owner: null }, ...overrides });
+
+  test("a suggested owner is approved as it is, with only the revision", async () => {
+    const row = owner();
+    const fetchMock = serve(row);
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    await user.click(await within(dialog).findByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9 }]);
+  });
+
+  test("another owner picked from the list is sent as ownerId", async () => {
+    const row = owner();
+    const fetchMock = serve(row);
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    const select = await within(dialog).findByDisplayValue("Payments squad");
+    await user.click(select);
+    await user.click(await screen.findByRole("option", { name: "Data platform" }));
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ ownerId: 4, revision: 9 }]);
+  });
+
+  test("a deleted owner can only be rejected: the notice says so and the button is off", async () => {
+    const row = owner({ condition: "OWNER_GONE" });
+    const fetchMock = serve(row);
+    open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("This cannot be approved, only rejected.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(sentBodies(fetchMock)).toEqual([]);
+  });
+
+  test("the owner of the asset is shown as it is now, as plain text", async () => {
+    const row = owner();
+    serve(row, {
+      readAsset: () =>
+        jsonResponse(200, {
+          asset: asset({ id: row.asset.id, kind: "TABLE", name: "orders", revision: 9, owner: ownerRef({ name: "<b>Old team</b>" }) }),
+          keys: [],
+          linkCounts: { incoming: 0, outgoing: 0 },
+        }),
+    });
+    open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    expect(await within(dialog).findByText("<b>Old team</b>")).toBeInTheDocument();
+  });
+});
+
 describe("hidden characters", () => {
   const ZERO_WIDTH = "\u200b";
   const text = `Name${ZERO_WIDTH} shown${ZERO_WIDTH} in${"\u202e"} the shop.`;
@@ -225,6 +279,7 @@ describe("a refusal of the approval", () => {
   const CONFLICTS: ReadonlyArray<[string, string | RegExp]> = [
     ["urn:hypatia:suggestion-revision-changed", /The asset changed after you opened this/],
     ["urn:hypatia:suggestion-classification-gone", "The classification was deleted, so this cannot be approved."],
+    ["urn:hypatia:suggestion-owner-gone", /The owner was deleted, so this cannot be approved/],
     ["urn:hypatia:suggestion-limit", "The asset would have more than 50 classifications."],
     ["urn:hypatia:suggestion-already-so", "The link is there already. To change it, edit the link itself."],
     ["urn:hypatia:suggestion-changed-since", /Somebody changed this after the agent made its suggestion/],

@@ -63,6 +63,38 @@ function ClassificationChange({ classification, removing }: { classification: Cl
 }
 
 /**
+ * The owner a suggestion sets or takes away. While it waits, "from A to B" with the asset's own owner on the left (none is said in
+ * words); once decided the asset's owner is whatever it became, so only what was suggested is shown, as the text kinds do. The
+ * contact of the one it sets is below. Names and contacts are plain text, wrapped, never Markdown.
+ */
+function OwnerChange({ suggestion }: { suggestion: Suggestion }) {
+  const { t } = useTranslation();
+  const none = t("suggestions.owner.none");
+  const to = suggestion.owner;
+  const waiting = suggestion.status === "PENDING";
+  return (
+    <Stack gap={2}>
+      {waiting ? (
+        <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+          {t("suggestions.owner.change", { from: suggestion.current.owner?.name ?? none, to: to?.name ?? none })}
+        </Text>
+      ) : (
+        to && (
+          <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+            {to.name}
+          </Text>
+        )
+      )}
+      {to?.contact && (
+        <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
+          {to.contact}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+/**
  * A link to add or remove: how it reads from the asset, where it leads, what the agent says happens to the data, and its note. A link
  * is about its source and names its target; `viewpoint` is the asset whose page shows it, and when that is the target the link reads
  * from there ("Referenced by", and the source is where it leads).
@@ -133,6 +165,7 @@ export default function SuggestionChange({
       {kind === "CLASSIFICATION" && suggestion.classification && (
         <ClassificationChange classification={suggestion.classification} removing={action === "REMOVE"} />
       )}
+      {kind === "OWNER" && <OwnerChange suggestion={suggestion} />}
       {kind === "LINK" && <LinkChange suggestion={suggestion} disclosure={disclosure} viewpoint={viewpoint} />}
       <Now suggestion={suggestion} />
     </Stack>

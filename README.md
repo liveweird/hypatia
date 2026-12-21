@@ -98,7 +98,7 @@ Then ask, for example: *read the docs in this repository and describe the tables
 A key has one of three scopes:
 
 - **Read**: the agent reads the catalog and changes nothing.
-- **Write, with approval**: descriptions, origins, classifications and links wait on the **Suggestions** page until a person approves them.
+- **Write, with approval**: descriptions, origins, classifications, owners and links wait on the **Suggestions** page until a person approves them.
 - **Write, without approval**: they apply at once.
 
 Both write scopes can import a schema, which applies at once and is not reviewed. With approval, an import brings the structure and the

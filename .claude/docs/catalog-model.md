@@ -30,7 +30,7 @@ outer whitespace is written in double quotes (`catalog/AssetPath.kt`).
 | data type, sizes, allowed values, nullability, default, generated | origin and origin note |
 | comment in the database, row estimate | classifications |
 | keys and indexes (`table_keys`) | links with provenance USER or AGENT |
-| links with provenance DATABASE | owner of a database, schema or table (people only: no agent tool sets one) |
+| links with provenance DATABASE | owner of a database, schema or table (people; an agent only suggests one, and a `trusted` key's `annotate_assets` sets it at once) |
 | references to entities of Toadie on a database, schema or table (people only: no agent tool sets or shows one; an agent's `run_query` may ask for them, read only) |
 
 The database's comment (`db_comment`) and the description are separate on purpose: the first follows the database, the second survives it.
@@ -84,7 +84,7 @@ who may edit metadata sets it with `ownerId` of the metadata `PUT`, under the as
 `owner.to` as the owners' keys. An asset **shows** two: `owner`, its own, and `inheritedOwner`, the nearest one above it (table, then schema,
 then database) whether or not it has its own, with the asset it is set on (`from`). In effect is `owner`, else `inheritedOwner`: unlike
 classifications, owners do not add up, the nearest replaces. Both are read once for a page of assets (`ownersOf` in `AssetReads.kt`). An
-import never touches `owner_id`, and an asset that is REMOVED keeps it. An agent reads the keys: `owner`, or
+import never touches `owner_id`, and an asset that is REMOVED keeps it. An agent may name an owner in `annotate_assets` (`owner`, the key of one in `list_owners`; an empty text takes the asset's OWN owner away, left out leaves it; a column is a `400` that names the path, an unknown or deleted key a `400`): a `write` key only suggests it (kind OWNER, in "Suggestions" below), a `trusted` key sets it at once through the same `changeMetadata` as a person's edit (revision, history `owner.from`/`owner.to`), both also where the asset already has another owner. An agent never creates, changes or deletes an owner. An agent reads the keys: `owner`, or
 `inheritedOwner` where there is none of its own, and has `list_owners` for the rest. Code: `catalog/Owners.kt`, `OwnerService.kt`,
 `OwnerRoutes.kt`; the write is in `MetadataWrites.kt`.
 
@@ -98,8 +98,8 @@ an owner (measured with 100,000 owned tables and 500,000 columns: under 0.1 s). 
 
 ## Suggestions
 
-An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets`, `add_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both, with less for a `write` key (below, and `integration-api.md` "Suggesting and applying"). A suggestion
-(`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, one
+An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets` (descriptions, origins, classifications and owners), `add_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both, with less for a `write` key (below, and `integration-api.md` "Suggesting and applying"). A suggestion
+(`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, an owner (of a database, schema or table), one
 classification added or removed, or one link added or removed (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
 filters, effective classifications, the query language, the graph, the overview, duplicate candidates), so an unconfirmed fact never
 looks confirmed. There is ONE exception, for people (below, "Waiting suggestions in the lists"): the lists of tables and columns can be told
@@ -137,6 +137,7 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   suggestion and its correction still counts). Only a **withdrawal** (the catalog now says the same, or the opposite of a classification)
   and then suggesting again start afresh, with a new base and a new `created_at`. A fact the catalog already says is not stored and takes the key's pending row back, so
   the opposite of a pending classification suggestion withdraws it. Another key may have the same fact pending beside it.
+- **Owner** (`SuggestedOwner`, kind `OWNER`, actions `SET` and `CLEAR`, subject `owner`: one fact per asset; V23 adds `suggestions.owner_id`, a foreign key `ON DELETE RESTRICT` that only an OWNER SET row has, `ck_suggestions_owner_sets_one` and `ck_suggestions_owner_only_for_owner`). Only a database, schema or table has one (`requireOwnable`), and the owner must exist and not be deleted when it is suggested. Its base is the md5 of the asset's OWN `owner_id` as text (`md5('')` says it had none; no base is `CHANGED_SINCE`, failing closed), so an owner whose key was renamed is still the same one. The asset's own owner judges `ALREADY_SO` (a CLEAR is already so when it has none of its own, whatever it inherits), `CHANGED_SINCE` (the identity differs from the base) and `RIVAL` (another owner or the clearing); what was rejected is the same asset, action and owner. `OWNER_GONE` (the suggested owner is deleted) comes right after `CLASSIFICATION_GONE`: it cannot be approved, not with `force` and not with an edit to another owner (`409` `owner-gone`; reject it). An approval locks the suggested owners `FOR SHARE` after the classifications and the owner delete locks the owner `FOR UPDATE`, so a delete that races an approval either comes first (the row is `OWNER_GONE`) or finds the owner in use. **Approving one** takes `ownerId` as the edit of an OWNER SET row (another owner; `400` for an unknown or deleted one, or on another kind); the history line is the ordinary `owner.from`/`owner.to` with `suggestedBy` and, for an edit, `suggestionEdited`. An agent reads its own as the owner's key (`OwnSuggestion.owner`; `factName` is `owner`), and the list shows `owner` (the suggested one) and `current.owner` (the asset's own). Nothing that reads confirmed metadata reads it: `SuggestionSeparationTest` pins it for the lists, the detail, the query language, the overview, the graph and the tools.
 - A text suggestion remembers the md5 of the text it would replace (`base_hash`), so a later hand edit can be told from a stale
   suggestion. A classification suggestion carries no base: it is judged against the present AND against the asset's history (see `CHANGED_SINCE` below).
 - What the table itself guarantees about who decides: an APPROVED or REJECTED row names its decider (`ck_suggestions_decider_present`),
@@ -160,7 +161,7 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   first takes its locks (the databases `FOR SHARE`, the suggestion rows, the asset rows, the classifications) and evaluates the
   condition in a SEPARATE, later statement of its transaction, which is what makes the answer hold for the write; the rival check
   and the rejection check read rows nobody locked, so they are advisory. The first that holds wins: `ASSET_REMOVED` (the asset, or for a link either end, also
-  of a removal, is not ACTIVE), `CLASSIFICATION_GONE` (soft-deleted), `ALREADY_SO` (the catalog already says it, which also settles a text that was
+  of a removal, is not ACTIVE), `CLASSIFICATION_GONE` (soft-deleted), `OWNER_GONE` (the suggested owner is soft-deleted), `ALREADY_SO` (the catalog already says it, which also settles a text that was
   edited to the suggested one meanwhile; a classification ADD or REMOVE is judged by the asset's OWN marks, never by inherited
   ones; the LINK branches are in "Links" below), `CHANGED_SINCE` (a text or origin whose md5 is no longer `base_hash`; **fails closed**: a text or origin suggestion with no
   `base_hash` counts as changed. A classification row is changed when the asset has a `METADATA_CHANGED` event at or after the
@@ -198,7 +199,7 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   ordinary `METADATA_CHANGED` with one more param, `suggestedBy`: display text naming the keys whose suggestions that line applied (a key's name may contain commas: not a list to split), each once, in the
   order of their first suggestion, comma and space apart (two keys' facts landing on one asset share one line and one list; the line does
   not say which key made which fact). Order, in `SuggestionApproval.kt`: refuse a service account; the databases `FOR SHARE`; the suggestion
-  rows `FOR UPDATE` in id order; the asset rows `FOR NO KEY UPDATE` in id order; the classifications `FOR SHARE` in id order; THEN, in a
+  rows `FOR UPDATE` in id order; the asset rows `FOR NO KEY UPDATE` in id order; the classifications `FOR SHARE` in id order; the suggested owners `FOR SHARE` in id order; THEN, in a
   statement of its own, `SUGGESTION_CONDITION` of every row at once; then ONE `changeMetadata` call (one event and one revision per asset,
   however many facts it took); then the rows are marked APPROVED, in the same transaction. Only `OK` is applied. `ALREADY_SO` is marked
   approved and writes no event and no revision. Every other condition is skipped with its reason, stays pending, and is judged again
@@ -219,7 +220,7 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   condition to it, so a new condition is added in those two places and the single approval has it. A person's edit does not lift
   `REJECTED_BEFORE` (what was rejected is the agent's content): approving over it is `force`. That is how one person may reject a row and
   then approve the identical row of another key: one at a time, knowingly, never in bulk. **The edit**: `text`
-  (a description or an origin note, judged as when typed by hand, never blank) or `origin` (an origin) replaces the agent's value; an
+  (a description or an origin note, judged as when typed by hand, never blank), `origin` (an origin) or `ownerId` (an owner suggestion that sets one) replaces the agent's value; an
   absent or null field keeps it; a field that does not fit the kind is `400` (a classification takes none; a link takes only a
   `transformation`, and only a link to add that is DERIVED_FROM). A value equal to the agent's is no edit. The row keeps the agent's content; `edited` is
   true only when the applied value differs, and then the history line also has `suggestionEdited` = `true` beside `suggestedBy` (the
@@ -227,11 +228,11 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   agent's row (a rival is not picked, nothing is overwritten); an agent's value that is already so, replaced by an edit, counts as
   `CHANGED_SINCE` (the person replaces what somebody typed). **`revision`**, the asset's as the person saw it, is checked whenever it
   is sent, for a link too (`409` `revision-changed`); **`force`** needs it (`400` otherwise) and carries over `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL` and
-  `ASSET_REMOVED` (not for a link) and nothing else: never `CLASSIFICATION_GONE` (also under a removed asset), the limit of 50
+  `ASSET_REMOVED` (not for a link) and nothing else: never `CLASSIFICATION_GONE` (also under a removed asset), `OWNER_GONE`, the limit of 50
   classifications, an end of a link that has left its database, a suggestion that is not pending, or an asset that is DELETED. Without `force` only `OK` and `ALREADY_SO` go through. **The
   order of the answers**: `400` for a request wrong on its face (`force` without `revision`, a blank or malformed `text`; no row is
   looked at); `404` (never existed, replaced, taken back, or its asset DELETED: all alike, whatever the body); `409` not pending; `400`
-  for an edit that does not fit the kind; `409` for what `force` cannot pass (classification gone, limit; for a link also a link that
+  for an edit that does not fit the kind; `409` for what `force` cannot pass (classification gone, owner gone, limit; for a link also a link that
   is there already when the person changed its transformation: problem type `already-so`, "change it directly", because a suggestion
   never changes a link that exists and approving would drop what they asked for); `409` revision
   changed (for a link the source's, read and not locked: a link takes no revision); `409` for the conditions `force` passes. Approving one of two rivals leaves the other pending, and it then reads

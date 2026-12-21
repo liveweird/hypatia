@@ -6,6 +6,7 @@ import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkTransformation
+import ch.nokillswit.catalog.OwnerRef
 import ch.nokillswit.infra.paging.PageResponse
 import kotlinx.serialization.Serializable
 
@@ -18,8 +19,11 @@ import kotlinx.serialization.Serializable
 /** How many suggestions one key may have waiting; beyond it a call is a `409`, so one runaway agent cannot bury the reviewers. */
 const val MAX_PENDING_PER_KEY = 2_000
 
-/** [LINK] adds a link between two assets or removes one that people or agents entered. */
-enum class SuggestionKind { DESCRIPTION, ORIGIN, ORIGIN_NOTE, CLASSIFICATION, LINK }
+/**
+ * [LINK] adds a link between two assets or removes one that people or agents entered. [OWNER] sets (SET) or takes away (CLEAR) the
+ * owner of its own that a database, schema or table has (migration V23).
+ */
+enum class SuggestionKind { DESCRIPTION, ORIGIN, ORIGIN_NOTE, CLASSIFICATION, LINK, OWNER }
 
 enum class SuggestionAction { SET, CLEAR, ADD, REMOVE }
 
@@ -45,6 +49,12 @@ data class SuggestedOriginNote(override val assetId: UInt, val text: String?) : 
 
 /** [add] proposes to give the asset the classification, otherwise to take it off. */
 data class SuggestedClassification(override val assetId: UInt, val classificationId: UInt, val add: Boolean) : SuggestedMetadata
+
+/**
+ * [ownerId] proposes to give the asset's OWN owner (not an inherited one) to that owner, null to take it away. Only a database, a
+ * schema or a table has one; an agent never creates or changes an owner.
+ */
+data class SuggestedOwner(override val assetId: UInt, val ownerId: UInt?) : SuggestedMetadata
 
 /**
  * A link to add, judged like the same link entered by hand (`LinkRequest.normalized`, what a link may join, a link that is there
@@ -92,10 +102,14 @@ data class SuggestionRefusal(
  * `SUGGESTION_CONDITION` in `SuggestionReads.kt`; the first that holds wins, in this order of seriousness):
  * - [ASSET_REMOVED] the asset (for a link, either end, also of a removal) is no longer active;
  * - [CLASSIFICATION_GONE] the classification was deleted;
- * - [ALREADY_SO] the catalog already says it (for a link: an edge to add is there, whoever entered it and whatever its note or
+ * - [OWNER_GONE] the owner was deleted;
+ * - [ALREADY_SO] the catalog already says it (an owner is judged by the asset's OWN owner, never an inherited one; for a link: an edge to
+ * add is there, whoever entered it and whatever its note or
  *   transformation say; a link to remove is gone);
  * - [CHANGED_SINCE] a text or an origin changed after the suggestion was made, so it would replace something else; or the asset's
- *   history says somebody gave or took this very classification since, even if it is as it was now; or, for a link, somebody added,
+ *   history says somebody gave or took this very classification since, even if it is as it was now; or the asset's own owner is
+ *   no longer the one it had (by identity: a renamed key is the same owner; fails closed without a recorded base); or, for a link,
+ * somebody added,
  *   changed or removed this very edge since, or (for a removal) the database has declared it since;
  * - [REJECTED_BEFORE] a person rejected the same content, whichever key suggested it, and no person approved that content (unedited)
  *   after that: what was said no to stays refused until a person says yes to it. Two texts are the same content when they look the
@@ -105,11 +119,14 @@ data class SuggestionRefusal(
  *   fact. A revoked key's row still is one;
  * - [OK] none of those.
  */
-enum class SuggestionCondition { OK, ASSET_REMOVED, CLASSIFICATION_GONE, ALREADY_SO, CHANGED_SINCE, REJECTED_BEFORE, RIVAL }
+enum class SuggestionCondition { OK, ASSET_REMOVED, CLASSIFICATION_GONE, OWNER_GONE, ALREADY_SO, CHANGED_SINCE, REJECTED_BEFORE, RIVAL }
 
-/** The confirmed value of the field a text or origin suggestion would replace, as it is now; both null for the other kinds. */
+/**
+ * The confirmed value of the field a suggestion would replace, as it is now: [text] and [origin] for the text and origin kinds,
+ * [owner] (the asset's own, never an inherited one) for an owner suggestion; null for the others.
+ */
 @Serializable
-data class SuggestionCurrent(val text: String?, val origin: DataOrigin?)
+data class SuggestionCurrent(val text: String?, val origin: DataOrigin?, val owner: OwnerRef? = null)
 
 /**
  * The newest rejection of the same content as a pending suggestion that still stands (`standingRejection`): what the person said
@@ -144,6 +161,7 @@ data class SuggestionResponse(
     val text: String?,
     val origin: DataOrigin?,
     val classification: ClassificationRef?,
+    val owner: OwnerRef?,
     val linkKind: LinkKind?,
     val target: AssetRef?,
     val transformation: LinkTransformation?,
@@ -181,8 +199,9 @@ fun factName(kind: SuggestionKind, subject: String, classificationKey: (UInt) ->
 /**
  * One of a key's OWN suggestions as that key reads it. It has no field for another key, a person or an earlier rejection: the type
  * is what an agent may be told, so that no query ever has to be trusted to leave something out. [path] is where the asset is now.
- * [fact] is `factName`. The value is what was suggested: [text] (a description, an origin note or a link's note), [origin] or
- * [transformation], null where the fact has none (a classification, a clearing, a removal). A pending one has a [condition]
+ * [fact] is `factName`. The value is what was suggested: [text] (a description, an origin note or a link's note), [origin],
+ * [transformation] or [owner] (the key of the owner suggested, as list_owners has it), null where the fact has none (a
+ * classification, a clearing, a removal). A pending one has a [condition]
  * (never RIVAL: an agent reads it as OK, see `toOwn`) and none of the rest; a decided one has [decidedAt] (epoch milliseconds),
  * the [reason] a person gave when they rejected it (null when they gave none) and whether they approved a value other than this
  * one ([edited]).
@@ -196,6 +215,7 @@ data class OwnSuggestion(
     val text: String?,
     val origin: DataOrigin?,
     val transformation: LinkTransformation?,
+    val owner: String?,
     val condition: SuggestionCondition?,
     val decidedAt: Long?,
     val reason: String?,
@@ -233,6 +253,7 @@ enum class SuggestionSkipReason(val message: String) {
     RIVAL("Another suggestion is pending about the same fact; approve this one over it with force"),
     ASSET_REMOVED("The asset is no longer in its database; approve over it with force"),
     CLASSIFICATION_GONE("The classification was deleted"),
+    OWNER_GONE("The owner was deleted"),
     LIMIT("The asset would have more classifications than it may"),
     ;
 
@@ -262,7 +283,8 @@ data class SuggestionDecisionResponse(val decided: Int, val changed: Int, val sk
 
 /**
  * What a person says to approve ONE suggestion, perhaps changing it first. A field left out (or null) keeps what the agent suggested;
- * [text] is for a description or an origin note, [origin] for an origin, [transformation] for a link to add that is DERIVED_FROM, and
+ * [text] is for a description or an origin note, [origin] for an origin, [ownerId] for an owner to set (another owner than the agent's,
+ * one that exists and is not deleted), [transformation] for a link to add that is DERIVED_FROM, and
  * one that does not fit the suggestion's kind is a `400`. A [text] that is blank is a `400` too: clearing a field is the agent's to
  * suggest, a person rejects that. A value equal to the agent's is no edit. [force] approves over `CHANGED_SINCE`, `REJECTED_BEFORE`,
  * `RIVAL` and, for what is not a link, `ASSET_REMOVED`, and needs the asset's [revision] as the person saw it; a [revision] that is
@@ -274,6 +296,7 @@ data class SuggestionApproveOneRequest(
     val text: String? = null,
     val origin: DataOrigin? = null,
     val transformation: LinkTransformation? = null,
+    val ownerId: UInt? = null,
     val force: Boolean = false,
     val revision: Long? = null,
 )

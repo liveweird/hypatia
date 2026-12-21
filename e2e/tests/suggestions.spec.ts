@@ -6,16 +6,20 @@ import {
   columnOf,
   createClassification,
   createClient,
+  createOwner,
+  deleteOwner,
   mcpCall,
   revokeClient,
   seedShop,
+  tableOf,
   withOwnApi,
 } from "./catalog";
 import { badgeIn, cardOf, expect, login, openFilters, openSuggestionsOf, pickOption, readyDialog, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
 
 // Owns: one throwaway database per journey (e2e-suggest-…, e2e-suggest-no-…, e2e-suggest-edit-…, e2e-suggest-user-…,
-// e2e-suggest-trusted-…, e2e-suggest-all-…, e2e-suggest-badge-… for the lists, and e2e-suggest-doc-… for the import) with its own source schema, the keys (revoked in `finally`), in the
-// first journey one classification of its own and in the fourth one throwaway regular user. Every journey narrows the Suggestions page to
+// e2e-suggest-trusted-…, e2e-suggest-all-…, e2e-suggest-badge-… for the lists, e2e-suggest-owner-… for the owners and e2e-suggest-doc-… for the import) with its own source
+// schema, the keys (revoked in `finally`), in the first journey one classification of its own, in the fourth one throwaway regular user
+// and in the owner journey three owners of its own (deleted in `finally`). Every journey narrows the Suggestions page to
 // its own database: the list and the badge of the navigation are workspace-wide and other journeys keep suggestions of their own.
 
 /** One row of the list by what it does, where, and (when two keys suggest the same) whose it is. */
@@ -691,5 +695,88 @@ test("the lists of tables and columns say how many suggestions wait, can be narr
       await revokeClient(api, token, writer.id);
     });
     await shop.cleanup();
+  }
+});
+
+test("an agent suggests another owner for a table that has one, a person approves it, and another suggestion is approved with a different owner picked", async ({ page, request }) => {
+  const shop = await seedShop(request, "suggest-owner");
+  const stamp = Date.now().toString(36);
+  const agent = uniqueText("e2e-suggest-owner");
+  const writer = await createClient(request, shop.token, agent, "write");
+  const current = await createOwner(request, shop.token, { key: `e2e-sug-own-a-${stamp}`, name: `E2E Billing ${stamp}` });
+  const proposed = await createOwner(request, shop.token, { key: `e2e-sug-own-b-${stamp}`, name: `E2E Payments ${stamp}` });
+  const picked = await createOwner(request, shop.token, { key: `e2e-sug-own-c-${stamp}`, name: `E2E Platform ${stamp}` });
+  const names = { current: `E2E Billing ${stamp}`, proposed: `E2E Payments ${stamp}`, picked: `E2E Platform ${stamp}` };
+  try {
+    const where = `${shop.name}.${shop.schema}`;
+    const orders = await tableOf(request, shop, "orders");
+    const products = await tableOf(request, shop, "products");
+    await annotate(request, shop.token, orders, { ownerId: current.id });
+
+    // The agent proposes another owner for the table that has one and one for a table that has none.
+    const made = await mcpCall(request, writer.apiKey, "annotate_assets", {
+      items: [
+        { path: `${where}.orders`, owner: `e2e-sug-own-b-${stamp}` },
+        { path: `${where}.products`, owner: `e2e-sug-own-b-${stamp}` },
+      ],
+    });
+    expect(made.isError, JSON.stringify(made.data)).toBe(false);
+    expect(made.data).toMatchObject({ mode: "suggested", suggested: 2, pending: 2 });
+    // A column has no owner of its own: the agent is told, and nothing is stored.
+    const refused = await mcpCall(request, writer.apiKey, "annotate_assets", { items: [{ path: `${where}.orders.total`, owner: `e2e-sug-own-b-${stamp}` }] });
+    expect(refused.isError).toBe(true);
+
+    // Nothing looks confirmed: the table still has its own owner, on the page and in the API, and the card says what waits.
+    const confirmed = await request.get(`/api/v1/assets/${orders.id}`, { headers: bearer(shop.token) });
+    expect(((await confirmed.json()) as { asset: { owner: { id: number } | null } }).asset.owner?.id).toBe(current.id);
+    await login(page);
+    await page.goto(`/assets/${orders.id}`);
+    await expect(page.getByRole("heading", { name: "orders", exact: true })).toBeVisible();
+    const waiting = cardOf(page, "Suggestions");
+    await expect(waiting).toContainText("1 waiting for a decision");
+    await expect(waiting).toContainText(`From ${names.current} to ${names.proposed}`);
+    await expect(cardOf(page, "Metadata")).toContainText(names.current);
+    await expect(cardOf(page, "Metadata")).not.toContainText(names.proposed);
+
+    // A person approves the first as it is.
+    const table = await openSuggestionsOf(page, shop);
+    const ordersRow = rowOf(table, "Set the owner", "orders", agent);
+    await expect(ordersRow).toContainText(`From ${names.current} to ${names.proposed}`);
+    const productsRow = rowOf(table, "Set the owner", "products", agent);
+    await expect(productsRow).toContainText(`From none of its own to ${names.proposed}`);
+    const [approved] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/suggestions/approve" }),
+      ordersRow.getByRole("button", { name: "Approve: Set the owner, orders", exact: true }).click(),
+    ]);
+    expect(approved.status()).toBe(200);
+    await expect(page.getByRole("group", { name: "What the decision did" })).toContainText("1 suggestion approved.");
+
+    // The second is approved with another owner picked, and the history says whose suggestion it was and that it was changed.
+    await productsRow.getByRole("button", { name: "More for: Set the owner, products", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Edit and approve…", exact: true }).click();
+    const edit = page.getByRole("dialog", { name: "Edit and approve", exact: true });
+    await pickOption(page, edit.getByRole("combobox", { name: "Owner", exact: true }), names.picked);
+    const [changed] = await Promise.all([
+      waitForApi(page, { method: "POST", path: await approvePath(request, writer.apiKey, `${where}.products`) }),
+      edit.getByRole("button", { name: "Approve", exact: true }).click(),
+    ]);
+    expect(changed.status()).toBe(204);
+    await expect(edit).toHaveCount(0);
+
+    await page.goto(`/assets/${orders.id}`);
+    await expect(cardOf(page, "Metadata")).toContainText(names.proposed);
+    await expect(page.getByRole("heading", { name: "Suggestions", exact: true })).toHaveCount(0);
+    await expect(cardOf(page, "History")).toContainText(`From a suggestion by ${agent}`);
+    await page.goto(`/assets/${products.id}`);
+    await expect(cardOf(page, "Metadata")).toContainText(names.picked);
+    await expect(cardOf(page, "History")).toContainText("The approver changed the suggestion before approving it.");
+    const read = await request.get(`/api/v1/assets/${products.id}`, { headers: bearer(shop.token) });
+    expect(((await read.json()) as { asset: { owner: { id: number } | null } }).asset.owner?.id).toBe(picked.id);
+  } finally {
+    await withOwnApi(async (api, token) => {
+      await revokeClient(api, token, writer.id);
+    });
+    await shop.cleanup();
+    for (const owner of [current, proposed, picked]) await deleteOwner(owner.id);
   }
 });

@@ -89,12 +89,17 @@ internal suspend fun changeMetadata(
 
 /**
  * What [changeMetadata] locks after the databases, taken ahead of it by a caller that must judge the metadata under the locks before
- * it changes any: the asset rows `FOR NO KEY UPDATE` in id order, then the classifications `FOR SHARE` in id order (those too that
- * were deleted, so that the caller can see that they were). The same statements in the same order as [changeMetadata], whose own
- * locks are then already held, but for the owners it takes last and only when it changes one, which no caller of this does. The
- * caller shares the databases of [assetIds] first.
+ * it changes any: the asset rows `FOR NO KEY UPDATE` in id order, then the classifications `FOR SHARE` in id order, then the owners
+ * [ownerIds] `FOR SHARE` in id order, last as in [changeMetadata] (those classifications and owners too that were deleted, so that the
+ * caller can see that they were). The same statements in the same order as [changeMetadata], whose own locks are then already held:
+ * a deletion of an owner that comes first is judged `OWNER_GONE`, and one that comes later waits for the caller and finds the owner
+ * in use. The caller shares the databases of [assetIds] first.
  */
-internal suspend fun lockAssetsAndClassifications(assetIds: Collection<UInt>, classificationIds: Collection<UInt>) {
+internal suspend fun lockAssetsAndClassifications(
+    assetIds: Collection<UInt>,
+    classificationIds: Collection<UInt>,
+    ownerIds: Collection<UInt> = emptyList(),
+) {
     if (assetIds.isNotEmpty()) {
         SqlText("SELECT id FROM assets WHERE state <> 'DELETED' AND ${inSoundDatabase("assets")} AND id = ").bindAnyId(assetIds)
             .sql(" ORDER BY id FOR NO KEY UPDATE").rows { it.id("id") }
@@ -102,6 +107,9 @@ internal suspend fun lockAssetsAndClassifications(assetIds: Collection<UInt>, cl
     if (classificationIds.isNotEmpty()) {
         SqlText("SELECT id FROM classifications WHERE id = ").bindAnyId(classificationIds).sql(" ORDER BY id FOR SHARE")
             .rows { it.id("id") }
+    }
+    if (ownerIds.isNotEmpty()) {
+        SqlText("SELECT id FROM owners WHERE id = ").bindAnyId(ownerIds).sql(" ORDER BY id FOR SHARE").rows { it.id("id") }
     }
 }
 

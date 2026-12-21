@@ -963,7 +963,10 @@ export interface paths {
          *     note and is judged as when typed by hand (the limits, no control characters); a blank `text` is `400`, because clearing
          *     a field is for an agent to suggest and for a person to reject. `origin` is for an origin. A field that does not fit the
          *     suggestion's kind is `400`: a classification takes none, a link takes only a `transformation`, and only a link to add of
-         *     kind `DERIVED_FROM` (its note, and a link to remove, take none). A value equal to the agent's is no edit. The suggestion keeps what the agent suggested and its `edited`
+         *     kind `DERIVED_FROM` (its note, and a link to remove, take none). `ownerId` is for an owner suggestion that sets one (not for one
+         *     that takes the owner away) and names another owner than the agent's: one that does not exist or was deleted is `400`. An
+         *     owner suggestion whose owner was deleted meanwhile is `OWNER_GONE` whatever the person picks: it is not approved, they set
+         *     the owner by hand. A value equal to the agent's is no edit. The suggestion keeps what the agent suggested and its `edited`
          *     becomes true only when the value applied is another; the asset's history line then also has `suggestionEdited`. A value the
          *     catalog already says is approved and changes nothing (no history, no revision), also over a newer value or a rival; an agent's
          *     value that is already so, replaced by an edit of the person's, is `CHANGED_SINCE`.
@@ -975,7 +978,7 @@ export interface paths {
          *     person approves over `CHANGED_SINCE`, `REJECTED_BEFORE` (a person said no to this content before; approving it is the
          *     newest decision), `RIVAL` (the other suggestion stays pending and is then judged on its own, usually
          *     `CHANGED_SINCE`) and, for what is not a link, `ASSET_REMOVED` (the metadata of a removed asset is kept like any other), so
-         *     a person overwrites only what they have seen. `force` never carries over `CLASSIFICATION_GONE`, the limit of 50
+         *     a person overwrites only what they have seen. `force` never carries over `CLASSIFICATION_GONE`, `OWNER_GONE`, the limit of 50
          *     classifications of an asset, an end of a link that is no longer in its database (`ASSET_REMOVED` for a link), a suggestion
          *     that is not pending, or an asset that is DELETED (`404`). A link is applied as `approveSuggestions` applies it. A `revision` that
          *     is sent is checked against the link's source like any other (a link takes no revision itself). A link that is `ALREADY_SO`
@@ -986,7 +989,7 @@ export interface paths {
          *     **The order of the answers**, each before the next: `400` for a request wrong on its face (`force` without `revision`, a
          *     blank or malformed `text`); `404` (no such suggestion, one that was replaced or taken back, or one about an asset that is
          *     DELETED, all alike whatever the body); `409` not pending (decided already); `400` for an edit that does not fit the kind;
-         *     `409` for what `force` cannot pass (classification gone, limit; for a link also a link that is there already when the
+         *     `409` for what `force` cannot pass (classification gone, owner gone, limit; for a link also a link that is there already when the
          *     person changed its transformation, `already-so`); `409` revision changed; `409` for the conditions `force`
          *     passes (for a link: `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL`; `ASSET_REMOVED` it cannot pass). An edit of the
          *     person does not lift `REJECTED_BEFORE`: what was rejected is the agent's content. The problem `type` of a `409` names which, see the response.
@@ -2677,12 +2680,13 @@ export interface components {
          */
         SuggestionStatus: "PENDING" | "APPROVED" | "REJECTED" | "OBSOLETE";
         /**
-         * @description Which fact of the asset is suggested.
+         * @description Which fact of the asset is suggested. `OWNER` is the owner of its own that a database, schema or table has; a column
+         *     has none, so none is suggested for one.
          * @enum {string}
          */
-        SuggestionKind: "DESCRIPTION" | "ORIGIN" | "ORIGIN_NOTE" | "CLASSIFICATION" | "LINK";
+        SuggestionKind: "DESCRIPTION" | "ORIGIN" | "ORIGIN_NOTE" | "CLASSIFICATION" | "LINK" | "OWNER";
         /**
-         * @description `SET` a description, origin or origin note; `CLEAR` it (the suggestion has no text or origin); `ADD` or `REMOVE` a
+         * @description `SET` a description, origin, origin note or owner; `CLEAR` it (the suggestion has no text, origin or owner); `ADD` or `REMOVE` a
          *     classification, or `ADD` or `REMOVE` a link (a link to remove is one that people or agents entered; one a database
          *     declares cannot be suggested for removal).
          * @enum {string}
@@ -2691,12 +2695,16 @@ export interface components {
         /**
          * @description Whether a pending suggestion could be approved now; the first that holds in this order. `ASSET_REMOVED`: the
          *     asset (for a link, either end, also of one to remove) is no longer in its database. `CLASSIFICATION_GONE`: the
-         *     classification was deleted. `ALREADY_SO`: the catalog already says it (a classification is judged by the asset's own,
-         *     never by inherited ones; a link to add is so when the edge, its kind with its source and target, is there, entered by
+         *     classification was deleted. `OWNER_GONE`: the owner suggested was deleted (it cannot be approved, not even with `force`).
+         *     `ALREADY_SO`: the catalog already says it (a classification is judged by the asset's own,
+         *     never by inherited ones, and so is an owner: the asset's own owner is the one suggested, or there is none and the suggestion
+         *     takes it away, whatever the nearest owner above says; a link to add is so when the edge, its kind with its source and target, is there, entered by
          *     anybody or declared by the database, whatever its note and transformation say, because a suggestion never changes a link
          *     that exists; a link to remove is so when the link is gone). `CHANGED_SINCE`: a description, origin or origin note was
          *     changed after the suggestion was made, or, for a classification, the asset's history shows that somebody gave or took that
-         *     very classification since (even if the asset is as it was; another classification's change does not count); for a link,
+         *     very classification since (even if the asset is as it was; another classification's change does not count), or, for an
+         *     owner, the asset's own owner is not the one it had when the suggestion was made (the same owner under another key or name is
+         *     the same owner; having had none is told from no record, which counts as changed); for a link,
          *     the history of its source shows that somebody added, changed or removed this very edge since (a link added and taken back
          *     again, or one whose note or transformation was changed), or, for a removal, the database declared the same edge since.
          *     `REJECTED_BEFORE`: a person rejected the same content (the same fact of the same asset, action, origin and
@@ -2710,22 +2718,24 @@ export interface components {
          *     `OK`: none of those.
          * @enum {string}
          */
-        SuggestionCondition: "OK" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "ALREADY_SO" | "CHANGED_SINCE" | "REJECTED_BEFORE" | "RIVAL";
+        SuggestionCondition: "OK" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "OWNER_GONE" | "ALREADY_SO" | "CHANGED_SINCE" | "REJECTED_BEFORE" | "RIVAL";
         /**
          * @description `SuggestionCondition`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.
          * @enum {string|null}
          */
-        SuggestionConditionOrNull: "OK" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "ALREADY_SO" | "CHANGED_SINCE" | "REJECTED_BEFORE" | "RIVAL" | null;
+        SuggestionConditionOrNull: "OK" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "OWNER_GONE" | "ALREADY_SO" | "CHANGED_SINCE" | "REJECTED_BEFORE" | "RIVAL" | null;
         /**
          * @description `LinkKind`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.
          * @enum {string|null}
          */
         LinkKindOrNull: "REFERENCES" | "DERIVED_FROM" | "DUPLICATES" | null;
-        /** @description The confirmed value of the field a suggestion would replace, as it is now. Both are null for a classification or a link. */
+        /** @description The confirmed value of the field a suggestion would replace, as it is now. All are null for a classification or a link. */
         SuggestionCurrent: {
             /** @description The description or the origin note. */
             text: string | null;
             origin: components["schemas"]["DataOriginOrNull"];
+            /** @description For an owner suggestion, the owner the asset has of its own now (never an inherited one); null when it has none. */
+            owner: components["schemas"]["OwnerRef"] | null;
         };
         /** @description The newest rejection of the same content as a pending suggestion that still stands (no approval of that content, unedited, since). */
         SuggestionEarlierRejection: {
@@ -2764,6 +2774,8 @@ export interface components {
             origin: components["schemas"]["DataOriginOrNull"];
             /** @description The classification to add or remove. */
             classification: components["schemas"]["ClassificationRef"] | null;
+            /** @description The owner an owner suggestion sets, also one that was deleted meanwhile (then `condition` is `OWNER_GONE`); null for the other kinds and for a suggestion that takes the asset's own owner away (`action` `CLEAR`). */
+            owner: components["schemas"]["OwnerRef"] | null;
             linkKind: components["schemas"]["LinkKindOrNull"];
             /** @description For a link (to add or to remove), its other end as it is now; null when it left the catalog with its database, then `suggestedTargetPath` says where it was. */
             target: components["schemas"]["AssetRef"] | null;
@@ -2831,6 +2843,11 @@ export interface components {
             origin?: components["schemas"]["DataOriginOrNull"];
             transformation?: components["schemas"]["LinkTransformationOrNull"];
             /**
+             * Format: int32
+             * @description Another owner than the agent suggested, for an owner suggestion that sets one; `400` for an owner that does not exist or was deleted, and for any other suggestion. Absent or null keeps the agent's.
+             */
+            ownerId?: number | null;
+            /**
              * @description Approve over `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL` and, for what is not a link, `ASSET_REMOVED`; needs `revision`.
              * @default false
              */
@@ -2848,11 +2865,11 @@ export interface components {
          *     origin it would replace is no longer what it was, or the classification was given or taken since), `REJECTED_BEFORE`
          *     (a person rejected the same content, by any key, and has not approved it since), `RIVAL` (another
          *     pending suggestion says something else about the same fact),
-         *     `ASSET_REMOVED` (the asset is no longer in its database), `CLASSIFICATION_GONE` (the classification was deleted);
-         *     `LIMIT` (the asset would have more than 50 classifications).
+         *     `ASSET_REMOVED` (the asset is no longer in its database), `CLASSIFICATION_GONE` (the classification was deleted),
+         *     `OWNER_GONE` (the owner was deleted); `LIMIT` (the asset would have more than 50 classifications).
          * @enum {string}
          */
-        SuggestionSkipReason: "NOT_PENDING" | "CHANGED_SINCE" | "REJECTED_BEFORE" | "RIVAL" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "LIMIT";
+        SuggestionSkipReason: "NOT_PENDING" | "CHANGED_SINCE" | "REJECTED_BEFORE" | "RIVAL" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "OWNER_GONE" | "LIMIT";
         SuggestionSkip: {
             /** Format: int32 */
             id: number;
@@ -2898,7 +2915,7 @@ export interface components {
             /** @description Single-line display label for the client (trimmed; blank rejected). Control characters and invisible or direction-changing characters (zero-width, bidi controls, line and paragraph separators, the tag block) are rejected, because reviewers read the name beside what the key suggested. Names that exist already are not changed. */
             name: string;
             /**
-             * @description The scopes rank `read` < `write` < `trusted`, and each grants what the ones before it do. `read` grants the MCP read tools. `write` additionally grants the MCP write tools, where what the agent enters about assets and links (descriptions, origins, classifications, links) is only suggested and waits for a person's approval (`/api/v1/suggestions`), while creating a database and importing a schema apply at once; an import of a `write` key brings the structure and the foreign keys, not its comments or `derivedFrom` lineage. `trusted` grants the same tools with everything applying at once, the comments and lineage of an import included. Immutable — rotate by creating a new client.
+             * @description The scopes rank `read` < `write` < `trusted`, and each grants what the ones before it do. `read` grants the MCP read tools. `write` additionally grants the MCP write tools, where what the agent enters about assets and links (descriptions, origins, classifications, owners, links) is only suggested and waits for a person's approval (`/api/v1/suggestions`), while creating a database and importing a schema apply at once; an import of a `write` key brings the structure and the foreign keys, not its comments or `derivedFrom` lineage. `trusted` grants the same tools with everything applying at once, the comments and lineage of an import included. Immutable — rotate by creating a new client.
              * @default read
              * @enum {string}
              */
@@ -5217,7 +5234,7 @@ export interface operations {
              *     `urn:hypatia:suggestion-not-pending` (decided already), `urn:hypatia:suggestion-changed-since`,
              *     `urn:hypatia:suggestion-rejected-before`, `urn:hypatia:suggestion-rival`, `urn:hypatia:suggestion-asset-removed` (these
              *     four can be approved with `force`, the last not for a link),
-             *     `urn:hypatia:suggestion-classification-gone`, `urn:hypatia:suggestion-limit` (the asset would have more than 50
+             *     `urn:hypatia:suggestion-classification-gone`, `urn:hypatia:suggestion-owner-gone` (the owner was deleted), `urn:hypatia:suggestion-limit` (the asset would have more than 50
              *     classifications), `urn:hypatia:suggestion-already-so` (a link that is there already, approved with another
              *     transformation: change the link directly) or
              *     `urn:hypatia:suggestion-revision-changed` (a `revision` that is not the asset's any more).

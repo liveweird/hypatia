@@ -27,12 +27,14 @@
     "ORIGIN": "Pochodzenie danych",
     "ORIGIN_NOTE": "Uwaga o pochodzeniu",
     "CLASSIFICATION": "Klasyfikacja",
-    "LINK": "Powiązanie"
+    "LINK": "Powiązanie",
+    "OWNER": "Właściciel"
   },
   "condition": {
     "OK": "Gotowa",
     "ASSET_REMOVED": "Zasób usunięty",
     "CLASSIFICATION_GONE": "Klasyfikacja usunięta",
+    "OWNER_GONE": "Właściciel usunięty",
     "ALREADY_SO": "Już tak jest",
     "CHANGED_SINCE": "Zmieniona w międzyczasie",
     "REJECTED_BEFORE": "Odrzucona wcześniej",
@@ -42,6 +44,7 @@
     "OK": "Nic nie stoi na przeszkodzie: zatwierdzenie zastosuje propozycję bez zmian.",
     "ASSET_REMOVED": "Tabeli lub kolumny albo końca powiązania nie ma już w bazie danych. Katalog zachowuje to, co o tym wiadomo, więc sprawdź, czy propozycja nadal ma sens.",
     "CLASSIFICATION_GONE": "Ta klasyfikacja została usunięta, więc propozycji nie można zatwierdzić.",
+    "OWNER_GONE": "Ten właściciel został usunięty, więc propozycji nie można zatwierdzić. Odrzuć ją.",
     "ALREADY_SO": "Katalog już to mówi. Zatwierdzenie tylko zamknie propozycję i niczego nie zmieni.",
     "CHANGED_SINCE": "Ktoś zmienił to po zgłoszeniu propozycji, więc agent proponował to na podstawie czegoś innego. Zobacz, co jest teraz.",
     "REJECTED_BEFORE": "Osoba odrzuciła już tę samą propozycję, z tego klucza lub z innego. Pozostaje odrzucona, dopóki osoba jej nie zatwierdzi.",
@@ -57,11 +60,17 @@
     "classificationAdd": "Dodaj klasyfikację",
     "classificationRemove": "Usuń klasyfikację",
     "linkAdd": "Dodaj powiązanie",
-    "linkRemove": "Usuń powiązanie"
+    "linkRemove": "Usuń powiązanie",
+    "ownerSet": "Ustaw właściciela",
+    "ownerClear": "Usuń właściciela"
   },
   "now": {
     "label": "Teraz:",
     "none": "Teraz: nic nie wpisano"
+  },
+  "owner": {
+    "change": "Zmiana: {{from}} → {{to}}",
+    "none": "brak własnego właściciela"
   },
   "link": {
     "gone": "(nie ma już w katalogu)",
@@ -96,7 +105,7 @@
     "filtered": "Żadna propozycja nie pasuje do tych filtrów."
   },
   "emptyHint": {
-    "PENDING": "Gdy agent z kluczem „{{write}}” zaproponuje opis, pochodzenie danych, klasyfikację lub powiązanie, pojawi się to tutaj do zatwierdzenia lub odrzucenia. Dopóki tego nie zrobisz, w katalogu nic się nie zmieni.",
+    "PENDING": "Gdy agent z kluczem „{{write}}” zaproponuje opis, pochodzenie danych, klasyfikację, powiązanie lub właściciela, pojawi się to tutaj do zatwierdzenia lub odrzucenia. Dopóki tego nie zrobisz, w katalogu nic się nie zmieni.",
     "filtered": "Zmień filtry lub je wyczyść, aby zobaczyć więcej."
   },
   "earlier": {
@@ -279,6 +288,7 @@
     "RIVAL": "Inny klucz proponuje co innego w tej samej sprawie.",
     "ASSET_REMOVED": "Zasobu nie ma już w bazie danych.",
     "CLASSIFICATION_GONE": "Klasyfikacja została usunięta.",
+    "OWNER_GONE": "Właściciel został usunięty.",
     "LIMIT": "Zasób miałby więcej niż 50 klasyfikacji.",
     "NEEDS_LOOK": "Wymaga dokładniejszego przejrzenia, więc nie została wysłana. Zatwierdź ją osobno."
   },
@@ -330,6 +340,7 @@
     "noSuchLink": "Nie ma takiego powiązania",
     "linkExists": "Powiązanie istnieje.",
     "clears": "Pole zostałoby wyczyszczone.",
+    "ownerLabel": "Właściciel",
     "adds": "Dodać:",
     "removes": "Usunąć:",
     "failedTitle": "Nie zatwierdzono",
@@ -337,6 +348,7 @@
       "notPending": "Ktoś w międzyczasie rozstrzygnął lub zastąpił tę propozycję. Nic nie zmieniono.",
       "revisionChanged": "Zasób zmienił się po otwarciu tego okna. Nic nie zmieniono; sprawdź jeszcze raz, co jest teraz.",
       "classificationGone": "Klasyfikacja została usunięta, więc nie można tego zatwierdzić.",
+      "ownerGone": "Właściciel został usunięty, więc nie można tego zatwierdzić. Odrzuć propozycję.",
       "limit": "Zasób miałby więcej niż 50 klasyfikacji.",
       "alreadySo": "Takie powiązanie już istnieje. Aby je zmienić, edytuj samo powiązanie.",
       "conflict": "Zmieniło się w międzyczasie. Nic nie zmieniono; sprawdź jeszcze raz.",

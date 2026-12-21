@@ -6,7 +6,7 @@
   "scopeRead": "Odczyt",
   "scopeReadHint": "Odczyt: agent może wszystko przeglądać i niczego nie zmienia.",
   "scopeWrite": "Zapis z zatwierdzeniem",
-  "scopeWriteHint": "Zapis z zatwierdzeniem: to, co agent wpisze o zasobach i powiązaniach (opisy, pochodzenie, klasyfikacje, powiązania), czeka na zatwierdzenie przez osobę. Bazy danych tworzy i schematy importuje od razu, a import nie podlega zatwierdzeniu, ale wnosi tylko strukturę: nazwy, typy, wartości domyślne, klucze i klucze obce trafiają do katalogu bez zmian i bez przeglądu, a jego komentarze i pochodzenie danych zostają pominięte, aby agent zgłosił je jako propozycje.",
+  "scopeWriteHint": "Zapis z zatwierdzeniem: to, co agent wpisze o zasobach i powiązaniach (opisy, pochodzenie, klasyfikacje, właściciele, powiązania), czeka na zatwierdzenie przez osobę. Bazy danych tworzy i schematy importuje od razu, a import nie podlega zatwierdzeniu, ale wnosi tylko strukturę: nazwy, typy, wartości domyślne, klucze i klucze obce trafiają do katalogu bez zmian i bez przeglądu, a jego komentarze i pochodzenie danych zostają pominięte, aby agent zgłosił je jako propozycje.",
   "scopeTrusted": "Zapis bez zatwierdzenia",
   "scopeTrustedHint": "Zapis bez zatwierdzenia: wszystko, co agent wpisze, obowiązuje od razu, także komentarze i pochodzenie danych w imporcie. Taki klucz daj tylko agentowi, któremu ufasz tak, jak osobie, która edytuje katalog.",
   "addClient": "Dodaj klienta",

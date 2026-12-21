@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import Suggestions from "./Suggestions";
-import { page, ref } from "../test/assetFixtures";
+import { ownerRef, page, ref } from "../test/assetFixtures";
 import { classificationRef, database } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
@@ -17,7 +17,7 @@ const phone = suggestion({
   kind: "ORIGIN",
   origin: "API_IMPORT",
   text: null,
-  current: { text: null, origin: "MANUAL_INPUT" },
+  current: { text: null, origin: "MANUAL_INPUT", owner: null },
   condition: "CHANGED_SINCE",
 });
 const total = suggestion({
@@ -76,7 +76,7 @@ describe("Suggestions page", () => {
   });
 
   test("a row says what is suggested, on what, what is there now, by which key and since when", async () => {
-    setup([suggestion({ current: { text: "Old words", origin: null } })]);
+    setup([suggestion({ current: { text: "Old words", origin: null, owner: null } })]);
     renderWithProviders(<Suggestions />, { route: "/suggestions" });
     const row = (await screen.findByText("The address invoices are sent to.")).closest("tr")!;
     expect(within(row).getByRole("link", { name: "email" })).toHaveAttribute("href", "/assets/30");
@@ -216,7 +216,7 @@ describe("Suggestions page", () => {
   });
 
   test("a suggestion that clears a field says what is cleared and what is there now", async () => {
-    setup([suggestion({ action: "CLEAR", text: null, current: { text: "Old words", origin: null } })]);
+    setup([suggestion({ action: "CLEAR", text: null, current: { text: "Old words", origin: null, owner: null } })]);
     renderWithProviders(<Suggestions />, { route: "/suggestions" });
     expect(await screen.findByText("Clear the description")).toBeInTheDocument();
     expect(screen.getByText("Old words")).toBeInTheDocument();
@@ -313,6 +313,10 @@ describe("Suggestions page", () => {
       await user.click(screen.getByRole("combobox", { name: combobox }));
       await user.click(await screen.findByRole("option", { name: option }));
     };
+    await pick("Kind", "Classification");
+    await waitFor(() => expect(lastCall(fetchMock).get("kind")).toBe("CLASSIFICATION"));
+    await pick("Kind", "Owner");
+    await waitFor(() => expect(lastCall(fetchMock).get("kind")).toBe("OWNER"));
     await pick("Kind", "Classification");
     await waitFor(() => expect(lastCall(fetchMock).get("kind")).toBe("CLASSIFICATION"));
     await pick("Database", "billing");
@@ -599,5 +603,27 @@ describe("Suggestions page", () => {
     renderWithProviders(<Suggestions />, { route: "/suggestions" });
     await screen.findByText("The address invoices are sent to.");
     expect(lastCall(fetchMock).get("sort")).toBe("-decidedAt");
+  });
+
+  test("an owner is said as from one to the other only while it waits; a decided one shows only what was suggested", async () => {
+    localStorage.setItem("hypatia.viewSettings.suggestions.filter.status", '"APPROVED"');
+    // Approved with another owner picked: the asset's own owner is now the picked one, which is not what the agent suggested.
+    const approved = suggestion({
+      id: 1,
+      status: "APPROVED",
+      condition: null,
+      kind: "OWNER",
+      action: "SET",
+      text: null,
+      owner: ownerRef({ id: 3, name: "Payments squad", contact: "#payments" }),
+      current: { text: null, origin: null, owner: ownerRef({ id: 4, name: "Data platform" }) },
+    });
+    const cleared = suggestion({ id: 2, status: "APPROVED", condition: null, kind: "OWNER", action: "CLEAR", text: null, owner: null, current: { text: null, origin: null, owner: null } });
+    setup([approved, cleared]);
+    renderWithProviders(<Suggestions />, { route: "/suggestions" });
+    expect(await screen.findByText("Payments squad")).toBeInTheDocument();
+    expect(screen.getByText("#payments")).toBeInTheDocument();
+    expect(screen.queryByText(/^From /)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Data platform/)).not.toBeInTheDocument();
   });
 });

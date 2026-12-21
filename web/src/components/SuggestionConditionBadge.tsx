@@ -8,6 +8,7 @@ const COLORS: Record<SuggestionCondition, MantineColor> = {
   OK: "teal",
   ASSET_REMOVED: "gray",
   CLASSIFICATION_GONE: "red",
+  OWNER_GONE: "red",
   ALREADY_SO: "gray",
   CHANGED_SINCE: "orange",
   REJECTED_BEFORE: "orange",

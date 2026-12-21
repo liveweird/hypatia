@@ -266,6 +266,82 @@ class SuggestionSeparationTest {
         }
 
     @Test
+    fun `an owner that waits shows on no surface of the confirmed catalog, and on all once a person approves`() = testApplication {
+        configureApp("integration.enabled" to "true")
+        startApplication()
+        val admin = catalogAdmin()
+        val db = admin.shopDatabase()
+        val table = admin.assetAt(db.id, "${db.name}.public.orders")
+        val owner = admin.createOwner()
+
+        class OwnerSeen(
+            val ownerOnDetail: String?,
+            val filteredByOwner: Boolean,
+            val unowned: Boolean,
+            val query: Boolean,
+            val ownedTables: Int,
+            val graphOwner: String?,
+            val searchByOwner: Boolean,
+            val getAssetOwner: String?,
+        )
+
+        suspend fun seen(mcp: McpAgent): OwnerSeen {
+            val graph = admin.get("/api/v1/graph?databaseId=${db.id}")
+            assertEquals(HttpStatusCode.OK, graph.status, graph.bodyAsText())
+            fun McpOutcome.paths() = items.map { it["path"]!!.jsonPrimitive.content }
+            return OwnerSeen(
+                ownerOnDetail = admin.assetDetail(table.id).asset.let { it.owner?.key ?: it.inheritedOwner?.owner?.key },
+                filteredByOwner = admin.get("/api/v1/assets?kind=TABLE&databaseId=${db.id}&owner=${owner.key}").body<AssetPage>()
+                    .items.any { it.id == table.id },
+                unowned = admin.get("/api/v1/assets?kind=TABLE&databaseId=${db.id}&unowned=true").body<AssetPage>()
+                    .items.any { it.id == table.id },
+                query = admin.queryPage("MATCH (t:Table) WHERE t.ownOwner = '${owner.key}' RETURN t").items.any { it.id == table.id },
+                ownedTables = admin.get("/api/v1/overview").body<OverviewResponse>().ownedTables,
+                graphOwner = graph.body<GraphResponse>().nodes.firstOrNull { it.id == table.id }?.owner?.key,
+                searchByOwner = mcp.call("search_assets", mcpArgs("kind" to "TABLE", "within" to db.name, "owner" to owner.key))
+                    .paths().contains(table.path),
+                getAssetOwner = mcp.call("get_asset", mcpArgs("path" to table.path)).text("owner"),
+            )
+        }
+
+        withMcpAgent(IntegrationScope.WRITE) { agent ->
+            val before = seen(agent)
+            assertTrue(before.unowned, "the control: nothing yet")
+
+            val made = agent.call("annotate_assets", mcpArgs("items" to listOf(mapOf("path" to table.path, "owner" to owner.key))))
+            assertEquals(1, made.int("suggested"))
+
+            val waiting = seen(agent)
+            assertEquals(null, waiting.ownerOnDetail, "the detail, its own owner and the inherited one")
+            assertFalse(waiting.filteredByOwner, "the list filtered by the owner")
+            assertTrue(waiting.unowned, "the list of tables without one")
+            assertFalse(waiting.query, "the query language")
+            assertEquals(before.ownedTables, waiting.ownedTables, "the overview")
+            assertEquals(null, waiting.graphOwner, "the graph node")
+            assertFalse(waiting.searchByOwner, "search_assets by owner")
+            assertEquals(null, waiting.getAssetOwner, "get_asset keeps the owner apart from what waits")
+            val flagged = admin.get("/api/v1/assets?kind=TABLE&databaseId=${db.id}&hasWaitingSuggestions=true")
+            assertEquals(listOf(table.id), flagged.body<AssetPage>().items.map { it.id })
+            assertFalse(owner.key in flagged.bodyAsText(), "the one exception shows that something waits and never what")
+
+            val waitingIds = admin.get("/api/v1/suggestions?databaseId=${db.id}&clientId=${agent.clientId}")
+                .body<SuggestionPage>().items.map { it.id }
+            val decision = admin.postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(waitingIds))
+            assertEquals(1, decision.body<SuggestionDecisionResponse>().decided)
+
+            val approved = seen(agent)
+            assertEquals(owner.key, approved.ownerOnDetail)
+            assertTrue(approved.filteredByOwner)
+            assertFalse(approved.unowned)
+            assertTrue(approved.query)
+            assertEquals(before.ownedTables + 1, approved.ownedTables)
+            assertEquals(owner.key, approved.graphOwner)
+            assertTrue(approved.searchByOwner)
+            assertEquals(owner.key, approved.getAssetOwner)
+        }
+    }
+
+    @Test
     fun `the graph, the query language and the tools of a key do not have the filter, so an agent cannot learn what waits`() =
         testApplication {
             configureApp("integration.enabled" to "true")

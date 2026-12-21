@@ -27,12 +27,14 @@
     "ORIGIN": "Origin",
     "ORIGIN_NOTE": "Origin note",
     "CLASSIFICATION": "Classification",
-    "LINK": "Link"
+    "LINK": "Link",
+    "OWNER": "Owner"
   },
   "condition": {
     "OK": "Ready",
     "ASSET_REMOVED": "Asset gone",
     "CLASSIFICATION_GONE": "Classification deleted",
+    "OWNER_GONE": "Owner deleted",
     "ALREADY_SO": "Already so",
     "CHANGED_SINCE": "Changed since",
     "REJECTED_BEFORE": "Rejected before",
@@ -42,6 +44,7 @@
     "OK": "Nothing stands in the way: approving applies the suggestion as it is.",
     "ASSET_REMOVED": "The table or column, or an end of the link, is no longer in its database. It keeps what is known about it, so check that the suggestion still makes sense.",
     "CLASSIFICATION_GONE": "This classification has been deleted, so the suggestion cannot be approved.",
+    "OWNER_GONE": "This owner has been deleted, so the suggestion cannot be approved. Reject it.",
     "ALREADY_SO": "The catalog already says this. Approving only closes the suggestion and changes nothing.",
     "CHANGED_SINCE": "Somebody changed this after the agent made its suggestion, so the agent suggested it against something else. Look at what is there now.",
     "REJECTED_BEFORE": "A person rejected this same suggestion before, from this key or another. It stays refused until a person approves it.",
@@ -57,11 +60,17 @@
     "classificationAdd": "Add the classification",
     "classificationRemove": "Remove the classification",
     "linkAdd": "Add a link",
-    "linkRemove": "Remove a link"
+    "linkRemove": "Remove a link",
+    "ownerSet": "Set the owner",
+    "ownerClear": "Remove the owner"
   },
   "now": {
     "label": "Now:",
     "none": "Now: nothing entered"
+  },
+  "owner": {
+    "change": "From {{from}} to {{to}}",
+    "none": "none of its own"
   },
   "link": {
     "gone": "(no longer in the catalog)",
@@ -96,7 +105,7 @@
     "filtered": "No suggestions match these filters."
   },
   "emptyHint": {
-    "PENDING": "When an agent with a “{{write}}” key suggests a description, an origin, a classification or a link, it shows up here for you to approve or reject. Nothing in the catalog changes until you do.",
+    "PENDING": "When an agent with a “{{write}}” key suggests a description, an origin, a classification, a link or an owner, it shows up here for you to approve or reject. Nothing in the catalog changes until you do.",
     "filtered": "Change or clear the filters to see more."
   },
   "earlier": {
@@ -229,6 +238,7 @@
     "RIVAL": "Another key suggests something different about the same thing.",
     "ASSET_REMOVED": "The asset is gone from its database.",
     "CLASSIFICATION_GONE": "The classification was deleted.",
+    "OWNER_GONE": "The owner was deleted.",
     "LIMIT": "The asset would have more than 50 classifications.",
     "NEEDS_LOOK": "It needs a closer look, so it was not sent. Approve it on its own."
   },
@@ -270,6 +280,7 @@
     "noSuchLink": "No such link",
     "linkExists": "The link exists.",
     "clears": "The field would be cleared.",
+    "ownerLabel": "Owner",
     "adds": "Add:",
     "removes": "Remove:",
     "failedTitle": "Not approved",
@@ -277,6 +288,7 @@
       "notPending": "Somebody decided or replaced this suggestion meanwhile. Nothing was changed.",
       "revisionChanged": "The asset changed after you opened this. Nothing was changed; look again to see what is there now.",
       "classificationGone": "The classification was deleted, so this cannot be approved.",
+      "ownerGone": "The owner was deleted, so this cannot be approved. Reject it.",
       "limit": "The asset would have more than 50 classifications.",
       "alreadySo": "The link is there already. To change it, edit the link itself.",
       "conflict": "It changed in the meantime. Nothing was changed; look again.",

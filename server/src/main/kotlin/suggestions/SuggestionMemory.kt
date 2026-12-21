@@ -25,13 +25,14 @@ internal fun lookAlike(column: String): String =
 
 /**
  * Whether the suggestion rows [left] and [right] (SQL aliases of `suggestions`, or of a recordset with the same column names and
- * `kind`) are the same CONTENT: the same fact of the same asset (asset and subject), the same action, origin and transformation,
+ * `kind`) are the same CONTENT: the same fact of the same asset (asset and subject), the same action, origin, owner and transformation,
  * and a text that looks the same ([lookAlike]). Never who suggested it. The note of a link is no part of it: a link that was said
  * no to does not come back with other words.
  */
 internal fun sameContent(left: String, right: String): String =
     "$left.asset_id = $right.asset_id AND $left.subject = $right.subject AND $left.action = $right.action " +
         "AND $left.origin IS NOT DISTINCT FROM $right.origin AND $left.transformation IS NOT DISTINCT FROM $right.transformation " +
+        "AND $left.owner_id IS NOT DISTINCT FROM $right.owner_id " +
         "AND ($left.kind = 'LINK' OR ${lookAlike("$left.text_value")} IS NOT DISTINCT FROM ${lookAlike("$right.text_value")})"
 
 /**

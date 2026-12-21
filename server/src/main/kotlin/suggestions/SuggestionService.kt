@@ -101,6 +101,7 @@ private fun ListedSuggestion.toOwn(): OwnSuggestion {
         text = row.text,
         origin = row.origin,
         transformation = row.transformation,
+        owner = row.owner?.key,
         // A key never sees RIVAL: it would tell it, by flipping its own value, what another key has waiting. To the agent it is OK.
         condition = row.condition?.let { if (it == SuggestionCondition.RIVAL) SuggestionCondition.OK else it },
         decidedAt = row.decidedAt,

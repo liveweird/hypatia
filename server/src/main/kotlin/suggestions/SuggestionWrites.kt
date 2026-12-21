@@ -2,6 +2,7 @@ package ch.nokillswit.suggestions
 
 import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
+import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.LinkKind
@@ -16,6 +17,7 @@ import ch.nokillswit.catalog.shareDatabasesOf
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.StoredRow
 import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.idOrNull
 import ch.nokillswit.infra.db.insertRows
 import ch.nokillswit.infra.db.int
 import ch.nokillswit.infra.db.long
@@ -40,6 +42,7 @@ import kotlinx.serialization.json.put
 private const val SUBJECT_DESCRIPTION = "description"
 private const val SUBJECT_ORIGIN = "origin"
 private const val SUBJECT_ORIGIN_NOTE = "originNote"
+private const val SUBJECT_OWNER = "owner"
 
 /**
  * A fact after validation, in the shape it is stored; [subject] says which fact it is, so one key has one pending row per subject.
@@ -53,6 +56,7 @@ internal class Proposal(
     val text: String? = null,
     val origin: DataOrigin? = null,
     val classificationId: UInt? = null,
+    val ownerId: UInt? = null,
     val link: ProposedLink? = null,
 ) {
     val fact get() = assetId to subject
@@ -86,6 +90,10 @@ internal fun SuggestedMetadata.toProposal(): Proposal = when (this) {
         assetId, SuggestionKind.CLASSIFICATION, if (add) SuggestionAction.ADD else SuggestionAction.REMOVE,
         "classification:$classificationId", classificationId = classificationId,
     )
+    is SuggestedOwner -> Proposal(
+        assetId, SuggestionKind.OWNER, if (ownerId == null) SuggestionAction.CLEAR else SuggestionAction.SET, SUBJECT_OWNER,
+        ownerId = ownerId,
+    )
 }
 
 private fun SuggestedMetadata.textProposal(kind: SuggestionKind, subject: String, field: String, limit: Int, raw: String?): Proposal {
@@ -99,6 +107,7 @@ private class Confirmed(
     val origin: DataOrigin?,
     val originNote: String?,
     val classificationIds: Set<UInt>,
+    val ownerId: UInt?,
     val hashes: Map<SuggestionKind, String>,
 )
 
@@ -109,6 +118,7 @@ private fun Confirmed.says(proposal: Proposal): Boolean = when (proposal.kind) {
     SuggestionKind.ORIGIN -> origin == proposal.origin
     SuggestionKind.CLASSIFICATION ->
         (proposal.classificationId in classificationIds) == (proposal.action == SuggestionAction.ADD)
+    SuggestionKind.OWNER -> ownerId == proposal.ownerId
     SuggestionKind.LINK -> checkNotNull(proposal.link).saidByCatalog
 }
 
@@ -119,12 +129,13 @@ private class PendingRow(
     val text: String?,
     val origin: DataOrigin?,
     val transformation: LinkTransformation?,
+    val ownerId: UInt?,
     val baseHash: String?,
     val createdAt: Long,
 )
 
-private fun PendingRow.sameAs(proposal: Proposal) =
-    action == proposal.action && text == proposal.text && origin == proposal.origin && transformation == proposal.transformation
+private fun PendingRow.sameAs(proposal: Proposal) = action == proposal.action && text == proposal.text && origin == proposal.origin &&
+    transformation == proposal.transformation && ownerId == proposal.ownerId
 
 /**
  * The newest rejection of one content: [reason] is what the person said (or nothing), [rejectedAt] when. What makes two
@@ -176,7 +187,9 @@ internal suspend fun storeSuggestions(clientId: UInt, suggestedBy: UInt, facts: 
     val refs = assetRefs(assetIds)
     val wanted = (metadata + linkProposals(additions, stillThere(removals), refs)).associateBy(Proposal::fact).values.toList()
     val paths = activePaths(metadata.mapTo(LinkedHashSet()) { it.assetId }, refs)
+    requireOwnable(wanted, refs)
     requireKnownClassifications(wanted)
+    requireKnownOwners(wanted)
     lockKey(clientId)
     val pending = lockPending(clientId, wanted)
     // After the lock, in a later statement: a person rejecting this very row just now is seen, and the repeat is refused.
@@ -201,6 +214,21 @@ private fun activePaths(assetIds: Set<UInt>, refs: Map<UInt, AssetRef>): Map<UIn
     return refs.mapValues { it.value.path }
 }
 
+/** An owner is of a database, schema or table: a column has none of its own, and the suggestion names it by its path. */
+private fun requireOwnable(wanted: List<Proposal>, refs: Map<UInt, AssetRef>) {
+    wanted.firstOrNull { it.kind == SuggestionKind.OWNER && refs[it.assetId]?.kind == AssetKind.COLUMN }?.let {
+        throw BadRequestException("${refs.getValue(it.assetId).path}: a column has no owner of its own")
+    }
+}
+
+/** `400` for an owner that is unknown or deleted: an agent names one from `list_owners` and never creates one. */
+private suspend fun requireKnownOwners(wanted: List<Proposal>) {
+    val ids = wanted.mapNotNullTo(LinkedHashSet()) { it.ownerId }
+    if (ids.isEmpty()) return
+    val known = SqlText("SELECT id FROM owners WHERE NOT marked_as_deleted AND id = ").bindAnyId(ids).rows { it.id("id") }.toSet()
+    ids.firstOrNull { it !in known }?.let { throw BadRequestException("Unknown owner: $it") }
+}
+
 private suspend fun requireKnownClassifications(wanted: List<Proposal>) {
     val ids = wanted.mapNotNullTo(LinkedHashSet()) { it.classificationId }
     if (ids.isEmpty()) return
@@ -219,7 +247,10 @@ private suspend fun lockKey(clientId: UInt) {
  * another fact may name databases this call has not shared, and a description must not wait on the key's note.
  */
 private suspend fun lockPending(clientId: UInt, wanted: List<Proposal>): Map<Pair<UInt, String>, PendingRow> {
-    return SqlText("SELECT s.id, s.asset_id, s.subject, s.action, s.text_value, s.origin, s.transformation, s.base_hash, s.created_at ")
+    return SqlText(
+        "SELECT s.id, s.asset_id, s.subject, s.action, s.text_value, s.origin, s.transformation, s.owner_id, s.base_hash, " +
+            "s.created_at ",
+    )
         .sql("FROM suggestions s JOIN ")
         .sql("jsonb_to_recordset(CAST(").bind(factsJson(wanted)).sql(" AS jsonb)) AS f(asset_id bigint, subject text) ")
         .sql("ON f.asset_id = s.asset_id AND f.subject = s.subject WHERE s.status = 'PENDING' AND s.client_id = ").bind(clientId)
@@ -231,6 +262,7 @@ private suspend fun lockPending(clientId: UInt, wanted: List<Proposal>): Map<Pai
                 text = row.textOrNull("text_value"),
                 origin = row.optionalEnum<DataOrigin>("origin", StoredRow("Suggestion", row.id("id"))),
                 transformation = row.optionalEnum<LinkTransformation>("transformation", StoredRow("Suggestion", row.id("id"))),
+                ownerId = row.idOrNull("owner_id"),
                 baseHash = row.textOrNull("base_hash"),
                 createdAt = row.long("created_at"),
             )
@@ -255,6 +287,7 @@ private fun contentsJson(wanted: List<Proposal>): String = JsonArray(
             put("text_value", proposal.text)
             put("origin", proposal.origin?.name)
             put("transformation", proposal.transformation?.name)
+            put("owner_id", proposal.ownerId?.toLong())
         }
     },
 ).toString()
@@ -268,7 +301,7 @@ private fun contentsJson(wanted: List<Proposal>): String = JsonArray(
 private suspend fun readRejections(wanted: List<Proposal>): Map<Int, Rejection> =
     SqlText("SELECT DISTINCT ON (f.ord) f.ord, s.reason, s.decided_at FROM jsonb_to_recordset(CAST(").bind(contentsJson(wanted))
         .sql(" AS jsonb)) AS f(ord bigint, asset_id bigint, subject text, action text, kind text, text_value text, origin text, ")
-        .sql("transformation text) JOIN suggestions s ON ${standingRejection("s", "f")} ")
+        .sql("transformation text, owner_id bigint) JOIN suggestions s ON ${standingRejection("s", "f")} ")
         .sql("ORDER BY f.ord, s.decided_at DESC, s.id DESC")
         .rows { row -> row.int("ord") to Rejection(row.textOrNull("reason"), row.long("decided_at")) }.toMap()
 
@@ -279,8 +312,9 @@ private suspend fun readConfirmed(assetIds: Set<UInt>): Map<UInt, Confirmed> {
     val classified = SqlText("SELECT asset_id, classification_id FROM asset_classifications WHERE asset_id = ").bindAnyId(assetIds)
         .rows { it.id("asset_id") to it.id("classification_id") }.groupBy({ it.first }, { it.second })
     return SqlText(
-        """SELECT id, description, origin, origin_note, md5(COALESCE(description, '')) AS description_hash,
-                  md5(COALESCE(origin, '')) AS origin_hash, md5(COALESCE(origin_note, '')) AS origin_note_hash
+        """SELECT id, description, origin, origin_note, owner_id, md5(COALESCE(description, '')) AS description_hash,
+                  md5(COALESCE(origin, '')) AS origin_hash, md5(COALESCE(origin_note, '')) AS origin_note_hash,
+                  md5(COALESCE(CAST(owner_id AS text), '')) AS owner_hash
              FROM assets WHERE id = """,
     ).bindAnyId(assetIds).rows { row ->
         row.id("id") to Confirmed(
@@ -288,10 +322,12 @@ private suspend fun readConfirmed(assetIds: Set<UInt>): Map<UInt, Confirmed> {
             origin = row.optionalEnum<DataOrigin>("origin", StoredRow("Asset", row.id("id"))),
             originNote = row.textOrNull("origin_note"),
             classificationIds = classified[row.id("id")].orEmpty().toSet(),
+            ownerId = row.idOrNull("owner_id"),
             hashes = mapOf(
                 SuggestionKind.DESCRIPTION to row.text("description_hash"),
                 SuggestionKind.ORIGIN to row.text("origin_hash"),
                 SuggestionKind.ORIGIN_NOTE to row.text("origin_note_hash"),
+                SuggestionKind.OWNER to row.text("owner_hash"),
             ),
         )
     }.toMap()
@@ -357,6 +393,7 @@ private suspend fun write(clientId: UInt, suggestedBy: UInt, plan: Plan, paths: 
         this[Suggestions.textValue] = proposal.text
         this[Suggestions.origin] = proposal.origin
         this[Suggestions.classificationId] = proposal.classificationId
+        this[Suggestions.ownerId] = proposal.ownerId
         this[Suggestions.linkKind] = proposal.linkKind
         this[Suggestions.targetId] = proposal.targetId
         this[Suggestions.targetPath] = proposal.targetId?.let { paths.getValue(it) }

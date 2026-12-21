@@ -45,13 +45,10 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Metadata
 
-- [next] **Suggested links on the graph.** The lists mark and filter what waits, and an email says how much; the graph shows confirmed
-  links only.
 - [new] **Taking a decision back**: an agent withdraws its suggestion, a person reopens one that was rejected.
 - [new] **Who may approve.** Anybody who is signed in can; a right of its own would narrow it.
 - [new] **Limits for keys**: which databases a key may see and change, and another scope without a new key.
 - [new] **Remove old decided suggestions** after a time. They all stay, because a rejected one must not come back.
-- [next] **Agents suggest an owner.** They read owners only. A `write` key would suggest one and a `trusted` key set it, as with descriptions.
 
 ## Finding things
 

@@ -2,9 +2,9 @@
 
 - **Spec**: [tests/suggestions.spec.ts](../tests/suggestions.spec.ts)
 - **Actors**: the seed administrator, write-scope and trusted-scope integration keys (always more than one in the second journey),
-  and in the fourth journey a throwaway regular user
+  and in the fourth journey a throwaway regular user; the last journey has three owners of its own (`e2e-sug-own-…`, deleted in `finally`)
 - **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-suggest-…`, `e2e-suggest-no-…`,
-  `e2e-suggest-edit-…`, `e2e-suggest-user-…`, `e2e-suggest-all-…`, `e2e-suggest-trusted-…`, `e2e-suggest-badge-…`, each from a source schema of its own; `e2e-suggest-doc-…`
+  `e2e-suggest-edit-…`, `e2e-suggest-user-…`, `e2e-suggest-all-…`, `e2e-suggest-trusted-…`, `e2e-suggest-badge-…`, `e2e-suggest-owner-…`, each from a source schema of its own; `e2e-suggest-doc-…`
   for the import, which has no source), the keys (revoked in `finally`), in the first journey one classification of its own
   (`e2e-sug-…`, deleted after its database) and in the fourth the regular user (deleted in `finally`). The Suggestions page and the
   badge of the navigation are workspace-wide and other files keep suggestions of their own, so every journey narrows the page to
@@ -134,6 +134,26 @@
 6. A person approves the description of `status` through the API and the administrator opens Columns again.
    - *Expected*: `status` is no longer listed and `total` still says "2 suggested".
 
+## Scenario: an agent suggests another owner for a table that has one, a person approves it, and another suggestion is approved with a different owner picked
+
+1. The administrator gives the table `orders` an owner; a write key proposes through `annotate_assets` another owner for `orders`
+   and an owner for `products`, which has none, and proposes one for a column.
+   - *Expected*: two suggestions are stored (`mode: "suggested"`, `pending: 2`); the column is refused as an error (a column has no
+     owner of its own) and nothing is stored for it.
+2. Nothing looks confirmed: the administrator reads the table through the API and opens its page.
+   - *Expected*: the table's owner is still the first one; the Suggestions card says "1 waiting for a decision" and "From <first> to
+     <second>"; the Metadata card shows the first owner and not the second.
+3. The administrator opens Suggestions narrowed to the database.
+   - *Expected*: the row of `orders` says "From <first> to <second>", the row of `products` says "From none of its own to <second>".
+4. The administrator approves the row of `orders` with its button.
+   - *Expected*: the report says "1 suggestion approved."
+5. On the row of `products` the administrator chooses "Edit and approve…" from the menu, picks a third owner in the "Owner" field and
+   approves.
+   - *Expected*: the approval answers `204` and the dialog closes.
+6. The administrator opens both tables.
+   - *Expected*: `orders` shows the second owner, has no Suggestions card and its history says "From a suggestion by <key>";
+     `products` shows the third owner (API too) and its history says "The approver changed the suggestion before approving it.".
+
 ## Not covered here (and why)
 
 - The progress of a run in batches, Stop, a failed batch, more than 2,000 found, a reason the server refuses and leaving the page
@@ -142,4 +162,7 @@
 - Link suggestions of a removal (`remove_link`), origin and origin-note suggestions and the rival of two keys with different texts:
   their rules are pinned by the server tests (`SuggestionApprovalTest`, `SuggestionLinkTest`); the browser journeys keep to what a
   reviewer does about descriptions, a classification and a link.
+- An owner that is deleted while its suggestion waits, a trusted key that sets an owner at once, an owner suggestion to take the owner
+  away, and one that conflicts with another key's: their rules are pinned by the server tests (`SuggestionOwnerTest`,
+  `McpOwnerSuggestionTest`) and the dialog's refusal by `SuggestionApproveModal.test.tsx`.
 - The page of the same suggestions in Polish: `i18n.spec.ts` owns the language switch and the unit tests pin key parity.

@@ -30,7 +30,8 @@ import io.ktor.server.plugins.BadRequestException
  *
  * What is refused, with `409` and a problem type that names why (`SuggestionSkipReason.problemType`, the bulk approval's vocabulary),
  * where the bulk approval would have skipped the row and said so: without `force` every condition but `OK` and `ALREADY_SO`; with
- * `force` (which needs the asset's revision as the person saw it) still what no `force` passes: `CLASSIFICATION_GONE`, the asset's
+ * `force` (which needs the asset's revision as the person saw it) still what no `force` passes: `CLASSIFICATION_GONE`, `OWNER_GONE`, the
+ * asset's
  * limit of classifications (`LIMIT`), for a link also `ASSET_REMOVED` (an end that is gone cannot be joined or told apart), the same for
  * an asset in a database that was damaged outside the app, and a suggestion that is not pending.
  *
@@ -46,7 +47,7 @@ import io.ktor.server.plugins.BadRequestException
  */
 
 /** The fields of an approval that say something: absent means keep. */
-private class Edit(val text: String?, val origin: DataOrigin?, val transformation: LinkTransformation?)
+private class Edit(val text: String?, val origin: DataOrigin?, val transformation: LinkTransformation?, val ownerId: UInt?)
 
 private fun SuggestionSkipReason.conflict() = TypedConflictException(message, problemType)
 
@@ -82,15 +83,25 @@ private fun requireEdit(row: Ready, request: SuggestionApproveOneRequest, text: 
     if (request.origin != null && row.kind != SuggestionKind.ORIGIN) {
         throw BadRequestException("origin does not fit a ${row.kind} suggestion")
     }
+    // Another owner replaces the agent's; clearing is the agent's to suggest and a person rejects it, as for a blank text.
+    if (request.ownerId != null && (row.kind != SuggestionKind.OWNER || row.action != SuggestionAction.SET)) {
+        throw BadRequestException("ownerId does not fit a ${row.kind} ${row.action} suggestion")
+    }
     return Edit(
         text?.takeIf { it != row.text },
         request.origin?.takeIf { it != row.origin },
         request.transformation?.takeIf { it != row.transformation },
+        request.ownerId?.takeIf { it != row.ownerId },
     )
 }
 
 private fun Ready.withEdit(edit: Edit) =
-    copy(text = edit.text ?: text, origin = edit.origin ?: origin, transformation = edit.transformation ?: transformation)
+    copy(
+        text = edit.text ?: text,
+        origin = edit.origin ?: origin,
+        transformation = edit.transformation ?: transformation,
+        ownerId = edit.ownerId ?: ownerId,
+    )
 
 /** The confirmed metadata of the asset and its revision, read after its row is locked. */
 private class Current(val metadata: AssetMetadata, val revision: Long)
@@ -111,6 +122,16 @@ private suspend fun readCurrent(assetId: UInt): Current {
     }.single()
 }
 
+/** `400` for an owner a person picked that does not exist or was deleted; the write takes it `FOR SHARE` and judges it again. */
+private suspend fun requireKnownOwner(id: UInt) {
+    val known = SqlText("SELECT id FROM owners WHERE NOT marked_as_deleted AND id = ").bind(id).rows { it.id("id") }.isNotEmpty()
+    if (!known) throw BadRequestException("Unknown owner: $id")
+}
+
+/** True when the owner [id] (its row is locked) was deleted. */
+private suspend fun ownerDeleted(id: UInt): Boolean =
+    SqlText("SELECT marked_as_deleted FROM owners WHERE id = ").bind(id).rows { it.bool("marked_as_deleted") }.single()
+
 /** True when the classification [id] (its row is locked) was deleted: the condition names it only when the asset is still active. */
 private suspend fun classificationDeleted(id: UInt): Boolean =
     SqlText("SELECT marked_as_deleted FROM classifications WHERE id = ").bind(id).rows { it.bool("marked_as_deleted") }.single()
@@ -120,21 +141,30 @@ private fun Current.says(row: Ready): Boolean = when (row.kind) {
     SuggestionKind.DESCRIPTION -> metadata.description == row.text
     SuggestionKind.ORIGIN_NOTE -> metadata.originNote == row.text
     SuggestionKind.ORIGIN -> metadata.origin == row.origin
+    SuggestionKind.OWNER -> metadata.ownerId == row.ownerId
     SuggestionKind.CLASSIFICATION, SuggestionKind.LINK -> false
 }
 
 /**
  * The condition that governs [applied], the row with the person's edit in it. Without an edit it is [raw], the condition of the
- * agent's row. With one: `ASSET_REMOVED` and `CLASSIFICATION_GONE` stay; a value the catalog already says is `ALREADY_SO` (nothing is
+ * agent's row. With one: `ASSET_REMOVED`, `CLASSIFICATION_GONE` and `OWNER_GONE` stay (the owner the agent named is gone: no edit makes
+ * that approvable, a person sets the owner they want by hand); a value the catalog already says is `ALREADY_SO` (nothing is
  * overwritten, so nothing was changed since that matters, and a rival is not picked); and an agent's value that the catalog already
  * says is no longer so, because the person's value would replace it: a text typed since is what `CHANGED_SINCE` means.
  */
 private fun effectiveCondition(raw: SuggestionCondition, row: Ready, applied: Ready, current: Current): SuggestionCondition = when {
-    applied == row || raw == SuggestionCondition.ASSET_REMOVED || raw == SuggestionCondition.CLASSIFICATION_GONE -> raw
+    applied == row || raw in UNEDITABLE -> raw
     current.says(applied) -> SuggestionCondition.ALREADY_SO
     raw == SuggestionCondition.ALREADY_SO -> SuggestionCondition.CHANGED_SINCE
     else -> raw
 }
+
+/** What an edit of the person's does not change the judgement of. */
+private val UNEDITABLE = setOf(
+    SuggestionCondition.ASSET_REMOVED,
+    SuggestionCondition.CLASSIFICATION_GONE,
+    SuggestionCondition.OWNER_GONE,
+)
 
 /** The conditions `force` carries a person over: they know what is there now, by the revision they saw. */
 private val FORCEABLE = setOf(
@@ -168,8 +198,12 @@ internal suspend fun approveOneSuggestion(
     val text = requireFace(request)
     val row = readRows(listOf(id)).singleOrNull() ?: throw NotFoundException("Suggestion $id not found")
     if (id !in lockPendingForDecision(listOf(id))) notPendingOrGone(id)
-    val applied = row.withEdit(requireEdit(row, request, text))
+    val edit = requireEdit(row, request, text)
+    val applied = row.withEdit(edit)
     val raw = judge(listOf(row))[id] ?: SuggestionCondition.ASSET_REMOVED
+    // After the locks, the owner's row among them: the one the agent named is judged `OWNER_GONE`, the one the person picked is checked
+    // here.
+    edit.ownerId?.let { requireKnownOwner(it) }
     if (row.kind == SuggestionKind.LINK) return approveOneLink(row, applied, raw, request, actingUserId, events)
     // The asset of a database that cannot be told (`DamagedRows`) is not found: `force` carries a person over a removed one, not this.
     if (raw == SuggestionCondition.ASSET_REMOVED && inDamagedDatabase(row.assetId)) throw SuggestionSkipReason.ASSET_REMOVED.conflict()
@@ -242,12 +276,14 @@ private suspend fun approveOneLink(
 }
 
 /**
- * The refusals no `force` and no revision changes, all known before anything is written: a classification that was deleted (also
- * under a removed asset, which the condition ranks first), and one the asset has no room for. They are answered before a stale
+ * The refusals no `force` and no revision changes, all known before anything is written: a classification or an owner that was
+ * deleted (also under a removed asset, which the condition ranks first), and one the asset has no room for. They are answered before a
+ * stale
  * revision, so a person is not told to look again at what they could not approve in any case.
  */
 private suspend fun requireWhatForceCannotPass(row: Ready, applied: Ready, condition: SuggestionCondition, current: Current) {
     if (row.classificationId?.let { classificationDeleted(it) } == true) throw SuggestionSkipReason.CLASSIFICATION_GONE.conflict()
+    if (row.ownerId?.let { ownerDeleted(it) } == true) throw SuggestionSkipReason.OWNER_GONE.conflict()
     if (condition != SuggestionCondition.ALREADY_SO && fold(current.metadata, listOf(applied)).limited.isNotEmpty()) {
         throw SuggestionSkipReason.LIMIT.conflict()
     }

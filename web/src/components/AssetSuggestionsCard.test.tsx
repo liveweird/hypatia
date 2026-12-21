@@ -4,7 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import AssetSuggestionsCard from "./AssetSuggestionsCard";
 import type { Suggestion } from "../api/suggestions";
-import { column, page, ref } from "../test/assetFixtures";
+import { column, ownerRef, page, ref } from "../test/assetFixtures";
 import { classificationRef } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
@@ -44,6 +44,26 @@ describe("AssetSuggestionsCard", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
+  });
+
+  test("an owner is shown as from one to the other, none in words, names and contacts as plain text", async () => {
+    const suggested = suggestion({
+      id: 5,
+      kind: "OWNER",
+      action: "SET",
+      text: null,
+      owner: ownerRef({ name: "<i>Data platform</i>", contact: "#data" }),
+      current: { text: null, origin: null, owner: ownerRef({ id: 9, name: "Payments squad" }) },
+    });
+    const taking = suggestion({ id: 6, kind: "OWNER", action: "CLEAR", text: null, owner: null, current: { text: null, origin: null, owner: ownerRef() } });
+    const adding = suggestion({ id: 7, kind: "OWNER", action: "SET", text: null, owner: ownerRef({ id: 4, name: "Core" }), current: { text: null, origin: null, owner: null } });
+    setup([suggested, taking, adding]);
+    renderWithProviders(<AssetSuggestionsCard asset={subject} />);
+    expect(await screen.findByText("From Payments squad to <i>Data platform</i>")).toBeInTheDocument();
+    expect(screen.getByText("#data")).toBeInTheDocument();
+    expect(screen.getByText("From Payments squad to none of its own")).toBeInTheDocument();
+    expect(screen.getByText("From none of its own to Core")).toBeInTheDocument();
+    expect(screen.getAllByText("Set the owner").length).toBeGreaterThan(0);
   });
 
   test("asks for what waits about this asset, at most 20, and shows each suggestion with its key, age and condition", async () => {

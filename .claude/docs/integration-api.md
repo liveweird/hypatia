@@ -88,7 +88,7 @@ Paths name an asset from its database down (`shop.sales.customers.email`; a name
 | `describe_query_language` | read | the labels, properties, relationships, syntax and examples `run_query` accepts (the classification keys are in it, the keys of the owners are not: `list_owners` has them) |
 | `list_duplicate_candidates` | read | groups of same-named, same-typed columns, as long as one of them is not linked to another |
 | `list_suggestions` | read | the key's OWN suggestions, waiting (default), approved or rejected, newest first, paged; `within` narrows by place. Empty for a `read` or `trusted` key |
-| `annotate_assets` | write | set description, origin, classifications of up to 100 assets; all or none. A `write` key suggests, a `trusted` key applies |
+| `annotate_assets` | write | set description, origin, classifications and (of a database, schema or table) the owner of up to 100 assets; all or none. A `write` key suggests, a `trusted` key applies |
 | `add_links` | write | record up to 100 links between tables or columns; all or none. Suggests or applies as `annotate_assets` |
 | `remove_link` | write | remove a link a person or agent added; a link the database declares is `CONFLICT`. Suggests the removal or applies it |
 | `import_schema` | write | import a schema document for a database Hypatia cannot connect to (up to 100 schemas; `preview`, `complete`); creates the database when `engine` is given and it is new. Applies at once and unreviewed for `write` and `trusted` alike; a `write` key's brings the structure and foreign keys only, a `trusted` key's also the comments and `derivedFrom` lineage. The answer has `leftOut` (`comments`, `derivedFrom`) and, when either is above 0, a `message` |
@@ -127,6 +127,7 @@ retry: unconfirmed is not failed. Both answers carry `mode`.
   the code point, never the text (`catalog-model.md` "Suggestions" lists them; U+200C and U+200D stay allowed). The same check runs for
   a `trusted` key's direct write of those fields (the same agent, and nothing stands between it and the catalog); `import_schema` is
   not covered, its names and comments are the document's. A person's own typing keeps the older rule.
+- `owner` of an `annotate_assets` item is the key of an owner from `list_owners`: a database, schema or table only (a column is `BAD_REQUEST` naming the path), an unknown or deleted key is `BAD_REQUEST`, an empty text clears the asset's OWN owner and a field left out leaves it. A `write` key's is suggested (kind OWNER, fact `owner`) and a `trusted` key's is set at once, both also where the asset has another owner, and a `trusted` write goes through the same path as a person's edit (revision, locks, `owner.from`/`owner.to` in the history, `byAgent`). Agents never create or change owners. The tool description says that a suggestion waits.
 - A field left out of an `annotate_assets` item is no fact; an empty text is one that clears. Validation is a direct write's, with
   two exceptions (the limit of 50 classifications on an asset is judged when a person approves, not when the key suggests; and a link to
   remove whose end has left its database is `BAD_REQUEST` naming the end by its path, since an approval could not apply it),
@@ -160,10 +161,10 @@ waits and what a person decided (`suggestions/SuggestionModel.kt` `OwnSuggestion
   suggests nothing and a `trusted` key's entries apply at once, so theirs is empty, and a key does not see what an earlier key
   suggested (a rotation starts empty).
 - **An item** has `id`, `status`, `path` (where the asset is now), `fact` (the stored subject in the agent's words, `factName`: `description`,
-  `origin`, `originNote`, `classification:<key>`, `link:<KIND>:<path of the other end>`, `unlink:<link id>`; the same strings as `refused`),
-  `action` (`SET`, `CLEAR`, `ADD`, `REMOVE`), the value it suggested (`text`, `origin`, `transformation`; what is null is left out), and
+  `origin`, `originNote`, `owner`, `classification:<key>`, `link:<KIND>:<path of the other end>`, `unlink:<link id>`; the same strings as `refused`),
+  `action` (`SET`, `CLEAR`, `ADD`, `REMOVE`), the value it suggested (`text`, `origin`, `owner` (its key), `transformation`; what is null is left out), and
   - for a waiting one the `condition` (`SUGGESTION_CONDITION`, the one definition the list and a decision use): `OK`, `ALREADY_SO`,
-    `CHANGED_SINCE`, `REJECTED_BEFORE`, `ASSET_REMOVED`, `CLASSIFICATION_GONE`. The tool description only names them: they tell what a
+    `CHANGED_SINCE`, `REJECTED_BEFORE`, `ASSET_REMOVED`, `CLASSIFICATION_GONE`, `OWNER_GONE`. The tool description only names them: they tell what a
     person will see, and the agent need do nothing about any of them. **`RIVAL` is withheld**: a row that is one reads `OK`
     (`toOwn` in `SuggestionService.kt`, the one place). Otherwise a key could change its own value and see from `RIVAL` or `OK` what
     another key has waiting about the same fact, which is another key's content. `REJECTED_BEFORE` only says that a person rejected

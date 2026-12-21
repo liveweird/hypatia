@@ -5,6 +5,7 @@ import ch.nokillswit.catalog.Classifications
 import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkTransformation
+import ch.nokillswit.catalog.Owners
 import ch.nokillswit.integration.IntegrationClientService
 import ch.nokillswit.users.UserService
 import org.jetbrains.exposed.v1.core.dao.id.UIntIdTable
@@ -21,6 +22,7 @@ internal object Suggestions : UIntIdTable("suggestions") {
     val textValue = text("text_value").nullable()
     val origin = enumerationByName<DataOrigin>("origin", 20).nullable()
     val classificationId = reference("classification_id", Classifications).nullable()
+    val ownerId = reference("owner_id", Owners).nullable()
     val linkKind = enumerationByName<LinkKind>("link_kind", 20).nullable()
     val targetId = reference("target_id", Assets).nullable()
     val targetPath = text("target_path").nullable()

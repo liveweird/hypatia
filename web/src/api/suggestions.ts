@@ -34,11 +34,13 @@ export const SUGGESTION_KINDS: ReadonlyArray<SuggestionKind> = [
   "ORIGIN_NOTE",
   "CLASSIFICATION",
   "LINK",
+  "OWNER",
 ];
 export const SUGGESTION_CONDITIONS: ReadonlyArray<SuggestionCondition> = [
   "OK",
   "ASSET_REMOVED",
   "CLASSIFICATION_GONE",
+  "OWNER_GONE",
   "ALREADY_SO",
   "CHANGED_SINCE",
   "REJECTED_BEFORE",

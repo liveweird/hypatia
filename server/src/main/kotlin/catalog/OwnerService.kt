@@ -29,6 +29,12 @@ class OwnerService(private val database: R2dbcDatabase) {
         SqlText("$SELECT AND o.id = ").bind(id).rows { it.toOwner() }.singleOrNull()
     }
 
+    /** The ids of [keys] among the owners that are not deleted; an unknown key maps to nothing. */
+    suspend fun idsByKey(keys: Collection<String>): Map<String, UInt> = suspendTransaction(database) {
+        SqlText("SELECT id, key FROM owners WHERE NOT marked_as_deleted AND key = ").bindAnyText(keys)
+            .rows { it.text("key") to it.id("id") }.toMap()
+    }
+
     // Two creates at once could both read 499 rows: the lock makes the limit hold.
     suspend fun create(request: OwnerRequest): UInt =
         lockingTransaction(database, "LOCK TABLE owners IN SHARE ROW EXCLUSIVE MODE") {

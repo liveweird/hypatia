@@ -7,7 +7,7 @@ describe("what a person may do with a suggestion", () => {
   test("only an OK or an already-so suggestion is ready for bulk approval", () => {
     expect(isReady(suggestion({ condition: "OK" }))).toBe(true);
     expect(isReady(suggestion({ condition: "ALREADY_SO" }))).toBe(true);
-    for (const condition of ["CHANGED_SINCE", "REJECTED_BEFORE", "RIVAL", "ASSET_REMOVED", "CLASSIFICATION_GONE", null] as const) {
+    for (const condition of ["CHANGED_SINCE", "REJECTED_BEFORE", "RIVAL", "ASSET_REMOVED", "CLASSIFICATION_GONE", "OWNER_GONE", null] as const) {
       expect(isReady(suggestion({ condition }))).toBe(false);
     }
   });
@@ -16,7 +16,7 @@ describe("what a person may do with a suggestion", () => {
     for (const condition of ["CHANGED_SINCE", "REJECTED_BEFORE", "RIVAL", "ASSET_REMOVED"] as const) {
       expect(canForce(suggestion({ condition }))).toBe(true);
     }
-    for (const condition of ["OK", "ALREADY_SO", "CLASSIFICATION_GONE", null] as const) {
+    for (const condition of ["OK", "ALREADY_SO", "CLASSIFICATION_GONE", "OWNER_GONE", null] as const) {
       expect(canForce(suggestion({ condition }))).toBe(false);
     }
     expect(canForce(suggestion({ kind: "LINK", action: "ADD", condition: "ASSET_REMOVED" }))).toBe(false);
@@ -31,6 +31,11 @@ describe("what a person may do with a suggestion", () => {
     expect(canEdit(suggestion({ kind: "CLASSIFICATION", action: "ADD" }))).toBe(false);
   });
 
+  test("an owner to set can be edited (another owner picked), taking one away cannot", () => {
+    expect(canEdit(suggestion({ kind: "OWNER", action: "SET" }))).toBe(true);
+    expect(canEdit(suggestion({ kind: "OWNER", action: "CLEAR" }))).toBe(false);
+  });
+
   test("only a derived link to add can be edited (its transformation)", () => {
     expect(canEdit(suggestion({ kind: "LINK", action: "ADD", linkKind: "DERIVED_FROM" }))).toBe(true);
     expect(canEdit(suggestion({ kind: "LINK", action: "ADD", linkKind: "REFERENCES" }))).toBe(false);
@@ -40,6 +45,8 @@ describe("what a person may do with a suggestion", () => {
   test("a change has its words, and a column is named with its table", () => {
     expect(changeLabelKey({ kind: "DESCRIPTION", action: "SET" })).toBe("suggestions.change.descriptionSet");
     expect(changeLabelKey({ kind: "LINK", action: "REMOVE" })).toBe("suggestions.change.linkRemove");
+    expect(changeLabelKey({ kind: "OWNER", action: "SET" })).toBe("suggestions.change.ownerSet");
+    expect(changeLabelKey({ kind: "OWNER", action: "CLEAR" })).toBe("suggestions.change.ownerClear");
     expect(qualifiedName(suggestion())).toBe("customers.email");
     expect(qualifiedName({ asset: ref({ name: "orders" }), table: null })).toBe("orders");
   });

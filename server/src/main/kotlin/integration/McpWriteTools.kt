@@ -2,6 +2,7 @@ package ch.nokillswit.integration
 
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.NotFoundException
+import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetMetadata
 import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.DatabaseEngine
@@ -27,6 +28,7 @@ import ch.nokillswit.suggestions.SuggestedLink
 import ch.nokillswit.suggestions.SuggestedLinkRemoval
 import ch.nokillswit.suggestions.SuggestedOrigin
 import ch.nokillswit.suggestions.SuggestedOriginNote
+import ch.nokillswit.suggestions.SuggestedOwner
 import ch.nokillswit.suggestions.SuggestionRefusal
 import ch.nokillswit.suggestions.factName
 import ch.nokillswit.sync.ImportContent
@@ -68,6 +70,7 @@ internal data class Annotation(
     val description: String? = null,
     val origin: String? = null,
     val originNote: String? = null,
+    val owner: String? = null,
     val addClassifications: List<String> = emptyList(),
     val removeClassifications: List<String> = emptyList(),
 )
@@ -99,7 +102,10 @@ private fun Server.addAnnotateAssets(context: McpToolContext, services: Integrat
     name = "annotate_assets",
     description = "Describe and classify databases, schemas, tables and columns, up to $MAX_ITEMS in one call; all are taken or none. " +
         "A field you leave out stays as it is; an empty text clears it. What a schema or table carries also applies to everything in it, " +
-        "so classify at the highest level where it is true. $SUGGESTING_HELP The answer then has mode \"suggested\" and counts " +
+        "so classify at the highest level where it is true. owner is the key of the team that answers for a database, schema or table " +
+        "(list_owners has them; you never create or change an owner; an empty owner removes the owner the asset has of its own, " +
+        "never one it inherits; a column has none). Another owner than the asset has is a change too: with a write key it waits for " +
+        "a person like everything else. $SUGGESTING_HELP The answer then has mode \"suggested\" and counts " +
         "suggested (stored now), alreadyWaiting (your own waiting suggestion is the same), unchanged (the catalog already says it), " +
         "withdrawn (you had one waiting and the catalog now says the same), pending (yours waiting, out of limit) and refused. " +
         "$REFUSED_HELP With a trusted key the changes apply at once: mode \"applied\", with changed and unchanged.",
@@ -113,6 +119,9 @@ private fun Server.addAnnotateAssets(context: McpToolContext, services: Integrat
                         "description" to stringProp("What the data means, in plain words (at most $MAX_DESCRIPTION_LENGTH characters)"),
                         "origin" to stringProp("Where the data comes from", DataOrigin.entries.map { it.name } + ""),
                         "originNote" to stringProp("Detail on the origin, such as the job (at most $MAX_NOTE_LENGTH characters)"),
+                        "owner" to stringProp(
+                            "The owner of a database, schema or table: a key from list_owners; empty removes its own owner",
+                        ),
                         "addClassifications" to arrayProp("Classification keys to add", stringProp("From list_classifications"), 0, 50),
                         "removeClassifications" to arrayProp("Classification keys to remove", stringProp("A key"), 0, 50),
                     ),
@@ -132,11 +141,12 @@ private fun Server.addAnnotateAssets(context: McpToolContext, services: Integrat
         val keys = items.flatMapTo(linkedSetOf()) { it.addClassifications + it.removeClassifications }
         val classifications = services.classifications.idsByKey(keys)
         (keys - classifications.keys).firstOrNull()?.let { throw BadRequestException("There is no classification '$it'") }
+        val owners = ownersOf(services, items, ids)
         if (context.principal.appliesAtOnce()) {
-            applyAnnotations(context, services, items, ids, classifications)
+            applyAnnotations(context, services, items, ids, classifications, owners)
         } else {
             val names = Names(ids.zip(items.map { it.path }).toMap(), classifications.entries.associate { it.value to it.key })
-            context.suggest(services, items.zip(ids).flatMap { (item, id) -> item.facts(id, classifications) }, names)
+            context.suggest(services, items.zip(ids).flatMap { (item, id) -> item.facts(id, classifications, owners) }, names)
         }
     }
 }
@@ -147,8 +157,9 @@ private suspend fun applyAnnotations(
     items: List<Annotation>,
     ids: List<UInt>,
     classifications: Map<String, UInt>,
+    owners: Map<String, UInt>,
 ): CallToolResult {
-    val edits = items.zip(ids) { item, id -> item.edit(id, classifications) }
+    val edits = items.zip(ids) { item, id -> item.edit(id, classifications, owners) }
     val changed = services.assets.editMetadata(edits, context.principal.accountId())
     context.auditWrite("asset.metadata_bulk_updated", "assets" to ids.distinct().size, "changed" to changed)
     return toolResult(
@@ -171,7 +182,24 @@ private fun Annotation.classificationChanges(classifications: Map<String, UInt>)
     return addClassifications.map(classifications::getValue) to removeClassifications.map(classifications::getValue)
 }
 
-private fun Annotation.edit(assetId: UInt, classifications: Map<String, UInt>): MetadataEdit {
+/**
+ * The ids of the owners the items name, by key. `400` for a key that is no owner and for an owner on a column (naming the item by its
+ * path), both before anything is judged or stored, so a call is all or none. An empty key names none: it takes the asset's own away.
+ */
+private suspend fun ownersOf(services: IntegrationServices, items: List<Annotation>, ids: List<UInt>): Map<String, UInt> {
+    val keys = items.mapNotNullTo(linkedSetOf()) { it.owner?.takeIf(String::isNotEmpty) }
+    val found = if (keys.isEmpty()) emptyMap() else services.owners.idsByKey(keys)
+    (keys - found.keys).firstOrNull()?.let { throw BadRequestException("There is no owner '$it'") }
+    if (items.any { it.owner != null }) {
+        val kinds = services.assets.kindsOf(ids)
+        items.zip(ids).firstOrNull { (item, id) -> item.owner != null && kinds[id] == AssetKind.COLUMN }?.let { (item, _) ->
+            throw BadRequestException("${item.path}: a column has no owner of its own; owners are of databases, schemas and tables")
+        }
+    }
+    return found
+}
+
+private fun Annotation.edit(assetId: UInt, classifications: Map<String, UInt>, owners: Map<String, UInt>): MetadataEdit {
     val text = optionalAgentText(description, "description", MAX_DESCRIPTION_LENGTH)
     val note = optionalAgentText(originNote, "originNote", MAX_NOTE_LENGTH)
     val source = parsedOrigin()
@@ -181,19 +209,21 @@ private fun Annotation.edit(assetId: UInt, classifications: Map<String, UInt>): 
             description = if (description == null) current.description else text,
             origin = if (origin == null) current.origin else source,
             originNote = if (originNote == null) current.originNote else note,
+            ownerId = if (owner == null) current.ownerId else owners[owner],
             classificationIds = current.classificationIds + added - removed.toSet(),
         )
     }
 }
 
 /** What the item says as suggestions, one per fact: a field left out is no fact, an empty text is one that clears. */
-private fun Annotation.facts(assetId: UInt, classifications: Map<String, UInt>): List<SuggestedFact> {
+private fun Annotation.facts(assetId: UInt, classifications: Map<String, UInt>, owners: Map<String, UInt>): List<SuggestedFact> {
     val parsed = parsedOrigin()
     val (added, removed) = classificationChanges(classifications)
     return listOfNotNull(
         description?.let { SuggestedDescription(assetId, it) },
         origin?.let { SuggestedOrigin(assetId, parsed) },
         originNote?.let { SuggestedOriginNote(assetId, it) },
+        owner?.let { SuggestedOwner(assetId, owners[it]) },
     ) + added.map { SuggestedClassification(assetId, it, add = true) } + removed.map { SuggestedClassification(assetId, it, add = false) }
 }
 

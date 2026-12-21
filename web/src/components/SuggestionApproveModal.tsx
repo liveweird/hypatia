@@ -14,7 +14,8 @@ import {
   type LinkTransformation,
 } from "../api/assets";
 import { ApiError } from "../api/http";
-import { approveSuggestion, listSuggestions, type Suggestion } from "../api/suggestions";
+import { approveSuggestion, listSuggestions, type Suggestion, type SuggestionApproveOneRequest } from "../api/suggestions";
+import { useOwners } from "../hooks/useOwners";
 import { SUGGESTIONS_KEY } from "../hooks/usePendingSuggestionCount";
 import { relationOf, RELATION_LABELS } from "../utils/assetLinks";
 import { ASSET_DESCRIPTION_MAX, ORIGIN_NOTE_MAX } from "../utils/limits";
@@ -33,6 +34,7 @@ const CONFLICTS: Record<string, ParseKeys> = {
   "urn:hypatia:suggestion-not-pending": "suggestions.approve.error.notPending",
   "urn:hypatia:suggestion-revision-changed": "suggestions.approve.error.revisionChanged",
   "urn:hypatia:suggestion-classification-gone": "suggestions.approve.error.classificationGone",
+  "urn:hypatia:suggestion-owner-gone": "suggestions.approve.error.ownerGone",
   "urn:hypatia:suggestion-limit": "suggestions.approve.error.limit",
   "urn:hypatia:suggestion-already-so": "suggestions.approve.error.alreadySo",
   "urn:hypatia:suggestion-changed-since": "suggestions.conditionHint.CHANGED_SINCE",
@@ -107,6 +109,8 @@ function Now({ fresh }: { fresh: Extract<Fresh, { gone: false }> }) {
       ) : (
         none
       );
+    case "OWNER":
+      return asset.owner ? <Text size="sm">{asset.owner.name}</Text> : none;
     case "LINK": {
       const same = (links ?? []).find((link) => link.kind === row.linkKind && link.target.id === row.target?.id);
       if (!same) return <Text size="sm">{t("suggestions.approve.noSuchLink")}</Text>;
@@ -121,7 +125,19 @@ function Now({ fresh }: { fresh: Extract<Fresh, { gone: false }> }) {
 }
 
 /** What the person is about to put there: the value as the agent wrote it, or the one they typed, or the clearing. */
-function Replacement({ row, text, origin, transformation }: { row: Suggestion; text: string; origin: DataOrigin | null; transformation: LinkTransformation | null }) {
+function Replacement({
+  row,
+  text,
+  origin,
+  transformation,
+  owner,
+}: {
+  row: Suggestion;
+  text: string;
+  origin: DataOrigin | null;
+  transformation: LinkTransformation | null;
+  owner: string | null;
+}) {
   const { t } = useTranslation();
   if (row.action === "CLEAR") return <Text size="sm">{t("suggestions.approve.clears")}</Text>;
   switch (row.kind) {
@@ -137,6 +153,8 @@ function Replacement({ row, text, origin, transformation }: { row: Suggestion; t
           {row.classification && <MarkedName text={row.classification.name} />}
         </Text>
       );
+    case "OWNER":
+      return <OwnerName id={owner} fallback={row.owner?.name ?? ""} />;
     case "LINK":
       return (
         <Text size="sm">
@@ -147,6 +165,52 @@ function Replacement({ row, text, origin, transformation }: { row: Suggestion; t
         </Text>
       );
   }
+}
+
+/** The name of the owner with this id, from the shared list of owners; the suggested one's own name until the list is there. */
+function OwnerName({ id, fallback }: { id: string | null; fallback: string }) {
+  const owners = useOwners();
+  const name = owners.data?.find((o) => String(o.id) === id)?.name ?? fallback;
+  return (
+    <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+      {name}
+    </Text>
+  );
+}
+
+/** What a person changed in the agent's origin, owner or transformation: only what differs from what the agent suggested. */
+function changesOf(
+  suggestion: Suggestion,
+  { origin, transformation, owner }: { origin: DataOrigin | null; transformation: LinkTransformation | null; owner: string | null },
+): Partial<SuggestionApproveOneRequest> {
+  switch (suggestion.kind) {
+    case "ORIGIN":
+      return origin !== null && origin !== suggestion.origin ? { origin } : {};
+    case "OWNER":
+      return owner !== null && owner !== String(suggestion.owner?.id) ? { ownerId: Number(owner) } : {};
+    case "LINK":
+      return transformation !== null && transformation !== suggestion.transformation ? { transformation } : {};
+    default:
+      return {};
+  }
+}
+
+/** The owner an approval would set, picked from the shared list of owners; the suggested one is there before the list is. */
+function OwnerEditor({ suggestion, value, onChange }: { suggestion: Suggestion; value: string | null; onChange: (id: string | null) => void }) {
+  const { t } = useTranslation();
+  const owners = useOwners();
+  return (
+    <Select
+      label={t("suggestions.approve.ownerLabel")}
+      data={(owners.data ?? (suggestion.owner ? [suggestion.owner] : [])).map((o) => ({ value: String(o.id), label: o.name }))}
+      value={value}
+      onChange={onChange}
+      disabled={owners.data === undefined}
+      searchable
+      allowDeselect={false}
+      error={owners.isError ? t("assets.owner.loadFailed") : undefined}
+    />
+  );
 }
 
 /** What stands in the way of approving it plainly, as the fresh read has it; for an earlier rejection, who, when and why. */
@@ -244,6 +308,7 @@ export default function SuggestionApproveModal({
   const [text, setText] = useState(suggestion.text ?? "");
   const [origin, setOrigin] = useState<DataOrigin | null>(suggestion.origin);
   const [transformation, setTransformation] = useState<LinkTransformation | null>(suggestion.transformation);
+  const [owner, setOwner] = useState<string | null>(suggestion.owner ? String(suggestion.owner.id) : null);
   const fresh = useQuery({
     queryKey: [SUGGESTIONS_KEY, "fresh", suggestion.id],
     queryFn: () => readFresh(suggestion),
@@ -257,15 +322,14 @@ export default function SuggestionApproveModal({
   const textEdit = editing && (suggestion.kind === "DESCRIPTION" || suggestion.kind === "ORIGIN_NOTE");
   const changes = {
     ...(textEdit && text !== suggestion.text ? { text } : {}),
-    ...(editing && suggestion.kind === "ORIGIN" && origin !== null && origin !== suggestion.origin ? { origin } : {}),
-    ...(editing && suggestion.kind === "LINK" && transformation !== null && transformation !== suggestion.transformation ? { transformation } : {}),
+    ...(editing ? changesOf(suggestion, { origin, transformation, owner }) : {}),
   };
   const edited = Object.keys(changes).length > 0;
   const live = fresh.data && !fresh.data.gone ? fresh.data : null;
   const row = live?.row ?? suggestion;
   // A person approves over what bulk approval skips, and an edit over an agent's value that is already so replaces what somebody typed.
   const force = canForce(row) || (row.condition === "ALREADY_SO" && edited);
-  const blocked = row.condition === "CLASSIFICATION_GONE" || (row.condition === "ASSET_REMOVED" && !canForce(row)) || row.condition === null;
+  const blocked = row.condition === "CLASSIFICATION_GONE" || row.condition === "OWNER_GONE" || (row.condition === "ASSET_REMOVED" && !canForce(row)) || row.condition === null;
   const blankText = textEdit && text.trim() === "";
 
   const approve = useMutation({
@@ -336,10 +400,12 @@ export default function SuggestionApproveModal({
                 onChange={(value) => setOrigin(DATA_ORIGINS.find((o) => o === value) ?? null)}
                 allowDeselect={false}
               />
+            ) : editing && suggestion.kind === "OWNER" ? (
+              <OwnerEditor suggestion={suggestion} value={owner} onChange={setOwner} />
             ) : editing && suggestion.kind === "LINK" ? (
               <>
                 <Block title={t("suggestions.approve.replacement")}>
-                  <Replacement row={suggestion} text={text} origin={origin} transformation={transformation} />
+                  <Replacement row={suggestion} text={text} origin={origin} transformation={transformation} owner={owner} />
                 </Block>
                 <Select
                   label={t("suggestions.approve.transformation")}
@@ -351,7 +417,7 @@ export default function SuggestionApproveModal({
               </>
             ) : (
               <Block title={t("suggestions.approve.replacement")}>
-                <Replacement row={suggestion} text={text} origin={origin} transformation={transformation} />
+                <Replacement row={suggestion} text={text} origin={origin} transformation={transformation} owner={owner} />
               </Block>
             )}
           </>

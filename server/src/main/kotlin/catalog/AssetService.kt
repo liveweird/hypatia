@@ -39,6 +39,10 @@ class AssetService(private val database: R2dbcDatabase) {
         }
     }
 
+    /** The kinds of the assets [ids] that exist and are not DELETED. */
+    suspend fun kindsOf(ids: Collection<UInt>): Map<UInt, AssetKind> =
+        suspendTransaction(database, readOnly = true) { assetRefs(ids).mapValues { it.value.kind } }
+
     /** Replaces the metadata of one asset; false when it already was as wanted. */
     suspend fun updateMetadata(id: UInt, wanted: AssetMetadata, revision: Long, actingUserId: UInt): Boolean =
         suspendTransaction(database) {

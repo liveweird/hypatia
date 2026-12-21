@@ -42,6 +42,7 @@ class MigrationChecksumTest {
         "V20__add_certificate_expiry_noticed.sql" to -1273894211,
         "V21__add_search_indexes.sql" to -1780529640,
         "V22__add_suggestion_mail.sql" to -1585968745,
+        "V23__add_owner_suggestions.sql" to -1252052126,
     )
 
     @Test

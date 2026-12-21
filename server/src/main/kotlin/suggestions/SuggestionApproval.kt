@@ -19,7 +19,10 @@ import ch.nokillswit.infra.db.textOrNull
  * Approving suggestions, in the caller's transaction (`SuggestionService` opens it): where an agent's text becomes confirmed metadata,
  * so the order is the point. Locks first, in the global order (`.claude/docs/persistence.md`): the databases of both ends of every row
  * `FOR SHARE`, the suggestion rows `FOR UPDATE` in id order (`lockPendingForDecision`), the asset rows `FOR NO KEY UPDATE` in id order,
- * the classifications `FOR SHARE` in id order, the rows of the links to remove `FOR UPDATE` in id order. Only THEN, in a statement of
+ * the classifications `FOR SHARE` in id order, the owners they set `FOR SHARE` in id order (last, as `changeMetadata` takes them: a
+ * deletion
+ * of an owner that came first is `OWNER_GONE`, one that comes later waits and then finds the owner in use), the rows of the links to
+ * remove `FOR UPDATE` in id order. Only THEN, in a statement of
  * its own, is the condition of every row read; a condition read earlier could be overtaken by a hand edit that commits while this
  * waits for the asset row. Then ONE `changeMetadata` call writes all that was ready (one history event per asset), the links are
  * removed and added (`SuggestionLinkApproval.kt`), and the rows are marked in the same transaction.
@@ -43,6 +46,7 @@ internal data class Ready(
     val text: String?,
     val origin: DataOrigin?,
     val classificationId: UInt?,
+    val ownerId: UInt?,
     val keyName: String,
     val clientId: UInt,
     val linkKind: LinkKind? = null,
@@ -52,7 +56,7 @@ internal data class Ready(
 )
 
 internal suspend fun readRows(ids: Collection<UInt>): List<Ready> = SqlText(
-    """SELECT sg.id, sg.asset_id, sg.kind, sg.action, sg.text_value, sg.origin, sg.classification_id, ic.name AS key_name,
+    """SELECT sg.id, sg.asset_id, sg.kind, sg.action, sg.text_value, sg.origin, sg.classification_id, sg.owner_id, ic.name AS key_name,
               sg.link_kind, sg.target_id, sg.transformation, sg.link_id, sg.client_id
          FROM suggestions sg JOIN integration_clients ic ON ic.id = sg.client_id WHERE ${soundSuggestion("sg")} AND sg.id = """,
 ).bindAnyId(ids).sql(" ORDER BY sg.id").rows { row ->
@@ -64,6 +68,7 @@ internal suspend fun readRows(ids: Collection<UInt>): List<Ready> = SqlText(
         text = row.textOrNull("text_value"),
         origin = row.textOrNull("origin")?.let(DataOrigin::valueOf),
         classificationId = row.idOrNull("classification_id"),
+        ownerId = row.idOrNull("owner_id"),
         keyName = row.text("key_name"),
         clientId = row.id("client_id"),
         linkKind = row.textOrNull("link_kind")?.let(LinkKind::valueOf),
@@ -82,7 +87,11 @@ internal suspend fun readRows(ids: Collection<UInt>): List<Ready> = SqlText(
 internal suspend fun judge(rows: List<Ready>): Map<UInt, SuggestionCondition> {
     if (rows.isEmpty()) return emptyMap()
     val metadata = rows.filter { it.kind != SuggestionKind.LINK }
-    lockAssetsAndClassifications(metadata.mapTo(HashSet()) { it.assetId }, metadata.mapNotNullTo(HashSet()) { it.classificationId })
+    lockAssetsAndClassifications(
+        metadata.mapTo(HashSet()) { it.assetId },
+        metadata.mapNotNullTo(HashSet()) { it.classificationId },
+        metadata.mapNotNullTo(HashSet()) { it.ownerId },
+    )
     lockLinkRows(rows.mapNotNullTo(HashSet()) { it.linkId })
     return SqlText("SELECT sg.id, $SUGGESTION_CONDITION AS suggestion_condition FROM assets a $SUGGESTION_JOINS WHERE sg.id = ")
         .bindAnyId(rows.map { it.id }).rows { it.id("id") to SuggestionCondition.valueOf(it.text("suggestion_condition")) }.toMap()
@@ -116,6 +125,7 @@ private fun AssetMetadata.with(row: Ready): AssetMetadata = when (row.kind) {
     SuggestionKind.DESCRIPTION -> copy(description = row.text)
     SuggestionKind.ORIGIN -> copy(origin = row.origin)
     SuggestionKind.ORIGIN_NOTE -> copy(originNote = row.text)
+    SuggestionKind.OWNER -> copy(ownerId = row.ownerId)
     SuggestionKind.CLASSIFICATION, SuggestionKind.LINK -> error("${row.kind} is not a text or an origin")
 }
 
@@ -154,6 +164,7 @@ internal fun SuggestionCondition.skipReason(): SuggestionSkipReason? = when (thi
     SuggestionCondition.OK, SuggestionCondition.ALREADY_SO -> null
     SuggestionCondition.ASSET_REMOVED -> SuggestionSkipReason.ASSET_REMOVED
     SuggestionCondition.CLASSIFICATION_GONE -> SuggestionSkipReason.CLASSIFICATION_GONE
+    SuggestionCondition.OWNER_GONE -> SuggestionSkipReason.OWNER_GONE
     SuggestionCondition.CHANGED_SINCE -> SuggestionSkipReason.CHANGED_SINCE
     SuggestionCondition.REJECTED_BEFORE -> SuggestionSkipReason.REJECTED_BEFORE
     SuggestionCondition.RIVAL -> SuggestionSkipReason.RIVAL
