@@ -17,6 +17,24 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.9.0",
+    date: "2026-12-21",
+    en: `- **Decide everything the filters find.** On the Suggestions page, "Decide all found" approves or rejects every suggestion the filters on screen find, up to 2,000 at a time. A dialog first counts them and says how many need a closer look, which an approval leaves waiting, and how many long texts nobody has opened. You can stop a long run between batches.
+- **Suggestions on the lists.** Tables and Columns mark what agents have suggested something about with a badge such as "3 suggested", which leads to exactly those suggestions. A new filter shows only what has suggestions waiting. What was suggested still appears only on the Suggestions page and on the page of the asset itself.
+- **An email that says what waits.** Switch it on for yourself at the bottom of the Suggestions page; it is off until you do. It comes at most once a day, only when something new has been waiting for an hour, and gives numbers per database, never the suggested text.
+- **From a key to its suggestions.** Every integration key, revoked ones included, now links to the suggestions it left waiting.
+
+**Before you update**
+- Take a backup of the database first. The update adds the email choice to the accounts, which takes a moment only.`,
+    pl: `- **Rozstrzyganie wszystkiego, co znajdą filtry.** Na stronie Propozycje przycisk „Rozstrzygnij wszystkie znalezione” zatwierdza lub odrzuca każdą propozycję, którą znajdują filtry na ekranie, najwyżej 2000 naraz. Okno najpierw je liczy i mówi, ile wymaga uważniejszego spojrzenia (te po zatwierdzeniu nadal czekają) oraz ilu długich tekstów nikt nie otworzył. Długie uruchomienie można zatrzymać między partiami.
+- **Propozycje na listach.** Tabele i Kolumny oznaczają to, o czym agenci coś zaproponowali, plakietką z liczbą propozycji, która prowadzi dokładnie do nich. Nowy filtr pokazuje tylko to, na co czekają propozycje. Ich treść nadal widać wyłącznie na stronie Propozycje i na stronie samego zasobu.
+- **E-mail o tym, co czeka.** Włączasz go dla siebie na dole strony Propozycje; do tego czasu jest wyłączony. Przychodzi najwyżej raz na dobę, tylko gdy coś nowego czeka od godziny, i podaje liczby dla poszczególnych baz danych, nigdy treść propozycji.
+- **Od klucza do jego propozycji.** Każdy klucz integracyjny, także unieważniony, prowadzi teraz do propozycji, które po nim czekają.
+
+**Przed aktualizacją**
+- Najpierw zrób kopię zapasową bazy danych. Aktualizacja dodaje do kont wybór dotyczący e-maila, co trwa tylko chwilę.`,
+  },
+  {
     version: "0.8.0",
     date: "2026-12-18",
     en: `- **The certificate a server presents.** Testing a connection now shows the certificates the server sent, who they were issued to, who issued them and when they run out. When the test failed because of a certificate, "Trust this certificate" opens the connection form with that certificate filled in; nothing changes until you save.
