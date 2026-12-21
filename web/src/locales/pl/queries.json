@@ -75,7 +75,8 @@
     "sameNameOtherType": "Kolumny o tej samej nazwie, ale innym typie",
     "tablesWithoutKey": "Tabele bez klucza głównego",
     "undescribed": "Tabele bez opisu",
-    "unowned": "Tabele, za które nikt nie odpowiada"
+    "unowned": "Tabele, za które nikt nie odpowiada",
+    "usedByService": "Tabele, których używa usługa z Toadie"
   },
   "builder": {
     "open": "Zbuduj zapytanie",
@@ -145,6 +146,8 @@
       "ownClassifications": "Własne klasyfikacje",
       "owner": "Właściciel (własny lub odziedziczony)",
       "ownOwner": "Własny właściciel",
+      "toadieSameAs": "To samo co (w Toadie)",
+      "toadieUsedBy": "Używane przez (w Toadie)",
       "engine": "Silnik",
       "database": "Baza danych",
       "schema": "Schemat",

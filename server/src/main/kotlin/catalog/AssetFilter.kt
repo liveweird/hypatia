@@ -35,6 +35,7 @@ data class AssetFilter(
     val linked: LinkKind? = null,
     val dataType: String? = null,
     val hasWaitingSuggestions: Boolean? = null,
+    val toadieReference: ToadieLinkFilter? = null,
 )
 
 /** As many owner keys as an asset has classifications: more is a request that was not thought through. */
@@ -61,6 +62,7 @@ fun Parameters.assetFilter(kind: AssetKind): AssetFilter {
         origin = optionalEnum<DataOrigin>("origin"),
         described = optionalBoolean("described"),
         tableType = optionalEnum<TableType>("tableType"),
+        toadieReference = optionalEnum<ToadieLinkFilter>("toadieReference"),
     )
 }
 
@@ -113,6 +115,7 @@ fun AssetFilter.conditions(a: String): List<SqlText> = buildList {
     origin?.let { add(originCondition(a, it)) }
     described?.let { add(SqlText(if (it) "${description(a)} IS NOT NULL" else "${description(a)} IS NULL")) }
     linked?.let { add(linkedCondition(a, kind, it)) }
+    toadieReference?.let { add(toadieCondition(a, it)) }
     hasWaitingSuggestions?.let { add(waitingSuggestions(a, kind, it)) }
 }
 

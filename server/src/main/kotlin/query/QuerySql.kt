@@ -8,6 +8,7 @@ import ch.nokillswit.catalog.classified
 import ch.nokillswit.catalog.inSoundDatabase
 import ch.nokillswit.catalog.linkEndsSound
 import ch.nokillswit.catalog.ownClassified
+import ch.nokillswit.catalog.toadieReferenced
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.joined
 import kotlinx.serialization.json.JsonArray
@@ -185,7 +186,12 @@ private fun SqlText.value(literal: Literal): SqlText {
 
 private fun BoundBlock.membership(expr: Expr.In): SqlText {
     val right = expr.right
-    if (right is Operand.Property) return anyItem(right) { it.sql(" = ").add(operand(expr.left)) }
+    if (right is Operand.Property) {
+        return anyItem(right) { item, folded ->
+            if (folded) SqlText("LOWER(").add(item).sql(") = LOWER(").add(operand(expr.left)).sql(")")
+            else item.sql(" = ").add(operand(expr.left))
+        }
+    }
     val items = ((right as Operand.Value).literal.value as JsonArray).map { it as JsonPrimitive }
     return when {
         items.isEmpty() -> SqlText("FALSE")
@@ -194,13 +200,17 @@ private fun BoundBlock.membership(expr: Expr.In): SqlText {
     }
 }
 
-/** Whether [matching] is true of any item of [list]. */
-private fun BoundBlock.anyItem(list: Operand.Property, matching: (item: SqlText) -> SqlText): SqlText {
+/**
+ * Whether [matching] is true of any item of [list]: given the item's text and whether the list ignores case (the references to
+ * Toadie do, as the catalog's own comparison of them does: `LOWER` in PostgreSQL), which [matching] has to honour.
+ */
+private fun BoundBlock.anyItem(list: Operand.Property, matching: (item: SqlText, folded: Boolean) -> SqlText): SqlText {
     val (alias, property) = propertyOf(list)
-    fun ofKey() = matching(SqlText("c.key"))
+    fun ofKey() = matching(SqlText("c.key"), false)
     return when {
+        property.toadie != null -> toadieReferenced(alias, property.toadie) { matching(it, true) }
         property.items != null ->
-            SqlText("EXISTS (SELECT 1 FROM ${property.items(alias)} WHERE ").add(matching(SqlText("v.item"))).sql(")")
+            SqlText("EXISTS (SELECT 1 FROM ${property.items(alias)} WHERE ").add(matching(SqlText("v.item"), false)).sql(")")
         property.name == OWN_CLASSIFICATIONS -> SqlText("$alias.id IN (").add(ownClassified(::ofKey)).sql(")")
         else -> classified(alias, ::ofKey)
     }
@@ -210,7 +220,7 @@ private fun BoundBlock.anyItem(list: Operand.Property, matching: (item: SqlText)
 private fun BoundBlock.nullCondition(expr: Expr.IsNull): SqlText {
     val operand = expr.operand as Operand.Property
     if (propertyOf(operand).second.type == PropertyType.LIST) {
-        val any = anyItem(operand) { SqlText("TRUE") }
+        val any = anyItem(operand) { _, _ -> SqlText("TRUE") }
         return if (expr.negated) any else SqlText("NOT (").add(any).sql(")")
     }
     return operand(operand).sql(if (expr.negated) " IS NOT NULL" else " IS NULL")
@@ -219,20 +229,24 @@ private fun BoundBlock.nullCondition(expr: Expr.IsNull): SqlText {
 private fun BoundBlock.stringCondition(expr: Expr.StringOp): SqlText {
     val left = expr.left
     if (left is Operand.Property && propertyOf(left).second.type == PropertyType.LIST) {
-        return anyItem(left) { matches(it, expr) }
+        return anyItem(left) { item, folded -> matches(item, expr, folded) }
     }
-    return matches(operand(left), expr)
+    return matches(operand(left), expr, folded = false)
 }
 
-private fun BoundBlock.matches(text: SqlText, expr: Expr.StringOp): SqlText {
+private fun BoundBlock.matches(text: SqlText, expr: Expr.StringOp, folded: Boolean): SqlText {
     fun part() = operand(expr.right)
+    // Without case: both sides through LOWER, in PostgreSQL. A regular expression is not lowered (that would change `\D` into `\d`):
+    // it is matched by the operator that ignores case.
+    fun lowered(inner: SqlText) = if (folded) SqlText("LOWER(").add(inner).sql(")") else inner
     return when (expr.op) {
-        StringOperator.CONTAINS -> SqlText("strpos(").add(text).sql(", ").add(part()).sql(") > 0")
-        StringOperator.STARTS_WITH -> SqlText("starts_with(").add(text).sql(", ").add(part()).sql(")")
-        StringOperator.ENDS_WITH -> SqlText("right(").add(text).sql(", length(").add(part()).sql(")) = ").add(part())
+        StringOperator.CONTAINS -> SqlText("strpos(").add(lowered(text)).sql(", ").add(lowered(part())).sql(") > 0")
+        StringOperator.STARTS_WITH -> SqlText("starts_with(").add(lowered(text)).sql(", ").add(lowered(part())).sql(")")
+        StringOperator.ENDS_WITH ->
+            SqlText("right(").add(lowered(text)).sql(", length(").add(lowered(part())).sql(")) = ").add(lowered(part()))
         StringOperator.MATCHES -> {
             val regex = RegexPattern.of(expr)
-            text.sql(regex.operator).bind(regex.pattern)
+            text.sql(if (folded) " ~* " else regex.operator).bind(regex.pattern)
         }
     }
 }

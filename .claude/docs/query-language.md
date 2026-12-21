@@ -35,7 +35,17 @@ comparison = operand (= <> < <= > >= =~ CONTAINS "STARTS WITH" "ENDS WITH" IN) o
 - `classifications` holds the effective keys, `ownClassifications` the asset's own, `allowedValues` what an enumeration
   allows (of a long one, only the part that is kept). On a list, `'x' IN list` asks for one, a text operator
   asks whether any item fits, and `IS NULL` whether it is empty.
-- Text comparison is exact. `=~` matches the whole text with a PostgreSQL regular expression; a leading `(?i)` ignores case.
+- `toadieSameAs` and `toadieUsedBy` hold the references to Toadie in effect (the asset's own and those of its table, schema and database,
+  as the card on its page shows them: [catalog-model.md](catalog-model.md) "References to Toadie"). An item is `blueprint`, one space and
+  `identifier`, as in `'service checkout' IN t.toadieUsedBy`: an entity is two values, an identifier may hold a slash, and neither value can
+  hold a space, so no other joining text is unambiguous. **Every comparison of these two lists ignores case**, as the catalog compares a
+  reference, but by two folds: `IN`, `CONTAINS`, `STARTS WITH` and `ENDS WITH` through `LOWER` in PostgreSQL on both sides (never a fold in
+  Kotlin), and `=~` (which needs no `(?i)`) through the regular expression engine's own, the operator `~*`. They differ for a few letters
+  (a capital `İ`, a final `ς`), so a pattern may match what `IN` does not and the other way round. They are compared with a text written
+  out in quotes (or a list of them), never with another property (`c.name IN c.toadieUsedBy` is a `TYPE_MISMATCH`): an item is
+  `blueprint identifier`, so no property equals or contains it. The rest behaves as the lists of classifications: `IS NULL` is empty, a text operator asks whether any item fits, and the
+  items are open (no `UNKNOWN_VALUE`). An agent may use them in `run_query`; the answer is assets, never the references.
+- Text comparison is exact (except on the two lists above). `=~` matches the whole text with a PostgreSQL regular expression; a leading `(?i)` ignores case.
 - **Table-level links**: between two tables, `REFERENCES`, `DERIVED_FROM` and `DUPLICATES` mean the table's own link or any of its
   columns'. With a table at one end and a column at the other, the table stands for its own columns: `(t:Table)-[:REFERENCES]->(c:Column)`
   finds the tables with a foreign key to `c`.

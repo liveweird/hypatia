@@ -117,7 +117,7 @@ class QueryExamplesTest {
         DenseCatalog.ensure(seededClient("examples-admin", UserRole.ADMIN))
         val vocabulary: QueryVocabularyResponse = client.get("/api/v1/query/vocabulary").body()
 
-        assertEquals(9, vocabulary.examples.size)
+        assertEquals(10, vocabulary.examples.size)
         assertEquals(vocabulary.examples.size, vocabulary.examples.map { it.key }.toSet().size, "every example has a key of its own")
         for (example in vocabulary.examples) {
             val check = client.checkQuery(example.query)

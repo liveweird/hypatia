@@ -358,7 +358,10 @@ internal class QueryBinder(private val classificationKeys: List<String>, private
                 report(QueryCode.TYPE_MISMATCH, expr.right.span, "IN needs a list on its right: ['a', 'b'] or a list property")
             left.type == PropertyType.LIST || left.type == PropertyType.BOOLEAN || left.type == null ->
                 report(QueryCode.TYPE_MISMATCH, expr.left.span, "IN looks for one text or number")
-            list == null -> checkMember(expr.left, left, right.property)
+            list == null -> {
+                checkMember(expr.left, left, right.property)
+                if (right.property?.toadie != null) checkWrittenOut(expr.left)
+            }
             else -> list.forEach { item ->
                 val type = typeOf(item)
                 if (type != left.type) reportTypes(expr.right.span, left.type, type) else checkValue(left.property, item, expr.right.span)
@@ -369,7 +372,7 @@ internal class QueryBinder(private val classificationKeys: List<String>, private
     /** `'gdpr' IN c.classifications`: a key no classification has is a typo, not an empty answer. The items of other lists are open. */
     private fun checkMember(operand: Operand, typed: Typed, list: QueryProperty?) {
         if (typed.type != PropertyType.STRING) return reportTypes(operand.span, PropertyType.STRING, typed.type)
-        if (list?.items != null) return
+        if (list?.items != null || list?.toadie != null) return
         val key = ((operand as? Operand.Value)?.literal?.value as? JsonPrimitive)?.content ?: return
         if (key !in classificationKeys) {
             report(QueryCode.UNKNOWN_VALUE, operand.span, "There is no classification '$key'${didYouMean(key, classificationKeys)}")
@@ -387,8 +390,22 @@ internal class QueryBinder(private val classificationKeys: List<String>, private
                     operand === expr.left && operand is Operand.Property && typed.type == PropertyType.LIST
             }
             .forEach { (operand, typed) -> reportTypes(operand.span, PropertyType.STRING, typed.type) }
+        if (left.property?.toadie != null && expr.op != StringOperator.MATCHES) checkWrittenOut(expr.right)
         if (expr.op == StringOperator.MATCHES && expr.right !is Operand.Value) {
             report(QueryCode.TYPE_MISMATCH, expr.right.span, "=~ needs its pattern written out, in quotes")
+        }
+    }
+
+    /**
+     * Against the references to Toadie only a text written out is compared: an item is `blueprint identifier`, so no other property
+     * could equal or contain it, and a property on the other side would be read once for every asset (`toadie` lists are hashed once).
+     */
+    private fun checkWrittenOut(other: Operand) {
+        if (other is Operand.Property) {
+            report(
+                QueryCode.TYPE_MISMATCH, other.span,
+                "A reference to Toadie is compared with a text written out in quotes ('blueprint identifier'), not with a property",
+            )
         }
     }
 

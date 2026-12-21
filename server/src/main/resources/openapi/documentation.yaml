@@ -377,6 +377,7 @@ paths:
         - $ref: '#/components/parameters/DescribedFilter'
         - $ref: '#/components/parameters/TableTypeFilter'
         - $ref: '#/components/parameters/LinkedFilter'
+        - $ref: '#/components/parameters/ToadieReferenceFilter'
         - name: dataType
           in: query
           schema: { type: string, maxLength: 200 }
@@ -1000,6 +1001,7 @@ paths:
         - $ref: '#/components/parameters/OriginFilter'
         - $ref: '#/components/parameters/DescribedFilter'
         - $ref: '#/components/parameters/TableTypeFilter'
+        - $ref: '#/components/parameters/ToadieReferenceFilter'
       responses:
         '200':
           description: Nodes and edges
@@ -2501,6 +2503,15 @@ components:
       in: query
       schema: { $ref: '#/components/schemas/LinkKind' }
       description: Only assets with a link of this kind, in either direction; a table also through its columns.
+    ToadieReferenceFilter:
+      name: toadieReference
+      in: query
+      schema: { $ref: '#/components/schemas/ToadieLinkFilter' }
+      description: |
+        Only assets by their references to Toadie in effect: `ANY` has one, `SAME` and `USED_BY` have one of that kind, `NONE` has
+        none. In effect is what the asset's page shows: its own and those of its table, schema and database, so a reference on a
+        database or schema counts for everything below it, and nothing below counts for what is above (a column cannot have one).
+        An asset that is gone from its database is judged the same way.
     CatalogQuery:
       name: query
       in: query
@@ -3276,6 +3287,12 @@ components:
         page: { type: integer }
         pageSize: { type: integer }
         total: { type: integer, format: int64 }
+    ToadieLinkFilter:
+      type: string
+      description: |
+        What the `toadieReference` filter asks: `ANY` reference in effect, one of the kind `SAME` or `USED_BY`, or `NONE`
+        (no reference of either kind, own or from above).
+      enum: [ANY, SAME, USED_BY, NONE]
     ToadieReferenceKind:
       type: string
       description: |

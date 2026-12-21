@@ -32,7 +32,7 @@ same messages.
 
 | Endpoint | Sortable (default) | Filters |
 |---|---|---|
-| `GET /api/v1/assets` | `path` (default), `id`, `name`, `position`, `rowEstimate`, `dataType`, `byteLength`, `annotatedAt` | `kind` (default `TABLE`), `state` (`ACTIVE` default or `REMOVED`), `q`, `databaseId`, `schemaId`, `tableId`, `parentId`, `classification` (repeatable, any-of), `unclassified`, `owner` (repeatable, any-of), `unowned`, `origin`, `described`, `tableType`, `linked`, `dataType`, `hasWaitingSuggestions` (tables and columns only, `400` for another kind; the list's one question about suggestions: [catalog-model.md](catalog-model.md) "Suggestions") |
+| `GET /api/v1/assets` | `path` (default), `id`, `name`, `position`, `rowEstimate`, `dataType`, `byteLength`, `annotatedAt` | `kind` (default `TABLE`), `state` (`ACTIVE` default or `REMOVED`), `q`, `databaseId`, `schemaId`, `tableId`, `parentId`, `classification` (repeatable, any-of), `unclassified`, `owner` (repeatable, any-of), `unowned`, `origin`, `described`, `tableType`, `linked`, `toadieReference` (`ANY`, `SAME`, `USED_BY` or `NONE`: the references to Toadie in effect, own or from above; shared with the graph, `400` for another value), `dataType`, `hasWaitingSuggestions` (tables and columns only, `400` for another kind; the list's one question about suggestions: [catalog-model.md](catalog-model.md) "Suggestions") |
 | `GET /api/v1/databases` | `id`, `name` (default), `engine` | `q` (name), `engine` |
 | `GET /api/v1/databases/{id}/sync-runs` | `id` (default, descending) | none |
 | `GET /api/v1/assets/{id}/events` | `id`, `timestamp` (default, newest first with a descending `id` tiebreaker) | none |
@@ -46,10 +46,10 @@ same messages.
 | `POST /api/v1/query` | none; always by path | `page` and `pageSize` travel in the request body |
 
 The asset filters are shared with the graph (`AssetFilter.kt`), except `hasWaitingSuggestions`, which only the list reads: the list and `GET /api/v1/graph` read the same
-`q`, `databaseId`, `schemaId`, `classification`, `unclassified`, `owner`, `unowned`, `origin`, `described` and `tableType` parameters, and the graph's
+`q`, `databaseId`, `schemaId`, `classification`, `unclassified`, `owner`, `unowned`, `origin`, `described`, `tableType` and `toadieReference` parameters, and the graph's
 nodes are the rows the list would return for them. A classification filter matches an asset that carries the classification itself
 or inherits it from its table, schema or database, or, for a table, through one of its columns (`classified()`); `origin` matches
-likewise through a table's columns; `owner` and `unowned` judge the owner in effect (`ownedBy()`: a column has its table's). Which of these facts exist and what they mean is in [catalog-model.md](catalog-model.md).
+likewise through a table's columns; `owner` and `unowned` judge the owner in effect (`ownedBy()`: a column has its table's); `toadieReference` judges the references to Toadie in effect (`toadieReferenced()`: the asset's own and those above it, nothing below). Which of these facts exist and what they mean is in [catalog-model.md](catalog-model.md).
 
 Unpaged on purpose: `GET /api/v1/classifications` and `GET /api/v1/owners` (short curated registries, at most 100 and 500), `GET /api/v1/assets/{id}/links`, `GET /api/v1/assets/{id}/toadie-references` (at most 50 of its own and 50 from each level above: 150), `GET /api/v1/assets/{id}/duplicate-candidates` (at most 50), `GET /api/v1/graph`
 (at most `MAX_GRAPH_NODES` nodes, depth at most `MAX_GRAPH_DEPTH`, and a `truncated` flag), `GET /api/v1/overview`, `GET /api/v1/query/vocabulary`. A new unpaged list states

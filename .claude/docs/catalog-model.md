@@ -31,7 +31,7 @@ outer whitespace is written in double quotes (`catalog/AssetPath.kt`).
 | comment in the database, row estimate | classifications |
 | keys and indexes (`table_keys`) | links with provenance USER or AGENT |
 | links with provenance DATABASE | owner of a database, schema or table (people only: no agent tool sets one) |
-| references to entities of Toadie on a database, schema or table (people only: no agent tool sets or reads one yet) |
+| references to entities of Toadie on a database, schema or table (people only: no agent tool sets or shows one; an agent's `run_query` may ask for them, read only) |
 
 The database's comment (`db_comment`) and the description are separate on purpose: the first follows the database, the second survives it.
 
@@ -465,7 +465,17 @@ always two separate values, never one `blueprint/identifier` string.
   every one of them. (An entity called `.` or `..` has no such address: a browser folds the path before anybody sees it.) It is pinned on the route in `web/src/App.tsx`, described in `web/CLAUDE.md` "The page Toadie opens" and guarded by
   `e2e/tests/toadie-entity.spec.ts`.
 - **Code:** `catalog/ToadieReferences.kt` (the contract's shapes and validation), `ToadieReferenceService.kt`, `ToadieReferenceRoutes.kt`.
-  Agents see nothing of them, and no list, graph or query filters by them.
+- **In effect, and finding by them.** What the card shows is what a reference to Toadie is **in effect** for an asset: its own and those of its
+  table, schema and database (they add up; nothing below counts, and a column has none of its own). The list and the graph filter by it with
+  `toadieReference` (`ANY`, `SAME`, `USED_BY`, or `NONE`: nothing in effect, own or above), and the query language reads it as the two lists
+  `toadieSameAs` and `toadieUsedBy` of a database, schema, table and column (each item `blueprint`, one space, `identifier`: neither can
+  hold a space, and an identifier can hold a slash, so a text joined by anything else would be ambiguous; both compare without case, as
+  everything else about a reference does). One definition in SQL, `toadieReferenced` (`catalog/ToadieReferenceConditions.kt`), in the
+  hashed form of `classified`: the ids that carry a reference are fetched once and the assets are tested against them (measured with
+  200,000 columns and 4,800 references: the page and the count of every value, also `NONE`, in 15 to 130 ms, the graph in 10 to 30 ms, no new
+  index). A reference stays on an asset that left its database, so a REMOVED table is found by its own and its schema's. Agents see nothing
+  of a reference in a tool's answer and no key can write one (the route is a person's); they may use the two lists in `run_query`, which
+  returns assets and never the references themselves.
 
 ## A damaged row
 

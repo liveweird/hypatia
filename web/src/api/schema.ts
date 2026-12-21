@@ -2390,6 +2390,12 @@ export interface components {
             total: number;
         };
         /**
+         * @description What the `toadieReference` filter asks: `ANY` reference in effect, one of the kind `SAME` or `USED_BY`, or `NONE`
+         *     (no reference of either kind, own or from above).
+         * @enum {string}
+         */
+        ToadieLinkFilter: "ANY" | "SAME" | "USED_BY" | "NONE";
+        /**
          * @description `SAME`: the database, schema or table is that entity (a database is usually Toadie's `resource`, a table its `dataset`).
          *     `USED_BY`: that entity uses it, said here where Toadie has no entity of its own for what is used.
          * @enum {string}
@@ -3545,6 +3551,13 @@ export interface components {
         TableTypeFilter: components["schemas"]["TableType"];
         /** @description Only assets with a link of this kind, in either direction; a table also through its columns. */
         LinkedFilter: components["schemas"]["LinkKind"];
+        /**
+         * @description Only assets by their references to Toadie in effect: `ANY` has one, `SAME` and `USED_BY` have one of that kind, `NONE` has
+         *     none. In effect is what the asset's page shows: its own and those of its table, schema and database, so a reference on a
+         *     database or schema counts for everything below it, and nothing below counts for what is above (a column cannot have one).
+         *     An asset that is gone from its database is judged the same way.
+         */
+        ToadieReferenceFilter: components["schemas"]["ToadieLinkFilter"];
         /** @description A catalog query; only what it returns is shown (a column by its table at level `TABLE`). */
         CatalogQuery: string;
     };
@@ -3937,6 +3950,13 @@ export interface operations {
                 tableType?: components["parameters"]["TableTypeFilter"];
                 /** @description Only assets with a link of this kind, in either direction; a table also through its columns. */
                 linked?: components["parameters"]["LinkedFilter"];
+                /**
+                 * @description Only assets by their references to Toadie in effect: `ANY` has one, `SAME` and `USED_BY` have one of that kind, `NONE` has
+                 *     none. In effect is what the asset's page shows: its own and those of its table, schema and database, so a reference on a
+                 *     database or schema counts for everything below it, and nothing below counts for what is above (a column cannot have one).
+                 *     An asset that is gone from its database is judged the same way.
+                 */
+                toadieReference?: components["parameters"]["ToadieReferenceFilter"];
                 /** @description Columns only, case-insensitive substring of the data type. */
                 dataType?: string;
                 /**
@@ -4760,6 +4780,13 @@ export interface operations {
                 /** @description Whether the asset has a description (Hypatia's own, or a comment in the database). */
                 described?: components["parameters"]["DescribedFilter"];
                 tableType?: components["parameters"]["TableTypeFilter"];
+                /**
+                 * @description Only assets by their references to Toadie in effect: `ANY` has one, `SAME` and `USED_BY` have one of that kind, `NONE` has
+                 *     none. In effect is what the asset's page shows: its own and those of its table, schema and database, so a reference on a
+                 *     database or schema counts for everything below it, and nothing below counts for what is above (a column cannot have one).
+                 *     An asset that is gone from its database is judged the same way.
+                 */
+                toadieReference?: components["parameters"]["ToadieReferenceFilter"];
             };
             header?: never;
             path?: never;

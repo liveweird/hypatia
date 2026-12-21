@@ -75,7 +75,8 @@
     "sameNameOtherType": "Columns with the same name but another type",
     "tablesWithoutKey": "Tables without a primary key",
     "undescribed": "Tables without a description",
-    "unowned": "Tables nobody answers for"
+    "unowned": "Tables nobody answers for",
+    "usedByService": "Tables that a service of Toadie uses"
   },
   "builder": {
     "open": "Build a query",
@@ -145,6 +146,8 @@
       "ownClassifications": "Classifications of its own",
       "owner": "Owner (own or inherited)",
       "ownOwner": "Owner of its own",
+      "toadieSameAs": "Same as (in Toadie)",
+      "toadieUsedBy": "Used by (in Toadie)",
       "engine": "Engine",
       "database": "Database",
       "schema": "Schema",

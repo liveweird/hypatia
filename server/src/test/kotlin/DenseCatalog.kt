@@ -6,8 +6,11 @@ import ch.nokillswit.catalog.KeyKind
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.TableType
+import ch.nokillswit.catalog.ToadieReferenceKind
+import ch.nokillswit.catalog.ToadieReferenceRequest
 import ch.nokillswit.connectors.TableName
 import io.ktor.client.HttpClient
+import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -172,6 +175,11 @@ class DenseCatalog private constructor(val d: String, val w: String, val ids: Ma
         admin.annotate(id("@D.public.orders.total"), listOf("confidential"), origin = DataOrigin.CALCULATED)
         admin.annotate(id("@D.public.orders.status"), origin = DataOrigin.MANUAL_INPUT)
         admin.annotate(id("@D.audit"), listOf("restricted"))
+        val checkout = admin.postJson(
+            "/api/v1/assets/${id("@D.public.orders")}/toadie-references",
+            ToadieReferenceRequest(ToadieReferenceKind.USED_BY, "service", "checkout"),
+        )
+        check(checkout.status == HttpStatusCode.Created) { "the dense catalog's reference was refused: ${checkout.status}" }
     }
 
     private suspend fun linkAll(person: HttpClient) {

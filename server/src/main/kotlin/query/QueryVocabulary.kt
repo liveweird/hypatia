@@ -7,6 +7,7 @@ import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.TableType
+import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.catalog.ownerInEffect
 
 /*
@@ -17,7 +18,9 @@ import ch.nokillswit.catalog.ownerInEffect
 /**
  * [sql] reads the property from the row the alias names. [values] are the only ones it can have, when they are few and fixed. [items]
  * is for a list that is not one of classifications: the rows to look through, each with its text in `v.item`. [ofOwners] is a text
- * that holds the key of an owner: the keys are the live ones, as a classification's, and not a fixed vocabulary.
+ * that holds the key of an owner: the keys are the live ones, as a classification's, and not a fixed vocabulary. [toadie] is a list of
+ * the references to Toadie in effect (`catalog/ToadieReferenceConditions.kt`) of that kind, each item `blueprint identifier`, which
+ * every comparison reads without case; its items are open, like the ones of [items].
  */
 internal class QueryProperty(
     val name: String,
@@ -26,6 +29,7 @@ internal class QueryProperty(
     val values: List<String>? = null,
     val items: ((alias: String) -> String)? = null,
     val ofOwners: Boolean = false,
+    val toadie: ToadieReferenceKind? = null,
     val sql: (alias: String) -> String,
 )
 
@@ -54,6 +58,10 @@ internal const val OWN_CLASSIFICATIONS = "ownClassifications"
 /** The owner in effect: the asset's own, else the nearest above it. */
 private const val OWNER = "owner"
 
+/** The references to Toadie in effect: `SAME` ("is") and `USED_BY`. */
+internal const val TOADIE_SAME_AS = "toadieSameAs"
+internal const val TOADIE_USED_BY = "toadieUsedBy"
+
 /** The owner of the asset itself. */
 internal const val OWN_OWNER = "ownOwner"
 
@@ -65,6 +73,9 @@ private val OWN_OWNER_PROPERTY = QueryProperty(
 private fun classificationList(name: String, description: String) = QueryProperty(name, PropertyType.LIST, description) {
     error("A list is read through its IN condition")
 }
+
+private fun toadieList(name: String, kind: ToadieReferenceKind, description: String) =
+    QueryProperty(name, PropertyType.LIST, description, toadie = kind) { error("A list is read through its IN condition") }
 
 private val EVERY_ASSET = listOf(
     number("id", "Hypatia's own number of the asset.") { "$it.id" },
@@ -84,6 +95,16 @@ private val EVERY_ASSET = listOf(
         OWNER, PropertyType.STRING, "Key of the owner in effect: the asset's own, else the nearest above it. A column has its table's.",
         ofOwners = true,
     ) { "(SELECT o.key FROM owners o WHERE o.id = ${ownerInEffect(it)})" },
+    toadieList(
+        TOADIE_SAME_AS, ToadieReferenceKind.SAME,
+        "The entities of Toadie it is said to be the same as, its table's, schema's and database's too: each is its blueprint, a space " +
+            "and its identifier, as in 'resource orders-db'. Every comparison ignores case.",
+    ),
+    toadieList(
+        TOADIE_USED_BY, ToadieReferenceKind.USED_BY,
+        "The entities of Toadie that are said to use it, its table's, schema's and database's too: each is its blueprint, a space " +
+            "and its identifier, as in 'service checkout'. Every comparison ignores case.",
+    ),
 )
 private val ENGINE =
     text("engine", "Database engine.", names<DatabaseEngine>()) { "(SELECT b.engine FROM databases b WHERE b.id = $it.database_id)" }
@@ -152,7 +173,7 @@ internal fun property(kinds: Set<AssetKind>, name: String): QueryProperty? {
     val property = having.firstOrNull()?.let(PROPERTIES::getValue)?.first { it.name == name } ?: return null
     if (having.size == kinds.size) return property
     return QueryProperty(
-        property.name, property.type, property.description, property.values, property.items, property.ofOwners,
+        property.name, property.type, property.description, property.values, property.items, property.ofOwners, property.toadie,
     ) { alias ->
         "CASE WHEN $alias.kind IN (${having.joinToString { "'$it'" }}) THEN ${property.sql(alias)} END"
     }
@@ -209,6 +230,7 @@ internal val EXAMPLES: List<QueryExample> = listOf(
         "MATCH (s:Schema)-[:HAS]->(t:Table)\nWHERE s.name = 'public' AND t.description IS NULL\nRETURN t\nLIMIT 100",
     ),
     QueryExample("unowned", "MATCH (t:Table)\nWHERE t.owner IS NULL\nRETURN t"),
+    QueryExample("usedByService", "MATCH (t:Table)\nWHERE 'service checkout' IN t.toadieUsedBy\nRETURN t"),
 )
 
 private fun QueryProperty.toResponse(classificationKeys: List<String>, ownerKeys: List<String>?) = QueryPropertyResponse(
@@ -216,7 +238,7 @@ private fun QueryProperty.toResponse(classificationKeys: List<String>, ownerKeys
     type,
     description,
     when {
-        type == PropertyType.LIST && items == null -> classificationKeys
+        type == PropertyType.LIST && items == null && toadie == null -> classificationKeys
         ofOwners -> ownerKeys
         else -> values
     },
