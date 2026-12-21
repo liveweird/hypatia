@@ -15,7 +15,7 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 - [new] **Redis Cluster and Sentinel.** The connector reads one standalone server and says so when `INFO` reports another mode. A cluster
   needs `SCAN` on every primary and follows `MOVED`.
-- [new] **Redis without a password.** The connector needs one, because `AUTH` is the only thing that gets the connection checked. A Redis
+- [next] **Redis without a password.** The connector needs one, because `AUTH` is the only thing that gets the connection checked. A Redis
   on a private network with no `requirepass` cannot be catalogued yet.
 - [new] **Field names of Redis streams.** Only hashes and RedisJSON documents have columns. A stream's field names need `XRANGE`, which
   returns values with them.
@@ -33,25 +33,25 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **MySQL hosts with an underscore over TLS.** The driver cannot name such a host in the handshake, so the import ends as failed
   without saying that TLS is the reason, and its socket stays open until the garbage collector finds it.
 - [new] **More versions in the tests.** MySQL is tested on 8.4 and MariaDB on 11.8 only.
-- [new] **A PostgreSQL server cannot fill the driver's type cache.** The guard should refuse a RowDescription with a non-text format or a
+- [next] **A PostgreSQL server cannot fill the driver's type cache.** The guard should refuse a RowDescription with a non-text format or a
   type oid outside those the connector's selects return (pinned against a real PostgreSQL), so a hostile server cannot make the
   driver's `TypeInfoCache` keep names of its choosing.
-- [new] **The heap of an import that plans while two hostile connections flood.** Measure it, then bound it: by the figures in `security.md`
+- [next] **The heap of an import that plans while two hostile connections flood.** Measure it, then bound it: by the figures in `security.md`
   it is some 233 to 261 MiB of 256, and a connection test shares the pool of the readers but takes no import permit.
 - [new] **Fewer round trips for view rules.** At `RULES_AT_ONCE` 3 they cost about three times as many; fetch short rules in larger
   batches and only the long ones three at a time.
 
 ## Metadata
 
-- [new] **Deciding more suggestions at once**: everything a filter finds, or everything of one key, also when the key is revoked. Today a
+- [next] **Deciding more suggestions at once**: everything a filter finds, or everything of one key, also when the key is revoked. Today a
   decision covers what was selected.
-- [new] **Suggestions where people already look**: a marker and a filter on the lists of tables and columns, suggested links in the graph,
+- [next] **Suggestions where people already look**: a marker and a filter on the lists of tables and columns, suggested links in the graph,
   and an email that says what waits.
 - [new] **Taking a decision back**: an agent withdraws its suggestion, a person reopens one that was rejected.
 - [new] **Who may approve.** Anybody who is signed in can; a right of its own would narrow it.
 - [new] **Limits for keys**: which databases a key may see and change, and another scope without a new key.
 - [new] **Remove old decided suggestions** after a time. They all stay, because a rejected one must not come back.
-- [new] **Agents suggest an owner.** They read owners only. A `write` key would suggest one and a `trusted` key set it, as with descriptions.
+- [next] **Agents suggest an owner.** They read owners only. A `write` key would suggest one and a `trusted` key set it, as with descriptions.
 
 ## Finding things
 
