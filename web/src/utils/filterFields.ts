@@ -1,0 +1,193 @@
+// The filters of every list page, each ONE field: its address parameter, where it is remembered, what it may be and what it asks the
+// API. To give a view a filter, add its field here and its control to the page; the address, the remembered value, the count of
+// active filters, "Clear all" and the request follow from the field. The parameter names are a public, stable contract
+// (web/CLAUDE.md "Filters in the address").
+
+import { DATA_ORIGINS, LINK_KINDS, TABLE_TYPES, type DataOrigin, type LinkKind, type TableType } from "../api/assets";
+import { GRAPH_DEPTHS, GRAPH_LEVELS } from "../api/graph";
+import { MAX_QUERY_LENGTH } from "../api/queries";
+import { TOADIE_LINK_FILTERS, type ToadieLinkFilter } from "../api/toadie";
+import {
+  SUGGESTION_CONDITIONS,
+  SUGGESTION_KINDS,
+  SUGGESTION_STATUSES,
+  type SuggestionCondition,
+  type SuggestionKind,
+} from "../api/suggestions";
+import {
+  buildSearch,
+  choiceField,
+  defineField,
+  flagField,
+  idField,
+  INVALID,
+  isKey,
+  isRemembered,
+  listField,
+  numberChoiceField,
+  pinField,
+  requiredChoiceField,
+  sortField,
+  textField,
+  triStateField,
+  viewChoiceField,
+  type FieldSet,
+  type Pin,
+  type Values,
+} from "./viewAddress";
+
+export type { Pin };
+
+/** The owner filter's choice that stands for "without an owner": an owner's key never has an underscore. */
+export const NO_OWNER = "_none";
+
+const isLinkKind = (value: unknown): value is LinkKind => (LINK_KINDS as readonly string[]).includes(value as string);
+
+/** "Only assets of no classification": `unclassified=true`. Remembered as it always was, `"unclassified"` or none. */
+const coverage = defineField<"unclassified" | null>({
+  params: ["unclassified"],
+  stored: "filter.coverage",
+  initial: null,
+  valid: (v) => v === null || v === "unclassified",
+  decode: (address) => {
+    const all = address.getAll("unclassified");
+    if (all.length === 0) return undefined;
+    if (all.length !== 1 || (all[0] !== "true" && all[0] !== "false")) return INVALID;
+    return all[0] === "true" ? "unclassified" : null;
+  },
+  encode: (value) => (value === "unclassified" ? [["unclassified", "true"]] : []),
+  api: (value) => ({ unclassified: value === "unclassified" ? true : undefined }),
+  group: "asset",
+});
+
+/** An owner's key, NO_OWNER (`unowned=true`) or none. A key whose owner is gone stays until it is cleared: the panel shows it. */
+const owner = defineField<string | null>({
+  params: ["owner", "unowned"],
+  stored: "filter.owner",
+  initial: null,
+  valid: (v) => v === null || isKey(v),
+  decode: (address) => {
+    const keys = address.getAll("owner");
+    const unowned = address.getAll("unowned");
+    if (keys.length === 0 && unowned.length === 0) return undefined;
+    if (unowned.length > 0) return unowned.length === 1 && unowned[0] === "true" && keys.length === 0 ? NO_OWNER : INVALID;
+    return keys.length === 1 ? keys[0] : INVALID;
+  },
+  encode: (value) => (value === null ? [] : value === NO_OWNER ? [["unowned", "true"]] : [["owner", value]]),
+  api: (value) => (value === null ? {} : value === NO_OWNER ? { unowned: true } : { owner: [value] }),
+  group: "asset",
+});
+
+const q = textField("q", "filter.q", { group: "asset" });
+const databaseId = idField("databaseId", "filter.databaseId", { group: "asset" });
+const schemaId = idField("schemaId", "filter.schemaId", { group: "asset" });
+
+/** The filters the asset lists, the explorer and the graph share. */
+const ASSET_FILTERS = {
+  q,
+  databaseId,
+  schemaId,
+  classification: {
+    ...listField("classification", "filter.classification", isKey, { group: "asset" }),
+    api: (value: string[], all: Record<string, unknown>) => ({
+      classification: all.coverage === null && value.length > 0 ? value : undefined,
+    }),
+    // "Not classified" says no classification at all, so the keys are not in force, and the Filters button counts one filter.
+    inForce: (_: string[], all: Record<string, unknown>) => all.coverage === null,
+  },
+  coverage,
+  owner,
+  origin: choiceField<DataOrigin>("origin", "filter.origin", DATA_ORIGINS, { group: "asset" }),
+  described: triStateField("described", "filter.described", { group: "asset" }),
+  // Tables and the graph only: the columns' list sets it back to none, so an address cannot put an invisible filter on it.
+  tableType: choiceField<TableType>("tableType", "filter.tableType", TABLE_TYPES, { group: "asset" }),
+  // By the references to Toadie in effect; one on a database or a schema counts for what is below it (the server judges that).
+  toadieReference: choiceField<ToadieLinkFilter>("toadieReference", "filter.toadieReference", TOADIE_LINK_FILTERS, { group: "asset" }),
+};
+export type AssetFilterFields = typeof ASSET_FILTERS;
+
+/** Tables and columns are listed as they are in their database unless asked for the removed ones: `state=REMOVED`. */
+const state = defineField<"ACTIVE" | "REMOVED" | null>({
+  params: ["state"],
+  stored: "filter.state",
+  initial: null,
+  valid: (v) => v === null || v === "ACTIVE" || v === "REMOVED",
+  decode: (address) => {
+    const all = address.getAll("state");
+    if (all.length === 0) return undefined;
+    if (all.length !== 1 || (all[0] !== "ACTIVE" && all[0] !== "REMOVED")) return INVALID;
+    return all[0] === "REMOVED" ? "REMOVED" : null;
+  },
+  encode: (value) => (value === "REMOVED" ? [["state", "REMOVED"]] : []),
+  api: (value) => ({ state: value === "REMOVED" ? "REMOVED" : undefined }),
+});
+// What the two lists ask about what waits, which the graph does not: it is not among the shared filters, so a remembered value can
+// never reach the graph's request (`Graph.test.tsx` pins it).
+const WAITING = { waitingSuggestions: triStateField("hasWaitingSuggestions", "filter.waitingSuggestions") };
+
+const TABLE_SORT_FIELDS: readonly string[] = ["name", "path", "rowEstimate"];
+const ALL_SORT_FIELDS = ["name", "path", "rowEstimate", "dataType", "byteLength"] as const;
+
+/** Tables and columns are one set: what only one of them has is set back to its default for the other, with the note an address gets. */
+export const LIST_FIELDS = {
+  ...ASSET_FILTERS,
+  state,
+  ...WAITING,
+  dataType: textField("dataType", "filter.dataType"),
+  linked: choiceField<LinkKind>("linked", "filter.linked", LINK_KINDS),
+  sort: sortField(ALL_SORT_FIELDS, "path"),
+};
+type ListValues = Values<typeof LIST_FIELDS>;
+
+function normalizeTables(values: ListValues): ListValues {
+  let next = withoutOrphanSchema(values);
+  if (next.dataType !== "" || next.linked !== null) next = { ...next, dataType: "", linked: null };
+  if (!TABLE_SORT_FIELDS.includes(next.sort.field)) next = { ...next, sort: LIST_FIELDS.sort.initial };
+  return next;
+}
+function normalizeColumns(values: ListValues): ListValues {
+  let next = withoutOrphanSchema(values);
+  if (next.tableType !== null) next = { ...next, tableType: null };
+  if (next.sort.field === "rowEstimate") next = { ...next, sort: LIST_FIELDS.sort.initial };
+  return next;
+}
+export const normalizeList = (kind: "TABLE" | "COLUMN") => (kind === "TABLE" ? normalizeTables : normalizeColumns);
+
+export const GRAPH_FIELDS = {
+  ...ASSET_FILTERS,
+  linkKinds: listField("linkKind", "linkKinds", isLinkKind),
+  linkedOnly: flagField("linkedOnly", "linkedOnly"),
+  // The rest is the view's own: it is not a filter, and a link that has only these still opens with the person's filters.
+  level: viewChoiceField("level", "level", GRAPH_LEVELS, "TABLE"),
+  depth: numberChoiceField("depth", "depth", GRAPH_DEPTHS, 1),
+  focusId: idField("focusId", null, { filter: false }),
+  query: textField("query", null, { max: MAX_QUERY_LENGTH, typed: false, filter: false }),
+};
+/** The explorer's search is not remembered. */
+export const EXPLORER_FIELDS = { q: textField("q", null) };
+export const DUPLICATE_FIELDS = { q: textField("q", "filter.q"), databaseId: idField("databaseId", "filter.databaseId") };
+
+export const SUGGESTION_FIELDS = {
+  q: textField("q", "filter.q"),
+  status: requiredChoiceField("status", "filter.status", SUGGESTION_STATUSES),
+  kind: choiceField<SuggestionKind>("kind", "filter.kind", SUGGESTION_KINDS),
+  condition: choiceField<SuggestionCondition>("condition", "filter.condition", SUGGESTION_CONDITIONS),
+  databaseId: idField("databaseId", "filter.databaseId"),
+  schemaId: idField("schemaId", "filter.schemaId"),
+  table: pinField("tableId", "filter.table"),
+  asset: pinField("assetId", "filter.asset"),
+  client: pinField("clientId", "filter.client"),
+  sort: sortField(["path", "createdAt", "decidedAt"] as const, "path"),
+};
+
+/** A schema belongs to one database: one that has none, or is of another, is no filter. */
+export function withoutOrphanSchema<V extends { databaseId: number | null; schemaId: number | null }>(values: V): V {
+  return values.databaseId === null && values.schemaId !== null ? { ...values, schemaId: null } : values;
+}
+
+/** A link to a page that opens with exactly these filters (the others at their defaults), whatever the person remembers there. */
+export function viewLink<F extends FieldSet>(path: string, fields: F, filters: Partial<Values<F>> = {}): string {
+  const values = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.initial])) as Values<F>;
+  Object.assign(values, filters);
+  return `${path}${buildSearch(new URLSearchParams(), fields, values, isRemembered(fields))}`;
+}

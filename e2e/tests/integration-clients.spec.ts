@@ -79,7 +79,8 @@ test("an administrator creates a client whose key speaks MCP, non-admin access i
     await expect(row.getByRole("button", { name: `Revoke API key for ${clientName}`, exact: true })).toHaveCount(0);
     await row.getByRole("link", { name: `Suggestions of the API key ${clientName}`, exact: true }).click();
     await expect(page.getByRole("heading", { name: "Suggestions", exact: true })).toBeVisible();
-    await expect(page).toHaveURL(/\/suggestions$/);
+    // The key is in the address by its id only.
+    await expect(page).toHaveURL((url) => url.pathname === "/suggestions" && /^\d+$/.test(url.searchParams.get("clientId") ?? ""));
     await expect(page.getByRole("button", { name: `Stop filtering by ${clientName}`, exact: true })).toBeVisible();
 
     const rejected = await request.post("/integration/mcp", {

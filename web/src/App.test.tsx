@@ -6,8 +6,9 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { appRoutes } from "./App";
 import { APP_VERSION } from "./changelog/version";
-import { overview } from "./test/databaseFixtures";
-import { mockFetch } from "./test/http";
+import { asset, page } from "./test/assetFixtures";
+import { classification, overview } from "./test/databaseFixtures";
+import { jsonResponse, mockFetch } from "./test/http";
 import { currentFixture, historyFixture } from "./test/telemetryFixtures";
 
 // The telemetry panel's lazy chart chunk draws with recharts, which has no layout under happy-dom.
@@ -290,6 +291,37 @@ describe("App shell", () => {
       vi.stubGlobal("fetch", vi.fn());
       renderApp("/");
       expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    });
+
+    test("a link with filters, opened signed out, comes back to the same filters after signing in", async () => {
+      const fetchMock = mockFetch([
+        { match: "/api/v1/login/options", respond: { status: 200, body: { sso: null } } },
+        {
+          method: "POST",
+          match: "/api/v1/login",
+          respond: { status: 200, body: { token: "t", expiresAt: 1, refreshToken: "r", refreshExpiresAt: 2, userId: 7, roles: [] } },
+        },
+        { match: /\/api\/v1\/assets\?/, respond: () => jsonResponse(200, page([asset({ id: 20, kind: "COLUMN", name: "email" })])) },
+        { match: "/api/v1/classifications", respond: { status: 200, body: { items: [classification()] } } },
+        { match: "/api/v1/databases", respond: { status: 200, body: page([]) } },
+        { match: "/api/v1/owners", respond: { status: 200, body: { items: [] } } },
+      ]);
+      vi.stubGlobal("fetch", fetchMock);
+      const view = renderApp("/columns?databaseId=1&classification=gdpr&sort=-name");
+      await screen.findByRole("heading", { name: "Sign in" });
+      await userEvent.type(screen.getByLabelText("Email"), "user@test.example");
+      await userEvent.type(screen.getByLabelText("Password"), "correct-horse");
+      await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+      expect(await screen.findByRole("heading", { level: 2, name: "Columns" })).toBeInTheDocument();
+      await waitFor(() => {
+        const listed = fetchMock.mock.calls.map(([url]) => new URL(String(url), "http://x")).filter((url) => url.pathname === "/api/v1/assets" && url.searchParams.get("kind") === "COLUMN");
+        expect(listed.at(-1)?.searchParams.get("databaseId")).toBe("1");
+        expect(listed.at(-1)?.searchParams.getAll("classification")).toEqual(["gdpr"]);
+        expect(listed.at(-1)?.searchParams.get("sort")).toBe("-name");
+      });
+      // What the link said is what the person is still looking at, and none of it was remembered by being opened.
+      expect(localStorage.getItem("hypatia.viewSettings.columns.filter.databaseId")).toBeNull();
+      view.unmount();
     });
 
     test("the login page renders directly at /login", async () => {

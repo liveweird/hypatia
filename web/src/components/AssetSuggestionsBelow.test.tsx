@@ -49,9 +49,13 @@ describe("AssetSuggestionsBelow", () => {
     expect(params.get("tableId")).toBe("10");
     expect(params.get("status")).toBe("PENDING");
     expect(params.get("pageSize")).toBe("1");
-    await user.click(screen.getByRole("link", { name: "Review" }));
-    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.kind")).toBeNull();
-    expect(JSON.parse(localStorage.getItem("hypatia.viewSettings.suggestions.filter.table") ?? "null")).toEqual({ id: 10, label: "billing.public.invoices" });
+    // An address that says exactly this (the id only: a name is the API's to say), so it opens in a new tab and for anybody; the click
+    // writes nothing, what the person remembers there stays.
+    const review = screen.getByRole("link", { name: "Review" });
+    expect(review).toHaveAttribute("href", "/suggestions?tableId=10");
+    await user.click(review);
+    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.kind")).toBe(JSON.stringify("LINK"));
+    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.table")).toBeNull();
   });
 
   test("a link from one of the columns to the table itself is the card's, and is not counted again", async () => {
@@ -124,8 +128,10 @@ describe("AssetSuggestionsBelow", () => {
     renderWithProviders(<AssetSuggestionsBelow asset={asset({ id: 100, kind: "DATABASE", name: "billing", path: "billing", tableType: null, databaseId: 1 })} />);
     expect(await screen.findByText("2 suggestions are waiting for what is in this database.")).toBeInTheDocument();
     expect(countParams(fetchMock).get("databaseId")).toBe("1");
-    await user.click(screen.getByRole("link", { name: "Review" }));
-    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.databaseId")).toBe("1");
+    const review = screen.getByRole("link", { name: "Review" });
+    expect(review).toHaveAttribute("href", "/suggestions?databaseId=1");
+    await user.click(review);
+    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.databaseId")).toBeNull();
   });
 
   test("a schema and a database say it for what is in them", async () => {
@@ -134,9 +140,10 @@ describe("AssetSuggestionsBelow", () => {
     const first = renderWithProviders(<AssetSuggestionsBelow asset={schema} />);
     expect(await screen.findByText("2 suggestions are waiting for the tables and columns in this schema.")).toBeInTheDocument();
     expect(countParams(schemaMock).get("schemaId")).toBe("5");
-    await user.click(screen.getByRole("link", { name: "Review" }));
-    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.databaseId")).toBe("1");
-    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.schemaId")).toBe("5");
+    const review = screen.getByRole("link", { name: "Review" });
+    expect(review).toHaveAttribute("href", "/suggestions?databaseId=1&schemaId=5");
+    await user.click(review);
+    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.schemaId")).toBeNull();
     first.unmount();
 
     const databaseMock = setup(7);

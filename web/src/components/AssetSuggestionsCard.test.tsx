@@ -165,7 +165,7 @@ describe("AssetSuggestionsCard", () => {
     await waitFor(() => expect(screen.getByRole("group", { name: "What the decision did" })).toHaveFocus());
   });
 
-  test("more than 20 say so, and lead to the list narrowed to this very asset, the other filters forgotten", async () => {
+  test("more than 20 say so, and lead to the list narrowed to this very asset, whatever is remembered there left alone", async () => {
     const user = userEvent.setup();
     localStorage.setItem("hypatia.viewSettings.suggestions.filter.q", JSON.stringify("old"));
     localStorage.setItem("hypatia.viewSettings.suggestions.filter.status", JSON.stringify("APPROVED"));
@@ -173,12 +173,12 @@ describe("AssetSuggestionsCard", () => {
     setup([mine], [], 41);
     renderWithProviders(<AssetSuggestionsCard asset={subject} />);
     expect(await screen.findByText("Showing 1 of 41.")).toBeInTheDocument();
-    await user.click(screen.getByRole("link", { name: "Review all of them on the Suggestions page" }));
-    for (const name of ["q", "status", "table"]) expect(localStorage.getItem(`hypatia.viewSettings.suggestions.filter.${name}`)).toBeNull();
-    expect(JSON.parse(localStorage.getItem("hypatia.viewSettings.suggestions.filter.asset") ?? "null")).toEqual({
-      id: 30,
-      label: "billing.public.customers.email",
-    });
+    const review = screen.getByRole("link", { name: "Review all of them on the Suggestions page" });
+    // The id only, in an address: the list shows exactly this (every other filter is its default there) and a click writes nothing.
+    expect(review).toHaveAttribute("href", "/suggestions?assetId=30");
+    await user.click(review);
+    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.q")).toBe(JSON.stringify("old"));
+    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.asset")).toBeNull();
   });
 
   test("exactly 20 are all there is: nothing about more, and no link; 21 say so", async () => {

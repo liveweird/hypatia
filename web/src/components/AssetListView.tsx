@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { Alert, Select, Stack } from "@mantine/core";
-import { useDebouncedValue } from "@mantine/hooks";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { LINK_KINDS, listAssets, type AssetState, type LinkKind } from "../api/assets";
-import { useAssetFilters } from "../hooks/useAssetFilters";
+import { LINK_KINDS, listAssets, type AssetListParams } from "../api/assets";
 import { useAskedWithFilter } from "../hooks/useAskedWithFilter";
 import { useWaitingSuggestionCounts } from "../hooks/useWaitingSuggestionCounts";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
-import { FILTER_TEXT_MAX_LENGTH, isFilterText, isOneOfOrNull, useStoredState } from "../hooks/useStoredState";
+import { FILTER_TEXT_MAX_LENGTH } from "../hooks/useStoredState";
+import { useViewFilters } from "../hooks/useViewFilters";
+import { LIST_FIELDS, normalizeList } from "../utils/filterFields";
 import { loadErrorMessage } from "../utils/saveError";
 import AssetBulkBar from "./AssetBulkBar";
 import AssetFilterPanel from "./AssetFilterPanel";
@@ -25,7 +25,8 @@ const NO_IDS: ReadonlySet<number> = new Set();
 
 /**
  * The paged, sortable, filterable list behind the Tables and Columns pages, with row selection and the bulk bar. The kind
- * decides the columns, the settings namespace and the filters only columns have.
+ * decides the columns, the settings namespace and the filters only columns have. Its filters and sort order are in the page's
+ * address (`useViewFilters`, the fields are `LIST_FIELDS`); the page number and size are not.
  */
 export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
   const { t } = useTranslation();
@@ -33,46 +34,23 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
   const settingsKey = isColumns ? "columns" : "tables";
   const title = t(isColumns ? "assets.columns.title" : "assets.tables.title");
 
-  const filterState = useAssetFilters(settingsKey);
-  const [state, setState] = useStoredState<AssetState | null>(
-    `${settingsKey}.filter.state`,
-    null,
-    isOneOfOrNull<AssetState>(["ACTIVE", "REMOVED"]),
-  );
-  const [dataType, setDataType] = useStoredState(`${settingsKey}.filter.dataType`, "", isFilterText);
-  const [linked, setLinked] = useStoredState<LinkKind | null>(
-    `${settingsKey}.filter.linked`,
-    null,
-    isOneOfOrNull(LINK_KINDS),
-  );
-  // The one filter that asks what waits: for these two lists only, never the graph's (it is not in `useAssetFilters`, which the graph shares).
-  const [waitingChoice, setWaitingChoice] = useStoredState<"yes" | "no" | null>(
-    `${settingsKey}.filter.waitingSuggestions`,
-    null,
-    isOneOfOrNull(["yes", "no"]),
-  );
-  const [debouncedDataType] = useDebouncedValue(dataType.trim(), 300);
-  const removedOnly = state === "REMOVED";
-  const extraFilters = {
-    state: removedOnly ? "REMOVED" : undefined,
-    dataType: isColumns ? debouncedDataType || undefined : undefined,
-    linked: isColumns ? (linked ?? undefined) : undefined,
-    hasWaitingSuggestions: waitingChoice === null ? undefined : waitingChoice === "yes",
-  } as const;
-  const extraActive =
-    (removedOnly ? 1 : 0) + (isColumns ? (dataType.trim() ? 1 : 0) + (linked ? 1 : 0) : 0) + (waitingChoice === null ? 0 : 1);
+  const filterState = useViewFilters(settingsKey, LIST_FIELDS, normalizeList(kind));
+  const { values, set } = filterState;
+  // Everything the list asks the API about, by the fields: the shared asset filters and the list's own (the removed ones, the data
+  // type, the links, what waits). The graph does not take the last, which is why it has none of them.
+  const filters = filterState.params<AssetListParams>();
 
-  const scope = JSON.stringify([kind, filterState.filters, extraFilters]);
+  const scope = JSON.stringify([kind, filters]);
   const { page, setPage, pageSize, setPageSize, sortField, sortDir, sortParam, toggleSort } = usePagedSort<AssetSortField>(
     "path",
     [scope],
     { key: settingsKey, sortFields: SORT_FIELDS[kind] },
+    { value: filterState.applied.sort, change: (sort) => set({ sort }) },
   );
 
   const { data, isLoading, isError, error, isPlaceholderData } = useQuery({
-    queryKey: ["assets", "list", kind, page, pageSize, sortParam, filterState.filters, extraFilters],
-    queryFn: () =>
-      listAssets({ page, pageSize, sort: sortParam, kind, ...filterState.filters, ...extraFilters }),
+    queryKey: ["assets", "list", kind, page, pageSize, sortParam, filters],
+    queryFn: () => listAssets({ page, pageSize, sort: sortParam, kind, ...filters }),
     placeholderData: keepPreviousData,
   });
 
@@ -81,10 +59,7 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
   const waiting = useWaitingSuggestionCounts((data?.items ?? []).map((row) => row.id));
   // The text of an empty list follows the filters its answer was asked with, not the box: see `useAskedWithFilter`. The default
   // state (the assets still in their database) is no filter, which is why the unfiltered text says "active".
-  const askedWithFilter = useAskedWithFilter(
-    Object.values({ ...filterState.filters, ...extraFilters }).some((value) => value !== undefined),
-    isPlaceholderData,
-  );
+  const askedWithFilter = useAskedWithFilter(Object.keys(filters).length > 0, isPlaceholderData);
 
   // A selection belongs to the list it was made in: the rows of another filter are not on screen, so they must not be
   // changed unseen. Comparing the scope while rendering needs no effect.
@@ -100,13 +75,6 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
         state={filterState}
         storageKey={settingsKey}
         showTableType={!isColumns}
-        extraActive={extraActive}
-        onClearExtra={() => {
-          setState(null);
-          setDataType("");
-          setLinked(null);
-          setWaitingChoice(null);
-        }}
       >
         <Select
           label={t("assets.filter.state")}
@@ -114,8 +82,8 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
             { value: "ACTIVE", label: t("assets.filter.stateActive") },
             { value: "REMOVED", label: t("catalog.state.REMOVED") },
           ]}
-          value={state ?? "ACTIVE"}
-          onChange={(value) => setState(value === "REMOVED" ? "REMOVED" : null)}
+          value={values.state ?? "ACTIVE"}
+          onChange={(value) => set({ state: value === "REMOVED" ? "REMOVED" : null })}
           allowDeselect={false}
         />
         <Select
@@ -125,16 +93,16 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
             { value: "yes", label: t("assets.filter.waitingYes") },
             { value: "no", label: t("assets.filter.waitingNo") },
           ]}
-          value={waitingChoice}
-          onChange={(value) => setWaitingChoice(value === "yes" || value === "no" ? value : null)}
+          value={values.waitingSuggestions}
+          onChange={(value) => set({ waitingSuggestions: value === "yes" || value === "no" ? value : null })}
           clearable
         />
         {isColumns && (
           <>
             <ClearableTextInput
               label={t("assets.filter.dataType")}
-              value={dataType}
-              onChange={setDataType}
+              value={values.dataType}
+              onChange={(dataType) => set({ dataType })}
               clearLabel={t("assets.filter.clearDataType")}
               maxLength={FILTER_TEXT_MAX_LENGTH}
             />
@@ -142,8 +110,8 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
               label={t("assets.filter.linked")}
               placeholder={t("common.state.any")}
               data={LINK_KINDS.map((k) => ({ value: k, label: t(`catalog.link.${k}`) }))}
-              value={linked}
-              onChange={(value) => setLinked(LINK_KINDS.find((k) => k === value) ?? null)}
+              value={values.linked}
+              onChange={(value) => set({ linked: LINK_KINDS.find((k) => k === value) ?? null })}
               clearable
             />
           </>

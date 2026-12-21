@@ -3,6 +3,9 @@ import { Group, Paper } from "@mantine/core";
 import { IconFilter } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { isBoolean, useStoredState } from "../hooks/useStoredState";
+import type { ViewLink } from "../hooks/useViewFilters";
+import CopyLinkButton from "./CopyLinkButton";
+import LinkNote from "./LinkNote";
 import ToolbarToggle from "./ToolbarToggle";
 
 /**
@@ -16,10 +19,13 @@ export default function FilterPanel({
   children,
   aside,
   trailing,
+  link,
 }: {
   activeFilterCount: number;
   storageKey: string;
   children: ReactNode;
+  /** The link to the view: "Copy link" sits beside the toggle, and what was left out of an opened link is said under it. */
+  link?: ViewLink;
   /** Rendered in the header row beside the toggle — reachable with the panel collapsed
    *  (e.g. a saved-view picker). */
   aside?: ReactNode;
@@ -40,9 +46,11 @@ export default function FilterPanel({
           count={activeFilterCount}
           controlsId={open ? panelId : undefined}
         />
+        {link && <CopyLinkButton link={link} />}
         {aside}
         {trailing && <Group ml="auto">{trailing}</Group>}
       </Group>
+      {link && <LinkNote link={link} />}
       {open && (
         <Paper id={panelId} withBorder radius="md" p="sm" bg="var(--mantine-color-default-hover)">
           <Group align="flex-end" gap="sm">

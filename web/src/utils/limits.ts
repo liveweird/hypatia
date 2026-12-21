@@ -16,6 +16,9 @@ export const TOADIE_NOTE_MAX = 2000;
 /** The name of a saved query: `SavedQueryRequest.name`. */
 export const SAVED_QUERY_NAME_MAX = 100;
 
+/** The most values of a list filter (`classification`, `owner`): `components.parameters.ClassificationFilter`, `OwnerFilter`. */
+export const FILTER_LIST_MAX_ITEMS = 50;
+
 export const CLASSIFICATION_KEY_MAX = 63;
 export const CLASSIFICATION_NAME_MAX = 100;
 export const CLASSIFICATION_DESCRIPTION_MAX = 2000;

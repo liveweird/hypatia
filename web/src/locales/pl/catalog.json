@@ -76,6 +76,14 @@
     "tableType": "Typ tabeli",
     "owner": "Właściciel",
     "ownerNone": "Bez właściciela",
+    "toadie": "Odniesienie do Toadie",
+    "toadieHint": "Odniesienie na bazie danych lub schemacie dotyczy też tego, co jest poniżej.",
+    "toadieOption": {
+      "ANY": "Dowolne odniesienie",
+      "SAME": "To samo co coś",
+      "USED_BY": "Używane przez coś",
+      "NONE": "Bez odniesienia"
+    },
     "clearAll": "Wyczyść filtry"
   }
 }

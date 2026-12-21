@@ -7,8 +7,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Integrations
 
-- [next] **Filter and query by links to Toadie**, on the lists, the graph and in the query language: what is linked to an entity, and what
-  is linked to none.
 - [new] **More of Toadie.** Agents reading or suggesting the links, and reading Toadie itself (names in place of identifiers, renames, who
   uses a database according to Toadie, owners that follow its teams).
 - [new] **GraphQL API** for other applications, as Toadie has.
@@ -57,7 +55,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Finding things
 
-- [next] **Shareable filters**: the filters of a list and the graph in the address of the page, so that a view can be bookmarked or sent.
 - [new] **Saved filters with a name**, like Toadie's lenses. Saved queries cover part of it.
 - [new] **Positions on the graph** that a person arranged and that stay.
 - [new] **One list of invisible characters** for the server and the web. It needs a decision on which of them a text may keep, because some

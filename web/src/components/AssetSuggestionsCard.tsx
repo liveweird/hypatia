@@ -7,7 +7,7 @@ import type { Suggestion } from "../api/suggestions";
 import { ASSET_SUGGESTION_LIMIT, useAssetSuggestions } from "../hooks/useAssetSuggestions";
 import { useReturnFocus } from "../hooks/useReturnFocus";
 import { useSuggestionDecisions } from "../hooks/useSuggestionDecisions";
-import { showSuggestionsOf } from "../hooks/useSuggestionFilters";
+import { suggestionsOfAssetLink } from "../utils/viewLinks";
 import { saveErrorMessage } from "../utils/saveError";
 import HintedBadge from "./HintedBadge";
 import LabelledText from "./LabelledText";
@@ -148,7 +148,7 @@ export default function AssetSuggestionsCard({ asset }: { asset: Asset }) {
             <Text size="sm" c="dimmed">
               {t("suggestions.card.shown", { shown: format(rows.length), total: format(total) })}
             </Text>
-            <Anchor component={RouterLink} to="/suggestions" size="sm" fw={600} onClick={() => showSuggestionsOf(asset)}>
+            <Anchor component={RouterLink} to={suggestionsOfAssetLink(asset)} size="sm" fw={600}>
               {t("suggestions.card.reviewAll")}
             </Anchor>
           </Group>

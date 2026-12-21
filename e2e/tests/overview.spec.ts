@@ -24,10 +24,10 @@ test("the overview's figures lead to the lists they count, filtered to what they
     for (const [label, href] of [
       ["Databases", "/databases"],
       ["Schemas", "/explorer"],
-      ["Tables", "/tables"],
-      ["Columns", "/columns"],
+      ["Tables", "/tables?filters=none"],
+      ["Columns", "/columns?filters=none"],
       ["References", "/graph"],
-      ["Duplicates", "/duplicates"],
+      ["Duplicates", "/duplicates?filters=none"],
     ] as const) {
       await expect(main.getByRole("link", { name: label, exact: true }).first()).toHaveAttribute("href", href);
     }
@@ -47,7 +47,8 @@ test("the overview's figures lead to the lists they count, filtered to what they
 
     // The number of tables opens the Tables list narrowed to the classification, with exactly those tables.
     await row.getByRole("cell").nth(1).getByRole("link").click();
-    await expect(page).toHaveURL(/\/tables$/);
+    // The address says what the list is narrowed to, so it can be sent.
+    await expect(page).toHaveURL((url) => url.pathname === "/tables" && url.searchParams.get("classification") === key);
     await expect(page.getByText(`${tables} total`, { exact: true })).toBeVisible();
     const list = page.getByRole("table", { name: "Tables" });
     await expect(list.getByRole("row")).toHaveCount(1 + tables);
@@ -57,7 +58,7 @@ test("the overview's figures lead to the lists they count, filtered to what they
     // The number of columns opens the Columns list the same way, inherited ones included.
     await page.goto("/");
     await page.getByRole("table", { name: "Classifications in use" }).getByRole("row").filter({ hasText: name }).getByRole("cell").nth(2).getByRole("link").click();
-    await expect(page).toHaveURL(/\/columns$/);
+    await expect(page).toHaveURL((url) => url.pathname === "/columns" && url.searchParams.get("classification") === key);
     await expect(page.getByText(`${columns} total`, { exact: true })).toBeVisible();
     const columnList = page.getByRole("table", { name: "Columns" });
     await expect(columnList.getByRole("row")).toHaveCount(1 + columns);

@@ -119,7 +119,7 @@ describe("Columns page", () => {
     await waitFor(() => expect(lastParams(fetchMock).get("dataType")).toBeNull(), { timeout: 2000 });
   });
 
-  test("a column with suggestions waiting says how many and leads to the suggestions about that column alone", async () => {
+  test("a column with suggestions waiting says how many and leads to the suggestions about that column alone, by its address", async () => {
     localStorage.setItem("hypatia.viewSettings.suggestions.filter.table", JSON.stringify({ id: 1, label: "billing.public.other" }));
     localStorage.setItem("hypatia.viewSettings.suggestions.filter.kind", JSON.stringify("LINK"));
     const user = userEvent.setup();
@@ -127,13 +127,12 @@ describe("Columns page", () => {
     renderWithProviders(<Columns />, { route: "/columns" });
     const link = await screen.findByRole("link", { name: /^1 suggested/ });
     expect(screen.getAllByText(/suggested/)).toHaveLength(1);
+    // The id only; the address shows exactly this and what the person remembers for the suggestions list is not touched.
+    expect(link).toHaveAttribute("href", "/suggestions?assetId=20");
     await user.click(link);
-    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.table")).toBeNull();
-    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.kind")).toBeNull();
-    expect(JSON.parse(localStorage.getItem("hypatia.viewSettings.suggestions.filter.asset") ?? "null")).toEqual({
-      id: 20,
-      label: "billing.public.invoices.email",
-    });
+    expect(JSON.parse(localStorage.getItem("hypatia.viewSettings.suggestions.filter.table") ?? "null")).toEqual({ id: 1, label: "billing.public.other" });
+    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.kind")).toBe(JSON.stringify("LINK"));
+    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.asset")).toBeNull();
   });
 
   test("the filter of waiting suggestions asks for the columns with something waiting, and Clear filters forgets it", async () => {

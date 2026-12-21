@@ -45,10 +45,11 @@ describe("Home page", () => {
   test("shows tiles that link to the views, and the annotation shares", async () => {
     serve(overview());
     renderPage();
-    expect(await screen.findByRole("link", { name: "Tables" })).toHaveAttribute("href", "/tables");
+    // The lists remember their filters, so a tile that shows a total leads to an address that says "no filters".
+    expect(await screen.findByRole("link", { name: "Tables" })).toHaveAttribute("href", "/tables?filters=none");
     expect(screen.getByRole("link", { name: "Databases" })).toHaveAttribute("href", "/databases");
-    expect(screen.getByRole("link", { name: "Columns" })).toHaveAttribute("href", "/columns");
-    expect(screen.getByRole("link", { name: "Duplicates" })).toHaveAttribute("href", "/duplicates");
+    expect(screen.getByRole("link", { name: "Columns" })).toHaveAttribute("href", "/columns?filters=none");
+    expect(screen.getByRole("link", { name: "Duplicates" })).toHaveAttribute("href", "/duplicates?filters=none");
     expect(screen.getByText("20")).toBeInTheDocument();
     expect(screen.getByText("50 of 200 (25%)")).toBeInTheDocument();
     expect(screen.getByText("100 of 200 (50%)")).toBeInTheDocument();
@@ -61,9 +62,12 @@ describe("Home page", () => {
     expect(await screen.findByRole("progressbar", { name: "Tables with an owner" })).toBeInTheDocument();
     expect(screen.getByText("8 of 20 (40%)")).toBeInTheDocument();
     localStorage.setItem("hypatia.viewSettings.tables.filter.q", '"left over"');
-    await userEvent.setup().click(screen.getByRole("link", { name: "Tables without an owner: 12" }));
-    expect(localStorage.getItem("hypatia.viewSettings.tables.filter.q")).toBeNull();
-    expect(localStorage.getItem("hypatia.viewSettings.tables.filter.owner")).toBe('"_none"');
+    const link = screen.getByRole("link", { name: "Tables without an owner: 12" });
+    expect(link).toHaveAttribute("href", "/tables?unowned=true");
+    await userEvent.setup().click(link);
+    // An address, not storage: what the person remembers for the list is not touched by the click.
+    expect(localStorage.getItem("hypatia.viewSettings.tables.filter.q")).toBe('"left over"');
+    expect(localStorage.getItem("hypatia.viewSettings.tables.filter.owner")).toBeNull();
   });
 
   test("when every table has an owner there is nothing to lead to", async () => {
@@ -86,9 +90,11 @@ describe("Home page", () => {
     expect(within(recent).getByRole("link", { name: "billing" })).toHaveAttribute("href", "/databases/5");
     expect(within(recent).getByText("Failed")).toBeInTheDocument();
     localStorage.setItem("hypatia.viewSettings.columns.filter.q", '"left over"');
-    await userEvent.setup().click(within(usage).getByRole("link", { name: "9" }));
-    expect(localStorage.getItem("hypatia.viewSettings.columns.filter.q")).toBeNull();
-    expect(localStorage.getItem("hypatia.viewSettings.columns.filter.classification")).toBe('["gdpr"]');
+    const columns = within(usage).getByRole("link", { name: "9" });
+    expect(columns).toHaveAttribute("href", "/columns?classification=gdpr");
+    await userEvent.setup().click(columns);
+    expect(localStorage.getItem("hypatia.viewSettings.columns.filter.q")).toBe('"left over"');
+    expect(localStorage.getItem("hypatia.viewSettings.columns.filter.classification")).toBeNull();
   });
 
   test("why the latest import failed is reached with the keyboard, not only with the pointer", async () => {
@@ -146,7 +152,7 @@ describe("Home page", () => {
     expect(screen.getByText("Load failed (500)")).toBeInTheDocument();
   });
 
-  test("a tile that shows a total forgets the remembered filters of the list it leads to", async () => {
+  test("a tile that shows a total opens the whole list by its address and leaves the remembered filters alone", async () => {
     serve(overview());
     const user = userEvent.setup();
     const kept = "hypatia.viewSettings.databases.filter.q";
@@ -156,12 +162,14 @@ describe("Home page", () => {
       localStorage.setItem(`hypatia.viewSettings.${view}.filter.databaseId`, "3");
       localStorage.setItem(`hypatia.viewSettings.${view}.paging`, '{"pageSize":40}');
       const { unmount } = renderPage();
-      await user.click(await screen.findByRole("link", { name }));
+      const tile = await screen.findByRole("link", { name });
+      expect(tile).toHaveAttribute("href", `/${view}?filters=none`);
+      await user.click(tile);
       unmount();
-      expect(localStorage.getItem(`hypatia.viewSettings.${view}.filter.q`)).toBeNull();
-      expect(localStorage.getItem(`hypatia.viewSettings.${view}.filter.databaseId`)).toBeNull();
-      // Only the filters go; the page size is the person's preference.
-      expect(localStorage.getItem(`hypatia.viewSettings.${view}.paging`)).not.toBeNull();
+      // Nothing is written by a click: the person's own filters and page size are still there.
+      expect(localStorage.getItem(`hypatia.viewSettings.${view}.filter.q`)).toBe('"left over"');
+      expect(localStorage.getItem(`hypatia.viewSettings.${view}.filter.databaseId`)).toBe("3");
+      expect(localStorage.getItem(`hypatia.viewSettings.${view}.paging`)).toBe('{"pageSize":40}');
     }
     // Another list's filters are not touched.
     expect(localStorage.getItem(kept)).toBe('"keep"');
@@ -174,7 +182,7 @@ describe("Home page", () => {
   });
 
   describe("the banner of suggestions that wait", () => {
-    test("says how many wait and leads to them, with the list reset to what waits", async () => {
+    test("says how many wait and leads to them, by an address that shows what waits, whatever is remembered", async () => {
       const user = userEvent.setup();
       localStorage.setItem("hypatia.viewSettings.suggestions.filter.status", '"REJECTED"');
       localStorage.setItem("hypatia.viewSettings.suggestions.filter.q", '"left over"');
@@ -189,16 +197,17 @@ describe("Home page", () => {
       expect(screen.queryByRole("status")).not.toBeInTheDocument();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       const review = screen.getByRole("link", { name: "Review them" });
-      expect(review).toHaveAttribute("href", "/suggestions");
+      expect(review).toHaveAttribute("href", "/suggestions?filters=none");
       await user.click(review);
-      expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.status")).toBeNull();
-      expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.q")).toBeNull();
+      // The link does not touch what the person remembers for the list.
+      expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.status")).toBe('"REJECTED"');
+      expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.q")).toBe('"left over"');
       expect(localStorage.getItem("hypatia.viewSettings.suggestions.paging")).not.toBeNull();
     });
 
     test("opens the list ordered by place, never by a decision time that was remembered", async () => {
       const user = userEvent.setup();
-      // Last time the list showed what was rejected, newest decision first. The link forgets the status, and with it the reason for that order.
+      // Last time the list showed what was rejected, newest decision first. The link says "no filters", so the status is the default, and what waits has no decision time.
       localStorage.setItem("hypatia.viewSettings.suggestions.filter.status", '"REJECTED"');
       localStorage.setItem("hypatia.viewSettings.suggestions.paging", '{"sortField":"decidedAt","sortDir":"desc","pageSize":40}');
       serve(overview(), 200, { status: 200, body: pending(3) });
@@ -215,7 +224,9 @@ describe("Home page", () => {
         expect(url.searchParams.get("status")).toBe("PENDING");
         expect(url.searchParams.get("sort")).toBe("path");
       }
-      await waitFor(() => expect(JSON.parse(localStorage.getItem("hypatia.viewSettings.suggestions.paging") ?? "{}")).toMatchObject({ sortField: "path", sortDir: "asc", pageSize: 40 }));
+      // What is remembered is left alone by an address: the person's sort order and status stay until they change something.
+      expect(JSON.parse(localStorage.getItem("hypatia.viewSettings.suggestions.paging") ?? "{}")).toMatchObject({ sortField: "decidedAt", sortDir: "desc", pageSize: 40 });
+      expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.status")).toBe('"REJECTED"');
     });
 
     test("is a sentence in the singular for one", async () => {

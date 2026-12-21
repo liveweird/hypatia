@@ -13,6 +13,10 @@ export type ToadieMatchPage = Schemas["ToadieMatchPage"];
 
 export const TOADIE_REFERENCE_KINDS: ReadonlyArray<ToadieReferenceKind> = ["SAME", "USED_BY"];
 
+/** What the lists and the graph filter by: any reference in effect, one of a kind, or none. A reference on a database or schema counts below it. */
+export type ToadieLinkFilter = Schemas["ToadieLinkFilter"];
+export const TOADIE_LINK_FILTERS: ReadonlyArray<ToadieLinkFilter> = ["ANY", "SAME", "USED_BY", "NONE"];
+
 export function getToadie(): Promise<Schemas["ToadieSettings"]> {
   return jsonRequest("/api/v1/toadie");
 }

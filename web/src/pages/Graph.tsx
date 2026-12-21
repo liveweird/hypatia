@@ -4,9 +4,8 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { IconTopologyStar3 } from "@tabler/icons-react";
 import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router-dom";
-import { getAsset, LINK_KINDS, type AssetKind, type LinkKind } from "../api/assets";
-import { getGraph, type GraphLevel, type GraphNode, type GraphParams } from "../api/graph";
+import { getAsset, LINK_KINDS, type AssetKind, type AssetFilters } from "../api/assets";
+import { GRAPH_DEPTHS, GRAPH_LEVELS, getGraph, type GraphLevel, type GraphNode, type GraphParams } from "../api/graph";
 import AssetFilterPanel from "../components/AssetFilterPanel";
 import EmptyState from "../components/EmptyState";
 import GraphCanvas from "../components/GraphCanvas";
@@ -14,20 +13,19 @@ import GraphLegend from "../components/GraphLegend";
 import GraphQueryBar from "../components/GraphQueryBar";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
-import { useAssetFilters } from "../hooks/useAssetFilters";
-import { isBoolean, isOneOf, isStringArray, useStoredState } from "../hooks/useStoredState";
+import { useViewFilters } from "../hooks/useViewFilters";
+import { GRAPH_FIELDS, withoutOrphanSchema } from "../utils/filterFields";
 import { queryProblemDiagnostics } from "../utils/queryProblem";
 import { loadErrorMessage } from "../utils/saveError";
 
 const SETTINGS_KEY = "graph";
-const LEVELS: ReadonlyArray<GraphLevel> = ["SCHEMA", "TABLE", "COLUMN"];
+const LEVELS = GRAPH_LEVELS;
 const LEVEL_LABEL: Record<GraphLevel, ParseKeys> = {
   SCHEMA: "graph.level.SCHEMA",
   TABLE: "graph.level.TABLE",
   COLUMN: "graph.level.COLUMN",
 };
-/** The contract's neighbourhood depth range. */
-const DEPTHS = [1, 2, 3, 4, 5];
+const DEPTHS = GRAPH_DEPTHS;
 /**
  * On a level above its own an asset stands for what contains it, below for what it contains. The columns of a whole schema are
  * too many to draw.
@@ -40,26 +38,18 @@ const FOCUS_LEVELS: Record<AssetKind, ReadonlyArray<GraphLevel>> = {
 };
 const UNFOCUSED_LEVELS: ReadonlyArray<GraphLevel> = ["SCHEMA", "TABLE"];
 
-const isLevel = isOneOf(LEVELS);
-const isLinkKinds = (value: unknown): value is LinkKind[] =>
-  isStringArray(value) && value.every((kind) => (LINK_KINDS as readonly string[]).includes(kind));
-const isDepth = (value: unknown): value is number => typeof value === "number" && DEPTHS.includes(value);
-
-function parseFocusId(raw: string | null): number | undefined {
-  const parsed = raw === null ? NaN : Number(raw);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
-}
-
 export default function Graph() {
   const { t, i18n } = useTranslation();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const focusId = parseFocusId(searchParams.get("focusId"));
-  const applied = searchParams.get("query") ?? "";
-  const filterState = useAssetFilters(SETTINGS_KEY);
-  const [storedLevel, setStoredLevel] = useStoredState<GraphLevel>(`${SETTINGS_KEY}.level`, "TABLE", isLevel);
-  const [depth, setDepth] = useStoredState(`${SETTINGS_KEY}.depth`, 1, isDepth);
-  const [linkKinds, setLinkKinds] = useStoredState<LinkKind[]>(`${SETTINGS_KEY}.linkKinds`, [], isLinkKinds);
-  const [linkedOnly, setLinkedOnly] = useStoredState(`${SETTINGS_KEY}.linkedOnly`, false, isBoolean);
+  // The filters, the level, the depth, the focus and the query are all in the address, and the first four are remembered. The
+  // focus and the query are not filters: a link that has only them still opens with the person's own filters.
+  const filterState = useViewFilters(SETTINGS_KEY, GRAPH_FIELDS, withoutOrphanSchema);
+  const { applied: view, set } = filterState;
+  const focusId = view.focusId ?? undefined;
+  const applied = view.query;
+  const storedLevel: GraphLevel = view.level;
+  const depth = view.depth;
+  const linkKinds = view.linkKinds;
+  const linkedOnly = view.linkedOnly;
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [draft, setDraft] = useState(applied);
   const [seenApplied, setSeenApplied] = useState(applied);
@@ -82,13 +72,11 @@ export default function Graph() {
 
   const params: GraphParams = {
     // A focus ignores the filters server-side; leaving them out keeps the request honest.
-    ...(focusId === undefined ? filterState.filters : {}),
+    ...(focusId === undefined ? filterState.params<AssetFilters>("asset") : {}),
+    ...filterState.params<GraphParams>("own"),
     level: level ?? "TABLE",
     focusId,
     depth: focusId === undefined ? undefined : depth,
-    linkKind: linkKinds.length > 0 ? linkKinds : undefined,
-    linkedOnly: linkedOnly || undefined,
-    query: applied || undefined,
   };
   const graph = useQuery({
     queryKey: ["graph", params],
@@ -97,31 +85,18 @@ export default function Graph() {
     placeholderData: keepPreviousData,
   });
 
-  function updateParam(name: "focusId" | "query", value: string | null) {
-    setSearchParams(
-      (previous) => {
-        const next = new URLSearchParams(previous);
-        if (value === null || value === "") next.delete(name);
-        else next.set(name, value);
-        return next;
-      },
-      { replace: true },
-    );
-  }
   const focusOn = (node: GraphNode) => {
-    if (node.kind !== "DATABASE") setStoredLevel(node.kind);
-    updateParam("focusId", String(node.id));
+    set({ focusId: node.id, ...(node.kind !== "DATABASE" ? { level: node.kind } : {}) });
     setSelectedId(null);
   };
   const clearFocus = () => {
-    updateParam("focusId", null);
+    set({ focusId: null });
     setSelectedId(null);
   };
 
   const refusedDiagnostics = queryProblemDiagnostics(graph.error);
   const refused = refusedDiagnostics.length > 0;
   const data = graph.data;
-  const extraActive = (linkKinds.length > 0 ? 1 : 0) + (linkedOnly ? 1 : 0);
 
   return (
     <Stack gap="sm">
@@ -131,7 +106,7 @@ export default function Graph() {
           size="xs"
           aria-label={t("graph.level.label")}
           value={level ?? storedLevel}
-          onChange={(value) => setStoredLevel(LEVELS.find((l) => l === value) ?? "TABLE")}
+          onChange={(value) => set({ level: LEVELS.find((l) => l === value) ?? "TABLE" })}
           data={LEVELS.map((l) => ({
             value: l,
             label: t(LEVEL_LABEL[l]),
@@ -154,7 +129,7 @@ export default function Graph() {
               aria-label={t("graph.focus.depth")}
               data={DEPTHS.map((d) => ({ value: String(d), label: t("graph.focus.depthOption", { depth: d }) }))}
               value={String(depth)}
-              onChange={(value) => setDepth(DEPTHS.find((d) => String(d) === value) ?? 1)}
+              onChange={(value) => set({ depth: DEPTHS.find((d) => String(d) === value) ?? 1 })}
               allowDeselect={false}
               w={140}
             />
@@ -164,25 +139,20 @@ export default function Graph() {
       <AssetFilterPanel
         state={filterState}
         storageKey={SETTINGS_KEY}
-        extraActive={extraActive}
-        onClearExtra={() => {
-          setLinkKinds([]);
-          setLinkedOnly(false);
-        }}
       >
         <MultiSelect
           label={t("graph.linkKinds")}
           placeholder={linkKinds.length === 0 ? t("graph.allLinkKinds") : undefined}
           data={LINK_KINDS.map((kind) => ({ value: kind, label: t(`catalog.link.${kind}`) }))}
           value={linkKinds}
-          onChange={(values) => setLinkKinds(LINK_KINDS.filter((kind) => values.includes(kind)))}
+          onChange={(picked) => set({ linkKinds: LINK_KINDS.filter((kind) => picked.includes(kind)) })}
           clearable
           miw={200}
         />
         <Switch
           label={t("graph.onlyLinked")}
           checked={linkedOnly}
-          onChange={(event) => setLinkedOnly(event.currentTarget.checked)}
+          onChange={(event) => set({ linkedOnly: event.currentTarget.checked })}
         />
         {focusId !== undefined && (
           <Text size="xs" c="dimmed">
@@ -194,10 +164,10 @@ export default function Graph() {
         draft={draft}
         onChange={setDraft}
         applied={applied}
-        onRun={() => updateParam("query", draft.trim())}
+        onRun={() => set({ query: draft.trim() })}
         onClear={() => {
           setDraft("");
-          updateParam("query", null);
+          set({ query: "" });
         }}
         refused={draft === applied ? refusedDiagnostics : []}
       />
@@ -248,7 +218,7 @@ export default function Graph() {
             canShowTopLevel={focusId !== undefined || level !== "SCHEMA"}
             onShowTopLevel={() => {
               if (focusId !== undefined) clearFocus();
-              else setStoredLevel("SCHEMA");
+              else set({ level: "SCHEMA" });
             }}
           />
         </Box>

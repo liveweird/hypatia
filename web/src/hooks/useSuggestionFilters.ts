@@ -1,152 +1,155 @@
-import { useMemo } from "react";
-import { useDebouncedValue } from "@mantine/hooks";
-import type { Asset } from "../api/assets";
-import {
-  SUGGESTION_CONDITIONS,
-  SUGGESTION_KINDS,
-  SUGGESTION_STATUSES,
-  type SuggestionCondition,
-  type SuggestionFilters,
-  type SuggestionKind,
-  type SuggestionStatus,
-} from "../api/suggestions";
-import { clearFilters } from "./useAssetFilters";
-import { isFilterText, isOneOf, isOneOfOrNull, useStoredState, writeStoredJson } from "./useStoredState";
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { getAsset } from "../api/assets";
+import { getIntegrationClient } from "../api/integrationClients";
+import { isAdmin } from "../api/session";
+import { ApiError } from "../api/http";
+import type { SuggestionFilters, SuggestionStatus } from "../api/suggestions";
+import { SUGGESTION_FIELDS, withoutOrphanSchema, type Pin } from "../utils/filterFields";
+import type { Values } from "../utils/viewAddress";
+import { useViewFilters } from "./useViewFilters";
+
+export type { Pin };
 
 /** The settings namespace of the page. */
 export const SUGGESTIONS_SETTINGS_KEY = "suggestions";
 
-const isIdOrNull = (value: unknown): value is number | null => value === null || Number.isInteger(value);
-
-/** A table, an asset or a key the list was narrowed to from a row: its id for the API, its name for the chip that undoes it. */
-export type Pin = { id: number; label: string };
-const isPinOrNull = (value: unknown): value is Pin | null =>
-  value === null ||
-  (typeof value === "object" && Number.isInteger((value as Pin).id) && typeof (value as Pin).label === "string");
-
-/** For a link to the list that should open on what waits: forgets every remembered filter, the status included (it defaults to waiting). */
-export function showWaitingSuggestions() {
-  clearFilters(SUGGESTIONS_SETTINGS_KEY);
-}
+type SuggestionValues = Values<typeof SUGGESTION_FIELDS>;
 
 /**
- * For the link of an integration key to what it suggested: forgets every remembered filter (the status included, it defaults to
- * waiting) and pins the key, as the "Only this key" button of a row does. A revoked key has its suggestions too.
+ * What the status allows: a condition is only judged for what waits, and what waits has no decision time to be ordered by (the
+ * overview's banner forgets the status and not the sort, and an address can say anything). Both are set back, not sent.
  */
-export function showSuggestionsOfKey(key: { id: number; name: string }) {
-  clearFilters(SUGGESTIONS_SETTINGS_KEY);
-  writeStoredJson(`${SUGGESTIONS_SETTINGS_KEY}.filter.client`, { id: key.id, label: key.name } satisfies Pin);
+function normalize(values: SuggestionValues): SuggestionValues {
+  let next = withoutOrphanSchema(values);
+  if (next.status !== "PENDING" && next.condition !== null) next = { ...next, condition: null };
+  if (next.status === "PENDING" && next.sort.field === "decidedAt") next = { ...next, sort: SUGGESTION_FIELDS.sort.initial };
+  return next;
+}
+
+/** What an asset is called, asked of the API: the name of a pin that came from an address is never read from the address. */
+function useAssetPath(id: number | null) {
+  const query = useQuery({
+    // The key of the asset page and the graph's focus: one answer for all of them.
+    queryKey: ["assets", "detail", id],
+    queryFn: () => getAsset(id ?? 0),
+    enabled: id !== null,
+  });
+  return {
+    path: query.data?.asset.path,
+    // A 404 of a fetch that is over: an answer that is being fetched again is not yet what is true.
+    gone: !query.isFetching && query.error instanceof ApiError && query.error.status === 404,
+    loading: query.isFetching,
+  };
 }
 
 /**
- * For the link of an asset's page to all of what is suggested about it: forgets every remembered filter (the status included, it
- * defaults to waiting) and pins the asset itself, which the API finds by either end of a link.
+ * What a key is called, asked of the API for an administrator only (the route is theirs: another person would be refused, and the
+ * refusal audited). Used for a key that nothing in the list names, such as one that has suggested nothing that still waits.
  */
-export function showSuggestionsOf(asset: Pick<Asset, "id" | "path">) {
-  clearFilters(SUGGESTIONS_SETTINGS_KEY);
-  writeStoredJson(`${SUGGESTIONS_SETTINGS_KEY}.filter.asset`, { id: asset.id, label: asset.path } satisfies Pin);
+function useKeyName(id: number | null) {
+  const asked = id !== null && isAdmin();
+  const query = useQuery({ queryKey: ["integrationClients", "detail", id], queryFn: () => getIntegrationClient(id ?? 0), enabled: asked, retry: false });
+  return {
+    name: query.data?.name,
+    gone: !query.isFetching && query.error instanceof ApiError && query.error.status === 404,
+    loading: asked && query.isFetching,
+  };
 }
 
 /**
- * For the link of a table, a schema or a database to what waits for what is in it: forgets every remembered filter and narrows by
- * the table pin, or by database and schema.
- */
-export function showSuggestionsBeneath(asset: Pick<Asset, "kind" | "id" | "path" | "databaseId">) {
-  clearFilters(SUGGESTIONS_SETTINGS_KEY);
-  const filter = (name: string, value: unknown) => writeStoredJson(`${SUGGESTIONS_SETTINGS_KEY}.filter.${name}`, value);
-  if (asset.kind === "TABLE") return filter("table", { id: asset.id, label: asset.path } satisfies Pin);
-  filter("databaseId", asset.databaseId);
-  if (asset.kind === "SCHEMA") filter("schemaId", asset.id);
-}
-
-/**
- * The filter set of the suggestions list: persisted, the text debounced, and handed to the API as `filters`. The status is always
- * sent (the list shows what waits unless told otherwise); the condition is only judged for what waits, so leaving that status
- * forgets it. `narrowed` counts the filters other than the status, which decides what an empty list says.
+ * The filter set of the suggestions list: in the page's address and remembered (`useViewFilters`), the text debounced, and handed
+ * to the API as `filters`. The status is always sent (the list shows what waits unless told otherwise); the condition is only judged
+ * for what waits. `narrowed` counts the filters other than the status, which decides what an empty list says.
+ *
+ * **A pin is an id in the address and a name from the API.** The table, the asset and the key a list was narrowed to show their
+ * name on the chip and in the "Decide all" dialog: a name from a link would be somebody else's word above a button that decides.
+ * A pin's name is the one the person's own click gave it (remembered), else the API's (`getAsset`; for a key the rows the list
+ * answered with, else, for an administrator, `getIntegrationClient`), else none: the chip then says `#id`, which is no name at
+ * all. An asset or a key the API does not know is dropped.
  */
 export function useSuggestionFilters() {
-  const key = SUGGESTIONS_SETTINGS_KEY;
-  const [q, setQ] = useStoredState(`${key}.filter.q`, "", isFilterText);
-  const [status, setStatus] = useStoredState<SuggestionStatus>(`${key}.filter.status`, "PENDING", isOneOf(SUGGESTION_STATUSES));
-  const [kind, setKind] = useStoredState<SuggestionKind | null>(`${key}.filter.kind`, null, isOneOfOrNull(SUGGESTION_KINDS));
-  const [condition, setCondition] = useStoredState<SuggestionCondition | null>(
-    `${key}.filter.condition`,
-    null,
-    isOneOfOrNull(SUGGESTION_CONDITIONS),
-  );
-  const [databaseId, setDatabase] = useStoredState<number | null>(`${key}.filter.databaseId`, null, isIdOrNull);
-  const [schemaId, setSchemaId] = useStoredState<number | null>(`${key}.filter.schemaId`, null, isIdOrNull);
-  const [table, setTable] = useStoredState<Pin | null>(`${key}.filter.table`, null, isPinOrNull);
-  const [asset, setAsset] = useStoredState<Pin | null>(`${key}.filter.asset`, null, isPinOrNull);
-  const [client, setClient] = useStoredState<Pin | null>(`${key}.filter.client`, null, isPinOrNull);
-  const [debouncedQ] = useDebouncedValue(q.trim(), 300);
+  const view = useViewFilters(SUGGESTIONS_SETTINGS_KEY, SUGGESTION_FIELDS, normalize);
+  const { applied, remembered, drop } = view;
+  const [learned, setLearned] = useState<Record<number, string>>({});
 
-  const waiting = status === "PENDING";
-  const filters: SuggestionFilters = useMemo(
-    () => ({
-      status,
-      kind: kind ?? undefined,
-      condition: waiting ? (condition ?? undefined) : undefined,
-      databaseId: databaseId ?? undefined,
-      schemaId: schemaId ?? undefined,
-      tableId: table?.id,
-      assetId: asset?.id,
-      clientId: client?.id,
-      q: debouncedQ || undefined,
-    }),
-    [status, waiting, kind, condition, databaseId, schemaId, table, asset, client, debouncedQ],
-  );
-  const narrowed = [
-    q.trim() !== "",
-    kind !== null,
-    waiting && condition !== null,
-    databaseId !== null,
-    schemaId !== null,
-    table !== null,
-    asset !== null,
-    client !== null,
-  ].filter(Boolean).length;
+  // Whom the API has to be asked about: a pin whose name nobody gave (the person's own click, remembered) in this browser.
+  const unnamed = (pin: Pin | null, kept: Pin | null) =>
+    pin !== null && pin.label === "" && !(kept?.id === pin.id && kept.label !== "") ? pin.id : null;
+  const tableId = unnamed(applied.table, remembered.table);
+  const assetId = unnamed(applied.asset, remembered.asset);
+  const clientId = unnamed(applied.client, remembered.client);
+  const tableName = useAssetPath(tableId);
+  const assetName = useAssetPath(assetId);
+  // The rows of the list name a key too, and they come with the list: the API is asked only for what they leave unnamed.
+  const learnedName = applied.client ? learned[applied.client.id] : undefined;
+  const keyName = useKeyName(learnedName === undefined ? clientId : null);
+  useEffect(() => {
+    if (tableName.gone) drop({ table: null });
+    // drop is a new function at every render; what decides is the answer about this asset.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tableName.gone, tableId]);
+  useEffect(() => {
+    if (assetName.gone) drop({ asset: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assetName.gone, assetId]);
+
+  useEffect(() => {
+    if (keyName.gone) drop({ client: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keyName.gone, clientId]);
+
+  const named = (pin: Pin | null, kept: Pin | null, found: string | undefined): Pin | null =>
+    pin === null ? null : { id: pin.id, label: pin.label || (kept?.id === pin.id ? kept.label : "") || found || "" };
+  const table = named(applied.table, remembered.table, tableName.path);
+  const asset = named(applied.asset, remembered.asset, assetName.path);
+  const client = named(applied.client, remembered.client, learnedName ?? keyName.name);
+
+  const filters = view.params<SuggestionFilters>() as SuggestionFilters;
+  const waiting = applied.status === "PENDING";
+  const narrowed = view.activeCount - (waiting ? 0 : 1);
+
+  // A pin that is remembered carries the name it has now, so it is not asked for again.
+  const set = (patch: Partial<SuggestionValues>) => view.set({ table, asset, client, ...patch });
 
   return {
     filters,
     narrowed,
-    activeCount: narrowed + (waiting ? 0 : 1),
-    q,
-    setQ,
-    status,
-    setStatus: (next: SuggestionStatus) => {
-      setStatus(next);
-      if (next !== "PENDING") setCondition(null);
-    },
-    kind,
-    setKind,
-    condition,
-    setCondition,
-    databaseId,
+    activeCount: view.activeCount,
+    typing: view.typing,
+    link: view.link,
+    drop: view.drop,
+    q: view.values.q,
+    setQ: (q: string) => view.set({ q }),
+    status: applied.status,
+    setStatus: (status: SuggestionStatus) => set({ status }),
+    kind: applied.kind,
+    setKind: (kind: SuggestionValues["kind"]) => set({ kind }),
+    condition: applied.condition,
+    setCondition: (condition: SuggestionValues["condition"]) => set({ condition }),
+    databaseId: applied.databaseId,
+    schemaId: applied.schemaId,
     /** A schema belongs to one database, so choosing another database forgets the schema. */
-    setDatabaseId: (id: number | null) => {
-      setDatabase(id);
-      setSchemaId(null);
-    },
-    schemaId,
-    setSchemaId,
+    setDatabaseId: (databaseId: number | null) => set({ databaseId, schemaId: null }),
+    setSchemaId: (schemaId: number | null) => set({ schemaId }),
+    sort: applied.sort,
+    // The sort is the view's own state: the pins stay out of it, so a click on a header is no change of a filter.
+    setSort: (sort: SuggestionValues["sort"]) => view.set({ sort }),
     table,
-    setTable,
+    setTable: (pin: Pin | null) => set({ table: pin }),
     asset,
-    setAsset,
+    setAsset: (pin: Pin | null) => set({ asset: pin }),
     client,
-    setClient,
-    clear: () => {
-      setQ("");
-      setStatus("PENDING");
-      setKind(null);
-      setCondition(null);
-      setDatabase(null);
-      setSchemaId(null);
-      setTable(null);
-      setAsset(null);
-      setClient(null);
+    setClient: (pin: Pin | null) => set({ client: pin }),
+    /** A pin whose name the API is still being asked for: nothing is decided about a set the person cannot yet name. */
+    resolving: tableName.loading || assetName.loading || keyName.loading,
+    /** The key of a pin is named by the rows the list answers with (they say whom they are from), before the API is asked. */
+    learnKeys: (rows: ReadonlyArray<{ client: { id: number; name: string } }> | undefined) => {
+      const pinned = applied.client?.id;
+      const row = rows?.find((candidate) => candidate.client.id === pinned);
+      if (row && learned[row.client.id] !== row.client.name) setLearned((current) => ({ ...current, [row.client.id]: row.client.name }));
     },
+    clear: view.clear,
   };
 }
 

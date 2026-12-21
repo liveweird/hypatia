@@ -69,7 +69,8 @@ const CREATED = {
 };
 
 function LocationProbe() {
-  return <div data-testid="location">{useLocation().pathname}</div>;
+  const { pathname, search } = useLocation();
+  return <div data-testid="location">{pathname}{search}</div>;
 }
 
 describe("IntegrationClients page", () => {
@@ -150,7 +151,7 @@ describe("IntegrationClients page", () => {
     expect(screen.queryByRole("button", { name: "Revoke API key for old-reporting" })).not.toBeInTheDocument();
   });
 
-  test("every key, a revoked one too, leads to its waiting suggestions: the key preset and every remembered filter forgotten", async () => {
+  test("every key, a revoked one too, leads to its waiting suggestions by an address with the key's id and nothing else", async () => {
     localStorage.setItem("hypatia.viewSettings.suggestions.filter.status", JSON.stringify("APPROVED"));
     localStorage.setItem("hypatia.viewSettings.suggestions.filter.q", JSON.stringify("orders"));
     serve();
@@ -163,17 +164,15 @@ describe("IntegrationClients page", () => {
       { route: "/integration-clients" },
     );
     await screen.findByText("warehouse-sync");
-    expect(screen.getByRole("link", { name: "Suggestions of the API key warehouse-sync" })).toHaveAttribute("href", "/suggestions");
+    expect(screen.getByRole("link", { name: "Suggestions of the API key warehouse-sync" })).toHaveAttribute("href", "/suggestions?clientId=1");
 
     await user.click(screen.getByRole("link", { name: "Suggestions of the API key old-reporting" }));
 
-    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/suggestions"));
-    expect(JSON.parse(localStorage.getItem("hypatia.viewSettings.suggestions.filter.client") ?? "null")).toEqual({
-      id: 2,
-      label: "old-reporting",
-    });
-    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.status")).toBeNull();
-    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.q")).toBeNull();
+    // The id only, never the name: a name is the API's to say. What the person remembers for that list is not touched.
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/suggestions?clientId=2"));
+    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.client")).toBeNull();
+    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.status")).toBe(JSON.stringify("APPROVED"));
+    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.q")).toBe(JSON.stringify("orders"));
   });
 
   test("remembers the page size like the other lists, and asks for it", async () => {

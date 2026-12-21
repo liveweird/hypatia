@@ -7,7 +7,7 @@ import { Link as RouterLink } from "react-router-dom";
 import type { Asset, AssetRef } from "../api/assets";
 import { listSuggestions, type SuggestionFilters } from "../api/suggestions";
 import { ASSET_SUGGESTION_LIMIT, useAssetSuggestions } from "../hooks/useAssetSuggestions";
-import { showSuggestionsBeneath } from "../hooks/useSuggestionFilters";
+import { suggestionsBeneathLink } from "../utils/viewLinks";
 
 type Scope = Pick<SuggestionFilters, "tableId" | "schemaId" | "databaseId">;
 
@@ -67,7 +67,7 @@ export default function AssetSuggestionsBelow({ asset }: { asset: Asset }) {
     <Alert color="orange" variant="light" icon={<IconChecklist size={18} />} role="note" py="xs">
       <Group gap="sm">
         <Text size="sm">{t(scope.words, { count, formatted: count.toLocaleString(i18n.language) })}</Text>
-        <Anchor component={RouterLink} to="/suggestions" size="sm" fw={600} onClick={() => showSuggestionsBeneath(asset)}>
+        <Anchor component={RouterLink} to={suggestionsBeneathLink(asset)} size="sm" fw={600}>
           {t("suggestions.below.review")}
         </Anchor>
       </Group>

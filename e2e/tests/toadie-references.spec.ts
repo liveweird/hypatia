@@ -1,5 +1,5 @@
 import { bearer, columnOf, schemaOf, seedShop, tableOf, toadieAddress } from "./catalog";
-import { cardOf, expect, login, pickOption, readyFormDialog, rowOperation, test, waitForApi } from "./helpers";
+import { cardOf, expect, login, openFilters, pickOption, readyFormDialog, rowOperation, test, waitForApi } from "./helpers";
 
 // Owns: one throwaway database (e2e-toadie-…) with a source schema of its own, removed in `finally`. Hypatia never calls Toadie: the journey
 // reads the address the stack gives for its links, checks the address of each link and never follows one.
@@ -120,5 +120,58 @@ test("a table is said to be the same as an entity of Toadie and used by another,
     await expect(cardOf(page, "History")).toContainText("Toadie reference removed: the same as resource / customers-db");
   } finally {
     await shop.cleanup();
+  }
+});
+
+test("tables are filtered by what is said about Toadie, a reference on a schema counts for its tables, and the choice is in the address", async ({ page, request }) => {
+  const address = await toadieAddress(request);
+  if (process.env.CI) expect(address, "CI must run the stack with TOADIE_BROWSER_URL (.github/workflows/e2e.yml sets it)").not.toBeNull();
+  test.skip(!address, "TOADIE_BROWSER_URL is not set on this stack, so the list has no such filter");
+
+  const linked = await seedShop(request, "toadie-linked");
+  const alone = await seedShop(request, "toadie-alone");
+  try {
+    // Only the schema of the first database is said to be used by an entity; nothing is said about the second.
+    const schema = await schemaOf(request, linked);
+    const reference = await request.post(`/api/v1/assets/${schema.id}/toadie-references`, {
+      headers: bearer(linked.token),
+      data: { kind: "USED_BY", blueprint: "service", identifier: "billing" },
+    });
+    expect(reference.status(), "a reference on the schema, by API").toBe(201);
+
+    await login(page);
+    await page.goto("/tables");
+    await expect(page.getByRole("heading", { name: "Tables", exact: true })).toBeVisible();
+    await openFilters(page);
+    const tables = page.getByRole("table", { name: "Tables" });
+    await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), linked.name, { type: true });
+    await expect(tables.getByRole("row")).toHaveCount(1 + 6);
+
+    // "Used by": what the schema says counts for each of its six tables, and the choice is in the address.
+    await pickOption(page, page.getByRole("combobox", { name: "Linked to Toadie" }), "Used by something");
+    await expect(page).toHaveURL((url) => url.pathname === "/tables" && url.searchParams.get("toadieReference") === "USED_BY");
+    await expect(tables.getByRole("row")).toHaveCount(1 + 6);
+    await expect(tables.getByRole("row", { name: /customers/ })).toBeVisible();
+
+    // "Same as" is another kind: none of the tables says it.
+    await pickOption(page, page.getByRole("combobox", { name: "Linked to Toadie" }), "Same as something");
+    await expect(page).toHaveURL((url) => url.searchParams.get("toadieReference") === "SAME");
+    await expect(tables.getByRole("row", { name: /customers/ })).toHaveCount(0);
+
+    // "Not linked" shows none of them here, and all six of the database that nothing is said about.
+    await pickOption(page, page.getByRole("combobox", { name: "Linked to Toadie" }), "Not linked");
+    await expect(page).toHaveURL((url) => url.searchParams.get("toadieReference") === "NONE");
+    await expect(tables.getByRole("row", { name: /customers/ })).toHaveCount(0);
+    await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), alone.name, { type: true });
+    await expect(tables.getByRole("row")).toHaveCount(1 + 6);
+    await expect(tables.getByRole("row", { name: /customers/ })).toBeVisible();
+
+    // The address is the view: after a reload the same filter is on screen.
+    await page.reload();
+    await expect(page.getByRole("combobox", { name: "Linked to Toadie" })).toHaveValue("Not linked");
+    await expect(page.getByRole("table", { name: "Tables" }).getByRole("row", { name: /customers/ })).toBeVisible();
+  } finally {
+    await linked.cleanup();
+    await alone.cleanup();
   }
 });

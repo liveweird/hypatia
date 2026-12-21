@@ -1,0 +1,202 @@
+import { describe, expect, test } from "vitest";
+import {
+  activeFilters,
+  buildSearch,
+  choiceField,
+  flagField,
+  idField,
+  isFiltered,
+  isKey,
+  listField,
+  numberChoiceField,
+  paramsOf,
+  pinField,
+  readAddress,
+  resolveValues,
+  sortField,
+  textField,
+  triStateField,
+  viewChoiceField,
+  type Values,
+} from "./viewAddress";
+
+const FIELDS = {
+  q: textField("q", "f.q"),
+  databaseId: idField("databaseId", "f.databaseId"),
+  classification: listField("classification", "f.classification", isKey),
+  origin: choiceField("origin", "f.origin", ["MANUAL_INPUT", "API_IMPORT"] as const),
+  described: triStateField("described", "f.described"),
+  linked: flagField("linkedOnly", "f.linkedOnly"),
+  depth: numberChoiceField("depth", "d", [1, 2, 3], 1),
+  level: viewChoiceField("level", "l", ["A", "B"] as const, "A"),
+  table: pinField("tableId", "f.table"),
+  sort: sortField(["name", "path"] as const, "path"),
+};
+type V = Values<typeof FIELDS>;
+
+const defaults = (): V => resolveValues(FIELDS, readAddress(FIELDS, ""), nothingRemembered());
+function nothingRemembered(): V {
+  return {
+    q: "",
+    databaseId: null,
+    classification: [],
+    origin: null,
+    described: null,
+    linked: false,
+    depth: 1,
+    level: "A",
+    table: null,
+    sort: { field: "path", dir: "asc" },
+  };
+}
+const read = (search: string, remembered: V = nothingRemembered()) => resolveValues(FIELDS, readAddress(FIELDS, search), remembered);
+
+describe("what an address says", () => {
+  test("every kind of value is read from its parameter", () => {
+    const values = read("?q=%20abc%20&databaseId=3&classification=gdpr&classification=pci&origin=API_IMPORT&described=false&linkedOnly=true&depth=2&level=B&tableId=10&sort=-name");
+    expect(values).toEqual({
+      q: "abc",
+      databaseId: 3,
+      classification: ["gdpr", "pci"],
+      origin: "API_IMPORT",
+      described: "no",
+      linked: true,
+      depth: 2,
+      level: "B",
+      // Only the id: the name comes from the catalog, never from the address.
+      table: { id: 10, label: "" },
+      sort: { field: "name", dir: "desc" },
+    });
+  });
+
+  test("a pin never takes its name from the address", () => {
+    expect(read("?tableId=10&label=Payroll&tableName=Payroll").table).toEqual({ id: 10, label: "" });
+  });
+
+  test.each([
+    ["databaseId=0"],
+    ["databaseId=-1"],
+    ["databaseId=1.5"],
+    ["databaseId=1e3"],
+    ["databaseId=2147483648"],
+    ["databaseId="],
+    ["tableId=abc"],
+    ["origin=other"],
+    ["described=maybe"],
+    ["linkedOnly=1"],
+    ["depth=9"],
+    ["depth=two"],
+    ["level=C"],
+    ["sort=other"],
+    ["sort=--name"],
+    ["sort=name&sort=path"],
+    [`q=${"x".repeat(201)}`],
+    [`classification=${"k".repeat(64)}`],
+    [`classification=${Array.from({ length: 51 }, (_, index) => `k${index}`).join("&classification=")}`],
+  ])("%s is not a value: it is reported and what the view would have had stands", (query) => {
+    const parsed = readAddress(FIELDS, `?${query}`);
+    expect(parsed.invalid.length).toBeGreaterThan(0);
+    expect(resolveValues(FIELDS, parsed, nothingRemembered())).toEqual(defaults());
+  });
+
+  test("a list of the most that is allowed is accepted", () => {
+    const keys = Array.from({ length: 50 }, (_, index) => `k${index}`);
+    expect(read(`?${keys.map((key) => `classification=${key}`).join("&")}`).classification).toEqual(keys);
+  });
+
+  test("parameters that are not the view's are not read, and do not count as a filter", () => {
+    const parsed = readAddress(FIELDS, "?page=2&pageSize=60&foo=bar");
+    expect(parsed.invalid).toEqual([]);
+    expect(parsed.carries).toBe(false);
+    expect(Object.keys(parsed.values)).toEqual([]);
+  });
+
+  test("a filter, even a malformed one, and the marker, make an address one that says what to show", () => {
+    expect(readAddress(FIELDS, "?databaseId=1").carries).toBe(true);
+    expect(readAddress(FIELDS, "?databaseId=abc").carries).toBe(true);
+    expect(readAddress(FIELDS, "?filters=none").carries).toBe(true);
+    // The sort and the view's own state are not filters.
+    expect(readAddress(FIELDS, "?sort=-name&depth=2&level=B").carries).toBe(false);
+  });
+
+  test("an address that carries filters shows the default for what it leaves out, whatever is remembered", () => {
+    const remembered = { ...nothingRemembered(), q: "mine", origin: "API_IMPORT" as const, sort: { field: "name" as const, dir: "desc" as const } };
+    const values = read("?databaseId=3", remembered);
+    expect(values).toMatchObject({ databaseId: 3, q: "", origin: null });
+    // The sort is not a filter: what the address does not say of it is what is remembered, also where the address has filters.
+    expect(values.sort).toEqual({ field: "name", dir: "desc" });
+    expect(read("?filters=none", remembered)).toMatchObject({ q: "", origin: null, sort: { field: "name", dir: "desc" } });
+    expect(read("?sort=-path", remembered)).toMatchObject({ q: "mine", origin: "API_IMPORT", sort: { field: "path", dir: "desc" } });
+    expect(read("", remembered)).toEqual(remembered);
+  });
+});
+
+describe("what an address is made of", () => {
+  const values = { ...nothingRemembered(), q: "abc", databaseId: 3, classification: ["gdpr", "pci"], sort: { field: "name" as const, dir: "desc" as const } };
+
+  test("only what differs from the default is in it, in the order of the fields", () => {
+    expect(buildSearch(new URLSearchParams(), FIELDS, values, false)).toBe("?q=abc&databaseId=3&classification=gdpr&classification=pci&sort=-name");
+    expect(buildSearch(new URLSearchParams(), FIELDS, nothingRemembered(), false)).toBe("");
+  });
+
+  test("the marker is added only to an address that has no filter, and a sort alone is no filter", () => {
+    expect(buildSearch(new URLSearchParams(), FIELDS, nothingRemembered(), true)).toBe("?filters=none");
+    expect(buildSearch(new URLSearchParams(), FIELDS, { ...nothingRemembered(), sort: { field: "name", dir: "asc" } }, true)).toBe("?sort=name&filters=none");
+    expect(buildSearch(new URLSearchParams(), FIELDS, values, true)).not.toContain("filters=none");
+  });
+
+  test("a parameter that is not the view's is kept, and one that is the view's is replaced", () => {
+    const base = new URLSearchParams("page=3&q=old&foo=bar&filters=none");
+    expect(buildSearch(base, FIELDS, values, false)).toBe("?page=3&foo=bar&q=abc&databaseId=3&classification=gdpr&classification=pci&sort=-name");
+  });
+
+  test("a pin is written as its id alone", () => {
+    const search = buildSearch(new URLSearchParams(), FIELDS, { ...nothingRemembered(), table: { id: 10, label: "Payroll" } }, false);
+    expect(search).toBe("?tableId=10");
+  });
+
+  test("what is written is read back as the same values", () => {
+    const full: V = {
+      q: "a b&c=d",
+      databaseId: 3,
+      classification: ["gdpr", "a/b"],
+      origin: "MANUAL_INPUT",
+      described: "yes",
+      linked: true,
+      depth: 3,
+      level: "B",
+      table: { id: 10, label: "" },
+      sort: { field: "name", dir: "desc" },
+    };
+    expect(read(buildSearch(new URLSearchParams(), FIELDS, full, false))).toEqual(full);
+  });
+
+  test("a copied link says the view's own state even at its default, the live address only where leaving it out would show another", () => {
+    const base = nothingRemembered();
+    expect(buildSearch(new URLSearchParams(), FIELDS, { ...base, databaseId: 3 }, false, true)).toBe("?databaseId=3&depth=1&level=A&sort=path");
+    expect(buildSearch(new URLSearchParams(), FIELDS, { ...base, databaseId: 3 }, false, base)).toBe("?databaseId=3");
+    const kept = { ...base, depth: 3 };
+    expect(buildSearch(new URLSearchParams(), FIELDS, { ...base, databaseId: 3 }, false, kept)).toBe("?databaseId=3&depth=1");
+  });
+
+  test("a classification is not counted while \"not classified\" is, by the field's own say", () => {
+    const set = { ...FIELDS, other: listField("other", "f.other", isKey) };
+    const counted = { ...set, classification: { ...set.classification, inForce: (_: string[], all: Record<string, unknown>) => all.origin === null } };
+    const values = { ...nothingRemembered(), other: [], classification: ["gdpr"], origin: "API_IMPORT" as const };
+    expect(activeFilters(counted, values)).toBe(1);
+    expect(activeFilters(counted, { ...values, origin: null })).toBe(1);
+    expect(activeFilters(set, values)).toBe(2);
+  });
+
+  test("the request's parameters are the API's own names, and only the set ones", () => {
+    expect(paramsOf(FIELDS, { ...values, described: "no", linked: true })).toMatchObject({ q: "abc", databaseId: 3, classification: ["gdpr", "pci"], described: false, linkedOnly: true });
+    expect(paramsOf(FIELDS, nothingRemembered())).not.toHaveProperty("databaseId");
+  });
+
+  test("filters count, the sort and the view's own state do not", () => {
+    expect(activeFilters(FIELDS, nothingRemembered())).toBe(0);
+    expect(activeFilters(FIELDS, values)).toBe(3);
+    expect(isFiltered(FIELDS, values)).toBe(true);
+    expect(isFiltered(FIELDS, { ...nothingRemembered(), depth: 3, sort: values.sort })).toBe(false);
+  });
+});

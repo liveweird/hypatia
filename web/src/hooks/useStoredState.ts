@@ -25,17 +25,6 @@ export function writeStoredJson(key: string, value: unknown) {
   }
 }
 
-/** Forgets every view setting whose key starts with [prefix] (best-effort, like the write). */
-export function removeStored(prefix: string) {
-  try {
-    Object.keys(localStorage)
-      .filter((key) => key.startsWith(PREFIX + prefix))
-      .forEach((key) => localStorage.removeItem(key));
-  } catch {
-    // Best-effort persistence only.
-  }
-}
-
 /**
  * A `useState` that persists to localStorage (under `hypatia.viewSettings.<key>`) and restores
  * on mount, so a list view's filters/sort survive navigation and reloads. `isValid` guards

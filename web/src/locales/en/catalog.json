@@ -76,6 +76,14 @@
     "tableType": "Table type",
     "owner": "Owner",
     "ownerNone": "Without an owner",
+    "toadie": "Linked to Toadie",
+    "toadieHint": "A link on a database or schema counts for what is below it.",
+    "toadieOption": {
+      "ANY": "Any link",
+      "SAME": "Same as something",
+      "USED_BY": "Used by something",
+      "NONE": "Not linked"
+    },
     "clearAll": "Clear filters"
   }
 }

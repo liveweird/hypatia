@@ -1,7 +1,9 @@
 import { Button, Group, Pill, Select } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { SUGGESTION_CONDITIONS, SUGGESTION_KINDS, SUGGESTION_STATUSES } from "../api/suggestions";
+import { useDropGoneChoice } from "../hooks/useDatabaseSchemaOptions";
 import type { Pin, SuggestionFilterState } from "../hooks/useSuggestionFilters";
+import { pinName } from "../utils/pinName";
 import { FILTER_TEXT_MAX_LENGTH } from "../hooks/useStoredState";
 import ClearableTextInput from "./ClearableTextInput";
 import DatabaseSchemaSelects from "./DatabaseSchemaSelects";
@@ -11,14 +13,16 @@ import MarkedName from "./MarkedName";
 /** What a row narrowed the list to, as a chip beside the Filters button, so it shows with the drawer closed and goes with one click. */
 function PinChip({ pin, prefix, onRemove }: { pin: Pin; prefix: string; onRemove: () => void }) {
   const { t } = useTranslation();
+  // The API's name for it, or none yet (a link brings only the id): never a name that somebody typed into an address.
+  const name = pinName(pin);
   return (
     // Pill hides its remove button from the keyboard and from assistive technology; here it is the only way to undo the chip.
     <Pill
       withRemoveButton
       onRemove={onRemove}
-      removeButtonProps={{ "aria-label": t("suggestions.pin.remove", { name: pin.label }), "aria-hidden": false, tabIndex: 0 }}
+      removeButtonProps={{ "aria-label": t("suggestions.pin.remove", { name }), "aria-hidden": false, tabIndex: 0 }}
     >
-      {prefix} <MarkedName text={pin.label} />
+      {prefix} <MarkedName text={name} />
     </Pill>
   );
 }
@@ -27,10 +31,12 @@ function PinChip({ pin, prefix, onRemove }: { pin: Pin; prefix: string; onRemove
 export default function SuggestionFilterPanel({ state }: { state: SuggestionFilterState }) {
   const { t } = useTranslation();
   const waiting = state.status === "PENDING";
+  useDropGoneChoice(state.databaseId, state.schemaId, state.drop);
   return (
     <FilterPanel
       activeFilterCount={state.activeCount}
       storageKey="suggestions"
+      link={state.link}
       aside={
         (state.table || state.asset || state.client) && (
           <Group gap={6}>

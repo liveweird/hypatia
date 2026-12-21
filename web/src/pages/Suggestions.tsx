@@ -41,23 +41,16 @@ export default function Suggestions() {
   const { t, i18n } = useTranslation();
   const state = useSuggestionFilters();
   const { filters } = state;
-  const paging = usePagedSort<SuggestionSortField>("path", [JSON.stringify(filters)], {
-    key: SUGGESTIONS_SETTINGS_KEY,
-    sortFields: SORT_FIELDS,
-  });
-  const { page, setPage, pageSize, setPageSize, toggleSort } = paging;
-
-  // Only what has been decided has a decision time to order by, and what waits has none: it is never ordered by it, whatever the
-  // browser remembered or however the status changed (the banner on the overview forgets the status, not the sort). The list
-  // is asked for in place by path at once, and the remembered sort is put right after.
-  const noDecisionYet = filters.status === "PENDING" && paging.sortField === "decidedAt";
-  const sortField = noDecisionYet ? "path" : paging.sortField;
-  const sortDir = noDecisionYet ? "asc" : paging.sortDir;
-  const sortParam = noDecisionYet ? "path" : paging.sortParam;
-  useEffect(() => {
-    if (noDecisionYet) toggleSort("path");
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- toggleSort is a new function at every render
-  }, [noDecisionYet]);
+  const scope = JSON.stringify(filters);
+  // The sort order is one of the view's own state (in the address and remembered with the filters), and what waits is never ordered
+  // by a decision time, whatever was remembered or written in an address: `useSuggestionFilters` sets that back.
+  const paging = usePagedSort<SuggestionSortField>(
+    "path",
+    [scope],
+    { key: SUGGESTIONS_SETTINGS_KEY, sortFields: SORT_FIELDS },
+    { value: state.sort, change: state.setSort },
+  );
+  const { page, setPage, pageSize, setPageSize, toggleSort, sortField, sortDir, sortParam } = paging;
 
   const { data, isLoading, isError, error, isPlaceholderData } = useQuery({
     queryKey: [SUGGESTIONS_KEY, "list", page, pageSize, sortParam, filters],
@@ -73,7 +66,7 @@ export default function Suggestions() {
   // that is done to them would be a decision about what the person sees now.
   const stale = isPlaceholderData;
   const selection = useSuggestionSelection({
-    scope: JSON.stringify(filters),
+    scope,
     listKey: `${page}:${pageSize}:${sortParam}`,
     rows: waiting && !stale ? items : undefined,
   });
@@ -95,7 +88,22 @@ export default function Suggestions() {
   const decisions = useSuggestionDecisions((decided, left) => selection.remove([...decided, ...left]));
   const { clearError } = decisions;
   const decideAll = useDecideAll(decisions);
-  const locked = decisions.busy || stale || decideAll.active;
+  const locked = decisions.busy || stale || decideAll.active || state.resolving;
+
+  // Another filter set on screen (a link, back, forward): what was opened about the one before is not about this list any more.
+  // A run that is going is not touched: it is about the rows it loaded and counted, and ends in its own report.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a dialog about another filter set is closed when the set changes
+    setModal(null);
+    decideAll.close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the filter set counts
+  }, [scope]);
+  // A key that is pinned is named by the rows of the list, which say whom they are from (an administrator is told by the API when no row does).
+  const { learnKeys } = state;
+  useEffect(() => {
+    learnKeys(items);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- learnKeys is a new function at every render
+  }, [items]);
 
   /** `decided`: the dialog's own decision made the report that is on screen, which is then where the focus goes if its row is gone. */
   const closeModal = (decided: boolean) => {
@@ -113,7 +121,7 @@ export default function Suggestions() {
   /** Decide all that the filters on screen find: loads them first, asks, and only then decides the rows that were loaded. */
   // The filters are the debounced set: while typed text is not applied yet, what the list shows is not what the box says, and the
   // run would be about the old text.
-  const typing = state.q.trim() !== (filters.q ?? "");
+  const typing = state.typing;
   const openDecideAll = () => {
     if (locked || typing) return;
     setNotice(null);

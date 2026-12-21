@@ -2,6 +2,7 @@
 
 import { buildQuery, jsonRequest, voidRequest } from "./http";
 import type { components } from "./schema";
+import type { ToadieLinkFilter } from "./toadie";
 
 type Schemas = components["schemas"];
 export type Asset = Schemas["AssetResponse"];
@@ -59,6 +60,8 @@ export type AssetFilters = {
   origin?: DataOrigin;
   described?: boolean;
   tableType?: TableType;
+  /** By the references to Toadie in effect (its own and those above it); the lists and the graph, not the explorer's tree. */
+  toadieReference?: ToadieLinkFilter;
 };
 
 export type AssetListParams = AssetFilters & {

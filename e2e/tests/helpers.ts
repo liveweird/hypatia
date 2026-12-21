@@ -179,7 +179,8 @@ export async function lastIntegrationClientsPage(page: Page): Promise<void> {
  * revisited page restores the panel open — a blind toggle click would close it again.
  */
 export async function openFilters(page: Page): Promise<void> {
-  const toggle = page.getByRole("button", { name: "Filters" });
+  // From the start of the name ("Filters 2"): an open panel with a filter set has a "Clear filters" button too.
+  const toggle = page.getByRole("button", { name: /^Filters/ });
   await expect(toggle).toBeVisible();
   if ((await toggle.getAttribute("aria-expanded")) !== "true") {
     await toggle.click();

@@ -30,6 +30,14 @@
     "contains": "Contains…",
     "clearName": "Clear name filter"
   },
+  "link": {
+    "copy": "Copy link",
+    "copied": "Link copied",
+    "manualLabel": "Link to this view",
+    "manualHint": "Your browser did not let Hypatia copy it. Select the address and copy it yourself.",
+    "left": "Part of the link you opened no longer applies, so it was left out.",
+    "dismiss": "Dismiss this note"
+  },
   "table": {
     "rowsPerPage": "Rows per page",
     "total": "{{count}} total",

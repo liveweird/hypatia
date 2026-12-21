@@ -74,7 +74,8 @@ test("the graph focuses on a table and its neighbourhood, deepens it and follows
     await expect(details).toBeVisible();
     await details.getByRole("button", { name: "Focus here" }).click();
     await expect(page.getByText("Focus: customers", { exact: true })).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`focusId=${(await tableOf(request, shop, "customers")).id}$`));
+    const customersId = String((await tableOf(request, shop, "customers")).id);
+    await expect(page).toHaveURL((url) => url.pathname === "/graph" && url.searchParams.get("focusId") === customersId);
 
     // The same node, opened, leads to the table's page.
     await node(page, /^customers\b/).click();
@@ -87,7 +88,7 @@ test("the graph focuses on a table and its neighbourhood, deepens it and follows
     await expect(page.getByText("Focus: customers", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Clear focus" }).click();
     await expect(page.getByText(/^Focus: /)).toHaveCount(0);
-    await expect(page).toHaveURL(/\/graph$/);
+    await expect(page).toHaveURL((url) => url.pathname === "/graph" && !url.searchParams.has("focusId"));
 
     // A database can be the focus too, on the levels that fit it; a column on every level.
     await page.goto(`/graph?focusId=${shop.assetId}`);

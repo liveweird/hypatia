@@ -467,7 +467,7 @@ always two separate values, never one `blueprint/identifier` string.
 - **Code:** `catalog/ToadieReferences.kt` (the contract's shapes and validation), `ToadieReferenceService.kt`, `ToadieReferenceRoutes.kt`.
 - **In effect, and finding by them.** What the card shows is what a reference to Toadie is **in effect** for an asset: its own and those of its
   table, schema and database (they add up; nothing below counts, and a column has none of its own). The list and the graph filter by it with
-  `toadieReference` (`ANY`, `SAME`, `USED_BY`, or `NONE`: nothing in effect, own or above), and the query language reads it as the two lists
+  `toadieReference` (`ANY`, `SAME`, `USED_BY`, or `NONE`: nothing in effect, own or above; in the SPA the "Linked to Toadie" select of the filter panel, drawn where Toadie has an address and wherever the filter is in force, `web/CLAUDE.md` "Filters are in the address"), and the query language reads it as the two lists
   `toadieSameAs` and `toadieUsedBy` of a database, schema, table and column (each item `blueprint`, one space, `identifier`: neither can
   hold a space, and an identifier can hold a slash, so a text joined by anything else would be ambiguous; both compare without case, as
   everything else about a reference does). One definition in SQL, `toadieReferenced` (`catalog/ToadieReferenceConditions.kt`), in the

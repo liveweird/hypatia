@@ -9,12 +9,12 @@ import type { Asset } from "../api/assets";
 import {
   TOADIE_REFERENCE_KINDS,
   deleteToadieReference,
-  getToadie,
   listToadieReferences,
   type ToadieReference,
   type ToadieReferenceKind,
 } from "../api/toadie";
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
+import { useToadieAddress } from "../hooks/useToadieAddress";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { TOADIE_PHRASES } from "../utils/toadieKinds";
 import { toadieEntityUrl } from "../utils/toadieLinks";
@@ -32,8 +32,7 @@ const WRAP = { overflowWrap: "anywhere" } as const;
  * address of Toadie; the references exist whether or not it does. A column has none of its own and shows those above it.
  */
 export default function AssetToadieCard({ asset }: { asset: Asset }) {
-  const settings = useQuery({ queryKey: ["toadie"], queryFn: getToadie, staleTime: Infinity });
-  const address = settings.data?.browserUrl;
+  const address = useToadieAddress();
   return address ? <ToadieCard asset={asset} address={address} /> : null;
 }
 

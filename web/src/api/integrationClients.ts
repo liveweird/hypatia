@@ -20,6 +20,11 @@ export async function listIntegrationClients(page: number, pageSize: number): Pr
   return jsonRequest<IntegrationClientPage>(`/api/v1/integration-clients?${query}`);
 }
 
+/** One key by its id (ADMIN only: a person who is not one is refused, so ask only as an administrator). The key itself is never in it. */
+export async function getIntegrationClient(id: number): Promise<IntegrationClient> {
+  return jsonRequest<IntegrationClient>(`/api/v1/integration-clients/${id}`);
+}
+
 export async function createIntegrationClient(name: string, scope: IntegrationScope): Promise<IntegrationClientCreated> {
   const body: IntegrationClientCreateBody = { name, scope };
   return jsonRequest<IntegrationClientCreated>("/api/v1/integration-clients", {

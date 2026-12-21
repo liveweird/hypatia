@@ -384,22 +384,20 @@ describe("Tables page", () => {
       expect(countCalls(fetchMock)).toEqual(["/api/v1/suggestions/counts?assetId=10&assetId=11"]);
     });
 
-    test("the badge leads to the suggestions of that table, every other remembered filter forgotten, and shows no content", async () => {
+    test("the badge leads to the suggestions of that table by an address of its own, and shows no content", async () => {
       localStorage.setItem("hypatia.viewSettings.suggestions.filter.kind", JSON.stringify("LINK"));
       localStorage.setItem("hypatia.viewSettings.suggestions.filter.status", JSON.stringify("REJECTED"));
       const user = userEvent.setup();
       setup([counts([{ assetId: 10, pending: 3 }])]);
       renderWithProviders(<Tables />, { route: "/tables" });
       const link = await screen.findByRole("link", { name: /^3 suggested/ });
-      expect(link).toHaveAttribute("href", "/suggestions");
+      // The id only (a name is the API's to say), so the link works in a new tab; what is remembered there is not touched.
+      expect(link).toHaveAttribute("href", "/suggestions?tableId=10");
       expect(link).toHaveAccessibleName("3 suggested to review, about invoices");
       await user.click(link);
-      expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.kind")).toBeNull();
-      expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.status")).toBeNull();
-      expect(JSON.parse(localStorage.getItem("hypatia.viewSettings.suggestions.filter.table") ?? "null")).toEqual({
-        id: 10,
-        label: "billing.public.invoices",
-      });
+      expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.kind")).toBe(JSON.stringify("LINK"));
+      expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.status")).toBe(JSON.stringify("REJECTED"));
+      expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.table")).toBeNull();
     });
 
     test("a failed count shows no badge and leaves the list alone, with no error", async () => {

@@ -12,26 +12,19 @@ import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import SyncRunBadge from "../components/SyncRunBadge";
 import TimeAgo from "../components/TimeAgo";
-import { clearFilters, presetClassification, presetNoOwner } from "../hooks/useAssetFilters";
 import { usePendingSuggestionCount } from "../hooks/usePendingSuggestionCount";
-import { showWaitingSuggestions } from "../hooks/useSuggestionFilters";
 import { loadErrorMessage } from "../utils/saveError";
+import { classifiedListLink, unfilteredDuplicatesLink, unfilteredListLink, unownedTablesLink, waitingSuggestionsLink } from "../utils/viewLinks";
 
-// Tables, columns and duplicates keep their filters in stored per-view state, so a tile that shows a total forgets them
-// (`clearsFilters` names the list) and leads to the whole list.
-function Tile({ label, value, to, clearsFilters }: { label: string; value: number; to?: string; clearsFilters?: string }) {
+// Tables, columns and duplicates remember their filters, so a tile that shows a total leads to an address that says "no filters":
+// the whole list opens, whatever is remembered, and what is remembered is left alone (`utils/viewLinks.ts`).
+function Tile({ label, value, to }: { label: string; value: number; to?: string }) {
   const { i18n } = useTranslation();
   return (
     <Paper withBorder p="md" radius="md">
       <Text size="sm" c="dimmed">
         {to ? (
-          <Anchor
-            component={RouterLink}
-            to={to}
-            c="dimmed"
-            size="sm"
-            onClick={clearsFilters ? () => clearFilters(clearsFilters) : undefined}
-          >
+          <Anchor component={RouterLink} to={to} c="dimmed" size="sm">
             {label}
           </Anchor>
         ) : (
@@ -82,7 +75,7 @@ function SuggestionsBanner() {
     <Alert color="orange" variant="light" icon={<IconChecklist size={18} />} role="note" py="xs">
       <Group gap="sm">
         <Text size="sm">{t("home.suggestions.banner", { count, formatted: count.toLocaleString(i18n.language) })}</Text>
-        <Anchor component={RouterLink} to="/suggestions" size="sm" fw={600} onClick={showWaitingSuggestions}>
+        <Anchor component={RouterLink} to={waitingSuggestionsLink()} size="sm" fw={600}>
           {t("home.suggestions.review")}
         </Anchor>
       </Group>
@@ -138,9 +131,8 @@ function UsageLink({ list, usage }: { list: "tables" | "columns"; usage: Overvie
   return (
     <Anchor
       component={RouterLink}
-      to={`/${list}`}
+      to={classifiedListLink(`/${list}`, usage.classification.key)}
       size="sm"
-      onClick={() => presetClassification(list, usage.classification.key)}
     >
       {usage[list].toLocaleString(i18n.language)}
     </Anchor>
@@ -155,10 +147,10 @@ function OverviewBody({ data }: { data: Overview }) {
       <SimpleGrid cols={{ base: 2, sm: 3, lg: 6 }}>
         <Tile label={t("home.tile.databases")} value={data.databases} to="/databases" />
         <Tile label={t("home.tile.schemas")} value={data.counts.schemas} to="/explorer" />
-        <Tile label={t("home.tile.tables")} value={data.counts.tables} to="/tables" clearsFilters="tables" />
-        <Tile label={t("home.tile.columns")} value={data.counts.columns} to="/columns" clearsFilters="columns" />
+        <Tile label={t("home.tile.tables")} value={data.counts.tables} to={unfilteredListLink("/tables")} />
+        <Tile label={t("home.tile.columns")} value={data.counts.columns} to={unfilteredListLink("/columns")} />
         <Tile label={t("home.tile.references")} value={data.references} to="/graph" />
-        <Tile label={t("home.tile.duplicates")} value={data.duplicates} to="/duplicates" clearsFilters="duplicates" />
+        <Tile label={t("home.tile.duplicates")} value={data.duplicates} to={unfilteredDuplicatesLink()} />
       </SimpleGrid>
 
       <Section title={t("home.progress.title")}>
@@ -172,7 +164,7 @@ function OverviewBody({ data }: { data: Overview }) {
           </Stack>
         </Paper>
         {data.ownedTables < data.counts.tables && (
-          <Anchor component={RouterLink} to="/tables" size="sm" onClick={() => presetNoOwner("tables")}>
+          <Anchor component={RouterLink} to={unownedTablesLink()} size="sm">
             {t("home.progress.withoutOwner", { formatted: (data.counts.tables - data.ownedTables).toLocaleString(i18n.language) })}
           </Anchor>
         )}

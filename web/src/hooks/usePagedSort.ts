@@ -30,10 +30,14 @@ type PagedSortPersist<F extends string> = {
   sortFields: readonly F[];
 };
 
+/** A sort order somebody else holds (the view's filters, which put it in the page's address): the hook then only asks for changes. */
+type ControlledSort<F extends string> = { value: { field: F; dir: SortDir }; change: (next: { field: F; dir: SortDir }) => void };
+
 export function usePagedSort<F extends string>(
   initialSortField: F,
   filterDeps: unknown[],
   persist?: PagedSortPersist<F>,
+  controlled?: ControlledSort<F>,
 ) {
   // Read storage once (lazy initializer), not on every render.
   const [stored] = useState(() =>
@@ -41,8 +45,10 @@ export function usePagedSort<F extends string>(
   );
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(stored.pageSize ?? DEFAULT_PAGE_SIZE);
-  const [sortField, setSortField] = useState<F>(stored.sortField ?? initialSortField);
-  const [sortDir, setSortDir] = useState<SortDir>(stored.sortDir ?? "asc");
+  const [ownField, setSortField] = useState<F>(stored.sortField ?? initialSortField);
+  const [ownDir, setSortDir] = useState<SortDir>(stored.sortDir ?? "asc");
+  const sortField = controlled ? controlled.value.field : ownField;
+  const sortDir = controlled ? controlled.value.dir : ownDir;
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset to page 1 whenever a filter or the sort changes
@@ -51,20 +57,24 @@ export function usePagedSort<F extends string>(
   }, [...filterDeps, sortField, sortDir]);
 
   const persistKey = persist?.key;
+  const isControlled = controlled !== undefined;
   useEffect(() => {
     if (!persistKey) return;
-    writeStoredJson(`${persistKey}.paging`, { sortField, sortDir, pageSize });
-  }, [persistKey, sortField, sortDir, pageSize]);
+    // A sort order that is held elsewhere is remembered there (and not by an address that merely brought it): only the size is ours.
+    const written = isControlled ? { ...(readStoredJson(`${persistKey}.paging`) as object | undefined), pageSize } : { sortField, sortDir, pageSize };
+    writeStoredJson(`${persistKey}.paging`, written);
+  }, [persistKey, sortField, sortDir, pageSize, isControlled]);
 
   const sortParam = `${sortDir === "desc" ? "-" : ""}${sortField}`;
 
   function toggleSort(field: F) {
-    if (field === sortField) {
-      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    } else {
-      setSortField(field);
-      setSortDir("asc");
+    const next = { field, dir: field === sortField && sortDir === "asc" ? ("desc" as const) : ("asc" as const) };
+    if (controlled) {
+      controlled.change(next);
+      return;
     }
+    setSortField(next.field);
+    setSortDir(next.dir);
   }
 
   function changePageSize(size: number) {

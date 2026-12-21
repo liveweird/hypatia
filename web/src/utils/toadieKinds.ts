@@ -1,5 +1,5 @@
 import type { ParseKeys } from "i18next";
-import type { ToadieReferenceKind } from "../api/toadie";
+import type { ToadieLinkFilter, ToadieReferenceKind } from "../api/toadie";
 
 /** How a reference reads in a sentence ("the same as", "used by"), for the confirmation of a removal and for the history. */
 export const TOADIE_PHRASES: Record<ToadieReferenceKind, ParseKeys> = {
@@ -11,4 +11,12 @@ export const TOADIE_PHRASES: Record<ToadieReferenceKind, ParseKeys> = {
 export const TOADIE_KIND_OPTIONS: Record<ToadieReferenceKind, ParseKeys> = {
   SAME: "assets.toadie.kindOption.SAME",
   USED_BY: "assets.toadie.kindOption.USED_BY",
+};
+
+/** The choices of the filter by what is said about Toadie. */
+export const TOADIE_FILTER_OPTIONS: Record<ToadieLinkFilter, ParseKeys> = {
+  ANY: "catalog.filter.toadieOption.ANY",
+  SAME: "catalog.filter.toadieOption.SAME",
+  USED_BY: "catalog.filter.toadieOption.USED_BY",
+  NONE: "catalog.filter.toadieOption.NONE",
 };

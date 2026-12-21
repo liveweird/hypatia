@@ -30,6 +30,14 @@
     "contains": "Zawiera…",
     "clearName": "Wyczyść filtr nazwy"
   },
+  "link": {
+    "copy": "Kopiuj link",
+    "copied": "Skopiowano link",
+    "manualLabel": "Link do tego widoku",
+    "manualHint": "Przeglądarka nie pozwoliła Hypatii go skopiować. Zaznacz adres i skopiuj go samodzielnie.",
+    "left": "Część otwartego linku już nie obowiązuje, więc ją pominięto.",
+    "dismiss": "Zamknij tę uwagę"
+  },
   "table": {
     "rowsPerPage": "Wierszy na stronę",
     "total": "Łącznie: {{count}}",

@@ -7,6 +7,7 @@ import { listAssets } from "../api/assets";
 import { listDatabases } from "../api/databases";
 import { DECISION_LIMIT, RUN_LIMIT, type Suggestion } from "../api/suggestions";
 import type { DecideAllPhase, RunScope } from "../hooks/useDecideAll";
+import { pinName } from "../utils/pinName";
 import { loadErrorMessage } from "../utils/saveError";
 import { summarizeRun } from "../utils/suggestionRun";
 import MarkedName from "./MarkedName";
@@ -40,9 +41,9 @@ function useScopeChips(scope: RunScope): Array<{ key: string; label: string; val
     const name = schemas.data?.items.find((item) => item.id === filters.schemaId)?.name;
     chips.push({ key: "schema", label: t("catalog.kind.SCHEMA"), value: <MarkedName text={name ?? `#${filters.schemaId}`} /> });
   }
-  if (table) chips.push({ key: "table", label: t("suggestions.pin.table").replace(/:$/, ""), value: <MarkedName text={table.label} /> });
-  if (asset) chips.push({ key: "asset", label: t("suggestions.pin.asset").replace(/:$/, ""), value: <MarkedName text={asset.label} /> });
-  if (client) chips.push({ key: "key", label: t("suggestions.pin.key").replace(/:$/, ""), value: <MarkedName text={client.label} /> });
+  if (table) chips.push({ key: "table", label: t("suggestions.pin.table").replace(/:$/, ""), value: <MarkedName text={pinName(table)} /> });
+  if (asset) chips.push({ key: "asset", label: t("suggestions.pin.asset").replace(/:$/, ""), value: <MarkedName text={pinName(asset)} /> });
+  if (client) chips.push({ key: "key", label: t("suggestions.pin.key").replace(/:$/, ""), value: <MarkedName text={pinName(client)} /> });
   return chips;
 }
 

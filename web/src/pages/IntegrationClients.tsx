@@ -29,7 +29,7 @@ import { ApiError, ownsCurrentSession, sessionBoundary } from "../api/http";
 import { isAdmin } from "../api/session";
 import { subscribeAuthLifecycle } from "../auth";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
-import { showSuggestionsOfKey } from "../hooks/useSuggestionFilters";
+import { suggestionsOfKeyLink } from "../utils/viewLinks";
 import ConfirmActionModal from "../components/ConfirmActionModal";
 import EmptyState from "../components/EmptyState";
 import PageHeader from "../components/PageHeader";
@@ -281,12 +281,11 @@ export default function IntegrationClients() {
                       {/* A revoked key keeps what it suggested, waiting for a person: its way to it stays. */}
                       <Button
                         component={RouterLink}
-                        to="/suggestions"
+                        to={suggestionsOfKeyLink(client)}
                         size="compact-xs"
                         variant="light"
                         leftSection={<IconChecklist size={14} />}
                         aria-label={t("integration.suggestionsAria", { name: client.name })}
-                        onClick={() => showSuggestionsOfKey(client)}
                       >
                         {t("integration.suggestions")}
                       </Button>

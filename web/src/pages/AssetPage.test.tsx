@@ -131,7 +131,7 @@ describe("Asset page", () => {
     await screen.findByRole("heading", { level: 3, name: "Suggestions" });
     const note = await screen.findByRole("note");
     expect(note).toHaveTextContent("3 suggestions are waiting for the columns of this table.");
-    expect(within(note).getByRole("link", { name: "Review" })).toHaveAttribute("href", "/suggestions");
+    expect(within(note).getByRole("link", { name: "Review" })).toHaveAttribute("href", "/suggestions?tableId=10");
   });
 
   test("a deleted asset, one that is gone from its database, and a failing suggestions request leave the page without noise", async () => {

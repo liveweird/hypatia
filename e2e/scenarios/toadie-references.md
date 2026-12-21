@@ -2,7 +2,7 @@
 
 - **Spec**: [tests/toadie-references.spec.ts](../tests/toadie-references.spec.ts)
 - **Actors**: the seed administrator
-- **Owns** (exclusive server-side state): one throwaway database (`e2e-toadie-…`) with a source schema of its own, removed in
+- **Owns** (exclusive server-side state): throwaway databases (`e2e-toadie-…`, and for the filter `e2e-toadie-linked-…` and `e2e-toadie-alone-…`), each with a source schema of its own, removed in
   `finally`. The stack must give an address for links into Toadie (`TOADIE_BROWSER_URL`; `e2e.yml` and `global-setup.ts` set one
   that does not exist): locally the journey skips itself without one, under `CI` it fails. No link is ever followed and nothing is sent to Toadie.
 
@@ -30,6 +30,20 @@
    - *Expected*: the dialog says the asset will no longer be said to be the same as the entity; the reference is still there.
 9. They delete it again and confirm.
    - *Expected*: `204`, "Reference removed"; the link is gone and the History says "Toadie reference removed: the same as resource / customers-db".
+
+## Scenario: tables are filtered by what is said about Toadie, a reference on a schema counts for its tables, and the choice is in the address
+
+1. Two databases are catalogued. Through the API a reference "used by `service` / `billing`" is put on the schema of the first; nothing is
+   said about the second. The administrator opens Tables and narrows it to the first database.
+   - *Expected*: its six tables, and the **Linked to Toadie** select is in the filters (the stack has an address for Toadie).
+2. They choose "Used by something".
+   - *Expected*: the address holds `toadieReference=USED_BY`; all six tables stay, the schema's reference counting for each.
+3. They choose "Same as something".
+   - *Expected*: `toadieReference=SAME` is in the address and no table is shown: nothing says it.
+4. They choose "Not linked", then switch the database to the second.
+   - *Expected*: `toadieReference=NONE`; none of the first database's tables show, and all six of the second do.
+5. They reload.
+   - *Expected*: the select still says "Not linked" and the list is the same: the address is the view.
 
 ## Not covered here (and why)
 
