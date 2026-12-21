@@ -1,9 +1,10 @@
-import { Checkbox, Table, Text } from "@mantine/core";
+import { Checkbox, Group, Table, Text } from "@mantine/core";
 import { IconColumns3, IconTable } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import type { Asset } from "../api/assets";
 import { assetPlace } from "../utils/assetPlace";
 import AssetName from "./AssetName";
+import AssetWaitingBadge from "./AssetWaitingBadge";
 import ClassificationBadges from "./ClassificationBadges";
 import DataTable from "./DataTable";
 import EmptyState from "./EmptyState";
@@ -52,6 +53,7 @@ export default function AssetsTable({
   sort,
   selection,
   showPlace = true,
+  waiting,
 }: {
   kind: "TABLE" | "COLUMN";
   label: string;
@@ -63,6 +65,8 @@ export default function AssetsTable({
   selection?: AssetSelection;
   /** False where the page already says where every row sits (a table's own column list). */
   showPlace?: boolean;
+  /** How many suggestions wait about each row that has some (`useWaitingSuggestionCounts`); a row not in it shows nothing. */
+  waiting?: ReadonlyMap<number, number>;
 }) {
   const { t, i18n } = useTranslation();
   const isColumns = kind === "COLUMN";
@@ -131,7 +135,10 @@ export default function AssetsTable({
                   </Table.Td>
                 )}
                 <Table.Td>
-                  <AssetName asset={row} />
+                  <Group gap="xs" wrap="nowrap">
+                    <AssetName asset={row} />
+                    {waiting?.has(row.id) && <AssetWaitingBadge asset={row} count={waiting.get(row.id) ?? 0} />}
+                  </Group>
                 </Table.Td>
                 {showPlace && (
                   <Table.Td>

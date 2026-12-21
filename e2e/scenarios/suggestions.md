@@ -4,7 +4,7 @@
 - **Actors**: the seed administrator, write-scope and trusted-scope integration keys (always more than one in the second journey),
   and in the fourth journey a throwaway regular user
 - **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-suggest-…`, `e2e-suggest-no-…`,
-  `e2e-suggest-edit-…`, `e2e-suggest-user-…`, `e2e-suggest-all-…`, `e2e-suggest-trusted-…`, each from a source schema of its own; `e2e-suggest-doc-…`
+  `e2e-suggest-edit-…`, `e2e-suggest-user-…`, `e2e-suggest-all-…`, `e2e-suggest-trusted-…`, `e2e-suggest-badge-…`, each from a source schema of its own; `e2e-suggest-doc-…`
   for the import, which has no source), the keys (revoked in `finally`), in the first journey one classification of its own
   (`e2e-sug-…`, deleted after its database) and in the fourth the regular user (deleted in `finally`). The Suggestions page and the
   badge of the navigation are workspace-wide and other files keep suggestions of their own, so every journey narrows the page to
@@ -115,6 +115,24 @@
      three texts anywhere.
 3. The administrator opens Suggestions narrowed to the new database.
    - *Expected*: "No suggestions match these filters.": the comments were left out and not queued, and the key has none waiting.
+
+## Scenario: the lists of tables and columns say how many suggestions wait, can be narrowed to them, and lead to exactly those
+
+1. A write key proposes the descriptions of the table `orders` and of its columns `total` and `status`, and a derived-from link from
+   `total` to `order_items.unit_price`.
+   - *Expected*: four suggestions are stored.
+2. The administrator opens Tables, narrows it to the database and to "Waiting suggestions: Has some".
+   - *Expected*: only `orders` is listed, with the badge "4 suggested" (the table's own and its columns', the link counted at the
+     column it starts at); none of the suggested texts is anywhere on the page.
+3. The administrator clicks the badge.
+   - *Expected*: Suggestions opens narrowed to that table alone, with one group of four rows ("Select all 4 for orders").
+4. The administrator opens Columns, narrowed the same way.
+   - *Expected*: `total` says "2 suggested" (its description and the link that starts there), `status` "1 suggested" and `unit_price`
+     "1 suggested" (the link ends there); a column nobody suggested anything about is not listed.
+5. The badge of `unit_price` is clicked.
+   - *Expected*: Suggestions shows the link, which is about `total` (one row in the group of `orders`).
+6. A person approves the description of `status` through the API and the administrator opens Columns again.
+   - *Expected*: `status` is no longer listed and `total` still says "2 suggested".
 
 ## Not covered here (and why)
 

@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { LINK_KINDS, listAssets, type AssetState, type LinkKind } from "../api/assets";
 import { useAssetFilters } from "../hooks/useAssetFilters";
 import { useAskedWithFilter } from "../hooks/useAskedWithFilter";
+import { useWaitingSuggestionCounts } from "../hooks/useWaitingSuggestionCounts";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
 import { FILTER_TEXT_MAX_LENGTH, isFilterText, isOneOfOrNull, useStoredState } from "../hooks/useStoredState";
 import { loadErrorMessage } from "../utils/saveError";
@@ -44,14 +45,22 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
     null,
     isOneOfOrNull(LINK_KINDS),
   );
+  // The one filter that asks what waits: for these two lists only, never the graph's (it is not in `useAssetFilters`, which the graph shares).
+  const [waitingChoice, setWaitingChoice] = useStoredState<"yes" | "no" | null>(
+    `${settingsKey}.filter.waitingSuggestions`,
+    null,
+    isOneOfOrNull(["yes", "no"]),
+  );
   const [debouncedDataType] = useDebouncedValue(dataType.trim(), 300);
   const removedOnly = state === "REMOVED";
   const extraFilters = {
     state: removedOnly ? "REMOVED" : undefined,
     dataType: isColumns ? debouncedDataType || undefined : undefined,
     linked: isColumns ? (linked ?? undefined) : undefined,
+    hasWaitingSuggestions: waitingChoice === null ? undefined : waitingChoice === "yes",
   } as const;
-  const extraActive = (removedOnly ? 1 : 0) + (isColumns ? (dataType.trim() ? 1 : 0) + (linked ? 1 : 0) : 0);
+  const extraActive =
+    (removedOnly ? 1 : 0) + (isColumns ? (dataType.trim() ? 1 : 0) + (linked ? 1 : 0) : 0) + (waitingChoice === null ? 0 : 1);
 
   const scope = JSON.stringify([kind, filterState.filters, extraFilters]);
   const { page, setPage, pageSize, setPageSize, sortField, sortDir, sortParam, toggleSort } = usePagedSort<AssetSortField>(
@@ -68,6 +77,8 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
   });
 
   useLastPageFallback(data, { page, pageSize, setPage });
+  // A hint about the rows on the page, asked apart from the list: a failure shows no badge and never the list's error.
+  const waiting = useWaitingSuggestionCounts((data?.items ?? []).map((row) => row.id));
   // The text of an empty list follows the filters its answer was asked with, not the box: see `useAskedWithFilter`. The default
   // state (the assets still in their database) is no filter, which is why the unfiltered text says "active".
   const askedWithFilter = useAskedWithFilter(
@@ -94,6 +105,7 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
           setState(null);
           setDataType("");
           setLinked(null);
+          setWaitingChoice(null);
         }}
       >
         <Select
@@ -105,6 +117,17 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
           value={state ?? "ACTIVE"}
           onChange={(value) => setState(value === "REMOVED" ? "REMOVED" : null)}
           allowDeselect={false}
+        />
+        <Select
+          label={t("assets.filter.waiting")}
+          placeholder={t("common.state.any")}
+          data={[
+            { value: "yes", label: t("assets.filter.waitingYes") },
+            { value: "no", label: t("assets.filter.waitingNo") },
+          ]}
+          value={waitingChoice}
+          onChange={(value) => setWaitingChoice(value === "yes" || value === "no" ? value : null)}
+          clearable
         />
         {isColumns && (
           <>
@@ -148,6 +171,7 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
             ? t(isColumns ? "assets.columns.noMatches" : "assets.tables.noMatches")
             : t(isColumns ? "assets.columns.empty" : "assets.tables.empty")
         }
+        waiting={waiting}
         sort={{ field: sortField, dir: sortDir, onToggle: toggleSort }}
         selection={{
           ids: selected,

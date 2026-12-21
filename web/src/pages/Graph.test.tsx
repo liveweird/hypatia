@@ -229,6 +229,23 @@ describe("Graph page", () => {
     });
   });
 
+  describe("waiting suggestions", () => {
+    test("a remembered filter of the lists is neither offered nor sent: the graph does not take it", async () => {
+      for (const view of ["tables", "columns", "graph"]) {
+        localStorage.setItem(`hypatia.viewSettings.${view}.filter.waitingSuggestions`, JSON.stringify("yes"));
+      }
+      const fetchMock = setup();
+      renderGraph();
+      const user = userEvent.setup();
+      await screen.findByTestId("node:10");
+      await user.click(screen.getByRole("button", { name: /Filters/ }));
+      expect(screen.queryByRole("combobox", { name: "Waiting suggestions" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Filters/ })).not.toHaveTextContent("1");
+      expect(lastGraph(fetchMock).has("hasWaitingSuggestions")).toBe(false);
+      expect(fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("hasWaitingSuggestions"))).toEqual([]);
+    });
+  });
+
   describe("focus", () => {
     test("the owner filter narrows the request, Without an owner asks for unowned", async () => {
       const fetchMock = setup([{ match: "/api/v1/owners", respond: { status: 200, body: { items: [ownerEntry()] } } }]);

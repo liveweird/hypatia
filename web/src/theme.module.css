@@ -105,6 +105,22 @@
   text-decoration-color: var(--mantine-primary-color-filled);
 }
 
+/* A badge that is a link (the count of waiting suggestions on a row): the pointer says so, the keyboard focus is drawn (a Badge has
+   no focus ring of its own), and hovering darkens it a little like a link. */
+a.badgeLink {
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+a.badgeLink:hover {
+  text-decoration: underline;
+}
+
+a.badgeLink:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
 /* The header's command-palette trigger: reads as a search field (hairline, hover-tinted,
    dimmed placeholder text, the shortcut as a Kbd on the right) but is a button. */
 .paletteTrigger {

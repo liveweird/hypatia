@@ -381,6 +381,14 @@ paths:
           in: query
           schema: { type: string, maxLength: 200 }
           description: Columns only, case-insensitive substring of the data type.
+        - name: hasWaitingSuggestions
+          in: query
+          schema: { type: boolean }
+          description: |
+            Tables and columns only (`400` with another `kind`). `true`: only those with a waiting (`PENDING`) suggestion; `false`:
+            only those with none. The same count as `GET /api/v1/suggestions/counts`: for a table the suggestions about it and its
+            columns, for a column those about it and the links that end at it. For people only: the graph, the query language and the
+            tools of an integration key do not have it. The answer still carries nothing that was suggested.
         - name: state
           in: query
           schema: { $ref: '#/components/schemas/AssetState' }
@@ -1235,6 +1243,44 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SuggestionPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/suggestions/counts:
+    get:
+      tags: [suggestions]
+      operationId: countSuggestions
+      summary: How many suggestions wait about some tables or columns
+      description: |
+        Any signed-in person (an integration key is `401`). For each of the given tables and columns, how many `PENDING`
+        suggestions wait: the number is the `total` of `GET /api/v1/suggestions` narrowed to that table (`tableId`: the table and
+        its columns) or that column (`assetId`: about it, and links that end at it), with the same exclusions (an asset that left
+        the catalog with its database, a damaged database or row). It is a hint for the lists of tables and columns, one
+        statement whatever the number of ids, and it shows nothing of what was suggested.
+
+        An entry is there for every given id that is a table or a column of the catalog, with `0` when nothing waits. An id that
+        is none (unknown, deleted, a schema or a database) has no entry. Ids are given once each, in any order; repeats are
+        counted once. `assetId` is required, one to 100 times; none, more, or one that is not a non-negative integer is `400`.
+        Entries are in the order of the ids.
+      parameters:
+        - name: assetId
+          in: query
+          required: true
+          style: form
+          explode: true
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 100
+            items: { type: integer, format: int32, minimum: 0 }
+          description: The asset id of a table or column; repeat the parameter for each.
+      responses:
+        '200':
+          description: The counts, unpaged
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuggestionCounts' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -3653,6 +3699,18 @@ components:
         page: { type: integer }
         pageSize: { type: integer }
         total: { type: integer, format: int64 }
+    SuggestionCounts:
+      type: object
+      description: Unpaged, at most 100 entries (API-STRUCT-004).
+      required: [items]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/SuggestionCount' } }
+    SuggestionCount:
+      type: object
+      required: [assetId, pending]
+      properties:
+        assetId: { type: integer, format: int32, minimum: 0 }
+        pending: { type: integer, format: int32, minimum: 0, description: How many `PENDING` suggestions wait about the asset. }
     SuggestionRejectRequest:
       type: object
       required: [ids]

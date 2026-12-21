@@ -102,9 +102,23 @@ An agent whose entries need approval does not change the catalog: it **suggests*
 (`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, one
 classification added or removed, or one link added or removed (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
 filters, effective classifications, the query language, the graph, the overview, duplicate candidates), so an unconfirmed fact never
-looks confirmed. `SuggestionSeparationTest` keeps the table out of all other code (part 1, source patterns) and asks every surface that shows the
+looks confirmed. There is ONE exception, for people (below, "Waiting suggestions in the lists"): the lists of tables and columns can be told
+which rows have something waiting, and how many, and are never told what. `SuggestionSeparationTest` keeps the table out of all other code (part 1, source patterns) and asks every surface that shows the
 confirmed catalog (asset list, detail, query language, graph, overview, duplicate candidates, `search_assets`, `get_asset`) before and
 after a person approves (part 2, behaviour). A suggestion leaves no history and does not change the asset's revision.
+
+**Waiting suggestions in the lists** (`suggestions/SuggestionCounts.kt`). The Tables and Columns lists show a badge "n suggested" on a row
+with waiting (`PENDING`) suggestions, and `GET /api/v1/assets` takes `hasWaitingSuggestions` (`true` has some, `false` has none; tables and
+columns only, `400` for another `kind`). Both read one definition, `waitingEnds`, built on the conditions of the suggestions list
+(`SuggestionFilter().conditions()`: status PENDING, no DELETED asset, no damaged database or row), so that the number equals the `total` of the
+Suggestions list the badge leads to: for a table the suggestions about it and its columns (`tableId`), for a column those about it and the
+links that end at it (`assetId`), a link counted once for each end it touches; a column's number is therefore not the sum of anything. The
+counts (`GET /api/v1/suggestions/counts?assetId=1&assetId=2…`, one to 100 ids, repeated ids once) answer in ONE statement, with an entry for
+every id that is a table or a column (0 when nothing waits, REMOVED ones too) and none for any other id: unknown, DELETED, a schema, a
+database. The filter is a hashed `COALESCE(a.id IN (...), FALSE)` like `classified`, never a `NOT EXISTS` (that was 19 s for a page of
+200,000 columns). Only `assetListFilter` sets `AssetFilter.hasWaitingSuggestions`, so the graph, the query language, saved queries and the tools
+of a key do not have it (a key cannot search, filter or enumerate by what waits; only the per-asset number `suggestionsOfOthers` of `get_asset` exists), and nothing that was suggested is in the
+answer: `SuggestionSeparationTest` pins all of it, and `SuggestionCountsTest` the agreement of the number, the filter and the list.
 
 **Who reads suggestions.** People read all of them (`GET /api/v1/suggestions`, the whole page). An agent reads only its OWN, through the
 tools `list_suggestions` and `get_asset` (`integration-api.md` "What a key reads"): `SuggestionService.listOwn` and `aboutAsset` take the

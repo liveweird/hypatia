@@ -1,5 +1,6 @@
 package ch.nokillswit
 
+import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.DatabaseResponse
@@ -32,11 +33,17 @@ import kotlin.test.assertTrue
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * A suggestion is not metadata: nothing that reads the confirmed metadata (lists, filters, the query language, the graph, the
- * overview, duplicate candidates, the MCP tools that read them) reads the `suggestions` table, so an unconfirmed fact never looks
- * confirmed. Part 1 pins SOURCE PATTERNS: no SQL outside `suggestions/` names the table, nothing outside it reaches its Exposed
- * object by any spelling of an import or a qualified name, and the package and its directory agree. Part 2 pins BEHAVIOUR: each
- * surface that shows what is confirmed is asked before and after a person approves, and shows it only after.
+ * A suggestion is not metadata: no surface that shows the confirmed metadata (lists, filters, the query language, the graph, the
+ * overview, duplicate candidates, the MCP tools that read them) shows the CONTENT of a suggestion, so an unconfirmed fact never looks
+ * confirmed. There is ONE named exception to "nothing reads the table": a person's list of tables or columns may be narrowed to those
+ * that have something waiting (`hasWaitingSuggestions`) and told how many (`GET /api/v1/suggestions/counts`), and then it still shows
+ * no text of any suggestion. The filter is for people: the graph, the query language, saved queries and the tools of a key do not
+ * have it: a key cannot search, filter or enumerate by what waits (only the per-asset number `suggestionsOfOthers` of `get_asset` exists).
+ *
+ * Part 1 pins SOURCE PATTERNS: no SQL outside `suggestions/` names the table, nothing outside it reaches its Exposed object by any
+ * spelling of an import or a qualified name, the package and its directory agree, and the one exception is reached from one place.
+ * Part 2 pins BEHAVIOUR: each surface that shows what is confirmed is asked before and after a person approves, and shows it only
+ * after; the list with the exception's filter finds the asset and carries nothing suggested; the others do not have the filter.
  */
 class SuggestionSeparationTest {
     /** The table in SQL: after a keyword that takes one, or after a comma (`FROM assets a, suggestions s`). */
@@ -67,6 +74,22 @@ class SuggestionSeparationTest {
 
         val offenders = outside.filter { leaks(Files.readString(it)) }
         assertEquals(emptyList(), offenders.map { root.relativize(it).invariantSeparatorsPathString })
+    }
+
+    @Test
+    fun `the one exception, the filter of the list of tables and columns, is reached from the asset filter and nowhere else`() {
+        val root = Path.of("src/main/kotlin")
+        val sources = Files.walk(root).use { paths -> paths.filter { it.extension == "kt" }.toList() }
+        fun relative(path: Path) = root.relativize(path).invariantSeparatorsPathString
+        val naming = Regex("""hasWaitingSuggestions|waitingSuggestions|waitingCounts|SuggestionCounts""")
+        val outside = sources.filter { !relative(it).startsWith("suggestions/") && naming.containsMatchIn(Files.readString(it)) }
+        assertEquals(listOf("catalog/AssetFilter.kt"), outside.map(::relative), "the graph, the query language, the tools: none")
+
+        // Within it only the asset list's own parameters set the flag; `assetFilter`, which the graph reads too, does not.
+        val filterSource = Files.readString(root.resolve("catalog/AssetFilter.kt"))
+        val sets = Regex("""hasWaitingSuggestions\s*=""").findAll(filterSource).toList()
+        assertEquals(1, sets.size, "the flag is set in one place")
+        assertTrue(sets.single().range.first > filterSource.indexOf("fun Parameters.assetListFilter()"), "and it is the list's")
     }
 
     @Test
@@ -205,6 +228,17 @@ class SuggestionSeparationTest {
                 assertFalse("classifications" in waiting.getAssetKeys || "links" in waiting.getAssetKeys)
                 assertTrue("suggestions" in waiting.getAssetKeys, "what waits is told apart, under its own key")
 
+                // The one exception: the person's list narrowed to what has something waiting finds the asset, and carries none of it.
+                val flagged = admin.get("/api/v1/assets?kind=COLUMN&databaseId=${db.id}&hasWaitingSuggestions=true&pageSize=100")
+                assertEquals(HttpStatusCode.OK, flagged.status, flagged.bodyAsText())
+                val flaggedText = flagged.bodyAsText()
+                val flaggedItems = flagged.body<AssetPage>().items
+                assertEquals(setOf(sku.id, other.id), flaggedItems.map { it.id }.toSet(), "the column, and the one a link ends at")
+                val found = flaggedItems.single { it.id == sku.id }
+                assertEquals(null, found.description, "no suggested description")
+                assertEquals(emptyList(), found.classifications.map { it.key } + found.inheritedClassifications.map { it.key })
+                assertFalse(word in flaggedText || classification.key in flaggedText, "nothing suggested is in the response")
+
                 // The positive control: the same questions, after a person approved the same three.
                 val listed = admin.get("/api/v1/suggestions?databaseId=${db.id}&clientId=${agent.clientId}&pageSize=100")
                 val waitingIds = listed.body<SuggestionPage>().items.map { it.id }
@@ -226,6 +260,59 @@ class SuggestionSeparationTest {
                 assertTrue(approved.searchByWord)
                 assertTrue(setOf("description", "classifications", "links").all { it in approved.getAssetKeys })
                 assertFalse("suggestions" in approved.getAssetKeys, "nothing waits any more")
+                val after = admin.get("/api/v1/assets?kind=COLUMN&databaseId=${db.id}&hasWaitingSuggestions=true&pageSize=100")
+                assertEquals(emptyList(), after.body<AssetPage>().items, "decided, so nothing waits any more")
+            }
+        }
+
+    @Test
+    fun `the graph, the query language and the tools of a key do not have the filter, so an agent cannot learn what waits`() =
+        testApplication {
+            configureApp("integration.enabled" to "true")
+            startApplication()
+            val admin = catalogAdmin()
+            val db = admin.shopDatabase()
+            val customers = admin.assetAt(db.id, "${db.name}.public.customers")
+            withMcpAgent(IntegrationScope.WRITE) { agent ->
+                withMcpAgent(IntegrationScope.WRITE) { other ->
+                    val made = other.call(
+                        "annotate_assets",
+                        mcpArgs("items" to listOf(mapOf("path" to customers.path, "description" to "Written by another key"))),
+                    )
+                    assertEquals(1, made.int("suggested"))
+                    assertEquals(
+                        listOf(customers.id),
+                        admin.get("/api/v1/assets?databaseId=${db.id}&hasWaitingSuggestions=true").body<AssetPage>().items.map { it.id },
+                        "a person's list finds it",
+                    )
+
+                    // The graph reads the same parameters as the list, except this one.
+                    suspend fun nodes(extra: String) = admin.get("/api/v1/graph?databaseId=${db.id}$extra").also {
+                        assertEquals(HttpStatusCode.OK, it.status, it.bodyAsText())
+                    }.body<GraphResponse>().nodes.map { it.id }.toSet()
+                    val everyTable = nodes("")
+                    assertTrue(everyTable.size > 1)
+                    assertEquals(everyTable, nodes("&hasWaitingSuggestions=true"), "ignored, as any parameter it does not know")
+                    assertEquals(everyTable, nodes("&hasWaitingSuggestions=false"))
+
+                    // The query language has no word for it, and does not tell it in its vocabulary.
+                    listOf("t.hasWaitingSuggestions", "t.waitingSuggestions", "t.suggestions", "t.pendingSuggestions").forEach {
+                        val refused = admin.runQuery("MATCH (t:Table) WHERE $it = true RETURN t")
+                        assertEquals(HttpStatusCode.BadRequest, refused.status, "$it: ${refused.bodyAsText()}")
+                    }
+                    assertFalse(admin.get("/api/v1/query/vocabulary").bodyAsText().contains("uggest"), "the vocabulary of the language")
+
+                    // The tool of the other key's neighbour ignores the argument: the same tables, waiting or not.
+                    val plain = agent.call("search_assets", mcpArgs("kind" to "TABLE", "within" to db.name))
+                    assertFalse(plain.isError, plain.message)
+                    listOf(true, false).forEach { flag ->
+                        val args = mcpArgs("kind" to "TABLE", "within" to db.name, "hasWaitingSuggestions" to flag)
+                        val asked = agent.call("search_assets", args)
+                        assertFalse(asked.isError, asked.message)
+                        assertEquals(plain.items.map { it["path"] }, asked.items.map { it["path"] }, "hasWaitingSuggestions=$flag")
+                    }
+                    assertEquals(AssetKind.TABLE.name, plain.items.first()["kind"]!!.jsonPrimitive.content)
+                }
             }
         }
 }

@@ -75,7 +75,7 @@ Settings are environment variables read in `server/src/main/resources/applicatio
 deployment must set: `POSTGRES_PASSWORD`, `JWT_SECRET`, `DATA_ENCRYPTION_KEY` (encrypts the passwords of catalogued databases; rotate it with
 `DATA_ENCRYPTION_KEY_PREVIOUS`), `ADMIN_INITIAL_PASSWORD`, `MAIL_TRANSPORT`. Production mode refuses to start on a blank or demo value of any of
 them. No key is committed: in development mode (compose, `:server:run`) a blank `DATA_ENCRYPTION_KEY` and `JWT_SECRET` are generated on the first
-start and kept in a volume or `.local/keys` (`.claude/docs/security.md` "Local keys"). `INTEGRATION_ENABLED=true` turns the MCP endpoint on. `SUGGESTION_MAIL_TICK_SECONDS` (default 300; `0` turns off in this instance the clock of the mail about waiting suggestions that people ask for themselves, `.claude/docs/catalog-model.md` "Suggestions") and `TELEMETRY_ENABLED` (default `true`), `TELEMETRY_SAMPLE_INTERVAL_SECONDS` and `TELEMETRY_STORAGE_INTERVAL_SECONDS` steer the administrator's telemetry panel (`.claude/docs/observability.md` "Telemetry").
+start and kept in a volume or `.local/keys` (`.claude/docs/security.md` "Local keys"). `INTEGRATION_ENABLED=true` turns the MCP endpoint on. `SUGGESTION_MAIL_TICK_SECONDS` (default 300) is how often Hypatia looks whom to mail about waiting suggestions; `0` leaves that to another instance (`.claude/docs/catalog-model.md` "Suggestions"). `TELEMETRY_ENABLED` (default `true`), `TELEMETRY_SAMPLE_INTERVAL_SECONDS` and `TELEMETRY_STORAGE_INTERVAL_SECONDS` steer the administrator's telemetry panel (`.claude/docs/observability.md` "Telemetry").
 
 ## Architecture
 
@@ -103,6 +103,8 @@ when Hypatia needs something a sister app has, take that implementation.
 - **Every change goes through the lock on its database** (`.claude/docs/catalog-model.md` "Locks") and writes its history in the same
   transaction.
 - **A suggestion is not metadata**: nothing that reads confirmed metadata reads `suggestions`, and only a person's approval turns one into metadata.
+  The one named exception: a person's list of tables or columns may be narrowed to those with a suggestion waiting (`hasWaitingSuggestions`) and
+  told how many (`GET /api/v1/suggestions/counts`), never what was suggested, and never through the graph, the query language, a saved query or a key's tools (a key cannot search, filter or enumerate by what waits; only the per-asset number `suggestionsOfOthers` of `get_asset` exists).
   What a `write` key enters through `annotate_assets`, `add_links` and `remove_link` is only suggested; no key of any scope approves.
   `import_schema` applies at once for both and is not reviewed, but what it brings depends on the key: a `trusted` key's brings everything
   (comments, shown as the description where there is none, foreign keys and `derivedFrom` lineage, which nobody can remove by hand), a

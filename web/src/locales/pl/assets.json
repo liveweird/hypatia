@@ -84,7 +84,17 @@
     "stateActive": "W bazie danych",
     "dataType": "Typ danych",
     "clearDataType": "Wyczyść filtr typu danych",
-    "linked": "Ma powiązanie rodzaju"
+    "linked": "Ma powiązanie rodzaju",
+    "waiting": "Czekające propozycje",
+    "waitingYes": "Są",
+    "waitingNo": "Brak"
+  },
+  "waiting": {
+    "badge_one": "{{formatted}} propozycja",
+    "badge_few": "{{formatted}} propozycje",
+    "badge_many": "{{formatted}} propozycji",
+    "badge_other": "{{formatted}} propozycji",
+    "review": "do rozpatrzenia, dotyczy: {{name}}"
   },
   "bulk": {
     "region": "Działania zbiorcze",

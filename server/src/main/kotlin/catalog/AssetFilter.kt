@@ -6,10 +6,17 @@ import ch.nokillswit.infra.paging.optionalEnum
 import ch.nokillswit.infra.paging.optionalString
 import ch.nokillswit.infra.paging.repeatedValues
 import ch.nokillswit.infra.paging.singleValue
+import ch.nokillswit.suggestions.waitingSuggestions
 import io.ktor.http.Parameters
 import io.ktor.server.plugins.BadRequestException
 
-/** The filters the asset list and the graph share; every one set must hold. */
+/**
+ * The filters the asset list and the graph share; every one set must hold. [hasWaitingSuggestions] is the ONE filter of the confirmed
+ * catalog that asks what waits (`suggestions/SuggestionCounts.kt`), and it is for people looking at the list of tables or columns:
+ * only [assetListFilter] sets it, so the graph, the query language, a saved query and the tools of a key never do (a key cannot
+ * search, filter or enumerate by what waits; only the per-asset number `suggestionsOfOthers` of `get_asset` exists).
+ * `SuggestionSeparationTest` pins that.
+ */
 data class AssetFilter(
     val kind: AssetKind,
     val state: AssetState = AssetState.ACTIVE,
@@ -27,6 +34,7 @@ data class AssetFilter(
     val tableType: TableType? = null,
     val linked: LinkKind? = null,
     val dataType: String? = null,
+    val hasWaitingSuggestions: Boolean? = null,
 )
 
 /** As many owner keys as an asset has classifications: more is a request that was not thought through. */
@@ -60,7 +68,13 @@ fun Parameters.assetFilter(kind: AssetKind): AssetFilter {
 fun Parameters.assetListFilter(): AssetFilter {
     val state = optionalEnum<AssetState>("state") ?: AssetState.ACTIVE
     if (state == AssetState.DELETED) throw BadRequestException("Unknown state: DELETED (allowed: ACTIVE, REMOVED)")
-    return assetFilter(optionalEnum<AssetKind>("kind") ?: AssetKind.TABLE).copy(
+    val filter = assetFilter(optionalEnum<AssetKind>("kind") ?: AssetKind.TABLE)
+    val hasWaiting = optionalBoolean("hasWaitingSuggestions")
+    if (hasWaiting != null && filter.kind != AssetKind.TABLE && filter.kind != AssetKind.COLUMN) {
+        throw BadRequestException("hasWaitingSuggestions only applies to tables and columns, not to ${filter.kind} assets")
+    }
+    return filter.copy(
+        hasWaitingSuggestions = hasWaiting,
         state = state,
         tableId = optionalId("tableId"),
         parentId = optionalId("parentId"),
@@ -99,6 +113,7 @@ fun AssetFilter.conditions(a: String): List<SqlText> = buildList {
     origin?.let { add(originCondition(a, it)) }
     described?.let { add(SqlText(if (it) "${description(a)} IS NOT NULL" else "${description(a)} IS NULL")) }
     linked?.let { add(linkedCondition(a, kind, it)) }
+    hasWaitingSuggestions?.let { add(waitingSuggestions(a, kind, it)) }
 }
 
 /** Hypatia's own description, or the comment in the database. Both are NULL rather than blank. */

@@ -62,6 +62,8 @@ export type AssetFilters = {
 };
 
 export type AssetListParams = AssetFilters & {
+  /** Tables and columns only, and only the lists' own: the graph does not take it. True: with something waiting; false: with none. */
+  hasWaitingSuggestions?: boolean;
   page: number;
   pageSize: number;
   sort?: string;

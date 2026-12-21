@@ -4,11 +4,12 @@ import { screen, waitFor, within } from "@testing-library/react";
 import Columns from "./Columns";
 import { column, inheritedOwner, ownerEntry, page } from "../test/assetFixtures";
 import { classificationRef } from "../test/databaseFixtures";
-import { jsonResponse, mockFetch } from "../test/http";
+import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
 
-function setup() {
+function setup(extra: MockRoute[] = []) {
   const fetchMock = mockFetch([
+    ...extra,
     {
       match: "/api/v1/assets",
       respond: () =>
@@ -116,6 +117,37 @@ describe("Columns page", () => {
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(lastParams(fetchMock).get("linked")).toBeNull());
     await waitFor(() => expect(lastParams(fetchMock).get("dataType")).toBeNull(), { timeout: 2000 });
+  });
+
+  test("a column with suggestions waiting says how many and leads to the suggestions about that column alone", async () => {
+    localStorage.setItem("hypatia.viewSettings.suggestions.filter.table", JSON.stringify({ id: 1, label: "billing.public.other" }));
+    localStorage.setItem("hypatia.viewSettings.suggestions.filter.kind", JSON.stringify("LINK"));
+    const user = userEvent.setup();
+    setup([{ match: "/api/v1/suggestions/counts", respond: { status: 200, body: { items: [{ assetId: 20, pending: 1 }, { assetId: 21, pending: 0 }] } } }]);
+    renderWithProviders(<Columns />, { route: "/columns" });
+    const link = await screen.findByRole("link", { name: /^1 suggested/ });
+    expect(screen.getAllByText(/suggested/)).toHaveLength(1);
+    await user.click(link);
+    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.table")).toBeNull();
+    expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.kind")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("hypatia.viewSettings.suggestions.filter.asset") ?? "null")).toEqual({
+      id: 20,
+      label: "billing.public.invoices.email",
+    });
+  });
+
+  test("the filter of waiting suggestions asks for the columns with something waiting, and Clear filters forgets it", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup();
+    renderWithProviders(<Columns />, { route: "/columns" });
+    await screen.findByText("email");
+    await user.click(screen.getByRole("button", { name: /Filters/ }));
+    await user.click(screen.getByRole("combobox", { name: "Waiting suggestions" }));
+    await user.click(await screen.findByRole("option", { name: "Has some" }));
+    await waitFor(() => expect(lastParams(fetchMock).get("hasWaitingSuggestions")).toBe("true"));
+    expect(screen.getByRole("button", { name: /Filters/ })).toHaveTextContent("1");
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(lastParams(fetchMock).has("hasWaitingSuggestions")).toBe(false));
   });
 
   test("the text filters take at most the 200 characters the contract allows, and a longer remembered one is ignored", async () => {

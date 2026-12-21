@@ -32,7 +32,7 @@ same messages.
 
 | Endpoint | Sortable (default) | Filters |
 |---|---|---|
-| `GET /api/v1/assets` | `path` (default), `id`, `name`, `position`, `rowEstimate`, `dataType`, `byteLength`, `annotatedAt` | `kind` (default `TABLE`), `state` (`ACTIVE` default or `REMOVED`), `q`, `databaseId`, `schemaId`, `tableId`, `parentId`, `classification` (repeatable, any-of), `unclassified`, `owner` (repeatable, any-of), `unowned`, `origin`, `described`, `tableType`, `linked`, `dataType` |
+| `GET /api/v1/assets` | `path` (default), `id`, `name`, `position`, `rowEstimate`, `dataType`, `byteLength`, `annotatedAt` | `kind` (default `TABLE`), `state` (`ACTIVE` default or `REMOVED`), `q`, `databaseId`, `schemaId`, `tableId`, `parentId`, `classification` (repeatable, any-of), `unclassified`, `owner` (repeatable, any-of), `unowned`, `origin`, `described`, `tableType`, `linked`, `dataType`, `hasWaitingSuggestions` (tables and columns only, `400` for another kind; the list's one question about suggestions: [catalog-model.md](catalog-model.md) "Suggestions") |
 | `GET /api/v1/databases` | `id`, `name` (default), `engine` | `q` (name), `engine` |
 | `GET /api/v1/databases/{id}/sync-runs` | `id` (default, descending) | none |
 | `GET /api/v1/assets/{id}/events` | `id`, `timestamp` (default, newest first with a descending `id` tiebreaker) | none |
@@ -42,9 +42,10 @@ same messages.
 | `GET /api/v1/toadie-references` | none (a `sort` is `400`; `SAME` before `USED_BY`, then by the path of the asset, then `id`) | `blueprint` and `identifier`, both required (blank, repeated or over 100 and 200 characters is `400`), both compared without case through `lower` on both sides (`idx_asset_toadie_references_entity`); nothing linked is an empty page, never `404` |
 | `GET /api/v1/duplicate-candidates` | none (a `sort` is `400`; largest group first) | `q`, `databaseId` |
 | `GET /api/v1/suggestions` | `path` (default; within an asset by what is suggested, so that rivals stand together), `id`, `createdAt`, `decidedAt` | `status` (default `PENDING`), `kind`, `condition` (pending only, `400` with another status), `databaseId`, `schemaId`, `tableId` (these judge the asset, a link's source), `assetId` (either end), `classification` (a key), `clientId`, `q` (the asset's name or the suggested text); a suggestion of a DELETED asset is in no answer |
+| `GET /api/v1/suggestions/counts` | unpaged: `{items: [{assetId, pending}]}`, one entry per given table or column, in the order of the ids | `assetId`, required, repeated, 1 to 100 (the one repeated parameter that is not a filter) |
 | `POST /api/v1/query` | none; always by path | `page` and `pageSize` travel in the request body |
 
-The asset filters are shared with the graph (`AssetFilter.kt`): the list and `GET /api/v1/graph` read the same
+The asset filters are shared with the graph (`AssetFilter.kt`), except `hasWaitingSuggestions`, which only the list reads: the list and `GET /api/v1/graph` read the same
 `q`, `databaseId`, `schemaId`, `classification`, `unclassified`, `owner`, `unowned`, `origin`, `described` and `tableType` parameters, and the graph's
 nodes are the rows the list would return for them. A classification filter matches an asset that carries the classification itself
 or inherits it from its table, schema or database, or, for a table, through one of its columns (`classified()`); `origin` matches

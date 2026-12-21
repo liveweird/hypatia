@@ -823,6 +823,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/suggestions/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many suggestions wait about some tables or columns
+         * @description Any signed-in person (an integration key is `401`). For each of the given tables and columns, how many `PENDING`
+         *     suggestions wait: the number is the `total` of `GET /api/v1/suggestions` narrowed to that table (`tableId`: the table and
+         *     its columns) or that column (`assetId`: about it, and links that end at it), with the same exclusions (an asset that left
+         *     the catalog with its database, a damaged database or row). It is a hint for the lists of tables and columns, one
+         *     statement whatever the number of ids, and it shows nothing of what was suggested.
+         *
+         *     An entry is there for every given id that is a table or a column of the catalog, with `0` when nothing waits. An id that
+         *     is none (unknown, deleted, a schema or a database) has no entry. Ids are given once each, in any order; repeats are
+         *     counted once. `assetId` is required, one to 100 times; none, more, or one that is not a non-negative integer is `400`.
+         *     Entries are in the order of the ids.
+         */
+        get: operations["countSuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/suggestions/reject": {
         parameters: {
             query?: never;
@@ -2768,6 +2797,19 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        /** @description Unpaged, at most 100 entries (API-STRUCT-004). */
+        SuggestionCounts: {
+            items: components["schemas"]["SuggestionCount"][];
+        };
+        SuggestionCount: {
+            /** Format: int32 */
+            assetId: number;
+            /**
+             * Format: int32
+             * @description How many `PENDING` suggestions wait about the asset.
+             */
+            pending: number;
+        };
         SuggestionRejectRequest: {
             ids: number[];
             /** @description Why, in one line (no line breaks); trimmed, and a blank one is none. The agent that suggests the same again is shown it. */
@@ -3897,6 +3939,13 @@ export interface operations {
                 linked?: components["parameters"]["LinkedFilter"];
                 /** @description Columns only, case-insensitive substring of the data type. */
                 dataType?: string;
+                /**
+                 * @description Tables and columns only (`400` with another `kind`). `true`: only those with a waiting (`PENDING`) suggestion; `false`:
+                 *     only those with none. The same count as `GET /api/v1/suggestions/counts`: for a table the suggestions about it and its
+                 *     columns, for a column those about it and the links that end at it. For people only: the graph, the query language and the
+                 *     tools of an integration key do not have it. The answer still carries nothing that was suggested.
+                 */
+                hasWaitingSuggestions?: boolean;
                 /** @description Defaults to `ACTIVE`. */
                 state?: components["schemas"]["AssetState"];
             };
@@ -5021,6 +5070,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuggestionPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    countSuggestions: {
+        parameters: {
+            query: {
+                /** @description The asset id of a table or column; repeat the parameter for each. */
+                assetId: number[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts, unpaged */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionCounts"];
                 };
             };
             400: components["responses"]["BadRequest"];

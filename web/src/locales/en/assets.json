@@ -76,7 +76,15 @@
     "stateActive": "In the database",
     "dataType": "Data type",
     "clearDataType": "Clear data type filter",
-    "linked": "Has a link of kind"
+    "linked": "Has a link of kind",
+    "waiting": "Waiting suggestions",
+    "waitingYes": "Has some",
+    "waitingNo": "Has none"
+  },
+  "waiting": {
+    "badge_one": "{{formatted}} suggested",
+    "badge_other": "{{formatted}} suggested",
+    "review": "to review, about {{name}}"
   },
   "bulk": {
     "region": "Bulk actions",

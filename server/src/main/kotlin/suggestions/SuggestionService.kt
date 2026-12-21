@@ -56,6 +56,12 @@ class SuggestionService(private val database: R2dbcDatabase, private val maxPend
     }
 
     /**
+     * How many suggestions wait about each of the tables and columns [ids] (`SuggestionCounts.kt`: the number is the `total` of the
+     * list of suggestions narrowed to that table or column), in one statement.
+     */
+    suspend fun counts(ids: List<UInt>): SuggestionCounts = suspendTransaction(database, readOnly = true) { waitingCounts(ids) }
+
+    /**
      * One page of the suggestions of the key [clientId] and of NOBODY else's, as that key reads them (`OwnSuggestion`): the key comes
      * from the authenticated principal and replaces any key [filter] carries, so no argument of a caller can widen it. A person
      * who decided is not in the answer, and neither is another key.

@@ -3,6 +3,7 @@ package ch.nokillswit.suggestions
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.caller
 import ch.nokillswit.infra.paging.parsePaging
+import ch.nokillswit.infra.paging.repeatedValues
 import io.ktor.http.HttpStatusCode
 import io.ktor.resources.Resource
 import io.ktor.server.application.Application
@@ -24,6 +25,10 @@ class SuggestionsResource {
     @Serializable
     @Resource("approve")
     class Approve(val parent: SuggestionsResource = SuggestionsResource())
+
+    @Serializable
+    @Resource("counts")
+    class Counts(val parent: SuggestionsResource = SuggestionsResource())
 
     @Serializable
     @Resource("{id}")
@@ -116,6 +121,9 @@ fun Application.configureSuggestionRoutes() {
                 approval.linkCreated?.let { audit("link.created", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
                 approval.linkRemoved?.let { audit("link.deleted", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
                 call.respond(HttpStatusCode.NoContent)
+            }
+            get<SuggestionsResource.Counts> {
+                call.respond(suggestions.counts(call.request.queryParameters.repeatedValues("assetId").toCountedIds()))
             }
             get<SuggestionsResource> {
                 val paging = call.parsePaging(SUGGESTION_SORT_FIELDS, SUGGESTION_DEFAULT_SORT)

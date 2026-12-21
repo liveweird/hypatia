@@ -364,6 +364,81 @@ describe("Tables page", () => {
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.getByText("1 selected")).toBeInTheDocument();
   });
+  describe("waiting suggestions", () => {
+    const counts = (items: Array<{ assetId: number; pending: number }>): MockRoute => ({
+      match: "/api/v1/suggestions/counts",
+      respond: { status: 200, body: { items } },
+    });
+    const countCalls = (fetchMock: ReturnType<typeof setup>) =>
+      fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/suggestions/counts"));
+
+    test("a table with suggestions waiting says how many, once, and a table with none says nothing", async () => {
+      const fetchMock = setup([counts([{ assetId: 10, pending: 3 }, { assetId: 11, pending: 0 }])]);
+      renderWithProviders(<Tables />, { route: "/tables" });
+      await screen.findByText("invoices");
+      const table = screen.getByRole("table", { name: "Tables" });
+      const row = within(table).getByText("invoices").closest("tr")!;
+      expect(await within(row).findByRole("link", { name: /^3 suggested/ })).toBeInTheDocument();
+      expect(within(table).getAllByText(/suggested/)).toHaveLength(1);
+      expect(within(within(table).getByText("customers").closest("tr")!).queryByText(/suggested/)).not.toBeInTheDocument();
+      expect(countCalls(fetchMock)).toEqual(["/api/v1/suggestions/counts?assetId=10&assetId=11"]);
+    });
+
+    test("the badge leads to the suggestions of that table, every other remembered filter forgotten, and shows no content", async () => {
+      localStorage.setItem("hypatia.viewSettings.suggestions.filter.kind", JSON.stringify("LINK"));
+      localStorage.setItem("hypatia.viewSettings.suggestions.filter.status", JSON.stringify("REJECTED"));
+      const user = userEvent.setup();
+      setup([counts([{ assetId: 10, pending: 3 }])]);
+      renderWithProviders(<Tables />, { route: "/tables" });
+      const link = await screen.findByRole("link", { name: /^3 suggested/ });
+      expect(link).toHaveAttribute("href", "/suggestions");
+      expect(link).toHaveAccessibleName("3 suggested to review, about invoices");
+      await user.click(link);
+      expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.kind")).toBeNull();
+      expect(localStorage.getItem("hypatia.viewSettings.suggestions.filter.status")).toBeNull();
+      expect(JSON.parse(localStorage.getItem("hypatia.viewSettings.suggestions.filter.table") ?? "null")).toEqual({
+        id: 10,
+        label: "billing.public.invoices",
+      });
+    });
+
+    test("a failed count shows no badge and leaves the list alone, with no error", async () => {
+      setup([{ match: "/api/v1/suggestions/counts", respond: { status: 500, body: { title: "x" } } }]);
+      renderWithProviders(<Tables />, { route: "/tables" });
+      expect(await screen.findByText("invoices")).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByText(/suggested/)).not.toBeInTheDocument());
+      expect(screen.queryByText(/Load failed/)).not.toBeInTheDocument();
+    });
+
+    test("the filter asks for the tables with something waiting, counts in Filters and is forgotten by Clear filters", async () => {
+      const user = userEvent.setup();
+      const fetchMock = setup([counts([])]);
+      renderWithProviders(<Tables />, { route: "/tables" });
+      await screen.findByText("invoices");
+      expect(lastAssetCall(fetchMock).has("hasWaitingSuggestions")).toBe(false);
+      await user.click(screen.getByRole("button", { name: /Filters/ }));
+      await user.click(screen.getByRole("combobox", { name: "Waiting suggestions" }));
+      await user.click(await screen.findByRole("option", { name: "Has some" }));
+      await waitFor(() => expect(lastAssetCall(fetchMock).get("hasWaitingSuggestions")).toBe("true"));
+      expect(screen.getByRole("button", { name: /Filters/ })).toHaveTextContent("1");
+
+      await user.click(screen.getByRole("combobox", { name: "Waiting suggestions" }));
+      await user.click(await screen.findByRole("option", { name: "Has none" }));
+      await waitFor(() => expect(lastAssetCall(fetchMock).get("hasWaitingSuggestions")).toBe("false"));
+
+      await user.click(screen.getByRole("button", { name: "Clear filters" }));
+      await waitFor(() => expect(lastAssetCall(fetchMock).has("hasWaitingSuggestions")).toBe(false));
+      expect(screen.getByRole("combobox", { name: "Waiting suggestions" })).toHaveValue("");
+    });
+
+    test("an empty answer of the filter says that nothing matches", async () => {
+      localStorage.setItem("hypatia.viewSettings.tables.filter.waitingSuggestions", JSON.stringify("yes"));
+      setup([], []);
+      renderWithProviders(<Tables />, { route: "/tables" });
+      expect(await screen.findByText("No tables match these filters.")).toBeInTheDocument();
+    });
+  });
+
   describe("an empty list says what its answer was asked with, not what the filter box holds now", () => {
     function serveByText(answer: (q: string | null) => Response | Promise<Response>) {
       const fetchMock = mockFetch([

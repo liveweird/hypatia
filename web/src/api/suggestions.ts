@@ -13,6 +13,10 @@ export type SuggestionCondition = Schemas["SuggestionCondition"];
 export type SuggestionDecision = Schemas["SuggestionDecisionResponse"];
 export type SuggestionSkipReason = Schemas["SuggestionSkipReason"];
 export type SuggestionApproveOneRequest = Schemas["SuggestionApproveOneRequest"];
+export type SuggestionCounts = Schemas["SuggestionCounts"];
+
+/** The most assets one question of counts names (the contract's; a page of a list is never more). */
+export const COUNTED_ASSETS_LIMIT = 100;
 
 /** The most suggestions one decision takes. */
 export const DECISION_LIMIT = 500;
@@ -72,6 +76,14 @@ export function listSuggestions(params: SuggestionListParams): Promise<Suggestio
 export async function countPendingSuggestions(): Promise<number> {
   const { total } = await listSuggestions({ status: "PENDING", page: 1, pageSize: 1, sort: "id" });
   return total;
+}
+
+/**
+ * How many suggestions wait about each of these tables and columns (the badge of the lists): at most `COUNTED_ASSETS_LIMIT` ids; an
+ * id that is none has no entry. The number is the total of the list of suggestions narrowed to that table or column.
+ */
+export function countSuggestionsAbout(ids: ReadonlyArray<number>): Promise<SuggestionCounts> {
+  return jsonRequest(`/api/v1/suggestions/counts?${buildQuery({ assetId: ids.map(String) })}`);
 }
 
 /** Approves the suggestions with these ids (only what is ready is applied; the answer lists what was left). */

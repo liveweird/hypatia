@@ -30,6 +30,7 @@ suggestions/       what agents propose and a person decides: the model, the tabl
                    condition (SuggestionReads), SuggestionMemory (what a person rejected before: the SQL its readers and writers share),
                    the list, reject and approve routes and the list's filter, and the mail about waiting suggestions (SuggestionMail: the
                    schedule, the texts and `configureSuggestionMail`, its clock; SuggestionMailStore: its SQL, the claim and the counts);
+                   SuggestionCounts (the counts route and the one condition the asset list's `hasWaitingSuggestions` filter is given);
                    nothing outside it reads the table
 sync/              schema imports: SyncService (runs, permits, timeouts), SyncMatch (which stored asset each imported one
                    continues), SyncPlan (pure diff of a snapshot against the stored catalog), SyncModel (what an import

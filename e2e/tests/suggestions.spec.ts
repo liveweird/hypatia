@@ -14,7 +14,7 @@ import {
 import { badgeIn, cardOf, expect, login, openFilters, openSuggestionsOf, pickOption, readyDialog, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
 
 // Owns: one throwaway database per journey (e2e-suggest-…, e2e-suggest-no-…, e2e-suggest-edit-…, e2e-suggest-user-…,
-// e2e-suggest-trusted-…, e2e-suggest-all-… and e2e-suggest-doc-… for the import) with its own source schema, the keys (revoked in `finally`), in the
+// e2e-suggest-trusted-…, e2e-suggest-all-…, e2e-suggest-badge-… for the lists, and e2e-suggest-doc-… for the import) with its own source schema, the keys (revoked in `finally`), in the
 // first journey one classification of its own and in the fourth one throwaway regular user. Every journey narrows the Suggestions page to
 // its own database: the list and the badge of the navigation are workspace-wide and other journeys keep suggestions of their own.
 
@@ -607,5 +607,89 @@ test("an import with a write key brings the structure and leaves the comments fo
       await revokeClient(api, ownToken, writer.id);
       if (databaseId !== undefined) await api.delete(`/api/v1/databases/${databaseId}`, { headers: bearer(ownToken) });
     });
+  }
+});
+
+test("the lists of tables and columns say how many suggestions wait, can be narrowed to them, and lead to exactly those", async ({ page, request }) => {
+  const shop = await seedShop(request, "suggest-badge");
+  const agent = uniqueText("e2e-suggest-badge");
+  const writer = await createClient(request, shop.token, agent, "write");
+  const tableText = "Orders as customers placed them, read from the badge journey";
+  const totalText = "What the customer owes for the order, as the badge journey sees it";
+  const statusText = "Where the order is in its life, as the badge journey sees it";
+  try {
+    const where = `${shop.name}.${shop.schema}`;
+    const status = await columnOf(request, shop, "orders", "status");
+    // Four about the table `orders` and its columns (one of them a link that starts at `total`), the other end of which is `unit_price`.
+    const annotated = await mcpCall(request, writer.apiKey, "annotate_assets", {
+      items: [
+        { path: `${where}.orders`, description: tableText },
+        { path: `${where}.orders.total`, description: totalText },
+        { path: `${where}.orders.status`, description: statusText },
+      ],
+    });
+    expect(annotated.data).toMatchObject({ mode: "suggested", suggested: 3 });
+    const linked = await mcpCall(request, writer.apiKey, "add_links", {
+      links: [{ kind: "DERIVED_FROM", source: `${where}.orders.total`, target: `${where}.order_items.unit_price`, transformation: "AGGREGATED" }],
+    });
+    expect(linked.data).toMatchObject({ mode: "suggested", suggested: 1 });
+
+    // The tables that have something waiting: `orders` alone, with what is waiting about it and its columns.
+    await login(page);
+    await page.goto("/tables");
+    await expect(page.getByRole("heading", { name: "Tables", exact: true })).toBeVisible();
+    await openFilters(page);
+    await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), shop.name, { type: true });
+    await pickOption(page, page.getByRole("combobox", { name: "Waiting suggestions", exact: true }), "Has some");
+    const tables = page.getByRole("table", { name: "Tables", exact: true });
+    await expect(tables.getByRole("link", { name: "orders", exact: true })).toBeVisible();
+    await expect(tables.getByRole("link", { name: "products", exact: true })).toHaveCount(0);
+    const tableBadge = tables.getByRole("link", { name: /^4 suggested/ });
+    await expect(tableBadge).toBeVisible();
+    // It says how many and never what: no suggested text beside the confirmed metadata.
+    await expect(page.locator("main")).not.toContainText(tableText);
+    await expect(page.locator("main")).not.toContainText(totalText);
+
+    // The badge leads to the suggestions of that table alone, and the list has as many.
+    await tableBadge.click();
+    await expect(page.getByRole("heading", { name: "Suggestions", exact: true })).toBeVisible();
+    const ofTable = page.getByRole("table", { name: "Suggestions", exact: true });
+    await expect(ofTable.getByRole("checkbox", { name: "Select all 4 for orders", exact: true })).toBeVisible();
+
+    // The columns: `total` (its own description and the link that starts at it), `status`, and `unit_price`, where the link ends.
+    await page.goto("/columns");
+    await expect(page.getByRole("heading", { name: "Columns", exact: true })).toBeVisible();
+    await openFilters(page);
+    await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), shop.name, { type: true });
+    await pickOption(page, page.getByRole("combobox", { name: "Waiting suggestions", exact: true }), "Has some");
+    const columns = page.getByRole("table", { name: "Columns", exact: true });
+    await expect(columns.getByRole("link", { name: "total", exact: true })).toBeVisible();
+    await expect(columns.getByRole("link", { name: "unit_price", exact: true })).toBeVisible();
+    await expect(columns.getByRole("link", { name: "email", exact: true })).toHaveCount(0);
+    const rowOfColumn = (name: string) => columns.getByRole("row").filter({ has: page.getByRole("link", { name, exact: true }) });
+    await expect(rowOfColumn("total").getByRole("link", { name: /^2 suggested/ })).toBeVisible();
+    await expect(rowOfColumn("status").getByRole("link", { name: /^1 suggested/ })).toBeVisible();
+    await expect(rowOfColumn("unit_price").getByRole("link", { name: /^1 suggested/ })).toBeVisible();
+
+    // The end of the link leads to the link, which is about `total`.
+    await rowOfColumn("unit_price").getByRole("link", { name: /^1 suggested/ }).click();
+    await expect(page.getByRole("heading", { name: "Suggestions", exact: true })).toBeVisible();
+    await expect(page.getByRole("table", { name: "Suggestions", exact: true }).getByRole("checkbox", { name: "Select all 1 for orders", exact: true })).toBeVisible();
+
+    // A person approves the description of `status`: it no longer waits, and the list of columns that have something waiting forgets it.
+    const waitingAbout = await request.get(`/api/v1/suggestions?assetId=${status.id}`, { headers: bearer(shop.token) });
+    const ids = ((await waitingAbout.json()) as { items: Array<{ id: number }> }).items.map((item) => item.id);
+    expect(ids).toHaveLength(1);
+    const approved = await request.post("/api/v1/suggestions/approve", { headers: bearer(shop.token), data: { ids } });
+    expect(approved.status()).toBe(200);
+    await page.goto("/columns");
+    await expect(columns.getByRole("link", { name: "total", exact: true })).toBeVisible();
+    await expect(columns.getByRole("link", { name: "status", exact: true })).toHaveCount(0);
+    await expect(rowOfColumn("total").getByRole("link", { name: /^2 suggested/ })).toBeVisible();
+  } finally {
+    await withOwnApi(async (api, token) => {
+      await revokeClient(api, token, writer.id);
+    });
+    await shop.cleanup();
   }
 });
