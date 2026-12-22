@@ -14,10 +14,11 @@
     "depthOption": "Głębokość {{depth}}",
     "loadFailed": "Nie udało się wczytać zasobu w fokusie"
   },
-  "filtersIgnored": "Filtry nie działają, gdy graf ma fokus.",
+  "filtersIgnored": "Gdy graf ma fokus, filtry w tym panelu nie działają. Rodzaje powiązań nad grafem nadal działają.",
   "linkKinds": "Rodzaje powiązań",
-  "allLinkKinds": "Wszystkie",
+  "lastLinkKind": "Przynajmniej jeden rodzaj powiązań pozostaje włączony.",
   "onlyLinked": "Tylko powiązane",
+  "onlyLinkedFocused": "Graf z fokusem pokazuje tylko to, co jest powiązane, więc tutaj nic to nie zmienia.",
   "query": {
     "title": "Zapytanie",
     "applied": "Zastosowane",

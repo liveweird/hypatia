@@ -96,7 +96,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`postgres-tls.spec.ts`](scenarios/postgres-tls.md): an administrator adds a PostgreSQL with TLS and pastes the certificate of its authority, tests the connection, imports it and sees the connection verified; without that certificate the test says nobody vouches for the server's certificate; the test shows the certificate the server presents, and trusting it from there, with the password again, lets the connection in.
 - [`explorer-and-lists.spec.ts`](scenarios/explorer-and-lists.md): the tree and its search, list filters that survive a reload, bulk classification.
 - [`asset-page.spec.ts`](scenarios/asset-page.md): description, origin, classifications and inheritance; lineage and duplicate links; history; edit conflicts; unsaved text.
-- [`graph.spec.ts`](scenarios/graph.md): levels, filters, focus and depth, following a node to its page.
+- [`graph.spec.ts`](scenarios/graph.md): levels, filters, focus and depth, following a node to its page; hiding and showing each kind of link and keeping only what is linked, from above the canvas.
 - [`suggested-links-graph.spec.ts`](scenarios/suggested-links-graph.md): the graph draws the links agents suggested only behind a switch that is off at first and remembered, lists them as links, leads to exactly the suggestions behind a line, and shows the link as confirmed once a person approves them.
 - [`query.spec.ts`](scenarios/query.md): the product-brief questions, marked mistakes, saved queries, a question built in a form.
 - [`duplicates.spec.ts`](scenarios/duplicates.md): candidate groups are confirmed and leave the list.

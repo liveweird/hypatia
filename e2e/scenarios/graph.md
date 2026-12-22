@@ -2,7 +2,8 @@
 
 - **Spec**: [tests/graph.spec.ts](../tests/graph.spec.ts)
 - **Actors**: the seed administrator
-- **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-graph-…`, `e2e-graphfocus-…`)
+- **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-graph-…`, `e2e-graphfocus-…`,
+  `e2e-graphkinds-…`)
   with a source schema of its own, removed in `finally`. Level, depth and filters live in the browser context's
   localStorage; the focus lives in the address.
 
@@ -30,3 +31,18 @@
 5. They focus a database, then a column.
    - *Expected*: for the database the **Columns** level is disabled and Tables draws six tables; for the column all
      three levels are enabled and the focused column is marked at the Columns level.
+
+## Scenario: the graph hides and shows each kind of link from above the canvas, and keeps only what is linked
+
+1. The administrator opens the graph of the seeded database through a link, with the filters closed.
+   - *Expected*: the toggles **Reference**, **Lineage** and **Duplicate** are all on beside the level control; four
+     reference lines and two lineage lines are drawn.
+2. They click **Lineage** and click it again.
+   - *Expected*: the lineage lines go and come back, the references stay; the address names the two kinds shown, and
+     none once all three are on.
+3. They turn **Reference** off with the keyboard and switch on **Only linked**.
+   - *Expected*: only the lineage lines; three nodes (the view and the two tables it is made from).
+4. They turn **Duplicate** off and try to turn **Lineage** off too.
+   - *Expected*: Lineage stays on, its description says that at least one kind stays on, and the lines are unchanged.
+5. They reload.
+   - *Expected*: the kinds and **Only linked** are as they were left.

@@ -56,7 +56,7 @@ test("the graph focuses on a table and its neighbourhood, deepens it and follows
     await login(page);
     await page.goto(`/graph?focusId=${orders.id}`);
     await expect(page.getByText("Focus: orders", { exact: true })).toBeVisible();
-    await expect(page.getByText("Filters do not apply while the graph is focused.")).toBeHidden();
+    await expect(page.getByText(/the filters in this panel do not apply/)).toBeHidden();
 
     // Depth one: orders and what it is linked to directly (customers, order_items, payments, and the view over it).
     await expect(drawn(page)).toHaveAttribute("data-drawn-nodes", "5");
@@ -106,6 +106,61 @@ test("the graph focuses on a table and its neighbourhood, deepens it and follows
     }
     await page.getByRole("radiogroup", { name: "Level" }).getByText("Columns", { exact: true }).click();
     await expect(node(page, /^customer_id\b/).first()).toContainText("Focus");
+  } finally {
+    await shop.cleanup();
+  }
+});
+
+test("the graph hides and shows each kind of link from above the canvas, and keeps only what is linked", async ({ page, request }) => {
+  const shop = await seedShop(request, "graphkinds");
+  try {
+    await login(page);
+    await page.goto(`/graph?databaseId=${shop.databaseId}`);
+    const lines = (kind: "REFERENCES" | "DERIVED_FROM") => page.locator(`[data-testid^='rf__edge-${kind}:']`);
+    const kinds = page.getByRole("group", { name: "Link kinds" });
+    const kind = (name: string) => kinds.getByRole("checkbox", { name });
+    const asked = () => new URL(page.url()).searchParams.getAll("linkKind");
+
+    // The toggles are there with the filters closed, all on: the shop's four foreign keys and the view's lineage from two tables.
+    await expect(page.getByRole("button", { name: /^Filters/ })).toHaveAttribute("aria-expanded", "false");
+    for (const name of ["Reference", "Lineage", "Duplicate"]) await expect(kind(name)).toBeChecked();
+    await expect(lines("REFERENCES")).toHaveCount(4);
+    await expect(lines("DERIVED_FROM")).toHaveCount(2);
+
+    // Lineage off and on again, by pointer.
+    await kinds.getByText("Lineage", { exact: true }).click();
+    await expect(kind("Lineage")).not.toBeChecked();
+    await expect(lines("DERIVED_FROM")).toHaveCount(0);
+    await expect(lines("REFERENCES")).toHaveCount(4);
+    expect(asked()).toEqual(["REFERENCES", "DUPLICATES"]);
+    await kinds.getByText("Lineage", { exact: true }).click();
+    await expect(lines("DERIVED_FROM")).toHaveCount(2);
+    expect(asked()).toEqual([]);
+
+    // References off by keyboard, then only what is linked: the view and the two tables it is made from.
+    await kind("Reference").press("Space");
+    await expect(lines("REFERENCES")).toHaveCount(0);
+    await expect(lines("DERIVED_FROM")).toHaveCount(2);
+    const onlyLinked = page.getByRole("switch", { name: "Only linked" });
+    await onlyLinked.click();
+    await expect(onlyLinked).toBeChecked();
+    await expect(drawn(page)).toHaveAttribute("data-drawn-nodes", "3");
+
+    // The last kind on stays on and says so.
+    await kinds.getByText("Duplicate", { exact: true }).click();
+    await expect(kind("Duplicate")).not.toBeChecked();
+    await expect(kind("Lineage")).toHaveAccessibleDescription("At least one kind of link stays on.");
+    await kind("Lineage").press("Space");
+    await expect(kind("Lineage")).toBeChecked();
+    await expect(lines("DERIVED_FROM")).toHaveCount(2);
+    expect(asked()).toEqual(["DERIVED_FROM"]);
+
+    // Both are kept over a reload.
+    await page.reload();
+    await expect(kind("Lineage")).toBeChecked();
+    await expect(kind("Reference")).not.toBeChecked();
+    await expect(onlyLinked).toBeChecked();
+    await expect(drawn(page)).toHaveAttribute("data-drawn-nodes", "3");
   } finally {
     await shop.cleanup();
   }

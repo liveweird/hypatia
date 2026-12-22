@@ -14,10 +14,11 @@
     "depthOption": "Depth {{depth}}",
     "loadFailed": "The focused asset could not be loaded"
   },
-  "filtersIgnored": "Filters do not apply while the graph is focused.",
+  "filtersIgnored": "While the graph is focused, the filters in this panel do not apply. The link kinds above the graph still do.",
   "linkKinds": "Link kinds",
-  "allLinkKinds": "All",
+  "lastLinkKind": "At least one kind of link stays on.",
   "onlyLinked": "Only linked",
+  "onlyLinkedFocused": "A focused graph shows only what is linked, so this has no effect here.",
   "query": {
     "title": "Query",
     "applied": "Applied",

@@ -38,6 +38,11 @@ export type Field<T> = {
   /** A filter counts for "this address has filters"; the others (sort, level, a focus) are only the view's own state. */
   readonly filter: boolean;
   /**
+   * A filter whose control is outside the Filters drawer (the graph's link kinds): the drawer neither counts it nor resets it
+   * with "Clear all". For the address and the memory it is a filter like any other.
+   */
+  readonly outsideDrawer?: boolean;
+  /**
    * The view's own state that a copied link always says, also at its default, so that the link shows the exact view whatever the
    * person who opens it remembers (the sort, the graph's level and depth). The live address leaves a default out.
    */
@@ -431,10 +436,13 @@ export function paramsOf<F extends FieldSet>(fields: F, values: Values<F>, group
   return out;
 }
 
-/** How many filters are in force: the fields that are filters and are not at their default. */
+/** Whether the Filters drawer holds the field's control: what it counts and what its "Clear all" resets. */
+export const inDrawer = <T>(field: Field<T>) => field.filter && !field.outsideDrawer;
+
+/** How many of the drawer's filters are in force: those not at their default. */
 export function activeFilters<F extends FieldSet>(fields: F, values: Values<F>): number {
   return keysOf(fields).filter((key) => {
     const field = fields[key];
-    return field.filter && !sameOf(field, values[key], field.initial) && (field.inForce?.(values[key], values) ?? true);
+    return inDrawer(field) && !sameOf(field, values[key], field.initial) && (field.inForce?.(values[key], values) ?? true);
   }).length;
 }

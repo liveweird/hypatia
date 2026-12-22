@@ -158,8 +158,9 @@ export const normalizeList = (kind: "TABLE" | "COLUMN") => (kind === "TABLE" ? n
 
 export const GRAPH_FIELDS = {
   ...ASSET_FILTERS,
-  linkKinds: listField("linkKind", "linkKinds", isLinkKind),
-  linkedOnly: flagField("linkedOnly", "linkedOnly"),
+  // Both are filters for the address and the memory, but their controls stand above the graph, not in the Filters drawer.
+  linkKinds: { ...listField("linkKind", "linkKinds", isLinkKind), outsideDrawer: true },
+  linkedOnly: { ...flagField("linkedOnly", "linkedOnly"), outsideDrawer: true },
   // The rest is the view's own: it is not a filter, and a link that has only these still opens with the person's filters.
   level: viewChoiceField("level", "level", GRAPH_LEVELS, "TABLE"),
   depth: numberChoiceField("depth", "depth", GRAPH_DEPTHS, 1),

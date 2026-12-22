@@ -4,6 +4,7 @@ import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import {
   activeFilters,
   buildSearch,
+  inDrawer,
   isFiltered,
   isRemembered,
   paramsOf,
@@ -38,7 +39,7 @@ export type ViewFilters<F extends FieldSet> = {
   set: (patch: Partial<Values<F>>) => void;
   /** A change nobody asked for (a value that no longer exists): shown and written to the address, and remembered only where the address did not bring it. */
   drop: (patch: Partial<Values<F>>) => void;
-  /** Every filter back to its default (the view's own state, the sort, stays). */
+  /** Every filter of the drawer back to its default (the view's own state, the sort, and a filter outside the drawer stay). */
   clear: () => void;
   /** The request parameters the fields stand for. */
   params: <P extends object = Params>(group?: ParamGroup | "all") => Partial<P>;
@@ -248,7 +249,7 @@ export function useViewFilters<F extends FieldSet>(
   };
   const initials = () => {
     const out: Record<string, unknown> = {};
-    for (const [key, field] of Object.entries(fields)) if (field.filter) out[key] = field.initial;
+    for (const [key, field] of Object.entries(fields)) if (inDrawer(field)) out[key] = field.initial;
     return out as Partial<Values<F>>;
   };
   const clear = () => {

@@ -202,22 +202,6 @@ describe("Graph page", () => {
   });
 
   describe("filters", () => {
-    test("link kinds and only-linked travel as parameters", async () => {
-      const fetchMock = setup();
-      renderGraph();
-      const user = userEvent.setup();
-      await screen.findByTestId("node:10");
-      await user.click(screen.getByRole("button", { name: /Filters/ }));
-      await user.click(screen.getByRole("combobox", { name: "Link kinds" }));
-      await user.click(await screen.findByRole("option", { name: "Lineage" }));
-      await user.click(screen.getByRole("switch", { name: "Only linked" }));
-      await waitFor(() => {
-        const params = lastGraph(fetchMock);
-        expect(params.getAll("linkKind")).toEqual(["DERIVED_FROM"]);
-        expect(params.get("linkedOnly")).toBe("true");
-      });
-    });
-
     test("the asset filters narrow the request", async () => {
       const fetchMock = setup();
       renderGraph();
@@ -226,6 +210,190 @@ describe("Graph page", () => {
       await user.click(screen.getByRole("button", { name: /Filters/ }));
       await user.type(screen.getByRole("textbox", { name: "Name or description" }), "inv");
       await waitFor(() => expect(lastGraph(fetchMock).get("q")).toBe("inv"));
+    });
+  });
+
+  describe("link kinds and only linked, above the graph", () => {
+    const LAST = "At least one kind of link stays on.";
+    const kind = (name: string) => within(screen.getByRole("group", { name: "Link kinds" })).getByRole("checkbox", { name });
+    const onKinds = () => ["Reference", "Lineage", "Duplicate"].filter((name) => (kind(name) as HTMLInputElement).checked);
+
+    test("three toggles stand beside the level control, all on, with the drawer closed and nothing asked about kinds", async () => {
+      const fetchMock = setup();
+      renderGraph();
+      await screen.findByTestId("node:10");
+      expect(screen.getByRole("button", { name: /Filters/ })).toHaveAttribute("aria-expanded", "false");
+      expect(within(screen.getByRole("group", { name: "Link kinds" })).getAllByRole("checkbox")).toHaveLength(3);
+      expect(onKinds()).toEqual(["Reference", "Lineage", "Duplicate"]);
+      expect(screen.getByRole("switch", { name: "Only linked" })).not.toBeChecked();
+      expect(lastGraph(fetchMock).has("linkKind")).toBe(false);
+    });
+
+    test("a click hides a kind and another shows it again; with all three on nothing is asked about kinds", async () => {
+      const fetchMock = setup();
+      renderGraph();
+      const user = userEvent.setup();
+      await screen.findByTestId("node:10");
+      await user.click(kind("Lineage"));
+      await waitFor(() => expect(lastGraph(fetchMock).getAll("linkKind")).toEqual(["REFERENCES", "DUPLICATES"]));
+      expect(location()).toBe("/graph?linkKind=REFERENCES&linkKind=DUPLICATES");
+      expect(onKinds()).toEqual(["Reference", "Duplicate"]);
+      await user.click(kind("Lineage"));
+      await waitFor(() => expect(location()).toBe("/graph"));
+      await waitFor(() => expect(lastGraph(fetchMock).has("linkKind")).toBe(false));
+      expect(onKinds()).toEqual(["Reference", "Lineage", "Duplicate"]);
+      expect(localStorage.getItem("hypatia.viewSettings.graph.linkKinds")).toBe("[]");
+    });
+
+    test("the keyboard toggles a kind", async () => {
+      const fetchMock = setup();
+      renderGraph();
+      const user = userEvent.setup();
+      await screen.findByTestId("node:10");
+      kind("Duplicate").focus();
+      await user.keyboard(" ");
+      await waitFor(() => expect(lastGraph(fetchMock).getAll("linkKind")).toEqual(["REFERENCES", "DERIVED_FROM"]));
+    });
+
+    test("a link naming all three kinds shows them all on, and hiding one leaves the other two", async () => {
+      const fetchMock = setup();
+      renderGraph("/graph?linkKind=DUPLICATES&linkKind=REFERENCES&linkKind=DERIVED_FROM");
+      await screen.findByTestId("node:10");
+      expect(onKinds()).toEqual(["Reference", "Lineage", "Duplicate"]);
+      await userEvent.setup().click(kind("Reference"));
+      await waitFor(() => expect(lastGraph(fetchMock).getAll("linkKind")).toEqual(["DERIVED_FROM", "DUPLICATES"]));
+    });
+
+    test("the last kind on stays on, keeps the focus and says why to the pointer, the keyboard and a screen reader", async () => {
+      const fetchMock = setup();
+      renderGraph("/graph?linkKind=DERIVED_FROM");
+      const user = userEvent.setup();
+      await screen.findByTestId("node:10");
+      expect(onKinds()).toEqual(["Lineage"]);
+      const last = kind("Lineage");
+      expect(last).toBeEnabled();
+      expect(last).toHaveAttribute("aria-disabled", "true");
+      expect(last).toHaveAccessibleDescription(LAST);
+      expect(kind("Reference")).not.toHaveAttribute("aria-disabled");
+      expect(kind("Reference")).not.toHaveAccessibleDescription();
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+      // The pointer, over the chip as it is seen.
+      const label = within(screen.getByRole("group", { name: "Link kinds" })).getByText("Lineage");
+      await user.hover(label);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(LAST);
+      await user.unhover(label);
+      await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
+
+      // The keyboard: it is reached by Tab, and neither Space nor a click changes anything.
+      kind("Reference").focus();
+      await user.tab();
+      expect(last).toHaveFocus();
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(LAST);
+      const asked = graphCalls(fetchMock).length;
+      await user.keyboard(" ");
+      await user.click(last);
+      expect(last).toBeChecked();
+      expect(last).toHaveFocus();
+      expect(location()).toBe("/graph?linkKind=DERIVED_FROM");
+      expect(graphCalls(fetchMock)).toHaveLength(asked);
+    });
+
+    test("each toggle carries the line its kind is drawn with, as the legend does", async () => {
+      setup();
+      renderGraph();
+      await screen.findByTestId("node:10");
+      const lines = (holder: HTMLElement) => holder.querySelector("svg line")!;
+      const legend = within(screen.getByRole("list", { name: "Legend" })).getAllByRole("listitem");
+      ["Reference", "Lineage", "Duplicate"].forEach((name, index) => {
+        const chip = kind(name).parentElement as HTMLElement;
+        expect(lines(chip).getAttribute("style")).toBe(lines(legend[index]).getAttribute("style"));
+        expect(lines(chip).getAttribute("stroke-dasharray")).toBe(lines(legend[index]).getAttribute("stroke-dasharray"));
+        expect(chip.querySelector("svg polygon") !== null).toBe(name !== "Duplicate");
+      });
+    });
+
+    test("only linked travels as a parameter, and when it leaves nothing the graph says so", async () => {
+      const fetchMock = setup([
+        {
+          match: /\/api\/v1\/graph\?.*linkedOnly=true/,
+          respond: () => jsonResponse(200, graph({ nodes: [], edges: [], total: 0 })),
+        },
+      ]);
+      renderGraph();
+      await screen.findByTestId("node:10");
+      await userEvent.setup().click(screen.getByRole("switch", { name: "Only linked" }));
+      await waitFor(() => expect(lastGraph(fetchMock).get("linkedOnly")).toBe("true"));
+      expect(location()).toBe("/graph?linkedOnly=true");
+      expect(await screen.findByText("Nothing to show for these filters.")).toBeInTheDocument();
+    });
+
+    test("both are remembered", async () => {
+      localStorage.setItem("hypatia.viewSettings.graph.linkKinds", JSON.stringify(["DUPLICATES"]));
+      localStorage.setItem("hypatia.viewSettings.graph.linkedOnly", "true");
+      const fetchMock = setup();
+      renderGraph();
+      await screen.findByTestId("node:10");
+      expect(onKinds()).toEqual(["Duplicate"]);
+      expect(screen.getByRole("switch", { name: "Only linked" })).toBeChecked();
+      expect(lastGraph(fetchMock).getAll("linkKind")).toEqual(["DUPLICATES"]);
+      expect(lastGraph(fetchMock).get("linkedOnly")).toBe("true");
+    });
+
+    test("the drawer neither counts them nor clears them", async () => {
+      const fetchMock = setup();
+      renderGraph("/graph?linkKind=REFERENCES&linkedOnly=true");
+      const user = userEvent.setup();
+      await screen.findByTestId("node:10");
+      const toggle = screen.getByRole("button", { name: /Filters/ });
+      expect(toggle).toHaveTextContent(/^Filters$/);
+      await user.click(toggle);
+      expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+
+      await user.type(screen.getByRole("textbox", { name: "Name or description" }), "inv");
+      await waitFor(() => expect(lastGraph(fetchMock).get("q")).toBe("inv"));
+      expect(toggle).toHaveTextContent(/^Filters1$/);
+      await user.click(screen.getByRole("button", { name: "Clear filters" }));
+      await waitFor(() => expect(lastGraph(fetchMock).has("q")).toBe(false));
+      expect(lastGraph(fetchMock).getAll("linkKind")).toEqual(["REFERENCES"]);
+      expect(lastGraph(fetchMock).get("linkedOnly")).toBe("true");
+      expect(location()).toBe("/graph?linkKind=REFERENCES&linkedOnly=true");
+      expect(onKinds()).toEqual(["Reference"]);
+      expect(screen.getByRole("switch", { name: "Only linked" })).toBeChecked();
+    });
+
+    test("while the graph is focused the kinds apply, only linked does nothing and says why, and the drawer's note is about the drawer", async () => {
+      const fetchMock = setup();
+      renderGraph("/graph?focusId=10");
+      const user = userEvent.setup();
+      await screen.findByTestId("node:10");
+      await user.click(kind("Duplicate"));
+      await waitFor(() => expect(lastGraph(fetchMock).getAll("linkKind")).toEqual(["REFERENCES", "DERIVED_FROM"]));
+      expect(lastGraph(fetchMock).get("focusId")).toBe("10");
+      const onlyLinked = screen.getByRole("switch", { name: "Only linked" });
+      expect(onlyLinked).toHaveAttribute("aria-disabled", "true");
+      expect(onlyLinked).toHaveAccessibleDescription("A focused graph shows only what is linked, so this has no effect here.");
+      await user.click(onlyLinked);
+      expect(onlyLinked).toHaveFocus();
+      expect(onlyLinked).not.toBeChecked();
+      expect(await screen.findByRole("tooltip")).toHaveTextContent("A focused graph shows only what is linked");
+      expect(location()).not.toContain("linkedOnly");
+      await user.click(screen.getByRole("button", { name: "Clear focus" }));
+      await waitFor(() => expect(screen.getByRole("switch", { name: "Only linked" })).not.toHaveAttribute("aria-disabled"));
+      expect(screen.getByRole("switch", { name: "Only linked" })).not.toHaveAccessibleDescription();
+      await user.click(screen.getByRole("switch", { name: "Only linked" }));
+      await waitFor(() => expect(lastGraph(fetchMock).get("linkedOnly")).toBe("true"));
+    });
+
+    test("while the graph is focused the drawer says that its filters do not apply", async () => {
+      setup();
+      renderGraph("/graph?focusId=10");
+      const user = userEvent.setup();
+      await screen.findByTestId("node:10");
+      await user.click(screen.getByRole("button", { name: /Filters/ }));
+      expect(
+        screen.getByText("While the graph is focused, the filters in this panel do not apply. The link kinds above the graph still do."),
+      ).toBeInTheDocument();
     });
   });
 

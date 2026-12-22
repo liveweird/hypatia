@@ -189,6 +189,15 @@ describe("what an address is made of", () => {
     expect(activeFilters(set, values)).toBe(2);
   });
 
+  test("a filter outside the drawer is not counted by it, and is a filter for the address all the same", () => {
+    const set = { ...FIELDS, linked: { ...FIELDS.linked, outsideDrawer: true } };
+    const values = { ...nothingRemembered(), linked: true };
+    expect(activeFilters(set, values)).toBe(0);
+    expect(activeFilters(FIELDS, values)).toBe(1);
+    expect(isFiltered(set, values)).toBe(true);
+    expect(readAddress(set, "?linkedOnly=true").carries).toBe(true);
+  });
+
   test("the request's parameters are the API's own names, and only the set ones", () => {
     expect(paramsOf(FIELDS, { ...values, described: "no", linked: true })).toMatchObject({ q: "abc", databaseId: 3, classification: ["gdpr", "pci"], described: false, linkedOnly: true });
     expect(paramsOf(FIELDS, nothingRemembered())).not.toHaveProperty("databaseId");

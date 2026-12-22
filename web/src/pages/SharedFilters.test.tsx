@@ -478,6 +478,25 @@ describe("filters in the address", () => {
       expect(write).toHaveBeenCalledWith(`${window.location.origin}/graph?origin=API_IMPORT&level=SCHEMA&depth=3&suggestedLinks=false`);
     });
 
+    test.each([
+      ["linkKind=REFERENCES", ["REFERENCES"], null],
+      ["linkedOnly=true", [], "true"],
+    ])("a graph link with only %s is a filtered link: what is remembered is neither used nor overwritten", async (search, kinds, linkedOnly) => {
+      remember("graph.filter.databaseId", 1);
+      remember("graph.linkKinds", ["DUPLICATES"]);
+      const fetchMock = serve();
+      const { router } = renderWithRouter(ROUTES, { entries: [`/graph?${search}`] });
+      await screen.findByRole("heading", { level: 2, name: "Graph" });
+      await waitFor(() => expect(calls(fetchMock, "/api/v1/graph").length).toBeGreaterThan(0));
+      const query = calls(fetchMock, "/api/v1/graph").at(-1)!;
+      expect(query.has("databaseId")).toBe(false);
+      expect(query.getAll("linkKind")).toEqual(kinds);
+      expect(query.get("linkedOnly")).toBe(linkedOnly);
+      expect(router.state.location.search).toBe(`?${search}`);
+      expect(stored("graph.filter.databaseId")).toBe("1");
+      expect(stored("graph.linkKinds")).toBe('["DUPLICATES"]');
+    });
+
     test("a focus from the address leaves the filters alone, and clearing it goes through the address too", async () => {
       const user = userEvent.setup();
       serve();

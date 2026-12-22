@@ -123,6 +123,23 @@ describe("suggested links on the graph", () => {
     expect(screen.queryByText(/^Filters \(\d/)).not.toBeInTheDocument();
   });
 
+  test("hiding a kind hides what was suggested of it, on the canvas and in the list, and asks the same as before", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup([ADD, REMOVE]);
+    renderGraph("/graph?suggestedLinks=true");
+    await screen.findByTestId("suggested:REFERENCES:ADD:10:11");
+    const list = () => screen.queryAllByRole("link", { name: /: Reference, suggested to/ });
+    expect(list()).toHaveLength(2);
+    const reference = () => within(screen.getByRole("group", { name: "Link kinds" })).getByRole("checkbox", { name: "Reference" });
+    await user.click(reference());
+    await waitFor(() => expect(screen.queryByTestId(/^suggested:/)).not.toBeInTheDocument());
+    expect(list()).toHaveLength(0);
+    await user.click(reference());
+    await screen.findByTestId("suggested:REFERENCES:ADD:10:11");
+    expect(screen.getByTestId("suggested:REFERENCES:REMOVE:10:11")).toBeInTheDocument();
+    for (const [, init] of overlayCalls(fetchMock)) expect(JSON.parse(String(init?.body))).toEqual({ level: "TABLE", nodeIds: [10, 11] });
+  });
+
   test("the switch is remembered and is in the address; a link that says nothing about it opens with what is remembered", async () => {
     const user = userEvent.setup();
     setup([ADD]);

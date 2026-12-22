@@ -1,11 +1,11 @@
-import { useState } from "react";
-import { Alert, Badge, Box, CloseButton, Group, MultiSelect, SegmentedControl, Select, Stack, Switch, Text } from "@mantine/core";
+import { useMemo, useState } from "react";
+import { Alert, Badge, Box, CloseButton, Group, SegmentedControl, Select, Stack, Switch, Text } from "@mantine/core";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { IconTopologyStar3 } from "@tabler/icons-react";
 import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { getAsset, LINK_KINDS, type AssetKind, type AssetFilters } from "../api/assets";
+import { getAsset, type AssetKind, type AssetFilters } from "../api/assets";
 import {
   GRAPH_DEPTHS,
   GRAPH_LEVELS,
@@ -19,6 +19,8 @@ import AssetFilterPanel from "../components/AssetFilterPanel";
 import EmptyState from "../components/EmptyState";
 import GraphCanvas from "../components/GraphCanvas";
 import GraphLegend from "../components/GraphLegend";
+import GraphLinkKinds from "../components/GraphLinkKinds";
+import GraphOnlyLinked from "../components/GraphOnlyLinked";
 import GraphQueryBar from "../components/GraphQueryBar";
 import GraphSuggestedLinks from "../components/GraphSuggestedLinks";
 import GraphSuggestedOverlay from "../components/GraphSuggestedOverlay";
@@ -103,7 +105,12 @@ export default function Graph() {
   const suggested = useSuggestedGraphLinks(graph, showSuggested);
   // Lines that are no longer known to be so are not drawn: while the last answer is an error there are none, even if an earlier one
   // had some.
-  const suggestedLines = suggested.isError ? undefined : suggested.data?.lines;
+  // A kind that is hidden is hidden with what was suggested of it: a removal would be a band under no line.
+  const knownLines = suggested.isError ? undefined : suggested.data?.lines;
+  const suggestedLines = useMemo(
+    () => (linkKinds.length === 0 ? knownLines : knownLines?.filter((line) => linkKinds.includes(line.kind))),
+    [knownLines, linkKinds],
+  );
   const openSuggested = (line: SuggestedGraphLine) => void navigate(suggestedLinksLink(line));
 
   const focusOn = (node: GraphNode) => {
@@ -134,6 +141,8 @@ export default function Graph() {
             disabled: !allowedLevels.includes(l),
           }))}
         />
+        <GraphLinkKinds value={linkKinds} onChange={(kinds) => set({ linkKinds: kinds })} />
+        <GraphOnlyLinked value={linkedOnly} focused={focusId !== undefined} onChange={(value) => set({ linkedOnly: value })} />
         {focusId !== undefined && (
           <>
             <Badge
@@ -163,24 +172,7 @@ export default function Graph() {
           onChange={(event) => set({ suggestedLinks: event.currentTarget.checked })}
         />
       </Group>
-      <AssetFilterPanel
-        state={filterState}
-        storageKey={SETTINGS_KEY}
-      >
-        <MultiSelect
-          label={t("graph.linkKinds")}
-          placeholder={linkKinds.length === 0 ? t("graph.allLinkKinds") : undefined}
-          data={LINK_KINDS.map((kind) => ({ value: kind, label: t(`catalog.link.${kind}`) }))}
-          value={linkKinds}
-          onChange={(picked) => set({ linkKinds: LINK_KINDS.filter((kind) => picked.includes(kind)) })}
-          clearable
-          miw={200}
-        />
-        <Switch
-          label={t("graph.onlyLinked")}
-          checked={linkedOnly}
-          onChange={(event) => set({ linkedOnly: event.currentTarget.checked })}
-        />
+      <AssetFilterPanel state={filterState} storageKey={SETTINGS_KEY}>
         {focusId !== undefined && (
           <Text size="xs" c="dimmed">
             {t("graph.filtersIgnored")}
