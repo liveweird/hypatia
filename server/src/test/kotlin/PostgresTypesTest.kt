@@ -151,6 +151,7 @@ class PostgresTypesTest {
                 "table_oid" to Oid.OID, "name" to Oid.NAME, "is_unique" to Oid.BOOL, "definition" to Oid.TEXT,
                 "columns" to Oid.TEXT_ARRAY,
             ),
+            listOf("view_oid" to Oid.OID, "rule_length" to Oid.INT4),
             listOf("view_oid" to Oid.OID, "rule" to Oid.TEXT),
             listOf("type_oid" to Oid.OID, "value" to Oid.TEXT),
             listOf("view_oid" to Oid.OID, "source_oid" to Oid.OID),

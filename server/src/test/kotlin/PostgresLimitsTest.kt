@@ -6,7 +6,8 @@ import ch.nokillswit.connectors.MAX_FETCH_ROWS
 import ch.nokillswit.connectors.MAX_ROW_COLUMNS
 import ch.nokillswit.connectors.MAX_RULE
 import ch.nokillswit.connectors.MAX_VALUE_BYTES
-import ch.nokillswit.connectors.RULES_AT_ONCE
+import ch.nokillswit.connectors.RULE_CHARACTERS_AT_ONCE
+import ch.nokillswit.connectors.RULE_ROWS_AT_ONCE
 import ch.nokillswit.connectors.SchemaLimits
 import ch.nokillswit.connectors.postgresSelects
 import kotlin.test.Test
@@ -44,10 +45,15 @@ class PostgresLimitsTest {
     }
 
     @Test
-    fun `the view rules of one fetch fit in what a fetch may carry`() {
-        val bytes = RULES_AT_ONCE * MAX_RULE.toLong() * bytesPerCharacter
+    fun `the view rules of one batch fit in what a fetch may carry, and no more than three of the longest`() {
+        // What a row adds to its value: the message's type and length, the count and the length of each of its two values, and the
+        // oid, written in the most digits an oid has.
+        val rowOverhead = 5L + 2 + 4 + 4 + 10
+        val bytes = RULE_CHARACTERS_AT_ONCE.toLong() * bytesPerCharacter + RULE_ROWS_AT_ONCE * rowOverhead
 
         assertTrue(bytes <= quarterSpare, "$bytes bytes of rules in a fetch, of $MAX_FETCH_BYTES")
+        assertTrue(RULE_CHARACTERS_AT_ONCE <= 3 * MAX_RULE, "more characters of rules at once than three of the longest")
+        assertTrue(RULE_ROWS_AT_ONCE * 10 <= MAX_FETCH_ROWS, "$RULE_ROWS_AT_ONCE rows in a batch, of $MAX_FETCH_ROWS")
     }
 
     @Test

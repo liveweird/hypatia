@@ -198,10 +198,44 @@ internal const val MAX_RULE = 1_000_000
 internal const val FETCH_ROWS = 250
 
 /**
- * How many view rules one fetch brings. A rule is up to [MAX_RULE] characters of at most four bytes, and the guard allows
- * [MAX_FETCH_BYTES] to a fetch: three of them are 12,000,000 of 16,777,216 (`PostgresLimitsTest` pins the margin).
+ * How many characters of view rules one batch brings: three of the longest. A character is at most four bytes, and the guard allows
+ * [MAX_FETCH_BYTES] to a fetch: 12,000,000 of 16,777,216 (`PostgresLimitsTest` pins the margin). Rules of that length come three at a
+ * time, as they did, and short ones in as many as fit.
  */
-internal const val RULES_AT_ONCE = 3
+internal const val RULE_CHARACTERS_AT_ONCE = 3 * MAX_RULE
+
+/** How many rules one batch has at the most, however short: a row costs the driver more than its text, and the guard counts them. */
+internal const val RULE_ROWS_AT_ONCE = 500
+
+/** A view whose rule is [length] characters long, as the server counted them before the rule was asked for. */
+internal class PlannedRule(val oid: Long, val length: Int)
+
+/**
+ * The oids of [rules] in batches of at most [RULE_ROWS_AT_ONCE] rules and [RULE_CHARACTERS_AT_ONCE] characters, packed in the order of
+ * the oids: the rules are applied in that order, as the one select applied them, so which views keep their lineage when an import runs
+ * into its limit does not depend on how long their rules are. Short rules fill a batch to its rows and the longest come three to a batch,
+ * as many as the characters allow. A rule is never split and none is left out, and since none is longer than [MAX_RULE] every batch has
+ * room for the one it starts with.
+ */
+internal fun ruleBatches(rules: List<PlannedRule>): List<List<Long>> {
+    val batches = ArrayList<List<Long>>()
+    var batch = ArrayList<Long>()
+    var characters = 0L
+    for (rule in rules.sortedBy { it.oid }) {
+        if (batch.size >= RULE_ROWS_AT_ONCE || characters + rule.length > RULE_CHARACTERS_AT_ONCE) {
+            if (batch.isNotEmpty()) batches += batch
+            batch = ArrayList()
+            characters = 0
+        }
+        batch += rule.oid
+        characters += rule.length
+    }
+    if (batch.isNotEmpty()) batches += batch
+    return batches
+}
+
+/** No portal: the batch is the whole answer, in the one round trip that asks for it. */
+private const val ALL_AT_ONCE = 0
 
 /** The driver's state when it turns a server away: no TLS where asked for, a way to sign in `requireAuth` forbids, a failed proof. */
 private const val CONNECTION_REJECTED = "08004"
@@ -423,10 +457,18 @@ private class PostgresQueries(schemas: List<SchemaSnapshot>) {
          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint con WHERE con.conindid = i.indexrelid AND con.contype IN ('p', 'u'))
        ORDER BY i.indrelid, ic.relname"""
 
-    val viewRules = """
-      SELECT r.ev_class AS view_oid, r.ev_action::text AS rule
+    /** How long each rule is, which is all that decides how the rules are asked for ([ruleBatches]). */
+    val viewRuleLengths = """
+      SELECT r.ev_class AS view_oid, length(r.ev_action::text) AS rule_length
         FROM pg_catalog.pg_rewrite r
        WHERE r.rulename = '_RETURN' AND r.ev_class IN (SELECT c.oid $ownRelations) AND length(r.ev_action::text) <= $MAX_RULE
+       ORDER BY 1"""
+
+    /** The rules of [views], whose oids are numbers the catalog gave and this read: nothing of a server's text is in the statement. */
+    fun viewRulesOf(views: List<Long>) = """
+      SELECT r.ev_class AS view_oid, r.ev_action::text AS rule
+        FROM pg_catalog.pg_rewrite r
+       WHERE r.rulename = '_RETURN' AND r.ev_class IN (${views.joinToString()}) AND length(r.ev_action::text) <= $MAX_RULE
        ORDER BY 1"""
 }
 
@@ -583,15 +625,32 @@ private class PostgresCatalogReader(
             val byPosition = names.getOrPut(column.table) { source.columns.associate { checkNotNull(it.externalId).toInt() to it.name } }
             return byPosition[column.position]?.let { ColumnName(TableName(source.schema, source.name), it) }
         }
-        connection.eachRow(queries.viewRules, RULES_AT_ONCE) { row ->
-            val view = parts[row.readLong("view_oid")] ?: return@eachRow
-            val rule = row.readText("rule")
-            // The select leaves out what is longer (in characters, as it counts them), and a server may not keep to it: the text is
-            // parsed into some forty times its size.
-            if (rule.codePointCount(0, rule.length) > MAX_RULE) return@eachRow
-            val sources = counter.columnSources(originsOf(rule), ::named)
-            view.columns.replaceAll { column -> sources[checkNotNull(column.externalId).toInt()]?.let(column::withSources) ?: column }
+        for (batch in ruleBatches(plannedRules())) {
+            connection.eachRow(queries.viewRulesOf(batch), ALL_AT_ONCE) { row ->
+                val view = parts[row.readLong("view_oid")] ?: return@eachRow
+                val rule = row.readText("rule")
+                // The select leaves out what is longer (in characters, as it counts them), and a server may not keep to it: the text is
+                // parsed into some forty times its size.
+                if (rule.codePointCount(0, rule.length) > MAX_RULE) return@eachRow
+                val sources = counter.columnSources(originsOf(rule), ::named)
+                view.columns.replaceAll { column -> sources[checkNotNull(column.externalId).toInt()]?.let(column::withSources) ?: column }
+            }
         }
+    }
+
+    /** The views of the schemas and how long their rules are, each once: no rule is asked for before it is known how much it is. */
+    private fun plannedRules(): List<PlannedRule> {
+        val seen = HashSet<Long>()
+        val planned = ArrayList<PlannedRule>()
+        connection.eachRow(queries.viewRuleLengths, RULE_ROWS_AT_ONCE) { row ->
+            val oid = row.readLong("view_oid")
+            val length = row.readInt("rule_length")
+            if (length < 0) throw UnexpectedMessageException()
+            // The select leaves out what is longer, and a server may not keep to it: such a rule is not asked for.
+            if (oid !in parts || length > MAX_RULE || !seen.add(oid)) return@eachRow
+            planned += PlannedRule(oid, length)
+        }
+        return planned
     }
 
     /** The columns of a key, counted as they are split off: never through the driver's own array, which builds what the text says. */
@@ -633,8 +692,8 @@ private class PostgresCatalogReader(
 internal fun postgresSelects(): List<String> {
     val queries = PostgresQueries(emptyList())
     return listOf(
-        PostgresConnector.SCHEMAS_SQL, queries.tables, queries.columns, queries.constraints, queries.indexes, queries.viewRules,
-        PostgresCatalogReader.ENUMERATIONS_SQL, PostgresCatalogReader.VIEW_SOURCES_SQL,
+        PostgresConnector.SCHEMAS_SQL, queries.tables, queries.columns, queries.constraints, queries.indexes, queries.viewRuleLengths,
+        queries.viewRulesOf(listOf(1L)), PostgresCatalogReader.ENUMERATIONS_SQL, PostgresCatalogReader.VIEW_SOURCES_SQL,
     )
 }
 

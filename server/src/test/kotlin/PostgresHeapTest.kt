@@ -183,7 +183,7 @@ object PostgresHeapHarness {
         readers.forEach { it.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS)) }
         // What the guard let by was read to the end if the statement after it was asked: every statement the client sent is in the list.
         val statement = when {
-            rule -> "r.ev_action"
+            rule -> "r.ev_action::text AS rule"
             fetches -> "SHOW server_version"
             else -> "SET LOCAL client_min_messages"
         }

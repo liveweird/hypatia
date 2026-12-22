@@ -2,6 +2,7 @@ package ch.nokillswit
 
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.connectors.ConnectionTarget
+import ch.nokillswit.connectors.MAX_RULE
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -188,8 +189,12 @@ class FakePostgresServer(
             "DateStyle" to "ISO, MDY",
         )
 
-        /** Every select an import sends, answered with no row but a schema `a`, a view in it and the view's [rule]. */
-        fun importAnswers(rule: String): List<Answer> {
+        /**
+         * Every select an import sends, answered with no row but a schema `a`, a view in it and the view's [rule]. The length that the
+         * view is listed with is [listed]: by default that of the rule, up to what the select lets by (what is longer is a server that
+         * does not keep to it, and the rule is sent all the same).
+         */
+        fun importAnswers(rule: String, listed: Int = minOf(rule.codePointCount(0, rule.length), MAX_RULE)): List<Answer> {
             fun answer(matches: String, vararg names: String, rows: List<ByteArray> = emptyList()) =
                 Answer(matches, fields(*names), rows.asSequence())
             return listOf(
@@ -203,7 +208,8 @@ class FakePostgresServer(
                 answer("con.conparentid", "table_oid"),
                 answer("pg_index i", "table_oid"),
                 answer("SELECT DISTINCT r.ev_class", "view_oid", "source_oid"),
-                answer("r.rulename", "view_oid", "rule", rows = listOf(row("2", rule))),
+                answer("AS rule_length", "view_oid", "rule_length", rows = listOf(row("2", listed.toString()))),
+                answer("r.ev_action::text AS rule", "view_oid", "rule", rows = listOf(row("2", rule))),
             )
         }
 

@@ -38,7 +38,8 @@ class PostgresHostileCellsTest {
         const val CONSTRAINTS = "con.conparentid"
         const val INDEXES = "pg_index i"
         const val VIEW_SOURCES = "SELECT DISTINCT r.ev_class"
-        const val RULES = "r.rulename"
+        const val RULE_LENGTHS = "AS rule_length"
+        const val RULES = "r.ev_action::text AS rule"
 
         /** A database that has everything one is read for: a schema, a table with a column of an enumeration, keys, a view and its rule. */
         val HONEST = listOf(
@@ -83,6 +84,7 @@ class PostgresHostileCellsTest {
                 listOf(listOf("2", "ix", "t", "btree (id)", "{id}")),
             ),
             Statement(VIEW_SOURCES, listOf(f("view_oid", Oid.OID), f("source_oid", Oid.OID)), listOf(listOf("2", "2"))),
+            Statement(RULE_LENGTHS, listOf(f("view_oid", Oid.OID), f("rule_length", Oid.INT4)), listOf(listOf("2", "6"))),
             Statement(RULES, listOf(f("view_oid", Oid.OID), f("rule")), listOf(listOf("2", "a rule"))),
         )
 
@@ -95,6 +97,7 @@ class PostgresHostileCellsTest {
             Cell(CONSTRAINTS, "table_oid"), Cell(CONSTRAINTS, "target_oid"),
             Cell(INDEXES, "table_oid"),
             Cell(VIEW_SOURCES, "view_oid"), Cell(VIEW_SOURCES, "source_oid"),
+            Cell(RULE_LENGTHS, "view_oid"), Cell(RULE_LENGTHS, "rule_length"),
             Cell(RULES, "view_oid"),
         )
         val BOOLEANS = listOf(Cell(COLUMNS, "not_null"), Cell(INDEXES, "is_unique"))
