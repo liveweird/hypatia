@@ -6,6 +6,7 @@ import jakarta.mail.MessagingException
 import jakarta.mail.PasswordAuthentication
 import jakarta.mail.SendFailedException
 import jakarta.mail.Session
+import jakarta.mail.Transport
 import jakarta.mail.internet.InternetAddress
 import jakarta.mail.internet.MimeMessage
 import java.util.Properties
@@ -89,22 +90,22 @@ class SmtpMailer(
 
     /**
      * The message goes through the three steps of a transport itself, so that each failure can be told: before the message is
-     * offered (connect, TLS, sign-in) it was not sent; a refusal that names no address that took it (`SendFailedException`: the
-     * sender or the recipient refused, or the server answered the end of the message with an error) was not sent either. Anything
+     * offered (it is made, connect, TLS, sign-in) it was not sent; a refusal that names no address that took it (`SendFailedException`:
+     * the sender or the recipient refused, or the server answered the end of the message with an error) was not sent either. Anything
      * else after the offer, a timeout above all, may have been taken. Closing is the last step and never fails the send: the server
      * has answered by then, whether it still says goodbye or not.
      */
     private suspend fun transmit(to: String, subject: String, body: String) {
         withContext(Dispatchers.IO) {
-            // No `apply {}` here: inside it, `from`/`subject` would resolve to MimeMessage's own
-            // (empty) properties instead of the parameters.
-            val message = MimeMessage(session)
-            message.setFrom(InternetAddress(from))
-            message.setRecipient(Message.RecipientType.TO, InternetAddress(to))
-            message.setSubject(subject, "UTF-8")
-            message.setText(body, "UTF-8")
-            message.saveChanges()
-            val transport = session.getTransport("smtp")
+            val message: MimeMessage
+            val transport: Transport
+            try {
+                message = compose(to, subject, body)
+                transport = session.getTransport("smtp")
+            } catch (e: MessagingException) {
+                // An address that cannot be parsed, a message that cannot be made: nothing was offered to anybody.
+                throw MailNotSentException(e)
+            }
             try {
                 try {
                     transport.connect(host, port, user.ifBlank { null }, password.ifBlank { null })
@@ -125,6 +126,17 @@ class SmtpMailer(
                 }
             }
         }
+    }
+
+    // No `apply {}` here: inside it, `from`/`subject` would resolve to MimeMessage's own (empty) properties instead of the parameters.
+    private fun compose(to: String, subject: String, body: String): MimeMessage {
+        val message = MimeMessage(session)
+        message.setFrom(InternetAddress(from))
+        message.setRecipient(Message.RecipientType.TO, InternetAddress(to))
+        message.setSubject(subject, "UTF-8")
+        message.setText(body, "UTF-8")
+        message.saveChanges()
+        return message
     }
 
     private companion object {

@@ -4,6 +4,7 @@ import ch.nokillswit.infra.mail.MailNotSentException
 import ch.nokillswit.infra.mail.SmtpMailer
 import jakarta.mail.MessagingException
 import jakarta.mail.SendFailedException
+import jakarta.mail.internet.AddressException
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.ServerSocket
@@ -114,6 +115,18 @@ class SmtpMailerTest {
         assertIs<MessagingException>(failure.cause)
         // The plain send keeps throwing what the transport threw, as it always did.
         assertFailsWith<MessagingException> { send(mailer(closedPort)) }
+    }
+
+    @Test
+    fun `a recipient that cannot be parsed is proven not sent, and nothing reaches a server`() {
+        Server(Script()).use { server ->
+            val bad = "two words@@example.com"
+            val failure = assertFailsWith<MailNotSentException> { runBlocking { mailer(server.port).sendOnce(bad, "Subject", "Body") } }
+            assertIs<AddressException>(failure.cause)
+            assertEquals(emptyList(), server.received)
+            // The plain send keeps throwing what the transport threw.
+            assertFailsWith<AddressException> { runBlocking { mailer(server.port).send(bad, "Subject", "Body") } }
+        }
     }
 
     @Test

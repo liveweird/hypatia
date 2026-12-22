@@ -3,6 +3,7 @@ package ch.nokillswit
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.DatabaseConnectionRequest
+import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DatabaseResponse
@@ -10,7 +11,10 @@ import ch.nokillswit.catalog.TableType
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.connectors.RedisScan
+import ch.nokillswit.connectors.SchemaSnapshot
+import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.sync.SyncStatus
 import io.ktor.client.call.body
@@ -133,6 +137,90 @@ class RedisImportTest {
         assertEquals(AssetState.REMOVED, gone.state)
         assertEquals("What was billed", gone.description)
         assertEquals(AssetState.ACTIVE, admin.assetDetail(admin.assetsByPath(db.id).getValue("${db.name}.db0.order:{id}").id).asset.state)
+    }
+
+    /**
+     * A scan that stops early keeps a word the catalog has as a literal one, and so a guess entered from a document would show whether
+     * the database has keys of that name. Only what a connection import made counts, whoever entered the same name by hand.
+     */
+    @Test
+    fun `a partial scan keeps the words of patterns a connection made, and not those a document brought`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val own = RedisSource.own()
+        own.script("for i = 1, 25 do redis.call('SET', 'order:' .. i, 'v') end")
+        val partial = own.connection(scanMaxKeys = 5)
+
+        suspend fun patternsAfterPartialScan(db: DatabaseResponse): Set<String> {
+            val run = admin.importOverConnection(db.id)
+            assertEquals(SyncStatus.SUCCEEDED, run.run.status, "${run.run.problem}")
+            assertTrue(run.run.summary.sampled)
+            return admin.assetsByPath(db.id).values.filter { it.kind == AssetKind.TABLE }.map { it.name }.toSet()
+        }
+
+        // From a document: the five keys it sees are `order:` ones, and the word is not kept for a name that nothing has seen.
+        val guessed = admin.addDatabase(engine = DatabaseEngine.REDIS, connection = partial)
+        admin.importSchemas(
+            guessed.id, SchemaSnapshot("db0", tables = listOf(TableSnapshot("order:{id}", TableType.KEY_PATTERN))),
+        )
+        assertEquals(setOf("order:{id}", "{x}:{id}"), patternsAfterPartialScan(guessed))
+
+        // From a connection: the same name, made by a scan, is a word that stays.
+        val seen = admin.addDatabase(engine = DatabaseEngine.REDIS, connection = own.connection())
+        assertEquals(SyncStatus.SUCCEEDED, admin.importOverConnection(seen.id).run.status)
+        val narrowed = admin.putJson(
+            "/api/v1/databases/${seen.id}",
+            DatabaseRequest(seen.name, DatabaseEngine.REDIS, partial.copy(password = null)),
+        )
+        assertEquals(HttpStatusCode.NoContent, narrowed.status, narrowed.bodyAsText())
+        assertEquals(setOf("order:{id}"), patternsAfterPartialScan(seen))
+
+        // A connection that came after a document does not make the document's guess its own.
+        val both = admin.addDatabase(engine = DatabaseEngine.REDIS, connection = own.connection())
+        admin.importSchemas(both.id, SchemaSnapshot("db0", tables = listOf(TableSnapshot("order:{id}", TableType.KEY_PATTERN))))
+        assertEquals(SyncStatus.SUCCEEDED, admin.importOverConnection(both.id).run.status)
+        val onlyFive = admin.putJson(
+            "/api/v1/databases/${both.id}",
+            DatabaseRequest(both.name, DatabaseEngine.REDIS, partial.copy(password = null)),
+        )
+        assertEquals(HttpStatusCode.NoContent, onlyFive.status, onlyFive.bodyAsText())
+        assertEquals(setOf("order:{id}", "{x}:{id}"), patternsAfterPartialScan(both))
+    }
+
+    /**
+     * The import that made a pattern is the first to finish at or after it, whichever began first: a run that took its start time and
+     * waited, while a document run began after it and wrote, is not credited with what the document brought.
+     */
+    @Test
+    fun `a document that finishes between the start and the end of a connection run is not credited to the connection`() = testApplication {
+        usePostgresTestcontainer()
+        val (admin, user) = catalogAdminAndId()
+        val connection = connectionTo("redis.example.test", 6379, "0", "default", "redis-pw-x", passwordToUnverifiedServer = true)
+        val db = admin.addDatabase(engine = DatabaseEngine.REDIS, connection = connection)
+        admin.importSchemas(db.id, SchemaSnapshot("db0", tables = listOf(TableSnapshot("order:{id}", TableType.KEY_PATTERN))))
+        val service = application.attributes[DatabaseServiceKey]
+        val made = suspendTransaction(sharedDatabaseForTests()) {
+            SqlText("SELECT created_at FROM assets WHERE kind = 'TABLE' AND database_id = ").bind(db.id)
+                .rows { it.long("created_at") }.single()
+        }
+
+        suspend fun known(vararg runs: Triple<String, Long, Long>): Map<String, Set<String>> {
+            suspendTransaction(sharedDatabaseForTests()) {
+                SqlText("DELETE FROM sync_runs WHERE database_id = ").bind(db.id).execute()
+                for ((source, started, finished) in runs) {
+                    SqlText("INSERT INTO sync_runs (database_id, source, status, started_by, started_at, finished_at) VALUES (")
+                        .bind(db.id).sql(", ").bind(source).sql(", 'SUCCEEDED', ").bind(user).sql(", ").bind(made + started).sql(", ")
+                        .bind(made + finished).sql(")").execute()
+                }
+            }
+            return checkNotNull(service.connectionTarget(db.id)).second.knownKeyPatterns
+        }
+
+        // The connection run took its time first, the document began later, wrote the pattern and finished: the document made it.
+        assertEquals(emptyMap<String, Set<String>>(), known(Triple("DOCUMENT", -50L, 10L), Triple("CONNECTION", -60L, 100L)))
+        // The other way round, or with the connection run alone, the connection made it, whatever finished before it was written.
+        assertEquals(mapOf("db0" to setOf("order:{id}")), known(Triple("DOCUMENT", -80L, -10L), Triple("CONNECTION", -60L, 100L)))
+        assertEquals(mapOf("db0" to setOf("order:{id}")), known(Triple("CONNECTION", -60L, 10L), Triple("DOCUMENT", -50L, 100L)))
     }
 
     @Test

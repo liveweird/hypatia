@@ -9,9 +9,11 @@ import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.util.Properties
+import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLException
 import org.mariadb.jdbc.Configuration
 import org.mariadb.jdbc.export.MaxAllowedPacketException
+import org.mariadb.jdbc.util.IPUtility
 
 /**
  * MySQL and MariaDB over JDBC, both with MariaDB's driver. Reads `information_schema` only, in a read-only session. What these engines
@@ -32,6 +34,7 @@ class MySqlConnector(override val engine: DatabaseEngine) : SchemaConnector {
 
     private fun <T> connected(target: ConnectionTarget, maxBytes: Long, block: (Connection, String) -> T): T {
         requireConnectableHost(target.host)
+        requireNameableOverTls(target)
         return try {
             MySqlClient.connect(configuration(target, maxBytes)).use { connection ->
                 // Not a part of the URL, where its characters could mean something.
@@ -164,6 +167,27 @@ private fun restrictedAuth(target: ConnectionTarget) = when {
     target.tls == TlsMode.DISABLED -> WITHOUT_TLS_AUTH
     target.mayHandOverPassword -> HANDING_OVER_AUTH
     else -> PROVING_AUTH
+}
+
+private const val UNNAMEABLE_HOST_HINT =
+    "The driver cannot name this host in the handshake (an underscore, an empty or too long part, a hyphen at the edge of a part), " +
+        "so the host cannot be used with TLS. Use its address, or a name that is made of letters, digits and hyphens inside its parts"
+
+/**
+ * MariaDB's driver names the server in the TLS handshake (`SNIHostName`, for anything that is not an IP address, as it asks it: a
+ * trailing dot is dropped first) and throws an `IllegalArgumentException` where the name is not a valid one, an underscore above all.
+ * That comes after the connection was made and is not an `SQLException`, so the driver leaves its socket open for the garbage collector
+ * and the import ends as a failure that says nothing of TLS. The same questions, put before any socket exists, end it as what it is.
+ */
+private fun requireNameableOverTls(target: ConnectionTarget) {
+    if (target.tls == TlsMode.DISABLED) return
+    val peer = IPUtility.stripTrailingDot(target.host)
+    if (peer.isEmpty() || IPUtility.isInetAddress(peer)) return
+    try {
+        SNIHostName(peer)
+    } catch (e: IllegalArgumentException) {
+        throw ConnectorException(ConnectionProblem.TLS_FAILED, UNNAMEABLE_HOST_HINT, e)
+    }
 }
 
 private fun isMariaDb(version: String) = version.contains("mariadb", ignoreCase = true)

@@ -397,10 +397,25 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         )
     }
 
-    /** The active key patterns of a Redis database by schema: what a scan that saw only a part of it is told to keep as it is. */
+    /**
+     * The active key patterns of a Redis database by schema that a CONNECTION import made: what a scan that saw only a part of it is
+     * told to keep as it is. A pattern entered from a document (by an administrator or by a key) is a guess, and a scan that kept a
+     * word because of a guess would show whether the database has keys of that name. The import that made a pattern is the first one
+     * that finished at or after its row was written: a run writes its rows and closes itself in one transaction under the lock of the
+     * database, so no other run finishes in between, whatever the order in which the runs began. Only a succeeded one that was not a
+     * preview counts. A pattern that a connection merely met again, or restored, does not become one. The runs are looked at once for
+     * each moment a pattern was made (an import makes its patterns at one), not for each pattern.
+     */
     private suspend fun knownKeyPatterns(databaseId: UInt): Map<String, Set<String>> =
-        SqlText("SELECT s.name AS schema_name, t.name AS pattern FROM assets t JOIN assets s ON s.id = t.schema_id WHERE t.database_id = ")
-            .bind(databaseId).sql(" AND t.kind = 'TABLE' AND t.state = 'ACTIVE' ORDER BY t.id LIMIT ").bind(KNOWN_PATTERN_LIMIT)
+        SqlText("WITH moments AS (SELECT DISTINCT created_at AS moment FROM assets ")
+            .sql("WHERE kind = 'TABLE' AND state = 'ACTIVE' AND database_id = ").bind(databaseId)
+            .sql("), by_connection AS (SELECT m.moment FROM moments m WHERE EXISTS (SELECT 1 FROM ")
+            .sql("(SELECT r.source, r.status, r.preview FROM sync_runs r WHERE r.database_id = ").bind(databaseId)
+            .sql(" AND r.finished_at >= m.moment ORDER BY r.finished_at, r.id LIMIT 1) made ")
+            .sql("WHERE made.source = 'CONNECTION' AND made.status = 'SUCCEEDED' AND NOT made.preview)) ")
+            .sql("SELECT s.name AS schema_name, t.name AS pattern FROM assets t JOIN assets s ON s.id = t.schema_id WHERE t.database_id = ")
+            .bind(databaseId).sql(" AND t.kind = 'TABLE' AND t.state = 'ACTIVE' AND t.created_at IN (SELECT moment FROM by_connection)")
+            .sql(" ORDER BY t.id LIMIT ").bind(KNOWN_PATTERN_LIMIT)
             .rows { it.text("schema_name") to it.text("pattern") }
             .groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
 

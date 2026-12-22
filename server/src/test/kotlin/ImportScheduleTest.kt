@@ -26,6 +26,7 @@ import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.longOrNull
 import ch.nokillswit.infra.db.textOrNull
+import ch.nokillswit.infra.mail.MailNotSentException
 import ch.nokillswit.infra.mail.Mailer
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.SortField
@@ -87,15 +88,22 @@ class ImportScheduleTest {
         override fun read(target: ConnectionTarget) = listOf(schema())
     }
 
+    /** A mail server: takes the message, refuses it for certain (`broken`), or takes it and answers too late (`late`). */
     private class Post : Mailer {
         val sent = mutableListOf<Triple<String, String, String>>()
         var broken = false
+        var late = false
         var cancelled = false
 
         override suspend fun send(to: String, subject: String, body: String) {
+            sendOnce(to, subject, body)
+        }
+
+        override suspend fun sendOnce(to: String, subject: String, body: String) {
             if (cancelled) throw CancellationException("the application is stopping")
-            if (broken) error("smtp says no to $to")
+            if (broken) throw MailNotSentException(IllegalStateException("smtp says no to $to"))
             sent += Triple(to, subject, body)
+            if (late) throw java.io.IOException("read timed out, and the server had the message")
         }
     }
 
@@ -863,6 +871,56 @@ class ImportScheduleTest {
             assertEquals(emptyList(), certificateMails())
         }
     }
+
+    @Test
+    fun `a certificate notice whose answer came too late may have been taken, so it is not written again`() {
+        val soon = ending(5, "soon.internal")
+        scheduled(1, mail = true, certificates = listOf(soon)) { id, user, _ ->
+            suspend fun hour() = schedule.runDue(checkNotNull(next(id)))
+            post.late = true
+            withAuditCapture { audit ->
+                hour()
+                assertEquals(1, certificateMails().size, "the server had it")
+                assertEquals(soon.certificate.sha256(), noticed(id), "and so it counts as told")
+                val uncertain = assertNotNull(
+                    audit.awaitEvent { it.message == "import_notice.send_uncertain" && it.hasKeyValue("userId", user.toLong()) },
+                )
+                assertTrue(uncertain.hasKeyValue("errorType", "IOException"), "the class of the failure, and nothing the provider said")
+            }
+            post.late = false
+            repeat(2) { hour() }
+            assertEquals(1, certificateMails().size, "a lost mail is better than one that comes twice")
+        }
+    }
+
+    @Test
+    fun `a certificate notice that the server took is counted as told, and one it refused is not`() {
+        val soon = ending(5, "soon.internal")
+        scheduled(1, mail = true, certificates = listOf(soon)) { id, _, _ ->
+            suspend fun hour() = schedule.runDue(checkNotNull(next(id)))
+            post.broken = true
+            hour()
+            assertEquals(emptyList(), certificateMails())
+            assertNull(noticed(id))
+            post.broken = false
+            hour()
+            assertEquals(1, certificateMails().size)
+            assertEquals(soon.certificate.sha256(), noticed(id))
+        }
+    }
+
+    @Test
+    fun `the notice of a failing import that came too late is not written again with the next failure`() =
+        scheduled(1, mail = true) { id, _, _ ->
+            suspend fun hour() = schedule.runDue(checkNotNull(next(id)))
+            source.schema = { throw ConnectorException(ConnectionProblem.UNREACHABLE) }
+            post.late = true
+            hour()
+            assertEquals(1, post.sent.size, "the server had it")
+            post.late = false
+            repeat(2) { hour() }
+            assertEquals(1, post.sent.size, "a server that stays away is not news, and the mail that may have left is not sent twice")
+        }
 
     @Test
     fun `a notice that is cancelled is not swallowed by the courtesy that guards it`() {

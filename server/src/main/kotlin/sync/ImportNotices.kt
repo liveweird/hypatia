@@ -5,6 +5,7 @@ import ch.nokillswit.catalog.AssetCounts
 import ch.nokillswit.catalog.DueImport
 import ch.nokillswit.catalog.TrustedCertificate
 import ch.nokillswit.infra.mail.LocalizedText
+import ch.nokillswit.infra.mail.MailNotSentException
 import ch.nokillswit.infra.mail.Mailer
 import ch.nokillswit.infra.mail.withoutControls
 import ch.nokillswit.users.UserRole
@@ -54,11 +55,26 @@ private val RENAMED = LocalizedText(en = "Renamed", pl = "Ze zmienioną nazwą")
 private val CHANGED = LocalizedText(en = "Changed", pl = "Zmienione")
 private val COUNTS = LocalizedText(en = "schemas %d, tables %d, columns %d", pl = "schematy %d, tabele %d, kolumny %d")
 
+/** What is known of a message that was handed to the mail server (`Mailer.sendOnce`). */
+private sealed interface Delivery {
+    /** The server took it. */
+    data object Sent : Delivery
+
+    /** The server certainly did not take it: trying again is safe. */
+    class Refused(val cause: Throwable) : Delivery
+
+    /** The server MAY have taken it (an answer that came too late, a connection that broke after the message was handed over). */
+    class Uncertain(val cause: Throwable) : Delivery
+}
+
 /** Writes to whoever scheduled an import when it brought something worth knowing: changes, or a failure they do not know of. */
 class ImportNotices(private val users: UserService, private val mailer: Mailer?, private val appUrl: String?) {
     private val logger = LoggerFactory.getLogger(javaClass)
 
-    /** Returns whether a message left. */
+    /**
+     * Returns whether the notice is done with: a message left, or MAY have left (a server that answered too late). Only a message that
+     * certainly did not leave is tried again with the next import, because a notice that comes twice is worse than one that is lost.
+     */
     // Mail-send boundary: a message that cannot be sent must not stop the schedule, and a provider's text is never logged (security.md).
     @Suppress("TooGenericExceptionCaught")
     internal suspend fun tell(due: DueImport, outcome: ScheduledImport): Boolean {
@@ -68,12 +84,13 @@ class ImportNotices(private val users: UserService, private val mailer: Mailer?,
             // The account is gone or no administrator's any more; the schedule goes on until somebody takes it over.
             val user = users.read(due.setBy)?.takeIf { it.role == UserRole.ADMIN } ?: return false
             val subject = if (outcome.run.status == SyncStatus.FAILED) FAILED_SUBJECT else CHANGED_SUBJECT
-            mailer.send(
+            val delivery = deliver(
+                mailer,
                 user.email,
                 subject.of(user.language).format(due.databaseName),
                 importNoticeBody(user.name, due.databaseName, outcome.run, appUrl, user.language),
             )
-            true
+            settle(delivery, due.setBy, "the notice about import ${outcome.run.id}")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -84,9 +101,10 @@ class ImportNotices(private val users: UserService, private val mailer: Mailer?,
     }
 
     /**
-     * Writes to whoever scheduled the imports, who asked for mail, that [certificates] of the connection run out soon. Returns whether a
-     * message left: only then are they counted as told (`DatabaseService.settleCertificatesTold`), so that one that could not be sent is
-     * tried again with the next import, and one that was sent is never sent twice.
+     * Writes to whoever scheduled the imports, who asked for mail, that [certificates] of the connection run out soon. Returns whether
+     * the notice is done with: the message left or MAY have left. Only then are they counted as told
+     * (`DatabaseService.settleCertificatesTold`), so that one that certainly could not be sent is tried again with the next import, and
+     * one that was sent, or may have been, is never sent twice.
      */
     // Mail-send boundary, as above.
     @Suppress("TooGenericExceptionCaught")
@@ -94,24 +112,55 @@ class ImportNotices(private val users: UserService, private val mailer: Mailer?,
         if (mailer == null || !due.mail || certificates.isEmpty()) return false
         return try {
             val user = users.read(due.setBy)?.takeIf { it.role == UserRole.ADMIN } ?: return false
-            mailer.send(
+            val delivery = deliver(
+                mailer,
                 user.email,
                 EXPIRING_SUBJECT.of(user.language).format(due.databaseName),
                 expiringBody(user.name, due, certificates, appUrl, user.language),
             )
-            audit(
-                "import_notice.certificates_sent",
-                "userId" to due.setBy.toLong(),
-                "databaseId" to due.databaseId.toLong(),
-                "count" to certificates.size,
-            )
-            true
+            if (delivery is Delivery.Sent) {
+                audit(
+                    "import_notice.certificates_sent",
+                    "userId" to due.setBy.toLong(),
+                    "databaseId" to due.databaseId.toLong(),
+                    "count" to certificates.size,
+                )
+            }
+            settle(delivery, due.setBy, "the notice about certificates of database ${due.databaseId}")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             audit("import_notice.send_failed", "userId" to due.setBy.toLong(), "errorType" to e.javaClass.simpleName)
             logger.error("The notice about certificates of database {} could not be sent ({})", due.databaseId, e.javaClass.simpleName)
             false
+        }
+    }
+
+    /** Hands the message over once and says what the answer proves; nothing else is caught, a cancellation least of all. */
+    @Suppress("TooGenericExceptionCaught") // Whatever the transport throws after the offer means "may have been taken".
+    private suspend fun deliver(mailer: Mailer, to: String, subject: String, body: String): Delivery = try {
+        mailer.sendOnce(to, subject, body)
+        Delivery.Sent
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: MailNotSentException) {
+        Delivery.Refused(e.cause ?: e)
+    } catch (e: Exception) {
+        Delivery.Uncertain(e)
+    }
+
+    /** Audits and logs what is not a clean send (the class of the failure and none of its text), and says whether the notice is done. */
+    private fun settle(delivery: Delivery, userId: UInt, what: String): Boolean = when (delivery) {
+        is Delivery.Sent -> true
+        is Delivery.Refused -> {
+            audit("import_notice.send_failed", "userId" to userId.toLong(), "errorType" to delivery.cause.javaClass.simpleName)
+            logger.error("{} could not be sent ({})", what, delivery.cause.javaClass.simpleName)
+            false
+        }
+        is Delivery.Uncertain -> {
+            audit("import_notice.send_uncertain", "userId" to userId.toLong(), "errorType" to delivery.cause.javaClass.simpleName)
+            logger.error("{} may have been sent ({}), and is not sent again", what, delivery.cause.javaClass.simpleName)
+            true
         }
     }
 }

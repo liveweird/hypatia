@@ -112,22 +112,43 @@ class MySqlVerifiedTlsTest {
         assertTrue(received.any { "reader" in it })
     }
 
+    private fun named(host: String, port: Int, tls: TlsMode) =
+        ConnectionTarget(host, port, "x", "reader", FakeMySqlServer.PASSWORD, tls, emptyList(), false)
+
     /**
-     * MariaDB's driver names the server in the handshake with `SNIHostName`, which refuses an underscore, and throws before TLS starts:
-     * no certificate is ever looked at, and what it throws is not even an `SQLException` (BACKLOG.md, "MySQL hosts with an underscore over
-     * TLS"). When the driver learns to name such a host, this fails, and the item goes with it. Nothing is sent inside TLS meanwhile.
+     * MariaDB's driver names the server in the handshake with `SNIHostName`, which refuses an underscore (and an empty or too long
+     * part, and a hyphen at the edge of a part), and throws an `IllegalArgumentException` after the connection was made, leaving its
+     * socket to the garbage collector. Such a host is refused before any socket exists, as the TLS failure it is, with words that say
+     * why: the server is never connected to, and so nothing can stay open.
      */
     @Test
-    fun `a host with an underscore ends before the driver starts TLS`() {
-        val root = TestCertificates.authority()
-        val right = TestCertificates.server("my_db", issuer = root)
-        shown(right, root) { server ->
-            val target = ConnectionTarget(
-                TestNameResolver.UNDERSCORE, server.port, "x", "reader", FakeMySqlServer.PASSWORD, TlsMode.VERIFIED, emptyList(), false,
-            )
-            assertFailsWith<IllegalArgumentException> { connector.test(target) }
-            assertEquals(emptyList(), server.received.toList(), "something was sent to a host the driver cannot name")
-            assertFalse(server.encrypted)
+    fun `a host the driver cannot name over TLS is refused as a TLS failure before any connection is made`() {
+        AcceptCounter().use { counter ->
+            for (tls in listOf(TlsMode.VERIFIED, TlsMode.REQUIRED)) {
+                for (host in listOf(TestNameResolver.UNDERSCORE, TestNameResolver.UNDERSCORE_DOMAIN, "MY_DB")) {
+                    val target = named(host, counter.port, tls)
+                    for (attempt in listOf<() -> Any>({ connector.test(target) }, { connector.read(target) })) {
+                        val failure = assertFailsWith<ConnectorException>("$tls $host") { attempt() }
+                        assertEquals(ConnectionProblem.TLS_FAILED, failure.problem)
+                        assertTrue("cannot name this host" in failure.detail.orEmpty(), failure.detail)
+                    }
+                }
+            }
+            assertEquals(0, counter.connections(), "a socket was opened to a host the driver cannot name")
+        }
+    }
+
+    /** The canaries: without TLS the name is never put in a handshake, and a trailing dot is dropped by the driver first. */
+    @Test
+    fun `a host with an underscore without TLS, and one with a trailing dot over TLS, are gone on to`() {
+        FakeMySqlServer { statement -> "SCHEMATA" in statement && run { result("name", "shop"); true } }.use { server ->
+            val target = named(TestNameResolver.UNDERSCORE, server.port, TlsMode.DISABLED)
+            assertEquals(listOf("shop"), connector.test(target).schemas)
+        }
+        FakeMySqlServer(secure = true) { statement -> "SCHEMATA" in statement && run { result("name", "shop"); true } }.use { server ->
+            val target = named(TestNameResolver.TRAILING_DOT, server.port, TlsMode.REQUIRED)
+            assertEquals(listOf("shop"), connector.test(target).schemas)
+            assertTrue(server.encrypted)
         }
     }
 }
