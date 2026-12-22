@@ -160,8 +160,9 @@ test("an administrator adds a Redis, imports its key patterns and field names, n
     await expect(drawer).toBeHidden();
     await expect(page.getByRole("table", { name: "Import history" }).getByText("Sampled", { exact: true })).toBeVisible();
 
+    // The database picked above is remembered; picking it again would take it away.
     await page.goto("/tables");
-    await pickOption(page, page.getByRole("combobox", { name: "Database" }), name, { type: true });
+    await expect(page.getByRole("combobox", { name: "Database" })).toHaveValue(name);
     for (const pattern of ["session:{uuid}", "user:{id}:profile", "login:{email}"]) {
       await expect(tables.getByRole("row").filter({ hasText: pattern })).toBeVisible();
     }
