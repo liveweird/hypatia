@@ -26,12 +26,10 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   that was pasted and is the one presented could do without the check of the name.
 - [new] **A CA bundle for the deployment**, ported from Flow's `CaBundle.kt`, for an authority that many connections share. Today it is the
   trust store of the JVM, or the certificate pasted into each connection.
-- [next] **More versions in the tests.** MySQL is tested on 8.4 and MariaDB on 11.8 only.
-- [next] **A PostgreSQL server cannot fill the driver's type cache.** The guard should refuse a RowDescription with a non-text format or a
-  type oid outside those the connector's selects return (pinned against a real PostgreSQL), so a hostile server cannot make the
-  driver's `TypeInfoCache` keep names of its choosing.
-- [next] **The heap of an import that plans while two hostile connections flood.** Measure it, then bound it: by the figures in `security.md`
-  it is some 233 to 261 MiB of 256, and a connection test shares the pool of the readers but takes no import permit.
+- [new] **The largest database beside a second import.** An import of the largest database `SchemaLimits` allows runs the server out of
+  memory (256 MiB) when a second import holds what it read at the same time, and beside one flooded connection it is above the 216 MiB
+  line though it survives (`security.md` "Heap layout"). Choose: imports take turns reading (`planning` before the read), more heap, or
+  lower `SchemaLimits`.
 - [next] **Fewer round trips for view rules.** At `RULES_AT_ONCE` 3 they cost about three times as many; fetch short rules in larger
   batches and only the long ones three at a time.
 

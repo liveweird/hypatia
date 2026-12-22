@@ -17,6 +17,24 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.14.0",
+    date: "2026-12-22",
+    en: `- **Safer against a hostile PostgreSQL server.** A server that only pretends to be PostgreSQL can no longer make Hypatia run out of memory, keep it busy for minutes, or leave names of its choosing in the database driver. Hypatia now reads every value itself and stops at the first answer that PostgreSQL would never give. A connection test or import of such a server ends with a new, clear message: "The server answered in a way PostgreSQL does not."
+- **Large imports need less memory.** An import that changes many comments at once now writes its history in small pieces: a re-import of 96,000 columns with every comment changed needs about half the memory it did.
+- **Connection tests wait their turn.** A connection test now counts as one of the two imports that may run at once. When two are already running it waits a few seconds and then says so: "Two schema imports or connection tests are already running."
+- **More versions tested.** Every MySQL and MariaDB version still supported (MySQL 8.4, 9.7 and 26.10, MariaDB 10.11 to 13.1) is now tested on each change, and PostgreSQL 13 to 18 for the statements Hypatia sends.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.`,
+    pl: `- **Większa odporność na wrogi serwer PostgreSQL.** Serwer, który tylko udaje PostgreSQL, nie może już wyczerpać pamięci Hypatii, zająć jej na kilka minut ani zostawić w sterowniku bazy danych wybranych przez siebie nazw. Hypatia sama odczytuje teraz każdą wartość i przerywa przy pierwszej odpowiedzi, jakiej PostgreSQL nigdy by nie dał. Test połączenia lub import takiego serwera kończy się nowym, jasnym komunikatem: „Serwer odpowiedział w sposób, w jaki nie odpowiada PostgreSQL”.
+- **Duże importy potrzebują mniej pamięci.** Import, który zmienia wiele komentarzy naraz, zapisuje teraz historię małymi częściami: ponowny import 96 000 kolumn ze zmienionym każdym komentarzem potrzebuje mniej więcej połowy dotychczasowej pamięci.
+- **Testy połączenia czekają na swoją kolej.** Test połączenia liczy się teraz jako jeden z dwóch importów, które mogą działać naraz. Gdy dwa już trwają, czeka kilka sekund, a potem o tym informuje: „Trwają już dwa importy schematów lub testy połączenia”.
+- **Więcej testowanych wersji.** Przy każdej zmianie testowane są wszystkie wspierane wersje MySQL i MariaDB (MySQL 8.4, 9.7 i 26.10, MariaDB od 10.11 do 13.1), a polecenia wysyłane przez Hypatię także na PostgreSQL od 13 do 18.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.`,
+  },
+  {
     version: "0.13.0",
     date: "2026-12-22",
     en: `- **Certificate notices once.** When a mail server takes the notice about an expiring certificate but answers too late, Hypatia no longer sends it again with the next import. A notice that certainly did not leave is still tried again.
