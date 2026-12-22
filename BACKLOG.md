@@ -37,6 +37,12 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Finding things
 
+- [new] **A Lineage screen**, beside the Graph: only `DERIVED_FROM`, always from source to result. *Flow* (every flow of the catalog, with its
+  starting and end points; a table or column in the middle, a depth for each side, the whole path of a column lit up), then *Paths* (one row
+  per path, with From and To), then colouring by transformation, owner or classification, with a warning where a result lacks the
+  classification of its source. Open: what it opens with, whether references count as flow (proposed: no), the order.
+- [new] **Lineage that an application makes.** A database only declares that of its views. An agent reads the application's code and suggests
+  the rest over MCP, starting with Lettuce.
 - [new] **Saved filters with a name**, like Toadie's lenses. Saved queries cover part of it.
 - [new] **Positions on the graph** that a person arranged and that stay.
 - [new] **One list of invisible characters** for the server and the web. It needs a decision on which of them a text may keep, because some

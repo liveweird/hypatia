@@ -17,6 +17,22 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.16.0",
+    date: "2026-12-22",
+    en: `- **Relationship types at hand on the graph.** Reference, Lineage and Duplicate are now three toggles above the graph, each with the line it is drawn with: click one to hide or show it. "Only linked" stands beside them. Before, both were at the end of the closed Filters panel. Links you have already shared and the choices Hypatia remembers keep working.
+- **Hidden means hidden.** Hiding a type now also hides the suggested links of that type.
+- **Clearer while focused.** When the graph is focused on one asset, the note in the Filters panel now says that the types above the graph still apply, and "Only linked" says why it has no effect there.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.`,
+    pl: `- **Rodzaje powiązań pod ręką na grafie.** Referencja, Pochodzenie i Duplikat to teraz trzy przełączniki nad grafem, każdy z linią, jaką jest rysowany: kliknięcie ukrywa lub pokazuje dany rodzaj. Obok nich jest „Tylko powiązane”. Wcześniej oba ustawienia były na końcu zamkniętego panelu Filtry. Udostępnione już linki i wybory zapamiętane przez Hypatię działają jak dotąd.
+- **Ukryte znaczy ukryte.** Ukrycie rodzaju ukrywa teraz także sugerowane powiązania tego rodzaju.
+- **Jaśniej przy fokusie.** Gdy graf ma fokus na jednym zasobie, notatka w panelu Filtry mówi teraz, że rodzaje nad grafem nadal działają, a „Tylko powiązane” wyjaśnia, dlaczego nic tam nie zmienia.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.`,
+  },
+  {
     version: "0.15.0",
     date: "2026-12-22",
     en: `- **Faster imports of PostgreSQL databases with many views.** Hypatia now reads the definitions of views in a few large batches instead of three at a time: a database with 1,500 views is read in about a third of the time. Which columns of a view come from which tables is found exactly as before.
