@@ -31,6 +31,13 @@ RUN GIT_SHA=$(git rev-parse --short HEAD) \
 # and Dependabot's docker ecosystem bumps tag and digest together.
 FROM --platform=$BUILDPLATFORM eclipse-temurin:21.0.13.1_2-jdk@sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d AS server
 WORKDIR /src
+# Gradle's downloaded plugins and dependencies, handed in by a machine that already has them: CI copies them from the runner's
+# cache with .github/scripts/gradle-seed.sh, because a GitHub machine now and then cannot reach the plugin server from inside a
+# build. Without a seed the directory holds only its .gitkeep and everything is downloaded here, as in a plain
+# `docker compose up --build`. Nothing in it is trusted: dependency verification is on in every step below, so an artifact that is
+# not the one gradle/verification-metadata.xml names fails the build, and what the seed lacks is downloaded as usual. The Gradle
+# distribution is never in it: the wrapper downloads it and checks distributionSha256Sum. Only this build stage has the seed.
+COPY docker/gradle-seed/ /root/.gradle/
 # Copy build scripts + wrapper first so the Gradle distribution download caches.
 COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY gradle/ gradle/

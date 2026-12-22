@@ -5,6 +5,10 @@ build/
 !**/src/**/build/
 !**/src/**/out/
 
+# What CI copies from its Gradle cache into the Docker build (.github/scripts/gradle-seed.sh)
+/docker/gradle-seed/*
+!/docker/gradle-seed/.gitkeep
+
 # Kotlin
 *.kotlin_module
 .kotlin/

@@ -3,6 +3,8 @@
 .gradle/
 **/node_modules/
 web/dist/
+# ...but not the Gradle seed (docker/gradle-seed), whose cache folders may well be called build
+!docker/gradle-seed/**
 e2e/test-results/
 e2e/playwright-report/
 

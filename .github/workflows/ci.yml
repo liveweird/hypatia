@@ -178,6 +178,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The runner's Gradle cache, restored here and written by the `backend` job (the same key), is handed to the image build, so
+      # the build does not download the plugins from inside Docker, where one GitHub machine now and then cannot (the Dockerfile and
+      # .github/scripts/gradle-seed.sh say how). Only restored here, never saved. The cache key has no Java version, so the runner's own
+      # Temurin 21 from the tool cache (no download) is enough: the Java is the cache action's need, not the build's, and the exact
+      # build of the backend job is probably not preinstalled. Dependency verification stays on in the build: nothing from a cache is trusted.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-read-only: true
+      - name: Hand the Gradle cache to the image build
+        run: bash .github/scripts/gradle-seed.sh
       - name: Build both architectures and scan the amd64 OS layer
         run: bash .github/scripts/image-check.sh
       - name: Upload image advisory report

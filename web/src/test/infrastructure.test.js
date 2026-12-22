@@ -19,6 +19,8 @@ const e2eStackSource = readFileSync(resolve(repoRoot, "e2e/stack.ts"), "utf8");
 const ciSource = readFileSync(resolve(repoRoot, ".github/workflows/ci.yml"), "utf8");
 const imageCheckPath = resolve(repoRoot, ".github/scripts/image-check.sh");
 const imageCheckSource = readFileSync(imageCheckPath, "utf8");
+const gradleSeedPath = resolve(repoRoot, ".github/scripts/gradle-seed.sh");
+const gradleSeedSource = readFileSync(gradleSeedPath, "utf8");
 const e2eSource = readFileSync(resolve(repoRoot, ".github/workflows/e2e.yml"), "utf8");
 const toolchainSource = readFileSync(resolve(repoRoot, "mise.toml"), "utf8");
 const dockerfileSource = readFileSync(resolve(repoRoot, "Dockerfile"), "utf8");
@@ -322,6 +324,69 @@ describe("deployment and verification safety defaults", () => {
     // Nothing is published.
     expect(code).not.toMatch(/push|type=registry|type=image|docker login/);
     expect(code).toMatch(/--output "type=docker,dest=/); // the only output: a local tar
+  });
+
+  it("hands the runner's Gradle cache to the image builds, with verification still on and a plain local build still working", () => {
+    // The plugins are not downloaded from inside Docker when the runner already has them (BACKLOG: a build survives a download that
+    // fails). The seed is only a place to copy downloads from: the build verifies every artifact as before.
+    const lines = dockerfileSource.split("\n");
+    const seedCopy = lines.findIndex((line) => line === "COPY docker/gradle-seed/ /root/.gradle/");
+    const serverStage = lines.findIndex((line) => / AS server$/.test(line));
+    const firstGradle = lines.findIndex((line, index) => index > serverStage && line.startsWith("RUN ./gradlew"));
+    expect(seedCopy).toBeGreaterThan(serverStage);
+    expect(seedCopy).toBeLessThan(firstGradle); // before the distribution and the plugins are looked for
+    // A checkout with no seed must still build: the folder exists in git with its placeholder, and only its contents are ignored.
+    expect(existsSync(resolve(repoRoot, "docker/gradle-seed/.gitkeep"))).toBe(true);
+    const gitignore = readFileSync(resolve(repoRoot, ".gitignore"), "utf8").split("\n");
+    expect(gitignore).toContain("/docker/gradle-seed/*");
+    expect(gitignore).toContain("!/docker/gradle-seed/.gitkeep");
+    // The context ignore list names `build/` folders, which the cache may have: the seed is let through after it.
+    const ignored = readFileSync(resolve(repoRoot, ".dockerignore"), "utf8").split("\n");
+    expect(ignored.indexOf("!docker/gradle-seed/**")).toBeGreaterThan(ignored.indexOf("**/build/"));
+
+    // Only the build stage has the seed: the runtime image (the last stage) never names it nor the build's Gradle home.
+    const lastFrom = lines.map((line, index) => (/^FROM\s/.test(line) ? index : -1)).filter((index) => index >= 0).pop();
+    expect(lines[lastFrom]).toMatch(/ AS runtime$/);
+    const runtimeStage = lines.slice(lastFrom).join("\n");
+    expect(runtimeStage).not.toMatch(/gradle-seed|\/root\/\.gradle/);
+
+    // The script copies caches/modules-2 and nothing else, and is valid bash. The wrapper's distribution is never copied: the wrapper
+    // trusts an extracted distribution it finds and checks distributionSha256Sum only when it downloads one.
+    execFileSync("bash", ["-n", gradleSeedPath]);
+    const seedCode = gradleSeedSource.split("\n").filter((line) => !/^\s*#/.test(line)).join("\n");
+    expect(seedCode).toContain('cp -a "$home/caches/modules-2" "$seed/caches/modules-2"');
+    expect(seedCode.match(/\bcp\b/g)).toHaveLength(1);
+    expect(seedCode).not.toMatch(/wrapper|dists|verification-metadata|\.lockfile/); // nor the checksums the build is held to
+
+    // Both jobs that build the Dockerfile restore the same cache as the backend job (the same action and the same key: setup-java's key
+    // is the runner, the architecture and a hash of the build files, no Java version), read-only, and copy it before the build. They
+    // ask for the runner's own Temurin 21 (`21`, no check-latest): setup-java takes a preinstalled one from the tool cache without
+    // a download, where the backend's exact build is probably not preinstalled and would be downloaded, one more thing that can fail.
+    const backendSetup = parse(ciSource).jobs.backend.steps.find((step) => step.uses?.startsWith("actions/setup-java@"));
+    for (const [name, steps, build] of [
+      ["image", parse(ciSource).jobs.image.steps, "bash .github/scripts/image-check.sh"],
+      ["e2e", parse(e2eSource).jobs.e2e.steps, "docker compose -p hypatia-ci -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build"],
+    ]) {
+      const setup = steps.findIndex((step) => step.uses?.startsWith("actions/setup-java@"));
+      const copy = steps.findIndex((step) => step.run === "bash .github/scripts/gradle-seed.sh");
+      const built = steps.findIndex((step) => step.run === build);
+      expect(setup, `${name} restores the Gradle cache`).toBeGreaterThanOrEqual(0);
+      expect(steps[setup].uses).toBe(backendSetup.uses);
+      expect(steps[setup].with, name).toEqual({
+        distribution: "temurin",
+        "java-version": toolchainSource.match(/^java = "temurin-(\d+)\./m)[1],
+        cache: "gradle",
+        "cache-read-only": true,
+      });
+      expect(steps[setup].with["java-version"], name).toMatch(/^\d+$/); // a major only: any preinstalled 21 does
+      expect(copy, name).toBeGreaterThan(setup);
+      expect(built, name).toBeGreaterThan(copy);
+    }
+
+    // Nothing weakens the verification of what the build downloads or copies.
+    for (const source of [dockerfileSource, ciSource, e2eSource, gradleSeedSource, imageCheckSource]) {
+      expect(source).not.toMatch(/--dependency-verification\s+(off|lenient)|verification-mode|--offline/);
+    }
   });
 
   it("fails the API lint on warnings for both the contract and the conformant fixture", () => {

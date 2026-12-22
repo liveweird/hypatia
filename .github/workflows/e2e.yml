@@ -34,6 +34,19 @@ jobs:
         with:
           node-version: 26
 
+      # The stack's image is built below by compose: hand it the runner's Gradle cache (written by ci.yml's `backend` job, the same key),
+      # so that the build does not download the plugins from inside Docker, where one GitHub machine now and then cannot. Restored
+      # only, never saved; verification stays on in the build (the Dockerfile and .github/scripts/gradle-seed.sh say how). The key has no
+      # Java version, so the runner's own Temurin 21 from the tool cache is enough (no download, unlike the backend's exact build).
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-read-only: true
+      - name: Hand the Gradle cache to the image build
+        run: bash .github/scripts/gradle-seed.sh
+
       - name: Install e2e deps
         working-directory: e2e
         # No --legacy-peer-deps here: that flag is a web/-only workaround (openapi-typescript's
