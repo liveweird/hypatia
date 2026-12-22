@@ -17,6 +17,32 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.17.0",
+    date: "2026-12-23",
+    en: `- **Lineage, a screen of its own.** Beside the Graph there is now Lineage: where data comes from and where it goes. It opens with every flow of the catalog, across databases, drawn from source to result, and lists the tables where flows start and where they end.
+- **A table in focus.** Pick a table to see what it is derived from on the left and what it feeds on the right, with a number of steps for each side.
+- **The path of a column.** Tables show the columns that take part. A click on a column lights up its whole path in both directions, and the page says so when the path goes on beyond what is shown.
+- **What a line means.** A click on a line says what happens to the data, who says so, and the note. The same flows are also there as a list, for the keyboard and screen readers.
+- **Links to it.** The page of a table or a column has "Show lineage", and the address holds what you see, so "Copy link" shares it.
+
+**Good to know**
+- Lineage comes from the views of a database, from a schema document, or from links people add. What an application's own code copies between tables is not in the database, so it is missing until somebody adds it.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.`,
+    pl: `- **Pochodzenie na własnym ekranie.** Obok Grafu jest teraz Pochodzenie: skąd dane pochodzą i dokąd trafiają. Ekran otwiera się ze wszystkimi przepływami katalogu, także między bazami danych, rysowanymi od źródła do wyniku, i wymienia tabele, w których przepływy się zaczynają i kończą.
+- **Tabela w fokusie.** Po wybraniu tabeli po lewej widać, z czego pochodzi, a po prawej, co zasila, z osobną liczbą kroków dla każdej strony.
+- **Ścieżka kolumny.** Tabele pokazują kolumny, które biorą udział w przepływach. Kliknięcie kolumny podświetla całą jej ścieżkę w obu kierunkach, a strona informuje, gdy ścieżka biegnie dalej, poza to, co widać.
+- **Co znaczy linia.** Kliknięcie linii mówi, co dzieje się z danymi, kto tak twierdzi, i pokazuje notatkę. Te same przepływy są też dostępne jako lista, dla klawiatury i czytników ekranu.
+- **Linki.** Strona tabeli i kolumny ma „Pokaż pochodzenie”, a adres zawiera to, co widać, więc „Kopiuj link” pozwala to udostępnić.
+
+**Warto wiedzieć**
+- Pochodzenie bierze się z widoków bazy danych, z dokumentu schematu albo z powiązań dodanych przez ludzi. Tego, co między tabelami kopiuje kod samej aplikacji, baza danych nie zna, więc brakuje tego, dopóki ktoś tego nie doda.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.`,
+  },
+  {
     version: "0.16.0",
     date: "2026-12-22",
     en: `- **Relationship types at hand on the graph.** Reference, Lineage and Duplicate are now three toggles above the graph, each with the line it is drawn with: click one to hide or show it. "Only linked" stands beside them. Before, both were at the end of the closed Filters panel. Links you have already shared and the choices Hypatia remembers keep working.
