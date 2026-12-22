@@ -203,7 +203,7 @@ async function pagesOf(request: APIRequestContext, shop: Seeded, userId: number)
   expect(said.status(), "a reference for the page of Toadie's entity").toBe(201);
   return [
     `/toadie/resource/${encodeURIComponent(identifier)}`, "/", "/databases", `/databases/${shop.databaseId}`, `/assets/${shop.assetId}`, `/assets/${table.id}`, `/assets/${column.id}`, "/explorer",
-    "/tables", "/columns", "/duplicates", "/suggestions", `/graph?focusId=${table.id}`, "/query", "/classifications", "/owners", "/users", "/users/new",
+    "/tables", "/columns", "/duplicates", "/suggestions", `/graph?focusId=${table.id}`, `/lineage?focusId=${table.id}`, "/query", "/classifications", "/owners", "/users", "/users/new",
     `/users/${userId}/edit`, `/users/${userId}/features`, "/feature-flags", "/integration-clients", "/change-password", "/changelog", "/nowhere",
   ];
 }

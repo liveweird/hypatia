@@ -6,6 +6,7 @@
 import { DATA_ORIGINS, LINK_KINDS, TABLE_TYPES, type DataOrigin, type LinkKind, type TableType } from "../api/assets";
 import { GRAPH_DEPTHS, GRAPH_LEVELS } from "../api/graph";
 import { MAX_QUERY_LENGTH } from "../api/queries";
+import { LINEAGE_MAX_DEPTH } from "./limits";
 import { TOADIE_LINK_FILTERS, type ToadieLinkFilter } from "../api/toadie";
 import {
   SUGGESTED_LINK_ACTIONS,
@@ -170,6 +171,19 @@ export const GRAPH_FIELDS = {
   // graph's request: what it asks for is a read of its own (`POST /graph/suggested-links`).
   suggestedLinks: viewFlagField("suggestedLinks", "suggestedLinks"),
 };
+/** How many steps a focused lineage can be asked for on each side. */
+const LINEAGE_DEPTHS: ReadonlyArray<number> = Array.from({ length: LINEAGE_MAX_DEPTH + 1 }, (_, steps) => steps);
+
+/** The Lineage page. The database is its one filter; the focus, the steps and the picked column are the view's own state. */
+export const LINEAGE_FIELDS = {
+  databaseId: idField("databaseId", "filter.databaseId"),
+  focusId: idField("focusId", null, { filter: false }),
+  // The browser's own: the column whose path is lit, never a parameter of the request.
+  columnId: idField("columnId", null, { filter: false }),
+  upstream: numberChoiceField("upstream", "upstream", LINEAGE_DEPTHS, 3),
+  downstream: numberChoiceField("downstream", "downstream", LINEAGE_DEPTHS, 3),
+};
+
 /** The explorer's search is not remembered. */
 export const EXPLORER_FIELDS = { q: textField("q", null) };
 export const DUPLICATE_FIELDS = { q: textField("q", "filter.q"), databaseId: idField("databaseId", "filter.databaseId") };

@@ -129,3 +129,29 @@ describe("layoutOptions", () => {
     expect(layoutOptions(LARGE_GRAPH_NODES, true).disableOptimalOrderHeuristic).toBe(false);
   });
 });
+
+describe("layoutPositions with sizes of its own per node", () => {
+  const nodes = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  const edges = [
+    { sourceId: "a", targetId: "c" },
+    { sourceId: "b", targetId: "c" },
+  ];
+
+  test("a request without sizes is laid out as one that says the fixed size", () => {
+    const sized = nodes.map((node) => ({ ...node, width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT }));
+    expect(layoutPositions({ nodes, edges })).toEqual(layoutPositions({ nodes: sized, edges }));
+  });
+
+  test("a tall node is centred on its own height, and the boxes of one rank stay apart", () => {
+    const tall = layoutPositions({ nodes: [{ id: "a", width: 260, height: 300 }, { id: "b" }, { id: "c" }], edges });
+    // "c" hangs between its two sources: the middle of the tall one, not the middle of a fixed box, is what dagre aligns.
+    const middle = (id: string, height: number) => tall[id].y + height / 2;
+    expect(middle("c", GRAPH_NODE_HEIGHT)).toBeGreaterThan(Math.min(middle("a", 300), middle("b", GRAPH_NODE_HEIGHT)));
+    expect(middle("c", GRAPH_NODE_HEIGHT)).toBeLessThan(Math.max(middle("a", 300), middle("b", GRAPH_NODE_HEIGHT)));
+    const [upper, lower] = tall.a.y < tall.b.y ? ["a", "b"] : ["b", "a"];
+    const heights: Record<string, number> = { a: 300, b: GRAPH_NODE_HEIGHT };
+    expect(tall[lower].y - (tall[upper].y + heights[upper])).toBeGreaterThanOrEqual(23);
+    // The next rank begins after the widest box of this one.
+    expect(tall.c.x).toBeGreaterThanOrEqual(tall.a.x + 260);
+  });
+});

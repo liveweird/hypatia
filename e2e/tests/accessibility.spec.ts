@@ -53,6 +53,7 @@ const AUTHED_PAGES: { path: string; heading: string }[] = [
   { path: "/tables", heading: "Tables" },
   { path: "/columns", heading: "Columns" },
   { path: "/graph", heading: "Graph" },
+  { path: "/lineage", heading: "Lineage" },
   { path: "/query", heading: "Query" },
   { path: "/duplicates", heading: "Duplicates" },
   { path: "/suggestions", heading: "Suggestions" },
@@ -78,7 +79,7 @@ test("the pages of a populated catalog have no WCAG A/AA violations", async ({ p
   try {
     const column = await columnOf(request, shop, "orders", "customer_id");
     await login(page);
-    // A database, the explorer tree opened one level, a table and a column with relationships, the filled lists and the graph.
+    // A database, the explorer tree opened one level, a table and a column with relationships, the filled lists, the graph and lineage.
     await page.goto(`/databases/${shop.databaseId}`);
     await expect(page.getByRole("heading", { name: shop.name, exact: true })).toBeVisible();
     await expect(page.getByText(/^Schemas: 1 · /)).toBeVisible();
@@ -104,6 +105,14 @@ test("the pages of a populated catalog have no WCAG A/AA violations", async ({ p
     await page.goto(`/graph?focusId=${column.id}`);
     await expect(page.getByRole("heading", { name: "Graph", exact: true })).toBeVisible();
     await expect(page.getByText(/^Focus: /)).toBeVisible();
+    await scan(page);
+
+    // Lineage around the column's table, with the column's path lit into the view over it.
+    const source = await tableOf(request, shop, "orders");
+    await page.goto(`/lineage?focusId=${source.id}&columnId=${column.id}`);
+    await expect(page.getByRole("heading", { name: "Lineage", exact: true })).toBeVisible();
+    await expect(page.getByText(/^The path of orders\.customer_id is lit/)).toBeVisible();
+    await expect(page.locator('.react-flow [data-table="order_totals"]')).toBeVisible();
     await scan(page);
 
     // The page that Toadie opens: nothing linked yet, then a table linked (an identifier with a slash, which the address carries as %2F).

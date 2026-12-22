@@ -5,8 +5,9 @@ import { Alert, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
 export type GraphLayoutGateProps =
   | { kind: "computing" }
   | { kind: "failed"; timedOut: boolean; onRetry: () => void }
-  // "Show everything" above the gate whose layout still failed: retrying cannot help, so no Retry.
-  | { kind: "tooLarge"; onShowTopLevel: () => void; fallbackLabel?: string }
+  // "Show everything" above the gate whose layout still failed: retrying cannot help, so no Retry. A canvas with no coarser view to
+  // offer gives no button, and says its own `text` instead.
+  | { kind: "tooLarge"; onShowTopLevel?: () => void; fallbackLabel?: string; text?: string }
   | {
       kind: "large";
       nodes: number;
@@ -51,10 +52,12 @@ export default function GraphLayoutGate(props: GraphLayoutGateProps) {
     return (
       <Alert color="red" variant="light" title={t("common.graphLayout.failedTitle")} style={{ flexShrink: 0 }}>
         <Stack gap="xs" align="flex-start">
-          <Text size="sm">{t("common.graphLayout.tooLarge")}</Text>
-          <Button variant="default" size="xs" onClick={props.onShowTopLevel}>
-            {props.fallbackLabel ?? t("common.graphLayout.large.showTopLevel")}
-          </Button>
+          <Text size="sm">{props.text ?? t("common.graphLayout.tooLarge")}</Text>
+          {props.onShowTopLevel && (
+            <Button variant="default" size="xs" onClick={props.onShowTopLevel}>
+              {props.fallbackLabel ?? t("common.graphLayout.large.showTopLevel")}
+            </Button>
+          )}
         </Stack>
       </Alert>
     );

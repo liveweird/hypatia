@@ -19,6 +19,20 @@ describe("linkPath", () => {
     expect(y).toBeLessThan(50 - GRAPH_NODE_HEIGHT / 2);
   });
 
+  test("a backward edge told how high to pass goes there, and a forward one does not care", () => {
+    const [path, x, y] = linkPath({ ...ends, sourceX: 900, sourceY: 0, targetX: 0, targetY: 400, overY: -120 });
+    expect(path).toContain("450 -120");
+    expect([x, y]).toEqual([450, -120]);
+    expect(linkPath({ ...ends, sourceX: 0, sourceY: 0, targetX: 200, targetY: 100, overY: -120 }).slice(1)).toEqual([100, 50]);
+  });
+
+  test("an edge back into its own box loops out beside it, its label on the loop", () => {
+    const loop = { sourcePosition: Position.Right, targetPosition: Position.Right };
+    const [path, x, y] = linkPath({ ...loop, sourceX: 260, sourceY: 68, targetX: 260, targetY: 92 });
+    expect(path).toBe("M 260 68 C 300 68 300 92 260 92");
+    expect([x, y]).toEqual([290, 80]);
+  });
+
   test("a backward edge to another row passes between the rows", () => {
     expect(linkPath({ ...ends, sourceX: 900, sourceY: 0, targetX: 0, targetY: 400 }).slice(1)).toEqual([450, 200]);
   });

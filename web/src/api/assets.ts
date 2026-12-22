@@ -117,6 +117,10 @@ export function listDuplicateCandidates(params: {
   return jsonRequest(`/api/v1/duplicate-candidates?${buildQuery(params)}`);
 }
 
+export function getLink(id: number): Promise<Link> {
+  return jsonRequest(`/api/v1/links/${id}`);
+}
+
 export function createLink(body: LinkRequest): Promise<Link> {
   return jsonRequest("/api/v1/links", { method: "POST", body: JSON.stringify(body) });
 }

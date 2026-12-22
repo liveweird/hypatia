@@ -77,10 +77,22 @@ describe("Asset page", () => {
     expect(within(crumbs).getByRole("link", { name: "billing" })).toHaveAttribute("href", "/databases/1");
     expect(within(crumbs).getByRole("link", { name: "public" })).toHaveAttribute("href", "/assets/5");
     expect(screen.getByRole("link", { name: "Show in graph" })).toHaveAttribute("href", "/graph?focusId=10");
+    expect(screen.getByRole("link", { name: "Show lineage" })).toHaveAttribute("href", "/lineage?focusId=10");
     expect(screen.getByText("invoices", { selector: "strong" })).toBeInTheDocument();
     expect(await screen.findByRole("table", { name: "Columns" })).toBeInTheDocument();
     expect(await screen.findByRole("table", { name: "Keys and indexes" })).toBeInTheDocument();
     expect(screen.getByText("invoices_pkey")).toBeInTheDocument();
+  });
+
+  test("a column leads to the lineage of its table with its path lit, a schema to none", async () => {
+    setup({ subject: column() });
+    const first = renderPage(20);
+    expect(await screen.findByRole("link", { name: "Show lineage" })).toHaveAttribute("href", "/lineage?focusId=10&columnId=20");
+    first.unmount();
+    setup({ subject: asset({ id: 5, kind: "SCHEMA", name: "public", tableType: null }) });
+    renderPage(5);
+    await screen.findByRole("heading", { level: 2, name: "public" });
+    expect(screen.queryByRole("link", { name: "Show lineage" })).not.toBeInTheDocument();
   });
 
   test("on the asset's own page an inherited classification is reached with the keyboard and described by why it is outlined", async () => {

@@ -116,6 +116,7 @@
     "notFound": "This asset does not exist, or it was removed from the catalog together with its database.",
     "loadFailed": "The asset could not be loaded",
     "showInGraph": "Show in graph",
+    "showLineage": "Show lineage",
     "facts": "Structure",
     "keys": "Keys and indexes",
     "keyColumns": "Columns",

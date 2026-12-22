@@ -18,6 +18,7 @@ import enDatabases from "./locales/en/databases.json";
 import enGraph from "./locales/en/graph.json";
 import enHome from "./locales/en/home.json";
 import enIntegration from "./locales/en/integration.json";
+import enLineage from "./locales/en/lineage.json";
 import enOwners from "./locales/en/owners.json";
 import enQueries from "./locales/en/queries.json";
 import enSuggestions from "./locales/en/suggestions.json";
@@ -70,6 +71,7 @@ export const en = {
   graph: enGraph,
   home: enHome,
   integration: enIntegration,
+  lineage: enLineage,
   owners: enOwners,
   queries: enQueries,
   suggestions: enSuggestions,

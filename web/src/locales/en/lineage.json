@@ -1,0 +1,104 @@
+{
+  "title": "Lineage",
+  "description": "Where data comes from and where it goes. Data flows from left to right: from a source to what is derived from it.",
+  "loadFailed": "The lineage could not be loaded",
+  "legend": "A line points in the direction the data flows. ×n on a line: that many column links are behind it.",
+  "filtersIgnored": "While a table is in focus, the database filter does not apply.",
+  "focus": {
+    "goneTitle": "The focused table is not in the catalog",
+    "gone": "It was removed, or its database left the catalog.",
+    "notTable": "Lineage is drawn for tables and columns, not for a database or a schema."
+  },
+  "steps": {
+    "upstream": "Steps towards the sources",
+    "downstream": "Steps towards the results",
+    "upstreamMore": "One more step towards the sources",
+    "upstreamFewer": "One step fewer towards the sources",
+    "downstreamMore": "One more step towards the results",
+    "downstreamFewer": "One step fewer towards the results",
+    "upstreamDone": "Nothing further towards the sources",
+    "downstreamDone": "Nothing further towards the results",
+    "max": "{{max}} steps is the most",
+    "min": "0 steps is the fewest"
+  },
+  "truncatedTitle": "Part of the lineage is shown",
+  "truncated": "Showing {{shown}} of {{total}} tables. Choose a database in the filters, or focus on a table, to see the rest.",
+  "truncatedFocus": "Showing {{shown}} of {{total}} tables. Take fewer steps to see everything within them.",
+  "flowsTruncated": "Not every flow between these tables is drawn. Choose a database or focus on a table to see them all.",
+  "flowsTruncatedFocus": "Not every flow between these tables is drawn. Take fewer steps to see them all.",
+  "linksTruncated": "Some flows are one line between two tables, because not all of their column links were loaded. Focus on a table to see its columns.",
+  "linksTruncatedFocus": "Some flows are one line between two tables, because not all of their column links were loaded. Take fewer steps to see their columns.",
+  "collapsed": "With more than {{max}} tables on screen, columns are not drawn. Focus on a table to see its columns.",
+  "collapsedFocus": "With more than {{max}} tables on screen, columns are not drawn. Take fewer steps to see the columns.",
+  "tooLarge": "These flows are too many to lay out together. Choose a database in the filters, or focus on a table.",
+  "tooLargeFocus": "These flows are too many to lay out together. Take fewer steps.",
+  "empty": {
+    "catalog": "No lineage in the catalog yet",
+    "catalogHint": "Lineage is read from the views of PostgreSQL, MySQL, MariaDB and ClickHouse when a database is imported, comes with a schema document (derivedFrom), or is added by hand on the page of a table or a column. What an agent suggests appears here once a person approves it.",
+    "database": "No flow touches this database",
+    "databaseHint": "Clear the filter to see the flows of the whole catalog.",
+    "table": "{{name}} has no lineage",
+    "tableHint": "Nothing is derived from it and it is derived from nothing. Add a link on its page, or import a view that reads it."
+  },
+  "ends": {
+    "title": "Where flows start and end",
+    "scope": "Among the tables shown.",
+    "search": "Search these tables",
+    "starts": "Starting points",
+    "startsHint": "Nothing feeds them; they feed others.",
+    "ends": "End points",
+    "endsHint": "They are fed and feed nothing further.",
+    "none": "None among the tables shown.",
+    "noMatch": "No table matches.",
+    "more": "Not listed: {{count}}. Search to find them.",
+    "focus": "Focus on {{name}}"
+  },
+  "node": {
+    "counts": "Sources: {{sources}}, results: {{results}}.",
+    "moreSources": "Sources not shown: {{count}}",
+    "moreResults": "Results not shown: {{count}}",
+    "columnCount": "Columns in lineage: {{count}}",
+    "moreColumns_one": "{{count}} more column",
+    "moreColumns_other": "{{count}} more columns",
+    "fewerColumns": "Show fewer columns"
+  },
+  "path": {
+    "lit": "The path of {{name}} is lit. Source columns: {{up}}, result columns: {{down}}.",
+    "beyondUp": "The path goes on towards the sources beyond what is shown (links not shown: {{count}}).",
+    "beyondDown": "The path goes on towards the results beyond what is shown (links not shown: {{count}}).",
+    "stepUp": "Follow the path one step further towards the sources",
+    "stepDown": "Follow the path one step further towards the results",
+    "focusTable": "Focus on {{name}} to follow it",
+    "clear": "Clear the path",
+    "notShownTitle": "The picked column is not on screen",
+    "notShown": "It takes no part in the lineage shown here, or it is no longer in the catalog."
+  },
+  "panel": {
+    "sources": "Derived from tables: {{count}}",
+    "results": "Feeds tables: {{count}}",
+    "columns": "Columns in lineage",
+    "columnHint": "Choose a column to light up its path.",
+    "allColumns": "Show all its columns in the picture",
+    "focused": "This table is already in focus.",
+    "factsFailed": "Owner and classifications could not be loaded"
+  },
+  "line": {
+    "title": "Flow from {{from}} to {{to}}",
+    "who": "Who says so",
+    "noNote": "No note.",
+    "tableLevel": "Between the tables",
+    "columns": "Between their columns: {{count}}",
+    "columnsPartial": "Only {{shown}} of {{total}} column links are loaded. Focus on one of the tables to see them all.",
+    "columnsPartialFocus": "Only {{shown}} of {{total}} column links are loaded. Take fewer steps, or focus on one of the two tables, to see them all.",
+    "pair": "{{from}} to {{to}}",
+    "back": "Back to the flow",
+    "detailsFailed": "The details of this link could not be loaded",
+    "gone": "This link is no longer in the catalog."
+  },
+  "flows": {
+    "title": "Flows shown ({{count}})",
+    "hint": "Every line of the picture, as a list. Choose one to read what happens to the data.",
+    "item": "{{from}} to {{to}}, column links: {{columns}}",
+    "more": "The first {{shown}} of {{total}} are listed."
+  }
+}

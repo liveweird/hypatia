@@ -1,0 +1,833 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useLocation } from "react-router-dom";
+import Lineage from "./Lineage";
+import { asset, ownerRef, page } from "../test/assetFixtures";
+import { classificationRef, database } from "../test/databaseFixtures";
+import { FakeWorker } from "../test/fakeWorker";
+import { assetDetail } from "../test/graphFixtures";
+import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
+import { lineage, lineageColumn, lineageLink, lineageLinkDetail, lineageTable, shopLineage } from "../test/lineageFixtures";
+import { renderWithProviders } from "../test/render";
+import type { Lineage as LineageAnswer } from "../api/lineage";
+import { LAYOUT_DEADLINE_MS } from "../hooks/useGraphLayoutWorker";
+
+// React Flow needs DOM measurement happy-dom cannot give: the shared stub draws the real node faces as a list.
+vi.mock("@xyflow/react", () => import("../test/reactFlowStub"));
+
+function Location() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname + location.search}</output>;
+}
+
+/** The answer of the server to a focus: the table in the middle is the one asked for. */
+const answering = (answer: LineageAnswer) => (url: string) => {
+  const focus = new URL(url, "http://x").searchParams.get("focusId");
+  return jsonResponse(200, { ...answer, focusId: focus === null ? null : Number(focus) });
+};
+
+function setup(extra: MockRoute[] = [], answer: LineageAnswer = shopLineage()) {
+  const fetchMock = mockFetch([
+    ...extra,
+    { match: "/api/v1/lineage", respond: answering(answer) },
+    { match: "/api/v1/databases", respond: { status: 200, body: page([database({ id: 1, name: "shop" })]) } },
+    // The schemas of a chosen database, which the hook that drops a gone database reads along with the databases.
+    { match: /\/api\/v1\/assets\?.*kind=SCHEMA/, respond: () => jsonResponse(200, page([])) },
+    {
+      match: /\/api\/v1\/assets\/\d+$/,
+      respond: () =>
+        jsonResponse(200, assetDetail({ ...asset(), owner: null, inheritedOwner: { owner: ownerRef(), from: { id: 5, kind: "SCHEMA", name: "public" } }, classifications: [classificationRef()] })),
+    },
+    { match: /\/api\/v1\/links\/\d+$/, respond: () => jsonResponse(200, lineageLinkDetail({ createdByName: "Alice", note: "Summed nightly" })) },
+  ]);
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+type Setup = ReturnType<typeof setup>;
+
+const urls = (fetchMock: Setup) => fetchMock.mock.calls.map(([url]) => String(url));
+const lineageCalls = (fetchMock: Setup) => urls(fetchMock).filter((url) => url.startsWith("/api/v1/lineage"));
+const asked = (fetchMock: Setup) => new URL(lineageCalls(fetchMock).at(-1) ?? "", "http://x").searchParams;
+
+function renderPage(route = "/lineage") {
+  return renderWithProviders(
+    <>
+      <Lineage />
+      <Location />
+    </>,
+    { route },
+  );
+}
+
+const address = () => new URL(screen.getByTestId("location").textContent ?? "", "http://x").searchParams;
+const headerName = (name: string) => new RegExp(`^${name} \\S+ Sources: `);
+const header = (name: string) => screen.getByRole("button", { name: headerName(name) });
+/** A table in one of the side lists: named by its name and its place. */
+const entryName = (name: string) => new RegExp(`^${name} shop\\.public$`);
+const edge = (id: string) => document.querySelector<HTMLElement>(`[data-edge-id="${id}"]`);
+const box = (name: string) => document.querySelector<HTMLElement>(`[data-table="${name}"]`)!;
+const row = (table: string, column: string) => within(box(table)).getByRole("button", { name: new RegExp(`^${column} `) });
+const drawn = () => screen.findByRole("button", { name: headerName("orders") });
+
+describe("Lineage page", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  test("the overview asks with nothing and draws the tables, their columns and the lines from source to result", async () => {
+    const fetchMock = setup();
+    renderPage();
+    await drawn();
+    expect(lineageCalls(fetchMock)).toEqual(["/api/v1/lineage?"]);
+    expect(header("order_totals")).toHaveAccessibleName("order_totals shop.public Sources: 2, results: 1.");
+    expect(row("order_totals", "items_total")).toHaveTextContent("numeric");
+    expect(edge("c:11:31")).toHaveAttribute("data-source-handle", "out:11");
+    expect(edge("c:11:31")).toHaveAttribute("data-testid", "edge:1>3");
+    expect(edge("c:11:31")).toHaveAttribute("data-dash", "8 4");
+    expect(screen.getByText(/A line points in the direction the data flows/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear focus" })).not.toBeInTheDocument();
+  });
+
+  test("a database from the address is asked for", async () => {
+    const fetchMock = setup();
+    renderPage("/lineage?databaseId=1");
+    await drawn();
+    expect(asked(fetchMock).get("databaseId")).toBe("1");
+  });
+
+  test("a focus asks for its steps, three each way, without the database and never with the column", async () => {
+    const fetchMock = setup();
+    renderPage("/lineage?focusId=3&databaseId=1&columnId=33");
+    await drawn();
+    expect(Object.fromEntries(asked(fetchMock))).toEqual({ focusId: "3", upstream: "3", downstream: "3" });
+    expect(lineageCalls(fetchMock).some((url) => url.includes("columnId"))).toBe(false);
+    expect(screen.getByText("Focus: order_totals")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Filters/ }));
+    expect(screen.getByText("While a table is in focus, the database filter does not apply.")).toBeInTheDocument();
+  });
+
+  test("the steppers change the address and the request, and say why they are off at their ends", async () => {
+    const user = userEvent.setup();
+    const shop = shopLineage();
+    // The sources of `order_totals` are not all here, so there is more upstream; nothing more downstream.
+    const fetchMock = setup([], { ...shop, tables: shop.tables.slice(2), flows: [shop.flows[2]], links: shop.links.slice(6) });
+    renderPage("/lineage?focusId=4&upstream=1&downstream=0");
+    await screen.findByRole("button", { name: headerName("order_totals") });
+    const down = screen.getByRole("button", { name: "One step fewer towards the results" });
+    expect(down).toHaveAttribute("aria-disabled", "true");
+    expect(down).toHaveAccessibleDescription("0 steps is the fewest");
+    expect(down).not.toBeDisabled();
+    await user.click(down);
+    expect(address().get("downstream")).toBe("0");
+    const further = screen.getByRole("button", { name: "One more step towards the results" });
+    expect(further).toHaveAttribute("aria-disabled", "true");
+    expect(further).toHaveAccessibleDescription("Nothing further towards the results");
+    await user.click(further);
+    expect(address().get("downstream")).toBe("0");
+
+    await user.click(screen.getByRole("button", { name: "One more step towards the sources" }));
+    await waitFor(() => expect(asked(fetchMock).get("upstream")).toBe("2"));
+    expect(address().get("upstream")).toBe("2");
+    await user.click(screen.getByRole("button", { name: "One step fewer towards the sources" }));
+    await waitFor(() => expect(address().get("upstream")).toBe("1"));
+  });
+
+  test("ten steps is the most", async () => {
+    setup();
+    renderPage("/lineage?focusId=3&upstream=10");
+    await drawn();
+    const more = screen.getByRole("button", { name: "One more step towards the sources" });
+    expect(more).toHaveAttribute("aria-disabled", "true");
+    expect(more).toHaveAccessibleDescription("10 steps is the most");
+  });
+
+  test("the side list names where flows start and end, is searched by the whole path, and a choice puts a table in focus", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup();
+    renderPage();
+    await drawn();
+    const starts = screen.getByRole("region", { name: "Starting points" });
+    const ends = screen.getByRole("region", { name: "End points" });
+    // Named by what is shown; what a press does is said after it.
+    expect(within(starts).getByRole("button", { name: entryName("orders") })).toHaveAccessibleDescription("Focus on orders");
+    expect(within(starts).getByRole("button", { name: entryName("order_items") })).toBeInTheDocument();
+    const search = screen.getByRole("textbox", { name: "Search these tables" });
+    await user.type(search, "public.customer");
+    expect(within(starts).getByText("No table matches.")).toBeInTheDocument();
+    await user.click(within(ends).getByRole("button", { name: entryName("customer_totals") }));
+    await waitFor(() => expect(asked(fetchMock).get("focusId")).toBe("4"));
+    expect(address().get("focusId")).toBe("4");
+    expect(await screen.findByText("Focus: customer_totals")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear focus" }));
+    await waitFor(() => expect(address().has("focusId")).toBe(false));
+  });
+
+  test("the side list counts what it does not list, and says when there is no start or end", async () => {
+    const results = Array.from({ length: 103 }, (_, i) => lineageTable({ id: i + 2, name: `view_${i}`, derivedFrom: 1 }));
+    setup([], lineage({ tables: [lineageTable({ id: 1, derivedFrom: 1, feeds: 1 }), ...results] }));
+    renderPage();
+    expect(await screen.findByText("Not listed: 3. Search to find them.")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Starting points" })).getByText("None among the tables shown.")).toBeInTheDocument();
+  });
+
+  test.each([
+    ["/lineage", "No lineage in the catalog yet", /Lineage is read from the views/],
+    ["/lineage?databaseId=1", "No flow touches this database", /Clear the filter/],
+  ])("an empty answer for %s says so", async (route, label, hint) => {
+    setup([], lineage());
+    renderPage(route);
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    expect(screen.getByText(hint)).toBeInTheDocument();
+  });
+
+  test("a focused table without lineage says so", async () => {
+    setup([], lineage({ tables: [lineageTable({ id: 7, name: "lonely" })] }));
+    renderPage("/lineage?focusId=7");
+    expect(await screen.findByText("lonely has no lineage")).toBeInTheDocument();
+  });
+
+  test.each([
+    [404, "The focused table is not in the catalog", "It was removed, or its database left the catalog."],
+    [400, "The lineage could not be loaded", "Lineage is drawn for tables and columns, not for a database or a schema."],
+  ])("a focus answered with %s says why and can be cleared", async (status, title, text) => {
+    const user = userEvent.setup();
+    setup([{ match: /focusId=99/, respond: () => jsonResponse(status, { title: "no" }) }]);
+    renderPage("/lineage?focusId=99");
+    const alert = (await screen.findByText(title)).closest<HTMLElement>('[role="alert"]')!;
+    expect(within(alert).getByText(text)).toBeInTheDocument();
+    expect(address().get("focusId")).toBe("99");
+    await user.click(within(alert).getByRole("button", { name: "Clear focus" }));
+    await waitFor(() => expect(address().has("focusId")).toBe(false));
+    await drawn();
+  });
+
+  test("a failed load says so", async () => {
+    setup([{ match: "/api/v1/lineage", respond: () => jsonResponse(500, {}) }]);
+    renderPage();
+    expect(await screen.findByText("The lineage could not be loaded")).toBeInTheDocument();
+  });
+
+  test("says what was left out: tables, flows, links", async () => {
+    const answer = shopLineage({ truncated: true, total: 1200, linksTruncated: true });
+    setup([], answer);
+    renderPage();
+    await drawn();
+    expect(screen.getByText(/Showing 4 of 1,200 tables/)).toBeInTheDocument();
+    expect(screen.getByText(/not all of their column links were loaded/)).toBeInTheDocument();
+  });
+
+  test("says when it is the flows that were cut", async () => {
+    setup([], shopLineage({ truncated: true }));
+    renderPage();
+    await drawn();
+    expect(screen.getByText(/Not every flow between these tables is drawn/)).toBeInTheDocument();
+  });
+
+  test("above sixty tables draws boxes and says why", async () => {
+    const tables = Array.from({ length: 61 }, (_, i) =>
+      lineageTable({ id: i + 1, name: `t${i}`, derivedFrom: i === 0 ? 0 : 1, columns: [lineageColumn({ id: 1000 + i })] }),
+    );
+    setup([], lineage({ tables, flows: [{ fromId: 1, toId: 2, tableLinks: 0, columnLinks: 1 }] }));
+    renderPage();
+    await screen.findByRole("button", { name: headerName("t0") });
+    expect(screen.getByText(/With more than 60 tables on screen, columns are not drawn/)).toBeInTheDocument();
+    expect(edge("t:1:2")).toHaveTextContent("×1");
+    expect(within(box("t0")).getByText("Columns in lineage: 1")).toBeInTheDocument();
+  });
+
+  test("asks before it lays out very many tables, and offers no coarser level", async () => {
+    const user = userEvent.setup();
+    const tables = Array.from({ length: 301 }, (_, i) => lineageTable({ id: i + 1, name: `t${i}` }));
+    setup([], lineage({ tables }));
+    renderPage();
+    const gate = await screen.findByRole("region", { name: "Large graph" });
+    expect(within(gate).getByText(/Nodes: 301/)).toBeInTheDocument();
+    expect(within(gate).queryByRole("button", { name: "Show top level" })).not.toBeInTheDocument();
+    await user.click(within(gate).getByRole("button", { name: "Show everything" }));
+    await waitFor(() => expect(screen.getByTestId("flow")).toHaveAttribute("data-virtualized", "true"), { timeout: 10_000 });
+  });
+
+  test("a layout that does not finish offers another try", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    FakeWorker.reset();
+    vi.stubGlobal("Worker", FakeWorker);
+    setup();
+    renderPage();
+    expect(await screen.findByText("Laying out the graph…")).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(LAYOUT_DEADLINE_MS);
+    expect(await screen.findByText("The graph layout did not finish")).toBeInTheDocument();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(FakeWorker.instances.at(-1)?.posted).toHaveLength(1));
+    FakeWorker.instances.at(-1)?.answer();
+    expect(await screen.findByTestId("flow")).toBeInTheDocument();
+  });
+
+  test("a database that is not in the catalog is left out of the address, with the note", async () => {
+    const fetchMock = setup();
+    renderPage("/lineage?databaseId=77");
+    expect(await screen.findByRole("note")).toBeInTheDocument();
+    await waitFor(() => expect(address().has("databaseId")).toBe(false));
+    await waitFor(() => expect(asked(fetchMock).has("databaseId")).toBe(false));
+  });
+
+  test("a remembered database that is gone is forgotten", async () => {
+    localStorage.setItem("hypatia.viewSettings.lineage.filter.databaseId", "77");
+    const fetchMock = setup();
+    renderPage();
+    await waitFor(() => expect(address().has("databaseId")).toBe(false));
+    await waitFor(() => expect(asked(fetchMock).has("databaseId")).toBe(false));
+    await drawn();
+  });
+
+  test("choosing a database in the filters narrows the flows", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup();
+    renderPage();
+    await drawn();
+    await user.click(screen.getByRole("button", { name: /^Filters/ }));
+    await user.click(screen.getByRole("combobox", { name: "Database" }));
+    await user.click(await screen.findByRole("option", { name: "shop" }));
+    await waitFor(() => expect(asked(fetchMock).get("databaseId")).toBe("1"));
+    expect(address().get("databaseId")).toBe("1");
+  });
+
+  describe("the path of a column", () => {
+    test("a click lights it, says what it holds, and a second click puts it out", async () => {
+      const user = userEvent.setup();
+      setup();
+      renderPage();
+      await drawn();
+      await user.click(row("order_totals", "items_total"));
+      expect(address().get("columnId")).toBe("33");
+      expect(screen.getByText("The path of order_totals.items_total is lit. Source columns: 1, result columns: 1.")).toBeInTheDocument();
+      expect(row("order_totals", "items_total")).toHaveAttribute("aria-pressed", "true");
+      expect(row("order_items", "quantity")).toHaveAttribute("data-path", "on");
+      expect(row("customer_totals", "spent")).toHaveAttribute("data-path", "on");
+      expect(row("orders", "id")).toHaveAttribute("data-path", "off");
+      expect(box("orders")).toHaveAttribute("data-path", "off");
+      expect(box("order_items")).toHaveAttribute("data-path", "on");
+      expect(edge("c:22:33")).toHaveAttribute("data-class", "lineage-lit");
+      expect(edge("c:11:31")).toHaveAttribute("data-opacity", "0.2");
+      // Picking a column opens no panel.
+      expect(screen.queryByRole("region", { name: /Details of/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Focus on .* to follow it/ })).not.toBeInTheDocument();
+
+      await user.click(row("order_totals", "items_total"));
+      await waitFor(() => expect(address().has("columnId")).toBe(false));
+      expect(row("orders", "id")).toHaveAttribute("data-path", "none");
+    });
+
+    test("comes from the address alone and is cleared from its own line", async () => {
+      const user = userEvent.setup();
+      setup();
+      renderPage("/lineage?columnId=33");
+      await drawn();
+      expect(screen.getByText(/The path of order_totals.items_total is lit/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Clear the path" }));
+      await waitFor(() => expect(address().has("columnId")).toBe(false));
+    });
+
+    /** The shop with more sources and results of `order_totals.items_total` than are shown, and more tables on both sides. */
+    const cut = () => {
+      const shop = shopLineage();
+      const tables = shop.tables.map((table) =>
+        table.id === 3
+          ? {
+              ...table,
+              derivedFrom: 3,
+              feeds: 2,
+              columns: table.columns.map((c) => (c.id === 33 ? { ...c, derivedFrom: 3, feeds: 4 } : c)),
+            }
+          : table,
+      );
+      return { ...shop, tables };
+    };
+
+    test("that leaves the picture offers one more step where that brings something", async () => {
+      const user = userEvent.setup();
+      const fetchMock = setup([], cut());
+      renderPage("/lineage?focusId=3&columnId=33");
+      await drawn();
+      const status = screen.getByText(/The path of order_totals.items_total is lit/).closest('[role="status"]')!;
+      expect(status).toHaveTextContent("beyond what is shown (links not shown: 2)");
+      expect(status).toHaveTextContent("beyond what is shown (links not shown: 3)");
+      expect(screen.queryByRole("button", { name: /to follow it/ })).not.toBeInTheDocument();
+      // Its own name: the stepper's button is another control.
+      await user.click(screen.getByRole("button", { name: "Follow the path one step further towards the sources" }));
+      await waitFor(() => expect(asked(fetchMock).get("upstream")).toBe("4"));
+      await user.click(screen.getByRole("button", { name: "Follow the path one step further towards the results" }));
+      await waitFor(() => expect(asked(fetchMock).get("downstream")).toBe("4"));
+    });
+
+    test("that leaves the picture where no step brings anything offers the table that has more", async () => {
+      const user = userEvent.setup();
+      const shop = shopLineage();
+      // A source of `order_items.quantity` is not shown, and `order_items` is not upstream of `orders`, the focus.
+      const tables = shop.tables.map((table) =>
+        table.id === 2 ? { ...table, derivedFrom: 1, columns: table.columns.map((c) => (c.id === 22 ? { ...c, derivedFrom: 1 } : c)) } : table,
+      );
+      const fetchMock = setup([], { ...shop, tables });
+      renderPage("/lineage?focusId=1&columnId=33");
+      await drawn();
+      expect(screen.queryByRole("button", { name: /^Follow the path/ })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "One more step towards the sources" })).toHaveAttribute("aria-disabled", "true");
+      await user.click(screen.getByRole("button", { name: "Focus on order_items to follow it" }));
+      await waitFor(() => expect(asked(fetchMock).get("focusId")).toBe("2"));
+      expect(address().get("columnId")).toBe("33");
+    });
+
+    test("at the most steps there are offers a focus instead", async () => {
+      setup([], cut());
+      renderPage("/lineage?focusId=1&columnId=33&upstream=10&downstream=10");
+      await drawn();
+      expect(screen.queryByRole("button", { name: /^Follow the path/ })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Focus on order_totals to follow it" })).toBeInTheDocument();
+    });
+
+    test("that leaves the overview offers to focus its table, keeping the column", async () => {
+      const user = userEvent.setup();
+      const shop = shopLineage();
+      const tables = shop.tables.map((table) =>
+        table.id === 3 ? { ...table, columns: table.columns.map((c) => (c.id === 33 ? { ...c, derivedFrom: 3 } : c)) } : table,
+      );
+      const fetchMock = setup([], { ...shop, tables });
+      renderPage("/lineage?columnId=33");
+      await drawn();
+      await user.click(screen.getByRole("button", { name: "Focus on order_totals to follow it" }));
+      await waitFor(() => expect(asked(fetchMock).get("focusId")).toBe("3"));
+      expect(address().get("columnId")).toBe("33");
+    });
+
+    test("that is not on screen is said so, and can be dropped", async () => {
+      const user = userEvent.setup();
+      setup();
+      renderPage("/lineage?columnId=999");
+      expect(await screen.findByText("The picked column is not on screen")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Clear the path" }));
+      await waitFor(() => expect(screen.queryByText("The picked column is not on screen")).not.toBeInTheDocument());
+    });
+
+    const long = () => {
+      const columns = (base: number, side: "feeds" | "derivedFrom") =>
+        Array.from({ length: 12 }, (_, i) => lineageColumn({ id: base + i, name: `c${i}`, [side]: 1 }));
+      return lineage({
+        tables: [
+          lineageTable({ id: 1, name: "orders", feeds: 1, columns: columns(100, "feeds") }),
+          lineageTable({ id: 2, name: "result", derivedFrom: 1, columns: columns(200, "derivedFrom") }),
+        ],
+        flows: [{ fromId: 1, toId: 2, tableLinks: 0, columnLinks: 12 }],
+        links: Array.from({ length: 12 }, (_, i) => lineageLink(i + 1, 100 + i, 200 + i, { fromTableId: 1, toTableId: 2 })),
+      });
+    };
+
+    test("from the address opens the table it is hidden in, and lights the 'more' row of the other", async () => {
+      const user = userEvent.setup();
+      setup([], long());
+      renderPage("/lineage?columnId=111");
+      await drawn();
+      await waitFor(() => expect(row("orders", "c11")).toHaveAttribute("data-path", "on"));
+      expect(within(box("result")).getByRole("button", { name: "2 more columns" })).toHaveAttribute("data-path", "on");
+      // Closing the table again keeps it closed, and its row now stands for the lit column.
+      await user.click(within(box("orders")).getByRole("button", { name: "Show fewer columns" }));
+      expect(within(box("orders")).getByRole("button", { name: "2 more columns" })).toHaveAttribute("data-path", "on");
+      await user.click(within(box("orders")).getByRole("button", { name: "2 more columns" }));
+      expect(row("orders", "c11")).toBeInTheDocument();
+    });
+
+    test("is picked from the panel of a table, which can show all of its columns", async () => {
+      const user = userEvent.setup();
+      setup([], long());
+      renderPage();
+      await drawn();
+      await user.click(header("result"));
+      const panel = screen.getByRole("region", { name: "Details of result" });
+      await user.click(within(panel).getByRole("button", { name: "Show all its columns in the picture" }));
+      expect(row("result", "c11")).toBeInTheDocument();
+      await user.click(within(panel).getByRole("button", { name: "Show fewer columns" }));
+      expect(within(box("result")).queryByRole("button", { name: /^c11 / })).not.toBeInTheDocument();
+      await user.click(within(panel).getByRole("button", { name: /^c11/ }));
+      expect(address().get("columnId")).toBe("211");
+      await waitFor(() => expect(row("result", "c11")).toHaveAttribute("aria-pressed", "true"));
+      expect(within(panel).getByRole("button", { name: /^c11/ })).toHaveAttribute("aria-pressed", "true");
+    });
+  });
+
+  describe("the panel", () => {
+    test("of a table says its facts and leads three ways", async () => {
+      const user = userEvent.setup();
+      const fetchMock = setup();
+      renderPage();
+      await drawn();
+      await user.click(header("order_totals"));
+      expect(header("order_totals")).toHaveAttribute("aria-pressed", "true");
+      const panel = screen.getByRole("region", { name: "Details of order_totals" });
+      expect(panel).toHaveFocus();
+      expect(panel).toHaveTextContent("shop.public · View");
+      expect(within(panel).getByText("Derived from tables: 2")).toBeInTheDocument();
+      expect(within(panel).getByText("Feeds tables: 1")).toBeInTheDocument();
+      expect(await within(panel).findByText("Owner: Payments squad")).toBeInTheDocument();
+      expect(within(panel).getByText(classificationRef().name)).toBeInTheDocument();
+      expect(within(panel).getByRole("link", { name: "Open" })).toHaveAttribute("href", "/assets/3");
+      expect(within(panel).getByRole("link", { name: "Show in graph" })).toHaveAttribute("href", "/graph?focusId=3");
+      await user.click(within(panel).getByRole("button", { name: "Focus here" }));
+      await waitFor(() => expect(asked(fetchMock).get("focusId")).toBe("3"));
+      expect(screen.queryByRole("region", { name: /Details of/ })).not.toBeInTheDocument();
+
+      // The table in focus cannot be focused again, and says so without losing the focus of the keyboard.
+      await user.click(await screen.findByRole("button", { name: headerName("order_totals") }));
+      const again = within(screen.getByRole("region", { name: "Details of order_totals" })).getByRole("button", { name: "Focus here" });
+      expect(again).toHaveAttribute("aria-disabled", "true");
+      expect(again).toHaveAccessibleDescription("This table is already in focus.");
+      expect(again).not.toBeDisabled();
+      const calls = lineageCalls(fetchMock).length;
+      await user.click(again);
+      expect(lineageCalls(fetchMock)).toHaveLength(calls);
+    });
+
+    test("says when the owner cannot be read", async () => {
+      const user = userEvent.setup();
+      setup([{ match: /\/api\/v1\/assets\/1$/, respond: () => jsonResponse(500, {}) }]);
+      renderPage();
+      await user.click(await drawn());
+      expect(await screen.findByText("Owner and classifications could not be loaded")).toBeInTheDocument();
+    });
+
+    test("opens by Enter on a header, and gives the focus back when closed by the button or by Escape", async () => {
+      const user = userEvent.setup();
+      setup();
+      renderPage();
+      await drawn();
+      header("orders").focus();
+      await user.keyboard("{Enter}");
+      expect(screen.getByRole("region", { name: "Details of orders" })).toHaveFocus();
+      await user.click(screen.getByRole("button", { name: "Close details" }));
+      await waitFor(() => expect(header("orders")).toHaveFocus());
+      await user.keyboard(" ");
+      expect(screen.getByRole("region", { name: "Details of orders" })).toHaveFocus();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("region", { name: "Details of orders" })).not.toBeInTheDocument();
+      await waitFor(() => expect(header("orders")).toHaveFocus());
+    });
+
+    test("closes when the empty canvas is clicked", async () => {
+      const user = userEvent.setup();
+      setup();
+      renderPage();
+      await user.click(await drawn());
+      await user.click(screen.getByTestId("pane"));
+      expect(screen.queryByRole("region", { name: "Details of orders" })).not.toBeInTheDocument();
+    });
+
+    test("of a line between columns says what happens to the data, who says so and the note, asked once", async () => {
+      const user = userEvent.setup();
+      const fetchMock = setup();
+      renderPage();
+      await drawn();
+      await user.click(edge("c:11:31")!);
+      const panel = screen.getByRole("region", { name: "Flow from orders.id to order_totals.order_id" });
+      expect(panel).toHaveTextContent("What happens to the data: Copied as is");
+      expect(panel).toHaveTextContent("Who says so: From the database");
+      await waitFor(() => expect(panel).toHaveTextContent("From the database, Alice"));
+      expect(panel).toHaveTextContent("Note: Summed nightly");
+      await user.click(screen.getByRole("button", { name: "Close details" }));
+      await user.click(edge("c:11:31")!);
+      expect(urls(fetchMock).filter((url) => url === "/api/v1/links/2")).toHaveLength(1);
+    });
+
+    test.each([
+      [404, "This link is no longer in the catalog."],
+      [500, "The details of this link could not be loaded"],
+    ])("of a link answered with %s says so", async (status, text) => {
+      const user = userEvent.setup();
+      setup([{ match: /\/api\/v1\/links\/\d+$/, respond: () => jsonResponse(status, {}) }]);
+      renderPage();
+      await drawn();
+      await user.click(edge("c:11:31")!);
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    });
+
+    test("of a link without a note says so", async () => {
+      const user = userEvent.setup();
+      setup([{ match: /\/api\/v1\/links\/\d+$/, respond: () => jsonResponse(200, lineageLinkDetail({ transformation: null })) }]);
+      renderPage();
+      await drawn();
+      await user.click(edge("c:21:31")!);
+      expect(await screen.findByText("No note.")).toBeInTheDocument();
+      expect(screen.getByText(/What happens to the data: Not stated/)).toBeInTheDocument();
+    });
+
+    test("is reached through the list of flows: the flow, its table links, a pair and back", async () => {
+      const user = userEvent.setup();
+      setup();
+      renderPage();
+      await drawn();
+      const toggle = screen.getByRole("button", { name: "Flows shown (3)" });
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByRole("button", { name: /column links/ })).not.toBeInTheDocument();
+      await user.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await user.click(screen.getByRole("button", { name: "orders to order_totals, column links: 2" }));
+      const flow = screen.getByRole("region", { name: "Flow from orders to order_totals" });
+      expect(flow).toHaveFocus();
+      expect(within(flow).getByText("Between the tables")).toBeInTheDocument();
+      expect(within(flow).getByText("Between their columns: 2")).toBeInTheDocument();
+      await user.click(within(flow).getByRole("button", { name: "id to order_id" }));
+      const pair = screen.getByRole("region", { name: "Flow from orders.id to order_totals.order_id" });
+      expect(pair).toHaveFocus();
+      await user.click(within(pair).getByRole("button", { name: "Back to the flow" }));
+      expect(screen.getByRole("region", { name: "Flow from orders to order_totals" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Close details" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "orders to order_totals, column links: 2" })).toHaveFocus());
+    });
+
+    test("of a line whose column links are not all loaded says how many are", async () => {
+      const user = userEvent.setup();
+      const shop = shopLineage();
+      setup([], { ...shop, linksTruncated: true, flows: [{ fromId: 1, toId: 3, tableLinks: 1, columnLinks: 7 }] });
+      renderPage();
+      await drawn();
+      await user.click(edge("t:1:3")!);
+      expect(screen.getByRole("region", { name: "Flow from orders to order_totals" })).toHaveTextContent(
+        "Only 2 of 7 column links are loaded.",
+      );
+    });
+  });
+
+  describe("the focus and the column", () => {
+    test("focusing another table drops the column, from the list and from the panel; clearing the focus keeps it", async () => {
+      const user = userEvent.setup();
+      setup();
+      renderPage("/lineage?columnId=33");
+      await drawn();
+      await user.click(within(screen.getByRole("region", { name: "End points" })).getByRole("button", { name: entryName("customer_totals") }));
+      await waitFor(() => expect(address().get("focusId")).toBe("4"));
+      expect(address().has("columnId")).toBe(false);
+
+      await user.click(row("order_totals", "items_total"));
+      expect(address().get("columnId")).toBe("33");
+      await user.click(await screen.findByRole("button", { name: "Clear focus" }));
+      await waitFor(() => expect(address().has("focusId")).toBe(false));
+      expect(address().get("columnId")).toBe("33");
+
+      await user.click(header("order_items"));
+      await user.click(within(screen.getByRole("region", { name: "Details of order_items" })).getByRole("button", { name: "Focus here" }));
+      await waitFor(() => expect(address().get("focusId")).toBe("2"));
+      expect(address().has("columnId")).toBe(false);
+    });
+
+    test("a button that takes itself away leaves the keyboard on the controls above the picture", async () => {
+      const user = userEvent.setup();
+      setup();
+      renderPage("/lineage?focusId=3&columnId=33");
+      await drawn();
+      const controls = screen.getByText(/A line points in the direction/).closest('[tabindex="-1"]');
+      await user.click(screen.getByRole("button", { name: "Clear the path" }));
+      await waitFor(() => expect(controls).toHaveFocus());
+      await user.click(screen.getByRole("button", { name: "Clear focus" }));
+      await waitFor(() => expect(screen.queryByText("Focus: order_totals")).not.toBeInTheDocument());
+      expect(controls).toHaveFocus();
+    });
+
+    test("so does the one of a column that is not on screen, and of a focus that failed", async () => {
+      const user = userEvent.setup();
+      setup([{ match: /focusId=99/, respond: () => jsonResponse(404, {}) }]);
+      renderPage("/lineage?columnId=999");
+      await drawn();
+      const controls = screen.getByText(/A line points in the direction/).closest('[tabindex="-1"]');
+      await user.click(screen.getByRole("button", { name: "Clear the path" }));
+      await waitFor(() => expect(controls).toHaveFocus());
+    });
+  });
+
+  describe("what is chosen", () => {
+    test("marks its lines, also off a lit path", async () => {
+      const user = userEvent.setup();
+      setup();
+      renderPage("/lineage?columnId=33");
+      await drawn();
+      expect(edge("c:11:31")).toHaveAttribute("data-opacity", "0.2");
+      await user.click(screen.getByRole("button", { name: "Flows shown (3)" }));
+      await user.click(screen.getByRole("button", { name: "orders to order_totals, column links: 2" }));
+      expect(edge("c:11:31")).toHaveAttribute("data-class", "lineage-chosen");
+      expect(edge("c:11:31")).toHaveAttribute("data-opacity", "1");
+      expect(edge("c:12:32")).toHaveAttribute("data-class", "lineage-chosen");
+      await user.click(screen.getByRole("button", { name: "id to order_id" }));
+      expect(edge("c:11:31")).toHaveAttribute("data-class", "lineage-chosen");
+      expect(edge("c:12:32")).toHaveAttribute("data-class", "lineage-off");
+      await user.click(screen.getByRole("button", { name: "Close details" }));
+      expect(edge("c:11:31")).toHaveAttribute("data-class", "lineage-off");
+    });
+
+    test("closing hands the focus to the control used last, also after a press on a line of the canvas", async () => {
+      const user = userEvent.setup();
+      setup();
+      renderPage();
+      await drawn();
+      await user.click(header("orders"));
+      header("order_items").focus();
+      await user.keyboard("{Enter}");
+      expect(screen.getByRole("region", { name: "Details of order_items" })).toHaveFocus();
+      await user.click(edge("c:11:31")!);
+      await user.click(screen.getByRole("button", { name: "Close details" }));
+      await waitFor(() => expect(header("order_items")).toHaveFocus());
+    });
+
+    test("goes when the next answer no longer has it, and does not come back with it", async () => {
+      const user = userEvent.setup();
+      const shop = shopLineage();
+      const near = { ...shop, tables: shop.tables.slice(2), flows: [shop.flows[2]], links: shop.links.slice(6) };
+      setup([{ match: /upstream=1/, respond: () => jsonResponse(200, { ...near, focusId: 4 }) }]);
+      renderPage("/lineage?focusId=4&upstream=2");
+      await drawn();
+      header("orders").focus();
+      await user.keyboard("{Enter}");
+      expect(screen.getByRole("region", { name: "Details of orders" })).toBeInTheDocument();
+      screen.getByRole("button", { name: "One step fewer towards the sources" }).click();
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Details of orders" })).not.toBeInTheDocument());
+      await user.click(screen.getByRole("button", { name: "One more step towards the sources" }));
+      await drawn();
+      expect(screen.queryByRole("region", { name: "Details of orders" })).not.toBeInTheDocument();
+    });
+
+    test("that goes with the keyboard in its panel hands the keyboard back", async () => {
+      const shop = shopLineage();
+      const near = { ...shop, tables: shop.tables.slice(2), flows: [shop.flows[2]], links: shop.links.slice(6) };
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      setup([
+        {
+          match: /upstream=1/,
+          respond: async () => {
+            await held;
+            return jsonResponse(200, { ...near, focusId: 4 });
+          },
+        },
+      ]);
+      renderPage("/lineage?focusId=4&upstream=2");
+      await drawn();
+      header("order_totals").focus();
+      screen.getByRole("button", { name: "One step fewer towards the sources" }).click();
+      // A press that moves no focus, so that the header focused above is the control used last.
+      fireEvent.click(header("orders"));
+      expect(screen.getByRole("region", { name: "Details of orders" })).toHaveFocus();
+      release();
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Details of orders" })).not.toBeInTheDocument());
+      await waitFor(() => expect(header("order_totals")).toHaveFocus());
+    });
+  });
+
+  describe("a new answer", () => {
+    const columns = (base: number, side: "feeds" | "derivedFrom", ids: number[]) =>
+      ids.map((i) => lineageColumn({ id: base + i, name: `c${i}`, [side]: 1 }));
+    const pairOf = (order: number[], feeds = 2) =>
+      lineage({
+        tables: [
+          lineageTable({ id: 1, name: "orders", feeds, columns: columns(100, "feeds", order) }),
+          lineageTable({ id: 2, name: "result", derivedFrom: 1, columns: columns(200, "derivedFrom", order) }),
+        ],
+        flows: [{ fromId: 1, toId: 2, tableLinks: 0, columnLinks: order.length }],
+        links: order.map((i) => lineageLink(i + 1, 100 + i, 200 + i, { fromTableId: 1, toTableId: 2 })),
+      });
+    const first = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
+    test("that pushes the picked column behind 'more' opens its table again, and one that does not leaves it closed", async () => {
+      const user = userEvent.setup();
+      // c11 is first at three steps upstream, behind "more" at one, and at the same place at two.
+      setup([
+        { match: /downstream=4/, respond: () => jsonResponse(200, { ...pairOf(first, 3), focusId: 1 }) },
+        { match: /upstream=1&/, respond: () => jsonResponse(200, { ...pairOf(first), focusId: 1 }) },
+        { match: /upstream=2&/, respond: () => jsonResponse(200, { ...pairOf([...first].reverse()), focusId: 1 }) },
+      ], pairOf([...first].reverse()));
+      renderPage("/lineage?focusId=1&columnId=111");
+      await drawn();
+      expect(row("orders", "c11")).toBeInTheDocument();
+      expect(within(box("orders")).getByRole("button", { name: "2 more columns" })).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "One step fewer towards the sources" }));
+      await user.click(screen.getByRole("button", { name: "One step fewer towards the sources" }));
+      await waitFor(() => expect(within(box("orders")).getByRole("button", { name: "Show fewer columns" })).toBeInTheDocument());
+      expect(row("orders", "c11")).toBeInTheDocument();
+
+      // Closed by hand, it stays closed through an answer that has the column where it was.
+      await user.click(within(box("orders")).getByRole("button", { name: "Show fewer columns" }));
+      await user.click(screen.getByRole("button", { name: "One more step towards the results" }));
+      await waitFor(() => expect(within(box("orders")).getByText("Results not shown: 2")).toBeInTheDocument());
+      expect(within(box("orders")).getByRole("button", { name: "2 more columns" })).toBeInTheDocument();
+    });
+
+    test("that is still loading leaves the empty state of the one on screen, marked busy", async () => {
+      const user = userEvent.setup();
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      setup([
+        {
+          match: "/api/v1/lineage",
+          respond: async (url: string) => {
+            if (url.includes("databaseId")) await held;
+            return jsonResponse(200, lineage());
+          },
+        },
+      ]);
+      renderPage();
+      const label = await screen.findByText("No lineage in the catalog yet");
+      await user.click(screen.getByRole("button", { name: /^Filters/ }));
+      await user.click(screen.getByRole("combobox", { name: "Database" }));
+      await user.click(await screen.findByRole("option", { name: "shop" }));
+      // The database is chosen, and what is said is still about the answer for the whole catalog.
+      await waitFor(() => expect(label.closest("[aria-busy]")).toHaveAttribute("aria-busy", "true"));
+      expect(screen.getByText("No lineage in the catalog yet")).toBeInTheDocument();
+      expect(screen.queryByText("No flow touches this database")).not.toBeInTheDocument();
+      release();
+      expect(await screen.findByText("No flow touches this database")).toBeInTheDocument();
+    });
+  });
+
+  test("under a focus, what was left out is to be had by fewer steps", async () => {
+    setup([], shopLineage({ truncated: true, total: 900, linksTruncated: true, flows: [{ fromId: 1, toId: 3, tableLinks: 1, columnLinks: 7 }] }));
+    const user = userEvent.setup();
+    renderPage("/lineage?focusId=3");
+    await drawn();
+    expect(screen.getByText("Showing 4 of 900 tables. Take fewer steps to see everything within them.")).toBeInTheDocument();
+    expect(screen.getByText(/Take fewer steps to see their columns/)).toBeInTheDocument();
+    expect(screen.queryByText(/Choose a database/)).not.toBeInTheDocument();
+    await user.click(edge("t:1:3")!);
+    expect(screen.getByText(/Take fewer steps, or focus on one of the two tables/)).toBeInTheDocument();
+  });
+
+  test("lists at most two hundred flows and counts the rest", async () => {
+    const user = userEvent.setup();
+    const tables = Array.from({ length: 202 }, (_, i) => lineageTable({ id: i + 1, name: `t${i}` }));
+    const flows = tables.slice(1).map((table) => ({ fromId: 1, toId: table.id, tableLinks: 1, columnLinks: 0 }));
+    setup([], lineage({ tables, flows }));
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Flows shown (201)" }));
+    expect(screen.getByText("The first 200 of 201 are listed.")).toBeInTheDocument();
+  });
+
+  // axe's `label-content-name-mismatch`: a control whose name is an attribute may show no words that the name does not have.
+  test("names by attribute only the controls that show no words", async () => {
+    const user = userEvent.setup();
+    setup([], shopLineage({ truncated: true }));
+    renderPage("/lineage?focusId=3&columnId=33&upstream=0");
+    await user.click(await screen.findByRole("button", { name: headerName("order_totals") }));
+    await user.click(screen.getByRole("button", { name: "Flows shown (3)" }));
+    const named = [...document.querySelectorAll("button[aria-label], a[aria-label], [role='button'][aria-label]")];
+    expect(named.length).toBeGreaterThan(0);
+    expect(named.filter((control) => !control.getAttribute("aria-label")!.includes(control.textContent!.trim()))).toEqual([]);
+  });
+
+  test("reads nothing about suggestions", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup();
+    renderPage("/lineage?focusId=3&columnId=33");
+    await user.click(await screen.findByRole("button", { name: headerName("order_totals") }));
+    await user.click(screen.getByRole("button", { name: "Flows shown (3)" }));
+    expect(urls(fetchMock).filter((url) => /suggestion|suggested/.test(url))).toEqual([]);
+  });
+});

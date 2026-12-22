@@ -1,5 +1,5 @@
 import { Alert, Badge, Button, Group, Paper, Stack, Title } from "@mantine/core";
-import { IconBinaryTree2 } from "@tabler/icons-react";
+import { IconArrowsSplit2, IconBinaryTree2 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, useParams } from "react-router-dom";
@@ -56,6 +56,8 @@ function AssetView({ id }: { id: number }) {
 
   const { asset, keys } = detail.data;
   const linkable = asset.kind === "TABLE" || asset.kind === "COLUMN";
+  // A column is shown in the lineage of its table, with its path lit.
+  const lineageQuery = asset.kind === "COLUMN" ? `focusId=${asset.tableId}&columnId=${asset.id}` : `focusId=${asset.id}`;
   return (
     <Stack gap="md">
       <AssetBreadcrumb asset={asset} />
@@ -73,14 +75,26 @@ function AssetView({ id }: { id: number }) {
           </Group>
         }
         actions={
-          <Button
-            component={RouterLink}
-            to={`/graph?focusId=${asset.id}`}
-            variant="default"
-            leftSection={<IconBinaryTree2 size={16} />}
-          >
-            {t("assets.page.showInGraph")}
-          </Button>
+          <>
+            <Button
+              component={RouterLink}
+              to={`/graph?focusId=${asset.id}`}
+              variant="default"
+              leftSection={<IconBinaryTree2 size={16} />}
+            >
+              {t("assets.page.showInGraph")}
+            </Button>
+            {linkable && (
+              <Button
+                component={RouterLink}
+                to={`/lineage?${lineageQuery}`}
+                variant="default"
+                leftSection={<IconArrowsSplit2 size={16} />}
+              >
+                {t("assets.page.showLineage")}
+              </Button>
+            )}
+          </>
         }
       />
       <AssetFacts asset={asset} />

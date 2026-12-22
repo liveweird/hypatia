@@ -130,6 +130,7 @@
     "notFound": "Ten zasób nie istnieje albo został usunięty z katalogu razem ze swoją bazą danych.",
     "loadFailed": "Nie udało się wczytać zasobu",
     "showInGraph": "Pokaż na grafie",
+    "showLineage": "Pokaż pochodzenie",
     "facts": "Struktura",
     "keys": "Klucze i indeksy",
     "keyColumns": "Kolumny",

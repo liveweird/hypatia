@@ -1,0 +1,186 @@
+import type { Locator, Page } from "@playwright/test";
+import { columnOf, seedShop, tableOf } from "./catalog";
+import { expect, login, test } from "./helpers";
+
+// Owns: one throwaway database per journey (e2e-lineage-…, e2e-lineagepath-…) with its own source schema. The steps of a focus
+// live in this browser context's localStorage; everything else lives in the address.
+
+// The copied address is read back from the clipboard.
+test.use({ permissions: ["clipboard-read", "clipboard-write"] });
+
+/** Presses a line of the canvas half way along it, where the pointer meets that line and no other. */
+async function clickLine(page: Page, id: string) {
+  const line = page.getByTestId(`rf__edge-${id}`);
+  await line.scrollIntoViewIfNeeded();
+  const point = await line.locator(".react-flow__edge-interaction").evaluate((element) => {
+    const path = element as SVGPathElement;
+    const at = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM()!);
+    return { x: at.x, y: at.y };
+  });
+  const hit = await page.evaluate(
+    ({ x, y }) => document.elementFromPoint(x, y)?.closest("[data-testid^='rf__edge-']")?.getAttribute("data-testid") ?? null,
+    point,
+  );
+  expect(hit, "the line is what the pointer meets").toBe(`rf__edge-${id}`);
+  await page.mouse.click(point.x, point.y);
+}
+
+/** A second view over the shop's view, so that data flows two steps: orders, order_items -> order_totals -> customer_totals. */
+const SECOND_STEP =
+  "CREATE VIEW customer_totals AS SELECT t.customer_id, sum(t.items_total) AS spent FROM order_totals t GROUP BY t.customer_id;";
+
+const drawn = (page: Page) => page.locator(".react-flow[data-drawn-nodes]");
+/** The header of a table's box: named by its name and place as shown, then the counts. */
+const header = (page: Page, table: string) =>
+  page.locator(".react-flow").getByRole("button", { name: new RegExp(`^${table} \\S+ Sources: `) });
+/** A table in a side list: named by its name and place. */
+const entry = (list: Locator, table: string) => list.getByRole("button", { name: new RegExp(`^${table} `) });
+const box = (page: Page, table: string) => page.locator(`.react-flow [data-table="${table}"]`);
+const row = (page: Page, table: string, column: string) => box(page, table).getByRole("button", { name: new RegExp(`^${column} `) });
+const left = async (page: Page, table: string) => (await box(page, table).boundingBox())?.x ?? Number.NaN;
+
+test("lineage draws the flows of a database from source to result and puts a table in focus with a depth for each side", async ({ page, request }) => {
+  const shop = await seedShop(request, "lineage", SECOND_STEP);
+  try {
+    const last = await tableOf(request, shop, "customer_totals");
+    await login(page);
+    await page.goto(`/lineage?databaseId=${shop.databaseId}`);
+    await expect(page.getByRole("heading", { name: "Lineage", exact: true })).toBeVisible();
+
+    // Only what takes part in a flow, sources left of their results.
+    await expect(drawn(page)).toHaveAttribute("data-drawn-nodes", "4");
+    for (const name of ["orders", "order_items", "order_totals", "customer_totals"]) {
+      await expect(header(page, name)).toBeVisible();
+    }
+    for (const name of ["customers", "products", "payments"]) {
+      await expect(header(page, name)).toHaveCount(0);
+    }
+    expect(await left(page, "orders")).toBeLessThan(await left(page, "order_totals"));
+    expect(await left(page, "order_totals")).toBeLessThan(await left(page, "customer_totals"));
+
+    const starts = page.getByRole("region", { name: "Starting points" });
+    await expect(entry(starts, "orders")).toBeVisible();
+    await expect(entry(starts, "order_items")).toBeVisible();
+    const ends = page.getByRole("region", { name: "End points" });
+    await expect(entry(ends, "customer_totals")).toHaveAccessibleDescription("Focus on customer_totals");
+
+    // An end point, found by search and chosen, is put in focus: everything it comes from is drawn.
+    await page.getByRole("textbox", { name: "Search these tables" }).fill("customer_totals");
+    await entry(ends, "customer_totals").click();
+    await expect(page.getByText("Focus: customer_totals", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL((url) => url.pathname === "/lineage" && url.searchParams.get("focusId") === String(last.id));
+    await expect(drawn(page)).toHaveAttribute("data-drawn-nodes", "4");
+
+    // Fewer steps towards the sources; the table at the edge says what is left out.
+    const fewer = page.getByRole("button", { name: "One step fewer towards the sources" });
+    await fewer.click();
+    await fewer.click();
+    await expect(drawn(page)).toHaveAttribute("data-drawn-nodes", "2");
+    await expect(header(page, "order_totals")).toBeVisible();
+    await expect(box(page, "order_totals")).toContainText("Sources not shown: 2");
+
+    const more = page.getByRole("button", { name: "One more step towards the sources" });
+    await more.click();
+    await expect(drawn(page)).toHaveAttribute("data-drawn-nodes", "4");
+
+    // The copied address says the focus and both numbers of steps, and shows them whatever is remembered by then.
+    await page.getByRole("button", { name: "Copy link" }).click();
+    await expect(page.getByText("Link copied", { exact: true })).toBeVisible();
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    const copied = new URL(link);
+    expect(copied.pathname).toBe("/lineage");
+    expect(copied.searchParams.get("focusId")).toBe(String(last.id));
+    expect(copied.searchParams.get("upstream")).toBe("2");
+    expect(copied.searchParams.get("downstream")).toBe("3");
+    await fewer.click();
+    await expect(drawn(page)).toHaveAttribute("data-drawn-nodes", "2");
+    await page.goto(link);
+    await expect(page.getByText("Focus: customer_totals", { exact: true })).toBeVisible();
+    await expect(drawn(page)).toHaveAttribute("data-drawn-nodes", "4");
+  } finally {
+    await shop.cleanup();
+  }
+});
+
+test("a column's whole path lights up from the asset page, and a line says what happens to the data", async ({ page, request }) => {
+  const shop = await seedShop(request, "lineagepath", SECOND_STEP);
+  try {
+    const column = await columnOf(request, shop, "order_totals", "items_total");
+    const spent = await columnOf(request, shop, "customer_totals", "spent");
+    const orderId = await columnOf(request, shop, "orders", "id");
+    const totals = await tableOf(request, shop, "order_totals");
+    const orders = await tableOf(request, shop, "orders");
+    await login(page);
+    await page.goto(`/assets/${column.id}`);
+    await page.getByRole("link", { name: "Show lineage" }).click();
+
+    const lit = page.getByText("The path of order_totals.items_total is lit. Source columns: 2, result columns: 1.");
+    const expectPath = async () => {
+      await expect(page.getByText("Focus: order_totals", { exact: true })).toBeVisible();
+      await expect(lit).toBeVisible();
+      await expect(row(page, "order_totals", "items_total")).toHaveAttribute("aria-pressed", "true");
+      await expect(row(page, "order_items", "quantity")).toHaveAttribute("data-path", "on");
+      await expect(row(page, "order_items", "unit_price")).toHaveAttribute("data-path", "on");
+      await expect(row(page, "customer_totals", "spent")).toHaveAttribute("data-path", "on");
+      await expect(row(page, "orders", "id")).toHaveAttribute("data-path", "off");
+    };
+    await expectPath();
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.get("focusId") === String(totals.id) && url.searchParams.get("columnId") === String(column.id),
+    );
+
+    // The path is in the address, so a reload shows the same.
+    await page.reload();
+    await expectPath();
+
+    // A line of the canvas itself, pressed: the panel is about it and the line is marked.
+    await clickLine(page, `c:${column.id}:${spent.id}`);
+    const pressed = page.getByRole("region", { name: "Flow from order_totals.items_total to customer_totals.spent", exact: true });
+    await expect(pressed).toBeVisible();
+    await expect(page.getByTestId(`rf__edge-c:${column.id}:${spent.id}`)).toHaveClass(/lineage-chosen/);
+    await pressed.getByRole("button", { name: "Close details" }).click();
+
+    // A column's row, pressed: its path instead; pressed again: none.
+    await row(page, "orders", "id").click();
+    await expect(page.getByText("The path of orders.id is lit. Source columns: 0, result columns: 1.")).toBeVisible();
+    await expect(page).toHaveURL((url) => url.searchParams.get("columnId") === String(orderId.id));
+    await expect(row(page, "order_totals", "order_id")).toHaveAttribute("data-path", "on");
+    await expect(row(page, "order_totals", "items_total")).toHaveAttribute("data-path", "off");
+    await row(page, "orders", "id").click();
+    await expect(page).toHaveURL((url) => !url.searchParams.has("columnId"));
+    await expect(row(page, "order_totals", "items_total")).toHaveAttribute("data-path", "none");
+
+    // A line, reached through the list of flows: what happens to the data and who says so.
+    await page.getByRole("button", { name: /^Flows shown \(/ }).click();
+    await page.getByRole("button", { name: /^orders to order_totals, column links: / }).click();
+    const flow = page.getByRole("region", { name: "Flow from orders to order_totals", exact: true });
+    await flow.getByRole("button", { name: "id to order_id", exact: true }).click();
+    const pair = page.getByRole("region", { name: "Flow from orders.id to order_totals.order_id", exact: true });
+    await expect(pair).toContainText("What happens to the data: Copied as is");
+    await expect(pair).toContainText("From the database");
+    await pair.getByRole("button", { name: "Close details" }).click();
+
+    // A table's header opens its details, which lead to its page and to the graph around it.
+    await header(page, "order_totals").click();
+    const details = page.getByRole("region", { name: "Details of order_totals" });
+    await details.getByRole("link", { name: "Open" }).click();
+    await expect(page.getByRole("heading", { name: "order_totals", exact: true })).toBeVisible();
+    await expect(page).toHaveURL((url) => url.pathname === `/assets/${totals.id}`);
+    await page.goBack();
+    await header(page, "order_totals").click();
+    await details.getByRole("link", { name: "Show in graph" }).click();
+    await expect(page).toHaveURL((url) => url.pathname === "/graph" && url.searchParams.get("focusId") === String(totals.id));
+    await expect(page.getByText("Focus: order_totals", { exact: true })).toBeVisible();
+
+    // Another table put in focus is another question: the picked column leaves the address.
+    await page.goto(`/lineage?focusId=${totals.id}&columnId=${column.id}`);
+    await expect(lit).toBeVisible();
+    await entry(page.getByRole("region", { name: "Starting points" }), "orders").click();
+    await expect(page.getByText("Focus: orders", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.get("focusId") === String(orders.id) && !url.searchParams.has("columnId"),
+    );
+  } finally {
+    await shop.cleanup();
+  }
+});

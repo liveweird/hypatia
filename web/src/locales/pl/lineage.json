@@ -1,0 +1,106 @@
+{
+  "title": "Pochodzenie",
+  "description": "Skąd dane pochodzą i dokąd trafiają. Dane płyną od lewej do prawej: od źródła do tego, co z niego powstaje.",
+  "loadFailed": "Nie udało się wczytać pochodzenia",
+  "legend": "Linia wskazuje kierunek przepływu danych. ×n na linii: tyle powiązań kolumn za nią stoi.",
+  "filtersIgnored": "Gdy tabela ma fokus, filtr bazy danych nie działa.",
+  "focus": {
+    "goneTitle": "Tabeli w fokusie nie ma w katalogu",
+    "gone": "Została usunięta albo jej baza danych zniknęła z katalogu.",
+    "notTable": "Pochodzenie rysujemy dla tabel i kolumn, nie dla bazy danych ani schematu."
+  },
+  "steps": {
+    "upstream": "Kroki w stronę źródeł",
+    "downstream": "Kroki w stronę wyników",
+    "upstreamMore": "Jeden krok dalej w stronę źródeł",
+    "upstreamFewer": "Jeden krok mniej w stronę źródeł",
+    "downstreamMore": "Jeden krok dalej w stronę wyników",
+    "downstreamFewer": "Jeden krok mniej w stronę wyników",
+    "upstreamDone": "W stronę źródeł nie ma już nic dalej",
+    "downstreamDone": "W stronę wyników nie ma już nic dalej",
+    "max": "Najwięcej to {{max}} kroków",
+    "min": "Najmniej to 0 kroków"
+  },
+  "truncatedTitle": "Widać tylko część pochodzenia",
+  "truncated": "Widać {{shown}} z {{total}} tabel. Wybierz bazę danych w filtrach albo ustaw fokus na tabeli, aby zobaczyć resztę.",
+  "truncatedFocus": "Widać {{shown}} z {{total}} tabel. Zmniejsz liczbę kroków, aby zobaczyć wszystko w ich zasięgu.",
+  "flowsTruncated": "Nie wszystkie przepływy między tymi tabelami są narysowane. Wybierz bazę danych albo ustaw fokus na tabeli, aby zobaczyć wszystkie.",
+  "flowsTruncatedFocus": "Nie wszystkie przepływy między tymi tabelami są narysowane. Zmniejsz liczbę kroków, aby zobaczyć wszystkie.",
+  "linksTruncated": "Niektóre przepływy to jedna linia między dwiema tabelami, bo nie wczytano wszystkich powiązań ich kolumn. Ustaw fokus na tabeli, aby zobaczyć jej kolumny.",
+  "linksTruncatedFocus": "Niektóre przepływy to jedna linia między dwiema tabelami, bo nie wczytano wszystkich powiązań ich kolumn. Zmniejsz liczbę kroków, aby zobaczyć ich kolumny.",
+  "collapsed": "Gdy na ekranie jest więcej niż {{max}} tabel, kolumny nie są rysowane. Ustaw fokus na tabeli, aby zobaczyć jej kolumny.",
+  "collapsedFocus": "Gdy na ekranie jest więcej niż {{max}} tabel, kolumny nie są rysowane. Zmniejsz liczbę kroków, aby zobaczyć kolumny.",
+  "tooLarge": "Tych przepływów jest zbyt wiele, aby ułożyć je razem. Wybierz bazę danych w filtrach albo ustaw fokus na tabeli.",
+  "tooLargeFocus": "Tych przepływów jest zbyt wiele, aby ułożyć je razem. Zmniejsz liczbę kroków.",
+  "empty": {
+    "catalog": "W katalogu nie ma jeszcze pochodzenia",
+    "catalogHint": "Pochodzenie jest odczytywane z widoków PostgreSQL, MySQL, MariaDB i ClickHouse podczas importu bazy danych, przychodzi z dokumentem schematu (derivedFrom) albo jest dodawane ręcznie na stronie tabeli lub kolumny. Propozycje agentów pojawiają się tu, gdy zatwierdzi je osoba.",
+    "database": "Żaden przepływ nie dotyczy tej bazy danych",
+    "databaseHint": "Wyczyść filtr, aby zobaczyć przepływy całego katalogu.",
+    "table": "{{name}} nie ma pochodzenia",
+    "tableHint": "Nic z niej nie powstaje i sama z niczego nie pochodzi. Dodaj powiązanie na jej stronie albo zaimportuj widok, który z niej czyta."
+  },
+  "ends": {
+    "title": "Gdzie przepływy zaczynają się i kończą",
+    "scope": "Wśród pokazanych tabel.",
+    "search": "Szukaj wśród tych tabel",
+    "starts": "Punkty początkowe",
+    "startsHint": "Nic ich nie zasila; one zasilają inne.",
+    "ends": "Punkty końcowe",
+    "endsHint": "Są zasilane i niczego dalej nie zasilają.",
+    "none": "Brak wśród pokazanych tabel.",
+    "noMatch": "Żadna tabela nie pasuje.",
+    "more": "Poza listą: {{count}}. Wyszukaj, aby je znaleźć.",
+    "focus": "Ustaw fokus na {{name}}"
+  },
+  "node": {
+    "counts": "Źródła: {{sources}}, wyniki: {{results}}.",
+    "moreSources": "Niepokazane źródła: {{count}}",
+    "moreResults": "Niepokazane wyniki: {{count}}",
+    "columnCount": "Kolumny w pochodzeniu: {{count}}",
+    "moreColumns_one": "jeszcze {{count}} kolumna",
+    "moreColumns_few": "jeszcze {{count}} kolumny",
+    "moreColumns_many": "jeszcze {{count}} kolumn",
+    "moreColumns_other": "jeszcze {{count}} kolumny",
+    "fewerColumns": "Pokaż mniej kolumn"
+  },
+  "path": {
+    "lit": "Podświetlona ścieżka kolumny {{name}}. Kolumny źródłowe: {{up}}, kolumny wynikowe: {{down}}.",
+    "beyondUp": "Ścieżka biegnie dalej w stronę źródeł, poza to, co widać (niepokazane powiązania: {{count}}).",
+    "beyondDown": "Ścieżka biegnie dalej w stronę wyników, poza to, co widać (niepokazane powiązania: {{count}}).",
+    "stepUp": "Idź za ścieżką o krok dalej w stronę źródeł",
+    "stepDown": "Idź za ścieżką o krok dalej w stronę wyników",
+    "focusTable": "Ustaw fokus na {{name}}, aby za nią podążyć",
+    "clear": "Wyczyść ścieżkę",
+    "notShownTitle": "Wybranej kolumny nie ma na ekranie",
+    "notShown": "Nie bierze udziału w pokazanym tu pochodzeniu albo nie ma jej już w katalogu."
+  },
+  "panel": {
+    "sources": "Pochodzi z tabel: {{count}}",
+    "results": "Zasila tabele: {{count}}",
+    "columns": "Kolumny w pochodzeniu",
+    "columnHint": "Wybierz kolumnę, aby podświetlić jej ścieżkę.",
+    "allColumns": "Pokaż wszystkie jej kolumny na rysunku",
+    "focused": "Ta tabela ma już fokus.",
+    "factsFailed": "Nie udało się wczytać właściciela i klasyfikacji"
+  },
+  "line": {
+    "title": "Przepływ z {{from}} do {{to}}",
+    "who": "Kto tak twierdzi",
+    "noNote": "Brak notatki.",
+    "tableLevel": "Między tabelami",
+    "columns": "Między ich kolumnami: {{count}}",
+    "columnsPartial": "Wczytano tylko {{shown}} z {{total}} powiązań kolumn. Ustaw fokus na jednej z tabel, aby zobaczyć wszystkie.",
+    "columnsPartialFocus": "Wczytano tylko {{shown}} z {{total}} powiązań kolumn. Zmniejsz liczbę kroków albo ustaw fokus na jednej z tych dwóch tabel, aby zobaczyć wszystkie.",
+    "pair": "{{from}} do {{to}}",
+    "back": "Wróć do przepływu",
+    "detailsFailed": "Nie udało się wczytać szczegółów tego powiązania",
+    "gone": "Tego powiązania nie ma już w katalogu."
+  },
+  "flows": {
+    "title": "Pokazane przepływy ({{count}})",
+    "hint": "Każda linia rysunku jako lista. Wybierz jedną, aby przeczytać, co dzieje się z danymi.",
+    "item": "{{from}} do {{to}}, powiązania kolumn: {{columns}}",
+    "more": "Na liście jest pierwszych {{shown}} z {{total}}."
+  }
+}

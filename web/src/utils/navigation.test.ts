@@ -12,6 +12,7 @@ describe("sectionsFor", () => {
       "/tables",
       "/columns",
       "/graph",
+      "/lineage",
       "/query",
       "/duplicates",
       "/suggestions",

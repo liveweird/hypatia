@@ -20,7 +20,7 @@ generated from a list, so a single scenario section stands in for all of them.
 
 ## Scenario: `<path>` has no WCAG A/AA violations
 
-1. The admin signs in, opens `<path>` (Overview, Databases, Explorer, Tables, Columns, Graph, Query,
+1. The admin signs in, opens `<path>` (Overview, Databases, Explorer, Tables, Columns, Graph, Lineage, Query,
    Duplicates, Suggestions, Classifications, Owners, Users, Feature flags, Integration clients, Changelog) and
    waits for its heading.
    - *Expected*: an axe scan (same tags and waiver) reports zero violations.
@@ -28,8 +28,8 @@ generated from a list, so a single scenario section stands in for all of them.
 ## Scenario: the pages of a populated catalog have no WCAG A/AA violations
 
 1. A database is seeded and imported. The admin opens its page, the Explorer with the database
-   opened, a column's asset page (with its relationships), the filled Tables and Columns lists and
-   the Graph focused on that column.
+   opened, a column's asset page (with its relationships), the filled Tables and Columns lists,
+   the Graph focused on that column and Lineage around its table, with the column's path lit.
    - *Expected*: every page passes the same axe scan.
 
 ## Scenario: a classification of any colour reads well, as a badge and as an outline, in the light and the dark scheme

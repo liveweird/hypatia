@@ -1,0 +1,573 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { ActionIcon, Alert, Badge, Box, Button, CloseButton, Flex, Group, Paper, Select, Stack, Text } from "@mantine/core";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { IconArrowsSplit2, IconMinus, IconPlus } from "@tabler/icons-react";
+import type { ParseKeys } from "i18next";
+import { useTranslation } from "react-i18next";
+import { ApiError } from "../api/http";
+import { getLineage, type LineageParams } from "../api/lineage";
+import EmptyState from "../components/EmptyState";
+import FilterPanel from "../components/FilterPanel";
+import LineageCanvas from "../components/LineageCanvas";
+import LineageEndpoints from "../components/LineageEndpoints";
+import LineageFlowList from "../components/LineageFlowList";
+import LineagePanel from "../components/LineagePanel";
+import LinkLineSample from "../components/LinkLineSample";
+import LoadingBlock from "../components/LoadingBlock";
+import PageHeader from "../components/PageHeader";
+import ReasonTooltip from "../components/ReasonTooltip";
+import { useAskedWithFilter } from "../hooks/useAskedWithFilter";
+import { useDatabaseSchemaOptions, useDropGoneChoice } from "../hooks/useDatabaseSchemaOptions";
+import { useReturnFocus } from "../hooks/useReturnFocus";
+import { useViewFilters } from "../hooks/useViewFilters";
+import { LINEAGE_FIELDS } from "../utils/filterFields";
+import type { LineageActions } from "../utils/lineageActions";
+import { LINEAGE_MAX_DEPTH } from "../utils/limits";
+import {
+  columnLabel,
+  columnPath,
+  holdsSelection,
+  LINEAGE_DETAIL_TABLES,
+  LINEAGE_ROWS,
+  sideHasMore,
+  tableLabels,
+  toLineageModel,
+  type ColumnPath,
+  type LineageModel,
+  type LineageSelection,
+  type LineageSide,
+  type LineageView,
+} from "../utils/lineageGraph";
+import { loadErrorMessage } from "../utils/saveError";
+
+const SETTINGS_KEY = "lineage";
+
+const STEP_KEYS: Record<LineageSide, { label: ParseKeys; fewer: ParseKeys; more: ParseKeys; done: ParseKeys }> = {
+  upstream: {
+    label: "lineage.steps.upstream",
+    fewer: "lineage.steps.upstreamFewer",
+    more: "lineage.steps.upstreamMore",
+    done: "lineage.steps.upstreamDone",
+  },
+  downstream: {
+    label: "lineage.steps.downstream",
+    fewer: "lineage.steps.downstreamFewer",
+    more: "lineage.steps.downstreamMore",
+    done: "lineage.steps.downstreamDone",
+  },
+};
+
+/** One side's number of steps with a button to take one less and one more; an off button says why. */
+function Steps({
+  side,
+  steps,
+  done,
+  onChange,
+}: {
+  side: LineageSide;
+  steps: number;
+  /** Nothing further is to be had on this side. */
+  done: boolean;
+  onChange: (steps: number) => void;
+}) {
+  const { t } = useTranslation();
+  const keys = STEP_KEYS[side];
+  const label = t(keys.label);
+  const fewer = steps <= 0 ? t("lineage.steps.min") : null;
+  let more: string | null = null;
+  if (steps >= LINEAGE_MAX_DEPTH) more = t("lineage.steps.max", { max: LINEAGE_MAX_DEPTH });
+  else if (done) more = t(keys.done);
+  return (
+    <Group gap={6} wrap="nowrap" role="group" aria-label={label}>
+      <Text size="xs">{label}</Text>
+      <ReasonTooltip reason={fewer}>
+        {(off) => (
+          <ActionIcon
+            variant="default"
+            size="sm"
+            aria-label={t(keys.fewer)}
+            onClick={fewer === null ? () => onChange(steps - 1) : undefined}
+            {...off}
+          >
+            <IconMinus size={14} />
+          </ActionIcon>
+        )}
+      </ReasonTooltip>
+      <Text size="sm" fw={600} miw={18} ta="center">
+        {steps}
+      </Text>
+      <ReasonTooltip reason={more}>
+        {(off) => (
+          <ActionIcon
+            variant="default"
+            size="sm"
+            aria-label={t(keys.more)}
+            onClick={more === null ? () => onChange(steps + 1) : undefined}
+            {...off}
+          >
+            <IconPlus size={14} />
+          </ActionIcon>
+        )}
+      </ReasonTooltip>
+    </Group>
+  );
+}
+
+const SIDES = ["upstream", "downstream"] as const;
+const PATH_STEP_KEYS: Record<LineageSide, ParseKeys> = { upstream: "lineage.path.stepUp", downstream: "lineage.path.stepDown" };
+
+/**
+ * The ways to follow a path that leaves the picture, side by side: one more step of the focus where that brings something, else a
+ * focus on the nearest of the path's tables that has more.
+ */
+function pathOffers(model: LineageModel, path: ColumnPath, steps: Record<LineageSide, number>) {
+  const { focusId } = model.lineage;
+  const stepping: LineageSide[] = [];
+  const focusing = new Set<number>();
+  for (const side of SIDES) {
+    const up = side === "upstream";
+    if ((up ? path.beyondUp : path.beyondDown) === 0) continue;
+    if (focusId !== null && steps[side] < LINEAGE_MAX_DEPTH && sideHasMore(model, side)) {
+      stepping.push(side);
+      continue;
+    }
+    const tableId = up ? path.beyondUpTable : path.beyondDownTable;
+    if (tableId !== null && tableId !== focusId) focusing.add(tableId);
+  }
+  return { stepping, focusing: [...focusing] };
+}
+
+/** What is said, and offered, while a column's path is lit. The sentence is a live region that is always there. */
+function PathStatus({
+  model,
+  labels,
+  path,
+  steps,
+  onSteps,
+  onFocusTable,
+  onClear,
+}: {
+  model: LineageModel | null;
+  labels: ReadonlyMap<number, string>;
+  path: ColumnPath | null;
+  steps: Record<LineageSide, number>;
+  onSteps: (side: LineageSide, steps: number) => void;
+  onFocusTable: (tableId: number) => void;
+  onClear: () => void;
+}) {
+  const { t } = useTranslation();
+  const offers = model && path ? pathOffers(model, path, steps) : null;
+  return (
+    <Stack gap={4}>
+      <Box role="status">
+        {model && path && (
+          <>
+            <Text size="sm">
+              {t("lineage.path.lit", { name: columnLabel(model, path.columnId, labels), up: path.up, down: path.down })}
+            </Text>
+            {path.beyondUp > 0 && <Text size="sm">{t("lineage.path.beyondUp", { count: path.beyondUp })}</Text>}
+            {path.beyondDown > 0 && <Text size="sm">{t("lineage.path.beyondDown", { count: path.beyondDown })}</Text>}
+          </>
+        )}
+      </Box>
+      {offers && (
+        <Group gap="xs">
+          {offers.stepping.map((side) => (
+            <Button key={side} size="compact-xs" variant="default" onClick={() => onSteps(side, steps[side] + 1)}>
+              {t(PATH_STEP_KEYS[side])}
+            </Button>
+          ))}
+          {offers.focusing.map((tableId) => (
+            <Button key={tableId} size="compact-xs" variant="default" onClick={() => onFocusTable(tableId)}>
+              {t("lineage.path.focusTable", { name: labels.get(tableId) })}
+            </Button>
+          ))}
+          <Button key="clear" size="compact-xs" variant="default" onClick={onClear}>
+            {t("lineage.path.clear")}
+          </Button>
+        </Group>
+      )}
+    </Stack>
+  );
+}
+
+/** What is wrong with the answer, or left out of it. */
+function LineageAlerts({
+  model,
+  error,
+  focused,
+  onClearFocus,
+}: {
+  model: LineageModel | null;
+  error: Error | null;
+  focused: boolean;
+  onClearFocus: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const status = error instanceof ApiError ? error.status : undefined;
+  const focusError = focused && (status === 404 || status === 400);
+  const data = model?.lineage;
+  // Under a focus the database filter does not apply and a table is in focus already: what helps there is fewer steps.
+  const under = data !== undefined && data.focusId !== null;
+  const count = (value: number) => value.toLocaleString(i18n.language);
+  return (
+    <>
+      {error && (
+        <Alert color="red" variant="light" title={t(focusError && status === 404 ? "lineage.focus.goneTitle" : "lineage.loadFailed")}>
+          {focusError ? (
+            <Stack gap="xs" align="flex-start">
+              <Text size="sm">{t(status === 404 ? "lineage.focus.gone" : "lineage.focus.notTable")}</Text>
+              <Button size="xs" variant="default" onClick={onClearFocus}>
+                {t("graph.focus.clear")}
+              </Button>
+            </Stack>
+          ) : (
+            loadErrorMessage(error, t)
+          )}
+        </Alert>
+      )}
+      {data?.truncated && (
+        <Alert color="orange" variant="light" title={t("lineage.truncatedTitle")}>
+          {data.total > data.tables.length
+            ? t(under ? "lineage.truncatedFocus" : "lineage.truncated", { shown: count(data.tables.length), total: count(data.total) })
+            : t(under ? "lineage.flowsTruncatedFocus" : "lineage.flowsTruncated")}
+        </Alert>
+      )}
+      {data?.linksTruncated && (
+        <Alert color="orange" variant="light" title={t("lineage.truncatedTitle")}>
+          {t(under ? "lineage.linksTruncatedFocus" : "lineage.linksTruncated")}
+        </Alert>
+      )}
+      {model && !model.detail && (
+        <Alert color="gray" variant="light">
+          {t(under ? "lineage.collapsedFocus" : "lineage.collapsed", { max: LINEAGE_DETAIL_TABLES })}
+        </Alert>
+      )}
+    </>
+  );
+}
+
+/** The side list, the canvas and the list of flows, or what stands in their place when there is nothing to draw. */
+function LineageBody({
+  model,
+  labels,
+  narrowed,
+  stale,
+  view,
+  actions,
+  panel,
+  onSelect,
+  onFocus,
+}: {
+  model: LineageModel;
+  labels: ReadonlyMap<number, string>;
+  /** The answer on screen was asked for one database. */
+  narrowed: boolean;
+  /** The picture is that of the previous question. */
+  stale: boolean;
+  view: LineageView;
+  actions: LineageActions;
+  panel: (floating: boolean) => ReactNode;
+  onSelect: (selection: LineageSelection | null) => void;
+  onFocus: (tableId: number) => void;
+}) {
+  const { t } = useTranslation();
+  const data = model.lineage;
+  // What is said about an empty answer is about the answer on screen, which is the previous one while the next is loading.
+  const focusTable = data.focusId === null ? undefined : model.tables.get(data.focusId);
+  const empty = (label: string, hint: string) => (
+    <Box aria-busy={stale} style={{ opacity: stale ? 0.5 : 1 }}>
+      <EmptyState icon={IconArrowsSplit2} label={label} hint={hint} />
+    </Box>
+  );
+  if (focusTable && focusTable.derivedFrom === 0 && focusTable.feeds === 0 && data.flows.length === 0) {
+    return empty(t("lineage.empty.table", { name: labels.get(focusTable.id) }), t("lineage.empty.tableHint"));
+  }
+  if (data.tables.length === 0) {
+    return empty(
+      t(narrowed ? "lineage.empty.database" : "lineage.empty.catalog"),
+      t(narrowed ? "lineage.empty.databaseHint" : "lineage.empty.catalogHint"),
+    );
+  }
+  return (
+    <Stack gap="sm">
+      <Flex direction={{ base: "column", md: "row" }} gap="sm" align="stretch">
+        <Paper
+          withBorder
+          radius="md"
+          p="sm"
+          w={{ base: "100%", md: 280 }}
+          mah={{ base: 240, md: "max(420px, 65vh)" }}
+          style={{ overflowY: "auto", flexShrink: 0 }}
+        >
+          <LineageEndpoints model={model} onFocus={onFocus} />
+        </Paper>
+        {/* The previous picture stays up while the next one loads: it is dimmed and announced as busy. */}
+        <Box pos="relative" aria-busy={stale} style={{ flex: 1, minWidth: 0, opacity: stale ? 0.5 : 1 }}>
+          {stale && (
+            <Box pos="absolute" top={8} left={0} right={0} style={{ zIndex: 5, pointerEvents: "none" }}>
+              <LoadingBlock py={0} size="xs" />
+            </Box>
+          )}
+          <LineageCanvas model={model} view={view} onSelect={onSelect} actions={actions} panel={panel} />
+        </Box>
+      </Flex>
+      <LineageFlowList model={model} labels={labels} onSelect={(flow) => onSelect({ kind: "flow", flow })} />
+    </Stack>
+  );
+}
+
+/**
+ * Which tables show all of their columns. A picked column behind a "more" row (one an address brought, one picked in a panel, one a
+ * new answer pushed there) opens its table: derived while rendering, at the moment it comes to be behind, so that "Show fewer"
+ * stays as it was chosen. A column that is on screen changes no height, and a table that is open already no layout.
+ */
+function useExpandedRows(model: LineageModel | null, columnId: number | null) {
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set<number>());
+  const [seen, setSeen] = useState<{ columnId: number | null; behind: boolean }>({ columnId: null, behind: false });
+  if (model) {
+    const found = columnId === null ? undefined : model.columns.get(columnId);
+    const columns = found ? (model.tables.get(found.tableId)?.columns ?? []) : [];
+    const behind = model.detail && columns.findIndex((column) => column.id === columnId) >= LINEAGE_ROWS;
+    if (seen.columnId !== columnId || seen.behind !== behind) {
+      setSeen({ columnId, behind });
+      if (behind && found) {
+        setExpanded((current) => (current.has(found.tableId) ? current : new Set(current).add(found.tableId)));
+      }
+    }
+  }
+  const toggleRows = (tableId: number) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (!next.delete(tableId)) next.add(tableId);
+      return next;
+    });
+  return { expanded, toggleRows };
+}
+
+/** The focus is nowhere: what had it has left the page. */
+const focusIsLost = () => document.activeElement === document.body || !document.activeElement?.isConnected;
+
+/**
+ * The panel's selection. It goes when the answer no longer holds it. The panel hands the focus back to the control used last: the
+ * one that had it when something was chosen from outside the panel.
+ */
+function useLineageSelection(model: LineageModel | null) {
+  const [selection, setSelection] = useState<LineageSelection | null>(null);
+  const opener = useReturnFocus();
+  const main = () => document.getElementById("main-content");
+  const [vanished, setVanished] = useState(0);
+  if (selection && model && !holdsSelection(model, selection)) {
+    setSelection(null);
+    setVanished(vanished + 1);
+  }
+  useEffect(() => {
+    // The panel left on its own, maybe with the focus in it.
+    if (vanished > 0 && focusIsLost()) opener.restore(main);
+    // The opener is a new object at every render; what decides is that a selection vanished.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vanished]);
+  const select = (next: LineageSelection | null) => {
+    // A press on the canvas leaves the focus on the body: the control used before stays the one to return to.
+    if (next !== null && !focusIsLost() && !document.activeElement?.closest("[data-lineage-panel]")) opener.remember();
+    setSelection(next);
+  };
+  const close = () => {
+    setSelection(null);
+    opener.restore(main);
+  };
+  /** For a change of the question, after which what was chosen is no longer what is looked at. */
+  const forget = () => setSelection(null);
+  return { selection, select, close, forget };
+}
+
+/**
+ * A button that takes itself off the page (by clearing what it was there for) would leave the keyboard on the body. `keep` is
+ * called as it is pressed; once it has gone, the focus goes to [anchor].
+ */
+function useFocusAfterRemoval(anchor: RefObject<HTMLElement | null>) {
+  const pressed = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (!pressed.current || pressed.current.isConnected) return;
+    pressed.current = null;
+    if (focusIsLost()) anchor.current?.focus();
+  });
+  return () => {
+    if (!focusIsLost()) pressed.current = document.activeElement;
+  };
+}
+
+export default function Lineage() {
+  const { t } = useTranslation();
+  // The database is the filter; the focus, the steps and the picked column are the view's own state, all in the address.
+  const filterState = useViewFilters(SETTINGS_KEY, LINEAGE_FIELDS);
+  const { applied: view, set, drop } = filterState;
+  const { databaseId, columnId, upstream, downstream } = view;
+  const focusId = view.focusId ?? undefined;
+  const params: LineageParams =
+    focusId === undefined ? { databaseId: databaseId ?? undefined } : { focusId, upstream, downstream };
+  const lineage = useQuery({
+    // Under `graph`, so that imports, link changes and decisions refresh it.
+    queryKey: ["graph", "lineage", params],
+    queryFn: () => getLineage(params),
+    placeholderData: keepPreviousData,
+  });
+  const data = lineage.data;
+  const stale = lineage.isPlaceholderData;
+  const model = useMemo(() => (data ? toLineageModel(data) : null), [data]);
+  const labels = useMemo(() => (model ? tableLabels(model) : new Map<number, string>()), [model]);
+  const path = useMemo(() => (model && columnId !== null ? columnPath(model, columnId) : null), [model, columnId]);
+
+  const { databases } = useDatabaseSchemaOptions(databaseId);
+  // A database that the catalog no longer has, remembered or from an address, is no filter: nobody could see or undo it.
+  useDropGoneChoice(databaseId, null, () => drop({ databaseId: null }));
+
+  const narrowed = useAskedWithFilter(params.databaseId !== undefined, stale);
+  const { expanded, toggleRows } = useExpandedRows(model, columnId);
+  const { selection, select, close, forget } = useLineageSelection(model);
+  const controls = useRef<HTMLDivElement>(null);
+  const keep = useFocusAfterRemoval(controls);
+  const pickColumn = (id: number) => set({ columnId: id === columnId ? null : id });
+  // Another focus is another question, so the picked column goes; the button of the path's own line keeps it.
+  const focusOn = (tableId: number) => {
+    set({ focusId: tableId, columnId: null });
+    forget();
+  };
+  const clearFocus = () => {
+    keep();
+    set({ focusId: null });
+    forget();
+  };
+  const clearPath = () => {
+    keep();
+    set({ columnId: null });
+  };
+  const setSteps = (side: LineageSide, steps: number) => set({ [side]: steps });
+
+  const focusTableId = data && !stale ? (data.focusId ?? undefined) : focusId;
+  const focusTable = focusTableId === undefined ? undefined : model?.tables.get(focusTableId);
+  const focusName = focusTable ? labels.get(focusTable.id) : focusId;
+  const done = (side: LineageSide) => model !== null && !stale && !sideHasMore(model, side);
+
+  let content: ReactNode = null;
+  if (lineage.isLoading) content = <LoadingBlock />;
+  else if (model && !lineage.isError) {
+    const tableSelected = selection?.kind === "table" ? selection.tableId : null;
+    content = (
+      <LineageBody
+        model={model}
+        labels={labels}
+        narrowed={narrowed}
+        stale={stale}
+        onFocus={(tableId) => {
+          // The entry may not be in the lists of the answer that follows.
+          keep();
+          focusOn(tableId);
+        }}
+        onSelect={select}
+        view={{ expanded, path, selection }}
+        actions={{
+          onSelectTable: (tableId) => select({ kind: "table", tableId }),
+          onPickColumn: pickColumn,
+          onToggleRows: toggleRows,
+        }}
+        panel={(floating) =>
+          selection && (
+            <LineagePanel
+              model={model}
+              labels={labels}
+              selection={selection}
+              floating={floating}
+              onSelect={select}
+              onClose={close}
+              actions={{
+                pickedColumn: columnId,
+                expanded: tableSelected !== null && expanded.has(tableSelected),
+                onPickColumn: pickColumn,
+                onToggleRows: () => tableSelected !== null && toggleRows(tableSelected),
+                // The button that was pressed goes with the panel, so the focus is handed back as on closing.
+                onFocus: () => {
+                  if (tableSelected === null) return;
+                  close();
+                  set({ focusId: tableSelected, columnId: null });
+                },
+              }}
+            />
+          )
+        }
+      />
+    );
+  }
+
+  return (
+    <Stack gap="sm">
+      <PageHeader title={t("lineage.title")} description={t("lineage.description")} />
+      <FilterPanel activeFilterCount={filterState.activeCount} storageKey={SETTINGS_KEY} link={filterState.link}>
+        <Select
+          label={t("catalog.kind.DATABASE")}
+          placeholder={t("common.state.any")}
+          data={(databases.data?.items ?? []).map((d) => ({ value: String(d.id), label: d.name }))}
+          value={databaseId === null ? null : String(databaseId)}
+          onChange={(value) => set({ databaseId: value === null ? null : Number(value) })}
+          searchable
+          clearable
+        />
+        {focusId !== undefined && (
+          <Text size="xs" c="dimmed">
+            {t("lineage.filtersIgnored")}
+          </Text>
+        )}
+      </FilterPanel>
+      {/* Takes the keyboard when a button near it has taken itself away. */}
+      <Group gap="md" align="center" ref={controls} tabIndex={-1}>
+        {focusId !== undefined && (
+          <>
+            <Badge
+              size="lg"
+              variant="light"
+              color="gray"
+              tt="none"
+              rightSection={<CloseButton size="xs" aria-label={t("graph.focus.clear")} onClick={clearFocus} />}
+            >
+              {t("graph.focus.chip", { name: focusName })}
+            </Badge>
+            <Steps side="upstream" steps={upstream} done={done("upstream")} onChange={(steps) => setSteps("upstream", steps)} />
+            <Steps side="downstream" steps={downstream} done={done("downstream")} onChange={(steps) => setSteps("downstream", steps)} />
+          </>
+        )}
+        <Group gap={6} wrap="nowrap">
+          <LinkLineSample kind="DERIVED_FROM" />
+          <Text size="xs">{t("lineage.legend")}</Text>
+        </Group>
+      </Group>
+
+      <LineageAlerts model={model} error={lineage.error} focused={focusId !== undefined} onClearFocus={clearFocus} />
+      <PathStatus
+        model={model}
+        labels={labels}
+        path={path}
+        steps={{ upstream, downstream }}
+        onSteps={(side, steps) => {
+          keep();
+          setSteps(side, steps);
+        }}
+        onFocusTable={(tableId) => {
+          keep();
+          set({ focusId: tableId });
+        }}
+        onClear={clearPath}
+      />
+      {columnId !== null && model && !stale && !path && (
+        <Alert color="orange" variant="light" title={t("lineage.path.notShownTitle")}>
+          <Stack gap="xs" align="flex-start">
+            <Text size="sm">{t("lineage.path.notShown")}</Text>
+            <Button size="xs" variant="default" onClick={clearPath}>
+              {t("lineage.path.clear")}
+            </Button>
+          </Stack>
+        </Alert>
+      )}
+      {content}
+    </Stack>
+  );
+}

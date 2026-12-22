@@ -9,6 +9,7 @@
     "tables": "Tables",
     "columns": "Columns",
     "graph": "Graph",
+    "lineage": "Lineage",
     "query": "Query",
     "duplicates": "Duplicates",
     "suggestions": "Suggestions",

@@ -30,7 +30,7 @@ export const LINK_STYLE: Record<LinkKind, { stroke: string; dash?: string; arrow
 };
 
 type BoundaryKind = "database" | "schema" | "table";
-type Boundary = { key: string; kind: BoundaryKind; label: string };
+export type Boundary = { key: string; kind: BoundaryKind; label: string };
 
 /** Innermost first: a frame has to know the size of those inside it. */
 const BOUNDARY_KINDS: ReadonlyArray<BoundaryKind> = ["table", "schema", "database"];
@@ -144,7 +144,7 @@ export function toFlowEdges(graph: Graph): Edge[] {
 
 export type GraphFrame = Boundary & Rect;
 
-type Rect = { x: number; y: number; width: number; height: number };
+export type Rect = { x: number; y: number; width: number; height: number };
 
 function union(rects: ReadonlyArray<Rect>): Rect {
   const left = Math.min(...rects.map((r) => r.x));
@@ -158,16 +158,14 @@ function union(rects: ReadonlyArray<Rect>): Rect {
 const FRAME_SIDE = 16;
 const FRAME_TOP = 32;
 
-/** The labelled boundaries drawn behind the nodes: the databases, their schemas and, around columns, the tables. */
-export function boundaryFrames(graph: Graph, positions: GraphPositions): GraphFrame[] {
+/** The labelled frames around boxes, each with its own rectangle and what it sits in (innermost first): outermost first, so a frame paints over the one around it. */
+export function framesAround(boxes: ReadonlyArray<{ rect: Rect; boundaries: ReadonlyArray<Boundary> }>): GraphFrame[] {
   const open = new Map<string, { boundary: Boundary; parent: string | undefined; inside: Rect[] }>();
-  for (const node of graph.nodes) {
-    const boundaries = boundariesOf(node, graph.level);
+  for (const { rect, boundaries } of boxes) {
     boundaries.forEach((boundary, index) => {
       if (!open.has(boundary.key)) open.set(boundary.key, { boundary, parent: boundaries[index + 1]?.key, inside: [] });
     });
-    const at = positions[String(node.id)] ?? { x: 0, y: 0 };
-    open.get(boundaries[0].key)?.inside.push({ ...at, width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT });
+    if (boundaries.length > 0) open.get(boundaries[0].key)?.inside.push(rect);
   }
   const frames: GraphFrame[] = [];
   for (const kind of BOUNDARY_KINDS) {
@@ -184,10 +182,19 @@ export function boundaryFrames(graph: Graph, positions: GraphPositions): GraphFr
       if (parent !== undefined) open.get(parent)?.inside.push(frame);
       layer.push({ ...boundary, ...frame });
     }
-    // Outermost first, so a frame paints over the one around it.
     frames.unshift(...layer);
   }
   return frames;
+}
+
+/** The labelled boundaries drawn behind the nodes: the databases, their schemas and, around columns, the tables. */
+export function boundaryFrames(graph: Graph, positions: GraphPositions): GraphFrame[] {
+  return framesAround(
+    graph.nodes.map((node) => ({
+      rect: { ...(positions[String(node.id)] ?? { x: 0, y: 0 }), width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT },
+      boundaries: boundariesOf(node, graph.level),
+    })),
+  );
 }
 
 /** The whole picture: every node is in a frame, so the frames say it all. */

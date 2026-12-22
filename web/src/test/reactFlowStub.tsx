@@ -23,7 +23,10 @@ type StubEdge = {
   target: string;
   label?: unknown;
   type?: string;
-  style?: { strokeDasharray?: unknown };
+  className?: string;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+  style?: { strokeDasharray?: unknown; opacity?: unknown };
   markerEnd?: unknown;
   data?: unknown;
   zIndex?: number;
@@ -98,6 +101,11 @@ export function ReactFlow({
           key={edge.id}
           // A suggested line is told apart by its id (kind, action and ends); a confirmed one by its ends.
           data-testid={edge.type === "suggested" ? edge.id : `edge:${edge.source}>${edge.target}`}
+          data-edge-id={edge.id}
+          data-source-handle={edge.sourceHandle ?? ""}
+          data-target-handle={edge.targetHandle ?? ""}
+          data-class={edge.className ?? ""}
+          data-opacity={String(edge.style?.opacity ?? "")}
           data-dash={String(edge.style?.strokeDasharray ?? "")}
           data-arrow={String(edge.markerEnd !== undefined)}
           data-z={String(edge.zIndex ?? 0)}

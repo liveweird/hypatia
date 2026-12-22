@@ -7,10 +7,12 @@ import Columns from "./Columns";
 import Duplicates from "./Duplicates";
 import Explorer from "./Explorer";
 import Graph from "./Graph";
+import Lineage from "./Lineage";
 import Tables from "./Tables";
 import { asset, ownerEntry, page } from "../test/assetFixtures";
 import { classification, database } from "../test/databaseFixtures";
 import { assetDetail, graph } from "../test/graphFixtures";
+import { shopLineage } from "../test/lineageFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 
 vi.mock("@xyflow/react", () => import("../test/reactFlowStub"));
@@ -35,6 +37,7 @@ function serve(extra: MockRoute[] = []) {
     { match: "/api/v1/owners", respond: { status: 200, body: { items: [ownerEntry()] } } },
     { match: "/api/v1/suggestions/counts", respond: { status: 200, body: { items: [] } } },
     { match: "/api/v1/graph", respond: () => jsonResponse(200, graph()) },
+    { match: "/api/v1/lineage", respond: () => jsonResponse(200, shopLineage()) },
     { match: "/api/v1/duplicate-candidates", respond: () => jsonResponse(200, page([])) },
     { match: "/api/v1/search", respond: () => jsonResponse(200, page([])) },
   ]);
@@ -54,6 +57,7 @@ const ROUTES = [
   { path: "/columns", element: <Columns /> },
   { path: "/explorer", element: <Explorer /> },
   { path: "/graph", element: <Graph /> },
+  { path: "/lineage", element: <Lineage /> },
   { path: "/duplicates", element: <Duplicates /> },
 ];
 
@@ -429,6 +433,28 @@ describe("filters in the address", () => {
       expect(screen.queryByRole("note")).not.toBeInTheDocument();
       expect(router.state.location.search).toBe("?databaseId=2");
       expect(calls(fetchMock, "/api/v1/duplicate-candidates").at(-1)?.get("databaseId")).toBe("2");
+    });
+
+    test("the lineage screen's address says its database and its steps, and what is remembered is not overwritten by a link", async () => {
+      remember("lineage.filter.databaseId", 1);
+      remember("lineage.upstream", 5);
+      const write = vi.fn(async () => undefined);
+      const user = userEvent.setup();
+      clipboard(write);
+      const fetchMock = serve();
+      const { router } = renderWithRouter(ROUTES, { entries: ["/lineage?focusId=3&downstream=0&columnId=33"] });
+      await screen.findByRole("heading", { level: 2, name: "Lineage" });
+      // The focus and the column are not filters: the person's own database stays, and so does the number of steps the link is silent about.
+      await waitFor(() => expect(calls(fetchMock, "/api/v1/lineage").at(-1)?.get("upstream")).toBe("5"));
+      expect(calls(fetchMock, "/api/v1/lineage").at(-1)?.get("downstream")).toBe("0");
+      expect(calls(fetchMock, "/api/v1/lineage").at(-1)?.has("databaseId")).toBe(false);
+      await waitFor(() => expect(router.state.location.search).toBe("?databaseId=1&focusId=3&columnId=33&upstream=5&downstream=0"));
+      await user.click(screen.getByRole("button", { name: "Copy link" }));
+      expect(write).toHaveBeenCalledWith(`${window.location.origin}/lineage?databaseId=1&focusId=3&columnId=33&upstream=5&downstream=0`);
+      // A link that names a database shows it and leaves the remembered one alone.
+      await act(() => router.navigate("/lineage?databaseId=2"));
+      expect(stored("lineage.filter.databaseId")).toBe("1");
+      expect(stored("lineage.upstream")).toBe("5");
     });
 
     test("the graph keeps its focus and its query in the address beside the filters, and an old link still opens", async () => {

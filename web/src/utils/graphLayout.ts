@@ -73,7 +73,8 @@ export function layoutOptions(drawnNodes: number, showAll: boolean): LayoutOptio
  * and cluster keys only, never the page's node payloads.
  */
 export interface LayoutRequest {
-  nodes: { id: string; cluster?: string }[];
+  /** A node without a size of its own has the graph's fixed one ([GRAPH_NODE_WIDTH] by [GRAPH_NODE_HEIGHT]). */
+  nodes: { id: string; cluster?: string; width?: number; height?: number }[];
   edges: { sourceId: string; targetId: string }[];
   clusters?: { key: string; parent?: string }[];
   options?: LayoutOptions;
@@ -136,7 +137,7 @@ export function layoutPositions(request: LayoutRequest): GraphPositions {
     }
   }
   for (const n of request.nodes) {
-    g.setNode(n.id, { width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT });
+    g.setNode(n.id, { width: n.width ?? GRAPH_NODE_WIDTH, height: n.height ?? GRAPH_NODE_HEIGHT });
     if (grouped && n.cluster !== undefined) {
       const parentId = clusterNodeIds.get(n.cluster);
       if (parentId) g.setParent(n.id, parentId);
@@ -148,7 +149,7 @@ export function layoutPositions(request: LayoutRequest): GraphPositions {
   const positions: GraphPositions = {};
   for (const n of request.nodes) {
     const pos = g.node(n.id);
-    positions[n.id] = { x: pos.x - GRAPH_NODE_WIDTH / 2, y: pos.y - GRAPH_NODE_HEIGHT / 2 };
+    positions[n.id] = { x: pos.x - (n.width ?? GRAPH_NODE_WIDTH) / 2, y: pos.y - (n.height ?? GRAPH_NODE_HEIGHT) / 2 };
   }
   return positions;
 }

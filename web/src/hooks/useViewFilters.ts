@@ -163,7 +163,10 @@ export function useViewFilters<F extends FieldSet>(
     let rememberedNow = remembered;
     if (writes.length > 0) {
       writeRemembered(fields, settingsKey, next, writes);
-      rememberedNow = { ...remembered, ...Object.fromEntries(writes.map((key) => [key, next[key]])) } as Values<F>;
+      // Only what is stored is remembered. A value that is not (a focus, a picked column) would be applied again, from here, in the
+      // render before the new address is there, and written back into it.
+      const kept = writes.filter((key) => fields[key].stored !== null);
+      rememberedNow = { ...remembered, ...Object.fromEntries(kept.map((key) => [key, next[key]])) } as Values<F>;
       setRemembered(rememberedNow);
     }
     if (session.fromAddress && changesFilter) setSession((current) => ({ ...current, fromAddress: false, note: false }));

@@ -19,6 +19,7 @@ import {
   SCAN_MAX_KEYS,
   SCAN_MAX_SECONDS,
   INTEGRATION_CLIENT_NAME_MAX,
+  LINEAGE_MAX_DEPTH,
   LINK_NOTE_MAX,
   ORIGIN_NOTE_MAX,
   OWNER_CONTACT_MAX,
@@ -97,6 +98,11 @@ const LIMITS: ReadonlyArray<readonly [name: string, web: number, contractPaths: 
   ["SCAN_MAX_KEYS", SCAN_MAX_KEYS, [field("DatabaseConnectionRequest", "scanMaxKeys", "maximum")]],
   ["SCAN_MAX_SECONDS", SCAN_MAX_SECONDS, [field("DatabaseConnectionRequest", "scanMaxSeconds", "maximum")]],
   ["INTEGRATION_CLIENT_NAME_MAX", INTEGRATION_CLIENT_NAME_MAX, [field("IntegrationClientRequest", "name")]],
+  [
+    "LINEAGE_MAX_DEPTH",
+    LINEAGE_MAX_DEPTH,
+    ["paths./api/v1/lineage.get.parameters.name=upstream.schema.maximum", "paths./api/v1/lineage.get.parameters.name=downstream.schema.maximum"],
+  ],
 ];
 
 describe("the limits the web checks by hand", () => {
