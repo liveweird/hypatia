@@ -17,6 +17,22 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.13.0",
+    date: "2026-12-22",
+    en: `- **Certificate notices once.** When a mail server takes the notice about an expiring certificate but answers too late, Hypatia no longer sends it again with the next import. A notice that certainly did not leave is still tried again.
+- **MySQL and MariaDB hosts that TLS cannot name.** A host name with an underscore (or another form the driver cannot use in the TLS handshake) now gives a clear TLS error that says what to change, instead of a plain failure, and no connection is left open.
+- **Redis guesses stay guesses.** When a scan stops at its limit, only key patterns that an import from the server itself found keep their words; patterns entered from a document do not, so they cannot reveal whether such keys exist.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.`,
+    pl: `- **Powiadomienia o certyfikatach tylko raz.** Gdy serwer pocztowy przyjmuje powiadomienie o wygasającym certyfikacie, ale odpowiada za późno, Hypatia nie wysyła go już ponownie przy następnym imporcie. Powiadomienie, które na pewno nie wyszło, nadal jest ponawiane.
+- **Hosty MySQL i MariaDB, których TLS nie umie nazwać.** Nazwa hosta z podkreśleniem (lub w innej postaci, której sterownik nie może użyć w uzgadnianiu TLS) daje teraz jasny błąd TLS z informacją, co zmienić, zamiast zwykłego niepowodzenia, i żadne połączenie nie zostaje otwarte.
+- **Domysły w Redisie pozostają domysłami.** Gdy skanowanie zatrzyma się na limicie, słowa zachowują tylko wzorce kluczy znalezione przez import z samego serwera; wzorce wprowadzone z dokumentu ich nie zachowują, więc nie mogą zdradzić, czy takie klucze istnieją.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.`,
+  },
+  {
     version: "0.12.0",
     date: "2026-12-22",
     en: `- **Redis without a password.** You can now catalogue a Redis that has no password: switch on "This Redis has no password" in its connection. Nothing secret is sent, so it needs neither a checked certificate nor your permission to send a password to an unchecked server. A password field left empty still does not count; an edit never removes a stored password unless you switch this on, and removing one is recorded.

@@ -17,8 +17,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   needs `SCAN` on every primary and follows `MOVED`.
 - [new] **Field names of Redis streams.** Only hashes and RedisJSON documents have columns. A stream's field names need `XRANGE`, which
   returns values with them.
-- [next] **Redis: known words only from connection imports.** On a scan that stops early a word the catalog already has stays
-  literal; that should count only patterns a connection import made, not ones entered from a document, so guesses reveal nothing.
 - [new] **More connectors**: SQL Server, Oracle, MongoDB.
 - [new] **Column lineage of ClickHouse views.** They bring lineage between tables only: ClickHouse returns a view's query as it was
   typed, so reading its columns takes a real SQL parser.
@@ -28,10 +26,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   that was pasted and is the one presented could do without the check of the name.
 - [new] **A CA bundle for the deployment**, ported from Flow's `CaBundle.kt`, for an authority that many connections share. Today it is the
   trust store of the JVM, or the certificate pasted into each connection.
-- [next] **MySQL hosts with an underscore over TLS.** The driver cannot name such a host in the handshake, so the import ends as failed
-  without saying that TLS is the reason, and its socket stays open until the garbage collector finds it.
-- [next] **Import mails that can come twice.** A mail server that takes a mail and answers too late counts as a failure, so the notice about
-  a certificate goes out again with the next import. The mail about suggestions already tells the two apart (`Mailer.sendOnce`).
 - [next] **More versions in the tests.** MySQL is tested on 8.4 and MariaDB on 11.8 only.
 - [next] **A PostgreSQL server cannot fill the driver's type cache.** The guard should refuse a RowDescription with a non-text format or a
   type oid outside those the connector's selects return (pinned against a real PostgreSQL), so a hostile server cannot make the
