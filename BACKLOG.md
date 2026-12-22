@@ -30,11 +30,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   memory (256 MiB) when a second import holds what it read at the same time, and beside one flooded connection it is above the 216 MiB
   line though it survives (`security.md` "Heap layout"). Choose: imports take turns reading (`planning` before the read), more heap, or
   lower `SchemaLimits`.
-- [next] **Fewer round trips for view rules.** At `RULES_AT_ONCE` 3 they cost about three times as many; fetch short rules in larger
-  batches and only the long ones three at a time.
-
-## Metadata
-
 - [new] **Taking a decision back**: an agent withdraws its suggestion, a person reopens one that was rejected.
 - [new] **Who may approve.** Anybody who is signed in can; a right of its own would narrow it.
 - [new] **Limits for keys**: which databases a key may see and change, and another scope without a new key.

@@ -17,6 +17,18 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.15.0",
+    date: "2026-12-22",
+    en: `- **Faster imports of PostgreSQL databases with many views.** Hypatia now reads the definitions of views in a few large batches instead of three at a time: a database with 1,500 views is read in about a third of the time. Which columns of a view come from which tables is found exactly as before.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.`,
+    pl: `- **Szybsze importy baz PostgreSQL z wieloma widokami.** Hypatia czyta teraz definicje widoków w kilku dużych porcjach zamiast po trzy naraz: bazę z 1500 widokami czyta w mniej więcej jednej trzeciej dotychczasowego czasu. To, z których tabel pochodzą kolumny widoku, ustala dokładnie tak jak wcześniej.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.`,
+  },
+  {
     version: "0.14.0",
     date: "2026-12-22",
     en: `- **Safer against a hostile PostgreSQL server.** A server that only pretends to be PostgreSQL can no longer make Hypatia run out of memory, keep it busy for minutes, or leave names of its choosing in the database driver. Hypatia now reads every value itself and stops at the first answer that PostgreSQL would never give. A connection test or import of such a server ends with a new, clear message: "The server answered in a way PostgreSQL does not."
