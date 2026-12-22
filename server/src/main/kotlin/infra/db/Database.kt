@@ -17,6 +17,8 @@ import ch.nokillswit.catalog.DuplicateCandidateService
 import ch.nokillswit.catalog.DuplicateCandidateServiceKey
 import ch.nokillswit.catalog.GraphService
 import ch.nokillswit.catalog.GraphServiceKey
+import ch.nokillswit.catalog.LineageService
+import ch.nokillswit.catalog.LineageServiceKey
 import ch.nokillswit.catalog.LinkService
 import ch.nokillswit.catalog.LinkServiceKey
 import ch.nokillswit.catalog.ToadieReferenceService
@@ -337,6 +339,7 @@ private fun Application.publishCatalog(database: R2dbcDatabase) {
     attributes.put(QueryServiceKey, queries)
     attributes.put(SavedQueryServiceKey, SavedQueryService(database))
     attributes.put(GraphServiceKey, GraphService(database, queries))
+    attributes.put(LineageServiceKey, LineageService(database))
     attributes.put(SuggestionServiceKey, SuggestionService(database))
     attributes.put(SyncServiceKey, sync)
 }

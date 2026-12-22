@@ -9,6 +9,7 @@ import ch.nokillswit.catalog.DatabasePage
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.GraphResponse
 import ch.nokillswit.catalog.KeyKind
+import ch.nokillswit.catalog.LineageResponse
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.OverviewResponse
 import ch.nokillswit.catalog.TableType
@@ -133,6 +134,17 @@ class DamagedRowTest {
         // The graph around an asset that is there, and around one that is not.
         assertEquals(listOf(s.goodAmount.id), client.graph("level=COLUMN&focusId=${s.goodAmount.id}&depth=3").nodes.map { it.id })
         assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/graph?level=TABLE&focusId=${s.badOrders.id}").status)
+
+        // Lineage leaves it out too: no flow into the database, and nothing counted.
+        val lineage = client.ok("/api/v1/lineage?focusId=${s.goodAmount.id}").body<LineageResponse>()
+        assertEquals(listOf(Triple(s.goodAmount.tableId, 0, 0)), lineage.tables.map { Triple(it.id, it.derivedFrom, it.feeds) })
+        assertTrue(lineage.flows.isEmpty() && lineage.links.isEmpty())
+        assertEquals(1, lineage.total, "the walk does not reach into the damaged database")
+        assertFalse(lineage.truncated)
+        // The healthy database's only lineage crosses into the damaged one, so its overview has nothing to say.
+        val overview = client.ok("/api/v1/lineage?databaseId=${s.good.id}").body<LineageResponse>()
+        assertEquals(LineageResponse(null, emptyList(), emptyList(), emptyList(), 0, truncated = false, linksTruncated = false), overview)
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/lineage?focusId=${s.badOrders.id}").status)
 
         // The overview counts what is there.
         val after = client.overview()

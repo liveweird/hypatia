@@ -1,0 +1,562 @@
+package ch.nokillswit
+
+import ch.nokillswit.catalog.AssetResponse
+import ch.nokillswit.catalog.DatabaseEngine
+import ch.nokillswit.catalog.DatabaseResponse
+import ch.nokillswit.catalog.LineageLimits
+import ch.nokillswit.catalog.LineageResponse
+import ch.nokillswit.catalog.LineageSelection
+import ch.nokillswit.catalog.LineageService
+import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.LinkProvenance
+import ch.nokillswit.catalog.LinkTransformation
+import ch.nokillswit.catalog.MAX_LINEAGE_TABLES
+import ch.nokillswit.catalog.TableType
+import ch.nokillswit.catalog.lineageWalk
+import ch.nokillswit.connectors.ColumnSource
+import ch.nokillswit.connectors.TableName
+import ch.nokillswit.connectors.TableSnapshot
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.id
+import ch.nokillswit.users.UserRole
+import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.request.get
+import io.ktor.client.request.parameter
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.testing.ApplicationTestBuilder
+import io.ktor.server.testing.testApplication
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** A flow as the tests state it, by the names of its tables: how many links between the tables, and between their columns. */
+private data class Flow(val from: String, val to: String, val tableLinks: Int = 0, val columnLinks: Int = 0)
+
+/** A link as the tests state it, by the names of its ends, from the source of the data to the result. */
+private data class Told(
+    val from: String,
+    val to: String,
+    val transformation: LinkTransformation? = null,
+    val provenance: LinkProvenance = LinkProvenance.USER,
+)
+
+/** What an answer promises about itself, whatever was asked. */
+private fun LineageResponse.assertSound() {
+    val tableIds = tables.map { it.id }.toSet()
+    assertEquals(tables.size, tableIds.size, "a table is told once")
+    val columns = tables.flatMap { table -> table.columns.map { it.id to table.id } }.toMap()
+    val pairs = flows.map { it.fromId to it.toId }.toSet()
+    assertEquals(flows.size, pairs.size, "one flow per pair of tables")
+    assertTrue(flows.all { it.fromId in tableIds && it.toId in tableIds }, "both ends of a flow are tables of the answer: $flows")
+    links.forEach { link ->
+        assertTrue((link.fromTableId to link.toTableId) in pairs, "the pair of a link is a flow: $link")
+        listOf(link.fromId to link.fromTableId, link.toId to link.toTableId).forEach { (end, table) ->
+            assertTrue(if (end == table) table in tableIds else columns[end] == table, "an end of a link is told: $link")
+        }
+    }
+    val ends = links.flatMap { listOf(it.fromId, it.toId) }.toSet()
+    assertTrue(columns.keys.all { it in ends }, "a column is listed only where a link ends")
+    assertTrue(total >= tables.size)
+}
+
+/**
+ * The flow of data between tables: which tables an overview or a focus lets through, which flows and links join them, told from
+ * the source of the data to the result, and what the answer is cut to. The dense catalog (`DenseCatalog.kt`) is the picture;
+ * fixtures of the tests' own cover what it has none of.
+ */
+class LineageTest {
+
+    private val customers = "@D.public.customers"
+    private val orders = "@D.public.orders"
+    private val emails = "@D.public.customer_emails"
+    private val dim = "@W.dw.dim_customer"
+    private val facts = "@W.dw.fact_orders"
+
+    private val toEmails = Flow(customers, emails, tableLinks = 1)
+    private val toDim = Flow(customers, dim, columnLinks = 2)
+    private val toFacts = Flow(dim, facts, columnLinks = 1)
+    private val ordersToFacts = Flow(orders, facts, tableLinks = 1)
+
+    private suspend fun ApplicationTestBuilder.admin(): HttpClient = seededClient("lineage", UserRole.ADMIN)
+
+    private suspend fun ApplicationTestBuilder.catalog(): Pair<HttpClient, DenseCatalog> {
+        val client = admin()
+        return client to DenseCatalog.ensure(client)
+    }
+
+    private suspend fun HttpClient.lineageResponse(vararg parameters: Pair<String, Any>): HttpResponse =
+        get("/api/v1/lineage") { parameters.forEach { (name, value) -> parameter(name, value) } }
+
+    private suspend fun HttpClient.lineage(vararg parameters: Pair<String, Any>): LineageResponse {
+        val response = lineageResponse(*parameters)
+        assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+        return response.body<LineageResponse>().also { it.assertSound() }
+    }
+
+    private fun LineageResponse.tablePaths(catalog: DenseCatalog) = tables.map { catalog.pathOf(it.id) }
+
+    private fun LineageResponse.flowSet(catalog: DenseCatalog) =
+        flows.map { Flow(catalog.pathOf(it.fromId), catalog.pathOf(it.toId), it.tableLinks, it.columnLinks) }.toSet()
+
+    private fun LineageResponse.linkSet(catalog: DenseCatalog) =
+        links.map { Told(catalog.pathOf(it.fromId), catalog.pathOf(it.toId), it.transformation, it.provenance) }.toSet()
+
+    private fun LineageResponse.table(id: UInt) = tables.single { it.id == id }
+
+    /** A table's counts: how many tables it is derived from, and how many it feeds. */
+    private fun LineageResponse.counts(id: UInt) = table(id).let { it.derivedFrom to it.feeds }
+
+    /** The columns of a table by name, each with how many columns it is derived from and how many it feeds. */
+    private fun LineageResponse.columns(id: UInt) = table(id).columns.map { Triple(it.name, it.derivedFrom, it.feeds) }
+
+    // --- The overview ----------------------------------------------------------------------------------------------------------
+
+    @Test
+    fun `the overview of a database names tables, flows and links from the source of the data to the result`() = testApplication {
+        usePostgresTestcontainer()
+        val (client, catalog) = catalog()
+        val answer = client.lineage("databaseId" to catalog.databaseIds.second)
+
+        assertNull(answer.focusId)
+        assertEquals(setOf(customers, orders, dim, facts), answer.tablePaths(catalog).toSet(), "a table without lineage is not there")
+        assertEquals(4, answer.total)
+        assertFalse(answer.truncated)
+        assertFalse(answer.linksTruncated)
+        assertEquals(setOf(toDim, toFacts, ordersToFacts), answer.flowSet(catalog))
+        assertEquals(
+            answer.flows.map { it.fromId to it.toId },
+            answer.flows.map { it.fromId to it.toId }.sortedWith(compareBy({ it.first }, { it.second })),
+        )
+        assertEquals(
+            setOf(
+                Told("$customers.id", "$dim.customer_id", LinkTransformation.COPY),
+                Told("$customers.email", "$dim.email", LinkTransformation.TRANSFORMED),
+                Told("$dim.customer_id", "$facts.customer_id", LinkTransformation.COPY),
+                Told(orders, facts, LinkTransformation.AGGREGATED),
+            ),
+            answer.linkSet(catalog),
+        )
+        // The most flows first: the two tables of the warehouse have two each, their sources one.
+        val byFlows = listOf(dim, facts).map(catalog::id).sorted() + listOf(customers, orders).map(catalog::id).sorted()
+        assertEquals(byFlows, answer.tables.map { it.id })
+
+        val table = answer.table(catalog.id(customers))
+        assertEquals("customers", table.name)
+        assertEquals(TableType.TABLE, table.tableType)
+        assertEquals(catalog.databaseIds.first, table.databaseId)
+        assertEquals(catalog.d, table.databaseName)
+        assertEquals(DatabaseEngine.POSTGRESQL, table.engine)
+        assertEquals(catalog.id("@D.public"), table.schemaId)
+        assertEquals("public", table.schemaName)
+        assertEquals(listOf("id", "email"), table.columns.map { it.name }, "the columns in lineage, in the order of the table")
+        assertEquals(listOf("bigint", "character varying(255)"), table.columns.map { it.dataType })
+        assertEquals(listOf(Triple("id", 0, 1), Triple("email", 0, 1)), answer.columns(catalog.id(customers)))
+        assertEquals(listOf(Triple("customer_id", 1, 1), Triple("email", 1, 0)), answer.columns(catalog.id(dim)))
+        assertEquals(listOf(Triple("customer_id", 1, 0)), answer.columns(catalog.id(facts)))
+        assertEquals(emptyList(), answer.columns(catalog.id(orders)))
+    }
+
+    @Test
+    fun `starting and end points are told by the counts of the whole catalog`() = testApplication {
+        usePostgresTestcontainer()
+        val (client, catalog) = catalog()
+        val answer = client.lineage("databaseId" to catalog.databaseIds.first)
+        assertEquals(setOf(customers, orders, emails, dim, facts), answer.tablePaths(catalog).toSet())
+        assertEquals(setOf(toEmails, toDim, toFacts, ordersToFacts), answer.flowSet(catalog))
+        assertEquals(Told(customers, emails, provenance = LinkProvenance.DATABASE), answer.linkSet(catalog).single { it.to == emails })
+        assertEquals(0 to 2, answer.counts(catalog.id(customers)))
+        assertEquals(0 to 1, answer.counts(catalog.id(orders)))
+        assertEquals(1 to 0, answer.counts(catalog.id(emails)))
+        assertEquals(2 to 0, answer.counts(catalog.id(facts)))
+        assertEquals(1 to 1, answer.counts(catalog.id(dim)))
+        assertEquals(catalog.id(customers), answer.tables.first().id)
+    }
+
+    @Test
+    fun `a database brings the tables of the other databases its flows touch, and a focus ignores it`() = testApplication {
+        usePostgresTestcontainer()
+        val (client, catalog) = catalog()
+        val warehouse = client.lineage("databaseId" to catalog.databaseIds.second)
+        assertEquals(
+            setOf(catalog.databaseIds.first, catalog.databaseIds.second),
+            warehouse.tables.map { it.databaseId }.toSet(),
+        )
+        val focus = "focusId" to catalog.id(customers)
+        val around = client.lineage(focus)
+        assertEquals(around, client.lineage(focus, "databaseId" to catalog.databaseIds.second))
+        assertEquals(around, client.lineage(focus, "databaseId" to 999_999_999))
+        assertTrue(catalog.id(emails) in around.tables.map { it.id })
+    }
+
+    // --- A focus ---------------------------------------------------------------------------------------------------------------
+
+    @Test
+    fun `a focus walks each side by its own number of steps`() = testApplication {
+        usePostgresTestcontainer()
+        val (client, catalog) = catalog()
+        val focus = "focusId" to catalog.id(dim)
+        suspend fun walk(upstream: Int, downstream: Int) = client.lineage(focus, "upstream" to upstream, "downstream" to downstream)
+
+        val up = walk(1, 0)
+        assertEquals(catalog.id(dim), up.focusId)
+        assertEquals(listOf(dim, customers), up.tablePaths(catalog), "a sibling result of the source is not there")
+        assertEquals(setOf(toDim), up.flowSet(catalog))
+        assertEquals(2, up.total)
+
+        val down = walk(0, 1)
+        assertEquals(listOf(dim, facts), down.tablePaths(catalog), "nor is the other source of the result")
+        assertEquals(setOf(toFacts), down.flowSet(catalog))
+
+        val alone = walk(0, 0)
+        assertEquals(listOf(dim), alone.tablePaths(catalog))
+        assertEquals(1 to 1, alone.counts(catalog.id(dim)), "the counts are of the whole catalog")
+        assertEquals(emptyList(), alone.flows)
+        assertEquals(emptyList(), alone.links)
+        assertEquals(emptyList(), alone.table(catalog.id(dim)).columns)
+        assertFalse(alone.truncated)
+        assertFalse(alone.linksTruncated)
+
+        val both = walk(1, 1)
+        val neighbours = listOf(customers, facts).map(catalog::id).sorted()
+        assertEquals(listOf(catalog.id(dim)) + neighbours, both.tables.map { it.id }, "the focus first, then by distance and id")
+        assertEquals(setOf(toDim, toFacts), both.flowSet(catalog))
+        assertEquals(both, client.lineage(focus), "three steps each way by default, and nothing is further")
+        assertEquals(both, walk(10, 10))
+    }
+
+    @Test
+    fun `without a depth a focus walks three steps each way`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        // Four steps on each side of the middle table `t4`.
+        val names = (0..8).map { "t$it" }
+        val chain = client.fixture(*names.map { plain(it) }.toTypedArray())
+        names.zipWithNext().forEach { (source, result) -> client.derive(chain, result, source) }
+
+        val answer = client.lineage("focusId" to chain.id("t4"))
+        assertEquals((1..7).map { chain.id("t$it") }.toSet(), answer.tables.map { it.id }.toSet())
+        assertEquals(7, answer.total)
+        assertEquals((1..6).map { chain.id("t$it") to chain.id("t${it + 1}") }.toSet(), answer.flows.map { it.fromId to it.toId }.toSet())
+    }
+
+    @Test
+    fun `a focus that is a column answers for its table`() = testApplication {
+        usePostgresTestcontainer()
+        val (client, catalog) = catalog()
+        val ofColumn = client.lineage("focusId" to catalog.id("$dim.email"))
+        assertEquals(catalog.id(dim), ofColumn.focusId)
+        assertEquals(client.lineage("focusId" to catalog.id(dim)), ofColumn)
+    }
+
+    // --- Shapes ----------------------------------------------------------------------------------------------------------------
+
+    /** A database of its own, and its tables by name and columns by `table.column`. */
+    private class Fixture(val database: DatabaseResponse, private val assets: Map<String, AssetResponse>) {
+        fun id(path: String): UInt = checkNotNull(assets["s.$path"]) { "no asset $path" }.id
+    }
+
+    private suspend fun HttpClient.fixture(vararg tables: TableSnapshot): Fixture {
+        val database = addDatabase(uniqueDatabaseName("ln"))
+        importSchemas(database.id, schema("s", *tables))
+        return Fixture(database, assetsBelow(database.id))
+    }
+
+    private fun plain(name: String) = tbl(name, col("id", "bigint"), col("x", "bigint"))
+
+    /** [result] is derived from [source]: stored the other way round from how it is told. */
+    private suspend fun HttpClient.derive(fixture: Fixture, result: String, source: String) =
+        link(LinkKind.DERIVED_FROM, fixture.id(result), fixture.id(source))
+
+    @Test
+    fun `a cycle ends, and each of its tables is told once`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        val cycle = client.fixture(plain("a"), plain("b"))
+        client.derive(cycle, "b", "a")
+        client.derive(cycle, "a", "b")
+        for (steps in listOf(3, 10)) {
+            val answer = client.lineage("focusId" to cycle.id("a"), "upstream" to steps, "downstream" to steps)
+            assertEquals(listOf(cycle.id("a"), cycle.id("b")), answer.tables.map { it.id })
+            assertEquals(2, answer.total)
+            assertEquals(2, answer.flows.size)
+            assertEquals(2, answer.links.size)
+            assertEquals(1 to 1, answer.counts(cycle.id("a")))
+        }
+        val overview = client.lineage("databaseId" to cycle.database.id)
+        assertEquals(2, overview.tables.size)
+        assertEquals(2, overview.flows.size)
+    }
+
+    @Test
+    fun `a diamond gives each table once, at its nearest distance`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        val diamond = client.fixture(plain("a"), plain("b"), plain("c"), plain("d"))
+        listOf("b" to "a", "c" to "a", "d" to "b", "d" to "c").forEach { (result, source) -> client.derive(diamond, result, source) }
+        val middle = listOf(diamond.id("b"), diamond.id("c")).sorted()
+
+        val upstream = client.lineage("focusId" to diamond.id("d"))
+        assertEquals(listOf(diamond.id("d")) + middle + diamond.id("a"), upstream.tables.map { it.id })
+        assertEquals(4, upstream.total)
+        assertEquals(4, upstream.flows.size)
+
+        // A way of one step beside the way of two: the source is now as near as the middle.
+        client.derive(diamond, "d", "a")
+        val nearer = client.lineage("focusId" to diamond.id("d"), "upstream" to 1)
+        assertEquals(listOf(diamond.id("d")) + (middle + diamond.id("a")).sorted(), nearer.tables.map { it.id })
+        assertEquals(5, nearer.flows.size, "every flow between the tables shown, walked along or not")
+    }
+
+    @Test
+    fun `a flow inside one table is a flow of its own, and changes neither the counts nor the walk`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        val own = client.fixture(plain("t"))
+        client.derive(own, "t.x", "t.id")
+        val table = own.id("t")
+        for (answer in listOf(client.lineage("databaseId" to own.database.id), client.lineage("focusId" to own.id("t.x")))) {
+            assertEquals(listOf(table), answer.tables.map { it.id })
+            assertEquals(1, answer.total)
+            assertEquals(0 to 0, answer.counts(table))
+            assertEquals(listOf(Flow(table.toString(), table.toString(), columnLinks = 1)), answer.flows.map {
+                Flow(it.fromId.toString(), it.toId.toString(), it.tableLinks, it.columnLinks)
+            })
+            assertEquals(listOf(own.id("t.id") to own.id("t.x")), answer.links.map { it.fromId to it.toId })
+            assertEquals(listOf(Triple("id", 0, 1), Triple("x", 1, 0)), answer.columns(table))
+        }
+    }
+
+    @Test
+    fun `links between two tables and between their columns are one flow with both numbers`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        val fixture = client.fixture(plain("a"), plain("b"), plain("c"), plain("d"))
+        client.derive(fixture, "b", "a")
+        client.derive(fixture, "b.id", "a.id")
+        client.derive(fixture, "b.x", "a.x")
+        client.derive(fixture, "d", "c")
+        val answer = client.lineage("databaseId" to fixture.database.id)
+        val flows = answer.flows.associateBy { it.fromId to it.toId }
+        assertEquals(2, flows.size)
+        val mixed = flows.getValue(fixture.id("a") to fixture.id("b"))
+        assertEquals(1 to 2, mixed.tableLinks to mixed.columnLinks)
+        val tables = flows.getValue(fixture.id("c") to fixture.id("d"))
+        assertEquals(1 to 0, tables.tableLinks to tables.columnLinks)
+        assertEquals(emptyList(), answer.table(fixture.id("c")).columns)
+        assertEquals(emptyList(), answer.table(fixture.id("d")).columns)
+        assertEquals(4, answer.links.size)
+        assertFalse(answer.linksTruncated)
+        assertEquals(1 to 0, answer.counts(fixture.id("b")), "one other table, however many links")
+    }
+
+    @Test
+    fun `two stored links of one pair are two links of one flow`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        val source = tbl("a", col("id", "bigint"))
+        val fixture = client.fixture(source, tbl("b", col("id", "bigint")))
+        // The person first: what the database declares is refused to a person afterwards, an import adds its own beside theirs.
+        client.derive(fixture, "b.id", "a.id")
+        val declared = col("id", "bigint").copy(derivedFrom = listOf(ColumnSource(null, "a", "id", LinkTransformation.COPY)))
+        client.importSchemas(fixture.database.id, schema("s", source, tbl("b", declared)))
+
+        val answer = client.lineage("databaseId" to fixture.database.id)
+        assertEquals(listOf(2), answer.flows.map { it.columnLinks })
+        assertEquals(setOf(LinkProvenance.USER, LinkProvenance.DATABASE), answer.links.map { it.provenance }.toSet())
+        assertEquals(2, answer.links.size)
+        assertFalse(answer.linksTruncated)
+        assertEquals(listOf(Triple("id", 0, 1)), answer.columns(fixture.id("a")), "one column, however many links say so")
+        assertEquals(listOf(Triple("id", 1, 0)), answer.columns(fixture.id("b")))
+    }
+
+    @Test
+    fun `a source that leaves its database takes its flows, links and counts with it`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        fun view(name: String, source: String) =
+            tbl(name, col("id", "bigint"), type = TableType.VIEW, derivedFrom = listOf(TableName(table = source)))
+        // What a person said about the source stays stored when it goes (inactive): an import cannot declare a source it has not got.
+        val b = tbl("b", col("id", "bigint"))
+        val fixture = client.fixture(tbl("a", col("id", "bigint")), b, view("c", "b"))
+        client.derive(fixture, "b", "a")
+        client.derive(fixture, "b.id", "a.id")
+        val before = client.lineage("databaseId" to fixture.database.id)
+        assertEquals(3, before.tables.size)
+        assertEquals(1 to 1, before.counts(fixture.id("b")))
+
+        client.importSchemas(fixture.database.id, schema("s", b, view("c", "b")), complete = true)
+        val after = client.lineage("databaseId" to fixture.database.id)
+        assertEquals(setOf(fixture.id("b"), fixture.id("c")), after.tables.map { it.id }.toSet())
+        assertEquals(0 to 1, after.counts(fixture.id("b")))
+        assertEquals(emptyList(), after.table(fixture.id("b")).columns)
+        assertEquals(listOf(fixture.id("b") to fixture.id("c")), after.flows.map { it.fromId to it.toId })
+        assertEquals(1, after.links.size)
+        for (gone in listOf("a", "a.id")) {
+            assertEquals(HttpStatusCode.NotFound, client.lineageResponse("focusId" to fixture.id(gone)).status, gone)
+        }
+    }
+
+    // --- What is refused -------------------------------------------------------------------------------------------------------
+
+    @Test
+    fun `a focus that cannot be, or a depth out of range, is refused`() = testApplication {
+        usePostgresTestcontainer()
+        val (client, catalog) = catalog()
+        val focus = "focusId" to catalog.id(customers)
+        for (side in listOf("upstream", "downstream")) {
+            for (steps in listOf("11", "-1", "x", "1.5", "99999999999")) {
+                assertEquals(HttpStatusCode.BadRequest, client.lineageResponse(focus, side to steps).status, "$side $steps")
+                assertEquals(HttpStatusCode.BadRequest, client.lineageResponse(side to steps).status, "judged without a focus too")
+            }
+            assertEquals(HttpStatusCode.BadRequest, client.lineageResponse(focus, side to 1, side to 2).status, "$side twice")
+        }
+        for (bad in listOf("x", "-5")) {
+            assertEquals(HttpStatusCode.BadRequest, client.lineageResponse("focusId" to bad).status, "focusId $bad")
+            assertEquals(HttpStatusCode.BadRequest, client.lineageResponse("databaseId" to bad).status, "databaseId $bad")
+        }
+        assertEquals(HttpStatusCode.BadRequest, client.lineageResponse(focus, focus).status, "a repeated focus")
+        assertEquals(HttpStatusCode.BadRequest, client.lineageResponse("databaseId" to 1, "databaseId" to 2).status)
+        for (asset in listOf("@D", "@D.public")) {
+            val refused = client.lineageResponse("focusId" to catalog.id(asset))
+            assertEquals(HttpStatusCode.BadRequest, refused.status, asset)
+            assertTrue("focusId must be a table or a column" in refused.bodyAsText(), refused.bodyAsText())
+        }
+        assertEquals(HttpStatusCode.NotFound, client.lineageResponse("focusId" to 999_999_999).status)
+
+        val nothing = client.lineage("databaseId" to 999_999_999)
+        assertEquals(LineageResponse(null, emptyList(), emptyList(), emptyList(), 0, truncated = false, linksTruncated = false), nothing)
+    }
+
+    // --- The caps --------------------------------------------------------------------------------------------------------------
+
+    @Test
+    fun `an answer holds at most 500 tables, 2000 flows and 5000 links`() {
+        val limits = LineageLimits()
+        assertEquals(listOf(500, 2_000, 5_000), listOf(limits.tables, limits.flows, limits.links))
+    }
+
+    @Test
+    fun `past the cap of tables those with the most flows are kept, or the nearest to the focus`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        fun view(name: String, source: String) =
+            tbl(name, col("id", "bigint"), type = TableType.VIEW, derivedFrom = listOf(TableName(table = source)))
+        // `far` has the lowest id after the hub, and is two steps from it.
+        val views = (1..519).map { view("v%04d".format(it), "hub") }
+        val fixture = client.fixture(tbl("hub", col("id", "bigint")), view("far", "v0001"), *views.toTypedArray())
+        val hub = fixture.id("hub")
+
+        val overview = client.lineage("databaseId" to fixture.database.id)
+        assertEquals(MAX_LINEAGE_TABLES, overview.tables.size)
+        assertEquals(521, overview.total)
+        assertTrue(overview.truncated)
+        assertFalse(overview.linksTruncated)
+        assertEquals(listOf(hub, fixture.id("v0001")), overview.tables.take(2).map { it.id }, "the most flows first")
+        assertEquals(0 to 519, overview.counts(hub), "the counts are of the whole catalog")
+        assertEquals(MAX_LINEAGE_TABLES - 1, overview.flows.size)
+        assertEquals(MAX_LINEAGE_TABLES - 1, overview.links.size)
+
+        val around = client.lineage("focusId" to hub)
+        assertEquals(MAX_LINEAGE_TABLES, around.tables.size)
+        assertEquals(521, around.total)
+        assertTrue(around.truncated)
+        assertEquals(hub, around.tables.first().id)
+        assertFalse(fixture.id("far") in around.tables.map { it.id }, "the nearest are kept")
+    }
+
+    @Test
+    fun `past the caps of flows and links whole pairs are kept first, those of the focus before the rest`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        val chain = client.fixture(plain("a"), plain("b"), plain("c"), plain("d"))
+        for ((result, source) in listOf("b" to "a", "c" to "b")) {
+            client.derive(chain, "$result.id", "$source.id")
+            client.derive(chain, "$result.x", "$source.x")
+        }
+        client.derive(chain, "d", "c")
+        val a = chain.id("a")
+        val b = chain.id("b")
+        val c = chain.id("c")
+        val d = chain.id("d")
+
+        suspend fun answer(selection: LineageSelection, flows: Int = 2, links: Int = 3) =
+            LineageService(sharedDatabaseForTests(), LineageLimits(tables = 50, flows = flows, links = links))
+                .lineage(selection).also { it.assertSound() }
+
+        val overview = answer(LineageSelection.Everything(chain.database.id))
+        assertEquals(listOf(a to b, b to c), overview.flows.map { it.fromId to it.toId })
+        assertEquals(listOf(a to b, a to b, b to c), overview.links.map { it.fromTableId to it.toTableId })
+        assertTrue(overview.truncated, "a flow was left out")
+        assertTrue(overview.linksTruncated, "one link of the second flow is missing")
+        assertEquals(4, overview.total)
+        assertEquals(4, overview.tables.size)
+
+        val around = answer(LineageSelection.Around(d, upstream = 3, downstream = 3))
+        assertEquals(listOf(c to d, a to b), around.flows.map { it.fromId to it.toId })
+        assertEquals(listOf(c to d, a to b, a to b), around.links.map { it.fromTableId to it.toTableId })
+        assertTrue(around.truncated)
+        assertFalse(around.linksTruncated, "what is shown is whole")
+        assertEquals(listOf(d, c, b, a), around.tables.map { it.id })
+
+        val fewLinks = answer(LineageSelection.Everything(chain.database.id), flows = 10, links = 1)
+        assertFalse(fewLinks.truncated)
+        assertTrue(fewLinks.linksTruncated)
+        assertEquals(3, fewLinks.flows.size)
+        assertEquals(1, fewLinks.links.size)
+        assertEquals(listOf("id"), fewLinks.tables.single { it.id == a }.columns.map { it.name })
+    }
+
+    // --- The plan --------------------------------------------------------------------------------------------------------------
+
+    /**
+     * The walk must look its links up by table. A catalog of 2,000 tables in a chain is inserted, analyzed and ROLLED BACK in the
+     * same transaction, as `SearchIndexTest` does, with sequential scans off so that what is left is what an index can do.
+     */
+    @Test
+    fun `the walk reads the links through the indexes on the two tables of a link`() = testApplication {
+        usePostgresTestcontainer()
+        startApplication()
+        val database = sharedDatabaseForTests()
+        val databaseId = "(SELECT id FROM databases WHERE name = 'lineage-plan-test')"
+        val chain = "(SELECT id, row_number() OVER (ORDER BY id) AS n FROM assets WHERE kind = 'TABLE' AND database_id = $databaseId)"
+        val catalog = listOf(
+            "INSERT INTO databases (name, engine, schemas, created_by, created_at) " +
+                "SELECT 'lineage-plan-test', 'POSTGRESQL', '[]', min(id), 0 FROM users",
+            "INSERT INTO assets (kind, database_id, name, state_changed_at, created_at) SELECT 'DATABASE', id, name, 0, 0 " +
+                "FROM databases WHERE id = $databaseId",
+            "INSERT INTO assets (kind, database_id, parent_id, name, state_changed_at, created_at) " +
+                "SELECT 'SCHEMA', database_id, id, 'public', 0, 0 FROM assets WHERE kind = 'DATABASE' AND database_id = $databaseId",
+            "INSERT INTO assets (kind, database_id, parent_id, schema_id, name, state_changed_at, created_at, table_type) " +
+                "SELECT 'TABLE', s.database_id, s.id, s.id, 'table_' || g, 0, 0, 'BASE_TABLE' " +
+                "FROM assets s, generate_series(1, 2000) g WHERE s.kind = 'SCHEMA' AND s.database_id = $databaseId",
+            "INSERT INTO asset_links (kind, source_id, target_id, source_table_id, target_table_id, provenance, created_at) " +
+                "SELECT 'DERIVED_FROM', r.id, s.id, r.id, s.id, 'DATABASE', 0 FROM $chain s JOIN $chain r ON r.n = s.n + 1",
+            "ANALYZE assets",
+            "ANALYZE asset_links",
+        )
+        val plan = suspendTransaction(database) {
+            catalog.forEach { exec(it) }
+            exec("SET LOCAL enable_seqscan = off")
+            val start = SqlText("SELECT min(id) AS id FROM assets WHERE name = 'table_1000' AND database_id = $databaseId")
+                .rows { it.id("id") }.single()
+            val lines = SqlText("EXPLAIN ").add(lineageWalk(start, 3, 3, MAX_LINEAGE_TABLES))
+                .rows { it.get(0, String::class.java).orEmpty() }.joinToString("\n")
+            rollback()
+            lines
+        }
+        // relpages and reltuples are not transactional: what the rolled-back ANALYZE left is corrected for the next test.
+        suspendTransaction(database) {
+            exec("ANALYZE assets")
+            exec("ANALYZE asset_links")
+        }
+        for (index in listOf("idx_asset_links_source_table", "idx_asset_links_target_table")) {
+            assertTrue(index in plan, "$index is not in the plan:\n$plan")
+        }
+    }
+}

@@ -1023,6 +1023,45 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/lineage:
+    get:
+      tags: [catalog]
+      operationId: getLineage
+      summary: The flow of data between tables
+      description: |
+        Only `DERIVED_FROM` links that are in force, told as the data flows: `fromId` is a source, `toId` what is
+        derived from it (a link itself is stored the other way round: `LinkResponse.source` is the result).
+        Without `focusId`: every table that takes part in a flow; with `databaseId`, the tables of the flows that
+        touch that database. With `focusId`: that table, what it is derived from up to `upstream` steps and what it
+        feeds up to `downstream` steps; `databaseId` is then ignored.
+        Bounded: at most 500 tables (`truncated`, `total`; with a focus the nearest are kept, otherwise those with
+        the most flows), at most 2000 flows between them and at most 5000 links with their facts (`linksTruncated`).
+        A note is not here: `GET /api/v1/links/{id}`.
+      parameters:
+        - name: focusId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: A table, or a column, which stands for its table.
+        - name: upstream
+          in: query
+          schema: { type: integer, minimum: 0, maximum: 10, default: 3 }
+          description: With `focusId`, how many steps towards what the table is derived from.
+        - name: downstream
+          in: query
+          schema: { type: integer, minimum: 0, maximum: 10, default: 3 }
+          description: With `focusId`, how many steps towards what the table feeds.
+        - $ref: '#/components/parameters/DatabaseIdFilter'
+      responses:
+        '200':
+          description: The tables, the flows between them and the links behind the flows
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LineageResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/query:
     post:
       tags: [query]
@@ -3579,6 +3618,60 @@ components:
         edges: { type: array, items: { $ref: '#/components/schemas/GraphEdge' } }
         total: { type: integer, description: Nodes that matched before the cap. }
         truncated: { type: boolean }
+    LineageColumn:
+      type: object
+      required: [id, name, dataType, derivedFrom, feeds]
+      properties:
+        id: { type: integer, format: int32 }
+        name: { type: string }
+        dataType: { type: string, nullable: true }
+        derivedFrom: { type: integer, description: 'How many columns it is derived from, in the whole catalog, not only in this answer.' }
+        feeds: { type: integer, description: 'How many columns are derived from it, in the whole catalog.' }
+    LineageTable:
+      type: object
+      required: [id, name, tableType, databaseId, databaseName, engine, schemaId, schemaName, derivedFrom, feeds, columns]
+      properties:
+        id: { type: integer, format: int32 }
+        name: { type: string }
+        tableType: { $ref: '#/components/schemas/TableTypeOrNull' }
+        databaseId: { type: integer, format: int32 }
+        databaseName: { type: string }
+        engine: { $ref: '#/components/schemas/DatabaseEngine' }
+        schemaId: { type: integer, format: int32, nullable: true }
+        schemaName: { type: string, nullable: true }
+        derivedFrom: { type: integer, description: 'How many other tables it is derived from, in the whole catalog. 0 with `feeds` above 0: a starting point.' }
+        feeds: { type: integer, description: 'How many other tables are derived from it, in the whole catalog. 0 with `derivedFrom` above 0: an end point.' }
+        columns: { type: array, items: { $ref: '#/components/schemas/LineageColumn' }, description: 'Only the columns that are an end of one of `links`, in the order of the table.' }
+    LineageFlow:
+      type: object
+      required: [fromId, toId, tableLinks, columnLinks]
+      properties:
+        fromId: { type: integer, format: int32, description: The table the data comes from. }
+        toId: { type: integer, format: int32, description: 'The table derived from it; the same table when one of its columns feeds another.' }
+        tableLinks: { type: integer, description: Links between the two tables themselves. }
+        columnLinks: { type: integer, description: 'Links between their columns, whether or not they are among `links`.' }
+    LineageLink:
+      type: object
+      required: [id, fromId, toId, fromTableId, toTableId, transformation, provenance]
+      properties:
+        id: { type: integer, format: int32, description: 'The link; `GET /api/v1/links/{id}` has its note and who entered it.' }
+        fromId: { type: integer, format: int32, description: 'The source of the data, a table or a column (the `target` of the link).' }
+        toId: { type: integer, format: int32, description: 'What is derived from it (the `source` of the link).' }
+        fromTableId: { type: integer, format: int32, description: The table of `fromId`; itself for a table. }
+        toTableId: { type: integer, format: int32 }
+        transformation: { $ref: '#/components/schemas/LinkTransformationOrNull' }
+        provenance: { $ref: '#/components/schemas/LinkProvenance' }
+    LineageResponse:
+      type: object
+      required: [focusId, tables, flows, links, total, truncated, linksTruncated]
+      properties:
+        focusId: { type: integer, format: int32, nullable: true, description: 'The table in the middle (the table of a column that was asked for); null without a focus.' }
+        tables: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/LineageTable' } }
+        flows: { type: array, maxItems: 2000, items: { $ref: '#/components/schemas/LineageFlow' }, description: 'One per pair of tables, both among `tables`.' }
+        links: { type: array, maxItems: 5000, items: { $ref: '#/components/schemas/LineageLink' }, description: 'The links behind `flows`, whole pairs first: with a focus those of the focus, then the rest.' }
+        total: { type: integer, description: Tables found before the cap. }
+        truncated: { type: boolean, description: 'More tables than `tables` holds, or more flows between them than `flows` holds.' }
+        linksTruncated: { type: boolean, description: 'Some flow has links that are not in `links`.' }
     QueryRequest:
       type: object
       required: [query]

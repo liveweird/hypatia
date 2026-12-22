@@ -70,6 +70,7 @@ internal fun isCounted(route: String) =
 
 private val LABELLED_SUFFIXES = listOf(
     "/graph", "/overview", "/query", "/query/check", "/sync-runs", "/connection-test", "/schema-document", "/duplicate-candidates",
+    "/lineage",
 )
 
 /**

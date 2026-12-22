@@ -64,6 +64,18 @@ entered, both stay, because the person's may carry a note. A link to a REMOVED a
 linked. A column whose name or data type is longer than 600 bytes is never a candidate (the index behind the page cannot hold it; `persistence.md` "Search indexes (V21)"). A group is listed whole until each of its columns is linked to another one of it. Hypatia never compares values, so a candidate
 stays a question until somebody links it.
 
+**Lineage read** (`GET /api/v1/lineage`, `catalog/Lineage.kt`): the `DERIVED_FROM` links in force, told as the data flows, so the other
+way round from how they are stored: `fromId` is the source (a link's `target`), `toId` the result (its `source`). A *flow* is one pair of
+tables, with how many links join the two tables and how many their columns; a table whose own column feeds another is a flow with
+`fromId == toId`, which adds no step and no count to the table. Without a focus it answers every table that takes part in a flow, those
+with the most flows first; with `databaseId`, the tables of the flows that touch that database (and every flow between those). With
+`focusId` (a table, or a column, which stands for its table) it walks `upstream` steps towards the sources and `downstream` towards the
+results, each 0 to 10, 3 by default, each side in its own direction only, the nearest tables first; `databaseId` is then ignored. The
+counts of a table (other tables it is derived from and feeds) and of a column (columns) are of the whole catalog, not of the answer.
+Bounded: 500 tables (`total`, `truncated`), 2,000 flows, 5,000 links with their facts. Links come pair by pair, those of the focus
+first, so whole pairs come first and the last one kept may be partial (then `linksTruncated`). Left out: the other link kinds, inactive links, links into a damaged database, notes (`GET /api/v1/links/{id}`) and
+everything that only waits as a suggestion. What it costs is in `persistence.md` "A damaged row".
+
 ## Classifications
 
 A classification has a key (what queries and agents use), a name, a category (confidentiality, regulation, other) and a colour. They are
@@ -101,10 +113,10 @@ an owner (measured with 100,000 owned tables and 500,000 columns: under 0.1 s). 
 An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets` (descriptions, origins, classifications and owners), `add_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both, with less for a `write` key (below, and `integration-api.md` "Suggesting and applying"). A suggestion
 (`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, an owner (of a database, schema or table), one
 classification added or removed, or one link added or removed (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
-filters, effective classifications, the query language, the graph, the overview, duplicate candidates), so an unconfirmed fact never
+filters, effective classifications, the query language, the graph, the lineage read, the overview, duplicate candidates), so an unconfirmed fact never
 looks confirmed. There are TWO exceptions, both for people and neither for a key: the lists of tables and columns can be told
 which rows have something waiting, and how many, and are never told what (below, "Waiting suggestions in the lists"); and the graph can draw, behind a switch, the lines that waiting link suggestions make between the nodes on screen (below, "Suggested links on the graph"), told where they run, of what kind, add or remove, and how many, never what. `SuggestionSeparationTest` keeps the table out of all other code (part 1, source patterns) and asks every surface that shows the
-confirmed catalog (asset list, detail, query language, graph, overview, duplicate candidates, `search_assets`, `get_asset`) before and
+confirmed catalog (asset list, detail, query language, graph, lineage, overview, duplicate candidates, `search_assets`, `get_asset`) before and
 after a person approves (part 2, behaviour). A suggestion leaves no history and does not change the asset's revision.
 
 **Waiting suggestions in the lists** (`suggestions/SuggestionCounts.kt`). The Tables and Columns lists show a badge "n suggested" on a row
@@ -512,7 +524,7 @@ always two separate values, never one `blueprint/identifier` string.
 Somebody with a console can overwrite what Hypatia reads as a closed vocabulary. The catalog then answers as if the row were not there,
 and never fails (`.claude/docs/persistence.md` "A damaged row"):
 
-- A database whose engine or TLS mode is none of ours is left out of lists, searches, the graph, the query language, the overview and
+- A database whose engine or TLS mode is none of ours is left out of lists, searches, the graph, the lineage read, the query language, the overview and
   the MCP tools, with its assets; a link with one end in it is left out of the other end's links and counts. Its page is a `404`, a change
   a `409`, and deleting it works. What names one of its assets by id (a metadata edit, a bulk edit, a reference, a link, a forced
   approval) is a `404` (an approval of a suggestion about it is skipped as `ASSET_REMOVED`, and `force` does not pass it).

@@ -113,7 +113,13 @@ A closed vocabulary without a CHECK can be overwritten past the application, wit
   catalog without a damaged row. Measured on 200 000 assets and 10 000 links, a list, search, query, overview and graph cost what they did
   without them (within noise). Two shapes are tuned: a walk around one asset (`linkEndsSound(..., probed = true)`) asks about each link it
   visits, because the hashed form was rebuilt for every round of the walk; and the overview's `usage()` judges only what carries a
-  classification, because a test on the last join made PostgreSQL read every asset.
+  classification, because a test on the last join made PostgreSQL read every asset. The lineage read (`GET /api/v1/lineage`, whole
+  answer, median of three to five runs, 200,000 columns in 20,000 tables) walks and counts with the probed shape too. With 10,000 lineage links: the
+  overview 160 ms, a walk of depth 10 from the root of a tree 175 ms (500 tables). With 200,000 (one per column, a tree): the overview 270
+  to 295 ms, that walk 285 ms, a walk from a middle table 20 ms. With 95,000 in layers of five sources each: 130 and 65 ms. **The worst
+  case is a dense cyclic lineage** (200,000 links, every table from ten others anywhere): the overview 280 to 300 ms and a walk of depth
+  3 around a table 200 ms, but a walk of depth 10 4.6 to 5 s, under the 30 s statement timeout: `UNION` drops a repeated
+  `(table, depth)`, not a repeated table, so each table is visited again at every distance. No index changes that.
 - **A write** to a damaged database is refused with `409` (`DatabaseService.replace`); deleting it works. An import rewrites the
   structure it owns, and so mends a table type or a key kind it can read. A write that names an asset by id (metadata, bulk edits,
   references, a link by its id, a forced approval) finds none in a damaged database: `404`, as by its path, and a bulk edit that names

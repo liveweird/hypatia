@@ -52,7 +52,7 @@ or inherits it from its table, schema or database, or, for a table, through one 
 likewise through a table's columns; `owner` and `unowned` judge the owner in effect (`ownedBy()`: a column has its table's); `toadieReference` judges the references to Toadie in effect (`toadieReferenced()`: the asset's own and those above it, nothing below). Which of these facts exist and what they mean is in [catalog-model.md](catalog-model.md).
 
 Unpaged on purpose: `GET /api/v1/classifications` and `GET /api/v1/owners` (short curated registries, at most 100 and 500), `GET /api/v1/assets/{id}/links`, `GET /api/v1/assets/{id}/toadie-references` (at most 50 of its own and 50 from each level above: 150), `GET /api/v1/assets/{id}/duplicate-candidates` (at most 50), `GET /api/v1/graph`
-(at most `MAX_GRAPH_NODES` nodes, depth at most `MAX_GRAPH_DEPTH`, and a `truncated` flag), `GET /api/v1/overview`, `GET /api/v1/query/vocabulary`. A new unpaged list states
+(at most `MAX_GRAPH_NODES` nodes, depth at most `MAX_GRAPH_DEPTH`, and a `truncated` flag), `GET /api/v1/lineage` (at most `MAX_LINEAGE_TABLES` tables, `MAX_LINEAGE_FLOWS` flows and `MAX_LINEAGE_LINKS` links, depth at most `MAX_LINEAGE_DEPTH` each way, with `truncated` and `linksTruncated`), `GET /api/v1/overview`, `GET /api/v1/query/vocabulary`. A new unpaged list states
 its bound in the contract; an unbounded one is paged.
 
 `GET /api/v1/suggestions` reads its `condition` (`SUGGESTION_CONDITION` in `suggestions/SuggestionReads.kt`, the one definition a decision judges with too: [catalog-model.md](catalog-model.md) "Suggestions") only for the rows of the page, unless `condition` filters, when it is evaluated for every pending row.

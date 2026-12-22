@@ -51,7 +51,7 @@ answers a uniform `401` without a bearer.
 | `POST /api/v1/links`, `GET`/`PUT`/`DELETE …/links/{id}` | any user. A link imported from a database (`DATABASE` provenance) is `409` on change or delete: change it in the database and import again |
 | `POST /api/v1/query`, `…/query/check`, `GET …/query/vocabulary` | any user (read-only; see [query-language.md](query-language.md)) |
 | `/api/v1/saved-queries` | any user, per-user content as above: the list holds the caller's own queries plus everyone's PUBLIC ones; `PUT`/`DELETE` are creator-only; the name is unique per owner, case-insensitively (`409`) |
-| `GET /api/v1/graph`, `GET /api/v1/overview` | any user |
+| `GET /api/v1/graph`, `GET /api/v1/lineage`, `GET /api/v1/overview` | any user |
 | `GET /api/v1/suggestions` | any user: what an agent suggested is read like the catalog it is about. Every signed-in user therefore sees the key's name and id, the names of those who decided and their reasons; on purpose, as the history of an asset already names keys ("via an agent"). An integration key never reaches it (`authenticate` takes login tokens only) |
 | `POST /api/v1/graph/suggested-links` | any user, as `GET /graph`: where waiting link suggestions run between the nodes on screen, their kind, add or remove, and how many, never what (no text, note or key). A read sent as a POST. An integration key never reaches it |
 | `GET /api/v1/suggestions/counts` | any user, as the list it leads to: only how many wait about a table or column, never what. An integration key never reaches it |

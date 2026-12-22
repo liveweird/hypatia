@@ -59,6 +59,7 @@ ktor:
       - ch.nokillswit.catalog.ClassificationRoutesKt.configureClassificationRoutes
       - ch.nokillswit.catalog.OwnerRoutesKt.configureOwnerRoutes
       - ch.nokillswit.catalog.GraphRoutesKt.configureGraphRoutes
+      - ch.nokillswit.catalog.LineageRoutesKt.configureLineageRoutes
       - ch.nokillswit.query.QueryRoutesKt.configureQueryRoutes
       - ch.nokillswit.query.SavedQueryRoutesKt.configureSavedQueryRoutes
       - ch.nokillswit.suggestions.SuggestionRoutesKt.configureSuggestionRoutes

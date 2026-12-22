@@ -681,6 +681,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lineage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The flow of data between tables
+         * @description Only `DERIVED_FROM` links that are in force, told as the data flows: `fromId` is a source, `toId` what is
+         *     derived from it (a link itself is stored the other way round: `LinkResponse.source` is the result).
+         *     Without `focusId`: every table that takes part in a flow; with `databaseId`, the tables of the flows that
+         *     touch that database. With `focusId`: that table, what it is derived from up to `upstream` steps and what it
+         *     feeds up to `downstream` steps; `databaseId` is then ignored.
+         *     Bounded: at most 500 tables (`truncated`, `total`; with a focus the nearest are kept, otherwise those with
+         *     the most flows), at most 2000 flows between them and at most 5000 links with their facts (`linksTruncated`).
+         *     A note is not here: `GET /api/v1/links/{id}`.
+         */
+        get: operations["getLineage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/query": {
         parameters: {
             query?: never;
@@ -2648,6 +2675,95 @@ export interface components {
             /** @description Nodes that matched before the cap. */
             total: number;
             truncated: boolean;
+        };
+        LineageColumn: {
+            /** Format: int32 */
+            id: number;
+            name: string;
+            dataType: string | null;
+            /** @description How many columns it is derived from, in the whole catalog, not only in this answer. */
+            derivedFrom: number;
+            /** @description How many columns are derived from it, in the whole catalog. */
+            feeds: number;
+        };
+        LineageTable: {
+            /** Format: int32 */
+            id: number;
+            name: string;
+            tableType: components["schemas"]["TableTypeOrNull"];
+            /** Format: int32 */
+            databaseId: number;
+            databaseName: string;
+            engine: components["schemas"]["DatabaseEngine"];
+            /** Format: int32 */
+            schemaId: number | null;
+            schemaName: string | null;
+            /** @description How many other tables it is derived from, in the whole catalog. 0 with `feeds` above 0: a starting point. */
+            derivedFrom: number;
+            /** @description How many other tables are derived from it, in the whole catalog. 0 with `derivedFrom` above 0: an end point. */
+            feeds: number;
+            /** @description Only the columns that are an end of one of `links`, in the order of the table. */
+            columns: components["schemas"]["LineageColumn"][];
+        };
+        LineageFlow: {
+            /**
+             * Format: int32
+             * @description The table the data comes from.
+             */
+            fromId: number;
+            /**
+             * Format: int32
+             * @description The table derived from it; the same table when one of its columns feeds another.
+             */
+            toId: number;
+            /** @description Links between the two tables themselves. */
+            tableLinks: number;
+            /** @description Links between their columns, whether or not they are among `links`. */
+            columnLinks: number;
+        };
+        LineageLink: {
+            /**
+             * Format: int32
+             * @description The link; `GET /api/v1/links/{id}` has its note and who entered it.
+             */
+            id: number;
+            /**
+             * Format: int32
+             * @description The source of the data, a table or a column (the `target` of the link).
+             */
+            fromId: number;
+            /**
+             * Format: int32
+             * @description What is derived from it (the `source` of the link).
+             */
+            toId: number;
+            /**
+             * Format: int32
+             * @description The table of `fromId`; itself for a table.
+             */
+            fromTableId: number;
+            /** Format: int32 */
+            toTableId: number;
+            transformation: components["schemas"]["LinkTransformationOrNull"];
+            provenance: components["schemas"]["LinkProvenance"];
+        };
+        LineageResponse: {
+            /**
+             * Format: int32
+             * @description The table in the middle (the table of a column that was asked for); null without a focus.
+             */
+            focusId: number | null;
+            tables: components["schemas"]["LineageTable"][];
+            /** @description One per pair of tables, both among `tables`. */
+            flows: components["schemas"]["LineageFlow"][];
+            /** @description The links behind `flows`, whole pairs first: with a focus those of the focus, then the rest. */
+            links: components["schemas"]["LineageLink"][];
+            /** @description Tables found before the cap. */
+            total: number;
+            /** @description More tables than `tables` holds, or more flows between them than `flows` holds. */
+            truncated: boolean;
+            /** @description Some flow has links that are not in `links`. */
+            linksTruncated: boolean;
         };
         QueryRequest: {
             query: string;
@@ -4929,6 +5045,38 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getLineage: {
+        parameters: {
+            query?: {
+                /** @description A table, or a column, which stands for its table. */
+                focusId?: number;
+                /** @description With `focusId`, how many steps towards what the table is derived from. */
+                upstream?: number;
+                /** @description With `focusId`, how many steps towards what the table feeds. */
+                downstream?: number;
+                databaseId?: components["parameters"]["DatabaseIdFilter"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tables, the flows between them and the links behind the flows */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineageResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalServerError"];
         };
     };

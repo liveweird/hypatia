@@ -119,8 +119,8 @@ class SuggestionSeparationTest {
             sources.filter { Files.readString(it).contains("/api/v1/graph/suggested-links") }.map(::relative),
             "its one route is registered with the suggestions' routes, not the graph's",
         )
-        // The graph's own code never mentions a suggestion, so its answer cannot depend on what waits.
-        listOf("catalog/Graph.kt", "catalog/GraphRoutes.kt").forEach {
+        // The code of the graph and of lineage never mentions a suggestion, so their answers cannot depend on what waits.
+        listOf("catalog/Graph.kt", "catalog/GraphRoutes.kt", "catalog/Lineage.kt", "catalog/LineageRoutes.kt").forEach {
             assertFalse(Files.readString(root.resolve(it)).contains("uggest", ignoreCase = true), it)
         }
     }
@@ -444,6 +444,8 @@ class SuggestionSeparationTest {
                 "/api/v1/graph?databaseId=${db.id}&level=TABLE&linkedOnly=true",
                 "/api/v1/graph?level=COLUMN&focusId=${orders.id}&depth=2",
                 "/api/v1/graph?level=TABLE&focusId=${customers.id}&depth=3",
+                "/api/v1/lineage?databaseId=${db.id}",
+                "/api/v1/lineage?focusId=${view.id}&upstream=2&downstream=2",
             )
             suspend fun bodies() = graphs.map { path ->
                 val response = admin.get(path)
@@ -464,7 +466,7 @@ class SuggestionSeparationTest {
                 assertEquals(2, linked.int("suggested"))
                 val removed = agent.call("remove_link", mcpArgs("linkId" to person.id.toInt()))
                 assertFalse(removed.isError, removed.message)
-                assertEquals(before, bodies(), "the graph, at every level and with a focus, is as it was")
+                assertEquals(before, bodies(), "the graph, at every level and with a focus, and lineage are as they were")
 
                 // The lines are there for a person who asks, and asking changes nothing of the graph.
                 val tables = admin.get("/api/v1/assets?kind=TABLE&databaseId=${db.id}&pageSize=100").body<AssetPage>().items.map { it.id }

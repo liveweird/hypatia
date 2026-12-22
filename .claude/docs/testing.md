@@ -109,10 +109,10 @@ per-connection statement-timeout cache; `ResponseDeadlineConnectionTest` the cli
 cold-start wait (a relay that comes up late); `DatabaseFailureLogTest` that a database failure never logs bound values;
 `FlywayLogTest` that only `host:port/db` is logged; `MultiRowInsertTest` and `SqlHelpersTest` the SQL helpers;
 `DamagedRowsTest` pins the shared reader of a damaged row (what is told, once, and never the stored text); `DamagedRowTest` damages each
-enum column that has no CHECK with SQL and asks the list, the search, the graph, the query language, the overview, the asset page and the
+enum column that has no CHECK with SQL and asks the list, the search, the graph, the lineage read, the query language, the overview, the asset page and the
 MCP tools (restore every damaged row in `finally`, call `DamagedRows.forget()` after damaging, name things with a tag, never assert
 an absolute count: the container is shared); `DamagedRowWritesTest` the writes that name a row by id, the suggestions' five names and
-the counts. `SearchIndexTest` pins that the planner uses V21's indexes for the name search and the duplicates page (20,000 rows inserted and rolled back in one transaction, `EXPLAIN`). `MigrationChecksumTest` pins the byte checksum of every applied migration. A red checksum means revert the edit (clarifications go into
+the counts. `SearchIndexTest` pins that the planner uses V21's indexes for the name search and the duplicates page (20,000 rows inserted and rolled back in one transaction, `EXPLAIN`); `LineageTest` does the same for the lineage walk and the two table indexes of `asset_links`. `MigrationChecksumTest` pins the byte checksum of every applied migration. A red checksum means revert the edit (clarifications go into
 `persistence.md`), never update the pin; a new migration adds one line.
 
 #### Authentication and sessions
