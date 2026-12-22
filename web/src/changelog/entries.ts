@@ -17,6 +17,22 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.12.0",
+    date: "2026-12-22",
+    en: `- **Redis without a password.** You can now catalogue a Redis that has no password: switch on "This Redis has no password" in its connection. Nothing secret is sent, so it needs neither a checked certificate nor your permission to send a password to an unchecked server. A password field left empty still does not count; an edit never removes a stored password unless you switch this on, and removing one is recorded.
+- **Clearer answers from Redis.** A connection test now says when the server asks for a password that the connection does not have (and that it may be another server in its place), or when a password was given to a server that has none. The second is shown to administrators only.
+- **Steadier builds.** The container image is built with the downloads the build machine already has, so a download that fails now and then no longer breaks a release.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.`,
+    pl: `- **Redis bez hasła.** Możesz teraz skatalogować Redis, który nie ma hasła: włącz w jego połączeniu „Ten Redis nie ma hasła”. Nic tajnego nie jest wysyłane, więc nie trzeba ani sprawdzonego certyfikatu, ani Twojej zgody na wysłanie hasła do niesprawdzonego serwera. Puste pole hasła nadal się nie liczy; edycja nigdy nie usuwa zapisanego hasła, dopóki tego nie włączysz, a usunięcie hasła jest zapisywane w historii zdarzeń.
+- **Jaśniejsze odpowiedzi Redisa.** Test połączenia mówi teraz, kiedy serwer prosi o hasło, którego połączenie nie ma (i że w jego miejscu może być inny serwer), albo kiedy podano hasło serwerowi, który go nie ma. To drugie widzą tylko administratorzy/administratorki.
+- **Stabilniejsze budowanie.** Obraz kontenera powstaje z pobranymi już plikami maszyny budującej, więc pobieranie, które czasem się nie udaje, nie psuje już wydania.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.`,
+  },
+  {
     version: "0.11.0",
     date: "2026-12-21",
     en: `- **Agents suggest owners.** An agent can now propose the team that answers for a database, schema or table, also where one is already set. You approve it on the Suggestions page like any other suggestion, which shows the change as "From A to B", or pick another owner before approving. A key that may write without approval sets it at once. If a suggested owner is deleted before anyone decides, the suggestion can no longer be approved.
