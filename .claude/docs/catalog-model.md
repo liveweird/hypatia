@@ -381,7 +381,8 @@ runs that found nothing new only the latest is kept.
 are named: a logical database is a schema (`db0`), a key pattern is a table (`KEY_PATTERN`, `user:{id}`), the fields of a hash or the
 root keys of a RedisJSON document are its columns. No value is read, and no key name is kept: only patterns.
 
-- **What is asked, and nothing else**: `INFO server` (version, `redis_mode`: Cluster and Sentinel are refused), `INFO keyspace`, `SELECT`,
+- **What is asked, and nothing else**: `AUTH` (where the connection has a password; without one `PING`, or `AUTH <user> ""` for an ACL
+  user other than `default`: nothing secret), `INFO server` (version, `redis_mode`: Cluster and Sentinel are refused), `INFO keyspace`, `SELECT`,
   `SCAN` in batches of 500 (never `KEYS`), `TYPE` and `PTTL` of each key scanned, `HRANDFIELD key 200` (no `WITHVALUES`; Redis 6.2 or
   later, an older server leaves the pattern without columns) and `JSON.OBJKEYS key .` of 25 sample keys of each pattern. Nothing of a
   list, set, sorted set or stream is opened (a stream's field names are a backlog item); a string's value is never read. The permission
@@ -421,11 +422,22 @@ root keys of a RedisJSON document are its columns. No value is read, and no key 
   `KEEP_COLUMNS`: a pattern that is gone is REMOVED with its metadata as always, but columns never are, because the fields are a
   sample and one that it missed is not a field that is gone.
 - **The connection**: `username` is the ACL user (`default` for a plain `requirepass`), `databaseName` is `0` (anything else is `400`),
-  the password is required (a Redis with no password cannot be catalogued yet), `schemas` lists the logical databases as `db` and a
-  number (`400` otherwise), else every one that has keys, or `db0` of a Redis with none. A database that is named and has no keys is
-  there without tables, and what was in it is REMOVED. `AUTH` sends the password as it is, so, as for ClickHouse, it goes only to a
-  server whose certificate is checked (`VERIFIED`) or one the administrator named (`passwordToUnverifiedServer`); otherwise the import
-  fails with `PASSWORD_WITHHELD` before it connects.
+  the password is required unless the administrator says the Redis has none (`noPassword`, below), `schemas` lists the logical databases
+  as `db` and a number (`400` otherwise), else every one that has keys, or `db0` of a Redis with none. A database that is named and has
+  no keys is there without tables, and what was in it is REMOVED. `AUTH` sends the password as it is, so, as for ClickHouse, it goes only
+  to a server whose certificate is checked (`VERIFIED`) or one the administrator named (`passwordToUnverifiedServer`); otherwise the
+  import fails with `PASSWORD_WITHHELD` before it connects.
+- **A Redis with no password** (`noPassword`; stored as the empty text sealed like a password in `databases.password_enc`, so a row with a host and no ciphertext is unreadable for every engine; `hasPassword` false) is said, never
+  inferred: the form has a switch, and a password that is only left out is `400` on create. The connection is checked by what it was
+  checked by before, without the password: `PING` (`PONG`) for the default user, then the `INFO server` that every import starts
+  with (`redis_version`, a standalone `redis_mode`); another user is signed in with `AUTH user ""`. No password goes out, so a
+  passwordless Redis needs neither `VERIFIED` nor the word (`security.md` says what an unchecked server costs). Outcomes:
+  `PASSWORD_REQUIRED` (the server asks for a password the connection does not have), `PASSWORD_NOT_SET` (it has none and was given
+  one; a plain `ERR` to `AUTH` is told from Redis 5's wrong password by one `PING`; administrators only, others read
+  `AUTHENTICATION_FAILED`), `AUTHENTICATION_FAILED` (a wrong password, or a user that is unknown, off or has a password). A Redis in
+  protected mode answers a connection from outside with `DENIED`, which is a plain `FAILED`. An edit keeps a stored password unless
+  `noPassword` is sent, which removes it and is audited (`passwordRemoved`); a Redis stored without one stays so when it is saved without
+  a password (and the word is stored as off), and a password added to it is guarded like any new one.
 
 **Matching** (`SyncMatch.kt`) decides which stored asset an imported one continues; that asset keeps its id, metadata, links and history.
 The evidence is the name and the engine's own id of the object (PostgreSQL's oid and column number, ClickHouse's uuid):

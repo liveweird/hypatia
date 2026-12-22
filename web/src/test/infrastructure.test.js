@@ -381,17 +381,23 @@ describe("deployment and verification safety defaults", () => {
     expect(parse(composeSource).services.app.environment.KTOR_DEVELOPMENT).toBe("true");
   });
 
-  it("keeps the e2e Redis to one service of its own: pinned like the server tests' Redis, no name, no port, no volume, a password", () => {
+  it("keeps the e2e Redis servers to two services of their own: pinned like the server tests' Redis, no name, no port, no volume, one with a password and one without", () => {
     const overlay = parse(redisOverlaySource);
-    expect(Object.keys(overlay.services)).toEqual(["redis"]);
+    expect(Object.keys(overlay.services)).toEqual(["redis", "redis-open"]);
     const redis = overlay.services.redis;
+    // The Redis without a password is the same image and as bare as the other; its journey says that it has none, and nothing sets one.
+    const open = overlay.services["redis-open"];
+    expect(open.image).toBe(redis.image);
+    for (const key of ["container_name", "ports", "volumes"]) expect(open).not.toHaveProperty(key);
+    expect(open.command).not.toContain("--requirepass");
+    expect(e2eStackSource).toContain('host: "redis-open"');
     // Tag AND digest (Dependabot's docker-compose ecosystem over /e2e bumps the pair), and the digest of the server tests' fixture.
     expect(redis.image).toMatch(/^redis:[\w.-]+@sha256:[0-9a-f]{64}$/);
     const fixture = readFileSync(resolve(repoRoot, "server/src/test/kotlin/RedisSourceFixture.kt"), "utf8");
     expect(fixture).toContain(`"redis@${redis.image.split("@")[1]}"`);
     // Nothing is published, named or kept: the suite seeds it through `docker compose exec`, and a name would collide between projects.
     for (const key of ["container_name", "ports", "volumes"]) expect(redis).not.toHaveProperty(key);
-    // A password is the only way Hypatia catalogues a Redis, and the suite's constant is the one the server is started with.
+    // The suite's constant is the password the server with one is started with.
     const password = redis.command[redis.command.indexOf("--requirepass") + 1];
     expect(password).toBeTruthy();
     expect(e2eStackSource).toContain(`password: "${password}"`);

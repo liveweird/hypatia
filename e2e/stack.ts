@@ -103,14 +103,20 @@ export function dropSourceSchema(schema: string): void {
  */
 export const REDIS_CONNECTION = { host: "redis", port: 6379, username: "default", password: "e2e-redis-not-a-secret" } as const;
 
-/** Whether the Redis service is up already: a stack of somebody's own may have it, and then the suite leaves it as it found it. */
-export function redisSourceRunning(): boolean {
-  return compose(["ps", "--status", "running", "-q", "redis"]).trim() !== "";
+/** The same, with no password at all (the service `redis-open` of `compose.redis.yaml`): a Redis on a private network, say. */
+export const REDIS_OPEN_CONNECTION = { host: "redis-open", port: 6379, username: "default" } as const;
+
+/** The two Redis services of `compose.redis.yaml`, each of which the suite tracks, and takes away, on its own. */
+export type RedisService = "redis" | "redis-open";
+
+/** Whether a Redis service is up already: a stack of somebody's own may have it, and then the suite leaves it as it found it. */
+export function redisSourceRunning(service: RedisService): boolean {
+  return compose(["ps", "--status", "running", "-q", service]).trim() !== "";
 }
 
-/** Starts the Redis service next to the stack and waits until it is healthy. */
-export function startRedisSource(): void {
-  compose(["up", "-d", "--wait", "redis"]);
+/** Starts a Redis service next to the stack and waits until it is healthy. */
+export function startRedisSource(service: RedisService): void {
+  compose(["up", "-d", "--wait", service]);
 }
 
 /** One `redis-cli` call inside the service, in a logical database of its own, the way an administrator would type it. */
@@ -118,10 +124,26 @@ function redisCli(database: number, args: string[]): string {
   return compose(["exec", "-T", "redis", "redis-cli", "-a", REDIS_CONNECTION.password, "--no-auth-warning", "-n", String(database), ...args]).trim();
 }
 
+/** The same in the Redis that has no password. */
+function redisOpenCli(database: number, args: string[]): string {
+  return compose(["exec", "-T", "redis-open", "redis-cli", "-n", String(database), ...args]).trim();
+}
+
 /** Runs a Lua script that makes keys in logical database [database]; throws when Redis refuses it. */
 export function seedRedis(database: number, lua: string): void {
   const answer = redisCli(database, ["EVAL", lua, "0"]);
   if (/^(\(error\)|ERR\b|WRONGTYPE|NOAUTH)/.test(answer)) throw new Error(`Redis refused the seed script: ${answer.slice(0, 200)}`);
+}
+
+/** Runs a Lua script that makes keys in logical database [database] of the Redis that has no password. */
+export function seedRedisOpen(database: number, lua: string): void {
+  const answer = redisOpenCli(database, ["EVAL", lua, "0"]);
+  if (/^(\(error\)|ERR\b|WRONGTYPE|NOAUTH)/.test(answer)) throw new Error(`Redis refused the seed script: ${answer.slice(0, 200)}`);
+}
+
+/** Removes every key of one logical database of the Redis that has no password. */
+export function flushRedisOpenDatabase(database: number): void {
+  redisOpenCli(database, ["FLUSHDB"]);
 }
 
 /** Removes every key of one logical database: a journey's own, never another's. */

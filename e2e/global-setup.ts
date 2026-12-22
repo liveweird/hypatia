@@ -16,8 +16,11 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const STARTED_MARKER = resolve(here, ".playwright", "stack-started");
-/** The suite added the Redis service to a stack it did not start, so it takes only that service away again. */
-export const REDIS_MARKER = resolve(here, ".playwright", "redis-started");
+/** The suite added a Redis service to a stack it did not start, so it takes only that service away again: one marker for each. */
+export const REDIS_MARKERS = {
+  redis: resolve(here, ".playwright", "redis-started"),
+  "redis-open": resolve(here, ".playwright", "redis-open-started"),
+} as const;
 /** The suite added the PostgreSQL with TLS to a stack it did not start, so it takes only that service away again. */
 export const PG_TLS_MARKER = resolve(here, ".playwright", "pg-tls-started");
 
@@ -71,16 +74,19 @@ export default async function globalSetup(): Promise<void> {
         `project the running stack belongs to): ${(error as Error).message}`,
     );
   }
-  // The Redis the journeys catalogue: a service of its own beside the PostgreSQL, in the same project and network.
-  try {
-    if (!redisSourceRunning()) {
-      // The marker comes first: a run that is interrupted between the start and the end of this call still takes the service away.
-      mkdirSync(dirname(REDIS_MARKER), { recursive: true });
-      writeFileSync(REDIS_MARKER, "started-by-e2e");
+  // The Redis servers the journeys catalogue (one with a password, one without): services of their own beside the PostgreSQL, in the
+  // same project and network, each started, and so each taken away, only where it was not running already.
+  for (const service of ["redis", "redis-open"] as const) {
+    try {
+      if (!redisSourceRunning(service)) {
+        // The marker comes first: a run that is interrupted between the start and the end of this call still takes the service away.
+        mkdirSync(dirname(REDIS_MARKERS[service]), { recursive: true });
+        writeFileSync(REDIS_MARKERS[service], "started-by-e2e");
+      }
+      startRedisSource(service);
+    } catch (error) {
+      throw new Error(`[e2e] Cannot start the ${service} service of Compose project "${PROJECT}": ${(error as Error).message}`);
     }
-    startRedisSource();
-  } catch (error) {
-    throw new Error(`[e2e] Cannot start the Redis service of Compose project "${PROJECT}": ${(error as Error).message}`);
   }
   // The PostgreSQL with TLS the journeys catalogue: a service of its own beside the others, with a certificate made for this run. It is
   // always started again with the new certificates, so it is always the suite's to take away (the marker comes first, as for the Redis).

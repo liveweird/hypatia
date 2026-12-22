@@ -79,13 +79,14 @@ class FakeRedisServer(
         permitted: Boolean = true,
         host: String = "127.0.0.1",
         username: String = "default",
+        password: String = PASSWORD,
         trusted: List<X509Certificate> = emptyList(),
         scanMaxKeys: Int = RedisScan.DEFAULT_KEYS,
         scanMaxSeconds: Int = RedisScan.DEFAULT_SECONDS,
         schemas: List<String> = emptyList(),
         known: Map<String, Set<String>> = emptyMap(),
     ) = ConnectionTarget(
-        host, listener.localPort, "0", username, PASSWORD, tls, schemas, permitted, trusted,
+        host, listener.localPort, "0", username, password, tls, schemas, permitted, trusted,
         RedisSettings(scanMaxKeys, scanMaxSeconds, known),
     )
 
@@ -143,6 +144,7 @@ class FakeRedisServer(
 
     private fun honest(command: List<String>): ByteArray = when (command.first().uppercase()) {
         "AUTH" -> Reply.simple("OK")
+        "PING" -> Reply.simple("PONG")
         "INFO" -> Reply.bulk(
             if (command.getOrNull(1) == "keyspace") "# Keyspace\r\ndb0:keys=3,expires=0,avg_ttl=0\r\n"
             else "# Server\r\nredis_version:7.2.4\r\nredis_mode:standalone\r\n",

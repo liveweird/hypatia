@@ -16,6 +16,7 @@ class ConnectionTarget(
     val port: Int,
     val databaseName: String,
     val username: String,
+    /** Empty for a Redis that has none (`DatabaseConnectionRequest.noPassword`), and for no other engine: nothing secret is sent then. */
     val password: String,
     val tls: TlsMode,
     /** The schemas to import; empty = every schema that is not the engine's own. */
@@ -37,6 +38,9 @@ class ConnectionTarget(
      */
     val mayHandOverPassword: Boolean get() = tls == TlsMode.VERIFIED || passwordToUnverifiedServer
 
+    /** Whether there is a password to hand over: a Redis without one is signed in without secret, and nothing here has to be guarded. */
+    val hasPassword: Boolean get() = password.isNotEmpty()
+
     override fun toString(): String = "ConnectionTarget(***)"
 }
 
@@ -53,7 +57,8 @@ class RedisSettings(
 /** Why an import failed. The wire vocabulary: the driver's own text can quote the server and is never passed on. */
 enum class ConnectionProblem {
     UNREACHABLE, TLS_FAILED, CERTIFICATE_NOT_TRUSTED, CERTIFICATE_OTHER_HOST, CERTIFICATE_EXPIRED, PASSWORD_WITHHELD,
-    PASSWORD_UNREADABLE, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE, INVALID_DOCUMENT,
+    PASSWORD_UNREADABLE, PASSWORD_REQUIRED, PASSWORD_NOT_SET, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT,
+    TOO_LARGE, INVALID_DOCUMENT,
     INTERRUPTED, FAILED
 }
 

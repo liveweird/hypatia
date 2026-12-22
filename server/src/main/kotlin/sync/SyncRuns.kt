@@ -81,8 +81,17 @@ data class SyncRunResponse(
     val summary: SyncSummary,
 )
 
+/**
+ * What a run says to somebody who reads it: everybody signed in may, and `PASSWORD_NOT_SET` would tell them that a named Redis takes
+ * connections with no password at all, which is for administrators. They are told that the sign-in failed (`AUTHENTICATION_FAILED`).
+ */
+fun SyncRunResponse.forReader(administrator: Boolean): SyncRunResponse =
+    if (administrator || problem != ConnectionProblem.PASSWORD_NOT_SET) this else copy(problem = ConnectionProblem.AUTHENTICATION_FAILED)
+
 @Serializable
-data class SyncRunDetail(val run: SyncRunResponse, val changes: List<SyncChange>, val changesTotal: Int)
+data class SyncRunDetail(val run: SyncRunResponse, val changes: List<SyncChange>, val changesTotal: Int) {
+    fun forReader(administrator: Boolean): SyncRunDetail = copy(run = run.forReader(administrator))
+}
 
 typealias SyncRunPage = PageResponse<SyncRunResponse>
 

@@ -5,7 +5,7 @@
 #
 # It is invoked from the REPO ROOT, beside the base file (stack.ts does exactly this):
 #
-#   docker compose -p hypatia-e2e -f docker-compose.yaml -f e2e/compose.redis.yaml up -d --wait redis
+#   docker compose -p hypatia-e2e -f docker-compose.yaml -f e2e/compose.redis.yaml up -d --wait redis        (and the same for redis-open)
 #
 # No container name (it would collide between projects), no published port (the suite seeds it through `docker compose exec`), no
 # volume (nothing here has to survive, and `down` has nothing to leave behind).
@@ -14,13 +14,27 @@ services:
     # Tag AND multi-arch digest, like every image of this repository; Dependabot's docker-compose ecosystem (directory /e2e) bumps the pair.
     # The same digest as server/src/test/kotlin/RedisSourceFixture.kt: Redis 8 has RedisJSON in it, and what the tests read is what it is.
     image: redis:8@sha256:e490f9a6ba3361161b216cfd6f2fc4126c6e41d63b4c3611fb36dd3f14757030
-    # A password is the only way Hypatia catalogues a Redis. Persistence is off: the keys are made by the journey and removed by it.
+    # This one has a password (`redis-open` below has none). Persistence is off: the keys are made by the journey and removed by it.
     command: ["redis-server", "--requirepass", "e2e-redis-not-a-secret", "--save", "", "--appendonly", "no"]
     restart: unless-stopped
     tmpfs:
       - /data
     healthcheck:
       test: ["CMD", "redis-cli", "-a", "e2e-redis-not-a-secret", "--no-auth-warning", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # The same server with no password at all (no requirepass), which is what a Redis on a private network often is: the journey that
+  # catalogues one says so in the form (`noPassword`). Its own service, because a server either has a password or has none.
+  redis-open:
+    image: redis:8@sha256:e490f9a6ba3361161b216cfd6f2fc4126c6e41d63b4c3611fb36dd3f14757030
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
       interval: 3s
       timeout: 3s
       retries: 20

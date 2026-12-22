@@ -801,6 +801,69 @@ class PasswordSealTest {
         }
     }
 
+    // A Redis that has no password is sealed like one that has: the empty text, and a missing text is no such thing.
+
+    private fun redisWithout(tls: TlsMode = TlsMode.DISABLED) =
+        connectionTo("127.0.0.1", 6379, "0", "default", null, tls).copy(noPassword = true)
+
+    @Test
+    fun `no password is the empty text sealed like a password, and a row with no text at all, or one that does not open, is unreadable`() =
+        testApplication {
+            configureApp("security.encryption.key" to key)
+            startApplication()
+            val admin = catalogAdmin()
+            val db = admin.addDatabase(engine = DatabaseEngine.REDIS, connection = redisWithout())
+            val marker = checkNotNull(column(db.id, "password_enc"))
+            assertEquals("", FieldCipher(key).decrypt(marker, sealOf("REDIS", "127.0.0.1", 6379, "default", "DISABLED", false, null)))
+            val shown = admin.shown(db.id)
+            assertFalse(shown.hasPassword)
+            assertFalse(shown.passwordUnreadable)
+            // Nothing that was written by hand is "no password": a NULL is unreadable for a Redis too.
+            set(db.id, "password_enc", null)
+            assertTrue(admin.shown(db.id).passwordUnreadable)
+            admin.assertUnusable(db.id, "a Redis with a host and no text")
+            // A marker that was sealed for another place does not open either, and so a changed host cannot make it a password-less read.
+            set(db.id, "password_enc", marker)
+            assertFalse(admin.shown(db.id).passwordUnreadable)
+            set(db.id, "host", "elsewhere.example.test")
+            admin.assertUnusable(db.id, "a marker for another place")
+            set(db.id, "host", "127.0.0.1")
+            set(db.id, "tls", "REQUIRED")
+            admin.assertUnusable(db.id, "a marker for another TLS mode")
+            // The empty text is no password of any other engine: a marker in a PostgreSQL row is a row that was written by hand.
+            val postgres = admin.addDatabase(connection = connection(5432))
+            val emptySeal = sealOf("POSTGRESQL", "127.0.0.1", 5432, "reader", "DISABLED", false, null)
+            set(postgres.id, "password_enc", FieldCipher(key).encrypt("", emptySeal))
+            admin.assertUnusable(postgres.id, "an empty password of a PostgreSQL")
+        }
+
+    @Test
+    fun `the sealed no password is carried to the new key by the rotation like a password is`() {
+        val keyB = strongEncryptionKey()
+        var id = 0u
+        val seal = sealOf("REDIS", "127.0.0.1", 6379, "default", "DISABLED", false, null)
+        testApplication {
+            configureApp("security.encryption.key" to key)
+            startApplication()
+            clearOthers()
+            id = catalogAdmin().addDatabase(engine = DatabaseEngine.REDIS, connection = redisWithout()).id
+        }
+        testApplication {
+            configureApp("security.encryption.key" to keyB, "security.encryption.previousKey" to key)
+            startApplication()
+            val admin = catalogAdmin()
+            assertFalse(admin.shown(id).passwordUnreadable)
+            assertFalse(admin.shown(id).hasPassword)
+            assertEquals("", FieldCipher(keyB).decrypt(checkNotNull(column(id, "password_enc")), seal))
+        }
+        // Under the new key alone, without a previous one, it still opens: it was sealed anew, not only read.
+        testApplication {
+            configureApp("security.encryption.key" to keyB)
+            startApplication()
+            assertFalse(catalogAdmin().shown(id).passwordUnreadable)
+        }
+    }
+
     /**
      * The shared database outlives a test, and a later start with a previous key meets every password in it: one under a key that
      * nobody has any more would stop that start.

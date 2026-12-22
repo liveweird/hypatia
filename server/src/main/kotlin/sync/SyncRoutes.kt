@@ -2,6 +2,7 @@ package ch.nokillswit.sync
 
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.caller
+import ch.nokillswit.authz.isAdmin
 import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.authz.requireAdmin
 import ch.nokillswit.catalog.DatabaseServiceKey
@@ -29,7 +30,9 @@ fun Application.configureSyncRoutes() {
         authenticate {
             get<DatabasesResource.Id.SyncRuns> { route ->
                 val paging = call.parsePaging(SYNC_RUN_SORT_FIELDS, listOf(SortField("id", descending = true)))
-                call.respond(sync.list(route.parent.id, paging).orNotFound("Database"))
+                val runs = sync.list(route.parent.id, paging).orNotFound("Database")
+                val administrator = call.caller().isAdmin()
+                call.respond(runs.copy(items = runs.items.map { it.forReader(administrator) }))
             }
             post<DatabasesResource.Id.SyncRuns> { route ->
                 val caller = call.caller()
@@ -48,7 +51,7 @@ fun Application.configureSyncRoutes() {
             get<DatabasesResource.Id.SyncRuns.RunId> { route ->
                 val databaseId = route.parent.parent.id
                 databases.read(databaseId).orNotFound("Database")
-                call.respond(sync.detail(databaseId, route.runId).orNotFound("Import"))
+                call.respond(sync.detail(databaseId, route.runId).orNotFound("Import").forReader(call.caller().isAdmin()))
             }
             post<DatabasesResource.Id.SchemaDocument> { route ->
                 val caller = call.caller()

@@ -143,8 +143,9 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         val certificates = this[Databases.trustedCertificates]
         return Shown(
             certificates = shownCertificates(certificates),
-            passwordUnreadable = this[Databases.host] != null && !passwordOpens(),
+            passwordUnreadable = host() && !passwordOpens(),
             certificatesUnreadable = this[Databases.tls] == TlsMode.VERIFIED && storedCertificates() == null,
+            noPassword = sealedNoPassword(),
         )
     }
 
@@ -170,7 +171,10 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
 
     suspend fun create(request: DatabaseRequest, createdBy: UInt): UInt {
         validateDatabase(request)
-        if (request.connection != null && request.connection.password == null) throw BadRequestException("password is required")
+        // A Redis without a password says so (`noPassword`); a password that was only left out is a forgotten field, and a `400`.
+        if (request.connection != null && request.connection.password == null && !request.connection.noPassword) {
+            throw BadRequestException("password is required")
+        }
         val now = System.currentTimeMillis()
         return suspendTransaction(database) {
             val id = Databases.insert {
@@ -178,7 +182,8 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
                 it[engine] = request.engine
                 it[Databases.createdBy] = createdBy
                 it[createdAt] = now
-                it.connection(request.connection, request.connection?.run { encrypted(request.engine, checkNotNull(password)) })
+                // No password is said by sealing the empty text like a password: a row with a host and no ciphertext is unreadable.
+                it.connection(request.connection, request.connection?.run { encrypted(request.engine, password.orEmpty()) })
                 val schedule = request.connection?.schedule
                 it.schedule(schedule, createdBy, schedule?.let { wanted -> plannedImportTimes(wanted, null, now) })
             }[Databases.id].value
@@ -209,22 +214,27 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
                 stored.isReadable(Databases.tls, of, "tls", leftOut = true)
             if (!readable) throw ConflictException(DAMAGED_DATABASE)
             if (stored[Databases.engine] != request.engine) throw BadRequestException("The engine of a database cannot change")
-            request.connection?.let { requirePasswordGuarded(request.engine, it, stored) }
-            val passwordEnc = request.connection?.let { passwordFor(it, stored) }
+            // A connection that ends without a password has none to hand over: the word is stored as off, whatever the request says.
+            val endsWithout = request.connection?.let { it.noPassword || (it.password == null && stored.sealedNoPassword()) } == true
+            val connection = request.connection?.let { if (endsWithout) it.copy(passwordToUnverifiedServer = false) else it }
+            connection?.let { requirePasswordGuarded(request.engine, it, stored) }
+            val passwordEnc = connection?.let { passwordFor(it, stored) }
             val scheduledBy = administrators(listOfNotNull(stored[Databases.importSetBy]?.value)).keys.singleOrNull()
-            val schedule = request.connection?.schedule
+            val schedule = connection?.schedule
             val times = schedule?.let { plannedImportTimes(it, stored.importTimes(), System.currentTimeMillis()) }
             val unreadable = stored.host() && !stored.passwordOpens()
-            val change = ProtectionChange.of(stored, request.connection, storedPasswordUnreadable = unreadable)
+            // Said by the administrator: a password that was there and the request takes away (never one that was left out).
+            val removed = connection?.noPassword == true && stored[Databases.passwordEnc] != null && !stored.sealedNoPassword()
+            val change = ProtectionChange.of(stored, connection, endsWithout, removed, storedPasswordUnreadable = unreadable)
             Databases.update({ Databases.id eq id }) {
                 it[name] = request.name
-                it.connection(request.connection, passwordEnc)
+                it.connection(connection, passwordEnc)
                 // A certificate that is no longer trusted is forgotten here, so that one that comes back is new.
-                it[certificateExpiryNoticed] = stillNoticed(stored, request.connection)
+                it[certificateExpiryNoticed] = stillNoticed(stored, connection)
                 // Whoever saves the form for another reason takes the schedule over only from somebody who is gone.
                 if (schedule.differsFrom(stored) || times != null || scheduledBy == null) it.schedule(schedule, actingUserId, times)
             }
-            if (request.connection?.leadsElsewhere(stored) == true) {
+            if (connection?.leadsElsewhere(stored) == true) {
                 // What an import is reading from the old place right now would come back with the old numbers.
                 requireNoRunningSync(id)
                 forgetIdentities(id)
@@ -241,7 +251,9 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
      */
     private fun requirePasswordGuarded(engine: DatabaseEngine, wanted: DatabaseConnectionRequest, stored: ResultRow) {
         if (!wanted.leavesPasswordUnguarded(engine)) return
-        val asStored = stored[Databases.tls] == wanted.tls && !stored[Databases.passwordToUnverified]
+        // A Redis stored without a password, and saved as it is: no password is sent to anybody.
+        if (wanted.password == null && stored.sealedNoPassword()) return
+        val asStored = !stored.sealedNoPassword() && stored[Databases.tls] == wanted.tls && !stored[Databases.passwordToUnverified]
         if (!asStored) passwordNeedsGuard(engine)
     }
 
@@ -251,7 +263,12 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
      * server of their own, listen on the way, or ask for the password as it is, and read it there.
      */
     private fun passwordFor(wanted: DatabaseConnectionRequest, stored: ResultRow): String {
+        // Said, so that it is not a field that was forgotten: a stored password goes with it. The empty text is sealed like a password.
+        if (wanted.noPassword) return wanted.encrypted(stored[Databases.engine], "")
         wanted.password?.let { return wanted.encrypted(stored[Databases.engine], it) }
+        // What is saved as it is, is what was chosen: nothing secret was stored, and none can go anywhere new. It is sealed anew
+        // for where the connection leads, like a password that stays.
+        if (stored.sealedNoPassword()) return sealedAnew(checkNotNull(stored[Databases.passwordEnc]), stored, wanted)
         // A password that does not open by the row as it is, but opens under exactly the settings that are sent, was stored for
         // them: the row was changed past this service and is set back. It goes where it was entered for, so it is kept as it is.
         val enc = stored[Databases.passwordEnc]
@@ -366,7 +383,8 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
             port = connection.port,
             databaseName = connection.databaseName,
             username = connection.username,
-            password = row.password() ?: throw PasswordUnreadable(),
+            // Only a Redis may have been saved without a password: for any other engine the empty text is a row that was tampered with.
+            password = row.password()?.takeIf { it.isNotEmpty() || engine == DatabaseEngine.REDIS } ?: throw PasswordUnreadable(),
             tls = connection.tls,
             schemas = connection.schemas,
             passwordToUnverifiedServer = connection.passwordToUnverifiedServer,
@@ -462,9 +480,21 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
      */
     private fun ResultRow.password(): String? = seal()?.let { seal -> this[Databases.passwordEnc]?.let { openOrNull(it, seal) } }
 
-    /** Whether the stored password opens by the row as it is; without making a `String` of it. A connection without one does not. */
+    /**
+     * A Redis that was saved with `noPassword`: the empty text, sealed like a password, opens for the row as it is. A row with a host and
+     * no ciphertext is not that (it is unreadable, as for every engine), and neither is a marker that does not open.
+     */
+    private fun ResultRow.sealedNoPassword(): Boolean = this[Databases.engine] == DatabaseEngine.REDIS && host() && openedSize() == 0
+
+    /** How many bytes the stored text has when it opens by the row as it is: no `String` is made of it, and the bytes are wiped. */
+    private fun ResultRow.openedSize(): Int? = this[Databases.passwordEnc]?.let { enc -> seal()?.let { cipher.openedSize(enc, it) } }
+
+    /**
+     * Whether the stored password opens by the row as it is; without making a `String` of it. A connection without any text does not,
+     * and neither does the empty text of an engine that has no way to be without a password (somebody wrote that past the service).
+     */
     private fun ResultRow.passwordOpens(): Boolean =
-        this[Databases.passwordEnc]?.let { enc -> seal()?.let { cipher.opens(enc, it) } } == true
+        openedSize()?.let { it > 0 || this[Databases.engine] == DatabaseEngine.REDIS } == true
 
     private fun openOrNull(value: String, context: String): String? = try {
         cipher.decrypt(value, context)
@@ -546,6 +576,9 @@ class PasswordNotKept(val reasons: List<String>) :
         const val PERMISSION_ON = "permission_on"
         const val TRUST_CHANGED = "trust_changed"
         const val UNREADABLE = "unreadable"
+
+        /** The request would send the password as it is to a server that is not verified, without the administrator's word. */
+        const val UNGUARDED = "unguarded"
     }
 }
 
@@ -566,9 +599,25 @@ class ProtectionChange(
     val passwordEntered: Boolean = false,
     /** Whether the stored one could not be read before the request: what the password entered over it was entered for. */
     val storedPasswordUnreadable: Boolean = false,
+    /** The connection ends without a password (a Redis that has none). */
+    val noPassword: Boolean = false,
+    /**
+     * What was done to a connection that ends without a password, each named only when it happened: `passwordRemoved` (a password was
+     * stored and this update took it away, said by the administrator and never by leaving it out) and `placeChanged` (the host, port
+     * or user changed: said, never where to, since nothing is sent there but it is read).
+     */
+    val withoutPassword: Set<String> = emptySet(),
+    /** The word as it is stored after the update, which is off wherever the connection ends without a password. */
+    val passwordToUnverifiedServerNow: Boolean = false,
 ) {
     companion object {
-        internal fun of(stored: ResultRow, wanted: DatabaseConnectionRequest?, storedPasswordUnreadable: Boolean): ProtectionChange {
+        internal fun of(
+            stored: ResultRow,
+            wanted: DatabaseConnectionRequest?,
+            noPassword: Boolean,
+            passwordRemoved: Boolean,
+            storedPasswordUnreadable: Boolean,
+        ): ProtectionChange {
             val from = stored[Databases.tls]?.name ?: NO_CONNECTION
             val to = wanted?.tls?.name ?: NO_CONNECTION
             val before = stored[Databases.passwordToUnverified]
@@ -585,6 +634,12 @@ class ProtectionChange(
                 trustUnreadable = wasOrNull == null,
                 tlsNow = to,
                 passwordEntered = wanted?.password != null,
+                noPassword = wanted != null && noPassword,
+                withoutPassword = setOfNotNull(
+                    "passwordRemoved".takeIf { wanted != null && passwordRemoved },
+                    "placeChanged".takeIf { wanted != null && noPassword && !stored.samePlace(wanted) },
+                ),
+                passwordToUnverifiedServerNow = after,
                 storedPasswordUnreadable = storedPasswordUnreadable,
             )
         }
@@ -599,6 +654,9 @@ private const val DAMAGED_DATABASE = "The database was damaged outside the appli
 private const val KNOWN_PATTERN_LIMIT = 50_000L
 
 private fun ResultRow.host() = this[Databases.host] != null
+
+private fun ResultRow.samePlace(wanted: DatabaseConnectionRequest) =
+    this[Databases.host] == wanted.host && this[Databases.port] == wanted.port && this[Databases.username] == wanted.username
 
 /** Said for settings that cannot be part of a seal (a line break, text that is not text), whichever they are. */
 private const val NOT_SEALABLE = "host and username must be text without line breaks"
@@ -713,6 +771,8 @@ private class Shown(
     val certificates: List<TrustedCertificate> = emptyList(),
     val passwordUnreadable: Boolean = false,
     val certificatesUnreadable: Boolean = false,
+    /** The connection is a Redis that was saved without a password, which is told by what opens, not by what is missing. */
+    val noPassword: Boolean = false,
 )
 
 private fun ResultRow.connection(people: Map<UInt, String>, shown: Shown): DatabaseConnection? {
@@ -722,7 +782,7 @@ private fun ResultRow.connection(people: Map<UInt, String>, shown: Shown): Datab
         port = checkNotNull(this[Databases.port]),
         databaseName = checkNotNull(this[Databases.databaseName]),
         username = checkNotNull(this[Databases.username]),
-        hasPassword = this[Databases.passwordEnc] != null,
+        hasPassword = this[Databases.passwordEnc] != null && !shown.noPassword,
         tls = checkNotNull(this[Databases.tls]),
         schemas = Json.decodeFromString<List<String>>(this[Databases.schemas]),
         passwordToUnverifiedServer = this[Databases.passwordToUnverified],

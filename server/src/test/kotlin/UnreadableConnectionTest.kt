@@ -2,6 +2,7 @@ package ch.nokillswit
 
 import ch.nokillswit.catalog.CertificatesUnreadable
 import ch.nokillswit.catalog.DatabaseConnectionRequest
+import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabasePage
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DatabaseResponse
@@ -125,6 +126,37 @@ class UnreadableConnectionTest {
             }
         }
     }
+
+    @Test
+    fun `a Redis with no stored text at all, or a marker that does not open, is refused like any other engine`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val admin = catalogAdmin()
+            AcceptCounter().use { here ->
+                val noPassword = connectionTo("127.0.0.1", here.port, "0", "default", null).copy(noPassword = true)
+                val db = admin.addDatabase(engine = DatabaseEngine.REDIS, connection = noPassword)
+                val shown = assertNotNull(admin.shown(db.id))
+                assertFalse(shown.hasPassword || shown.passwordUnreadable, "saved with no password, and sealed so")
+                val moved = admin.addDatabase(engine = DatabaseEngine.REDIS, connection = noPassword)
+                // Somebody who can write the row empties it, or points the marker at a server of their own: it is not "no password".
+                write(db.id, "password_enc", null)
+                write(moved.id, "host", "localhost")
+                for ((what, id) in listOf("a NULL" to db.id, "a marker of another place" to moved.id)) {
+                    assertTrue(assertNotNull(admin.shown(id)).passwordUnreadable, what)
+                    admin.refusedWith(
+                        admin.post("/api/v1/databases/$id/connection-test"),
+                        PasswordUnreadable.PROBLEM_TYPE,
+                        PasswordUnreadable.MESSAGE,
+                    )
+                    admin.refusedWith(
+                        admin.postJson("/api/v1/databases/$id/sync-runs", SyncRequest(false)),
+                        PasswordUnreadable.PROBLEM_TYPE,
+                        PasswordUnreadable.MESSAGE,
+                    )
+                }
+                assertEquals(0, here.connections(), "nothing was connected to")
+            }
+        }
 
     @Test
     fun `a stored password that opens, and a connection that has none to open, are not unreadable`() = testApplication {

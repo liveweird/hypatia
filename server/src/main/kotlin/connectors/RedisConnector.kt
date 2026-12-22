@@ -14,7 +14,8 @@ import java.util.BitSet
  *
  * **What is sent**, and nothing else (an ACL user needs exactly these: `+scan +type +pttl +hrandfield +json.objkeys +info +select`,
  * and `AUTH`, which every user may send):
- * - `AUTH`, `INFO server` and `INFO keyspace` (the version, the mode, and the logical databases that have keys),
+ * - `AUTH` (a connection that has no password sends `PING` instead, for the default user, and `AUTH user ""` for another one: nothing
+ *   secret, `RedisSession.kt`), `INFO server` and `INFO keyspace` (the version, the mode, and the logical databases that have keys),
  * - `SELECT n`, then `SCAN` with `COUNT` and nothing else, never `KEYS`, and for each key it returns `TYPE` and `PTTL`,
  * - for 25 keys of each pattern that has at least 20 keys and is a hash, `HRANDFIELD key 200` without `WITHVALUES` (Redis 6.2 and later),
  *   and for 25 that are a JSON document `JSON.OBJKEYS key .`. These two return the names of fields and of nothing else.

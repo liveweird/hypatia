@@ -320,7 +320,26 @@ class RedisHostileServerTest {
     @Test
     fun `refusals are told by their code`() {
         refused(ConnectionProblem.AUTHENTICATION_FAILED) { Reply.failure("WRONGPASS bad") }
-        refused(ConnectionProblem.AUTHENTICATION_FAILED) { Reply.failure("ERR AUTH <password> called without any password configured") }
+        // A plain error to the sign-in is told by one PING: a server with no password takes it, one that wants a password (Redis 5
+        // answers a wrong password with "ERR invalid password") does not.
+        refused(ConnectionProblem.PASSWORD_NOT_SET) { command ->
+            if (command.command() == "AUTH") Reply.failure("ERR AUTH <password> called without any password configured") else null
+        }
+        refused(ConnectionProblem.AUTHENTICATION_FAILED) { command ->
+            when (command.command()) {
+                "AUTH" -> Reply.failure("ERR invalid password")
+                "PING" -> Reply.failure("NOAUTH Authentication required.")
+                else -> null
+            }
+        }
+        // Whatever else the server does after the plain error is no Redis.
+        refused(ConnectionProblem.FAILED) { command ->
+            when (command.command()) {
+                "AUTH" -> Reply.failure("ERR invalid password")
+                "PING" -> Reply.bulk("what is this")
+                else -> null
+            }
+        }
         refused(ConnectionProblem.PERMISSION_DENIED) { command ->
             if (command.command() == "SCAN") Reply.failure("NOPERM User x has no permissions to run the 'scan' command") else null
         }
@@ -378,6 +397,43 @@ class RedisHostileServerTest {
         FakeRedisServer().use { server ->
             connector.test(server.target(username = "default"))
             assertEquals(listOf("AUTH", FakeRedisServer.PASSWORD), server.received.first())
+        }
+    }
+
+    @Test
+    fun `a connection with no password sends none and asks for none, and is never held back for it`() {
+        // Not by TLS and not by the word: there is nothing secret to hand over, so the server is called.
+        for (tls in listOf(TlsMode.DISABLED, TlsMode.REQUIRED)) {
+            FakeRedisServer(if (tls == TlsMode.REQUIRED) FakeRedisServer.ownCertificate else null).use { server ->
+                val target = server.target(tls = tls, permitted = false, password = "")
+                assertEquals("Redis 7.2.4", connector.test(target).version)
+                assertEquals(listOf("PING"), server.received.first())
+                assertTrue(server.received.none { it.command() == "AUTH" })
+                assertFalse(connector.import(target).sampled)
+            }
+        }
+        // An account other than the default is signed in with an empty password, which a user that has none takes.
+        FakeRedisServer().use { server ->
+            connector.test(server.target(username = "hypatia", password = "", permitted = false))
+            assertEquals(listOf("AUTH", "hypatia", ""), server.received.first())
+        }
+    }
+
+    @Test
+    fun `a server that wants a password that was not given, or is no Redis, is told as such`() {
+        fun failureOf(answer: FakeRedisServer.(List<String>) -> ByteArray?) = FakeRedisServer(answer = answer).use { server ->
+            assertFailsWith<ConnectorException> { connector.test(server.target(password = "")) }.problem
+        }
+        assertEquals(ConnectionProblem.PASSWORD_REQUIRED, failureOf { Reply.failure("NOAUTH Authentication required.") })
+        // The word and its text are the server's: only the code is read.
+        assertEquals(ConnectionProblem.PASSWORD_REQUIRED, failureOf { Reply.failure("NOAUTH ${"x".repeat(10_000)}") })
+        assertEquals(ConnectionProblem.AUTHENTICATION_FAILED, failureOf { Reply.failure("WRONGPASS invalid") })
+        assertEquals(ConnectionProblem.FAILED, failureOf { Reply.simple("ANYTHING") })
+        assertEquals(ConnectionProblem.FAILED, failureOf { Reply.number(1) })
+        assertEquals(ConnectionProblem.FAILED, failureOf { Reply.failure("ERR whatever") })
+        // An account that may not PING is judged by what it is asked for next, not turned away for it.
+        FakeRedisServer(answer = { if (it.command() == "PING") Reply.failure("NOPERM no ping") else null }).use { server ->
+            assertEquals("Redis 7.2.4", connector.test(server.target(password = "")).version)
         }
     }
 

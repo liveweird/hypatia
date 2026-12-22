@@ -22,7 +22,7 @@ import javax.crypto.spec.SecretKeySpec
  * first (GCM's auth tag makes a wrong-key attempt fail cleanly), then the previous one. While it
  * is set, the bootstrap re-encrypts every stored value under the current key (infra/db/Bootstrap.kt).
  */
-class FieldCipher(currentKeyHex: String, previousKeyHex: String? = null) {
+open class FieldCipher(currentKeyHex: String, previousKeyHex: String? = null) {
     private val currentKey = parseKey(currentKeyHex)
     private val previousKey = previousKeyHex?.takeIf { it.isNotBlank() }?.let { parseKey(it) }
     private val random = SecureRandom()
@@ -36,7 +36,8 @@ class FieldCipher(currentKeyHex: String, previousKeyHex: String? = null) {
         return PREFIX + Base64.getEncoder().encodeToString(nonce + ciphertext)
     }
 
-    fun decrypt(value: String, context: String): String = decryptBytes(value, context).toText()
+    /** Open, so that a test can count who makes a `String` of a stored value: the lists and the start never should. */
+    open fun decrypt(value: String, context: String): String = decryptBytes(value, context).toText()
 
     /**
      * Whether [value] opens for [context] under the current key or the previous one. Nothing is made of the plain text but the bytes
@@ -50,6 +51,18 @@ class FieldCipher(currentKeyHex: String, previousKeyHex: String? = null) {
         false
     } catch (_: IllegalArgumentException) { // not an envelope at all
         false
+    }
+
+    /**
+     * How many bytes the plain text of [value] has for [context], or null where it does not open (as [opens]). Made for telling an
+     * empty text from a password without making a `String` of either: the bytes are wiped before this answers.
+     */
+    fun openedSize(value: String, context: String): Int? = try {
+        decryptBytes(value, context).let { bytes -> bytes.size.also { bytes.fill(0) } }
+    } catch (_: GeneralSecurityException) {
+        null
+    } catch (_: IllegalArgumentException) { // not an envelope at all
+        null
     }
 
     private fun decryptBytes(value: String, context: String): ByteArray {

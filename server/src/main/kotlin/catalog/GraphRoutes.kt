@@ -6,6 +6,8 @@ import ch.nokillswit.infra.paging.optionalString
 import ch.nokillswit.infra.paging.repeatedValues
 import io.ktor.http.Parameters
 import ch.nokillswit.authz.caller
+import ch.nokillswit.authz.isAdmin
+import ch.nokillswit.sync.forReader
 import io.ktor.resources.Resource
 import io.ktor.server.application.*
 import io.ktor.server.auth.authenticate
@@ -37,7 +39,9 @@ fun Application.configureGraphRoutes() {
                 call.respond(graphs.graph(level, params.linkKinds(), linkedOnly, params.selection(level), call.caller().userId))
             }
             get<OverviewResource> {
-                call.respond(overview.read())
+                val totals = overview.read()
+                val administrator = call.caller().isAdmin()
+                call.respond(totals.copy(recentSyncs = totals.recentSyncs.map { it.copy(run = it.run.forReader(administrator)) }))
             }
         }
     }

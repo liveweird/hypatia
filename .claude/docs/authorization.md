@@ -40,7 +40,7 @@ answers a uniform `401` without a bearer.
 | `GET /api/v1/databases`, `GET …/{id}` | any user; the `connection` object (host, port, database, user, schemas, TLS, schedule, trusted certificates) is returned to ADMIN only (`withoutConnection()` for everyone else; `hasConnection` stays visible). A failed import may name a selected schema it did not find |
 | `POST`, `PUT`, `DELETE /api/v1/databases[/{id}]` | ADMIN |
 | `POST …/databases/{id}/connection-test`, `POST …/sync-runs`, `POST …/schema-document` | ADMIN (they reach out to the database or rewrite its structure) |
-| `GET …/databases/{id}/sync-runs`, `GET …/sync-runs/{runId}` | any user |
+| `GET …/databases/{id}/sync-runs`, `GET …/sync-runs/{runId}` | any user; the problem `PASSWORD_NOT_SET` (a named Redis takes connections without a password) is read as `AUTHENTICATION_FAILED` by everybody but an ADMIN, in these, in `lastSync` of the databases and in the recent imports of `GET /api/v1/overview` (`SyncRunResponse.forReader`) |
 | `GET /api/v1/classifications[/{id}]` | any user |
 | `POST`, `PUT`, `DELETE /api/v1/classifications[/{id}]` | ADMIN, guard before body and before id lookup |
 | `GET /api/v1/owners[/{id}]` | any user |

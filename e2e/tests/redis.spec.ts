@@ -1,9 +1,16 @@
 import { apiLogin, bearer, deleteDatabase } from "./catalog";
 import { expect, login, openFilters, pickOption, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
-import { flushRedisDatabase, REDIS_CONNECTION, seedRedis } from "../stack";
+import {
+  flushRedisDatabase,
+  flushRedisOpenDatabase,
+  REDIS_CONNECTION,
+  REDIS_OPEN_CONNECTION,
+  seedRedis,
+  seedRedisOpen,
+} from "../stack";
 
-// Owns: one throwaway database (e2e-redis-src-…) and logical database 3 of the stack's Redis, which it fills and flushes. Nothing
-// else of the suite uses that Redis or that logical database.
+// Owns: throwaway databases (e2e-redis-src-…, e2e-redis-open-…), logical database 3 of the stack's Redis and logical database 4 of its
+// Redis without a password, which it fills and flushes. Nothing else of the suite uses those Redis servers or those logical databases.
 
 const REDIS_DATABASE = 3;
 
@@ -140,6 +147,9 @@ test("an administrator adds a Redis, imports its key patterns and field names, n
     ]);
     expect(saved.status()).toBe(204);
     await expect(edit).toBeHidden();
+    // The edit did not touch the password: it is still stored, and an edit never takes one away unasked.
+    const stillThere = await request.get(`/api/v1/databases/${databaseId}`, { headers });
+    expect(((await stillThere.json()) as { connection: { hasPassword: boolean } }).connection.hasPassword).toBe(true);
     // The row of the connection card that says it: the label, and the value next to it.
     await expect(page.getByText("Most keys per import", { exact: true }).locator("xpath=following-sibling::*[1]")).toHaveText("10");
     await page.getByRole("button", { name: "Import now" }).click();
@@ -168,6 +178,104 @@ test("an administrator adds a Redis, imports its key patterns and field names, n
       flushRedisDatabase(REDIS_DATABASE);
     } catch (error) {
       console.warn(`[e2e] Could not flush the Redis database ${REDIS_DATABASE}: ${(error as Error).message}`);
+    }
+  }
+});
+
+test("an administrator adds a Redis that has no password, by saying so, and the form never lets one be left out by accident", async ({
+  page,
+  request,
+}) => {
+  const name = uniqueText("e2e-redis-open");
+  const database = 4;
+  let databaseId: number | undefined;
+  try {
+    seedRedisOpen(database, "for i = 1, 25 do redis.call('SET', 'ticket:' .. i, 'secret-ticket-' .. i) end");
+    await login(page);
+    await page.goto("/databases");
+    await page.getByRole("button", { name: "New database" }).click();
+    const form = await readyFormDialog(page, "New database");
+    await form.getByRole("textbox", { name: "Name", exact: true }).fill(name);
+    await pickOption(page, form.getByRole("combobox", { name: "Engine" }), "Redis");
+    await form.getByRole("textbox", { name: "Host" }).fill(REDIS_OPEN_CONNECTION.host);
+    const logical = form.getByRole("combobox", { name: "Logical databases to import" });
+    await logical.fill(`db${database}`);
+    await logical.press("Enter");
+
+    // An empty password is a forgotten field, not a Redis without one: it has to be said.
+    await expect(form.getByRole("button", { name: "Create", exact: true })).toBeDisabled();
+    await pickOption(page, form.getByRole("combobox", { name: "TLS" }), "Off");
+    const noPassword = form.getByRole("switch", { name: /^This Redis has no password/ });
+    await noPassword.check();
+    await expect(form.locator('input[type="password"]')).toHaveCount(0);
+    // Nothing secret is sent, so there is no word to give; what an unchecked server is taken as is said.
+    await expect(form.getByRole("switch", { name: "Send the password to a server that was not verified" })).toHaveCount(0);
+    await expect(form.getByText(/Without a checked certificate Hypatia cannot tell that this is the server you mean/)).toBeVisible();
+    const [created] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/databases" }),
+      form.getByRole("button", { name: "Create", exact: true }).click(),
+    ]);
+    expect(created.status()).toBe(201);
+    databaseId = ((await created.json()) as { id: number }).id;
+    const sent = (created.request().postDataJSON() as { connection: Record<string, unknown> }).connection;
+    expect(sent).toMatchObject({ noPassword: true, passwordToUnverifiedServer: false });
+    expect(sent.password).toBeUndefined();
+    await expect(form).toBeHidden();
+
+    await page.getByRole("row").filter({ hasText: name }).getByRole("link", { name }).click();
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Test connection" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Connected" })).toContainText(`db${database}`);
+    await page.getByRole("button", { name: "Import now" }).click();
+    const drawer = page.getByRole("dialog", { name: "Import", exact: true });
+    await expect(drawer.getByText("Succeeded", { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(page.locator("body")).not.toContainText(/secret-ticket|ticket:\d/i);
+
+    // Saved as it is, the form starts with the switch on again: a Redis without a password is not asked for one.
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const edit = await readyFormDialog(page, "Edit database");
+    await expect(edit.getByRole("switch", { name: /^This Redis has no password/ })).toBeChecked();
+    await expect(edit.locator('input[type="password"]')).toHaveCount(0);
+    // Off, it wants the password that the server has now, and saving stays disabled until it is typed.
+    await edit.getByRole("switch", { name: /^This Redis has no password/ }).uncheck();
+    await expect(edit.getByText(/This connection was saved without a password/)).toBeVisible();
+    await expect(edit.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await edit.getByRole("switch", { name: /^This Redis has no password/ }).check();
+    const [saved] = await Promise.all([
+      waitForApi(page, { method: "PUT", path: `/api/v1/databases/${databaseId}` }),
+      edit.getByRole("button", { name: "Save", exact: true }).click(),
+    ]);
+    expect(saved.status()).toBe(204);
+    await expect(edit).toBeHidden();
+
+    // A server that has a password, given none, says what is wrong: the same database pointed at it. Nothing secret is sent.
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const other = await readyFormDialog(page, "Edit database");
+    await other.getByRole("textbox", { name: "Host" }).fill(REDIS_CONNECTION.host);
+    const [pointed] = await Promise.all([
+      waitForApi(page, { method: "PUT", path: `/api/v1/databases/${databaseId}` }),
+      other.getByRole("button", { name: "Save", exact: true }).click(),
+    ]);
+    expect(pointed.status()).toBe(204);
+    await expect(other).toBeHidden();
+    await page.getByRole("button", { name: "Test connection" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: /The server asks for a password, and this connection has none/ })).toBeVisible();
+
+    const headers = bearer(await apiLogin(request));
+    const shown = await request.get(`/api/v1/databases/${databaseId}`, { headers });
+    expect(await shown.text()).not.toMatch(/secret-ticket/i);
+  } finally {
+    try {
+      if (databaseId !== undefined) await deleteDatabase(databaseId);
+    } catch (error) {
+      console.warn(`[e2e] Could not delete the database ${databaseId}: ${(error as Error).message}`);
+    }
+    try {
+      flushRedisOpenDatabase(database);
+    } catch (error) {
+      console.warn(`[e2e] Could not flush the Redis database ${database}: ${(error as Error).message}`);
     }
   }
 });

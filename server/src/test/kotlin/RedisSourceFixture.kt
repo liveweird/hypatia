@@ -17,8 +17,8 @@ import org.testcontainers.utility.DockerImageName
  * in it. Every value in it is made up and says so (`secret`, an e-mail address of a Kowalski): [FORBIDDEN] are the words that must not
  * be found in anything that Hypatia keeps, a log or an answer.
  */
-class RedisSource private constructor(private val withTls: Boolean) {
-    private class Server : GenericContainer<Server>(DockerImageName.parse(IMAGE))
+class RedisSource private constructor(private val withTls: Boolean, private val image: String = IMAGE, val password: String = PASSWORD) {
+    private inner class Server : GenericContainer<Server>(DockerImageName.parse(image))
 
     /** Signed by an authority no JVM knows, for the name the tests connect to and for no other. */
     private val authority = HeldCertificate.Builder().certificateAuthority(0).build()
@@ -36,17 +36,20 @@ class RedisSource private constructor(private val withTls: Boolean) {
                     withCopyToContainer(Transferable.of(certificate.privateKeyPkcs8Pem(), READABLE), "/tls/server.key")
                     // TLS on the port that is exposed, and the plain one for the test itself to fill the server through.
                     withCommand(
-                        "redis-server", "--requirepass", PASSWORD, "--port", INSIDE_PORT.toString(), "--tls-port", PORT.toString(),
+                        "redis-server", *requirepass(), "--port", INSIDE_PORT.toString(), "--tls-port", PORT.toString(),
                         "--tls-cert-file", "/tls/server.pem", "--tls-key-file", "/tls/server.key", "--tls-ca-cert-file", "/tls/server.pem",
                         "--tls-auth-clients", "no",
                     )
                 } else {
-                    withCommand("redis-server", "--requirepass", PASSWORD)
+                    withCommand("redis-server", *requirepass())
                 }
                 start()
                 Runtime.getRuntime().addShutdownHook(Thread { stop() })
             }
     }
+
+    /** A server without a password has no `requirepass` to give. */
+    private fun requirepass(): Array<String> = if (password.isEmpty()) emptyArray() else arrayOf("--requirepass", password)
 
     val host: String get() = container.host
 
@@ -54,7 +57,8 @@ class RedisSource private constructor(private val withTls: Boolean) {
 
     /** One command, as an administrator would type it into `redis-cli`; what it says. */
     fun cli(vararg command: String): String {
-        val result = container.execInContainer("redis-cli", "-a", PASSWORD, "--no-auth-warning", "-p", inside.toString(), *command)
+        val signIn = if (password.isEmpty()) emptyArray() else arrayOf("-a", password, "--no-auth-warning")
+        val result = container.execInContainer("redis-cli", *signIn, "-p", inside.toString(), *command)
         check(result.exitCode == 0) { "redis-cli ${command.first()} failed: ${result.stderr}" }
         return result.stdout.trim()
     }
@@ -72,7 +76,7 @@ class RedisSource private constructor(private val withTls: Boolean) {
 
     fun target(
         username: String = "default",
-        password: String = PASSWORD,
+        password: String = this.password,
         tls: TlsMode = if (withTls) TlsMode.VERIFIED else TlsMode.DISABLED,
         schemas: List<String> = emptyList(),
         permitted: Boolean = true,
@@ -113,6 +117,12 @@ class RedisSource private constructor(private val withTls: Boolean) {
 
         val PLAIN = RedisSource(withTls = false)
         val TLS = RedisSource(withTls = true)
+
+        /** A Redis with no password, in the image of the others: what an administrator on a private network has. */
+        val OPEN = RedisSource(withTls = false, password = "")
+
+        /** An older Redis, with a password or without, for what it answers to a sign-in; nothing is read from it. */
+        fun of(image: String, password: String) = RedisSource(withTls = false, image = image, password = password)
 
         /** One of its own, for a test that changes what is in it. */
         fun own() = RedisSource(withTls = false)

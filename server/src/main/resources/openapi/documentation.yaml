@@ -100,8 +100,9 @@ paths:
       description: |
         ADMIN only. A database starts empty: its schema arrives with the first import, from its `connection`
         (PostgreSQL, ClickHouse, MySQL, MariaDB and Redis) or from a document. The password is encrypted at rest and never returned.
+        `400` without a `password`, except for a Redis that says `noPassword`.
         `400` for a ClickHouse or Redis connection with neither `tls` `VERIFIED` nor `passwordToUnverifiedServer`: ClickHouse gets
-        the password with every request and Redis with `AUTH`, as it is. `400` for `scanMaxKeys` or `scanMaxSeconds` on any engine
+        the password with every request and Redis with `AUTH`, as it is (a Redis with `noPassword` sends none, and needs neither). `400` for `scanMaxKeys` or `scanMaxSeconds` on any engine
         but Redis, or outside their bounds. `400` for `trustedCertificates` that hold anything but certificates; a private key is refused
         and stored nowhere.
       requestBody:
@@ -147,7 +148,8 @@ paths:
       operationId: updateDatabase
       summary: Replace a database's name and connection
       description: |
-        ADMIN only. The engine is immutable. A `connection` without `password` keeps the stored password, but only
+        ADMIN only. The engine is immutable. A `connection` with `noPassword` (Redis) removes the stored password, which is audited
+        (`passwordRemoved`); a Redis stored without one and sent without `password` stays without. A `connection` without `password` keeps the stored password, but only
         while host, port and username stay the same and `tls` does not get weaker: otherwise the password is needed
         again, so a stored one is never sent to a server it was not entered for, nor with less protection, nor to a server
         whose certificate is not checked when `passwordToUnverifiedServer` is switched on by this request. `400` for a
@@ -209,7 +211,8 @@ paths:
         ADMIN only. Connects with the stored connection, reads the server version and the importable schemas, and
         disconnects. A server that cannot be reached or refuses is a `200` with `ok: false` and a `problem`. A server that
         wants the password itself, with a certificate that was not checked, is `PASSWORD_WITHHELD`: nothing is sent to it
-        unless the connection's `passwordToUnverifiedServer` says so.
+        unless the connection's `passwordToUnverifiedServer` says so. A Redis connection with `noPassword` has no password to
+        withhold and is connected to whatever `tls` says.
         `409` when the database has no connection, or its stored password can no longer be read and has to be entered
         again (problem type `urn:hypatia:connection-password-unreadable`; audited as `database.connection_unreadable`, reason
         `password`), or (with
@@ -2683,13 +2686,19 @@ components:
         are not looked at). Nothing is sent to a server whose certificate was refused. `TLS_FAILED` is every other failure to set
         up the encrypted connection. `PASSWORD_UNREADABLE`: the stored password can no longer be opened (an older version stored it, it was stored for another
         server, account or protection than the connection has now, or with another key) and has to be entered again; nothing
-        was connected to.
-      enum: [UNREACHABLE, TLS_FAILED, CERTIFICATE_NOT_TRUSTED, CERTIFICATE_OTHER_HOST, CERTIFICATE_EXPIRED, PASSWORD_WITHHELD, PASSWORD_UNREADABLE, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE, INVALID_DOCUMENT, INTERRUPTED, FAILED]
+        was connected to. Redis only, where the connection says it has `noPassword` (or sends a password and the server has
+        none): `PASSWORD_REQUIRED`: the server asks for a password (`NOAUTH`) and the connection has none; nothing secret was
+        sent. `PASSWORD_NOT_SET`: the server answered the sign-in with an error, as a Redis with no password does to one that is
+        sent (and Redis before 6, which has no users, to a user name); the connection should say `noPassword`, with the user
+        `default`. A wrong password, or a user that is not there or is off, is `AUTHENTICATION_FAILED`. Whoever is not an
+        administrator reads `PASSWORD_NOT_SET` as `AUTHENTICATION_FAILED` wherever a run or a status is read (it would tell that
+        a named server takes connections without a password).
+      enum: [UNREACHABLE, TLS_FAILED, CERTIFICATE_NOT_TRUSTED, CERTIFICATE_OTHER_HOST, CERTIFICATE_EXPIRED, PASSWORD_WITHHELD, PASSWORD_UNREADABLE, PASSWORD_REQUIRED, PASSWORD_NOT_SET, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE, INVALID_DOCUMENT, INTERRUPTED, FAILED]
     ConnectionProblemOrNull:
       type: string
       nullable: true
       description: '`ConnectionProblem`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.'
-      enum: [UNREACHABLE, TLS_FAILED, CERTIFICATE_NOT_TRUSTED, CERTIFICATE_OTHER_HOST, CERTIFICATE_EXPIRED, PASSWORD_WITHHELD, PASSWORD_UNREADABLE, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE, INVALID_DOCUMENT, INTERRUPTED, FAILED, null]
+      enum: [UNREACHABLE, TLS_FAILED, CERTIFICATE_NOT_TRUSTED, CERTIFICATE_OTHER_HOST, CERTIFICATE_EXPIRED, PASSWORD_WITHHELD, PASSWORD_UNREADABLE, PASSWORD_REQUIRED, PASSWORD_NOT_SET, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT, TOO_LARGE, INVALID_DOCUMENT, INTERRUPTED, FAILED, null]
     DatabaseConnectionRequest:
       type: object
       required: [host, port, databaseName, username, tls]
@@ -2712,7 +2721,17 @@ components:
           type: string
           nullable: true
           maxLength: 1000
-          description: Required on create. On update, absent keeps the stored one (see the operation).
+          description: |
+            Required on create, unless `noPassword` says that a Redis has none. On update, absent keeps the stored one (see the
+            operation). An empty text is the same as absent: a connection without a password is said with `noPassword`.
+        noPassword:
+          type: boolean
+          description: |
+            Absent means false. Redis only (`400` for another engine): the server has no password for this user (no `requirepass`, and no password
+            for the ACL user), which is said and never inferred from a `password` that was left out: on create, one of the two
+            is required. `400` with a `password`. Nothing secret is sent to such a server, so it is connected to whatever `tls`
+            says, and `passwordToUnverifiedServer` means nothing and is stored as `false`. On update it removes a password that
+            was stored (audited as `passwordRemoved`); a connection stored without one and saved without `password` stays so.
         tls: { $ref: '#/components/schemas/TlsMode' }
         schemas:
           type: array
@@ -2748,7 +2767,8 @@ components:
             An administrator's word that the password may be handed over to a server whose certificate was not checked: one
             reached without TLS or with `tls` `REQUIRED`. Without it such a server only gets a proof that the password is known;
             one that wants the password itself (MySQL 8's default sign-in, ClickHouse always) is refused with
-            `PASSWORD_WITHHELD`. Always stored as false with `tls` `VERIFIED`. Switching it on needs the password again.
+            `PASSWORD_WITHHELD`. Always stored as false with `tls` `VERIFIED`, and whenever the connection ends without a password. Switching it on needs the
+            password again.
         trustedCertificates:
           type: string
           nullable: true
@@ -2834,7 +2854,13 @@ components:
         port: { type: integer }
         databaseName: { type: string }
         username: { type: string }
-        hasPassword: { type: boolean }
+        hasPassword:
+          type: boolean
+          description: |
+            True for a stored password, whether it can be read or not (`passwordUnreadable` says which). False for a Redis that
+            was saved with `noPassword`, which has none and is sent none: that is stored as the empty text sealed like a password.
+            A connection with a host and no stored text at all is not that: it is unreadable (`passwordUnreadable` true, and
+            `409` for a test or an import), for every engine, so that nothing is connected to for a row somebody wrote by hand.
         tls: { $ref: '#/components/schemas/TlsMode' }
         schemas: { type: array, items: { type: string } }
         schedule:

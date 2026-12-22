@@ -60,11 +60,12 @@ internal class RedisSession private constructor(
         /**
          * Connects, makes the connection secure as [target] says, and signs in. The password is as plain as AUTH makes it, and only a
          * server whose certificate was checked, or that an administrator allowed for, is given it: it is refused before anything goes out.
+         * A connection that has none sends nothing secret, whichever server it is, and so is never held back for it.
          *
          * @throws IOException for what the network, TLS or the server does; [ConnectorException] for what is refused
          */
         fun open(target: ConnectionTarget, maxBytes: Long, hardSeconds: Long): RedisSession {
-            if (!target.mayHandOverPassword) throw ConnectorException(ConnectionProblem.PASSWORD_WITHHELD)
+            if (target.hasPassword && !target.mayHandOverPassword) throw ConnectorException(ConnectionProblem.PASSWORD_WITHHELD)
             val deadline = System.nanoTime() + hardSeconds * NANOS
             // Resolved once: the addresses that were judged are the ones that are connected to, whatever DNS says a moment later.
             var resolved: Array<InetAddress> = emptyArray()
@@ -146,12 +147,53 @@ internal class RedisSession private constructor(
     }
 
     private fun signIn(target: ConnectionTarget) {
+        if (!target.hasPassword) return signInWithoutPassword(target)
         val reply = if (target.username == DEFAULT_USER) {
             call(SMALL, "AUTH", target.password)
         } else {
             call(SMALL, "AUTH", target.username, target.password)
         }
-        reply.expectOk(signIn = true)
+        reply.expectSignedIn()
+    }
+
+    /**
+     * A sign-in that was answered with a plain `ERR` is told apart by one `PING`, which holds nothing secret: a server with no
+     * password, and a Redis before 6 that has no users, takes it (`PONG`), and one that wants a password does not (`NOAUTH`). Redis 5
+     * answers a wrong password with the same `ERR` (`invalid password`), which is why the word of the error alone cannot say.
+     */
+    private fun Resp.expectSignedIn() {
+        if (this is RespText && text == "OK") return
+        if (this !is RespFailure || code != "ERR") throw (this as? RespFailure)?.refusal() ?: notRedis()
+        when (val probe = call(SMALL, "PING")) {
+            is RespText -> if (probe.text == "PONG") throw ConnectorException(ConnectionProblem.PASSWORD_NOT_SET) else notRedis()
+            is RespFailure -> throw when (probe.code) {
+                "NOAUTH" -> ConnectorException(ConnectionProblem.AUTHENTICATION_FAILED)
+                "NOPERM" -> ConnectorException(ConnectionProblem.PASSWORD_NOT_SET)
+                else -> probe.refusal()
+            }
+            else -> notRedis()
+        }
+    }
+
+    /**
+     * A server with no password is asked for none. The default user is signed in already, and what is sent is `PING`, which is a Redis
+     * saying `PONG` and a server that wants a password saying `NOAUTH` (every version, `redis-server --requirepass` or an ACL that gives
+     * `default` one): that is [ConnectionProblem.PASSWORD_REQUIRED], the one thing that is neither a wrong password nor a missing grant.
+     * `NOPERM` is a `default` that may not `PING`, and is judged by the command that is needed. Any other user has to be signed in, and
+     * an ACL user that has `nopass` takes every password, the empty one included: `AUTH user ""`, which holds nothing secret. A user
+     * that has a password, one that is not there and one that is off all answer `WRONGPASS`, which cannot be told apart.
+     */
+    private fun signInWithoutPassword(target: ConnectionTarget) {
+        if (target.username != DEFAULT_USER) return call(SMALL, "AUTH", target.username, "").expectSignedIn()
+        when (val reply = call(SMALL, "PING")) {
+            is RespText -> if (reply.text != "PONG") notRedis()
+            is RespFailure -> when (reply.code) {
+                "NOAUTH" -> throw ConnectorException(ConnectionProblem.PASSWORD_REQUIRED)
+                "NOPERM" -> Unit
+                else -> throw reply.refusal()
+            }
+            else -> notRedis()
+        }
     }
 }
 
@@ -162,21 +204,15 @@ private const val DEFAULT_USER = "default"
 internal val SMALL = RespLimits(maxBulk = 256, maxItems = 4)
 
 /** `OK`, or the failure that a refusal comes to. Nothing the server writes after the code is kept. */
-internal fun Resp.expectOk(signIn: Boolean = false) {
+internal fun Resp.expectOk() {
     if (this is RespText && text == "OK") return
-    throw (this as? RespFailure)?.refusal(signIn) ?: notRedis()
+    throw (this as? RespFailure)?.refusal() ?: notRedis()
 }
 
 /** The failure that [this] reply is. */
-internal fun RespFailure.refusal(signIn: Boolean = false): ConnectorException = when (code) {
+internal fun RespFailure.refusal(): ConnectorException = when (code) {
     "WRONGPASS", "NOAUTH" -> ConnectorException(ConnectionProblem.AUTHENTICATION_FAILED)
     "NOPERM" -> ConnectorException(ConnectionProblem.PERMISSION_DENIED, "The account may not send a command that Hypatia needs")
-    // A server with no password at all answers AUTH with a plain ERR.
-    "ERR" -> if (signIn) {
-        ConnectorException(ConnectionProblem.AUTHENTICATION_FAILED, "The server did not accept the sign-in")
-    } else {
-        ConnectorException(ConnectionProblem.FAILED, "The server refused a command")
-    }
     "LOADING", "BUSY", "MASTERDOWN" -> ConnectorException(ConnectionProblem.FAILED, "The server is not ready to answer")
     else -> ConnectorException(ConnectionProblem.FAILED, "The server refused a command")
 }

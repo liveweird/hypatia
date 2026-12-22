@@ -29,10 +29,12 @@ node --test scripts/backup-restore/*.test.mjs
   in `finally`, so a run does not depend on the leftovers of another.
 - **The Redis.** `redis.spec.ts` catalogues a Redis. It is one more service of the stack's own Compose project, `redis` in
   `compose.redis.yaml` (an e2e-only overlay: no published port, no volume, a throwaway password, the image of the server tests' Redis by
-  digest). `global-setup.ts` starts it next to whatever stack answers (`startRedisSource` in `stack.ts`, `docker compose -f
-  docker-compose.yaml -f e2e/compose.redis.yaml up -d --wait redis`), the journey fills a logical database of its own through
-  `docker compose exec` (`seedRedis`) and flushes it in `finally`, and the app reaches it at the Compose-internal host `redis`. A stack
-  the suite starts takes it down with everything else; for one that was already running the teardown removes only this service.
+  digest), and `redis-open`, the same server with no password, for the journey that catalogues a Redis without one. `global-setup.ts`
+  starts each next to whatever stack answers (`startRedisSource` in `stack.ts`, `docker compose -f
+  docker-compose.yaml -f e2e/compose.redis.yaml up -d --wait redis`, and the same for `redis-open`), the journeys fill a logical database of their own through
+  `docker compose exec` (`seedRedis`, `seedRedisOpen`) and flush it in `finally`, and the app reaches them at the Compose-internal hosts `redis` and `redis-open`. A stack
+  the suite starts takes them down with everything else; for one that was already running the teardown removes only the Redis service
+  that the suite itself started (one marker for each, so a stack that had `redis` already keeps it and loses only `redis-open`).
 - **The PostgreSQL with TLS.** `postgres-tls.spec.ts` catalogues a PostgreSQL that serves TLS, so that the browser shows a verified
   connection. It is one more service of the stack's own project, `postgres-tls` in `compose.pg-tls.yaml` (an e2e-only overlay: the image
   of the stack's own PostgreSQL by tag and digest, no published port, no volume, a throwaway password, the `e2e_shop` database).
@@ -90,7 +92,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`responsive-layout.spec.ts`](scenarios/responsive-layout.md): lists, tree, graph and query editor stay usable at 390 px; every page fits a phone and passes axe there, in both languages.
 - [`query-account-boundary.spec.ts`](scenarios/query-account-boundary.md): a private saved query stays with its author, a public one is read-only for others.
 - [`databases.spec.ts`](scenarios/databases.md): add a PostgreSQL database, test, preview and import; rename and drop a column and re-import; read-only for non-admins; a Redis by schema document; a scheduled import at a chosen time and its email; an administrator adds a server's certificate to a connection and sees whom it trusts.
-- [`redis.spec.ts`](scenarios/redis.md): an administrator adds a Redis (ACL user, logical databases, scan limits, the word for an unverified server), imports key patterns and a hash's field names, sees a cut-short scan called sampled, and no key name reaches a page.
+- [`redis.spec.ts`](scenarios/redis.md): an administrator adds a Redis (ACL user, logical databases, scan limits, the word for an unverified server), imports key patterns and a hash's field names, sees a cut-short scan called sampled, and no key name reaches a page; adds a Redis that has no password by saying so, and the form never lets one be left out by accident; an edit that leaves the password field alone keeps the stored password.
 - [`postgres-tls.spec.ts`](scenarios/postgres-tls.md): an administrator adds a PostgreSQL with TLS and pastes the certificate of its authority, tests the connection, imports it and sees the connection verified; without that certificate the test says nobody vouches for the server's certificate; the test shows the certificate the server presents, and trusting it from there, with the password again, lets the connection in.
 - [`explorer-and-lists.spec.ts`](scenarios/explorer-and-lists.md): the tree and its search, list filters that survive a reload, bulk classification.
 - [`asset-page.spec.ts`](scenarios/asset-page.md): description, origin, classifications and inheritance; lineage and duplicate links; history; edit conflicts; unsaved text.

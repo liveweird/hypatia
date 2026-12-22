@@ -128,6 +128,29 @@ export default function DatabaseFormModal({
   );
 }
 
+/**
+ * Whether the password has to be typed: for a new connection, where the stored one cannot be kept, and where none is stored (a Redis
+ * that was saved without one has none to keep: switching that off asks for the one the server has now). Not for a Redis that has none.
+ */
+function passwordIsNeeded(stored: Database["connection"], withoutPassword: boolean, passwordAgain: boolean): boolean {
+  return !withoutPassword && (stored === null || passwordAgain || !stored.hasPassword);
+}
+
+/** What the request says of the password: none, and so, or the one that was typed; left empty it says nothing and keeps the stored one. */
+function passwordToSend(withoutPassword: boolean, typed: string): { password?: string; noPassword?: true } {
+  if (withoutPassword) return { noPassword: true };
+  return typed === "" ? {} : { password: typed };
+}
+
+/**
+ * Whether the stored connection of a Redis was saved without a password: it is then said so again, and not left to be forgotten.
+ * A connection whose password cannot be read is not that (it has none that opens, which is another thing), and neither is another engine.
+ */
+function storedWithoutPassword(database: Database | null): boolean {
+  const stored = database?.connection;
+  return database?.engine === "REDIS" && stored != null && !stored.hasPassword && !stored.passwordUnreadable;
+}
+
 function connectionComplete(f: { host: string; databaseName: string; username: string; portNumber: number; passwordMissing: boolean }) {
   const port = f.portNumber;
   const named = f.host.trim() !== "" && f.databaseName.trim() !== "" && f.username.trim() !== "";
@@ -291,13 +314,15 @@ interface PasswordRules {
   identityChanged: boolean;
 }
 
-function passwordRules(stored: Database["connection"], form: Account & { engine: DatabaseEngine }): PasswordRules {
+/** `noPassword`: a Redis that has none. Nothing secret is sent to it, so there is nothing to guard and no word to give. */
+function passwordRules(stored: Database["connection"], form: Account & { engine: DatabaseEngine; noPassword: boolean }): PasswordRules {
   // MySQL's driver hands nothing over without TLS, so there the word is not asked for, and not kept.
   const meansNothing = form.tls === "DISABLED" && (form.engine === "MYSQL" || form.engine === "MARIADB");
   const unverified = form.tls !== "VERIFIED" && !meansNothing;
-  const sendsToUnverified = unverified && form.passwordToUnverifiedServer;
+  const sendsToUnverified = unverified && form.passwordToUnverifiedServer && !form.noPassword;
   // ClickHouse gets the password with every request and Redis with AUTH, as it is.
-  const unguarded = (form.engine === "CLICKHOUSE" || form.engine === "REDIS") && unverified && !form.passwordToUnverifiedServer;
+  const unguarded =
+    (form.engine === "CLICKHOUSE" || form.engine === "REDIS") && unverified && !form.passwordToUnverifiedServer && !form.noPassword;
   // Only ClickHouse has connections saved before the word existed; the server refuses a Redis without it from the start.
   const asStored = form.engine === "CLICKHOUSE" && stored !== null && stored.tls === form.tls && !stored.passwordToUnverifiedServer;
   return {
@@ -306,6 +331,7 @@ function passwordRules(stored: Database["connection"], form: Account & { engine:
     permissionNeeded: unguarded ? (asStored ? "warning" : "error") : null,
     identityChanged:
       stored !== null &&
+      !form.noPassword &&
       !keepsPassword(
         { ...stored, certificates: certificateBodies(storedCertificateText(stored)) },
         { ...form, passwordToUnverifiedServer: sendsToUnverified },
@@ -332,9 +358,17 @@ function unreadableParts(stored: Database["connection"], tls: TlsMode, refusal: 
 }
 
 /** What the password field says under it: nothing is stored yet, it has to be entered again (and why), or it is kept. */
-function passwordDescriptionKey(isNew: boolean, unreadable: boolean, identityChanged: boolean, demanded: boolean): ParseKeys {
-  if (isNew) return "databases.form.passwordNew";
+function passwordDescriptionKey(
+  stored: Database["connection"],
+  engine: DatabaseEngine,
+  unreadable: boolean,
+  identityChanged: boolean,
+  demanded: boolean,
+): ParseKeys {
+  if (stored === null) return "databases.form.passwordNew";
+  // What cannot be read is told first: a connection without any text is "unreadable", and "had none" is only a Redis that was saved so.
   if (unreadable) return "databases.form.passwordUnreadable";
+  if (!stored.hasPassword) return engine === "REDIS" ? "databases.form.passwordWasNone" : "databases.form.passwordNew";
   if (identityChanged) return "databases.form.passwordAgain";
   return demanded ? "databases.form.passwordDemanded" : "databases.form.passwordKeep";
 }
@@ -366,6 +400,66 @@ function PasswordToUnverifiedSwitch(props: {
       error={props.needed === "error" ? t("databases.form.passwordToUnverifiedNeeded", { engine: t(`catalog.engine.${props.engine}`) }) : undefined}
       checked={props.checked}
       onChange={(e) => props.onChange(e.currentTarget.checked)}
+    />
+  );
+}
+
+/**
+ * A Redis that has no password says so. It is a choice and not a field that was left empty: what is sent says it, and an edit that
+ * would take a stored password away says that it does.
+ */
+function NoPasswordSwitch(props: {
+  engine: DatabaseEngine;
+  checked: boolean;
+  removes: boolean;
+  unverified: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  if (props.engine !== "REDIS") return null;
+  return (
+    <Switch
+      label={t("databases.form.noPassword")}
+      description={
+        <>
+          {t("databases.form.noPasswordHint")}
+          {props.checked && props.removes && (
+            <Text span display="block" c="orange.8" size="xs" data-no-password="removes">
+              {t("databases.form.noPasswordRemoves")}
+            </Text>
+          )}
+          {props.checked && props.unverified && (
+            <Text span display="block" c="orange.8" size="xs" data-no-password="unverified">
+              {t("databases.form.noPasswordUnverified")}
+            </Text>
+          )}
+        </>
+      }
+      checked={props.checked}
+      onChange={(e) => props.onChange(e.currentTarget.checked)}
+    />
+  );
+}
+
+/** The password, which is not asked for where the connection has none. */
+function PasswordField(props: {
+  hidden: boolean;
+  descriptionKey: ParseKeys;
+  value: string;
+  onChange: (value: string) => void;
+  required: boolean;
+}) {
+  const { t } = useTranslation();
+  if (props.hidden) return null;
+  return (
+    <PasswordInput
+      label={t("databases.form.password")}
+      description={t(props.descriptionKey)}
+      value={props.value}
+      onChange={(e) => props.onChange(e.currentTarget.value)}
+      maxLength={CONNECTION_PASSWORD_MAX}
+      autoComplete="new-password"
+      required={props.required}
     />
   );
 }
@@ -412,6 +506,8 @@ function DatabaseForm({ database, onClose, trustPem }: { database: Database | nu
   const [databaseName, setDatabaseName] = useState(stored?.databaseName ?? "");
   const [username, setUsername] = useState(initialUsername(database));
   const [password, setPassword] = useState("");
+  // Said by the administrator for a Redis that has none, and said again for one that was saved so.
+  const [noPassword, setNoPassword] = useState(storedWithoutPassword(database));
   // Trusting a certificate means checking it: the field is shown, and what the test refused or did not check is checked from now on.
   const [tls, setTls] = useState<TlsMode>(trustPem === null ? (stored?.tls ?? "VERIFIED") : "VERIFIED");
   const [passwordToUnverified, setPasswordToUnverified] = useState(stored?.passwordToUnverifiedServer ?? false);
@@ -425,6 +521,8 @@ function DatabaseForm({ database, onClose, trustPem }: { database: Database | nu
   const isRedis = engine === "REDIS";
   const words = isRedis ? REDIS_WORDS : PLAIN_WORDS;
   const scan = useScanLimits(stored, isRedis);
+  // Only a Redis has the switch, and a change of engine puts it off.
+  const withoutPassword = noPassword;
   const schemasProblem = logicalDatabasesProblem(engine, schemas);
   const sentDatabaseName = databaseNameToSend(engine, databaseName);
   const withConnection = connectable && useConnection;
@@ -438,11 +536,12 @@ function DatabaseForm({ database, onClose, trustPem }: { database: Database | nu
     tls,
     passwordToUnverifiedServer: passwordToUnverified,
     certificates: trust.bodies,
+    noPassword: withoutPassword,
   });
   const unreadable = unreadableParts(stored, tls, refusal);
   const demanded = refusal !== null || unreadable.certificatesAgain;
   const passwordAgain = identityChanged || demanded;
-  const needsPassword = withConnection && (stored === null || passwordAgain);
+  const needsPassword = withConnection && passwordIsNeeded(stored, withoutPassword, passwordAgain);
   const connectionValid = connectionComplete({ host, databaseName: sentDatabaseName, username, portNumber, passwordMissing: needsPassword && password === "" });
   // What a connection has to satisfy, each said by its own part of the form.
   const connectionChecks = [schemasProblem === null, connectionValid, permissionNeeded !== "error", !trust.blocked, schedule.valid, scan.valid];
@@ -459,7 +558,7 @@ function DatabaseForm({ database, onClose, trustPem }: { database: Database | nu
               port: portNumber,
               databaseName: sentDatabaseName,
               username: username.trim(),
-              password: password === "" ? undefined : password,
+              ...passwordToSend(withoutPassword, password),
               tls,
               schemas,
               schedule: schedule.body(),
@@ -495,6 +594,7 @@ function DatabaseForm({ database, onClose, trustPem }: { database: Database | nu
     setEngine(following);
     // What was typed for one engine's schemas means nothing for another's (public, db0).
     setSchemas([]);
+    setNoPassword(false);
     const account = accountAfterEngineChange(engine, following, { port, username });
     setPort(account.port);
     setUsername(account.username);
@@ -576,16 +676,21 @@ function DatabaseForm({ database, onClose, trustPem }: { database: Database | nu
                     autoComplete="off"
                     required
                   />
-                  <PasswordInput
-                    label={t("databases.form.password")}
-                    description={t(passwordDescriptionKey(stored === null, unreadable.password, identityChanged, demanded))}
+                  <PasswordField
+                    hidden={withoutPassword}
+                    descriptionKey={passwordDescriptionKey(stored, engine, unreadable.password, identityChanged, demanded)}
                     value={password}
-                    onChange={(e) => setPassword(e.currentTarget.value)}
-                    maxLength={CONNECTION_PASSWORD_MAX}
-                    autoComplete="new-password"
+                    onChange={setPassword}
                     required={needsPassword}
                   />
                 </Group>
+                <NoPasswordSwitch
+                  engine={engine}
+                  checked={noPassword}
+                  removes={stored?.hasPassword === true}
+                  unverified={unverified}
+                  onChange={setNoPassword}
+                />
                 <Select
                   label={t("databases.form.tls")}
                   data={TLS_MODES.map((value) => ({ value, label: t(TLS_KEYS[value]) }))}
@@ -599,7 +704,7 @@ function DatabaseForm({ database, onClose, trustPem }: { database: Database | nu
                     problem={trust.problem}
                     storedUnreadable={unreadable.certificates}
                   />}
-                {unverified && (
+                {unverified && !withoutPassword && (
                   <PasswordToUnverifiedSwitch
                     engine={engine}
                     checked={passwordToUnverified}

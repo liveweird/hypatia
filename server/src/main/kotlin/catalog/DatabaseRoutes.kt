@@ -75,6 +75,7 @@ fun Application.configureDatabaseRoutes() {
                     "databaseId" to id.toLong(),
                     "tls" to (request.connection?.tls?.name ?: "NONE"),
                     "passwordToUnverifiedServer" to (request.connection?.passwordToUnverifiedServer ?: false),
+                    "noPassword" to (request.connection?.noPassword ?: false),
                     // How many, never which: a certificate is public, but nothing of it is needed to know that one was set.
                     "trustedCertificates" to (trustedFingerprints(request.connection?.trustedCertificates)?.size ?: 0),
                 )
@@ -101,12 +102,21 @@ fun Application.configureDatabaseRoutes() {
                         "reasons" to e.reasons.joinToString(","),
                     )
                     throw e
+                } catch (e: PasswordNeedsGuard) {
+                    // A password that would be sent as it is to a server nobody vouched for: refused, and said as such.
+                    audit(
+                        "database.password_not_kept",
+                        "byUserId" to caller.userId.toLong(),
+                        "databaseId" to route.id.toLong(),
+                        "reasons" to PasswordNotKept.UNGUARDED,
+                    )
+                    throw e
                 }
                 audit(
                     "database.updated",
                     "byUserId" to caller.userId.toLong(),
                     "databaseId" to route.id.toLong(),
-                    "passwordToUnverifiedServer" to (request.connection?.passwordToUnverifiedServer ?: false),
+                    "passwordToUnverifiedServer" to change.passwordToUnverifiedServerNow,
                     *change.fields(),
                 )
                 call.respond(HttpStatusCode.NoContent)
@@ -160,6 +170,7 @@ internal suspend fun <T> auditedWhenUnreadable(userId: UInt, databaseId: UInt, b
 private fun ProtectionChange.fields(): Array<Pair<String, Any?>> = listOfNotNull(
     "tls" to tlsNow,
     "passwordEntered" to passwordEntered,
+    "noPassword" to noPassword,
     "storedPasswordUnreadable" to storedPasswordUnreadable,
     tls?.let { "tlsFrom" to it.first },
     tls?.let { "tlsTo" to it.second },
@@ -168,4 +179,4 @@ private fun ProtectionChange.fields(): Array<Pair<String, Any?>> = listOfNotNull
     trustAdded.takeIf { it.isNotEmpty() }?.let { "trustedCertificatesAdded" to it.joinToString(",") },
     trustRemoved.takeIf { it.isNotEmpty() }?.let { "trustedCertificatesRemoved" to it.joinToString(",") },
     trustUnreadable.takeIf { it }?.let { "trustedCertificatesUnreadable" to true },
-).toTypedArray()
+).plus(withoutPassword.sorted().map<String, Pair<String, Any?>> { it to true }).toTypedArray()

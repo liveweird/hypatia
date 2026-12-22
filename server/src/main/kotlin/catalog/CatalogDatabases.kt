@@ -13,6 +13,7 @@ import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.infra.validation.requireNoDuplicates
 import ch.nokillswit.infra.validation.sanitizeSingleLine
 import ch.nokillswit.sync.SyncRunResponse
+import ch.nokillswit.sync.forReader
 import io.ktor.server.plugins.BadRequestException
 import java.security.cert.X509Certificate
 import kotlinx.serialization.Serializable
@@ -82,6 +83,12 @@ data class DatabaseConnectionRequest(
     /** Redis only: the most keys one import scans (absent: 100,000), and the most seconds it scans for (absent: 60). */
     val scanMaxKeys: Int? = null,
     val scanMaxSeconds: Int? = null,
+    /**
+     * Redis only: the server has no password to give (no `requirepass`, no password for the ACL user), which is said, and never taken
+     * from a password that was left out. Nothing secret is sent then, so `passwordToUnverifiedServer` means nothing and is stored as
+     * off. On an update it also removes a password that was stored.
+     */
+    val noPassword: Boolean = false,
 ) {
     // The generated toString would print the password into whatever logs the request.
     override fun toString(): String = "DatabaseConnectionRequest(***)"
@@ -153,7 +160,7 @@ data class DatabaseResponse(
     val lastSync: SyncRunResponse?,
 ) {
     /** The response for a caller who may not see where the database lives. */
-    fun withoutConnection(): DatabaseResponse = copy(connection = null)
+    fun withoutConnection(): DatabaseResponse = copy(connection = null, lastSync = lastSync?.forReader(administrator = false))
 }
 
 typealias DatabasePage = PageResponse<DatabaseResponse>
@@ -167,8 +174,8 @@ fun DatabaseRequest.sanitized(): DatabaseRequest = copy(
             username = sanitizeSingleLine(username, "username"),
             password = password?.takeIf { it.isNotEmpty() },
             schemas = schemas.map { sanitizeSingleLine(it, "schemas") },
-            // A word that means nothing is not kept.
-            passwordToUnverifiedServer = passwordToUnverifiedServer && permissionMeansSomething(engine, tls),
+            // A word that means nothing is not kept: where the certificate is checked, and where there is no password to hand over.
+            passwordToUnverifiedServer = passwordToUnverifiedServer && !noPassword && permissionMeansSomething(engine, tls),
             trustedCertificates = trustedCertificatesToKeep(trustedCertificates, tls),
         )
     },
@@ -257,9 +264,15 @@ private fun permissionMeansSomething(engine: DatabaseEngine, tls: TlsMode) =
  * would send it to a server nobody vouched for without the administrator's word.
  */
 internal fun DatabaseConnectionRequest.leavesPasswordUnguarded(engine: DatabaseEngine) =
-    engine in PASSWORD_AS_IT_IS && tls != TlsMode.VERIFIED && !passwordToUnverifiedServer
+    engine in PASSWORD_AS_IT_IS && !noPassword && tls != TlsMode.VERIFIED && !passwordToUnverifiedServer
 
-internal fun passwordNeedsGuard(engine: DatabaseEngine): Nothing = throw BadRequestException(
+internal fun passwordNeedsGuard(engine: DatabaseEngine): Nothing = throw PasswordNeedsGuard(engine)
+
+/**
+ * A password that would be sent as it is to a server nobody vouched for. Its own class so that an update, which has a stored
+ * password the request would send there, can be audited (`database.password_not_kept`, reason `unguarded`).
+ */
+class PasswordNeedsGuard(engine: DatabaseEngine) : BadRequestException(
     if (engine == DatabaseEngine.REDIS) {
         "Redis is given the password as it is, by AUTH: choose tls VERIFIED, or allow sending it to an unverified server"
     } else {
@@ -280,6 +293,7 @@ fun validateDatabase(request: DatabaseRequest, checkGuard: Boolean = true) {
     requireLength(connection.databaseName, "databaseName", MAX_CONNECTION_FIELD_LENGTH)
     requireLength(connection.username, "username", MAX_CONNECTION_FIELD_LENGTH)
     if (request.engine == DatabaseEngine.REDIS) validateRedisNames(connection)
+    validateNoPassword(request.engine, connection)
     if (request.engine == DatabaseEngine.CLICKHOUSE && ':' in connection.username) {
         throw BadRequestException("username must not contain a colon: HTTP Basic, which ClickHouse is read over, ends the name there")
     }
@@ -302,6 +316,13 @@ private fun validateRedisNames(connection: DatabaseConnectionRequest) {
     if (!connection.schemas.all { REDIS_SCHEMA.matches(it) }) {
         throw BadRequestException("schemas of a Redis must be db and a number, such as db0")
     }
+}
+
+/** Said, not guessed: `noPassword` is for a Redis, and a password sent with it is a contradiction and not one to pick from. */
+private fun validateNoPassword(engine: DatabaseEngine, connection: DatabaseConnectionRequest) {
+    if (!connection.noPassword) return
+    if (engine != DatabaseEngine.REDIS) throw BadRequestException("noPassword is for a Redis connection only")
+    if (connection.password != null) throw BadRequestException("noPassword cannot be sent with a password")
 }
 
 private fun validateScanLimits(engine: DatabaseEngine, connection: DatabaseConnectionRequest) {
