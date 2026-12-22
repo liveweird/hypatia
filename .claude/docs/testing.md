@@ -225,8 +225,29 @@ every journey:
   `.claude/docs/dependency-reproducibility.md` "Rule: the image's OS layer") and the reusable E2E workflow (a disposable Compose
   project on a fresh hosted runner; it waits for `/readyz`, Mailpit and the stub identity provider and removes only its own volume; never move it to a shared
   Docker daemon).
+- **MySQL and MariaDB versions** (`versions`, below): `./gradlew :server:versionTest --dependency-verification strict --no-daemon`.
 - **Quality gate** needs all of them to succeed (a skipped or cancelled dependency fails it); it is a required status only if the
   repository ruleset says so, which YAML cannot enforce.
+
+#### MySQL and MariaDB versions
+
+- **Applies when:** changing `MySqlConnector`, the images in `MySqlTestImages.kt`, `MySqlVersionsTest.kt` or the `versionTest` task, or when upstream ends
+  a release or ships a new one (re-check `https://endoflife.date/api/mysql.json` and `mariadb.json`).
+- **Requirement:** `MySqlVersionsTest` runs the connector's `test()` and `read()` against every release upstream still supports, one
+  container at a time, over a schema of what differs between them (generated, invisible and JSON columns, checks, descending, hidden and
+  expression indexes, partitions, system versioning, sequences, views, foreign keys across schemas, comments, the way an account signs in
+  and which plugin the server has). `:server:test` excludes it (eight containers in turn would be most of its time) and `:server:versionTest`
+  runs it, with one fork (`MYSQL_VERSIONS="8.4,MariaDB 11"` in the environment narrows it to the versions whose label has one of the
+  words; `--rerun` when only the environment changed). The images are `MySqlTestImages.kt`'s, each by the digest of its tag's multi-arch
+  index, with tag and support end in its comment: Dependabot does not read Kotlin, so a bump is by hand (`docker buildx imagetools inspect
+  mysql:<tag>`). `-Dmysql.image=…` and `-Dmariadb.image=…` change the two servers of the ordinary suite (default `mysql:8.4` and
+  `mariadb:11.8`); `MySqlSource.MYSQL` still sets `--mysql-native-password=ON`, which only 8.4 knows, so another MySQL there is for a look
+  and not for a run of the whole suite. A server's comments are kept in three bytes a character and a character of four becomes `?` in the
+  server, so no test of a comment uses one. Its coverage is not counted (`kover` is off for the task): it is for the versions, not for the floors.
+- **Reference:** `server/build.gradle.kts` (`versionTest`), `MySqlTestImages.kt`, `MySqlSourceFixture.kt`, `.github/workflows/ci.yml` (`versions`).
+- **Enforcement:** the `versions` job is part of the **Quality gate**, and `infrastructure.test.js` pins it (the task, the gate, the digests of
+  the images).
+- **Exception:** none; a version the connector cannot read is a defect to fix or, if upstream's, a refusal with a clear problem, never a skipped version.
 
 #### Telemetry
 

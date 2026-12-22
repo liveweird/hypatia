@@ -14,6 +14,8 @@ import org.testcontainers.utility.DockerImageName
 
 /** A MySQL or MariaDB server somebody catalogs, in a container of its own; started by the first test that asks for it. */
 class MySqlSource private constructor(image: String, passwordVariable: String, private vararg val serverOptions: String) {
+    private var started: Server? = null
+
     private class Server(image: String) : GenericContainer<Server>(DockerImageName.parse(image))
 
     /** Signed by an authority no JVM knows, for the name the tests connect to and for no other. */
@@ -32,10 +34,20 @@ class MySqlSource private constructor(image: String, passwordVariable: String, p
             // The server is started twice: the first one only sets itself up, and names no port.
             .waitingFor(Wait.forLogMessage(".*port: $PORT .*", 1).withStartupTimeout(Duration.ofMinutes(3)))
             .apply {
+                // Before it is started: one that failed to start is still to be stopped.
+                started = this
                 start()
                 Runtime.getRuntime().addShutdownHook(Thread { stop() })
             }
     }
+
+    /** Stops the server if it was started or tried to: a matrix of versions has one at a time. */
+    fun stop() {
+        started?.stop()
+    }
+
+    /** Where the server of the container is. */
+    val host: String get() = container.host
 
     private fun admin(): Connection = DriverManager.getConnection(
         "jdbc:mariadb://${container.host}:${container.firstMappedPort}/?sslMode=trust", "root", ROOT_PASSWORD,
@@ -94,8 +106,17 @@ class MySqlSource private constructor(image: String, passwordVariable: String, p
         const val READER_PASSWORD = "reader-secret; ok?&="
 
         /** MySQL 8.4 has `mysql_native_password` off; an account that proves its password this way is one a company may still have. */
-        val MYSQL = MySqlSource("mysql:8.4", "MYSQL_ROOT_PASSWORD", "--mysql-native-password=ON")
-        val MARIADB = MySqlSource("mariadb:11.8", "MARIADB_ROOT_PASSWORD")
+        val MYSQL = MySqlSource(MySqlTestImages.MYSQL, "MYSQL_ROOT_PASSWORD", "--mysql-native-password=ON")
+        val MARIADB = MySqlSource(MySqlTestImages.MARIADB, "MARIADB_ROOT_PASSWORD")
+
+        /** A server of its own for [version]; the caller stops it. */
+        fun of(version: MySqlTestImages.Version) = if (version.mariaDb) {
+            MySqlSource(version.image, "MARIADB_ROOT_PASSWORD")
+        } else {
+            // The option does not exist where the plugin is gone.
+            val options = if (version.nativePlugin) arrayOf("--mysql-native-password=ON") else emptyArray()
+            MySqlSource(version.image, "MYSQL_ROOT_PASSWORD", *options)
+        }
     }
 
     private var filled = false

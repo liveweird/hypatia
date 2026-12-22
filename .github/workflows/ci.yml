@@ -202,6 +202,35 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  versions:
+    # The connector against every MySQL and MariaDB release upstream still supports (`MySqlVersionsTest`), one container at a time.
+    # Its own job so that the backend job's build stays as fast as it was; self-contained, it needs nothing of another job.
+    name: MySQL and MariaDB versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The backend job's cache, restored and never saved: this job resolves fewer dependencies, and a cache of its own saved first under
+      # the same key would leave the other jobs with less (`.claude/docs/dependency-reproducibility.md` "Rule: the image build does not download what the runner already has").
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-read-only: true
+      - name: Test the connector on every supported version
+        run: ./gradlew :server:versionTest --dependency-verification strict --no-daemon
+      - name: Upload version test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: version-test-reports
+          path: server/build/reports/tests/versionTest/
+          retention-days: 7
+          if-no-files-found: ignore
+
   anubis-reports:
     # Reporting only, never a gate: Anubis reads the Kover XML, the JUnit XML and the vitest coverage
     # summary from one artifact of this exact name (looked up by file name, so the layout is free).
@@ -229,7 +258,7 @@ jobs:
     # dependency must never turn a required check green or leave a documentation PR pending.
     name: Quality gate
     if: ${{ always() }}
-    needs: [backend, frontend, gradle-vulnerability-scan, image, e2e]
+    needs: [backend, frontend, gradle-vulnerability-scan, image, e2e, versions]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -240,4 +269,5 @@ jobs:
           GRADLE_SCAN: ${{ needs.gradle-vulnerability-scan.result }}
           IMAGE: ${{ needs.image.result }}
           E2E: ${{ needs.e2e.result }}
-        run: test "$BACKEND" = success && test "$FRONTEND" = success && test "$GRADLE_SCAN" = success && test "$IMAGE" = success && test "$E2E" = success
+          VERSIONS: ${{ needs.versions.result }}
+        run: test "$BACKEND" = success && test "$FRONTEND" = success && test "$GRADLE_SCAN" = success && test "$IMAGE" = success && test "$E2E" = success && test "$VERSIONS" = success

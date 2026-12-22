@@ -328,6 +328,11 @@ An import brings a whole snapshot (`connectors/SchemaSnapshot.kt`) from one of t
 - **Connection**: a `SchemaConnector` per engine reads the system catalog. It reads structure only, in a read-only session with time limits.
   PostgreSQL spells out indexes and checks as they are now and not as the snapshot has them, so a table dropped meanwhile can fail the
   read. The connector asks about the imported schemas only and starts over, three attempts in all.
+  **Versions tested** (December 2026, `MySqlTestImages.kt`, `testing.md` "MySQL and MariaDB versions"): every release upstream still supports.
+  MySQL 8.4 LTS, 9.7 LTS and 26.10 (the innovation release; MySQL numbers by year and month since 2026), MariaDB 10.11, 11.4, 11.8, 12.3 (all LTS)
+  and 13.1. MySQL 8.0 and MariaDB 10.6 reached their end in 2026 and are no longer tested; the connector still names MySQL 8.0.16 and MariaDB
+  10.3 as the oldest that has `CHECK_CONSTRAINTS` (`MySqlConnector.kt`), which nothing proves. The ordinary suite runs MySQL 8.4 and MariaDB
+  11.8; `:server:versionTest` runs the rest. No version needed a change of the connector.
 - **Document**: the same structure as JSON, over REST or the MCP tool `import_schema`. It speaks for the schemas it contains; with
   `complete` it speaks for the whole database. What it leaves out under a schema it names becomes REMOVED either way; `complete` adds the
   schemas it does not name (`planSync`'s `complete`).

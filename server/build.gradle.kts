@@ -184,6 +184,8 @@ tasks.withType<Test> {
     System.getProperty("postgres.image")?.let { systemProperty("postgres.image", it) }
     // The flags of the server, for the tests that run a child JVM as the server runs (`PostgresHeapTest`).
     systemProperty("server.jvm.args", application.applicationDefaultJvmArgs.joinToString(" "))
+    // The images of the MySQL and MariaDB containers, when a run asks for others (`.claude/docs/testing.md` "MySQL and MariaDB versions").
+    for (property in listOf("mysql.image", "mariadb.image")) System.getProperty(property)?.let { systemProperty(property, it) }
     // The coverage report (`OpenApiCoverage`) is re-rendered from the raw hits of every JVM of every Test task; each task clears only
     // its own raw directory when it starts, so a rerun never keeps another run's hits.
     systemProperty("openapi.coverage.task", name)
@@ -198,6 +200,29 @@ val testForks = providers.gradleProperty("testForks").map { it.toInt() }.orElse(
 
 tasks.named<Test>("test") {
     maxParallelForks = testForks.get().coerceAtLeast(1)
+    // The matrix of server versions is its own task: eight containers in turn are too many for every build.
+    exclude("**/MySqlVersionsTest*")
+}
+
+// `MySqlVersionsTest` against every MySQL and MariaDB version still supported upstream, one container at a time (a second fork would
+// start a second container of the matrix). A CI job of its own runs it; the Quality gate needs that job.
+val versionTest = tasks.register<Test>("versionTest") {
+    group = "verification"
+    description = "Runs the connector against every supported MySQL and MariaDB version (needs Docker)."
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    filter { includeTestsMatching("ch.nokillswit.MySqlVersionsTest") }
+    maxParallelForks = 1
+    shouldRunAfter(tasks.named("test"))
+}
+
+// Its coverage is of no use to the floors of `koverVerify`, which `check` runs: the task is for the versions, not for the lines.
+kover {
+    currentProject {
+        instrumentation {
+            disabledForTestTasks.add(versionTest.name)
+        }
+    }
 }
 
 // Fails the build when a dependency FAMILY that must move as one resolves to several versions on

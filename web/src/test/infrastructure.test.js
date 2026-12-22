@@ -196,10 +196,10 @@ describe("deployment and verification safety defaults", () => {
       expect(ci.on).toHaveProperty(event, null); // no path/branch skips on a required gate
     }
     expect(ci.permissions).toEqual({ contents: "read" });
-    expect(ci.jobs["quality-gate"].needs).toEqual(["backend", "frontend", "gradle-vulnerability-scan", "image", "e2e"]);
+    expect(ci.jobs["quality-gate"].needs).toEqual(["backend", "frontend", "gradle-vulnerability-scan", "image", "e2e", "versions"]);
     expect(ci.jobs["quality-gate"].if).toBe("${{ always() }}");
     const gate = ci.jobs["quality-gate"].steps?.[0].run;
-    for (const job of ["BACKEND", "FRONTEND", "GRADLE_SCAN", "IMAGE", "E2E"]) expect(gate).toContain(`test "$${job}" = success`);
+    for (const job of ["BACKEND", "FRONTEND", "GRADLE_SCAN", "IMAGE", "E2E", "VERSIONS"]) expect(gate).toContain(`test "$${job}" = success`);
     expect(ci.jobs.e2e.uses).toBe("./.github/workflows/e2e.yml");
   });
 
@@ -267,6 +267,34 @@ describe("deployment and verification safety defaults", () => {
     const build = steps.findIndex((step) => step.run?.startsWith("./gradlew build"));
     expect(pull).toBeGreaterThanOrEqual(0);
     expect(pull).toBeLessThan(build);
+  });
+
+  it("tests the connector on every supported MySQL and MariaDB version in a job of its own that the Quality gate needs", () => {
+    const versions = parse(ciSource).jobs.versions;
+    expect(versions.if).toBeUndefined(); // every event, like the other gate jobs
+    expect(versions.needs).toBeUndefined(); // self-contained: nothing another job builds
+    const run = versions.steps.map((step) => step.run ?? "").join("\n");
+    expect(run).toContain("./gradlew :server:versionTest --dependency-verification strict");
+    // Only the backend job saves the Gradle cache; this one's smaller cache saved first would leave the others with less.
+    const setup = versions.steps.find((step) => step.uses?.startsWith("actions/setup-java@"));
+    expect(setup.with["cache-read-only"]).toBe(true);
+    expect(versions.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with["persist-credentials"]).toBe(false);
+    // The ordinary suite leaves the matrix out, the task runs it alone and without coverage floors to meet.
+    const build = readFileSync(resolve(repoRoot, "server/build.gradle.kts"), "utf8");
+    expect(build).toContain('exclude("**/MySqlVersionsTest*")');
+    expect(build).toContain('includeTestsMatching("ch.nokillswit.MySqlVersionsTest")');
+    expect(build).toContain("disabledForTestTasks.add(versionTest.name)");
+  });
+
+  it("starts the MySQL and MariaDB test servers by digest, one pin per supported version", () => {
+    const images = readFileSync(resolve(repoRoot, "server/src/test/kotlin/MySqlTestImages.kt"), "utf8");
+    const pins = [...images.matchAll(/const val (\w+) = "((?:mysql|mariadb)@sha256:[0-9a-f]{64})"/g)];
+    expect(pins.map((pin) => pin[1])).toEqual([
+      "MYSQL_8_4", "MYSQL_9_7", "MYSQL_26_10", "MARIADB_10_11", "MARIADB_11_4", "MARIADB_11_8", "MARIADB_12_3", "MARIADB_13_1",
+    ]);
+    expect(new Set(pins.map((pin) => pin[2])).size).toBe(pins.length);
+    // Each is in the matrix.
+    for (const [, name] of pins) expect(images).toMatch(new RegExp(`Version\\("[^"]+", ${name},`));
   });
 
   it("builds both architectures and scans the image OS layer on every run", () => {
@@ -938,7 +966,7 @@ describe("Dependabot Gradle fix-up", () => {
   });
 
   it("stays out of the Quality gate and keeps Dependabot from rebasing over the fix-up", () => {
-    expect(parse(ciSource).jobs["quality-gate"].needs).toEqual(["backend", "frontend", "gradle-vulnerability-scan", "image", "e2e"]);
+    expect(parse(ciSource).jobs["quality-gate"].needs).toEqual(["backend", "frontend", "gradle-vulnerability-scan", "image", "e2e", "versions"]);
     const gradle = parse(dependabotSource).updates.find((update) => update["package-ecosystem"] === "gradle");
     expect(gradle["rebase-strategy"]).toBe("disabled");
   });
