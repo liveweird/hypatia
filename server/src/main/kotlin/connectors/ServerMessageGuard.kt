@@ -1,7 +1,10 @@
 package ch.nokillswit.connectors
 
+import org.postgresql.core.Oid
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.Socket
 import java.net.SocketAddress
@@ -58,6 +61,54 @@ internal const val MAX_VALUE_BYTES = 4L shl 20
 internal class UnexpectedMessageException : IOException("Not a message of a PostgreSQL server")
 
 /**
+ * How many descriptions of columns (`T`), commands that completed (`C`) and closed statements or portals (`3`) a server may send
+ * between one `ReadyForQuery` and the next. The driver keeps no limit of its own on them: each of the simple-protocol statements it
+ * sends of itself (`BEGIN READ ONLY`, `SET application_name`) is answered by one `C` and its `Z`, and a server that answers with
+ * `T` and `C` and never a `Z` makes the driver chain a result for every pair (6,468 pairs of 16 KiB were 90 MiB and a heap of
+ * 256 gone in four seconds) and walk the chain on every one of them (400,000 `C` were 248 seconds of one thread). An honest exchange
+ * of Hypatia's has one of each (`PostgresTypesTest` measures the most of every statement against a real PostgreSQL and pins it
+ * under this); the room is for a description of a statement and of its portal, and a `BEGIN` sent in the same round trip.
+ */
+internal const val MAX_RESULTS_PER_EXCHANGE = 4
+
+/**
+ * How many messages of authentication (`R`) a server may send over one connection. The driver answers each request it is sent (a
+ * server that repeats the request for an MD5 password got 1.2 million answers in 12 seconds) and nothing else limits them. An honest
+ * sign-in has two of them with MD5 or a password, and four with SCRAM (the mechanisms, the server's first message, its final one, and
+ * `AuthenticationOk`); the room is for what a later PostgreSQL adds to that. They are never counted again after a `Z`: signing in
+ * happens once.
+ */
+internal const val MAX_AUTHENTICATION_MESSAGES = 8
+
+/** A thread that reads a server's messages was interrupted: its import or test was cancelled, and it stops at the next read. */
+internal class ReadInterruptedException : InterruptedIOException("Reading from the server was interrupted")
+
+/**
+ * The types of the columns that every select of Hypatia gets from a PostgreSQL server (`PostgresConnector`: `postgresSelects()`, the
+ * version and what the driver itself asks), by the oid of the type: booleans, `name`, 2, 4 and 8 byte integers, `oid`, text, and the
+ * array of text that lists the columns of a key. **The one place where it is written.** `PostgresTypesTest` runs every select against a
+ * real PostgreSQL and fails when one returns a type that is not here (or a column in binary form), so that a new select, or a PostgreSQL
+ * that answers otherwise, is a red test and not a refused import.
+ *
+ * Why it is a limit: the driver turns a type oid it has no name for (the few it has are in a table of its own, with the arrays of
+ * them) into a question to the server, and keeps the name it is answered with, for ever, in the `TypeInfoCache` of the connection (and
+ * in a cache of names for the whole JVM). A server that declares an oid of its own, or an array of anything, chooses what is kept.
+ * With no oid but these, which the driver knows, there is no question and nothing is stored (`PostgresHostileTypeTest`).
+ */
+internal val ALLOWED_FIELD_TYPES: Set<Int> = setOf(Oid.BOOL, Oid.NAME, Oid.INT8, Oid.INT2, Oid.INT4, Oid.TEXT, Oid.OID, Oid.TEXT_ARRAY)
+
+/**
+ * A description of columns (`T`) that PostgreSQL never gives to Hypatia's reads. The reason is the whole of what is said: the bytes
+ * of the description are the server's, and a type name or a column name in it is nothing to show or to log.
+ */
+internal class UnexpectedDescriptionException(val reason: Reason) : IOException(reason.detail) {
+    enum class Reason(val detail: String) {
+        BINARY_FORMAT("The server sends a column in binary form, which PostgreSQL does not for the reads of Hypatia"),
+        UNKNOWN_TYPE("The server sends a column of a type that PostgreSQL does not for the reads of Hypatia"),
+    }
+}
+
+/**
  * The server's side of the conversation as the driver reads it: messages of one type byte, four bytes of length (which count
  * themselves) and the rest. It sits on the stream of what is already decrypted, where there is nothing before the first message and
  * nothing but messages, lets every byte through unchanged and does two things.
@@ -68,6 +119,14 @@ internal class UnexpectedMessageException : IOException("Not a message of a Post
  * [MAX_MESSAGE_BYTES], and the rows between one `Z` and the next at most [MAX_FETCH_BYTES], [MAX_FETCH_ROWS] and [MAX_ROW_COLUMNS] each,
  * and one value [MAX_VALUE_BYTES].
  *
+ * **It lets a description of columns by only if it is one that PostgreSQL gives** to Hypatia's own selects: every column in text form
+ * and of a type of [ALLOWED_FIELD_TYPES], and no more of them than a row may have. Otherwise it is an [UnexpectedDescriptionException]
+ * before the driver has built a field from it, because the driver would ask the server for the name of a type it does not know, and keep
+ * the answer. Between one `Z` and the next it lets by at most [MAX_RESULTS_PER_EXCHANGE] of each of `T`, `C` and `3`, which the driver
+ * does not limit, and over the whole connection at most [MAX_AUTHENTICATION_MESSAGES] `R`. It throws a
+ * [ReadInterruptedException] at every read of a thread that was interrupted. Rows that the connector reads and passes over
+ * before it counts them (of a table that is not in a wanted schema) are not counted over a whole import: that is bounded by its time.
+ *
  * **It sees the messages as the driver does.** The driver does not always go by the declared length: it reads a parameter as two
  * strings, a row by the lengths of its values, and takes the fixed ones as the size it knows. A server could declare one message of two
  * gigabytes, follow it with `x\0y\0` and hide a million notices behind what looked like its payload. So every message has to end
@@ -75,8 +134,14 @@ internal class UnexpectedMessageException : IOException("Not a message of a Post
  * COPY, which no statement of Hypatia starts): anything else is an [UnexpectedMessageException]. Those the driver reads by the declared
  * length (`N`, `E`, `C`, and the answers of SASL) are only skipped.
  */
-internal class ServerMessageGuard(private val inner: InputStream, private val limit: Int = MAX_UNASKED_MESSAGES) : InputStream() {
+internal class ServerMessageGuard(
+    private val inner: InputStream,
+    private val limit: Int = MAX_UNASKED_MESSAGES,
+    /** Before the stream is closed, which closes the socket under it (a TLS stream does): see [CountingSslSocket]. */
+    private val beforeClose: () -> Unit = {},
+) : InputStream() {
     private enum class Step { TYPE, LENGTH, SKIP, PREFIX, STRINGS, COUNT, FIELD_NAME, FIELD_FIXED, VALUE_LENGTH, VALUE_SKIP }
+
 
     private var step = Step.TYPE
     private var unasked = 0
@@ -89,12 +154,22 @@ internal class ServerMessageGuard(private val inner: InputStream, private val li
     private var stringLength = 0
     private var stringsLeft = 0
     private var untilEmpty = false
+
+    /** How many `T`, `C` and `3` of the exchange so far, in that order ([MAX_RESULTS_PER_EXCHANGE]): the driver does not limit them. */
+    private val results = IntArray(RESULT_TYPES.length)
+
+    /** A field's own bytes, as the driver reads them: its place in the 18, the oid of its type and its format. */
+    private var fieldAt = 0
+    private var fieldType = 0
+    private var fieldFormat = 0
+    private var authentications = 0
     private var unaskedBytes = 0L
     private var fetchBytes = 0L
     private var fetchRows = 0
     private val single = ByteArray(1)
 
     override fun read(): Int {
+        interrupted()
         val value = inner.read()
         if (value >= 0) {
             single[0] = value.toByte()
@@ -103,11 +178,22 @@ internal class ServerMessageGuard(private val inner: InputStream, private val li
         return value
     }
 
-    override fun read(b: ByteArray, off: Int, len: Int): Int = inner.read(b, off, len).also { if (it > 0) watch(b, off, it) }
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        interrupted()
+        return inner.read(b, off, len).also { if (it > 0) watch(b, off, it) }
+    }
+
+    /** At every read: a server that keeps this thread supplied must not keep it reading after it was cancelled. */
+    private fun interrupted() {
+        if (Thread.currentThread().isInterrupted) throw ReadInterruptedException()
+    }
 
     override fun available(): Int = inner.available()
 
-    override fun close() = inner.close()
+    override fun close() {
+        beforeClose()
+        inner.close()
+    }
 
     private fun watch(bytes: ByteArray, from: Int, count: Int) {
         var at = from
@@ -121,7 +207,7 @@ internal class ServerMessageGuard(private val inner: InputStream, private val li
                     number = 0
                     numberBytes = 0
                 }
-                Step.SKIP, Step.FIELD_FIXED, Step.VALUE_SKIP -> {
+                Step.SKIP, Step.VALUE_SKIP -> {
                     val skipped = minOf(pending, (end - at).toLong())
                     at += skipped.toInt()
                     pending -= skipped
@@ -147,7 +233,8 @@ internal class ServerMessageGuard(private val inner: InputStream, private val li
             Step.COUNT -> number(value, COUNT_BYTES, ::afterCount)
             Step.VALUE_LENGTH -> number(value, PREFIX_BYTES, ::afterValueLength)
             Step.STRINGS -> inString(value)
-            Step.FIELD_NAME -> if (value == 0) skipping(Step.FIELD_FIXED, FIELD_BYTES)
+            Step.FIELD_NAME -> if (value == 0) startField()
+            Step.FIELD_FIXED -> fieldByte(value)
             else -> throw UnexpectedMessageException()
         }
     }
@@ -205,6 +292,12 @@ internal class ServerMessageGuard(private val inner: InputStream, private val li
             'Z' -> {
                 fetchBytes = 0
                 fetchRows = 0
+                results.fill(0)
+            }
+            'R' -> if (++authentications > MAX_AUTHENTICATION_MESSAGES) throw UnexpectedMessageException()
+            'T', 'C', '3' -> {
+                // More of them than PostgreSQL can send for one statement of ours are a server that is not one.
+                if (++results[RESULT_TYPES.indexOf(type.toChar())] > MAX_RESULTS_PER_EXCHANGE) throw UnexpectedMessageException()
             }
         }
         if (type.toChar() != 'D' && left > MAX_MESSAGE_BYTES) {
@@ -266,7 +359,11 @@ internal class ServerMessageGuard(private val inner: InputStream, private val li
         items = value.toInt()
         when (type.toChar()) {
             't' -> if (left == PARAMETER_BYTES * value) skipping(Step.SKIP, left) else throw UnexpectedMessageException()
-            'T' -> if (items == 0) finished() else step = Step.FIELD_NAME
+            'T' -> when {
+                items > MAX_ROW_COLUMNS -> throw TooMuchReceivedException("The server described more than $MAX_ROW_COLUMNS columns")
+                items == 0 -> finished()
+                else -> step = Step.FIELD_NAME
+            }
             else -> when {
                 items > MAX_ROW_COLUMNS -> throw TooMuchReceivedException("The server sent a row of more than $MAX_ROW_COLUMNS values")
                 items == 0 -> finished()
@@ -290,9 +387,31 @@ internal class ServerMessageGuard(private val inner: InputStream, private val li
     private fun skippedAll() {
         when (step) {
             Step.SKIP -> finished()
-            Step.FIELD_FIXED -> if (--items == 0) finished() else step = Step.FIELD_NAME
             else -> nextValue()
         }
+    }
+
+    /** After the name of a field come its 18 bytes: the table and the column in it, the type, its size and modifier, and the format. */
+    private fun startField() {
+        if (left < FIELD_BYTES) throw UnexpectedMessageException()
+        step = Step.FIELD_FIXED
+        fieldAt = 0
+        fieldType = 0
+        fieldFormat = 0
+    }
+
+    private fun fieldByte(value: Int) {
+        when (fieldAt) {
+            in TYPE_AT until TYPE_AT + PREFIX_BYTES -> fieldType = (fieldType shl BYTE_BITS) or value
+            in FORMAT_AT until FORMAT_AT + COUNT_BYTES -> fieldFormat = (fieldFormat shl BYTE_BITS) or value
+        }
+        // The type is known with its last byte, and the format with the last of the field.
+        if (fieldAt == TYPE_AT + PREFIX_BYTES - 1 && fieldType !in ALLOWED_FIELD_TYPES) {
+            throw UnexpectedDescriptionException(UnexpectedDescriptionException.Reason.UNKNOWN_TYPE)
+        }
+        if (++fieldAt < FIELD_BYTES) return
+        if (fieldFormat != 0) throw UnexpectedDescriptionException(UnexpectedDescriptionException.Reason.BINARY_FORMAT)
+        if (--items == 0) finished() else step = Step.FIELD_NAME
     }
 
     private fun nextValue() {
@@ -310,6 +429,9 @@ internal class ServerMessageGuard(private val inner: InputStream, private val li
 
         /** NoticeResponse, NotificationResponse, ParameterStatus and ErrorResponse. */
         val COUNTED = setOf('N', 'A', 'S', 'E')
+
+        /** The messages that [MAX_RESULTS_PER_EXCHANGE] counts. */
+        const val RESULT_TYPES = "TC3"
         const val BYTE_BITS = 8
         const val MEBI_SHIFT = 20
         const val KIBI_SHIFT = 10
@@ -319,12 +441,33 @@ internal class ServerMessageGuard(private val inner: InputStream, private val li
         const val KEY_DATA_BYTES = 8L
         const val SALT_BYTES = 4L
         const val PARAMETER_BYTES = 4L
-        const val FIELD_BYTES = 18L
+        const val FIELD_BYTES = 18
+
+        /** Where in the 18 bytes of a field its type (four bytes) and format (two) are: after the table (4), its column (2). */
+        const val TYPE_AT = 6
+        const val FORMAT_AT = 16
         const val NULL_VALUE = -1
         const val AUTH_OK = 0
         const val AUTH_CLEARTEXT = 3
         const val AUTH_MD5 = 5
         const val AUTH_SASL = 10
+    }
+}
+
+/** How long closing a TLS socket waits for the server's answer to its close_notify. */
+private const val CLOSE_WAIT_MILLIS = 1_000
+
+/** An output stream that is the one it wraps, and does something before it is closed (which closes the socket under it, for TLS). */
+private class QuickToClose(private val out: OutputStream, private val beforeClose: () -> Unit) : OutputStream() {
+    override fun write(b: Int) = out.write(b)
+
+    override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)
+
+    override fun flush() = out.flush()
+
+    override fun close() {
+        beforeClose()
+        out.close()
     }
 }
 
@@ -345,6 +488,7 @@ class PostgresPlainSocketFactory : SocketFactory() {
 
 private class CountingPlainSocket : Socket() {
     private var counted: InputStream? = null
+    private var sent: OutputStream? = null
 
     override fun getInputStream(): InputStream = counted ?: ServerMessageGuard(super.getInputStream()).also { counted = it }
 }
@@ -354,15 +498,17 @@ internal fun Socket.guarded(): Socket = if (this is SSLSocket) CountingSslSocket
 
 /**
  * An SSL socket that is another one with [ServerMessageGuard] on its input. The driver insists on an `SSLSocket` once TLS is on, and
- * the JDK's own cannot be asked for its decrypted bytes any other way: every call but the input stream goes to [tls], because anything
+ * the JDK's own cannot be asked for its decrypted bytes any other way: every call but the two streams goes to [tls], because anything
  * left to this object's own state would answer for a socket that was never connected.
  */
 internal class CountingSslSocket(private val tls: SSLSocket) : SSLSocket() {
     private var counted: InputStream? = null
+    private var sent: OutputStream? = null
 
-    override fun getInputStream(): InputStream = counted ?: ServerMessageGuard(tls.inputStream).also { counted = it }
+    override fun getInputStream(): InputStream =
+        counted ?: ServerMessageGuard(tls.inputStream, beforeClose = ::stopWaitingForServer).also { counted = it }
 
-    override fun getOutputStream() = tls.outputStream
+    override fun getOutputStream(): OutputStream = sent ?: QuickToClose(tls.outputStream, ::stopWaitingForServer).also { sent = it }
 
     override fun getSupportedCipherSuites(): Array<String> = tls.supportedCipherSuites
 
@@ -474,7 +620,20 @@ internal class CountingSslSocket(private val tls: SSLSocket) : SSLSocket() {
 
     override fun getReuseAddress(): Boolean = tls.reuseAddress
 
-    override fun close() = tls.close()
+    /**
+     * Closing waits for the server's own close_notify, for as long as the socket's read timeout (TLS 1.3 does): a server that goes mute
+     * after the message that was refused would hold this thread for the whole of the sign-in timeout (15 seconds) or of the statement's
+     * (75). One second is more than an honest server needs to answer it. It is the streams that the driver closes first, and closing
+     * either of them closes the socket under them, so the wait is cut before each of the three closes.
+     */
+    private fun stopWaitingForServer() {
+        if (!tls.isClosed) runCatching { tls.soTimeout = CLOSE_WAIT_MILLIS }
+    }
+
+    override fun close() {
+        stopWaitingForServer()
+        tls.close()
+    }
 
     override fun shutdownInput() = tls.shutdownInput()
 

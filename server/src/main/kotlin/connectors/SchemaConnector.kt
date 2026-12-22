@@ -59,7 +59,7 @@ enum class ConnectionProblem {
     UNREACHABLE, TLS_FAILED, CERTIFICATE_NOT_TRUSTED, CERTIFICATE_OTHER_HOST, CERTIFICATE_EXPIRED, PASSWORD_WITHHELD,
     PASSWORD_UNREADABLE, PASSWORD_REQUIRED, PASSWORD_NOT_SET, AUTHENTICATION_FAILED, DATABASE_NOT_FOUND, PERMISSION_DENIED, TIMED_OUT,
     TOO_LARGE, INVALID_DOCUMENT,
-    INTERRUPTED, FAILED
+    UNEXPECTED_SERVER, INTERRUPTED, FAILED
 }
 
 /** A database could not be read. [detail] is text of ours, safe to show. */
@@ -172,9 +172,12 @@ internal class ReadCounter {
     }
 
     /** The columns of a key, or those it points at. */
-    fun keyColumns(names: List<String>): List<String> = names.map {
+    fun keyColumns(names: List<String>): List<String> = names.map(::keyColumn)
+
+    /** One column of a key, for a connector that splits a list as it reads it and cannot wait for the whole of it. */
+    fun keyColumn(column: String): String {
         count("key columns", SchemaLimits.MAX_KEY_COLUMNS)
-        name(it)
+        return name(column)
     }
 
     /**

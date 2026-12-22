@@ -58,6 +58,7 @@
     "TIMED_OUT": "Serwer nie odpowiedział na czas.",
     "TOO_LARGE": "Schemat jest większy, niż Hypatia przyjmuje w jednym imporcie.",
     "INVALID_DOCUMENT": "Dokument schematu nie został przyjęty.",
+    "UNEXPECTED_SERVER": "Serwer odpowiedział w sposób, w jaki nie odpowiada PostgreSQL. Hypatia nie czyta serwerów, które tylko udają PostgreSQL.",
     "INTERRUPTED": "Import został przerwany przed zakończeniem.",
     "FAILED": "Import nie powiódł się."
   },

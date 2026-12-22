@@ -21,12 +21,15 @@ import kotlin.concurrent.thread
  * A PostgreSQL server that signs anybody in and then sends, without end, whatever message [flood] makes: a notice, a notification, a
  * changed parameter. It floods once it has said that the client is in, before it has said that it is ready ([Moment.SIGN_IN]: the
  * driver takes no notice before that), or after the first statement the client sends ([Moment.STATEMENT]). Over TLS when it has a
- * [context]. With [Moment.NEVER] it floods nothing: it answers every statement with an empty command and nothing else, and what
+ * [context], and the [from]th request on when it floods at a statement. With [Moment.NEVER] it floods nothing: it answers every
+ * statement with an empty command and nothing else, and what
  * the client asked is in [statements]. One connection.
  */
 class FakePostgresServer(
     private val context: SSLContext? = null,
     private val at: Moment = Moment.STATEMENT,
+    /** With [Moment.STATEMENT]: the request that is answered with the flood, counted from 1 (the driver's own `SET`s come first). */
+    private val from: Int = 1,
     private val flood: () -> ByteArray = { ByteArray(0) },
 ) : AutoCloseable {
     /**
@@ -63,6 +66,7 @@ class FakePostgresServer(
     var sentBytes = 0L
         private set
 
+    private var requests = 0
     private var inTransaction = false
     private var parsed = ""
     private var fetches = 0
@@ -106,7 +110,7 @@ class FakePostgresServer(
             batch += type to payload
             // Sync closes what the driver sends as one request, and Query is one by itself.
             if (type != 'S' && type != 'Q') continue
-            if (at != Moment.NEVER) flooding(output)
+            if (at != Moment.NEVER && ++requests >= from) flooding(output)
             answer(output, batch)
             batch.clear()
         }
@@ -176,7 +180,6 @@ class FakePostgresServer(
         const val PASSWORD = "pg-secret-that-must-not-leave"
         private const val SSL_REQUEST = 80877103
         private const val FLOOD_SECONDS = 3L
-        private const val FIELD_BYTES = 18
         private val PARAMETERS = listOf(
             "server_version" to "18.0",
             "client_encoding" to "UTF8",
@@ -223,12 +226,34 @@ class FakePostgresServer(
         /** A CommandComplete, which the driver reads by the length. */
         fun complete(tag: String): ByteArray = frame('C', "$tag\u0000".toByteArray())
 
-        /** A RowDescription of fields with these names: each is followed by the 18 bytes of the table, the type and the format. */
-        fun fields(vararg names: String): ByteArray =
-            frame(
-                'T',
-                byteArrayOf(0, names.size.toByte()) + names.map { it.toByteArray() + ByteArray(1 + FIELD_BYTES) }.reduce(ByteArray::plus),
-            )
+        /** A column of a RowDescription: its [name], the oid of its [type] and its [format] (0 for text, 1 for binary). */
+        class Field(val name: String, val type: Int = TEXT, val format: Int = 0)
+
+        /** The oid of `text`, which every column of [fields] has: a type PostgreSQL gives to the selects of the connector. */
+        const val TEXT = 25
+
+        /** A RowDescription of fields with these names, all of text, in text form: the description of the selects of the connector. */
+        fun fields(vararg names: String): ByteArray = described(*names.map { Field(it) }.toTypedArray())
+
+        /** A RowDescription of these [fields]: each name is followed by the 18 bytes of the table, the type, the size and the format. */
+        fun described(vararg fields: Field): ByteArray = frame(
+            'T',
+            byteArrayOf((fields.size shr 8).toByte(), fields.size.toByte()) + fields.map(::field).fold(ByteArray(0), ByteArray::plus),
+        )
+
+        /** A field as it is sent: its name and a zero, then table (4), column (2), type (4), size (2), modifier (4), format (2). */
+        fun field(field: Field): ByteArray = ByteArrayOutputStream().also { bytes ->
+            DataOutputStream(bytes).run {
+                write(field.name.toByteArray())
+                writeByte(0)
+                writeInt(0)
+                writeShort(0)
+                writeInt(field.type)
+                writeShort(-1)
+                writeInt(-1)
+                writeShort(field.format)
+            }
+        }.toByteArray()
 
         /** A DataRow of these values, each with its length first, and a null where it is not given. */
         fun row(vararg values: String?): ByteArray = frame(

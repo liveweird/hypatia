@@ -3,8 +3,15 @@ package ch.nokillswit
 import org.testcontainers.postgresql.PostgreSQLContainer
 
 object PostgresTestSupport {
-    /** The one PostgreSQL image every test container uses (the shared one and `DatabaseHangTest`'s dedicated one). */
-    const val IMAGE = "postgres:18-alpine"
+    /** The version that the project is built on, and the default of [IMAGE]. */
+    const val PINNED_IMAGE = "postgres:18-alpine"
+
+    /**
+     * The one PostgreSQL image every test container uses (the shared one and `DatabaseHangTest`'s dedicated one): the pinned one,
+     * unless `-Dpostgres.image=...` is given to Gradle (`server/build.gradle.kts` hands it to the test JVMs). That is for running
+     * `PostgresTypesTest` against an older server (`.claude/docs/testing.md`); a run of the whole suite on another image proves nothing.
+     */
+    val IMAGE: String = System.getProperty("postgres.image")?.takeIf { it.isNotBlank() } ?: PINNED_IMAGE
 
     /**
      * The data directory on tmpfs: a test database is thrown away with its container, so nothing needs a disk, and the image's

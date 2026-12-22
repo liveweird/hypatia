@@ -18,6 +18,7 @@ export const PROBLEM_KEYS: Record<ConnectionProblem, ParseKeys> = {
   TIMED_OUT: "databases.problem.TIMED_OUT",
   TOO_LARGE: "databases.problem.TOO_LARGE",
   INVALID_DOCUMENT: "databases.problem.INVALID_DOCUMENT",
+  UNEXPECTED_SERVER: "databases.problem.UNEXPECTED_SERVER",
   INTERRUPTED: "databases.problem.INTERRUPTED",
   FAILED: "databases.problem.FAILED",
 };

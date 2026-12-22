@@ -1,6 +1,8 @@
 package ch.nokillswit
 
+import ch.nokillswit.FakePostgresServer.Companion.Field
 import ch.nokillswit.FakePostgresServer.Companion.complete
+import ch.nokillswit.FakePostgresServer.Companion.field
 import ch.nokillswit.FakePostgresServer.Companion.fields
 import ch.nokillswit.FakePostgresServer.Companion.frame
 import ch.nokillswit.FakePostgresServer.Companion.notice
@@ -137,8 +139,8 @@ class ServerMessageGuardTest {
             "a row that declares more values than it has" to frame('D', byteArrayOf(0, 2, 0, 0, 0, 0)),
             "a row of a value with a length under minus one" to frame('D', byteArrayOf(0, 1, -1, -1, -1, -2)),
             "a row that is cut" to short,
-            "a description of a field more than it has" to frame('T', byteArrayOf(0, 2) + "id".toByteArray() + 0 + ByteArray(18)),
-            "a description with a byte more" to frame('T', byteArrayOf(0, 1) + "id".toByteArray() + 0 + ByteArray(19)),
+            "a description of a field more than it has" to frame('T', byteArrayOf(0, 2) + field(Field("id"))),
+            "a description with a byte more" to frame('T', byteArrayOf(0, 1) + field(Field("id")) + 0),
             "a description without the end of a name" to frame('T', byteArrayOf(0, 1) + "id".toByteArray()),
             "a list of two parameters of one" to frame('t', byteArrayOf(0, 2, 0, 0, 0, 23)),
             "a list of one parameter of two" to frame('t', byteArrayOf(0, 1, 0, 0, 0, 23, 0, 0, 0, 25)),
@@ -268,7 +270,7 @@ class ServerMessageGuardTest {
         val failure = assertFailsWith<TooMuchReceivedException> { guarding(within + within, 1_000).readAllBytes() }
         assertEquals("The server sent more than 1 MiB of notices, notifications, changed parameters and errors", failure.message)
         // What is not kept is not added up: rows and answers are as large as they are.
-        val answered = (1..100).map { frame('C', ByteArray(10_000)) }.reduce(ByteArray::plus)
+        val answered = (1..100).map { frame('C', ByteArray(10_000)) + frame('Z', "I".toByteArray()) }.reduce(ByteArray::plus)
         assertContentEquals(answered, guarding(answered, 1_000).readAllBytes())
     }
 

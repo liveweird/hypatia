@@ -1813,14 +1813,17 @@ export interface components {
          *     `default`. A wrong password, or a user that is not there or is off, is `AUTHENTICATION_FAILED`. Whoever is not an
          *     administrator reads `PASSWORD_NOT_SET` as `AUTHENTICATION_FAILED` wherever a run or a status is read (it would tell that
          *     a named server takes connections without a password).
+         *     was connected to. `UNEXPECTED_SERVER`: the server answered in a way PostgreSQL does not (a message or a description of
+         *     columns that none of Hypatia's statements gets from PostgreSQL, a value that is no number where one is read); a server that
+         *     only looks like PostgreSQL is refused this way, and Hypatia reads nothing more from it.
          * @enum {string}
          */
-        ConnectionProblem: "UNREACHABLE" | "TLS_FAILED" | "CERTIFICATE_NOT_TRUSTED" | "CERTIFICATE_OTHER_HOST" | "CERTIFICATE_EXPIRED" | "PASSWORD_WITHHELD" | "PASSWORD_UNREADABLE" | "PASSWORD_REQUIRED" | "PASSWORD_NOT_SET" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "INTERRUPTED" | "FAILED";
+        ConnectionProblem: "UNREACHABLE" | "TLS_FAILED" | "CERTIFICATE_NOT_TRUSTED" | "CERTIFICATE_OTHER_HOST" | "CERTIFICATE_EXPIRED" | "PASSWORD_WITHHELD" | "PASSWORD_UNREADABLE" | "PASSWORD_REQUIRED" | "PASSWORD_NOT_SET" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "UNEXPECTED_SERVER" | "INTERRUPTED" | "FAILED";
         /**
          * @description `ConnectionProblem`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.
          * @enum {string|null}
          */
-        ConnectionProblemOrNull: "UNREACHABLE" | "TLS_FAILED" | "CERTIFICATE_NOT_TRUSTED" | "CERTIFICATE_OTHER_HOST" | "CERTIFICATE_EXPIRED" | "PASSWORD_WITHHELD" | "PASSWORD_UNREADABLE" | "PASSWORD_REQUIRED" | "PASSWORD_NOT_SET" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "INTERRUPTED" | "FAILED" | null;
+        ConnectionProblemOrNull: "UNREACHABLE" | "TLS_FAILED" | "CERTIFICATE_NOT_TRUSTED" | "CERTIFICATE_OTHER_HOST" | "CERTIFICATE_EXPIRED" | "PASSWORD_WITHHELD" | "PASSWORD_UNREADABLE" | "PASSWORD_REQUIRED" | "PASSWORD_NOT_SET" | "AUTHENTICATION_FAILED" | "DATABASE_NOT_FOUND" | "PERMISSION_DENIED" | "TIMED_OUT" | "TOO_LARGE" | "INVALID_DOCUMENT" | "UNEXPECTED_SERVER" | "INTERRUPTED" | "FAILED" | null;
         DatabaseConnectionRequest: {
             /** @description A host name or an IP address. */
             host: string;

@@ -8,6 +8,7 @@ import org.postgresql.util.GT
 import org.postgresql.util.PSQLException
 import org.postgresql.util.PSQLState
 import org.slf4j.LoggerFactory
+import java.io.IOException
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
@@ -67,6 +68,8 @@ class PostgresConnector internal constructor(
         PostgresCatalogReader(connection, connection.schemas(target, counter), counter, originsOf).read()
     }
 
+    // A runtime exception of the driver's (not of ours, `refusedAsServer` tells them apart) is a server that is not PostgreSQL.
+    @Suppress("TooGenericExceptionCaught")
     private fun <T> connected(target: ConnectionTarget, block: (Connection) -> T): T {
         requireConnectableHost(target.host)
         return try {
@@ -85,6 +88,15 @@ class PostgresConnector internal constructor(
             }
         } catch (e: SQLException) {
             throw e.toConnectorException(target)
+        } catch (e: UnexpectedMessageException) {
+            // Not from the driver: a value that PostgreSQL does not write for what Hypatia asked, found where the connector reads it.
+            throw ConnectorException(ConnectionProblem.UNEXPECTED_SERVER, NOT_POSTGRESQL, e)
+        } catch (e: UnexpectedDescriptionException) {
+            throw ConnectorException(ConnectionProblem.UNEXPECTED_SERVER, e.reason.detail, e)
+        } catch (e: RuntimeException) {
+            throw refusedAsServer(e) ?: e
+        } catch (e: AssertionError) {
+            throw refusedAsServer(e) ?: e
         }
     }
 
@@ -137,19 +149,19 @@ class PostgresConnector internal constructor(
 
     private fun Connection.version(): String = createStatement().use { statement ->
         statement.executeQuery("SHOW server_version").use { rows ->
-            rows.next()
-            rows.getString(1).capped(SchemaLimits.MAX_NAME)
+            if (!rows.next()) throw UnexpectedMessageException()
+            (rows.getString(1) ?: throw UnexpectedMessageException()).capped(SchemaLimits.MAX_NAME)
         }
     }
 
     private fun Connection.schemas(target: ConnectionTarget, counter: ReadCounter): List<SchemaSnapshot> = buildList {
         val wanted = target.schemas.toSet()
         eachRow(SCHEMAS_SQL, FETCH_ROWS) { row ->
-            val name = row.getString("name")
+            val name = row.readText("name")
             if (wanted.isNotEmpty() && name !in wanted) return@eachRow
             counter.count("schemas", SchemaLimits.MAX_SCHEMAS)
             this += SchemaSnapshot(counter.name(name), counter.comment(row.getString("comment")))
-                .also { it.externalId = counter.name(row.getString("oid")) }
+                .also { it.externalId = row.readLong("oid").toString() }
         }
     }
 
@@ -245,7 +257,51 @@ private const val DRIVER_VERIFIER = "PgjdbcHostnameVerifier"
  */
 internal fun driverHost(host: String): String = if (':' in host) InetAddress.getByName(host).hostAddress else host
 
-private fun SQLException.toConnectorException(target: ConnectionTarget): ConnectorException = stoppedByGuard() ?: when {
+/**
+ * What the driver fails with, as a runtime exception, when a server sends what it does not expect there: a message of the allowed set at
+ * the wrong time (a second description, a key after signing in, a notice before the first statement) leaves its state with a field
+ * that is not set, and it stumbles over it. That is a server that is not PostgreSQL and is told so; a failure that began in this code
+ * (our own mistake) or a network one is not, and stays what it is. Where the failure began is read from the first frame of its trace
+ * that is not the JDK's or Kotlin's own.
+ */
+private fun refusedAsServer(e: Throwable): ConnectorException? =
+    if (e.thrownByDriver()) ConnectorException(ConnectionProblem.UNEXPECTED_SERVER, NOT_POSTGRESQL, e) else null
+
+private val RUNTIME_PACKAGES = listOf("java.", "javax.", "jdk.", "sun.", "kotlin.")
+
+private fun Throwable.thrownByDriver(): Boolean =
+    stackTrace.firstOrNull { frame -> RUNTIME_PACKAGES.none(frame.className::startsWith) }?.className?.startsWith("org.postgresql.") == true
+
+/** The driver's own states for what a server contradicts: a protocol violation, a select with no result, a transaction not begun. */
+private val CONTRADICTED_BY_SERVER =
+    listOf(PSQLState.PROTOCOL_VIOLATION, PSQLState.NO_DATA, PSQLState.ACTIVE_SQL_TRANSACTION).map { it.state }
+
+/**
+ * Whether [this] is the driver's own failure over something it was sent, as a plain `IOException` (it says "Unexpected packet type" in
+ * its own words; a network that failed is one of the subclasses), a runtime exception or an assertion that began in its frames.
+ */
+private fun Throwable.brokeInsideDriver() =
+    thrownByDriver() && (this is RuntimeException || this is AssertionError || javaClass == IOException::class.java)
+
+/**
+ * The driver turned the server away because of what it sent, in its own words (no error of the server's behind it): it is a protocol
+ * violation (a second request for SASL, a message at a moment where none is allowed), it found no result where every select of ours
+ * has one, the server says it is in a transaction where none was begun (the driver will not change the session then), or it stumbled
+ * over a field that the message should have set, or did not know a message in that place. All of these are a server that is not
+ * PostgreSQL, and not an unreachable one.
+ */
+private fun SQLException.violatedByServer(): ConnectorException? {
+    // A turning away that the driver means (`rejectionDetail` says which) is that, whatever raised it: its SCRAM library's exceptions, say.
+    if (this !is PSQLException || serverErrorMessage != null || sqlState == CONNECTION_REJECTED) return null
+    return if (sqlState in CONTRADICTED_BY_SERVER || cause?.brokeInsideDriver() == true) {
+        ConnectorException(ConnectionProblem.UNEXPECTED_SERVER, NOT_POSTGRESQL, this)
+    } else {
+        null
+    }
+}
+
+private fun SQLException.toConnectorException(target: ConnectionTarget): ConnectorException =
+    stoppedByGuard() ?: violatedByServer() ?: when {
     !refusedByRequireAuth() -> ConnectorException(problem(target), rejectionDetail(), this)
     // The password was asked for as it is.
     !target.mayHandOverPassword -> ConnectorException(ConnectionProblem.PASSWORD_WITHHELD, cause = this)
@@ -254,11 +310,15 @@ private fun SQLException.toConnectorException(target: ConnectionTarget): Connect
 
 /**
  * What [ServerMessageGuard] made the driver stop with, if it did. Its exception is the cause that is kept, and not the error that came
- * first, which may quote the server.
+ * first, which may quote the server. A server that describes its columns as PostgreSQL does not for Hypatia's reads (binary form, a
+ * type that none of them returns) is refused the same way, with the reason as the detail, and so is a look-alike that differs.
  */
 private fun SQLException.stoppedByGuard(): ConnectorException? {
     guarded<TooMuchReceivedException>()?.let { return ConnectorException(ConnectionProblem.TOO_LARGE, it.message, it) }
-    return guarded<UnexpectedMessageException>()?.let { ConnectorException(ConnectionProblem.FAILED, NOT_POSTGRESQL, it) }
+    // Its reason is a text of ours, fixed: nothing of the description the server sent is in it.
+    guarded<UnexpectedDescriptionException>()?.let { return ConnectorException(ConnectionProblem.UNEXPECTED_SERVER, it.reason.detail, it) }
+    guarded<ReadInterruptedException>()?.let { return ConnectorException(ConnectionProblem.INTERRUPTED, cause = it) }
+    return guarded<UnexpectedMessageException>()?.let { ConnectorException(ConnectionProblem.UNEXPECTED_SERVER, NOT_POSTGRESQL, it) }
 }
 
 /**
@@ -301,7 +361,7 @@ private fun SQLException.problem(target: ConnectionTarget): ConnectionProblem {
  * import's business, and could fail it.
  */
 private class PostgresQueries(schemas: List<SchemaSnapshot>) {
-    private val oids = schemas.joinToString { checkNotNull(it.externalId).toLong().toString() }.ifEmpty { "0" }
+    private val oids = schemas.joinToString { checkNotNull(it.externalId) }.ifEmpty { "0" }
 
     /** Relations people made: tables, views and foreign tables, without partitions and without an extension's own. */
     private val ownRelations = """
@@ -392,15 +452,16 @@ private class PostgresCatalogReader(
     fun read(): List<SchemaSnapshot> {
         val tables = ArrayList<TableRow>()
         connection.eachRow(queries.tables, FETCH_ROWS) { row ->
-            val schema = schemaOfOid[row.getString("schema_oid")] ?: return@eachRow
+            val schema = schemaOfOid[row.readLong("schema_oid").toString()] ?: return@eachRow
             counter.count("tables", SchemaLimits.MAX_TABLES)
-            parts[row.getLong("oid")] = TableParts(schema.name, counter.name(row.getString("name")))
+            val oid = row.readLong("oid")
+            parts[oid] = TableParts(schema.name, counter.name(row.readText("name")))
             tables += TableRow(
-                oid = row.getLong("oid"),
+                oid = oid,
                 schema = schema.name,
-                type = TABLE_TYPES[row.getString("relkind")] ?: TableType.OTHER,
+                type = TABLE_TYPES[row.readText("relkind")] ?: TableType.OTHER,
                 comment = counter.comment(row.getString("comment")),
-                rowEstimate = row.getLong("row_estimate").takeUnless { row.wasNull() },
+                rowEstimate = row.readLongOrNull("row_estimate"),
             )
         }
         readEnumerations(readColumns())
@@ -429,27 +490,27 @@ private class PostgresCatalogReader(
     private fun readColumns(): Map<Long, List<ColumnSnapshot>> {
         val byType = HashMap<Long, ArrayList<ColumnSnapshot>>()
         connection.eachRow(queries.columns, FETCH_ROWS) { row ->
-            val table = parts[row.getLong("table_oid")] ?: return@eachRow
+            val table = parts[row.readLong("table_oid")] ?: return@eachRow
             counter.count("columns", SchemaLimits.MAX_COLUMNS)
             val generated = !row.getString("generated").isNullOrBlank()
             val identity = !row.getString("identity").isNullOrBlank()
             table.columns += ColumnSnapshot(
-                name = counter.name(row.getString("name")),
-                dataType = counter.type(row.getString("data_type")),
+                name = counter.name(row.readText("name")),
+                dataType = counter.type(row.readText("data_type")),
                 comment = counter.comment(row.getString("comment")),
-                nullable = !row.getBoolean("not_null"),
+                nullable = !row.readBoolean("not_null"),
                 defaultExpression = if (identity) "identity" else counter.expression(row.getString("default_expression")),
                 generated = generated,
             ).also {
-                it.externalId = counter.name(row.getString("position"))
+                it.externalId = row.readInt("position").toString()
                 it.facts = postgresTypeFacts(
-                    typeName = counter.name(row.getString("type_name").capped(MAX_SHOWN_TYPE)),
-                    baseName = row.getString("base_name"),
-                    fixedLength = row.getInt("fixed_length"),
-                    modifier = row.getInt("modifier"),
-                    bytesPerChar = row.getLong("bytes_per_char"),
+                    typeName = counter.name(row.readText("type_name").capped(MAX_SHOWN_TYPE)),
+                    baseName = row.readText("base_name"),
+                    fixedLength = row.readInt("fixed_length"),
+                    modifier = row.readInt("modifier"),
+                    bytesPerChar = row.readLong("bytes_per_char"),
                 )
-                byType.getOrPut(row.getLong("type_oid")) { ArrayList() } += it
+                byType.getOrPut(row.readLong("type_oid")) { ArrayList() } += it
             }
         }
         return byType
@@ -466,22 +527,22 @@ private class PostgresCatalogReader(
             values.clear()
         }
         connection.eachRow(ENUMERATIONS_SQL, FETCH_ROWS) { row ->
-            val next = row.getLong("type_oid")
+            val next = row.readLong("type_oid")
             if (next != type) finish()
             type = next
             // One more than is kept, which is how the list knows that it was cut.
-            if (next in columns && values.size <= SchemaLimits.MAX_ALLOWED_VALUES) values += row.getString("value")
+            if (next in columns && values.size <= SchemaLimits.MAX_ALLOWED_VALUES) values += row.readText("value")
         }
         finish()
     }
 
     private fun readConstraints() {
         connection.eachRow(queries.constraints, FETCH_ROWS) { row ->
-            val table = parts[row.getLong("table_oid")] ?: return@eachRow
-            val name = counter.name(row.getString("name"))
+            val table = parts[row.readLong("table_oid")] ?: return@eachRow
+            val name = counter.name(row.readText("name"))
             val columns = row.names("columns")
-            if (row.getString("type") == "f") {
-                val target = parts[row.getLong("target_oid")]
+            if (row.readText("type") == "f") {
+                val target = parts[row.readLong("target_oid")]
                 if (target == null) {
                     table.columnsReferringOutside += columns
                     return@eachRow
@@ -490,7 +551,7 @@ private class PostgresCatalogReader(
                 table.references += ReferenceSnapshot(name, columns, target.schema, target.name, row.names("target_columns"))
             } else {
                 counter.count("keys and indexes", SchemaLimits.MAX_KEYS)
-                val kind = KEY_KINDS.getValue(row.getString("type"))
+                val kind = KEY_KINDS[row.readText("type")] ?: throw UnexpectedMessageException()
                 table.keys += KeySnapshot(kind, name, columns, counter.expression(row.getString("definition")))
             }
         }
@@ -498,18 +559,18 @@ private class PostgresCatalogReader(
 
     private fun readIndexes() {
         connection.eachRow(queries.indexes, FETCH_ROWS) { row ->
-            val table = parts[row.getLong("table_oid")] ?: return@eachRow
+            val table = parts[row.readLong("table_oid")] ?: return@eachRow
             counter.count("keys and indexes", SchemaLimits.MAX_KEYS)
-            val kind = if (row.getBoolean("is_unique")) KeyKind.UNIQUE else KeyKind.INDEX
+            val kind = if (row.readBoolean("is_unique")) KeyKind.UNIQUE else KeyKind.INDEX
             val definition = counter.expression(row.getString("definition"))
-            table.keys += KeySnapshot(kind, counter.name(row.getString("name")), row.names("columns"), definition)
+            table.keys += KeySnapshot(kind, counter.name(row.readText("name")), row.names("columns"), definition)
         }
     }
 
     private fun readViewSources() {
         connection.eachRow(VIEW_SOURCES_SQL, FETCH_ROWS) { row ->
-            val view = parts[row.getLong("view_oid")] ?: return@eachRow
-            val source = parts[row.getLong("source_oid")] ?: return@eachRow
+            val view = parts[row.readLong("view_oid")] ?: return@eachRow
+            val source = parts[row.readLong("source_oid")] ?: return@eachRow
             counter.count("foreign key columns and view dependencies", SchemaLimits.MAX_LINKS)
             view.derivedFrom += TableName(source.schema, source.name)
         }
@@ -523,8 +584,8 @@ private class PostgresCatalogReader(
             return byPosition[column.position]?.let { ColumnName(TableName(source.schema, source.name), it) }
         }
         connection.eachRow(queries.viewRules, RULES_AT_ONCE) { row ->
-            val view = parts[row.getLong("view_oid")] ?: return@eachRow
-            val rule = row.getString("rule")
+            val view = parts[row.readLong("view_oid")] ?: return@eachRow
+            val rule = row.readText("rule")
             // The select leaves out what is longer (in characters, as it counts them), and a server may not keep to it: the text is
             // parsed into some forty times its size.
             if (rule.codePointCount(0, rule.length) > MAX_RULE) return@eachRow
@@ -533,10 +594,8 @@ private class PostgresCatalogReader(
         }
     }
 
-    private fun ResultSet.names(column: String): List<String> {
-        val array = getArray(column) ?: return emptyList()
-        return counter.keyColumns((array.array as Array<*>).map { it as String })
-    }
+    /** The columns of a key, counted as they are split off: never through the driver's own array, which builds what the text says. */
+    private fun ResultSet.names(column: String): List<String> = readTextArray(column, counter::keyColumn)
 
     internal companion object {
         val TABLE_TYPES = mapOf(
