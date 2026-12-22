@@ -76,7 +76,7 @@
   },
   "pressure": {
     "tableAria": "Limits of {{process}}",
-    "importRunning": "Schema imports running",
+    "importRunning": "Schema imports and connection tests running",
     "importRefusals": "Imports and connection tests turned away (busy)",
     "connectorActive": "Database readers busy",
     "connectorQueued": "Database reads waiting",
@@ -127,7 +127,7 @@
     "database": "Database",
     "integrationRefusals": "Integration refusals",
     "importRefusals": "Import and connection test refusals",
-    "importRunning": "Imports running (peak)",
+    "importRunning": "Imports and connection tests running (peak)",
     "connectorActive": "Readers busy (peak)",
     "connectorQueued": "Reads waiting (peak)",
     "integrationInUse": "Integration running (peak)",

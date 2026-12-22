@@ -76,7 +76,7 @@
   },
   "pressure": {
     "tableAria": "Limity: {{process}}",
-    "importRunning": "Importy schematów w toku",
+    "importRunning": "Importy schematów i testy połączenia w toku",
     "importRefusals": "Importy i testy połączenia odrzucone, bo serwer był zajęty",
     "connectorActive": "Zajęte czytniki baz danych",
     "connectorQueued": "Odczyty baz danych w kolejce",
@@ -127,7 +127,7 @@
     "database": "Baza danych",
     "integrationRefusals": "Odrzucenia integracji",
     "importRefusals": "Odrzucone importy i testy połączenia",
-    "importRunning": "Importy w toku (szczyt)",
+    "importRunning": "Importy i testy połączenia w toku (szczyt)",
     "connectorActive": "Zajęte czytniki (szczyt)",
     "connectorQueued": "Odczyty w kolejce (szczyt)",
     "integrationInUse": "Integracja w toku (szczyt)",

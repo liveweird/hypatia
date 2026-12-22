@@ -680,9 +680,9 @@ class SyncPlanTest {
             List(number) { Node(AssetKind.COLUMN, "c$it", null, Structure(allowedValues = text)) }
         fun sizes(nodes: List<Node>) = nodes.chunks().map { it.size }.toList()
         assertEquals(emptyList(), sizes(emptyList()))
-        assertEquals(listOf(2_000, 2_000, 1), sizes(nodes(4_001)))
-        assertEquals(listOf(200, 200, 100), sizes(nodes(500, "x".repeat(10_000))), "a long enumeration many columns share")
-        assertEquals(listOf(1, 1), sizes(nodes(2, "x".repeat(3_000_000))))
+        assertEquals(listOf(500, 500, 1), sizes(nodes(1_001)))
+        assertEquals(List(10) { 50 }, sizes(nodes(500, "x".repeat(10_000))), "a long enumeration many columns share")
+        assertEquals(listOf(1, 1), sizes(nodes(2, "x".repeat(600_000))))
         assertEquals(nodes(4_001).map { it.name }, nodes(4_001).chunks().flatten().map { it.name }.toList())
     }
 

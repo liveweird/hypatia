@@ -86,7 +86,7 @@ test("the Catalog and Pressure sections show the database size and the import pe
 
   await panel.getByRole("button", { name: "Pressure" }).click();
   const limits = panel.getByRole("table", { name: currentProcess("Limits of", instance) });
-  await expect(limits.getByRole("row", { name: /^Schema imports running/ })).toContainText(/\d of 2/);
+  await expect(limits.getByRole("row", { name: /^Schema imports and connection tests running/ })).toContainText(/\d of 2/);
   await expect(limits.getByRole("row", { name: /^Database reads waiting/ })).toContainText(/\d of 4/);
 });
 

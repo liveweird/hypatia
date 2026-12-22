@@ -10,10 +10,12 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
 
 /**
  * The largest number of bind parameters one [insertRowsIgnoringConflicts] statement carries. The PostgreSQL wire protocol counts a
- * Bind message's parameters in an Int16 (65,535); half of that leaves headroom, and the row chunk is derived from it, so a wide
- * table simply gets smaller chunks.
+ * Bind message's parameters in an Int16 (65,535), which is not what sets it: a statement is in memory several times over (its text,
+ * its parsed tokens, its encoded parameters, the driver's buffers) while an import is as big as it gets, and 32,000 parameters
+ * measured some 30 MiB of the 256 MiB heap (`security.md` "Heap layout"). The row chunk is derived from it, so a wide table simply
+ * gets smaller chunks.
  */
-private const val MAX_BIND_PARAMETERS = 32_000
+private const val MAX_BIND_PARAMETERS = 8_000
 
 /** The row an [insertRowsIgnoringConflicts] body fills: `this[Column] = value`, the same DSL as `batchInsert`'s lambda. */
 class InsertRow {
@@ -65,6 +67,10 @@ class InsertRow {
  *
  * **Memory:** every chunk's executed statement is released as soon as it ran (`clearExecutedStatements`), so a transaction's heap
  * does not grow with the rows it writes. That empties the transaction's WHOLE list - the caller's earlier statements too.
+ * The rows themselves are built a statement at a time as well (what [body] makes of a row is not held for the next ones), so a caller
+ * that makes its values from something it holds anyway pays for one statement, not for all of them. The price: a row that sets other
+ * columns than the first is found when its statement is built, after the earlier statements ran - in the caller's transaction, which
+ * the exception rolls back.
  */
 suspend fun <T : Table, E> T.insertRowsIgnoringConflicts(rows: Iterable<E>, body: InsertRow.(E) -> Unit) {
     writeRows("insertRowsIgnoringConflicts", " ON CONFLICT DO NOTHING", rows, body)
@@ -86,11 +92,13 @@ private suspend fun <T : Table, E> T.writeRows(
     rows: Iterable<E>,
     body: InsertRow.(E) -> Unit,
 ) {
-    val allRows = rows.map { row -> InsertRow().also { it.body(row) }.values }
-    if (allRows.isEmpty()) return
-    val setColumns = allRows.first().keys
+    val source = if (rows is List<E>) rows else rows.toList()
+    if (source.isEmpty()) return
+    // The rows are built a statement at a time, so what is held beyond the caller's own list is one statement's worth. The first row
+    // fixes the columns; every later row is checked against them as its chunk is built.
+    val first = InsertRow().also { it.body(source.first()) }.values
+    val setColumns = first.keys
     require(setColumns.isNotEmpty()) { "$caller: a row that sets no column cannot be inserted" }
-    require(allRows.all { it.keys == setColumns }) { "$caller: every row must set the same columns" }
     setColumns.firstOrNull { it.table != this }?.let { foreign ->
         throw IllegalArgumentException("$caller: column ${foreign.name} belongs to ${foreign.table.tableName}, not ${this.tableName}")
     }
@@ -102,8 +110,11 @@ private suspend fun <T : Table, E> T.writeRows(
     val header = "INSERT INTO ${tx.identity(this)} (${columns.joinToString(", ") { tx.identity(it) }}) VALUES "
     val maxRows = (MAX_BIND_PARAMETERS / columns.size).coerceAtLeast(1)
     var offset = 0
-    for (size in chunkSizes(allRows.size, maxRows)) {
-        val chunk = allRows.subList(offset, offset + size)
+    for (size in chunkSizes(source.size, maxRows)) {
+        val chunk = source.subList(offset, offset + size).mapIndexed { index, row ->
+            if (offset + index == 0) first else InsertRow().also { it.body(row) }.values
+        }
+        require(chunk.all { it.keys == setColumns }) { "$caller: every row must set the same columns" }
         offset += size
         val arguments = ArrayList<Pair<IColumnType<*>, Any?>>(chunk.size * columns.size)
         val sql = StringBuilder(header)

@@ -152,7 +152,7 @@ export default function Databases() {
             forbidden: "databases.error.permission",
             notFound: "databases.error.gone",
             conflict: unreadableConnectionKey(importNow.error) ?? "databases.error.cannotImport",
-            tooManyRequests: "databases.error.tooManyImports",
+            tooManyRequests: "databases.error.importsBusy",
             failedStatus: "common.error.actionFailedStatus",
             failed: "common.error.actionFailed",
           })}

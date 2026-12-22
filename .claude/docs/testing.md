@@ -36,7 +36,8 @@ Use it instead of hand-rolling setup.
 
 - No sleeps. Wait on an observed event with a bounded poll (`awaitEvent`, `withTimeoutOrNull` plus `delay`), and put a generous outer
   bound around it so a regression fails instead of hanging the suite. Cross a time boundary with an injected clock, never by waiting
-  (`AuthSessionServiceTest`, `PasswordResetServiceTest`, `MfaChallengesTest`); the credential epoch is exact, so no sleep is needed to
+  (`AuthSessionServiceTest`, `PasswordResetServiceTest`, `MfaChallengesTest`; a wait the application owns is shortened through a seam
+  attribute, as `ImportBusyTest` does with `SyncTestPatienceKey`); the credential epoch is exact, so no sleep is needed to
   cross a JWT timestamp.
 - Race tests hold real PostgreSQL work with started/release gates (a latch, a held lock) and observe the blocked contender before they
   release it (`UserAuditConcurrencyTest`); a test never relies on timing luck. A probabilistic race (32 contenders on a ceiling) must
@@ -56,6 +57,14 @@ Use it instead of hand-rolling setup.
   wait is sized for a loaded machine. The OpenAPI coverage report is merged across JVMs.
 - **Reference:** `server/build.gradle.kts`, `PostgresTestSupport.kt`, `OpenApiConformance.kt`.
 - **Enforcement:** the full `:server:test` in CI runs under the default forks, so a cross-fork assumption fails there; the rest is manual review.
+- **Exception:** none.
+
+#### Heap budget tests
+
+- **Applies when:** adding a test that starts a child JVM with the flags of the server and measures its heap (`PostgresServiceHeapTest`), or changing the heap, a limit it measures or `security.md` "Heap layout".
+- **Requirement:** a test that takes minutes is in the JUnit 4 category `HeapBudget` (`@Category(HeapBudget::class)`): `:server:test` leaves the category out and `:server:heapTest` (one JVM, no forks) runs only it, in the CI job "Heap budget", which the Quality gate needs. `PostgresHeapTest` takes seconds and stays in `:server:test`. The harness measures what the heap pools hold right after a full collection (`MemoryPoolMXBean.collectionUsage`, not the free memory, which the threads move by several MiB while they allocate), and the ceilings are fixed figures, not derived from the limits.
+- **Reference:** `PostgresServiceHeapTest.kt`, `PostgresServiceHeapHarness.kt` (`-Dheap.histogram=<file>` writes what a peak is made of), `LargeSchema.kt`, `server/build.gradle.kts`.
+- **Enforcement:** `infrastructure.test.js` pins the job, its place in the Quality gate and the category seam.
 - **Exception:** none.
 
 #### Runtime OpenAPI conformance
@@ -296,8 +305,8 @@ Requirements for the tests of the catalog, the sync and the query language (the 
   partial import that removes nothing, and that curated metadata (description, origin, classifications, owner, links entered by people or
   agents) is never in the plan. A preview run computes the same plan and writes nothing.
 - **Sync writes and runs.** An import writes in one transaction that also closes its run, so a run that says `SUCCEEDED` is exactly
-  what is stored; a failing import leaves a `FAILED` run with a problem code and no partial structure. Test the one-running-import
-  index (second start is `409`), the process-wide import permits (`429`), the boot sweep that fails interrupted runs, and that
+  what is stored; a failing import leaves a `FAILED` run with a problem code and no partial structure; the history it writes is what the plan says, however many statements it takes (`SyncHistoryChunksTest`: thousands of events through several statements, compared with the plan's own). Test the one-running-import
+  index (second start is `409`), the process-wide permits (`429`; a connection test takes one while it reads and waits a few seconds for one), the boot sweep that fails interrupted runs, and that
   document-import limits answer `400` with a bounded detail.
 - **Lock protocol.** An import holds the `databases` row `FOR UPDATE`; every metadata and link write holds it `FOR SHARE`, taken first
   and in id order (`catalog/MetadataWrites.kt`). Tests hold real locks and observe the blocked contender: a metadata edit waits for an

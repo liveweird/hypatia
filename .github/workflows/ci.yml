@@ -61,6 +61,36 @@ jobs:
             server/build/test-results/**/*.xml
           retention-days: 1
 
+  heap:
+    # The heap budget of the server (.claude/docs/security.md "Heap layout"): the tests of the category `HeapBudget` start a child JVM with the flags of
+    # the server and measure what an import holds beside hostile connections. They take minutes each, so they are not in the
+    # backend's `test` (which leaves the category out) but here, in parallel with it.
+    name: Heap budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21.0.13+100000002.0.LTS'
+          cache: gradle
+          cache-read-only: true
+      - name: Pull the test PostgreSQL image
+        run: docker pull postgres:18-alpine
+      - name: Measure the heap
+        run: ./gradlew :server:heapTest --dependency-verification strict --no-daemon
+      - name: Upload heap reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: heap-reports
+          path: server/build/reports/tests/heapTest/
+          retention-days: 7
+          if-no-files-found: ignore
+
   frontend:
     name: Frontend and contracts
     runs-on: ubuntu-latest
@@ -258,16 +288,17 @@ jobs:
     # dependency must never turn a required check green or leave a documentation PR pending.
     name: Quality gate
     if: ${{ always() }}
-    needs: [backend, frontend, gradle-vulnerability-scan, image, e2e, versions]
+    needs: [backend, frontend, gradle-vulnerability-scan, image, e2e, versions, heap]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require every verification job to succeed
         env:
           BACKEND: ${{ needs.backend.result }}
+          HEAP: ${{ needs.heap.result }}
           FRONTEND: ${{ needs.frontend.result }}
           GRADLE_SCAN: ${{ needs.gradle-vulnerability-scan.result }}
           IMAGE: ${{ needs.image.result }}
           E2E: ${{ needs.e2e.result }}
           VERSIONS: ${{ needs.versions.result }}
-        run: test "$BACKEND" = success && test "$FRONTEND" = success && test "$GRADLE_SCAN" = success && test "$IMAGE" = success && test "$E2E" = success && test "$VERSIONS" = success
+        run: test "$BACKEND" = success && test "$FRONTEND" = success && test "$GRADLE_SCAN" = success && test "$IMAGE" = success && test "$E2E" = success && test "$VERSIONS" = success && test "$HEAP" = success

@@ -35,6 +35,7 @@ const networkPoliciesSource = readFileSync(resolve(repoRoot, "k8s/network-polici
 const secretTemplateSource = readFileSync(resolve(repoRoot, "k8s/templates/secret.yaml"), "utf8");
 const cryptoSource = readFileSync(resolve(repoRoot, "server/src/main/kotlin/infra/crypto/Crypto.kt"), "utf8");
 const fixupWorkflowSource = readFileSync(resolve(repoRoot, ".github/workflows/dependabot-gradle-fixup.yml"), "utf8");
+const serverBuildSource = readFileSync(resolve(repoRoot, "server/build.gradle.kts"), "utf8");
 const viteConfigSource = readFileSync(resolve(repoRoot, "web/vite.config.ts"), "utf8");
 const fixupValidatorPath = resolve(repoRoot, ".github/scripts/gradle-fixup-validate.mjs");
 const fixupCliPath = resolve(repoRoot, ".github/scripts/dependabot-gradle-fixup.sh");
@@ -196,10 +197,10 @@ describe("deployment and verification safety defaults", () => {
       expect(ci.on).toHaveProperty(event, null); // no path/branch skips on a required gate
     }
     expect(ci.permissions).toEqual({ contents: "read" });
-    expect(ci.jobs["quality-gate"].needs).toEqual(["backend", "frontend", "gradle-vulnerability-scan", "image", "e2e", "versions"]);
+    expect(ci.jobs["quality-gate"].needs).toEqual(["backend", "frontend", "gradle-vulnerability-scan", "image", "e2e", "versions", "heap"]);
     expect(ci.jobs["quality-gate"].if).toBe("${{ always() }}");
     const gate = ci.jobs["quality-gate"].steps?.[0].run;
-    for (const job of ["BACKEND", "FRONTEND", "GRADLE_SCAN", "IMAGE", "E2E", "VERSIONS"]) expect(gate).toContain(`test "$${job}" = success`);
+    for (const job of ["BACKEND", "FRONTEND", "GRADLE_SCAN", "IMAGE", "E2E", "VERSIONS", "HEAP"]) expect(gate).toContain(`test "$${job}" = success`);
     expect(ci.jobs.e2e.uses).toBe("./.github/workflows/e2e.yml");
   });
 
@@ -261,7 +262,7 @@ describe("deployment and verification safety defaults", () => {
 
   it("pulls the test PostgreSQL image before the backend build, so no test is charged the download", () => {
     const testImage = readFileSync(resolve(repoRoot, "server/src/test/kotlin/PostgresTestSupport.kt"), "utf8")
-      .match(/const val IMAGE = "([^"]+)"/)[1];
+      .match(/const val PINNED_IMAGE = "([^"]+)"/)[1];
     const steps = parse(ciSource).jobs.backend.steps;
     const pull = steps.findIndex((step) => step.run === `docker pull ${testImage}`);
     const build = steps.findIndex((step) => step.run?.startsWith("./gradlew build"));
@@ -295,6 +296,35 @@ describe("deployment and verification safety defaults", () => {
     expect(new Set(pins.map((pin) => pin[2])).size).toBe(pins.length);
     // Each is in the matrix.
     for (const [, name] of pins) expect(images).toMatch(new RegExp(`Version\\("[^"]+", ${name},`));
+  });
+
+  it("runs the heap tests as a job of their own, which the backend's test leaves out", () => {
+    const ci = parse(ciSource);
+    const heap = ci.jobs.heap;
+    const steps = heap.steps;
+    const run = steps.findIndex((step) => step.run?.startsWith("./gradlew :server:heapTest"));
+    expect(run).toBeGreaterThanOrEqual(0);
+    expect(steps[run].run).toContain("--dependency-verification strict");
+    expect(heap.if).toBeUndefined(); // every event, like the other gate jobs
+    expect(heap["timeout-minutes"]).toBeGreaterThan(ci.jobs.backend["timeout-minutes"] - 1);
+    const pull = steps.findIndex((step) => step.run === "docker pull postgres:18-alpine");
+    expect(pull).toBeGreaterThanOrEqual(0);
+    expect(pull).toBeLessThan(run);
+    // The same JDK as the backend's, and every action pinned by commit.
+    const javaOf = (job) => job.steps.find((step) => step.uses?.startsWith("actions/setup-java@")).with["java-version"];
+    expect(javaOf(heap)).toBe(javaOf(ci.jobs.backend));
+    // Only the backend job saves the Gradle cache.
+    expect(heap.steps.find((step) => step.uses?.startsWith("actions/setup-java@")).with["cache-read-only"]).toBe(true);
+    for (const step of steps.filter((candidate) => candidate.uses)) expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
+    const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+    expect(checkout.with["persist-credentials"]).toBe(false);
+    // The tag is the one seam: the backend's test excludes it and the task of the job includes only it.
+    expect(serverBuildSource).toContain("useJUnit { excludeCategories(HEAP_CATEGORY) }");
+    expect(serverBuildSource).toContain("useJUnit { includeCategories(HEAP_CATEGORY) }");
+    expect(serverBuildSource).toContain('val HEAP_CATEGORY = "ch.nokillswit.HeapBudget"');
+    expect(readFileSync(resolve(repoRoot, "server/src/test/kotlin/PostgresServiceHeapTest.kt"), "utf8")).toContain(
+      "@Category(HeapBudget::class)",
+    );
   });
 
   it("builds both architectures and scans the image OS layer on every run", () => {
@@ -966,7 +996,7 @@ describe("Dependabot Gradle fix-up", () => {
   });
 
   it("stays out of the Quality gate and keeps Dependabot from rebasing over the fix-up", () => {
-    expect(parse(ciSource).jobs["quality-gate"].needs).toEqual(["backend", "frontend", "gradle-vulnerability-scan", "image", "e2e", "versions"]);
+    expect(parse(ciSource).jobs["quality-gate"].needs).toEqual(["backend", "frontend", "gradle-vulnerability-scan", "image", "e2e", "versions", "heap"]);
     const gradle = parse(dependabotSource).updates.find((update) => update["package-ecosystem"] === "gradle");
     expect(gradle["rebase-strategy"]).toBe("disabled");
   });

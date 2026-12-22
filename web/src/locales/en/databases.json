@@ -40,7 +40,7 @@
     "noConnection": "This database has no connection.",
     "passwordUnreadable": "Hypatia can no longer read the stored password of this connection. An older version may have stored it, or the connection may have been changed outside Hypatia. Check its engine, server, port, user, protection and certificates, then enter the password again.",
     "certificatesUnreadable": "Hypatia can no longer read the certificates stored with this connection, so it does not know whom to trust. Edit the connection and enter the certificates again, with the password.",
-    "tooManyImports": "Too many attempts in a short time. Try again in a moment."
+    "importsBusy": "Two schema imports or connection tests are already running. Try again when one of them finishes."
   },
   "problem": {
     "UNREACHABLE": "The server could not be reached. Check the host and port, and that Hypatia can connect to them.",

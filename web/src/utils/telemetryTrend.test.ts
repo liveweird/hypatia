@@ -84,7 +84,7 @@ describe("telemetryTrend", () => {
     );
     expect(columns.filter((c) => c.plot).map((c) => c.label)).toEqual(["Import and connection test refusals", "Integration refusals"]);
     expect(plottedUnits(columns)).toEqual(new Set(["COUNT"]));
-    expect(columns.map((c) => c.label)).toEqual(["Import and connection test refusals", "Integration refusals", "Imports running (peak)", "Reads waiting (peak)"]);
+    expect(columns.map((c) => c.label)).toEqual(["Import and connection test refusals", "Integration refusals", "Imports and connection tests running (peak)", "Reads waiting (peak)"]);
   });
 
   test("requests keep the all-routes series: p50 and p95 drawn, the counts beside them", () => {

@@ -41,8 +41,19 @@ internal class StoredCatalog(
     val lineage: Set<Pair<UInt, UInt>> = emptySet(),
 )
 
-/** What was done to an asset that has a history. */
-internal class PlannedEvent(val assetId: UInt, val action: SyncAction, val params: Map<String, String>)
+/**
+ * What was done to an asset that has a history. A change is kept as the [changes] it is made of, whose texts are those the stored and
+ * the new structure hold already, and [params] is made when asked for (the writer asks one statement at a time): a plan with a
+ * hundred thousand changed comments would otherwise hold each of them in a map, a JSON text and a row besides.
+ */
+internal class PlannedEvent(
+    val assetId: UInt,
+    val action: SyncAction,
+    private val details: Map<String, String> = emptyMap(),
+    private val changes: List<FieldChange> = emptyList(),
+) {
+    val params: Map<String, String> get() = if (changes.isEmpty()) details else encodeChanges(changes)
+}
 
 /**
  * Everything an import will change, computed without touching the database. The lists say what to write (`SyncWrites.kt`);
@@ -186,7 +197,7 @@ private class SyncPlanner(
         // Under a parent that came back too, the parent's line says it.
         if (node.parent?.stored?.state == AssetState.REMOVED) return
         plan.report(SyncChange(SyncAction.RESTORED, node.kind, node.path(), node.children.size.details(node.kind)))
-        plan.events += PlannedEvent(checkNotNull(node.id), SyncAction.RESTORED, emptyMap())
+        plan.events += PlannedEvent(checkNotNull(node.id), SyncAction.RESTORED)
     }
 
     /** Reports what people would call a change; returns whether the row must be rewritten at all. */
@@ -201,7 +212,7 @@ private class SyncPlanner(
             val params = encodeChanges(differences)
             plan.summary = plan.summary.run { copy(changed = changed + countOf(node.kind)) }
             plan.report(SyncChange(SyncAction.CHANGED, node.kind, node.path(), params))
-            plan.events += PlannedEvent(before.id, SyncAction.CHANGED, params)
+            plan.events += PlannedEvent(before.id, SyncAction.CHANGED, changes = differences)
         }
         return before.structure != node.structure
     }
@@ -231,7 +242,7 @@ private class SyncPlanner(
         markRemoved(asset, under)
         plan.summary = plan.summary.run { copy(removed = removed + under.counts + countOf(asset.kind)) }
         plan.report(SyncChange(SyncAction.REMOVED, asset.kind, pathOf(asset), under.counts.details()))
-        plan.events += PlannedEvent(asset.id, SyncAction.REMOVED, emptyMap())
+        plan.events += PlannedEvent(asset.id, SyncAction.REMOVED)
     }
 
     private class AssetTally(var counts: AssetCounts = AssetCounts())

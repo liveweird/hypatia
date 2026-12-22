@@ -40,7 +40,7 @@
     "noConnection": "Ta baza danych nie ma połączenia.",
     "passwordUnreadable": "Hypatia nie może już odczytać zapisanego hasła tego połączenia. Mogła je zapisać starsza wersja albo połączenie zmieniono poza Hypatią. Sprawdź silnik, serwer, port, użytkownika, zabezpieczenia i certyfikaty, a potem wpisz hasło ponownie.",
     "certificatesUnreadable": "Hypatia nie może już odczytać certyfikatów zapisanych przy tym połączeniu, więc nie wie, komu ufać. Edytuj połączenie i wpisz certyfikaty ponownie, razem z hasłem.",
-    "tooManyImports": "Zbyt wiele prób w krótkim czasie. Spróbuj za chwilę."
+    "importsBusy": "Trwają już dwa importy schematów lub testy połączenia. Spróbuj ponownie, gdy jeden z nich się zakończy."
   },
   "problem": {
     "UNREACHABLE": "Nie udało się połączyć z serwerem. Sprawdź host i port oraz czy Hypatia może się z nimi połączyć.",

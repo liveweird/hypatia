@@ -132,6 +132,8 @@ export interface paths {
          *     be entered again.
          *     The answer carries the certificate chain the server presented (`serverCertificates`), a refused one included, so that
          *     it can be compared and, with one click, added to the connection's `trustedCertificates`.
+         *     A test is a connection to a server, as an import is, and takes one of the two permits the process has for both: when
+         *     imports or other tests hold them for the five seconds it waits, the answer is `429`.
          */
         post: operations["testDatabaseConnection"];
         delete?: never;

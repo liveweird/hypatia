@@ -40,6 +40,8 @@ import ch.nokillswit.suggestions.SuggestionService
 import ch.nokillswit.suggestions.SuggestionServiceKey
 import ch.nokillswit.sync.SyncService
 import ch.nokillswit.sync.SyncServiceKey
+import ch.nokillswit.sync.SyncTestPatienceKey
+import ch.nokillswit.sync.TEST_PATIENCE
 import ch.nokillswit.users.UserService
 import ch.nokillswit.users.UserServiceKey
 import io.ktor.server.application.*
@@ -321,7 +323,8 @@ private fun Application.publishCatalog(database: R2dbcDatabase) {
         PostgresConnector(), ClickHouseConnector(), MySqlConnector(DatabaseEngine.MYSQL), MySqlConnector(DatabaseEngine.MARIADB),
         RedisConnector(),
     )
-    val sync = SyncService(database, databases, connectors.associateBy { it.engine })
+    val patience = attributes.getOrNull(SyncTestPatienceKey) ?: TEST_PATIENCE
+    val sync = SyncService(database, databases, connectors.associateBy { it.engine }, testPatience = patience)
     monitor.subscribe(ApplicationStopping) { sync.close() }
     attributes.put(DatabaseServiceKey, databases)
     attributes.put(AssetServiceKey, AssetService(database))

@@ -34,7 +34,10 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +45,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -62,13 +66,24 @@ val SyncServiceKey = AttributeKey<SyncService>("SyncService")
 
 val SYNC_RUN_SORT_FIELDS: Set<String> = setOf("id")
 
-/** Imports at once in the whole process: each holds what it read in memory. */
+/**
+ * Imports and connection tests at once in the whole process, which bounds the connections open to catalogued servers at once: an
+ * import holds what it read in memory, a connection holds what a server floods it with, and the two are bounded together
+ * (`.claude/docs/security.md` "Heap layout", `PostgresServiceHeapTest`).
+ */
 private const val MAX_CONCURRENT_IMPORTS = 2
 
-/** Connection tests may queue behind imports, but only a few. */
+/** A reader that was cancelled may still be on its thread for a moment; a few more calls than permits may wait for it, no more. */
 private const val MAX_WAITING_READS = 4
 internal val IMPORT_TIMEOUT = 10.minutes
 private val TEST_TIMEOUT = 1.minutes
+
+/** How long a connection test waits for an import to give up its permit before it answers that the server is busy. */
+internal val TEST_PATIENCE = 5.seconds
+
+/** Test seam for how long a connection test waits for a permit; production never sets it ([TEST_PATIENCE]). */
+val SyncTestPatienceKey = AttributeKey<Duration>("SyncTestPatience")
+private val PERMIT_POLL = 50.milliseconds
 private const val INVALID_SCHEMA_DOCUMENT = "The document is not a valid schema"
 
 /**
@@ -100,6 +115,7 @@ class SyncService(
     private val databases: DatabaseService,
     private val connectors: Map<DatabaseEngine, SchemaConnector>,
     private val importTimeout: Duration = IMPORT_TIMEOUT,
+    private val testPatience: Duration = TEST_PATIENCE,
 ) : AutoCloseable {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -142,9 +158,22 @@ class SyncService(
         return TooManyRequestsException(BUSY)
     }
 
-    /** Tries the stored connection; null when there is no such database, `409` when it has no connection. */
+    /**
+     * Tries the stored connection; null when there is no such database, `409` when it has no connection. A test is a connection to a
+     * server that may be hostile, as an import is, so it takes a permit as an import does: `429` when none is free within
+     * [testPatience].
+     */
     suspend fun testConnection(databaseId: UInt): ConnectionTestResponse? {
         val (engine, target) = databases.connectionTarget(databaseId) ?: return null
+        acquirePermitWithin(testPatience)
+        try {
+            return tested(databaseId, engine, target)
+        } finally {
+            permits.release()
+        }
+    }
+
+    private suspend fun tested(databaseId: UInt, engine: DatabaseEngine, target: ConnectionTarget): ConnectionTestResponse {
         // Whatever the server presented, a refused chain included: it is what an administrator has to compare.
         val presented = PresentedChain()
         fun answer(ok: Boolean, problem: ConnectionProblem?, facts: ServerFacts? = null): ConnectionTestResponse {
@@ -332,6 +361,15 @@ class SyncService(
         if (!permits.tryAcquire()) throw busy()
     }
 
+    /** Waits for a permit for [patience] at most, polling, so that a caller that gives up never holds or loses one. */
+    private suspend fun acquirePermitWithin(patience: Duration) {
+        val until = TimeSource.Monotonic.markNow() + patience
+        while (!permits.tryAcquire()) {
+            if (until.hasPassedNow()) throw busy()
+            delay(PERMIT_POLL)
+        }
+    }
+
     /** Not cancellable: a caller that left between the commit and the answer would leave a run nobody works on. */
     private suspend fun insertRun(
         databaseId: UInt,
@@ -465,6 +503,6 @@ class SyncService(
 
     private companion object {
         const val OUR_CODE = "ch.nokillswit."
-        const val BUSY = "Other schema imports are running: try again when they finish"
+        const val BUSY = "Other schema imports or connection tests are running: try again when they finish"
     }
 }

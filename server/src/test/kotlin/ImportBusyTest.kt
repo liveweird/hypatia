@@ -6,6 +6,7 @@ import ch.nokillswit.sync.SchemaDocumentRequest
 import ch.nokillswit.sync.SyncRequest
 import ch.nokillswit.sync.SyncRunResponse
 import ch.nokillswit.sync.SyncServiceKey
+import ch.nokillswit.sync.SyncTestPatienceKey
 import ch.nokillswit.sync.SyncStatus
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -19,22 +20,17 @@ import io.ktor.server.testing.testApplication
 import java.util.concurrent.CountDownLatch
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 
 /**
  * What a client gets when the server is full of imports: `429` with an `application/problem+json` body, over HTTP, on the three
  * routes that can be turned away (`POST /sync-runs`, `POST /connection-test`, `POST /schema-document`). The service's own limits are
- * `SyncServiceTest`'s; here the whole application answers. Nothing waits for a time: two imports are held at the stub's reader, which
- * a latch lets go of, and the test goes on only when the stub says that both are there.
+ * `SyncServiceTest`'s; here the whole application answers. Two imports are held at the stub's reader, which a latch lets go of, and
+ * the test goes on only when the stub says that both are there. The one wait is that of a connection test for a permit, which is the
+ * service's few seconds (`TEST_PATIENCE`), which the test shortens through `SyncTestPatienceKey`.
  */
 class ImportBusyTest {
     private fun clickHouseTo(port: Int) =
@@ -47,12 +43,15 @@ class ImportBusyTest {
         assertEquals("about:blank", problem.type, what)
         assertEquals("Too Many Requests", problem.title, what)
         assertEquals(429, problem.status, what)
-        assertEquals("Other schema imports are running: try again when they finish", problem.detail, what)
+        assertEquals("Other schema imports or connection tests are running: try again when they finish", problem.detail, what)
     }
 
     @Test
     fun `every import route answers 429 as a problem while the imports in the process and the readers are all taken`() = testApplication {
-        usePostgresTestcontainer()
+        configureApp()
+        // The wait of a connection test for a permit is the service's few seconds; this test has no use for more than a moment of it.
+        application { attributes.put(SyncTestPatienceKey, 200.milliseconds) }
+        startApplication()
         val admin = catalogAdmin()
         val release = CountDownLatch(1)
         ClickHouseStub().use { stub ->
@@ -85,24 +84,9 @@ class ImportBusyTest {
                     "schema-document",
                 )
 
-                // Both readers are busy: four connection tests wait for them, and the fifth is turned away. Which one does not matter.
-                val refused = CompletableDeferred<HttpResponse>()
-                coroutineScope {
-                    val tests = (1..5).map {
-                        async(Dispatchers.Default) {
-                            admin.post("/api/v1/databases/${third.id}/connection-test").also { response ->
-                                if (response.status == HttpStatusCode.TooManyRequests) refused.complete(response)
-                            }
-                        }
-                    }
-                    // Off the test's clock, so that a regression fails here and does not wait for the latch.
-                    val turnedAway = withContext(Dispatchers.IO) { withTimeout(30_000) { refused.await() } }
-                    admin.assertBusy(turnedAway, "connection-test")
-                    release.countDown()
-                    val answers = tests.awaitAll()
-                    assertEquals(1, answers.count { it.status == HttpStatusCode.TooManyRequests })
-                    assertTrue(answers.filter { it.status != HttpStatusCode.TooManyRequests }.all { it.status == HttpStatusCode.OK })
-                }
+                // Both permits are taken: a connection test waits for one (its patience, here a moment), then is turned away.
+                admin.assertBusy(admin.post("/api/v1/databases/${third.id}/connection-test"), "connection-test")
+                release.countDown()
                 for ((databaseId, runId) in runs) {
                     assertEquals(SyncStatus.SUCCEEDED, admin.awaitRun(databaseId, runId).run.status)
                 }

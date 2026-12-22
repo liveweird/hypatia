@@ -146,7 +146,7 @@ export default function DatabasePage() {
         forbidden: "databases.error.permission",
         notFound: "databases.error.gone",
         conflict: unreadableConnectionKey(sync.error) ?? "databases.error.cannotImport",
-        tooManyRequests: "databases.error.tooManyImports",
+        tooManyRequests: "databases.error.importsBusy",
         failedStatus: "common.error.actionFailedStatus",
         failed: "common.error.actionFailed",
       })
@@ -371,7 +371,7 @@ function TestResult({
           forbidden: "databases.error.permission",
           notFound: "databases.error.gone",
           conflict: unreadableConnectionKey(test.error) ?? "databases.error.noConnection",
-          tooManyRequests: "databases.error.tooManyImports",
+          tooManyRequests: "databases.error.importsBusy",
           failedStatus: "common.error.actionFailedStatus",
           failed: "common.error.actionFailed",
         })}

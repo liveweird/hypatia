@@ -76,8 +76,13 @@ internal class Node(
     var id: UInt? = null
     val children = ArrayList<Node>()
 
-    /** The children by name; only for when all of them are there. */
-    val childByName: Map<String, Node> by lazy { children.associateBy { it.name } }
+    private var byName: Map<String, Node>? = null
+
+    /**
+     * The children by name; only for when all of them are there. Made on the first ask, and by hand rather than with `by lazy`, which
+     * costs two objects per node, hundreds of thousands of them for a database nobody asks it of but its tables.
+     */
+    val childByName: Map<String, Node> get() = byName ?: children.associateBy { it.name }.also { byName = it }
 
     /** The table this is or belongs to. */
     val table: Node get() = if (kind == AssetKind.COLUMN) checkNotNull(parent) else this

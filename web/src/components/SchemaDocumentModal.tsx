@@ -152,7 +152,7 @@ function DocumentForm({
                 forbidden: "databases.error.permission",
                 notFound: "databases.error.gone",
                 conflict: "databases.error.importRunning",
-                tooManyRequests: "databases.error.tooManyImports",
+                tooManyRequests: "databases.error.importsBusy",
                 invalid: "databases.document.rejected",
                 failedStatus: "common.error.actionFailedStatus",
                 failed: "common.error.actionFailed",

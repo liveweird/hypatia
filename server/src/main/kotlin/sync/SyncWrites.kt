@@ -40,13 +40,20 @@ import org.jetbrains.exposed.v1.core.Table
 /*
  * The two database halves of an import: reading the stored picture of one database and writing a plan. Both run in the import's one
  * transaction, which holds the database's row FOR UPDATE (`MetadataWrites.kt`, shareDatabasesOf). Rows travel in bulk as one
- * JSON parameter per chunk, so a hundred thousand columns are some fifty statements with one prepared text.
+ * JSON parameter per chunk, so a hundred thousand columns are some two hundred statements with one prepared text.
  */
 
 private const val CHUNK = 2_000
 
+/**
+ * The assets of one statement. A statement holds its rows as a tree of JSON values, as the text of it, as the parameter and as the
+ * bytes the driver sends: a few times its text in memory, at the moment the rest of the import is as big as it gets. A hundred
+ * thousand columns are some two hundred statements with one prepared text.
+ */
+private const val RECORDS = 500
+
 /** A chunk of assets ends earlier once it has this many characters: an enumeration is repeated for every column that has it. */
-private const val CHUNK_TEXT = 2_000_000
+private const val RECORDS_TEXT = 500_000
 
 private fun Structure.weight(): Int = (comment?.length ?: 0) + (defaultExpression?.length ?: 0) + (allowedValues?.length ?: 0)
 
@@ -55,7 +62,7 @@ internal fun List<Node>.chunks(): Sequence<List<Node>> = sequence {
     var text = 0
     for ((index, node) in this@chunks.withIndex()) {
         val weight = node.structure.weight()
-        if (index > from && (index - from == CHUNK || text + weight > CHUNK_TEXT)) {
+        if (index > from && (index - from == RECORDS || text + weight > RECORDS_TEXT)) {
             yield(subList(from, index))
             from = index
             text = 0
@@ -103,8 +110,9 @@ internal suspend fun loadStoredCatalog(databaseId: UInt, brings: ImportContent):
     ).bind(databaseId).sql(" ORDER BY k.id").rows { row ->
         // A key whose kind was damaged outside the app is not known to be there, so the import writes the table's keys again.
         val kind = row.requiredEnum<KeyKind>("kind", StoredRow("Table key", row.id("id"))) ?: return@rows null
-        val columns = Json.decodeFromString<List<String>>(row.text("columns"))
-        row.id("table_id") to KeySnapshot(kind, row.text("name"), columns, row.textOrNull("definition"))
+        // The columns of a key are names of columns: the very strings the assets have, not one more of each for every key they are in.
+        val columns = Json.decodeFromString<List<String>>(row.text("columns")).map(texts::shared)
+        row.id("table_id") to KeySnapshot(kind, texts.shared(row.text("name")), columns, texts.shared(row.textOrNull("definition")))
     }.groupBy({ it.first }, { it.second })
     val links = SqlText(
         """SELECT l.id, l.kind, l.source_id, l.target_id, l.constraint_name, l.transformation, l.source_table_id

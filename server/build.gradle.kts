@@ -193,6 +193,9 @@ tasks.withType<Test> {
     doFirst { delete(rawHits) }
 }
 
+/** The JUnit 4 category (a marker interface of the test sources) of the tests that measure the heap of the server in a child JVM. */
+val HEAP_CATEGORY = "ch.nokillswit.HeapBudget"
+
 // Parallel test JVMs: every fork owns its own PostgreSQL container (`PostgresTestSupport` is a per-JVM singleton), every port is
 // ephemeral and every temp file is created fresh, so classes never share state across forks (`.claude/docs/testing.md` "Parallel test
 // forks"). `-PtestForks=1` restores one JVM; a flake that only appears under forks is bisected with it first.
@@ -202,6 +205,8 @@ tasks.named<Test>("test") {
     maxParallelForks = testForks.get().coerceAtLeast(1)
     // The matrix of server versions is its own task: eight containers in turn are too many for every build.
     exclude("**/MySqlVersionsTest*")
+    // The tests that start a child JVM with the flags of the server and measure its heap take minutes each: they are `:server:heapTest`.
+    useJUnit { excludeCategories(HEAP_CATEGORY) }
 }
 
 // `MySqlVersionsTest` against every MySQL and MariaDB version still supported upstream, one container at a time (a second fork would
@@ -216,11 +221,25 @@ val versionTest = tasks.register<Test>("versionTest") {
     shouldRunAfter(tasks.named("test"))
 }
 
+// The heap budget (`.claude/docs/security.md` "Heap layout"): only the tests of the category `HeapBudget`, one JVM at a time (each starts a child JVM
+// with the 256 MiB of the server, which a second one beside it would starve), in CI as a job of its own (`.github/workflows/ci.yml`).
+val heapTest by tasks.registering(Test::class) {
+    description = "Runs the tests that measure the heap of the server in a child JVM."
+    group = "verification"
+    val main = tasks.named<Test>("test").get()
+    testClassesDirs = main.testClassesDirs
+    classpath = main.classpath
+    maxParallelForks = 1
+    useJUnit { includeCategories(HEAP_CATEGORY) }
+    shouldRunAfter(main)
+}
+
 // Its coverage is of no use to the floors of `koverVerify`, which `check` runs: the task is for the versions, not for the lines.
 kover {
     currentProject {
         instrumentation {
             disabledForTestTasks.add(versionTest.name)
+            disabledForTestTasks.add(heapTest.name)
         }
     }
 }

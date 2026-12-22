@@ -154,7 +154,7 @@ describe("TelemetryPanel", () => {
     await user.click(await screen.findByRole("button", { name: "Pressure" }));
     const table = screen.getByRole("table", { name: /^Limits of hypatia-1 \(started / });
     const row = (label: string) => within(table).getByText(label).closest("tr")!;
-    expect(within(row("Schema imports running")).getByText("1 of 2")).toBeInTheDocument();
+    expect(within(row("Schema imports and connection tests running")).getByText("1 of 2")).toBeInTheDocument();
     expect(within(row("Database readers busy")).getByText("1 of 2")).toBeInTheDocument();
     expect(within(row("Database reads waiting")).getByText("0 of 4")).toBeInTheDocument();
     // A refusal count above zero is a badge; at zero it is the bare number.

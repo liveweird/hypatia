@@ -48,6 +48,7 @@ The Gradle wrapper is `./gradlew`. JDK 21 comes through foojay; the local JDK an
 - Run the server (port 8092): `./gradlew :server:run`
 - Server tests: `./gradlew :server:test` (needs Docker for Testcontainers; with OrbStack
   `export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock`)
+- Heap budget (child JVMs with the server's flags, minutes; not in `:server:test`, a CI job of its own): `./gradlew :server:heapTest`
 - One test: `./gradlew :server:test --tests "ch.nokillswit.ServerTest.security headers are set on responses"`
 - Static analysis: `./gradlew detekt`. Zero findings and no baseline; rules are tuned in `config/detekt/detekt.yml` only.
 - Package: `./gradlew :server:installDist`. **Never `:server:buildFatJar`**: a fat JAR breaks Flyway's `ServiceLoader` discovery.
