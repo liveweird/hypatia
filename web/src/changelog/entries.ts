@@ -17,6 +17,30 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.20.0",
+    date: "2026-12-23",
+    en: `- **Go on from one table of the Lineage picture.** With a table in focus, a box shows at its left or right edge how many of its sources or results are not on the picture (+3). Press the number, or the button in the table's panel, and only that table goes one step further: nothing else opens. Press − to hide them again.
+- **The picture stays where you were.** What you were looking at stays in sight, and the view widens only as far as it takes to show what was added.
+- **A lit path goes on the same way.** Where the path of a column leaves the picture, its line offers to show the sources or results of that one table.
+
+**Good to know**
+- What you opened is part of the address, so a copied link shows the same picture. It is not remembered, and another focus starts without it.
+- At most 10 tables can be opened like this on each side, and a picture still holds at most 500 tables.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.`,
+    pl: `- **Idź dalej od jednej tabeli na rysunku pochodzenia.** Gdy tabela ma fokus, ramka pokazuje przy lewej albo prawej krawędzi, ilu jej źródeł albo wyników nie ma na rysunku (+3). Naciśnij tę liczbę albo przycisk w panelu tabeli, a tylko ta tabela pójdzie o krok dalej: nic innego się nie otworzy. Naciśnij −, aby znów je ukryć.
+- **Rysunek zostaje tam, gdzie patrzysz.** To, na co patrzysz, zostaje w polu widzenia, a widok poszerza się tylko o tyle, ile trzeba, aby pokazać to, co doszło.
+- **Podświetlona ścieżka idzie dalej tak samo.** Tam, gdzie ścieżka kolumny wychodzi poza rysunek, jej wiersz proponuje pokazanie źródeł albo wyników tej jednej tabeli.
+
+**Warto wiedzieć**
+- To, co otworzysz, jest częścią adresu, więc skopiowany link pokazuje ten sam rysunek. Nie zapamiętujemy tego, a inny fokus zaczyna bez tego.
+- W ten sposób można otworzyć najwyżej 10 tabel z każdej strony, a rysunek nadal mieści najwyżej 500 tabel.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.`,
+  },
+  {
     version: "0.19.1",
     date: "2026-12-23",
     en: `- **Imports take turns.** Hypatia now reads and applies one schema import at a time. An import that starts while another is running waits for it and shows as Running. Two very large databases imported at the same moment could run the server out of memory; now the second one finishes a little later.

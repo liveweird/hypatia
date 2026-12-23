@@ -41,8 +41,7 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Results to check in the whole catalog**, as a list of its own and on the Paths view.
 - [new] **Remember the colouring of the Lineage screen.** Today it is only in the address.
 - [new] **Classifications on flows that name no columns.** They are not checked today, because nothing says which column went.
-- [new] **More steps for one table of the Lineage screen**, and not only for a whole side.
-- [new] **One layout gate for the Graph and Lineage**: about twenty lines are the same in both canvases.
+- [new] **A path alone in the picture**: "Show in the picture" opens the tables of the path one by one, and not every table within its steps.
 - [new] **A column as From or To, found by search.** Today a column is reached from its page, the picture or a row of the paths.
 - [new] **The note of each link in an opened path.** Today it is one click away, in the picture.
 - [new] **One picker for the link form and the Toadie dialog**: both carry a copy of what `SearchPicker` does.
@@ -55,6 +54,8 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Operations
 
+- [new] **Slots for the lineage read**, as the query language has them (`QuerySlots`). In a catalog of millions of links one read takes 11 to
+  22 s, and about 20 at once would hold every connection to the database.
 - [new] **OpenTelemetry 1.69 with its Ktor instrumentation.** Waits for opentelemetry-java-instrumentation 2.35.0 on Maven Central; then bump the
   SDK, `opentelemetry-ktor` and semconv together and regenerate the locks and checksums. The SDK alone breaks startup (Dependabot #7, closed).
 - [new] **Remove deleted databases for good** after a time. Their rows stay, and a catalog that lost many large ones gets slower.
