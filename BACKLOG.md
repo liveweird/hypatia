@@ -26,10 +26,9 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   that was pasted and is the one presented could do without the check of the name.
 - [new] **A CA bundle for the deployment**, ported from Flow's `CaBundle.kt`, for an authority that many connections share. Today it is the
   trust store of the JVM, or the certificate pasted into each connection.
-- [new] **The largest database beside a second import.** An import of the largest database `SchemaLimits` allows runs the server out of
-  memory (256 MiB) when a second import holds what it read at the same time, and beside one flooded connection it is above the 216 MiB
-  line though it survives (`security.md` "Heap layout"). Choose: imports take turns reading (`planning` before the read), more heap, or
-  lower `SchemaLimits`.
+- [new] **A connection test beside the largest import.** A test of a server that floods it, while the largest database `SchemaLimits`
+  allows is imported, takes the heap to 232 to 240 MiB, above the 216 MiB line, though the server survives (`security.md` "Heap
+  layout"). Choose: a test takes its turn too, as imports do, or smaller limits.
 - [new] **Taking a decision back**: an agent withdraws its suggestion, a person reopens one that was rejected.
 - [new] **Who may approve.** Anybody who is signed in can; a right of its own would narrow it.
 - [new] **Limits for keys**: which databases a key may see and change, and another scope without a new key.

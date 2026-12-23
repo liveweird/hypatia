@@ -52,7 +52,7 @@ application {
     //                          small heap / few cores; SerialGC alone saved ~75 MiB here.
     //   - Xmx256m            : comfortable headroom: the one large in-memory structure is the schema
     //                          snapshot of a running import, which is bounded (`SchemaLimits`), and
-    //                          two run at once at most (measured: `.claude/docs/security.md` "Heap layout").
+    //                          one runs at a time (measured: `.claude/docs/security.md` "Heap layout").
     //   - TieredStopAtLevel=1: C1-only JIT — trims code-cache + C2-compiler memory (~50 MiB here).
     //                          Peak CPU-bound throughput is lower, which is irrelevant for an
     //                          I/O-bound tool; REMOVE this flag if the service ever runs hot.

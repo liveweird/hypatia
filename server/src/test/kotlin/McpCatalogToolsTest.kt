@@ -8,6 +8,7 @@ import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabasePage
 import ch.nokillswit.catalog.DatabaseResponse
+import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkList
 import ch.nokillswit.catalog.LinkProvenance
@@ -19,7 +20,10 @@ import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.integration.IntegrationScope
+import ch.nokillswit.sync.SyncRequest
 import ch.nokillswit.sync.SyncRunPage
+import ch.nokillswit.sync.SyncRunResponse
+import ch.nokillswit.sync.SyncTestPatienceKey
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
@@ -34,6 +38,7 @@ import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -48,6 +53,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -1023,6 +1029,48 @@ class McpCatalogToolsTest {
                 deleter.release()
             }
             assertEquals(0L, runsOf(db.id), "no run was inserted for a database that is gone")
+        }
+    }
+
+    @Test
+    fun `import_schema for a new database is busy while an import runs, and creates none`() = testApplication {
+        configureApp("integration.enabled" to "true")
+        application { attributes.put(SyncTestPatienceKey, 200.milliseconds) }
+        startApplication()
+        val admin = catalogAdmin()
+        val release = CountDownLatch(1)
+        ClickHouseStub().use { stub ->
+            val holds = StubFault.Holds(release)
+            stub.fault = holds
+            val connection = connectionTo("127.0.0.1", stub.port, "shop", "reader", "ch-secret", passwordToUnverifiedServer = true)
+            val running = admin.addDatabase(engine = DatabaseEngine.CLICKHOUSE, connection = connection)
+            val name = freshName("busy")
+            val document = args("database" to name, "engine" to "OTHER", "schemas" to listOf(mapOf("name" to "default")))
+            val databases = application.attributes[DatabaseServiceKey]
+            trusted { agent ->
+                try {
+                    val started = admin.postJson("/api/v1/databases/${running.id}/sync-runs", SyncRequest(preview = false))
+                    assertEquals(HttpStatusCode.Accepted, started.status, started.bodyAsText())
+                    withTimeout(30_000) { while (holds.held.get() < 1) delay(25) }
+                    withAuditCapture { capture ->
+                        fun created() = capture.events.any {
+                            it.message == "database.created" && it.hasKeyValue("clientId", agent.clientId.toLong())
+                        }
+
+                        agent.call("import_schema", document).assertFailed("BUSY", "imports")
+                        assertNull(databases.findByName(name))
+                        assertFalse(created())
+
+                        release.countDown()
+                        admin.awaitRun(running.id, started.body<SyncRunResponse>().id)
+                        assertFalse(agent.call("import_schema", document).isError)
+                        assertNotNull(databases.findByName(name), "the same call creates it once there is room")
+                        assertTrue(created())
+                    }
+                } finally {
+                    release.countDown()
+                }
+            }
         }
     }
 

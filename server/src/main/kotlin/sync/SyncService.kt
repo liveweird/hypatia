@@ -67,9 +67,10 @@ val SyncServiceKey = AttributeKey<SyncService>("SyncService")
 val SYNC_RUN_SORT_FIELDS: Set<String> = setOf("id")
 
 /**
- * Imports and connection tests at once in the whole process, which bounds the connections open to catalogued servers at once: an
- * import holds what it read in memory, a connection holds what a server floods it with, and the two are bounded together
- * (`.claude/docs/security.md` "Heap layout", `PostgresServiceHeapTest`).
+ * Imports and connection tests at once in the whole process, which bounds the connections open to catalogued servers at once. Of two
+ * imports one runs (`turn`: only it reads its server and holds what it read, the stored catalog and the plan) and the other waits
+ * holding none of that. A connection test does not take the turn: it may run beside that import, and what a server floods it with adds
+ * to what the import holds (`.claude/docs/security.md` "Heap layout", `PostgresServiceHeapTest`).
  */
 private const val MAX_CONCURRENT_IMPORTS = 2
 
@@ -78,12 +79,16 @@ private const val MAX_WAITING_READS = 4
 internal val IMPORT_TIMEOUT = 10.minutes
 private val TEST_TIMEOUT = 1.minutes
 
-/** How long a connection test waits for an import to give up its permit before it answers that the server is busy. */
+/**
+ * How long a caller with a request open waits before it answers that the server is busy: a connection test for a permit, a document
+ * import for the turn.
+ */
 internal val TEST_PATIENCE = 5.seconds
 
-/** Test seam for how long a connection test waits for a permit; production never sets it ([TEST_PATIENCE]). */
+/** Test seam for how long a connection test or a document import waits; production never sets it ([TEST_PATIENCE]). */
 val SyncTestPatienceKey = AttributeKey<Duration>("SyncTestPatience")
 private val PERMIT_POLL = 50.milliseconds
+private val WAIT_WORTH_LOGGING = 1.seconds
 private const val INVALID_SCHEMA_DOCUMENT = "The document is not a valid schema"
 
 /**
@@ -122,8 +127,9 @@ class SyncService(
     private val permits = Semaphore(MAX_CONCURRENT_IMPORTS)
     private val refused = AtomicLong()
 
-    // Planning and writing hold the stored catalog of a database, the new one and the plan: the heap has room for one large set.
-    private val planning = Mutex()
+    // One import at a time reads its server, plans and writes, in one hold: the heap has room for one large set of what was read, the
+    // stored catalog and the plan. Held from before the read, so that nothing that was read waits for another import to plan.
+    private val turn = Mutex()
 
     // A connector blocks its thread. It gets its own few, so a database that does not answer can never starve the rest. They are
     // virtual because interrupting one closes the socket it reads from: a server that answers a byte at a time never runs into a
@@ -165,7 +171,7 @@ class SyncService(
      */
     suspend fun testConnection(databaseId: UInt): ConnectionTestResponse? {
         val (engine, target) = databases.connectionTarget(databaseId) ?: return null
-        acquirePermitWithin(testPatience)
+        awaitWithin(testPatience) { permits.tryAcquire() }
         try {
             return tested(databaseId, engine, target)
         } finally {
@@ -290,14 +296,22 @@ class SyncService(
         }
     }
 
+    /** Queues for the turn for as long as the import in front takes; its own time starts when it has it. */
     private suspend fun importOver(run: Run) = finishing(run) {
-        // Asked for again now that the run is on record: from here on nobody leads the database elsewhere.
-        val (engine, target) = databases.connectionTarget(run.databaseId) ?: throw NotFoundException("Database not found")
-        withTimeout(importTimeout) {
-            val read = read { connectors.getValue(engine).import(target) }
-            requireSeen(read.schemas, target)
-            // What the database says is complete and current, and nobody has to approve it. Unless the connector stopped early.
-            apply(run, read.schemas, complete = true, engine, ImportContent.EVERYTHING, read.unseen, read.sampled)
+        val queued = TimeSource.Monotonic.markNow()
+        turn.withLock {
+            val waited = queued.elapsedNow()
+            if (waited >= WAIT_WORTH_LOGGING) {
+                logger.info("Import {} of database {} waited {} ms for its turn", run.id, run.databaseId, waited.inWholeMilliseconds)
+            }
+            // Asked for again now that the run is on record: from here on nobody leads the database elsewhere.
+            val (engine, target) = databases.connectionTarget(run.databaseId) ?: throw NotFoundException("Database not found")
+            withTimeout(importTimeout) {
+                val read = read { connectors.getValue(engine).import(target) }
+                requireSeen(read.schemas, target)
+                // What the database says is complete and current, and nobody has to approve it. Unless the connector stopped early.
+                apply(run, read.schemas, complete = true, engine, ImportContent.EVERYTHING, read.unseen, read.sampled)
+            }
         }
     }
 
@@ -321,11 +335,7 @@ class SyncService(
         throw BadRequestException(e.detail ?: INVALID_SCHEMA_DOCUMENT, e)
     }
 
-    /**
-     * Imports a document to the end and returns the finished run; `400` when the document contradicts itself, whatever [brings]. The
-     * caller says what the import may bring: the one that brings everything is for those who may enter it unreviewed. With
-     * [refuseConnection] the run is claimed under the database's row and a database that has a connection is `409` (`requireNoConnection`).
-     */
+    /** Imports a document into the database [databaseId]; null when there is no such database. */
     suspend fun importDocument(
         databaseId: UInt,
         request: SchemaDocumentRequest,
@@ -333,23 +343,46 @@ class SyncService(
         brings: ImportContent,
         refuseConnection: Boolean,
     ): ImportedDocument? {
-        val engine = databases.read(databaseId)?.engine ?: return null
+        databases.read(databaseId) ?: return null
+        return importDocument(request, startedBy, brings, refuseConnection) { databaseId }
+    }
+
+    /**
+     * Imports a document to the end and returns the finished run; `400` when the document contradicts itself, whatever [brings]. The
+     * caller says what the import may bring: the one that brings everything is for those who may enter it unreviewed. With
+     * [refuseConnection] the run is claimed under the database's row and a database that has a connection is `409` (`requireNoConnection`).
+     * [target] names the database, or creates it. It runs with the turn, so a caller that is turned away has created nothing; `404` when
+     * the database it names is gone.
+     */
+    suspend fun importDocument(
+        request: SchemaDocumentRequest,
+        startedBy: UInt,
+        brings: ImportContent,
+        refuseConnection: Boolean,
+        target: suspend () -> UInt,
+    ): ImportedDocument {
         acquirePermit()
         try {
-            val id = insertRun(databaseId, SyncSource.DOCUMENT, request.preview, startedBy, refuseConnection = refuseConnection)
-            val run = Run(id, databaseId, request.preview, startedBy)
-            var leftOut = LeftOut()
-            val problem = finishing(run) {
-                withTimeout(importTimeout) {
-                    validateSchemaDocument(request.schemas)
-                    leftOut = apply(run, request.schemas, request.complete, engine, brings)
+            // The turn comes before the run is on record, so that a call that is turned away leaves none.
+            return inTurnWithin(testPatience) {
+                val databaseId = target()
+                // Read with the turn: while it was waited for, the database may have left the catalog.
+                val engine = databases.read(databaseId)?.engine ?: throw NotFoundException("Database not found")
+                val id = insertRun(databaseId, SyncSource.DOCUMENT, request.preview, startedBy, refuseConnection = refuseConnection)
+                val run = Run(id, databaseId, request.preview, startedBy)
+                var leftOut = LeftOut()
+                val problem = finishing(run) {
+                    withTimeout(importTimeout) {
+                        validateSchemaDocument(request.schemas)
+                        leftOut = apply(run, request.schemas, request.complete, engine, brings)
+                    }
                 }
+                val detail = checkNotNull(detail(databaseId, run.id)) { "run ${run.id} must exist" }
+                if (problem == ConnectionProblem.INVALID_DOCUMENT || problem == ConnectionProblem.TOO_LARGE) {
+                    throw BadRequestException(detail.run.problemDetail ?: INVALID_SCHEMA_DOCUMENT)
+                }
+                ImportedDocument(detail, leftOut)
             }
-            val detail = checkNotNull(detail(databaseId, run.id)) { "run ${run.id} must exist" }
-            if (problem == ConnectionProblem.INVALID_DOCUMENT || problem == ConnectionProblem.TOO_LARGE) {
-                throw BadRequestException(detail.run.problemDetail ?: INVALID_SCHEMA_DOCUMENT)
-            }
-            return ImportedDocument(detail, leftOut)
         } finally {
             permits.release()
         }
@@ -361,10 +394,23 @@ class SyncService(
         if (!permits.tryAcquire()) throw busy()
     }
 
-    /** Waits for a permit for [patience] at most, polling, so that a caller that gives up never holds or loses one. */
-    private suspend fun acquirePermitWithin(patience: Duration) {
+    /** Runs [block] with the turn, which a caller with a request open polls for and never queues for ([awaitWithin]). */
+    private suspend fun <T> inTurnWithin(patience: Duration, block: suspend () -> T): T {
+        awaitWithin(patience) { turn.tryLock() }
+        try {
+            return block()
+        } finally {
+            turn.unlock()
+        }
+    }
+
+    /**
+     * Waits for [patience] at most for what [take] hands out, polling, so that a caller that gives up never holds or loses it.
+     * A poller is never ahead of who queues for the turn: what is unlocked goes to the queue first.
+     */
+    private suspend fun awaitWithin(patience: Duration, take: () -> Boolean) {
         val until = TimeSource.Monotonic.markNow() + patience
-        while (!permits.tryAcquire()) {
+        while (!take()) {
             if (until.hasPassedNow()) throw busy()
             delay(PERMIT_POLL)
         }
@@ -418,8 +464,9 @@ class SyncService(
         brings: ImportContent,
         unseen: Unseen = Unseen.REMOVE,
         sampled: Boolean = false,
-    ): LeftOut = planning.withLock {
-        suspendTransaction(database) {
+    ): LeftOut {
+        check(turn.isLocked) { "an import plans and writes in its turn" }
+        return suspendTransaction(database) {
             if (!lockDatabase(run.databaseId)) throw NotFoundException("Database not found")
             val plan = planSync(loadStoredCatalog(run.databaseId, brings), schemas, complete, engine, brings, unseen)
             plan.summary = plan.summary.copy(sampled = sampled)

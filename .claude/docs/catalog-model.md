@@ -390,8 +390,9 @@ new one starts without; only an import over a connection follows a rename. `Sync
 counts what the document carried and the catalog lacks (a comment that differs from the stored comment and from the description, a
 `derivedFrom` edge nobody has entered); the summary stored with the run keeps its shape, and only `import_schema` answers it.
 
-Steps (`sync/SyncService.kt`): start a run (one per database at a time, a unique index enforces it), read the source without holding a
-transaction, then in **one transaction** lock the database, plan (`SyncPlan.kt`, pure) and write (`SyncWrites.kt`), closing the run. A
+Steps (`sync/SyncService.kt`): start a run (one per database at a time, a unique index enforces it), wait for the turn (one import at a
+time in a process is read, planned and written; a document waits for it before its run starts: `persistence.md` "Sync runs"), read the
+source without holding a transaction, then in **one transaction** lock the database, plan (`SyncPlan.kt`, pure) and write (`SyncWrites.kt`), closing the run. A
 preview does everything but write. A run that fails changes nothing and says why in one of the `ConnectionProblem` codes; a run
 interrupted by a restart is marked failed at the next start.
 
@@ -412,8 +413,8 @@ cleared, and the last save wins, as for every field of this PUT, also after some
 `nextAt` only when a person edited it. An interval that changes starts one interval from now unless `nextAt` is sent. Each instance looks
 for due databases once a minute (`IMPORT_SCHEDULE_TICK_SECONDS`; `0` turns the clock off in that instance), and whoever locks the row first (`FOR UPDATE SKIP LOCKED`) moves `next_import_at` in the same transaction
 and has the import. They run one at a time per instance, which leaves the other place to people. Missed times are not made up for, but an
-import that found no place, met another one or was cut off by a restart is tried again within minutes (`import_retry_at`; that alone never
-moves the next time). They run in the name of whoever set the schedule. While that
+import that found no place or met another one is tried again within minutes, one that was cut off by a restart after 25
+(`import_retry_at`; that alone never moves the next time). They run in the name of whoever set the schedule. While that
 is an active administrator they can get mail (`ImportNotices.kt`) when an import finds changes and when imports start to fail: counts
 and a link, never names of columns. They also get one when a trusted certificate of the connection comes within 30 days of its end
 (`CERTIFICATE_WARNING_MILLIS`; the list of databases marks the same, for an administrator): once per certificate, before the import
@@ -457,7 +458,7 @@ root keys of a RedisJSON document are its columns. No value is read, and no key 
 - **Limits**: one import scans 100,000 keys or 60 seconds (the field names get as long again, at most 120 s), all databases together,
   and weighs at most 20 MiB of key names as they come (a scan of long names is a sample before it is `TOO_LARGE`). An administrator sets the keys and seconds per connection (`scanMaxKeys` up to
   250,000, `scanMaxSeconds` up to 300; `databases.scan_max_keys` / `scan_max_seconds`, NULL is the default and is what the connection
-  shows) because the server's heap is small and two imports run at once. A scan cut by any of them is **sampled**: the run's summary
+  shows) because the server's heap is small and other imports wait while one scans. A scan cut by any of them is **sampled**: the run's summary
   says so (`sampled`) and `ConnectorRead.unseen` is `KEEP_ALL`, so **nothing the import did not reach is taken for gone**, no table and
   no column. Fields cut short (time, commands or bytes) are not a sample of the keys and say nothing. A complete scan is
   `KEEP_COLUMNS`: a pattern that is gone is REMOVED with its metadata as always, but columns never are, because the fields are a

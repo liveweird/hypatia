@@ -214,10 +214,10 @@ internal suspend fun runDetail(databaseId: UInt, runId: UInt): SyncRunDetail? {
 }
 
 /**
- * A run older than this is nobody's any more: it outlived the time of an import by half. One stays RUNNING when our own database was
- * away at the moment it ended, and must not block its database until the next start.
+ * A run older than this is nobody's any more: it outlived its own time, the time of the import it waited for, and half a time more.
+ * One stays RUNNING when our own database was away at the moment it ended, and must not block its database until the next start.
  */
-internal val RUN_LIFETIME: Duration = IMPORT_TIMEOUT * 3 / 2
+internal val RUN_LIFETIME: Duration = IMPORT_TIMEOUT * 5 / 2
 
 /** `409` while the database is being imported. The caller holds the database's row. */
 internal suspend fun requireNoRunningSync(databaseId: UInt) {

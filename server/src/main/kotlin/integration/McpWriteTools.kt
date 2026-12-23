@@ -348,16 +348,17 @@ private fun Server.addImportSchema(context: McpToolContext, services: Integratio
         val engine = request.argEnum<DatabaseEngine>("engine")
         // The one place that says what an import brings: only a trusted key brings everything, a forgotten scope brings the least.
         val brings = if (context.principal.appliesAtOnce()) ImportContent.EVERYTHING else ImportContent.STRUCTURE
-        val databaseId = context.databaseFor(services, request.requireString("database").trim(), engine, document, brings)
+        val name = request.requireString("database").trim()
+        // The database is looked up, and created when it is new, only once the import has its turn: a busy server leaves none behind.
         // A tool never imports over a connection, so the claim of the database judges it again under its lock (a connection may have
         // been added since `databaseFor` read it).
-        val imported = checkNotNull(
-            services.sync.importDocument(databaseId, document, context.principal.accountId(), brings, refuseConnection = true),
-        )
+        val imported = services.sync.importDocument(document, context.principal.accountId(), brings, refuseConnection = true) {
+            context.databaseFor(services, name, engine, document, brings)
+        }
         val detail = imported.detail
         context.auditWrite(
             "database.schema_import_started",
-            "databaseId" to databaseId.toLong(),
+            "databaseId" to detail.run.databaseId.toLong(),
             "runId" to detail.run.id.toLong(),
             "source" to detail.run.source.name,
             "preview" to detail.run.preview,

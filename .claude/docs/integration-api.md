@@ -91,7 +91,7 @@ Paths name an asset from its database down (`shop.sales.customers.email`; a name
 | `annotate_assets` | write | set description, origin, classifications and (of a database, schema or table) the owner of up to 100 assets; all or none. A `write` key suggests, a `trusted` key applies |
 | `add_links` | write | record up to 100 links between tables or columns; all or none. Suggests or applies as `annotate_assets` |
 | `remove_link` | write | remove a link a person or agent added; a link the database declares is `CONFLICT`. Suggests the removal or applies it |
-| `import_schema` | write | import a schema document for a database Hypatia cannot connect to (up to 100 schemas; `preview`, `complete`); creates the database when `engine` is given and it is new. Applies at once and unreviewed for `write` and `trusted` alike; a `write` key's brings the structure and foreign keys only, a `trusted` key's also the comments and `derivedFrom` lineage. The answer has `leftOut` (`comments`, `derivedFrom`) and, when either is above 0, a `message` |
+| `import_schema` | write | import a schema document for a database Hypatia cannot connect to (up to 100 schemas; `preview`, `complete`); creates the database when `engine` is given and it is new. Applies at once and unreviewed for `write` and `trusted` alike; a `write` key's brings the structure and foreign keys only, a `trusted` key's also the comments and `derivedFrom` lineage. The answer has `leftOut` (`comments`, `derivedFrom`) and, when either is above 0, a `message`. Waits up to 5 s for an import that is running, then `BUSY`: no run is left and no database is created |
 
 ### Suggesting and applying
 

@@ -47,9 +47,11 @@ import kotlinx.coroutines.withTimeout
  *
  * Arguments: the shape (`LargeSchema.Shape`), then scenarios `imports/tests/change`: how many imports run (the first of them imports
  * the database that was stored first, the others new databases), how many connection tests are flooded while they do, and what the
- * first import changes of what is stored: `same` (nothing) or `all` (every comment). The imports read once the floods are open, so that
- * they plan while the connections hold their most. Each scenario prints one line: `live` is the most the heap holds, after a full
- * collection, over all of it: the application at rest, the imports and the floods.
+ * first import changes of what is stored: `same` (nothing) or `all` (every comment). The import that has the turn reads once the floods
+ * are open, so that it plans while the connections hold their most; another import waits for its turn. Each scenario prints one line:
+ * `live` is the most the heap holds, after a full collection, over all of it: the application at rest, the imports and the floods.
+ * `reads at once` is the most imports that were inside their read at one time: more than one fails the run, as a flood that did not
+ * open does.
  */
 object PostgresServiceHeapHarness {
     private const val ROW_OVERHEAD = 21
@@ -57,7 +59,7 @@ object PostgresServiceHeapHarness {
     private const val MEBI_SHIFT = 20
     private const val SAMPLE_MILLIS = 20L
     private const val SETTLE_MILLIS = 100L
-    private const val WAIT_SECONDS = 180L
+    private const val WAIT_SECONDS = 360L
     private const val ARRIVAL_SECONDS = 20L
     private const val FLOODED_MILLIS = 2_000L
     private const val STORED = "stored"
@@ -105,6 +107,21 @@ object PostgresServiceHeapHarness {
         return List(whole) { schemaRow(value) } + schemaRow(rest.toInt())
     }
 
+    /** How many imports are inside their read now, and the most that were since [most] was last reset. */
+    private class Readers {
+        private val inside = AtomicInteger()
+        val most = AtomicInteger()
+
+        fun <T> counted(read: () -> T): T {
+            most.accumulateAndGet(inside.incrementAndGet(), ::maxOf)
+            try {
+                return read()
+            } finally {
+                inside.decrementAndGet()
+            }
+        }
+    }
+
     /** What an import of a large database reads, once [gate] is open: new every time, or the same as was stored first. */
     private class Large(
         override val engine: DatabaseEngine,
@@ -112,13 +129,14 @@ object PostgresServiceHeapHarness {
         val variants: AtomicInteger,
         val gate: () -> CountDownLatch,
         val unchanged: () -> Boolean,
+        val readers: Readers,
     ) : SchemaConnector {
         override fun test(target: ConnectionTarget) = ServerFacts("1", emptyList())
 
-        override fun read(target: ConnectionTarget): List<SchemaSnapshot> {
+        override fun read(target: ConnectionTarget): List<SchemaSnapshot> = readers.counted {
             check(gate().await(WAIT_SECONDS, TimeUnit.SECONDS)) { "the floods never opened" }
             val same = unchanged() && target.databaseName == STORED
-            return LargeSchema.snapshot(shape, if (same) 1 else variants.incrementAndGet())
+            LargeSchema.snapshot(shape, if (same) 1 else variants.incrementAndGet())
         }
 
         override fun import(target: ConnectionTarget) = ConnectorRead(read(target))
@@ -145,8 +163,10 @@ object PostgresServiceHeapHarness {
                 var gate = CountDownLatch(0)
                 var unchanged = false
                 val variants = AtomicInteger()
+                val readers = Readers()
                 val connectors = CONNECTABLE_ENGINES.associateWith<DatabaseEngine, SchemaConnector> {
-                    if (it == DatabaseEngine.POSTGRESQL) PostgresConnector() else Large(it, shape, variants, { gate }, { unchanged })
+                    if (it == DatabaseEngine.POSTGRESQL) return@associateWith PostgresConnector()
+                    Large(it, shape, variants, { gate }, { unchanged }, readers)
                 }
                 val service = SyncService(database, databases, connectors)
                 val admin = TestUsers.seed(uniqueEmail("heap"), "pw")
@@ -193,7 +213,8 @@ object PostgresServiceHeapHarness {
                     val others = (1 until scenario.imports).map { create(engines[it], "new") }
                     val resting = live(collections = 3, pauseMillis = SETTLE_MILLIS)
 
-                    // The imports wait at the gate, with their permits, so that they read and plan when the floods are open.
+                    // The import that has the turn waits at the gate, with its permit, so that it reads and plans when the floods are open.
+                    readers.most.set(0)
                     gate = CountDownLatch(1)
                     val running = (if (scenario.imports > 0) listOf(stored) else emptyList()) + others
                     val runs = running.map { it to checkNotNull(service.start(it, false, admin)).id }
@@ -235,9 +256,9 @@ object PostgresServiceHeapHarness {
                     hostile.forEach(FakePostgresServer::close)
                     println(
                         "scenario $scenario: resting=${resting shr MEBI_SHIFT} MiB, live=${peak shr MEBI_SHIFT} MiB, " +
-                            "floods open=$open of ${hostile.size}, imports=$statuses, tests=$answers",
+                            "floods open=$open of ${hostile.size}, imports=$statuses, tests=$answers, reads at once=${readers.most}",
                     )
-                    succeeded = succeeded && statuses.all { it == SyncStatus.SUCCEEDED } && open == hostile.size
+                    succeeded = succeeded && statuses.all { it == SyncStatus.SUCCEEDED } && open == hostile.size && readers.most.get() <= 1
                 }
                 service.close()
             }

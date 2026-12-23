@@ -325,11 +325,21 @@ class SchemaImportTest {
     }
 
     @Test
+    fun `a run that may have waited for its turn and then taken its own time still keeps its database`() = testApplication {
+        usePostgresTestcontainer()
+        val (admin, adminId) = catalogAdminAndId()
+        val db = admin.addDatabase()
+        insertRunningRun(db.id, adminId, startedAt = System.currentTimeMillis() - 21 * 60_000)
+
+        assertEquals(HttpStatusCode.Conflict, admin.delete("/api/v1/databases/${db.id}").status)
+    }
+
+    @Test
     fun `a run that outlived its own timeout does not keep the database from being removed`() = testApplication {
         usePostgresTestcontainer()
         val (admin, adminId) = catalogAdminAndId()
         val db = admin.addDatabase()
-        insertRunningRun(db.id, adminId, startedAt = System.currentTimeMillis() - 16 * 60_000)
+        insertRunningRun(db.id, adminId, startedAt = System.currentTimeMillis() - 26 * 60_000)
 
         assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/databases/${db.id}").status)
     }
@@ -339,7 +349,7 @@ class SchemaImportTest {
         usePostgresTestcontainer()
         val (admin, adminId) = catalogAdminAndId()
         val db = admin.addDatabase()
-        val stale = insertRunningRun(db.id, adminId, startedAt = System.currentTimeMillis() - 16 * 60_000)
+        val stale = insertRunningRun(db.id, adminId, startedAt = System.currentTimeMillis() - 26 * 60_000)
 
         val imported = admin.importSchemas(db.id, shopSchema())
 

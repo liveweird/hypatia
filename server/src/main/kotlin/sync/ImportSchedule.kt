@@ -26,8 +26,8 @@ val ImportScheduleKey = AttributeKey<ImportSchedule>("ImportSchedule")
 /** When people import themselves, a scheduled import steps back for this long. */
 private val RETRY_AFTER = 5.minutes
 
-/** Longer than an import can take (`SyncService`): by then one that has not been settled was cut off. */
-private val CUT_OFF_AFTER = 15.minutes
+/** Longer than an import can wait and take (`SyncService`): by then one that has not been settled was cut off. */
+internal val CUT_OFF_AFTER = RUN_LIFETIME
 
 /**
  * Imports the databases whose time has come. One after the other, so that schedules never take both places for imports in an

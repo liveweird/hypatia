@@ -63,8 +63,8 @@ jobs:
 
   heap:
     # The heap budget of the server (.claude/docs/security.md "Heap layout"): the tests of the category `HeapBudget` start a child JVM with the flags of
-    # the server and measure what an import holds beside hostile connections. They take minutes each, so they are not in the
-    # backend's `test` (which leaves the category out) but here, in parallel with it.
+    # the server and measure what an import holds beside hostile connections and beside a second import. They take minutes, so they
+    # are not in the backend's `test` (which leaves the category out) but here, in parallel with it.
     name: Heap budget
     runs-on: ubuntu-latest
     timeout-minutes: 25

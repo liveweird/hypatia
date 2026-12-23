@@ -30,8 +30,10 @@ import ch.nokillswit.infra.mail.MailNotSentException
 import ch.nokillswit.infra.mail.Mailer
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.SortField
+import ch.nokillswit.sync.CUT_OFF_AFTER
 import ch.nokillswit.sync.ImportNotices
 import ch.nokillswit.sync.ImportSchedule
+import ch.nokillswit.sync.RUN_LIFETIME
 import ch.nokillswit.sync.SyncRunResponse
 import ch.nokillswit.sync.SyncService
 import ch.nokillswit.sync.SyncSource
@@ -79,6 +81,9 @@ private const val DAY = 24 * HOUR
 
 /** Imports that start themselves: when, in whose name, what they leave behind and what they tell. */
 class ImportScheduleTest {
+    @Test
+    fun `an import is taken for cut off no sooner than its run stops counting`() = assertTrue(CUT_OFF_AFTER >= RUN_LIFETIME)
+
     /** Reads whatever [schema] gives at that moment. */
     private class Source(override val engine: DatabaseEngine) : SchemaConnector {
         var schema: () -> SchemaSnapshot = { SchemaSnapshot("public") }

@@ -62,7 +62,7 @@ Use it instead of hand-rolling setup.
 #### Heap budget tests
 
 - **Applies when:** adding a test that starts a child JVM with the flags of the server and measures its heap (`PostgresServiceHeapTest`), or changing the heap, a limit it measures or `security.md` "Heap layout".
-- **Requirement:** a test that takes minutes is in the JUnit 4 category `HeapBudget` (`@Category(HeapBudget::class)`): `:server:test` leaves the category out and `:server:heapTest` (one JVM, no forks) runs only it, in the CI job "Heap budget", which the Quality gate needs. `PostgresHeapTest` takes seconds and stays in `:server:test`. The harness measures what the heap pools hold right after a full collection (`MemoryPoolMXBean.collectionUsage`, not the free memory, which the threads move by several MiB while they allocate), and the ceilings are fixed figures, not derived from the limits.
+- **Requirement:** a test that takes minutes is in the JUnit 4 category `HeapBudget` (`@Category(HeapBudget::class)`): `:server:test` leaves the category out and `:server:heapTest` (one JVM, no forks) runs only it, in the CI job "Heap budget", which the Quality gate needs. `PostgresHeapTest` takes seconds and stays in `:server:test`. The harness measures what the heap pools hold right after a full collection (`MemoryPoolMXBean.collectionUsage`, not the free memory, which the threads move by several MiB while they allocate), and the ceilings are fixed figures, not derived from the limits. It also fails a run in which two imports were inside their read at once.
 - **Reference:** `PostgresServiceHeapTest.kt`, `PostgresServiceHeapHarness.kt` (`-Dheap.histogram=<file>` writes what a peak is made of), `LargeSchema.kt`, `server/build.gradle.kts`.
 - **Enforcement:** `infrastructure.test.js` pins the job, its place in the Quality gate and the category seam.
 - **Exception:** none.
@@ -306,7 +306,7 @@ Requirements for the tests of the catalog, the sync and the query language (the 
   agents) is never in the plan. A preview run computes the same plan and writes nothing.
 - **Sync writes and runs.** An import writes in one transaction that also closes its run, so a run that says `SUCCEEDED` is exactly
   what is stored; a failing import leaves a `FAILED` run with a problem code and no partial structure; the history it writes is what the plan says, however many statements it takes (`SyncHistoryChunksTest`: thousands of events through several statements, compared with the plan's own). Test the one-running-import
-  index (second start is `409`), the process-wide permits (`429`; a connection test takes one while it reads and waits a few seconds for one), the boot sweep that fails interrupted runs, and that
+  index (second start is `409`), the process-wide permits (`429`; a connection test takes one while it reads and waits a few seconds for one), the turn (imports are read and written one at a time, held reads in `SyncServiceTest`; a document that does not get it in time is `429` and leaves no run), the boot sweep that fails interrupted runs, and that
   document-import limits answer `400` with a bounded detail.
 - **Lock protocol.** An import holds the `databases` row `FOR UPDATE`; every metadata and link write holds it `FOR SHARE`, taken first
   and in id order (`catalog/MetadataWrites.kt`). Tests hold real locks and observe the blocked contender: a metadata edit waits for an
