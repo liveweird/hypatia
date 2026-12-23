@@ -17,6 +17,28 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.19.0",
+    date: "2026-12-23",
+    en: `- **Colours on the Lineage picture.** Choose a colouring above the picture: by what happens to the data (copied, transformed, aggregated), by owner, or by one classification. Each has a legend, and nothing is told by colour alone.
+- **Results that lack a classification.** Choose a classification to see where its data goes. A column made from marked data that is not marked itself is listed as a result to check, with a link to its page.
+
+**Good to know**
+- The check is a hint, not a verdict. It looks at one link between two columns at a time, and leaves out results that are only aggregated and flows that name no columns.
+- The colouring is part of the address, so a copied link shows it. It is not remembered.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.`,
+    pl: `- **Kolory na rysunku pochodzenia.** Wybierz kolorowanie nad rysunkiem: według tego, co dzieje się z danymi (kopia, przekształcenie, agregacja), według właściciela albo jednej klasyfikacji. Każde ma legendę i niczego nie mówi samym kolorem.
+- **Wyniki bez klasyfikacji.** Wybierz klasyfikację, aby zobaczyć, dokąd trafiają jej dane. Kolumna, która powstaje z oznaczonych danych, a sama nie jest oznaczona, trafia na listę wyników do sprawdzenia, z linkiem do jej strony.
+
+**Warto wiedzieć**
+- To podpowiedź, nie werdykt. Sprawdzamy po jednym powiązaniu między dwiema kolumnami, bez wyników, które są tylko agregacją, i bez przepływów, które nie wskazują kolumn.
+- Kolorowanie jest częścią adresu, więc skopiowany link je pokazuje. Nie zapamiętujemy go.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.`,
+  },
+  {
     version: "0.18.0",
     date: "2026-12-23",
     en: `- **Paths, a list beside the picture.** Lineage now has two views: the picture and Paths, a list of where data starts and where it ends up. Each row says from where to where, in how many steps, what happens to the data on the way and whether it crosses databases.

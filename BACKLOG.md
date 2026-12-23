@@ -37,8 +37,11 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Finding things
 
-- [new] **Colouring on the Lineage screen** by transformation, owner or classification, with a warning where a result lacks the
-  classification of its source.
+- [new] **Mark the result too, from the picture**: one click where a result lacks the classification of its source, through the bulk edit.
+- [new] **Say that a result rightly lacks a classification**, so that it leaves the list of results to check. It needs a table.
+- [new] **Results to check in the whole catalog**, as a list of its own and on the Paths view.
+- [new] **Remember the colouring of the Lineage screen.** Today it is only in the address.
+- [new] **Classifications on flows that name no columns.** They are not checked today, because nothing says which column went.
 - [new] **More steps for one table of the Lineage screen**, and not only for a whole side.
 - [new] **One layout gate for the Graph and Lineage**: about twenty lines are the same in both canvases.
 - [new] **A column as From or To, found by search.** Today a column is reached from its page, the picture or a row of the paths.
