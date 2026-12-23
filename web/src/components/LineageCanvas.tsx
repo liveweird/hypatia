@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Box, Paper, useComputedColorScheme } from "@mantine/core";
 import { Background, Controls, ReactFlow, type Edge, type ReactFlowInstance } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useTranslation } from "react-i18next";
-import { useGraphLayoutWorker } from "../hooks/useGraphLayoutWorker";
+import { useGatedLayout } from "../hooks/useGatedLayout";
 import { pictureBounds } from "../utils/catalogGraph";
-import { GRAPH_MIN_ZOOM, isVirtualized, LARGE_GRAPH_NODES } from "../utils/graphLayout";
+import { GRAPH_MIN_ZOOM, isVirtualized } from "../utils/graphLayout";
 import { LineageActionsContext, type LineageActions } from "../utils/lineageActions";
 import { colouringOf, MARK_VARIABLE, markStroke } from "../utils/lineageColours";
 import {
@@ -63,19 +63,13 @@ export default function LineageCanvas({
   const colorScheme = useComputedColorScheme("light");
   const { expanded, path, selection } = view;
   const stableActions = useStableActions(actions);
-  // "Show everything" is an answer about THIS answer; a different one asks again.
-  const [shownAllFor, setShownAllFor] = useState<LineageModel["lineage"] | null>(null);
-  const showAll = shownAllFor === model.lineage;
-  const tooLargeToAsk = model.tables.size > LARGE_GRAPH_NODES;
-  const gated = tooLargeToAsk && !showAll;
-  const job = useMemo(
-    () => (gated ? null : { request: toLineageLayoutRequest(model, expanded, showAll), model, expanded }),
-    [model, expanded, gated, showAll],
+  const build = useCallback(
+    (showAll: boolean) => ({ request: toLineageLayoutRequest(model, expanded, showAll), model, expanded }),
+    [model, expanded],
   );
-  const layout = useGraphLayoutWorker(job);
+  const { drawn, gate } = useGatedLayout(model.lineage, model.tables.size, build);
   const [flow, setFlow] = useState<ReactFlowInstance<LineageFlowNode> | null>(null);
 
-  const drawn = layout.result;
   // The colouring of the picture that is drawn, which for the time of a layout is that of the answer before.
   const { by, key } = view.colouring;
   const colouring = useMemo(() => colouringOf(drawn?.source.model ?? null, by, key), [drawn, by, key]);
@@ -100,34 +94,28 @@ export default function LineageCanvas({
     void flow.fitBounds(pictureBounds(frames), { padding: "24px" });
   }, [flow, drawn, frames]);
 
-  const gate = (content: ReactNode) => (
+  const inPlaceOfCanvas = (content: ReactNode) => (
     <Box>
       {content}
       {panel(false)}
     </Box>
   );
-  if (gated) {
-    return gate(
+  if (gate?.kind === "large") {
+    return inPlaceOfCanvas(
       <GraphLayoutGate
-        kind="large"
+        {...gate}
         nodes={model.tables.size}
         edges={model.flows.size}
         canShowTopLevel={false}
         onShowTopLevel={() => {}}
-        onShowAll={() => setShownAllFor(model.lineage)}
       />,
     );
   }
-  if (layout.status === "timeout" || layout.status === "error") {
-    return gate(
-      showAll && tooLargeToAsk ? (
-        <GraphLayoutGate kind="tooLarge" text={t(model.lineage.focusId === null ? "lineage.tooLarge" : "lineage.tooLargeFocus")} />
-      ) : (
-        <GraphLayoutGate kind="failed" timedOut={layout.status === "timeout"} onRetry={layout.retry} />
-      ),
-    );
+  if (gate?.kind === "tooLarge") {
+    const text = t(model.lineage.focusId === null ? "lineage.tooLarge" : "lineage.tooLargeFocus");
+    return inPlaceOfCanvas(<GraphLayoutGate kind="tooLarge" text={text} />);
   }
-  if (!drawn) return gate(<GraphLayoutGate kind="computing" />);
+  if (gate) return inPlaceOfCanvas(<GraphLayoutGate {...gate} />);
 
   return (
     <Paper

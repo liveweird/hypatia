@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Paper, useComputedColorScheme } from "@mantine/core";
 import { Background, Controls, ReactFlow, type ReactFlowInstance } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import type { Graph, GraphNode, SuggestedGraphLine } from "../api/graph";
-import { useGraphLayoutWorker } from "../hooks/useGraphLayoutWorker";
+import { useGatedLayout } from "../hooks/useGatedLayout";
 import {
   boundaryFrames,
   pictureBounds,
@@ -14,7 +14,7 @@ import {
   type AssetFlowNode,
   type SuggestedEdgeData,
 } from "../utils/catalogGraph";
-import { GRAPH_MIN_ZOOM, isVirtualized, LARGE_GRAPH_NODES } from "../utils/graphLayout";
+import { GRAPH_MIN_ZOOM, isVirtualized } from "../utils/graphLayout";
 import CatalogGraphNode from "./CatalogGraphNode";
 import GraphFrames from "./GraphFrames";
 import GraphLayoutGate from "./GraphLayoutGate";
@@ -56,19 +56,10 @@ export default function GraphCanvas({
   onOpenSuggested?: (line: SuggestedGraphLine) => void;
 }) {
   const colorScheme = useComputedColorScheme("light");
-  // "Show everything" is an answer about THIS graph; a different one asks again.
-  const [shownAllFor, setShownAllFor] = useState<Graph | null>(null);
-  const showAll = shownAllFor === graph;
-  const tooLargeToAsk = graph.nodes.length > LARGE_GRAPH_NODES;
-  const gated = tooLargeToAsk && !showAll;
-  const job = useMemo(
-    () => (gated ? null : { request: toLayoutRequest(graph, showAll), graph }),
-    [graph, gated, showAll],
-  );
-  const layout = useGraphLayoutWorker(job);
+  const build = useCallback((showAll: boolean) => ({ request: toLayoutRequest(graph, showAll), graph }), [graph]);
+  const { drawn, gate } = useGatedLayout(graph, graph.nodes.length, build);
   const [flow, setFlow] = useState<ReactFlowInstance<AssetFlowNode> | null>(null);
 
-  const drawn = layout.result;
   const nodes = useMemo(
     () => (drawn ? toFlowNodes(drawn.source.graph, drawn.positions, selectedId, focusId) : []),
     [drawn, selectedId, focusId],
@@ -86,27 +77,19 @@ export default function GraphCanvas({
     if (frames.length > 0) void flow?.fitBounds(pictureBounds(frames), { padding: "24px" });
   }, [flow, frames]);
 
-  if (gated) {
+  if (gate?.kind === "large") {
     return (
       <GraphLayoutGate
-        kind="large"
+        {...gate}
         nodes={graph.nodes.length}
         edges={graph.edges.length}
         canShowTopLevel={canShowTopLevel}
         onShowTopLevel={onShowTopLevel}
-        onShowAll={() => setShownAllFor(graph)}
       />
     );
   }
-  if (layout.status === "timeout" || layout.status === "error") {
-    return showAll && tooLargeToAsk ? (
-      <GraphLayoutGate kind="tooLarge" onShowTopLevel={onShowTopLevel} />
-    ) : (
-      <GraphLayoutGate kind="failed" timedOut={layout.status === "timeout"} onRetry={layout.retry} />
-    );
-  }
-  if (!drawn) return <GraphLayoutGate kind="computing" />;
-
+  if (gate?.kind === "tooLarge") return <GraphLayoutGate kind="tooLarge" onShowTopLevel={onShowTopLevel} />;
+  if (gate) return <GraphLayoutGate {...gate} />;
   const selected = drawn.source.graph.nodes.find((node) => node.id === selectedId) ?? null;
   return (
     <Paper withBorder radius="md" style={{ position: "relative", height: "max(420px, 65vh)" }}>
