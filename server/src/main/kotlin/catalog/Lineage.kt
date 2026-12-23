@@ -28,6 +28,9 @@ val LineageServiceKey = AttributeKey<LineageService>("LineageService")
 const val MAX_LINEAGE_TABLES = 500
 const val MAX_LINEAGE_FLOWS = 2_000
 const val MAX_LINEAGE_LINKS = 5_000
+
+/** Classification marks read for one answer: about two for every column it can list. */
+const val MAX_LINEAGE_MARKS = 20_000
 const val MAX_LINEAGE_DEPTH = 10
 const val DEFAULT_LINEAGE_DEPTH = 3
 
@@ -63,6 +66,14 @@ data class LineageLink(
     val provenance: LinkProvenance,
 )
 
+/** An owner in effect and the tables of the answer it answers for. */
+@Serializable
+data class LineageOwnership(val owner: OwnerRef, val tableIds: List<UInt>)
+
+/** A classification the answer carries: [tableIds] in effect (own, schema, database), [columnIds] by their own mark only. */
+@Serializable
+data class LineageClassified(val classification: ClassificationRef, val tableIds: List<UInt>, val columnIds: List<UInt>)
+
 @Serializable
 data class LineageResponse(
     val focusId: UInt?,
@@ -72,6 +83,9 @@ data class LineageResponse(
     val total: Int,
     val truncated: Boolean,
     val linksTruncated: Boolean,
+    val owners: List<LineageOwnership>,
+    val classifications: List<LineageClassified>,
+    val classificationsTruncated: Boolean,
 )
 
 /** Which flows are asked for: all of them (or those that touch one database), or those around one table. */
@@ -86,6 +100,7 @@ internal class LineageLimits(
     val tables: Int = MAX_LINEAGE_TABLES,
     val flows: Int = MAX_LINEAGE_FLOWS,
     val links: Int = MAX_LINEAGE_LINKS,
+    val marks: Int = MAX_LINEAGE_MARKS,
 )
 
 /** A link of lineage that is in force. [probed] as in [linkEndsSound]: for the statements that look links up one table at a time. */
@@ -119,6 +134,12 @@ class LineageService internal constructor(
 ) {
     /** The tables to show, in their order, and how many there were before the cap. */
     private class Found(val ids: List<UInt>, val total: Int)
+
+    /** The classifications of an answer, or none of them and [truncated] when it carries more marks than are read. */
+    private class Classified(val classifications: List<LineageClassified>, val truncated: Boolean)
+
+    /** One classification on one table (in effect) or on one column (its own). */
+    private class Mark(val onTable: Boolean, val assetId: UInt, val classificationId: UInt)
 
     suspend fun lineage(selection: LineageSelection): LineageResponse = suspendTransaction(database, readOnly = true) {
         noticeDamagedDatabases()
@@ -184,6 +205,7 @@ class LineageService internal constructor(
         val ends = links.flatMapTo(HashSet()) { it.columnEnds() }
         val columnsOfTables = columns.filter { it.second.id in ends }.groupBy({ it.first }, { it.second })
         val linksOfPairs = links.groupingBy { it.fromTableId to it.toTableId }.eachCount()
+        val classified = classified(ids, ends)
         return LineageResponse(
             focusId = focusId,
             tables = tables.map { it.copy(columns = columnsOfTables[it.id].orEmpty()) },
@@ -192,7 +214,57 @@ class LineageService internal constructor(
             total = found.total,
             truncated = found.total > tables.size || allFlows.size > limits.flows,
             linksTruncated = flows.any { it.tableLinks + it.columnLinks > (linksOfPairs[it.fromId to it.toId] ?: 0) },
+            owners = owners(ids),
+            classifications = classified.classifications,
+            classificationsTruncated = classified.truncated,
         )
+    }
+
+    /** The owners in effect of the tables [tableIds], as the graph tells them: a table's own, else the nearest above it. */
+    private suspend fun owners(tableIds: List<UInt>): List<LineageOwnership> =
+        ownersOf(tableIds).entries
+            .mapNotNull { (tableId, owners) -> (owners.own ?: owners.inherited?.owner)?.let { it to tableId } }
+            .groupBy({ it.first }, { it.second })
+            .map { (owner, tables) -> LineageOwnership(owner, tables.sorted()) }
+            .sortedWith(compareBy({ it.owner.name.lowercase() }, { it.owner.id }))
+
+    /**
+     * The confirmed classifications of the tables [tableIds] and the columns [columnIds]. The three table branches spell the own and
+     * inherited ones of [classificationsOf] again: that read also joins over every column of a table and answers a whole registry row,
+     * with its description, for every mark. Three equality joins, so that each is a probe of the primary key.
+     */
+    private suspend fun classified(tableIds: List<UInt>, columnIds: Set<UInt>): Classified {
+        if (tableIds.isEmpty()) return Classified(emptyList(), truncated = false)
+        val statement = SqlText(
+            "WITH t AS (SELECT a.id, a.schema_id, r.id AS root FROM assets a " +
+                "JOIN assets r ON r.database_id = a.database_id AND r.kind = 'DATABASE' WHERE a.id = ",
+        ).bindAnyId(tableIds).sql(
+            ") SELECT 'T' AS level, t.id AS asset_id, ac.classification_id FROM t JOIN asset_classifications ac ON ac.asset_id = t.id " +
+                "UNION SELECT 'T', t.id, ac.classification_id FROM t JOIN asset_classifications ac ON ac.asset_id = t.schema_id " +
+                "UNION SELECT 'T', t.id, ac.classification_id FROM t JOIN asset_classifications ac ON ac.asset_id = t.root",
+        )
+        if (columnIds.isNotEmpty()) {
+            statement.sql(
+                " UNION ALL SELECT 'C', ac.asset_id, ac.classification_id FROM asset_classifications ac WHERE ac.asset_id = ",
+            ).bindAnyId(columnIds)
+        }
+        val marks = statement.sql(" LIMIT ").bind(limits.marks + 1L)
+            .rows { Mark(it.text("level") == "T", it.id("asset_id"), it.id("classification_id")) }
+        if (marks.size > limits.marks) return Classified(emptyList(), truncated = true)
+        return Classified(named(marks), truncated = false)
+    }
+
+    /** [marks] under their classifications, in the order of the registry; one that cannot be told is left out with its marks. */
+    private suspend fun named(marks: List<Mark>): List<LineageClassified> {
+        if (marks.isEmpty()) return emptyList()
+        val byClassification = marks.groupBy { it.classificationId }
+        return SqlText("SELECT c.id, c.key, c.name, c.category, c.color FROM classifications c WHERE c.id = ")
+            .bindAnyId(byClassification.keys).sql(" ORDER BY c.position, LOWER(c.name)")
+            .rows { it.toClassificationRef() }
+            .map { classification ->
+                val (tables, columns) = byClassification.getValue(classification.id).partition { it.onTable }
+                LineageClassified(classification, tables.map { it.assetId }.sorted(), columns.map { it.assetId }.sorted())
+            }
     }
 
     private fun LineageLink.columnEnds(): List<UInt> = listOfNotNull(fromId.takeIf { it != fromTableId }, toId.takeIf { it != toTableId })

@@ -144,7 +144,11 @@ class DamagedRowTest {
         assertFalse(lineage.truncated)
         // The healthy database's only lineage crosses into the damaged one, so its overview has nothing to say.
         val overview = client.ok("/api/v1/lineage?databaseId=${s.good.id}").body<LineageResponse>()
-        assertEquals(LineageResponse(null, emptyList(), emptyList(), emptyList(), 0, truncated = false, linksTruncated = false), overview)
+        val none = LineageResponse(
+            null, emptyList(), emptyList(), emptyList(), 0, truncated = false, linksTruncated = false,
+            emptyList(), emptyList(), classificationsTruncated = false,
+        )
+        assertEquals(none, overview)
         assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/lineage?focusId=${s.badOrders.id}").status)
         // So does the list of paths: the damaged database has none, and neither end can be in it.
         for (query in listOf("databaseId=${s.bad.id}", "databaseId=${s.good.id}", "fromId=${s.goodAmount.id}&level=COLUMN")) {
@@ -277,6 +281,10 @@ class DamagedRowTest {
                     assertEquals(emptyList(), table.keys, "the table had one key, and it cannot be told")
                     assertEquals(listOf(null), client.linksOf(s.goodAmount.id).items.map { it.transformation }, "the link is still there")
                     assertEquals(4L, client.assets("TABLE", s.tag).total)
+                    val lineage = client.ok("/api/v1/lineage?focusId=${s.goodAmount.id}").body<LineageResponse>()
+                    assertTrue(lineage.links.any { s.goodAmount.id == it.fromId || s.goodAmount.id == it.toId }, "the column is listed")
+                    assertEquals(emptyList(), lineage.classifications, "lineage leaves it out, with its marks")
+                    assertFalse(lineage.classificationsTruncated)
                 }
                 assertTrue(client.ok("/api/v1/classifications").bodyAsText().let { classification.key !in it })
                 assertTrue(client.overview().classifications.none { it.classification.id == classification.id })

@@ -1,5 +1,7 @@
 package ch.nokillswit
 
+import ch.nokillswit.catalog.AssetKind
+import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseResponse
@@ -11,6 +13,8 @@ import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.MAX_LINEAGE_TABLES
+import ch.nokillswit.catalog.OwnerRequest
+import ch.nokillswit.catalog.OwnerResponse
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.catalog.lineageWalk
 import ch.nokillswit.connectors.ColumnSource
@@ -63,6 +67,16 @@ private fun LineageResponse.assertSound() {
     val ends = links.flatMap { listOf(it.fromId, it.toId) }.toSet()
     assertTrue(columns.keys.all { it in ends }, "a column is listed only where a link ends")
     assertTrue(total >= tables.size)
+    val owned = owners.flatMap { it.tableIds }
+    assertEquals(owned.size, owned.toSet().size, "a table has one owner in effect")
+    assertTrue(owners.all { it.tableIds.isNotEmpty() } && tableIds.containsAll(owned), "owners name tables of the answer: $owners")
+    assertTrue(
+        classifications.all { tableIds.containsAll(it.tableIds) && columns.keys.containsAll(it.columnIds) },
+        "a classification names only tables and listed columns of the answer: $classifications",
+    )
+    assertEquals(classifications.size, classifications.map { it.classification.id }.toSet().size, "a classification is told once")
+    assertTrue(classifications.all { it.tableIds.isNotEmpty() || it.columnIds.isNotEmpty() })
+    assertTrue(!classificationsTruncated || classifications.isEmpty())
 }
 
 /**
@@ -402,6 +416,155 @@ class LineageTest {
         }
     }
 
+    // --- Owners and classifications --------------------------------------------------------------------------------------------
+
+    /** A database with the tables of two schemas, `s` and `r`, and its assets by `schema.table.column`; `` is the database itself. */
+    private suspend fun HttpClient.twoSchemas(s: List<TableSnapshot>, r: List<TableSnapshot>): Map<String, AssetResponse> {
+        val database = addDatabase(uniqueDatabaseName("ln"))
+        importSchemas(database.id, schema("s", *s.toTypedArray()), schema("r", *r.toTypedArray()))
+        return assetsBelow(database.id) + ("" to databaseAsset(database))
+    }
+
+    private suspend fun HttpClient.databaseAsset(database: DatabaseResponse): AssetResponse =
+        get("/api/v1/assets?kind=${AssetKind.DATABASE}&databaseId=${database.id}").body<AssetPage>().items.single()
+
+    private suspend fun HttpClient.ownerNamed(name: String): OwnerResponse {
+        val response = postJson("/api/v1/owners", OwnerRequest(freshName("own"), name, null, null))
+        assertEquals(HttpStatusCode.Created, response.status, response.bodyAsText())
+        return response.body()
+    }
+
+    @Test
+    fun `each table is under the owner in effect, its own before the one of its schema and that before the database's`() =
+        testApplication {
+            usePostgresTestcontainer()
+            val client = admin()
+            val assets = client.twoSchemas(listOf(plain("own"), plain("below")), listOf(plain("rest"), plain("too")))
+            val elsewhere = client.fixture(plain("none"))
+            fun id(path: String) = assets.getValue(path).id
+            val tag = freshName("o")
+            // By name whatever the case, a sort by code point would put the capital first; and not in the order they were made.
+            val ofTables = client.ownerNamed("Gamma $tag")
+            val ofSchema = client.ownerNamed("beta $tag")
+            val ofDatabase = client.ownerNamed("alpha $tag")
+            for ((result, source) in listOf("s.below" to "s.own", "r.rest" to "s.own", "r.too" to "s.own")) {
+                client.link(LinkKind.DERIVED_FROM, id(result), id(source))
+            }
+            client.link(LinkKind.DERIVED_FROM, elsewhere.id("none"), id("s.own"))
+            val database = assets.getValue("").databaseId
+
+            assertEquals(emptyList(), client.lineage("databaseId" to database).owners, "nobody answers for anything yet")
+            client.setOwner(id(""), ofDatabase.id)
+            client.setOwner(id("s"), ofSchema.id)
+            client.setOwner(id("s.own"), ofTables.id)
+            client.setOwner(id("r.too"), ofTables.id)
+
+            val answer = client.lineage("databaseId" to database)
+            assertTrue(elsewhere.id("none") in answer.tables.map { it.id }, "a table of another database, under no owner")
+            assertEquals(
+                listOf(
+                    ofDatabase.id to listOf(id("r.rest")),
+                    ofSchema.id to listOf(id("s.below")),
+                    ofTables.id to listOf(id("s.own"), id("r.too")).sorted(),
+                ),
+                answer.owners.map { it.owner.id to it.tableIds },
+            )
+            assertEquals(listOf(ofDatabase.name, ofSchema.name, ofTables.name), answer.owners.map { it.owner.name })
+
+            val alone = client.lineage("focusId" to id("s.below"), "upstream" to 0, "downstream" to 0)
+            assertEquals(listOf(ofSchema.id to listOf(id("s.below"))), alone.owners.map { it.owner.id to it.tableIds })
+        }
+
+    @Test
+    fun `a classification is told for the tables it covers and for the columns that carry it themselves`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        val assets = client.twoSchemas(listOf(plain("a"), plain("b"), plain("c"), plain("apart")), listOf(plain("d")))
+        fun id(path: String) = assets.getValue(path).id
+        for ((result, source) in listOf("s.b.id" to "s.a.id", "s.c" to "s.a", "r.d" to "s.a")) {
+            client.link(LinkKind.DERIVED_FROM, id(result), id(source))
+        }
+        // The registry's order is by position, not in the order they were made.
+        val onTable = client.addClassification(position = 4)
+        val onDatabase = client.addClassification(position = 3)
+        val onSchema = client.addClassification(position = 2)
+        val onColumn = client.addClassification(position = 1)
+        val unseen = client.addClassification()
+        val marks = mapOf(
+            "" to listOf(onDatabase),
+            "s" to listOf(onSchema),
+            "s.c" to listOf(onTable),
+            // Also from its schema: told once.
+            "s.a" to listOf(onSchema),
+            "s.a.id" to listOf(onColumn),
+            // Neither takes part in lineage: a column of a table that does, and a table that does not.
+            "s.a.x" to listOf(unseen),
+            "s.apart" to listOf(unseen),
+        )
+        marks.forEach { (path, classified) ->
+            client.annotateAsset(assets.getValue(path), classificationIds = classified.map { it.id })
+        }
+
+        val answer = client.lineage("databaseId" to assets.getValue("").databaseId)
+        assertFalse(answer.classificationsTruncated)
+        assertEquals(
+            listOf(onColumn.id, onSchema.id, onDatabase.id, onTable.id),
+            answer.classifications.map { it.classification.id },
+            "in the order of the registry, without the one nothing shown carries",
+        )
+        val told = answer.classifications.associate { it.classification.id to (it.tableIds to it.columnIds) }
+        fun tables(vararg paths: String) = paths.map(::id).sorted()
+        assertEquals(emptyList<UInt>() to listOf(id("s.a.id")), told[onColumn.id], "not the table of the column")
+        assertEquals(tables("s.a", "s.b", "s.c") to emptyList(), told[onSchema.id])
+        assertEquals(tables("s.a", "s.b", "s.c", "r.d") to emptyList(), told[onDatabase.id])
+        assertEquals(tables("s.c") to emptyList(), told[onTable.id])
+        val ref = answer.classifications.single { it.classification.id == onTable.id }.classification
+        assertEquals(listOf(onTable.key, onTable.name, onTable.color), listOf(ref.key, ref.name, ref.color))
+
+        // The one definition of "in effect" is the asset page's: own and inherited, the column's table included.
+        val tableOfColumn = answer.tables.flatMap { table -> table.columns.map { it.id to table.id } }.toMap()
+        for (path in listOf("s.a", "s.c", "r.d", "s.a.id", "s.b.id")) {
+            val detail = client.assetDetail(id(path)).asset
+            val said = answer.classifications
+                .filter { id(path) in it.tableIds || id(path) in it.columnIds || tableOfColumn[id(path)] in it.tableIds }
+                .map { it.classification.id }
+            assertEquals(
+                (detail.classifications + detail.inheritedClassifications).map { it.id }.toSet(),
+                said.toSet(),
+                path,
+            )
+        }
+    }
+
+    @Test
+    fun `past the cap of marks no classification is listed, and the owners still are`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        val fixture = client.fixture(plain("a"), plain("b"))
+        client.derive(fixture, "b.id", "a.id")
+        val database = client.databaseAsset(fixture.database)
+        val owner = client.createOwner()
+        val classification = client.addClassification()
+        client.annotateAsset(database, classificationIds = listOf(classification.id))
+        client.setOwner(database.id, owner.id)
+        // Two tables marked from their database and two columns of their own: four marks.
+        for (column in listOf("a.id", "b.id")) {
+            client.annotate(fixture.id(column), classifications = listOf(classification.key))
+        }
+        suspend fun answer(marks: Int) =
+            LineageService(sharedDatabaseForTests(), LineageLimits(marks = marks))
+                .lineage(LineageSelection.Everything(fixture.database.id)).also { it.assertSound() }
+
+        val whole = answer(4)
+        assertFalse(whole.classificationsTruncated)
+        assertEquals(listOf(2 to 2), whole.classifications.map { it.tableIds.size to it.columnIds.size })
+
+        val cut = answer(3)
+        assertTrue(cut.classificationsTruncated)
+        assertEquals(emptyList(), cut.classifications)
+        assertEquals(listOf(owner.id to whole.tables.map { it.id }.sorted()), cut.owners.map { it.owner.id to it.tableIds })
+    }
+
     // --- What is refused -------------------------------------------------------------------------------------------------------
 
     @Test
@@ -430,15 +593,19 @@ class LineageTest {
         assertEquals(HttpStatusCode.NotFound, client.lineageResponse("focusId" to 999_999_999).status)
 
         val nothing = client.lineage("databaseId" to 999_999_999)
-        assertEquals(LineageResponse(null, emptyList(), emptyList(), emptyList(), 0, truncated = false, linksTruncated = false), nothing)
+        val none = LineageResponse(
+            null, emptyList(), emptyList(), emptyList(), 0, truncated = false, linksTruncated = false,
+            emptyList(), emptyList(), classificationsTruncated = false,
+        )
+        assertEquals(none, nothing)
     }
 
     // --- The caps --------------------------------------------------------------------------------------------------------------
 
     @Test
-    fun `an answer holds at most 500 tables, 2000 flows and 5000 links`() {
+    fun `an answer holds at most 500 tables, 2000 flows, 5000 links and 20000 classification marks`() {
         val limits = LineageLimits()
-        assertEquals(listOf(500, 2_000, 5_000), listOf(limits.tables, limits.flows, limits.links))
+        assertEquals(listOf(500, 2_000, 5_000, 20_000), listOf(limits.tables, limits.flows, limits.links, limits.marks))
     }
 
     @Test

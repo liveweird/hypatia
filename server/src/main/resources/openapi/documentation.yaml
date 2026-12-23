@@ -1036,6 +1036,8 @@ paths:
         feeds up to `downstream` steps; `databaseId` is then ignored.
         Bounded: at most 500 tables (`truncated`, `total`; with a focus the nearest are kept, otherwise those with
         the most flows), at most 2000 flows between them and at most 5000 links with their facts (`linksTruncated`).
+        Also who answers for each table (`owners`) and which classifications the tables and their listed columns
+        carry (`classifications`), both as confirmed; at most 20,000 marks (`classificationsTruncated`).
         A note is not here: `GET /api/v1/links/{id}`.
       parameters:
         - name: focusId
@@ -3710,9 +3712,22 @@ components:
         toTableId: { type: integer, format: int32 }
         transformation: { $ref: '#/components/schemas/LinkTransformationOrNull' }
         provenance: { $ref: '#/components/schemas/LinkProvenance' }
+    LineageOwnership:
+      type: object
+      required: [owner, tableIds]
+      properties:
+        owner: { $ref: '#/components/schemas/OwnerRef' }
+        tableIds: { type: array, minItems: 1, maxItems: 500, items: { type: integer, format: int32 }, description: 'The tables of `tables` it answers for, by id: their own owner, else the nearest above them (schema, then database).' }
+    LineageClassified:
+      type: object
+      required: [classification, tableIds, columnIds]
+      properties:
+        classification: { $ref: '#/components/schemas/ClassificationRef' }
+        tableIds: { type: array, maxItems: 500, items: { type: integer, format: int32 }, description: 'The tables of `tables` that carry it themselves or through their schema or database, by id. Every column of such a table carries it. A table that has it only on some of its columns is not here.' }
+        columnIds: { type: array, maxItems: 10000, items: { type: integer, format: int32 }, description: 'The columns listed under `tables` that carry it themselves, by id.' }
     LineageResponse:
       type: object
-      required: [focusId, tables, flows, links, total, truncated, linksTruncated]
+      required: [focusId, tables, flows, links, total, truncated, linksTruncated, owners, classifications, classificationsTruncated]
       properties:
         focusId: { type: integer, format: int32, nullable: true, description: 'The table in the middle (the table of a column that was asked for); null without a focus.' }
         tables: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/LineageTable' } }
@@ -3721,6 +3736,9 @@ components:
         total: { type: integer, description: Tables found before the cap. }
         truncated: { type: boolean, description: 'More tables than `tables` holds, or more flows between them than `flows` holds.' }
         linksTruncated: { type: boolean, description: 'Some flow has links that are not in `links`.' }
+        owners: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/LineageOwnership' }, description: 'The owners in effect of `tables`, by name. A table under none of them has no owner.' }
+        classifications: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/LineageClassified' }, description: 'Every classification a table or a listed column of the answer carries, in the order of the registry. Only confirmed ones. Empty when `classificationsTruncated`.' }
+        classificationsTruncated: { type: boolean, description: 'The tables and columns of the answer carry more than 20,000 classification marks. None is listed then: part of them would show a marked column as unmarked.' }
     LineagePathLevel:
       type: string
       enum: [TABLE, COLUMN]

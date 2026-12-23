@@ -4,6 +4,7 @@ import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.DatabaseResponse
+import ch.nokillswit.catalog.LineageResponse
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.OverviewResponse
 import ch.nokillswit.connectors.SchemaSnapshot
@@ -39,6 +40,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
@@ -175,6 +178,8 @@ class SuggestionSeparationTest {
         val searchByClassification: Boolean,
         val searchByWord: Boolean,
         val getAssetKeys: Set<String>,
+        val getAssetLinkKinds: List<String>,
+        val lineageMarks: List<UInt>,
     )
 
     private suspend fun HttpClient.seen(db: DatabaseResponse, sku: AssetResponse, key: String, word: String, mcp: McpAgent): Seen {
@@ -188,6 +193,9 @@ class SuggestionSeparationTest {
         val overview = get("/api/v1/overview").body<OverviewResponse>()
         val candidates = get("/api/v1/duplicate-candidates?databaseId=${db.id}&q=sku").body<PageResponse<DuplicateCandidate>>()
         fun McpOutcome.paths() = items.map { it["path"]!!.jsonPrimitive.content }
+        val lineage = get("/api/v1/lineage?databaseId=${db.id}").body<LineageResponse>()
+        assertTrue(lineage.tables.any { table -> table.columns.any { it.id == sku.id } }, "the control: lineage lists the column")
+        val asset = mcp.call("get_asset", mcpArgs("path" to sku.path)).data
         return Seen(
             classifiedList = classified.body<AssetPage>().items.any { it.id == sku.id },
             detailClassifications = detail.classifications.map { it.key } + detail.inheritedClassifications.map { it.key },
@@ -201,7 +209,9 @@ class SuggestionSeparationTest {
                 .paths().contains(sku.path),
             searchByWord = mcp.call("search_assets", mcpArgs("kind" to "COLUMN", "within" to db.name, "q" to word))
                 .paths().contains(sku.path),
-            getAssetKeys = mcp.call("get_asset", mcpArgs("path" to sku.path)).data.keys,
+            getAssetKeys = asset.keys,
+            getAssetLinkKinds = asset["links"]?.jsonArray.orEmpty().map { it.jsonObject["kind"]!!.jsonPrimitive.content },
+            lineageMarks = lineage.classifications.filter { it.classification.key == key }.flatMap { it.tableIds + it.columnIds },
         )
     }
 
@@ -218,10 +228,17 @@ class SuggestionSeparationTest {
                 columns = listOf(columnOf("id", "integer", nullable = false), columnOf("sku$tag", "text")),
                 keys = listOf(pkOf(name, "id")),
             )
-            admin.importSchemas(db.id, SchemaSnapshot("public", null, listOf(table("t1"), table("t2"))))
+            val source = TableSnapshot(
+                "t3",
+                columns = listOf(columnOf("id", "integer", nullable = false), columnOf("raw$tag", "text")),
+                keys = listOf(pkOf("t3", "id")),
+            )
+            admin.importSchemas(db.id, SchemaSnapshot("public", null, listOf(table("t1"), table("t2"), source)))
             val classification = admin.addClassification()
             val sku = admin.assetAt(db.id, "${db.name}.public.t1.sku$tag")
             val other = admin.assetAt(db.id, "${db.name}.public.t2.sku$tag")
+            // Confirmed lineage, so that the lineage read lists the column whatever waits about it.
+            admin.link(LinkKind.DERIVED_FROM, sku.id, admin.assetAt(db.id, "${db.name}.public.t3.raw$tag").id)
             val word = "zz${UUID.randomUUID().toString().take(8).filter { it.isLetterOrDigit() }.lowercase()}"
             withMcpAgent(IntegrationScope.WRITE) { agent ->
                 val control = admin.seen(db, sku, classification.key, word, agent)
@@ -259,7 +276,9 @@ class SuggestionSeparationTest {
                 assertFalse(waiting.searchByClassification, "search_assets by classification")
                 assertFalse(waiting.searchByWord, "search_assets by a word of the description")
                 assertEquals(setOf("path", "kind"), setOf("path", "kind", "description").intersect(waiting.getAssetKeys), "no description")
-                assertFalse("classifications" in waiting.getAssetKeys || "links" in waiting.getAssetKeys)
+                assertFalse("classifications" in waiting.getAssetKeys)
+                assertEquals(listOf("DERIVED_FROM"), waiting.getAssetLinkKinds, "the confirmed link only")
+                assertEquals(emptyList(), waiting.lineageMarks, "the lineage read")
                 assertTrue("suggestions" in waiting.getAssetKeys, "what waits is told apart, under its own key")
 
                 // The one exception: the person's list narrowed to what has something waiting finds the asset, and carries none of it.
@@ -292,7 +311,9 @@ class SuggestionSeparationTest {
                 assertFalse(approved.stillACandidate, "linked now, no longer a candidate")
                 assertTrue(approved.searchByClassification)
                 assertTrue(approved.searchByWord)
-                assertTrue(setOf("description", "classifications", "links").all { it in approved.getAssetKeys })
+                assertTrue(setOf("description", "classifications").all { it in approved.getAssetKeys })
+                assertEquals(setOf("DERIVED_FROM", "DUPLICATES"), approved.getAssetLinkKinds.toSet())
+                assertEquals(listOf(sku.id), approved.lineageMarks)
                 assertFalse("suggestions" in approved.getAssetKeys, "nothing waits any more")
                 val after = admin.get("/api/v1/assets?kind=COLUMN&databaseId=${db.id}&hasWaitingSuggestions=true&pageSize=100")
                 assertEquals(emptyList(), after.body<AssetPage>().items, "decided, so nothing waits any more")
@@ -307,6 +328,8 @@ class SuggestionSeparationTest {
         val db = admin.shopDatabase()
         val table = admin.assetAt(db.id, "${db.name}.public.orders")
         val owner = admin.createOwner()
+        // Confirmed lineage, so that the lineage read lists the table whatever waits about it.
+        admin.link(LinkKind.DERIVED_FROM, table.id, admin.assetAt(db.id, "${db.name}.public.customers").id)
 
         class OwnerSeen(
             val ownerOnDetail: String?,
@@ -317,12 +340,15 @@ class SuggestionSeparationTest {
             val graphOwner: String?,
             val searchByOwner: Boolean,
             val getAssetOwner: String?,
+            val lineageOwner: String?,
         )
 
         suspend fun seen(mcp: McpAgent): OwnerSeen {
             val graph = admin.get("/api/v1/graph?databaseId=${db.id}")
             assertEquals(HttpStatusCode.OK, graph.status, graph.bodyAsText())
             fun McpOutcome.paths() = items.map { it["path"]!!.jsonPrimitive.content }
+            val lineage = admin.get("/api/v1/lineage?databaseId=${db.id}").body<LineageResponse>()
+            assertTrue(lineage.tables.any { it.id == table.id }, "the control: lineage lists the table")
             return OwnerSeen(
                 ownerOnDetail = admin.assetDetail(table.id).asset.let { it.owner?.key ?: it.inheritedOwner?.owner?.key },
                 filteredByOwner = admin.get("/api/v1/assets?kind=TABLE&databaseId=${db.id}&owner=${owner.key}").body<AssetPage>()
@@ -335,6 +361,7 @@ class SuggestionSeparationTest {
                 searchByOwner = mcp.call("search_assets", mcpArgs("kind" to "TABLE", "within" to db.name, "owner" to owner.key))
                     .paths().contains(table.path),
                 getAssetOwner = mcp.call("get_asset", mcpArgs("path" to table.path)).text("owner"),
+                lineageOwner = lineage.owners.firstOrNull { table.id in it.tableIds }?.owner?.key,
             )
         }
 
@@ -354,6 +381,7 @@ class SuggestionSeparationTest {
             assertEquals(null, waiting.graphOwner, "the graph node")
             assertFalse(waiting.searchByOwner, "search_assets by owner")
             assertEquals(null, waiting.getAssetOwner, "get_asset keeps the owner apart from what waits")
+            assertEquals(null, waiting.lineageOwner, "the lineage read")
             val flagged = admin.get("/api/v1/assets?kind=TABLE&databaseId=${db.id}&hasWaitingSuggestions=true")
             assertEquals(listOf(table.id), flagged.body<AssetPage>().items.map { it.id })
             assertFalse(owner.key in flagged.bodyAsText(), "the one exception shows that something waits and never what")
@@ -372,6 +400,7 @@ class SuggestionSeparationTest {
             assertEquals(owner.key, approved.graphOwner)
             assertTrue(approved.searchByOwner)
             assertEquals(owner.key, approved.getAssetOwner)
+            assertEquals(owner.key, approved.lineageOwner)
         }
     }
 

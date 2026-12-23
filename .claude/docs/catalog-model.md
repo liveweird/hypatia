@@ -76,6 +76,15 @@ Bounded: 500 tables (`total`, `truncated`), 2,000 flows, 5,000 links with their 
 first, so whole pairs come first and the last one kept may be partial (then `linksTruncated`). Left out: the other link kinds, inactive links, links into a damaged database, notes (`GET /api/v1/links/{id}`) and
 everything that only waits as a suggestion. What it costs is in `persistence.md` "A damaged row".
 
+The answer also says, about its tables and listed columns and as confirmed only, who answers for them and how they are classified.
+`owners`: each owner in effect with its tables (a table's own, else its schema's, else its database's; a table under none is in no
+entry). `classifications`: each with what carries it, in the order of the registry. A table *carries* one when it has it itself or
+through its schema or database, not when only some of its columns have it. A column is in `columnIds` only for its own mark; it also
+carries whatever its table does, so what it has from above is read from its table. At most 20,000 marks are read
+(`MAX_LINEAGE_MARKS`); above that no classification is listed and `classificationsTruncated` says so, because part of them would show a
+marked column as unmarked. The paths read says none of this. Which results the screen marks as lacking a classification is decided in
+the browser: `web/CLAUDE.md` "Colouring".
+
 **Paths** (`GET /api/v1/lineage/paths`, `catalog/LineagePaths.kt`, the search in `LineagePathSearch.kt`): the same links as a list, each path
 from a source of the data to a result. Two levels that never mix inside one path: at `TABLE` a node is a table and a step is a flow between
 two different tables, through links of either level (a flow inside one table is no step); at `COLUMN` a node is a column and a step is a

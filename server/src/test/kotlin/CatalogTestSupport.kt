@@ -218,11 +218,12 @@ private suspend fun retireOldClassifications() {
 suspend fun HttpClient.addClassification(
     key: String = freshName("cls"),
     category: ClassificationCategory = ClassificationCategory.OTHER,
+    position: Int = 0,
 ): ClassificationResponse {
     retireOldClassifications()
     val response = postJson(
         "/api/v1/classifications",
-        ClassificationRequest(key = key, name = "Name of $key", category = category, color = "blue"),
+        ClassificationRequest(key = key, name = "Name of $key", category = category, color = "blue", position = position),
     )
     assertEquals(HttpStatusCode.Created, response.status, response.bodyAsText())
     return response.body<ClassificationResponse>().also { mintedClassifications.add(it.id to System.nanoTime()) }

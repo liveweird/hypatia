@@ -120,6 +120,12 @@ A closed vocabulary without a CHECK can be overwritten past the application, wit
   case is a dense cyclic lineage** (200,000 links, every table from ten others anywhere): the overview 280 to 300 ms and a walk of depth
   3 around a table 200 ms, but a walk of depth 10 4.6 to 5 s, under the 30 s statement timeout: `UNION` drops a repeated
   `(table, depth)`, not a repeated table, so each table is visited again at every distance. No index changes that.
+- **The owners and classifications of the lineage read** (`catalog/Lineage.kt`): `ownersOf` for at most 500 tables, which the graph runs
+  at the same cap, and one statement for the marks, at most 1,500 (a table, its schema, its database) plus 10,000 (listed columns)
+  lookups by the primary key of `asset_classifications`, which starts with `asset_id`, with no join over the columns of a table. It
+  hands over at most one mark past `MAX_LINEAGE_MARKS`, because bulk edits can put 50 classifications on each of 10,000 columns. **Not
+  measured.** An estimate from the driver's cost a row measured for the paths read (1.5 µs, 415 bytes) puts the cap at about 8 MiB of
+  passing rows and some tens of milliseconds.
 - **The paths read** (`GET /api/v1/lineage/paths`, `catalog/LineagePaths.kt`) takes pairs from SQL and searches them in Kotlin, never in a
   recursive statement: one with a path array multiplies by ten per step on the dense shape (every path from one table: 6 steps 1,192,887
   rows in 4.0 s, 10 steps cancelled by the 30 s statement timeout), PostgreSQL 13 has no `CYCLE`, and SQL cannot say what it left out. The
