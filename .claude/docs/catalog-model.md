@@ -70,8 +70,15 @@ tables, with how many links join the two tables and how many their columns; a ta
 `fromId == toId`, which adds no step and no count to the table. Without a focus it answers every table that takes part in a flow, those
 with the most flows first; with `databaseId`, the tables of the flows that touch that database (and every flow between those). With
 `focusId` (a table, or a column, which stands for its table) it walks `upstream` steps towards the sources and `downstream` towards the
-results, each 0 to 10, 3 by default, each side in its own direction only, the nearest tables first; `databaseId` is then ignored. The
-counts of a table (other tables it is derived from and feeds) and of a column (columns) are of the whole catalog, not of the answer.
+results, each 0 to 10, 3 by default, each side in its own direction only, the nearest tables first; `databaseId` is then ignored.
+With a focus, `upstreamOfId` and `downstreamOfId` (repeated, at most `MAX_LINEAGE_OPENED` values each) name tables that go one step
+further on their own, whichever side of the focus they are on: what each is derived from, or what it feeds. What is found so counts one
+step past the named table and can be named as well; the flows stay every flow among the answered tables. What the steps find comes first,
+in the order it has when nothing is named, and what comes only through named tables after it, the nearest first, so the bound leaves out
+that first; a table found both ways counts as the steps'. The id of a table that is not found changes nothing. A table found but
+left out by the bound still counts what it brings in `total`, and only there: that comes after the table itself, so it is left out too,
+and the kept tables stay joined to the focus.
+The counts of a table (other tables it is derived from and feeds) and of a column (columns) are of the whole catalog, not of the answer.
 Bounded: 500 tables (`total`, `truncated`), 2,000 flows, 5,000 links with their facts. Links come pair by pair, those of the focus
 first, so whole pairs come first and the last one kept may be partial (then `linksTruncated`). Left out: the other link kinds, inactive links, links into a damaged database, notes (`GET /api/v1/links/{id}`) and
 everything that only waits as a suggestion. What it costs is in `persistence.md` "A damaged row".

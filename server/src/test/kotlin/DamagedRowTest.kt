@@ -142,6 +142,8 @@ class DamagedRowTest {
         assertTrue(lineage.flows.isEmpty() && lineage.links.isEmpty())
         assertEquals(1, lineage.total, "the walk does not reach into the damaged database")
         assertFalse(lineage.truncated)
+        val table = s.goodAmount.tableId
+        assertEquals(lineage, client.ok("/api/v1/lineage?focusId=$table&upstreamOfId=$table&downstreamOfId=$table").body())
         // The healthy database's only lineage crosses into the damaged one, so its overview has nothing to say.
         val overview = client.ok("/api/v1/lineage?databaseId=${s.good.id}").body<LineageResponse>()
         val none = LineageResponse(

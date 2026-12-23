@@ -34,6 +34,9 @@ const val MAX_LINEAGE_MARKS = 20_000
 const val MAX_LINEAGE_DEPTH = 10
 const val DEFAULT_LINEAGE_DEPTH = 3
 
+/** The most tables a request names to go one step further from, for each direction. */
+const val MAX_LINEAGE_OPENED = 10
+
 @Serializable
 data class LineageColumn(val id: UInt, val name: String, val dataType: String?, val derivedFrom: Int, val feeds: Int)
 
@@ -92,7 +95,14 @@ data class LineageResponse(
 sealed interface LineageSelection {
     data class Everything(val databaseId: UInt?) : LineageSelection
 
-    data class Around(val assetId: UInt, val upstream: Int, val downstream: Int) : LineageSelection
+    /** [upstreamOf] and [downstreamOf]: the tables named to go one step further on their own, as in [lineageWalk]. */
+    data class Around(
+        val assetId: UInt,
+        val upstream: Int,
+        val downstream: Int,
+        val upstreamOf: List<UInt> = emptyList(),
+        val downstreamOf: List<UInt> = emptyList(),
+    ) : LineageSelection
 }
 
 /** How much one answer holds at most; a parameter of the service so that the caps of flows and links are tested with small numbers. */
@@ -111,20 +121,71 @@ internal fun lineageLink(l: String, probed: Boolean) =
  * The tables within [upstream] steps towards what [start] is derived from and [downstream] steps towards what it feeds, the nearest
  * first, at most [limit] of them, each with the number found. `UNION` drops a `(table, depth)` that is there already, so a cycle
  * ends at the last step.
+ *
+ * [upstreamOf] and [downstreamOf] name tables that go one step further on their own, towards what each is derived from or what it
+ * feeds: what is found so lies one step past the named table, and can be named as well. What the walk finds by its steps comes first,
+ * in the order it has when nothing is named, and what comes only through named tables after it, the nearest first: the limit cuts
+ * that first, so naming a table takes nothing of the walk out of the answer. A table found both ways counts as the walk's, at the
+ * walk's distance. Both parts stay joined to the start: a table of the walk was reached through a nearer one of the walk, one that
+ * only naming brings through a named table that is either of the walk or nearer than it. With none named the statement is the walk
+ * alone ([namedSteps] is what naming adds to it).
  */
-internal fun lineageWalk(start: UInt, upstream: Int, downstream: Int, limit: Int): SqlText {
+internal fun lineageWalk(
+    start: UInt,
+    upstream: Int,
+    downstream: Int,
+    limit: Int,
+    upstreamOf: List<UInt> = emptyList(),
+    downstreamOf: List<UInt> = emptyList(),
+): SqlText {
     // [near] is the column of a link that names the table stood on, [far] the one that names the table the step leads to.
     fun side(name: String, near: String, far: String, steps: Int) =
         SqlText("$name(id, depth) AS (SELECT a.id, 0 FROM assets a WHERE a.id = ").bind(start).sql(
             " UNION SELECT e.b, w.depth + 1 FROM $name w CROSS JOIN LATERAL (SELECT l.$far AS b FROM asset_links l " +
                 "WHERE l.$near = w.id AND ${lineageLink("l", probed = true)} AND l.$far <> l.$near) e WHERE w.depth < ",
         ).bind(steps.toLong()).sql(")")
-    return SqlText("WITH RECURSIVE ").add(side("up", "source_table_id", "target_table_id", upstream)).sql(", ")
+    val statement = SqlText("WITH RECURSIVE ").add(side("up", "source_table_id", "target_table_id", upstream)).sql(", ")
         .add(side("down", "target_table_id", "source_table_id", downstream))
+    val walked = "SELECT * FROM up UNION ALL SELECT * FROM down"
+    if (upstreamOf.isEmpty() && downstreamOf.isEmpty()) {
+        statement.sql(" SELECT r.id, min(r.depth) AS depth, count(*) OVER () AS total FROM ($walked) r GROUP BY r.id ORDER BY depth, r.id")
+    } else {
+        statement.sql(", ").add(namedSteps(walked, maxOf(upstream, downstream), upstreamOf, downstreamOf)).sql(
+            " SELECT r.id, COALESCE(min(r.depth) FILTER (WHERE r.walked), min(r.depth)) AS depth, count(*) OVER () AS total " +
+                "FROM (SELECT id, depth, TRUE AS walked FROM near UNION ALL SELECT id, depth, FALSE FROM further) r " +
+                "GROUP BY r.id ORDER BY bool_or(r.walked) DESC, depth, r.id",
+        )
+    }
+    return statement.sql(" LIMIT ").bind(limit.toLong())
+}
+
+/**
+ * What the named tables add to a walk whose rows are [walked], at most [steps] from the start: `near`, each table the walk found
+ * at its least distance, and `further`, what lies one step past a named table. Each named table's links are read once, into
+ * `edges`, however many distances the table is met at. The distances are then worked out among the named tables alone (`reach`,
+ * along `named_edges`), since only a named table is stepped from: the shortest way to any table leaves named tables only past
+ * `near`, and each once, which is what the cap allows for and what ends a circle.
+ *
+ * A named table counts as soon as it is found, also when the limit then leaves it out: what only it brings comes after it in the
+ * order and is left out with it. So naming a table that was left out changes nothing but the number found.
+ */
+private fun namedSteps(walked: String, steps: Int, upstreamOf: List<UInt>, downstreamOf: List<UInt>): SqlText {
+    val named = (upstreamOf + downstreamOf).distinct()
+    // [near] is the column of a link that names the table named, [far] the one that names the table the step leads to.
+    fun links(near: String, far: String, tables: List<UInt>) =
+        SqlText("SELECT l.$near, l.$far FROM asset_links l WHERE l.$near = ").bindAnyId(tables)
+            .sql(" AND ${lineageLink("l", probed = true)} AND l.$far <> l.$near")
+    return SqlText("near(id, depth) AS (SELECT r.id, min(r.depth) FROM ($walked) r GROUP BY r.id), edges(a, b) AS MATERIALIZED (")
+        .add(links("source_table_id", "target_table_id", upstreamOf)).sql(" UNION ")
+        .add(links("target_table_id", "source_table_id", downstreamOf))
+        .sql("), named_edges(a, b) AS MATERIALIZED (SELECT a, b FROM edges WHERE b = ").bindAnyId(named)
+        .sql("), reach(id, depth) AS (SELECT n.id, n.depth FROM near n WHERE n.id = ").bindAnyId(named)
+        .sql(" UNION SELECT e.b, r.depth + 1 FROM reach r JOIN named_edges e ON e.a = r.id WHERE r.depth < ")
+        .bind((steps + named.size).toLong())
         .sql(
-            " SELECT r.id, min(r.depth) AS depth, count(*) OVER () AS total " +
-                "FROM (SELECT * FROM up UNION ALL SELECT * FROM down) r GROUP BY r.id ORDER BY depth, r.id LIMIT ",
-        ).bind(limit.toLong())
+            "), further(id, depth) AS (SELECT e.b, r.depth + 1 FROM (SELECT id, min(depth) AS depth FROM reach GROUP BY id) r " +
+                "JOIN edges e ON e.a = r.id)",
+        )
 }
 
 /** The flows of the catalog, or those around one table, with the links and the columns behind them. */
@@ -165,7 +226,9 @@ class LineageService internal constructor(
     }
 
     private suspend fun around(focus: UInt, selection: LineageSelection.Around): Found =
-        found(lineageWalk(focus, selection.upstream, selection.downstream, limits.tables))
+        found(
+            lineageWalk(focus, selection.upstream, selection.downstream, limits.tables, selection.upstreamOf, selection.downstreamOf),
+        )
 
     /** Every table that takes part in a flow, those with the most flows first. */
     private suspend fun everything(databaseId: UInt?): Found {

@@ -16,6 +16,7 @@ import ch.nokillswit.catalog.MAX_LINEAGE_TABLES
 import ch.nokillswit.catalog.OwnerRequest
 import ch.nokillswit.catalog.OwnerResponse
 import ch.nokillswit.catalog.TableType
+import ch.nokillswit.catalog.lineageLink
 import ch.nokillswit.catalog.lineageWalk
 import ch.nokillswit.connectors.ColumnSource
 import ch.nokillswit.connectors.TableName
@@ -414,6 +415,9 @@ class LineageTest {
         for (gone in listOf("a", "a.id")) {
             assertEquals(HttpStatusCode.NotFound, client.lineageResponse("focusId" to fixture.id(gone)).status, gone)
         }
+        val alone = client.lineage("focusId" to fixture.id("b"), "upstream" to 0, "downstream" to 0, "upstreamOfId" to fixture.id("b"))
+        assertEquals(listOf(fixture.id("b")), alone.tables.map { it.id }, "naming a table does not bring a source that left")
+        assertEquals(1, alone.total)
     }
 
     // --- Owners and classifications --------------------------------------------------------------------------------------------
@@ -565,6 +569,190 @@ class LineageTest {
         assertEquals(listOf(owner.id to whole.tables.map { it.id }.sorted()), cut.owners.map { it.owner.id to it.tableIds })
     }
 
+    // --- Named tables ----------------------------------------------------------------------------------------------------------
+
+    /** Each of [derivations] is a result and its source, as [derive] takes them. */
+    private suspend fun HttpClient.lineageFixture(names: List<String>, derivations: List<Pair<String, String>>): Fixture {
+        val fixture = fixture(*names.map { plain(it) }.toTypedArray())
+        derivations.forEach { (result, source) -> derive(fixture, result, source) }
+        return fixture
+    }
+
+    private fun Fixture.named(parameter: String, vararg tables: String) = tables.map { parameter to id(it) }.toTypedArray()
+
+    private fun Fixture.ids(vararg tables: String) = tables.map(::id).toSet()
+
+    private fun LineageResponse.pairs() = flows.map { it.fromId to it.toId }.toSet()
+
+    @Test
+    fun `a named table goes one step, and one that came this way can be named too`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        val names = (0..11).map { "t$it" }
+        val chain = client.lineageFixture(names, names.zipWithNext().map { (source, result) -> result to source })
+        val focus = arrayOf("focusId" to chain.id("t11"), "upstream" to 1, "downstream" to 0)
+        suspend fun sources(vararg tables: String) = client.lineage(*focus, *chain.named("upstreamOfId", *tables))
+
+        val plain = sources()
+        assertEquals(listOf(chain.id("t11"), chain.id("t10")), plain.tables.map { it.id })
+
+        val one = sources("t10")
+        assertEquals(listOf("t11", "t10", "t9").map(chain::id), one.tables.map { it.id })
+        assertEquals(3, one.total)
+        assertEquals(listOf("t11", "t10", "t9", "t8").map(chain::id), sources("t9", "t10").tables.map { it.id }, "in any order")
+        assertEquals(plain, sources("t9"), "a table the answer does not hold changes nothing")
+        assertEquals(one, sources("t10", "t10"), "a repeat counts once")
+
+        // Ten named, one behind the other: the furthest table is as far as the walk with its named tables can reach.
+        val ten = sources(*(1..10).map { "t$it" }.toTypedArray())
+        assertEquals(names.reversed().map(chain::id), ten.tables.map { it.id }, "nearest first")
+        assertEquals(12, ten.total)
+        assertFalse(ten.truncated)
+
+        // Named at the end of the steps, and one behind it: what the named tables may add counts from where the steps ended.
+        val further = chain.named("upstreamOfId", "t8", "t7")
+        val beyond = client.lineage("focusId" to chain.id("t11"), "upstream" to 3, "downstream" to 0, *further)
+        assertEquals((11 downTo 6).map { chain.id("t$it") }, beyond.tables.map { it.id })
+    }
+
+    @Test
+    fun `only the named branch grows, and every flow among the answered tables is there`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        // `b1` also feeds `c`, a flow no step of the walk takes: it is told once `b1` is.
+        val fork = client.lineageFixture(
+            listOf("a", "b", "c", "b1", "c1"),
+            listOf("b" to "a", "c" to "a", "b1" to "b", "c1" to "c", "c" to "b1"),
+        )
+        val focus = arrayOf("focusId" to fork.id("a"), "upstream" to 0, "downstream" to 1)
+
+        val grown = client.lineage(*focus, *fork.named("downstreamOfId", "b"))
+        assertEquals(fork.ids("a", "b", "c", "b1"), grown.tables.map { it.id }.toSet())
+        assertEquals(4, grown.total)
+        assertEquals(
+            setOf("a" to "b", "a" to "c", "b" to "b1", "b1" to "c").map { (from, to) -> fork.id(from) to fork.id(to) }.toSet(),
+            grown.pairs(),
+        )
+    }
+
+    @Test
+    fun `a named table goes either way, whatever side of the focus it is on, and on both at once`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        // f feeds m; m is also derived from g and feeds h; g feeds x too.
+        val zigzag = client.lineageFixture(
+            listOf("f", "m", "g", "h", "x"),
+            listOf("m" to "f", "m" to "g", "h" to "m", "x" to "g"),
+        )
+        val focus = arrayOf("focusId" to zigzag.id("f"), "upstream" to 0, "downstream" to 1)
+        suspend fun answer(vararg named: Pair<String, UInt>) = client.lineage(*focus, *named).tables.map { it.id }
+        val walk = listOf("f", "m").map(zigzag::id)
+
+        assertEquals(walk, answer())
+        assertEquals(walk + zigzag.id("g"), answer(*zigzag.named("upstreamOfId", "m")), "the other source of a result")
+        assertEquals(
+            walk + listOf("g", "h").map(zigzag::id).sorted(),
+            answer(*zigzag.named("upstreamOfId", "m"), *zigzag.named("downstreamOfId", "m")),
+        )
+        val three = answer(*zigzag.named("upstreamOfId", "m"), *zigzag.named("downstreamOfId", "g"))
+        assertEquals(walk + listOf("g", "x").map(zigzag::id), three, "a table that came one way goes the other")
+    }
+
+    @Test
+    fun `a named table brings the sibling result that the walk leaves out`() = testApplication {
+        usePostgresTestcontainer()
+        val (client, catalog) = catalog()
+        val focus = arrayOf("focusId" to catalog.id(dim), "upstream" to 1, "downstream" to 0)
+
+        val answer = client.lineage(*focus, "downstreamOfId" to catalog.id(customers))
+        assertEquals(listOf(dim, customers, emails), answer.tablePaths(catalog))
+        assertEquals(setOf(toDim, toEmails), answer.flowSet(catalog))
+        assertEquals(3, answer.total)
+    }
+
+    @Test
+    fun `two named tables in a circle end, and each is told once`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        val circle = client.lineageFixture(listOf("a", "b"), listOf("b" to "a", "a" to "b"))
+        val both = arrayOf(*circle.named("upstreamOfId", "a", "b"), *circle.named("downstreamOfId", "a", "b"))
+
+        val answer = client.lineage("focusId" to circle.id("a"), "upstream" to 0, "downstream" to 0, *both)
+        assertEquals(listOf(circle.id("a"), circle.id("b")), answer.tables.map { it.id })
+        assertEquals(2, answer.total)
+        assertEquals(2, answer.flows.size)
+    }
+
+    @Test
+    fun `an id the walk does not find changes nothing, and without a focus the named tables are ignored`() = testApplication {
+        usePostgresTestcontainer()
+        val (client, catalog) = catalog()
+        val focus = arrayOf("focusId" to catalog.id(dim), "upstream" to 1, "downstream" to 0)
+        val plain = client.lineage(*focus)
+        // No asset, a column of a table that is there, and a table that is not.
+        for (id in listOf(999_999_999u, catalog.id("$customers.email"), catalog.id(emails))) {
+            assertEquals(plain, client.lineage(*focus, "upstreamOfId" to id, "downstreamOfId" to id), "$id")
+        }
+        val database = "databaseId" to catalog.databaseIds.second
+        assertEquals(
+            client.lineage(database),
+            client.lineage(database, "upstreamOfId" to catalog.id(facts), "downstreamOfId" to catalog.id(customers)),
+        )
+    }
+
+    @Test
+    fun `a named table that the cap leaves out changes only the number found`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        // The focus `f` has two sources, `s1` before `s2`, and each of those one of its own.
+        val fixture = client.lineageFixture(
+            listOf("f", "s1", "s2", "g1", "g2"),
+            listOf("f" to "s1", "f" to "s2", "s1" to "g1", "s2" to "g2"),
+        )
+        suspend fun answer(vararg upstreamOf: String) = LineageService(sharedDatabaseForTests(), LineageLimits(tables = 2))
+            .lineage(
+                LineageSelection.Around(fixture.id("f"), upstream = 1, downstream = 0, upstreamOf = upstreamOf.map(fixture::id)),
+            ).also { it.assertSound() }
+
+        val plain = answer()
+        assertEquals(listOf("f", "s1").map(fixture::id), plain.tables.map { it.id })
+        assertEquals(3, plain.total)
+        assertEquals(plain.copy(total = 4), answer("s2"), "what only the table left out brings is left out with it")
+        assertEquals(plain.copy(total = 4), answer("s1"), "and what a table kept brings lies further than the cut")
+        assertEquals(plain.copy(total = 5), answer("s1", "s2"))
+    }
+
+    @Test
+    fun `what the steps find is kept, and what only a named table brings is the first left out`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        // Three steps of sources behind `f`, the furthest `a3`; `d1` is derived from `f`, and `d2` and `a3` from `d1`.
+        val fixture = client.lineageFixture(
+            listOf("f", "a3", "u1", "u2", "d1", "d2"),
+            listOf("f" to "u1", "u1" to "u2", "u2" to "a3", "d1" to "f", "d2" to "d1", "a3" to "d1"),
+        )
+        val selection = LineageSelection.Around(fixture.id("f"), upstream = 3, downstream = 1)
+        val withD1 = selection.copy(downstreamOf = listOf(fixture.id("d1")))
+        suspend fun answer(tables: Int, asked: LineageSelection) =
+            LineageService(sharedDatabaseForTests(), LineageLimits(tables = tables)).lineage(asked).also { it.assertSound() }
+
+        val plain = answer(5, selection)
+        val steps = listOf("f") + listOf("u1", "d1").sortedBy(fixture::id) + "u2" + "a3"
+        assertEquals(steps.map(fixture::id), plain.tables.map { it.id })
+        assertFalse(plain.truncated)
+
+        // `d2` is two steps away and `a3` three, but the steps find `a3`: it stays, and `d2` is what the cap cuts.
+        val cut = answer(5, withD1)
+        assertEquals(plain.tables.map { it.id }, cut.tables.map { it.id })
+        assertEquals(6, cut.total)
+        assertTrue(cut.truncated)
+
+        // With room, `d2` follows all of them; `a3`, which both bring, stays at the distance of the steps, behind `u2`.
+        val whole = answer(6, withD1)
+        assertEquals((steps + "d2").map(fixture::id), whole.tables.map { it.id })
+        assertFalse(whole.truncated)
+    }
+
     // --- What is refused -------------------------------------------------------------------------------------------------------
 
     @Test
@@ -582,6 +770,16 @@ class LineageTest {
         for (bad in listOf("x", "-5")) {
             assertEquals(HttpStatusCode.BadRequest, client.lineageResponse("focusId" to bad).status, "focusId $bad")
             assertEquals(HttpStatusCode.BadRequest, client.lineageResponse("databaseId" to bad).status, "databaseId $bad")
+        }
+        for (name in listOf("upstreamOfId", "downstreamOfId")) {
+            val eleven = Array(11) { name to it }
+            assertEquals(HttpStatusCode.BadRequest, client.lineageResponse(focus, *eleven).status, "$name 11 times")
+            assertEquals(HttpStatusCode.BadRequest, client.lineageResponse(*eleven).status, "judged without a focus too")
+            assertEquals(HttpStatusCode.OK, client.lineageResponse(focus, *eleven.copyOf(10).requireNoNulls()).status, "$name 10 times")
+            for (bad in listOf("x", "-1", "1.5", "99999999999")) {
+                assertEquals(HttpStatusCode.BadRequest, client.lineageResponse(focus, name to bad).status, "$name $bad")
+                assertEquals(HttpStatusCode.BadRequest, client.lineageResponse(name to 1, name to bad).status, "$name $bad")
+            }
         }
         assertEquals(HttpStatusCode.BadRequest, client.lineageResponse(focus, focus).status, "a repeated focus")
         assertEquals(HttpStatusCode.BadRequest, client.lineageResponse("databaseId" to 1, "databaseId" to 2).status)
@@ -635,6 +833,18 @@ class LineageTest {
         assertTrue(around.truncated)
         assertEquals(hub, around.tables.first().id)
         assertFalse(fixture.id("far") in around.tables.map { it.id }, "the nearest are kept")
+
+        // From the far end, two named tables bring the hub and then everything it feeds, which is what the cap cuts.
+        val opened = client.lineage(
+            "focusId" to fixture.id("far"),
+            "upstream" to 1,
+            "upstreamOfId" to fixture.id("v0001"),
+            "downstreamOfId" to hub,
+        )
+        assertEquals(MAX_LINEAGE_TABLES, opened.tables.size)
+        assertEquals(521, opened.total)
+        assertTrue(opened.truncated)
+        assertEquals(listOf(fixture.id("far"), fixture.id("v0001"), hub), opened.tables.take(3).map { it.id })
     }
 
     @Test
@@ -681,6 +891,22 @@ class LineageTest {
 
     // --- The plan --------------------------------------------------------------------------------------------------------------
 
+    /** A walk that names no table is the walk alone: no member of the statement is there for named ones. */
+    @Test
+    fun `with no table named the statement of the walk is the two sides and nothing else`() {
+        val link = lineageLink("l", probed = true)
+        fun side(name: String, near: String, far: String) =
+            "$name(id, depth) AS (SELECT a.id, 0 FROM assets a WHERE a.id = ? UNION SELECT e.b, w.depth + 1 FROM $name w " +
+                "CROSS JOIN LATERAL (SELECT l.$far AS b FROM asset_links l WHERE l.$near = w.id AND $link AND l.$far <> l.$near) e " +
+                "WHERE w.depth < ?)"
+        val expected = "WITH RECURSIVE ${side("up", "source_table_id", "target_table_id")}, " +
+            "${side("down", "target_table_id", "source_table_id")} SELECT r.id, min(r.depth) AS depth, count(*) OVER () AS total " +
+            "FROM (SELECT * FROM up UNION ALL SELECT * FROM down) r GROUP BY r.id ORDER BY depth, r.id LIMIT ?"
+
+        assertEquals(expected, lineageWalk(1u, 3, 3, MAX_LINEAGE_TABLES).toString())
+        assertEquals(expected, lineageWalk(1u, 3, 3, MAX_LINEAGE_TABLES, emptyList(), emptyList()).toString())
+    }
+
     /**
      * The walk must look its links up by table. A catalog of 2,000 tables in a chain is inserted, analyzed and ROLLED BACK in the
      * same transaction, as `SearchIndexTest` does, with sequential scans off so that what is left is what an index can do.
@@ -707,13 +933,15 @@ class LineageTest {
             "ANALYZE assets",
             "ANALYZE asset_links",
         )
-        val plan = suspendTransaction(database) {
+        val (plan, named) = suspendTransaction(database) {
             catalog.forEach { exec(it) }
             exec("SET LOCAL enable_seqscan = off")
             val start = SqlText("SELECT min(id) AS id FROM assets WHERE name = 'table_1000' AND database_id = $databaseId")
                 .rows { it.id("id") }.single()
-            val lines = SqlText("EXPLAIN ").add(lineageWalk(start, 3, 3, MAX_LINEAGE_TABLES))
-                .rows { it.get(0, String::class.java).orEmpty() }.joinToString("\n")
+            suspend fun explain(walk: SqlText) =
+                SqlText("EXPLAIN ").add(walk).rows { it.get(0, String::class.java).orEmpty() }.joinToString("\n")
+            val lines = explain(lineageWalk(start, 3, 3, MAX_LINEAGE_TABLES)) to
+                explain(lineageWalk(start, 3, 3, MAX_LINEAGE_TABLES, listOf(start), listOf(start)))
             rollback()
             lines
         }
@@ -724,6 +952,9 @@ class LineageTest {
         }
         for (index in listOf("idx_asset_links_source_table", "idx_asset_links_target_table")) {
             assertTrue(index in plan, "$index is not in the plan:\n$plan")
+            // Once for the walk and once for the named table's own links.
+            assertTrue(named.split(index).size > 2, "$index is not twice in the plan:\n$named")
         }
+        assertFalse("Seq Scan on asset_links" in named, named)
     }
 }

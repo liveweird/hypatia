@@ -701,6 +701,11 @@ export interface paths {
          *     Without `focusId`: every table that takes part in a flow; with `databaseId`, the tables of the flows that
          *     touch that database. With `focusId`: that table, what it is derived from up to `upstream` steps and what it
          *     feeds up to `downstream` steps; `databaseId` is then ignored.
+         *     With `focusId`, `upstreamOfId` and `downstreamOfId` name tables of the answer that go one step further on
+         *     their own: what each is derived from, or what each feeds, is answered too, whichever side of the focus the
+         *     table is on. A table that comes this way can be named as well. The bounds hold for the whole answer, and
+         *     the tables that come this way are the first to be left out: what the steps find is kept first, the nearest
+         *     first, then what comes only through named tables, the nearest first.
          *     Bounded: at most 500 tables (`truncated`, `total`; with a focus the nearest are kept, otherwise those with
          *     the most flows), at most 2000 flows between them and at most 5000 links with their facts (`linksTruncated`).
          *     Also who answers for each table (`owners`) and which classifications the tables and their listed columns
@@ -5176,6 +5181,16 @@ export interface operations {
                 upstream?: number;
                 /** @description With `focusId`, how many steps towards what the table feeds. */
                 downstream?: number;
+                /**
+                 * @description With `focusId`, a table of the answer whose own sources are answered too, one step from it; repeat the
+                 *     parameter for each. Repeats count once. The id of a table that is not found changes nothing; one that
+                 *     the bound of tables leaves out changes only `total`, which counts what it brings. Without
+                 *     `focusId` the parameter is ignored. More than 10 values, or one that is not a non-negative integer, is
+                 *     `400`, with or without `focusId`.
+                 */
+                upstreamOfId?: number[];
+                /** @description With `focusId`, the same for what a table feeds, by the same rules. */
+                downstreamOfId?: number[];
                 databaseId?: components["parameters"]["DatabaseIdFilter"];
             };
             header?: never;

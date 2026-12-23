@@ -2,6 +2,7 @@ package ch.nokillswit.catalog
 
 import ch.nokillswit.infra.paging.optionalEnum
 import ch.nokillswit.infra.paging.optionalString
+import ch.nokillswit.infra.paging.repeatedValues
 import io.ktor.http.Parameters
 import io.ktor.resources.Resource
 import io.ktor.server.application.*
@@ -43,12 +44,21 @@ fun Application.configureLineageRoutes() {
 }
 
 private fun Parameters.lineageSelection(): LineageSelection {
-    // The depths are judged whether or not there is a focus to walk from.
+    // The depths and the named tables are judged whether or not there is a focus to walk from.
     val upstream = depth("upstream")
     val downstream = depth("downstream")
+    val upstreamOf = opened("upstreamOfId")
+    val downstreamOf = opened("downstreamOfId")
     val databaseId = optionalId("databaseId")
     val focusId = optionalId("focusId") ?: return LineageSelection.Everything(databaseId)
-    return LineageSelection.Around(focusId, upstream, downstream)
+    return LineageSelection.Around(focusId, upstream, downstream, upstreamOf, downstreamOf)
+}
+
+/** The tables named by the repeated [name], each once: at most [MAX_LINEAGE_OPENED] values. */
+private fun Parameters.opened(name: String): List<UInt> {
+    val values = repeatedValues(name)
+    if (values.size > MAX_LINEAGE_OPENED) throw BadRequestException("$name may be given at most $MAX_LINEAGE_OPENED times")
+    return values.map { it.toUIntOrNull() ?: throw BadRequestException("$name must be a non-negative integer") }.distinct()
 }
 
 private fun Parameters.depth(name: String): Int = optionalString(name)?.let { raw ->

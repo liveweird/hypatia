@@ -120,6 +120,26 @@ A closed vocabulary without a CHECK can be overwritten past the application, wit
   case is a dense cyclic lineage** (200,000 links, every table from ten others anywhere): the overview 280 to 300 ms and a walk of depth
   3 around a table 200 ms, but a walk of depth 10 4.6 to 5 s, under the 30 s statement timeout: `UNION` drops a repeated
   `(table, depth)`, not a repeated table, so each table is visited again at every distance. No index changes that.
+  **Named tables** (`upstreamOfId`, `downstreamOfId`) add no walk: the links of each are read once, and the distances are worked out
+  among the at most 20 named ones, so a hub costs its links once however often it is reached. Measured with 20,000 tables unless said,
+  in PostgreSQL 18 on a developer's machine, the shapes side by side in one `asset_links`; each pair is without and with tables named,
+  the walk by `EXPLAIN ANALYZE` and the whole answer as the median of five:
+
+  | Shape, named tables | Steps each way | Walk | Whole answer |
+  |---|---|---|---|
+  | Tree, 200,000 links; 5 named | 3 | 3.2 and 3.8 ms | 81 and 80 ms |
+  | Dense cyclic, 200,000 links; 10 sources and 10 results of the focus | 1 | 0.2 and 1.2 ms | 17 and 52 ms (18 and 202 tables) |
+  | the same | 3 | 7 and 10 ms | 173 and 181 ms |
+  | the same | 10 | 4.8 and 4.8 s | 4.5 and 4.5 s |
+  | 20 hubs that all feed each other, 10,000 links each (200,000), all 20 named | 0 | 0.1 and 417 ms | 31 ms and 1.5 s |
+  | the same | 1 | 24 and 440 ms | 1.1 and 1.5 s |
+  | the same | 10 | 6.6 and 7.2 s | 6.9 and 7.4 s |
+  | The same hubs with 100,000 links each (100,020 tables, 2.6 million links), all 20 named | 0 | 0.1 ms and 4.1 s | 0.2 and 14 s |
+  | the same | 1 | 0.2 and 4.3 s | 11 and 16 s (one run 22 s) |
+
+  The last shape is the worst a hand-written address can ask for: the walk reads the 2 million links of the named tables (4 to 7 s in
+  two series of runs), spills about 50 MB to temporary files and stays under the 30 s statement timeout. The rest of its answer (the
+  counts, flows and links of 500 tables among hubs) takes longer still and is there without any table named (11 s at one step).
 - **The owners and classifications of the lineage read** (`catalog/Lineage.kt`): `ownersOf` for at most 500 tables, which the graph runs
   at the same cap, and one statement for the marks, at most 1,500 (a table, its schema, its database) plus 10,000 (listed columns)
   lookups by the primary key of `asset_classifications`, which starts with `asset_id`, with no join over the columns of a table. It
