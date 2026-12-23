@@ -1,8 +1,19 @@
 import type { Locator, Page } from "@playwright/test";
-import { columnOf, seedShop, tableOf } from "./catalog";
-import { expect, login, test } from "./helpers";
+import {
+  annotate,
+  bearer,
+  columnOf,
+  createClassification,
+  createOwner,
+  deleteOwner,
+  seedShop,
+  tableOf,
+  withOwnApi,
+} from "./catalog";
+import { cardOf, expect, login, test, waitForApi } from "./helpers";
 
-// Owns: one throwaway database per journey (e2e-lineage-…, e2e-lineagepath-…, e2e-lineagepaths-…) with its own source schema.
+// Owns: one throwaway database per journey (e2e-lineage-…, e2e-lineagepath-…, e2e-lineagepaths-…, e2e-lineagecolour-…) with its own
+// source schema, and an owner and a classification of its own for the colouring.
 // The steps of a focus live in this browser context's localStorage; everything else lives in the address.
 
 // The copied address is read back from the clipboard.
@@ -279,5 +290,138 @@ test("the paths list says where data ends up, for a database and for one column,
     await expect(path("order_items", "customer_totals")).toBeVisible();
   } finally {
     await shop.cleanup();
+  }
+});
+
+/**
+ * How a line and its arrow are painted, as the browser resolved them: a stroke that does not resolve is "none", which is no line
+ * at all.
+ */
+const painted = (line: Locator) =>
+  line.locator(".react-flow__edge-path").evaluate((path) => {
+    const marker = /^url\(["']#(.*)["']\)$/.exec(path.getAttribute("marker-end") ?? "")?.[1];
+    const arrow = marker === undefined ? null : document.getElementById(marker)?.querySelector("polyline");
+    return { line: getComputedStyle(path).stroke, arrow: arrow ? getComputedStyle(arrow).stroke : "no arrow" };
+  });
+
+test("the picture is coloured by what happens to the data, by owner and by one classification, and names the results that lack it", async ({ page, request }) => {
+  const shop = await seedShop(request, "lineagecolour", SECOND_STEP);
+  const stamp = Date.now().toString(36);
+  const ownerName = `E2E Colour ${stamp}`;
+  const className = `E2E Marked ${stamp}`;
+  const key = `e2e-marked-${stamp}`;
+  let ownerId: number | undefined;
+  let classificationId: number | undefined;
+  try {
+    const orders = await tableOf(request, shop, "orders");
+    const orderId = await columnOf(request, shop, "orders", "id");
+    const customer = await columnOf(request, shop, "orders", "customer_id");
+    const quantity = await columnOf(request, shop, "order_items", "quantity");
+    const totalsOrderId = await columnOf(request, shop, "order_totals", "order_id");
+    const totalsCustomer = await columnOf(request, shop, "order_totals", "customer_id");
+    const itemsTotal = await columnOf(request, shop, "order_totals", "items_total");
+    ownerId = (await createOwner(request, shop.token, { key: `e2e-colour-${stamp}`, name: ownerName })).id;
+    await annotate(request, shop.token, orders, { ownerId });
+    classificationId = (await createClassification(request, shop.token, { key, name: className, color: "grape" })).id;
+    await annotate(request, shop.token, customer, { classificationIds: [classificationId] });
+    await annotate(request, shop.token, quantity, { classificationIds: [classificationId] });
+
+    const legend = page.getByRole("list", { name: "Legend" });
+    const colour = async (choice: string) => {
+      await page.getByRole("combobox", { name: "Colouring" }).click();
+      await page.getByRole("option", { name: choice, exact: true }).click();
+    };
+    const line = (from: { id: number }, to: { id: number }) => page.getByTestId(`rf__edge-c:${from.id}:${to.id}`);
+    /** The header of a box, whatever it says of its owner and marks. */
+    const head = (table: string) => box(page, table).getByRole("button", { name: /Sources: / });
+    const checks = (count: number) => page.getByRole("button", { name: `Results to check (${count})`, exact: true });
+
+    await login(page);
+    await page.goto(`/lineage?databaseId=${shop.databaseId}`);
+    await expect(drawn(page)).toHaveAttribute("data-drawn-nodes", "4");
+
+    await colour("What happens to the data");
+    await expect(page).toHaveURL((url) => url.searchParams.get("colorBy") === "transformation");
+    await expect(legend).toContainText("Copied as is");
+    await expect(legend).toContainText("Aggregated");
+    await expect(line(orderId, totalsOrderId)).toHaveClass(/lineage-t-copy/);
+    await expect(line(quantity, itemsTotal)).toHaveClass(/lineage-t-aggregated/);
+
+    await colour("Owner");
+    await expect(page).toHaveURL((url) => url.searchParams.get("colorBy") === "owner");
+    await expect(box(page, "orders")).toHaveAttribute("data-owner", `e2e-colour-${stamp}`);
+    await expect(head("orders")).toContainText(`${ownerName} · `);
+    for (const name of ["order_items", "order_totals", "customer_totals"]) {
+      await expect(box(page, name)).toHaveAttribute("data-owner", "");
+      await expect(head(name)).toContainText("No owner · ");
+    }
+    await expect(legend).toContainText(`${ownerName}, tables: 1`);
+    await expect(legend).toContainText("No owner, tables: 3");
+
+    // Under the heading "Classification", by its name.
+    await colour(`${className}, to check: 1`);
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.get("colorBy") === "classification" && url.searchParams.get("colorClassification") === key,
+    );
+    await expect(row(page, "orders", "customer_id")).toHaveAttribute("data-mark", "carries");
+    await expect(row(page, "order_items", "quantity")).toHaveAttribute("data-mark", "carries");
+    await expect(row(page, "order_totals", "customer_id")).toHaveAttribute("data-mark", "check");
+    // Only an aggregation, and a step further than the first result that is not marked: neither is flagged.
+    await expect(row(page, "order_totals", "items_total")).not.toHaveAttribute("data-mark");
+    await expect(row(page, "customer_totals", "customer_id")).not.toHaveAttribute("data-mark");
+    await expect(line(customer, totalsCustomer)).toHaveClass(/lineage-check/);
+    await expect(checks(1)).toBeVisible();
+    const resolved = /^(rgb|rgba|color)\(/;
+    const light = await painted(line(customer, totalsCustomer));
+    expect(light.line).toMatch(resolved);
+    expect(light.arrow).toMatch(resolved);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "dark");
+    await expect.poll(async () => (await painted(line(customer, totalsCustomer))).line).not.toBe(light.line);
+    const dark = await painted(line(customer, totalsCustomer));
+    expect(dark.line).toMatch(resolved);
+    expect(dark.arrow).toMatch(resolved);
+    await page.emulateMedia({ colorScheme: "light" });
+
+    await checks(1).click();
+    await page.getByRole("button", { name: "orders.customer_id to order_totals.customer_id", exact: true }).click();
+    const panel = page.getByRole("region", { name: "Flow from orders.customer_id to order_totals.customer_id", exact: true });
+    await expect(panel).toContainText(`orders.customer_id is marked ${className} and order_totals.customer_id`);
+    await expect(panel).toContainText("Check whether order_totals.customer_id should be marked too.");
+
+    // The mark is put on the result's own page, by a person.
+    await panel.getByRole("link", { name: "Open order_totals.customer_id", exact: true }).click();
+    await expect(page).toHaveURL((url) => url.pathname === `/assets/${totalsCustomer.id}`);
+    await cardOf(page, "Metadata").getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("combobox", { name: "Classifications" }).click();
+    await page.getByRole("option", { name: className, exact: true }).click();
+    await page.keyboard.press("Escape");
+    const [saved] = await Promise.all([
+      waitForApi(page, { method: "PUT", path: `/api/v1/assets/${totalsCustomer.id}/metadata` }),
+      page.getByRole("button", { name: "Save", exact: true }).click(),
+    ]);
+    expect(saved.status()).toBe(204);
+    await expect(page.getByText("Metadata saved")).toBeVisible();
+
+    // Marked, it passes it on: the next result is now the one to check.
+    const expectNext = async () => {
+      await expect(row(page, "order_totals", "customer_id")).toHaveAttribute("data-mark", "carries");
+      await expect(row(page, "customer_totals", "customer_id")).toHaveAttribute("data-mark", "check");
+      await checks(1).click();
+      await expect(
+        page.getByRole("button", { name: "order_totals.customer_id to customer_totals.customer_id", exact: true }),
+      ).toBeVisible();
+    };
+    await page.goBack();
+    await expectNext();
+    await page.reload();
+    await expectNext();
+  } finally {
+    await shop.cleanup();
+    // Only once nothing carries them any more.
+    if (ownerId !== undefined) await deleteOwner(ownerId);
+    await withOwnApi(async (api, token) => {
+      if (classificationId !== undefined) await api.delete(`/api/v1/classifications/${classificationId}`, { headers: bearer(token) });
+    });
   }
 });

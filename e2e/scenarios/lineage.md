@@ -1,12 +1,13 @@
-# Lineage: the flow of data, a table in focus, the path of a column and the list of paths
+# Lineage: the flow of data, a table in focus, the path of a column, the list of paths and the colouring
 
 - **Spec**: [tests/lineage.spec.ts](../tests/lineage.spec.ts)
 - **Actors**: the seed administrator
 - **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-lineage-…`, `e2e-lineagepath-…`,
-  `e2e-lineagepaths-…`) with a source schema of its own, removed in `finally`. The number of steps lives in the browser context's
-  localStorage; everything else lives in the address.
+  `e2e-lineagepaths-…`, `e2e-lineagecolour-…`) with a source schema of its own, and for the colouring an owner and a
+  classification of its own, all removed in `finally`. The number of steps lives in the browser context's localStorage;
+  everything else lives in the address.
 
-All three journeys read the sample shop with a second view over its view, so that data flows two steps: `orders` and
+All four journeys read the sample shop with a second view over its view, so that data flows two steps: `orders` and
 `order_items` into `order_totals`, and on into `customer_totals`.
 
 ## Scenario: lineage draws the flows of a database from source to result and puts a table in focus with a depth for each side
@@ -64,3 +65,26 @@ All three journeys read the sample shop with a second view over its view, so tha
    - *Expected*: the address holds `toId`; one row; a "Through" column in place of "Ways".
 8. They clear **From**.
    - *Expected*: two rows into `customer_totals`, from `orders` and from `order_items`.
+
+## Scenario: the picture is coloured by what happens to the data, by owner and by one classification, and names the results that lack it
+
+An owner of its own is set on `orders`, and a classification of its own on `orders.customer_id` and `order_items.quantity`.
+
+1. The administrator opens **Lineage** narrowed to the seeded database and chooses **What happens to the data** in **Colouring**.
+   - *Expected*: the address holds `colorBy=transformation`; the legend names "Copied as is" and "Aggregated"; the line from
+     `orders.id` to `order_totals.order_id` is drawn as copied, the one from `order_items.quantity` to `order_totals.items_total`
+     as aggregated.
+2. They choose **Owner**.
+   - *Expected*: the box of `orders` names the owner, the other three say "No owner"; the legend lists the owner with one table
+     and "No owner" with three.
+3. They choose the classification, which the select offers under "Classification" by its name with "to check: 1".
+   - *Expected*: the address holds `colorBy=classification` and `colorClassification` with its key; `orders.customer_id` and
+     `order_items.quantity` are marked; `order_totals.customer_id` is a result to check and `order_totals.items_total`, an
+     aggregation, is not; `customer_totals.customer_id` is not flagged; the list reads "Results to check (1)"; in the light and
+     in the dark scheme the line to check and its arrow have a stroke the browser resolved.
+4. They open the list and choose its entry.
+   - *Expected*: the panel is about the flow from `orders.customer_id` to `order_totals.customer_id`, says that the result is not
+     marked, and has a link to open it.
+5. They follow the link, add the classification on the column's page and save, go back, and reload.
+   - *Expected*: both times `order_totals.customer_id` is marked, and `customer_totals.customer_id` is now the one result to
+     check.

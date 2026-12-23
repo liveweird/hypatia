@@ -1,7 +1,7 @@
 // Axe accessibility smoke: WCAG 2.0/2.1 A+AA scans over the login screen and the authenticated
 // pages.
 import AxeBuilder from "@axe-core/playwright";
-import { annotate, bearer, columnOf, createClassification, createClient, mcpCall, revokeClient, seedShop, tableOf, withOwnApi } from "./catalog";
+import { annotate, bearer, classificationByKey, columnOf, createClassification, createClient, mcpCall, revokeClient, seedShop, tableOf, withOwnApi } from "./catalog";
 import { expect, expectNoAccessibilityViolations, expectReadableBadges, login, openSuggestionsOf, readyDialog, readyFormDialog, test, uniqueText } from "./helpers";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
@@ -114,6 +114,20 @@ test("the pages of a populated catalog have no WCAG A/AA violations", async ({ p
     await expect(page.getByText(/^The path of orders\.customer_id is lit/)).toBeVisible();
     await expect(page.locator('.react-flow [data-table="order_totals"]')).toBeVisible();
     await scan(page);
+
+    // The same picture in each colouring; by a classification with its result to check listed.
+    const personal = await classificationByKey(request, shop.token, "gdpr-personal");
+    await annotate(request, shop.token, column, { classificationIds: [personal.id] });
+    for (const colouring of ["transformation", "owner", "classification&colorClassification=gdpr-personal"]) {
+      await page.goto(`/lineage?focusId=${source.id}&colorBy=${colouring}`);
+      await expect(page.getByRole("list", { name: "Legend" })).toBeVisible();
+      await expect(page.locator('.react-flow [data-table="order_totals"]')).toBeVisible();
+      if (colouring.startsWith("classification")) {
+        await page.getByRole("button", { name: "Results to check (1)", exact: true }).click();
+        await expect(page.getByRole("button", { name: "orders.customer_id to order_totals.customer_id", exact: true })).toBeVisible();
+      }
+      await scan(page);
+    }
 
     // The same column's paths as a list, with its row opened.
     await page.goto(`/lineage?view=paths&level=COLUMN&fromId=${column.id}`);

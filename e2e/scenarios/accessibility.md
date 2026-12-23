@@ -29,8 +29,9 @@ generated from a list, so a single scenario section stands in for all of them.
 
 1. A database is seeded and imported. The admin opens its page, the Explorer with the database
    opened, a column's asset page (with its relationships), the filled Tables and Columns lists,
-   the Graph focused on that column, Lineage around its table with the column's path lit, and the
-   paths from that column as a list with its row opened.
+   the Graph focused on that column, Lineage around its table with the column's path lit, the
+   same picture coloured by what happens to the data, by owner and by the classification "GDPR: personal data" put on that column
+   (with the list of results to check open), and the paths from that column as a list with its row opened.
    - *Expected*: every page passes the same axe scan.
 
 ## Scenario: a classification of any colour reads well, as a badge and as an outline, in the light and the dark scheme
