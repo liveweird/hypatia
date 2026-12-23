@@ -37,12 +37,13 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Finding things
 
-- [new] **Paths on the Lineage screen**: one row per path, with From and To, the number of steps, what happens to the data and whether it
-  crosses databases; and a search of starting and end points in the whole catalog, not only among the tables shown.
 - [new] **Colouring on the Lineage screen** by transformation, owner or classification, with a warning where a result lacks the
   classification of its source.
 - [new] **More steps for one table of the Lineage screen**, and not only for a whole side.
 - [new] **One layout gate for the Graph and Lineage**: about twenty lines are the same in both canvases.
+- [new] **A column as From or To, found by search.** Today a column is reached from its page, the picture or a row of the paths.
+- [new] **The note of each link in an opened path.** Today it is one click away, in the picture.
+- [new] **One picker for the link form and the Toadie dialog**: both carry a copy of what `SearchPicker` does.
 - [new] **Lineage that an application makes.** A database only declares that of its views. An agent reads the application's code and suggests
   the rest over MCP, starting with Lettuce.
 - [new] **Saved filters with a name**, like Toadie's lenses. Saved queries cover part of it.

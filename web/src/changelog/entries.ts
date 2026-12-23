@@ -17,6 +17,30 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.18.0",
+    date: "2026-12-23",
+    en: `- **Paths, a list beside the picture.** Lineage now has two views: the picture and Paths, a list of where data starts and where it ends up. Each row says from where to where, in how many steps, what happens to the data on the way and whether it crosses databases.
+- **Ask from either end.** Choose From to see every place a table's data ends up, To to see everything that feeds it, or both to see every way from the one to the other. Both fields search the tables of the whole catalog.
+- **Tables or columns.** The list follows tables or single columns. The page of a table or a column has "Where the data ends up", and so has a table's panel in the picture.
+- **Open a row** to read every step, and to show the path in the picture.
+
+**Good to know**
+- Where two ends are joined in several ways, the row shows the shortest and says how many there are; choose both ends to list them all, with what each goes through. A path has at most 10 steps and the list at most 500 rows, and the list says so when it leaves something out.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.`,
+    pl: `- **Ścieżki: lista obok rysunku.** Pochodzenie ma teraz dwa widoki: rysunek i Ścieżki, czyli listę tego, gdzie dane się zaczynają i dokąd trafiają. Każdy wiersz mówi, skąd i dokąd, w ilu krokach, co dzieje się z danymi po drodze i czy przechodzą między bazami danych.
+- **Pytaj z dowolnego końca.** Wybierz Skąd, aby zobaczyć wszystkie miejsca, do których trafiają dane tabeli, Dokąd, aby zobaczyć wszystko, co ją zasila, albo oba, aby zobaczyć każdą drogę z jednego do drugiego. Oba pola szukają wśród tabel całego katalogu.
+- **Tabele albo kolumny.** Lista idzie za tabelami albo za pojedynczymi kolumnami. Strona tabeli i strona kolumny mają przycisk „Dokąd trafiają dane”, a panel tabeli na rysunku też.
+- **Otwórz wiersz**, aby przeczytać każdy krok i pokazać ścieżkę na rysunku.
+
+**Warto wiedzieć**
+- Gdy dwa końce łączy kilka dróg, wiersz pokazuje najkrótszą i mówi, ile ich jest; wybierz oba końce, aby zobaczyć wszystkie i to, przez co prowadzą. Ścieżka ma najwyżej 10 kroków, a lista najwyżej 500 wierszy, i lista mówi, gdy coś pomija.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.`,
+  },
+  {
     version: "0.17.0",
     date: "2026-12-23",
     en: `- **Lineage, a screen of its own.** Beside the Graph there is now Lineage: where data comes from and where it goes. It opens with every flow of the catalog, across databases, drawn from source to result, and lists the tables where flows start and where they end.
