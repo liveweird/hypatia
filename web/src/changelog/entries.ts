@@ -17,6 +17,24 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.19.1",
+    date: "2026-12-23",
+    en: `- **Imports take turns.** Hypatia now reads and applies one schema import at a time. An import that starts while another is running waits for it and shows as Running. Two very large databases imported at the same moment could run the server out of memory; now the second one finishes a little later.
+
+**Good to know**
+- While an import is running, an import from a document waits up to five seconds for it. If the running import takes longer, Hypatia says it is busy and asks you to try again; an agent's \`import_schema\` gets the same answer, and a new database is not created until the import has its turn.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.`,
+    pl: `- **Importy po kolei.** Hypatia czyta i zapisuje teraz jeden import schematu naraz. Import rozpoczęty w trakcie innego czeka na niego i ma stan „W toku”. Dwie bardzo duże bazy danych importowane w tej samej chwili mogły wyczerpać pamięć serwera; teraz drugi import kończy się trochę później.
+
+**Warto wiedzieć**
+- Gdy trwa import, import z dokumentu czeka na niego do pięciu sekund. Jeśli trwający import potrwa dłużej, Hypatia informuje, że jest zajęta, i prosi o ponowienie próby; agent wywołujący \`import_schema\` dostaje tę samą odpowiedź, a nowa baza danych powstaje dopiero wtedy, gdy przyjdzie kolej na jej import.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.`,
+  },
+  {
     version: "0.19.0",
     date: "2026-12-23",
     en: `- **Colours on the Lineage picture.** Choose a colouring above the picture: by what happens to the data (copied, transformed, aggregated), by owner, or by one classification. Each has a legend, and nothing is told by colour alone.
