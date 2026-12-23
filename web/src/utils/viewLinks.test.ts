@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import {
   classifiedListLink,
+  lineagePictureLink,
+  pathsFromLink,
   suggestionsBeneathLink,
   suggestionsOfAssetLink,
   suggestedLinksLink,
@@ -41,5 +43,20 @@ describe("the links the application itself offers", () => {
     expect(suggestedLinksLink({ sourceId: 3, targetId: 4, kind: "DUPLICATES", action: "REMOVE" })).toBe(
       "/suggestions?linkFromId=3&linkToId=4&linkKind=DUPLICATES&linkAction=REMOVE",
     );
+  });
+
+  test("the list of paths from a table, or from a column at the level of columns", () => {
+    expect(pathsFromLink({ id: 3, kind: "TABLE" })).toBe("/lineage?view=paths&fromId=3&filters=none");
+    expect(pathsFromLink({ id: 33, kind: "COLUMN" })).toBe("/lineage?view=paths&level=COLUMN&fromId=33&filters=none");
+  });
+
+  test("the picture around one end of a path says both numbers of steps, at three too", () => {
+    const table = (id: number) => ({ table: { id }, column: null });
+    const path = [table(1), table(2), table(3), table(4)];
+    expect(lineagePictureLink(path, false)).toBe("/lineage?focusId=1&upstream=0&downstream=3&filters=none");
+    expect(lineagePictureLink(path, true)).toBe("/lineage?focusId=4&upstream=3&downstream=0&filters=none");
+    const columns = [{ table: { id: 1 }, column: { id: 11 } }, { table: { id: 3 }, column: { id: 31 } }];
+    expect(lineagePictureLink(columns, false)).toBe("/lineage?focusId=1&columnId=11&upstream=0&downstream=1&filters=none");
+    expect(lineagePictureLink(columns, true)).toBe("/lineage?focusId=3&columnId=31&upstream=1&downstream=0&filters=none");
   });
 });

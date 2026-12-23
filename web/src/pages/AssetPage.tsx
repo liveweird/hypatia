@@ -1,5 +1,5 @@
 import { Alert, Badge, Button, Group, Paper, Stack, Title } from "@mantine/core";
-import { IconArrowsSplit2, IconBinaryTree2 } from "@tabler/icons-react";
+import { IconArrowsSplit2, IconBinaryTree2, IconRoute } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink, useParams } from "react-router-dom";
@@ -20,6 +20,7 @@ import AssetToadieCard from "../components/AssetToadieCard";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import { loadErrorMessage } from "../utils/saveError";
+import { pathsFromLink } from "../utils/viewLinks";
 
 export default function AssetPage() {
   const id = Number(useParams().id);
@@ -92,6 +93,11 @@ function AssetView({ id }: { id: number }) {
                 leftSection={<IconArrowsSplit2 size={16} />}
               >
                 {t("assets.page.showLineage")}
+              </Button>
+            )}
+            {linkable && (
+              <Button component={RouterLink} to={pathsFromLink(asset)} variant="default" leftSection={<IconRoute size={16} />}>
+                {t("assets.page.showPaths")}
               </Button>
             )}
           </>

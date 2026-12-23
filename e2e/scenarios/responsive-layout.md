@@ -44,7 +44,7 @@
 1. Seed a database, put the classification with the longest name on one of its columns, create an administrator with the language, and
    sign in as that person at desktop width.
    - *Expected*: the Overview in the person's language.
-2. At 390px open every page of the app: the lists, the graph and the lineage around a table, a database, the asset pages of the database, a table and a column, the forms of a user,
+2. At 390px open every page of the app: the lists, the graph and the lineage around a table, the list of paths from that table, a database, the asset pages of the database, a table and a column, the forms of a user,
    the administration pages, the changelog and an address that does not exist.
    - *Expected*: no page is wider than the screen, no badge in a table is cut, and each passes the axe scan (header and menu included).
 3. Open the menu with its button, which has a name and says whether the menu is open, and follow a link.

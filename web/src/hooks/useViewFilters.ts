@@ -145,7 +145,8 @@ export function useViewFilters<F extends FieldSet>(
   /**
    * `by` the person ("user") or because something is no longer so ("auto"). What is remembered:
    * - from an address, nothing, until the person changes a filter to ANOTHER VALUE than the one on screen: then all of what is on
-   *   screen (not the keys the caller happened to pass). A change of the view's own state alone (the sort) writes only that;
+   *   screen (not the keys the caller happened to pass), except view state marked `ownChangeOnly`. A change of the view's own
+   *   state alone (the sort) writes only that;
    * - otherwise what was changed, and what a rule of the view changed along with it. Not the rest: another tab may have remembered
    *   something since this one was opened.
    */
@@ -158,7 +159,7 @@ export function useViewFilters<F extends FieldSet>(
     const changesFilter = by === "user" && touched.some((key) => fields[key].filter && !sameOf(fields[key], patch[key], base[key]));
     let writes: readonly string[];
     if (!session.fromAddress) writes = Object.keys(fields).filter((key) => touched.includes(key) || !sameValue(next[key], raw[key]));
-    else if (changesFilter) writes = Object.keys(fields);
+    else if (changesFilter) writes = Object.keys(fields).filter((key) => touched.includes(key) || !fields[key].ownChangeOnly);
     else writes = by === "user" ? touched.filter((key) => !fields[key].filter) : [];
     let rememberedNow = remembered;
     if (writes.length > 0) {

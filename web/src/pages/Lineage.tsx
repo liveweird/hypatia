@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ActionIcon, Alert, Badge, Box, Button, CloseButton, Flex, Group, Paper, Select, Stack, Text } from "@mantine/core";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { ActionIcon, Alert, Badge, Box, Button, CloseButton, Flex, Group, Paper, SegmentedControl, Select, Stack, Text } from "@mantine/core";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { IconArrowsSplit2, IconMinus, IconPlus } from "@tabler/icons-react";
 import type { ParseKeys } from "i18next";
@@ -12,12 +12,14 @@ import LineageCanvas from "../components/LineageCanvas";
 import LineageEndpoints from "../components/LineageEndpoints";
 import LineageFlowList from "../components/LineageFlowList";
 import LineagePanel from "../components/LineagePanel";
+import LineagePaths from "../components/LineagePaths";
 import LinkLineSample from "../components/LinkLineSample";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import ReasonTooltip from "../components/ReasonTooltip";
 import { useAskedWithFilter } from "../hooks/useAskedWithFilter";
 import { useDatabaseSchemaOptions, useDropGoneChoice } from "../hooks/useDatabaseSchemaOptions";
+import { focusIsLost, useFocusAfterRemoval } from "../hooks/useFocusAfterRemoval";
 import { useReturnFocus } from "../hooks/useReturnFocus";
 import { useViewFilters } from "../hooks/useViewFilters";
 import { LINEAGE_FIELDS } from "../utils/filterFields";
@@ -41,6 +43,12 @@ import {
 import { loadErrorMessage } from "../utils/saveError";
 
 const SETTINGS_KEY = "lineage";
+
+/** The two views of the screen, with what each is called. */
+const VIEWS = [
+  ["picture", "lineage.view.picture"],
+  ["paths", "lineage.view.paths"],
+] as const;
 
 const STEP_KEYS: Record<LineageSide, { label: ParseKeys; fewer: ParseKeys; more: ParseKeys; done: ParseKeys }> = {
   upstream: {
@@ -345,18 +353,17 @@ function useExpandedRows(model: LineageModel | null, columnId: number | null) {
   return { expanded, toggleRows };
 }
 
-/** The focus is nowhere: what had it has left the page. */
-const focusIsLost = () => document.activeElement === document.body || !document.activeElement?.isConnected;
-
 /**
  * The panel's selection. It goes when the answer no longer holds it. The panel hands the focus back to the control used last: the
- * one that had it when something was chosen from outside the panel.
+ * one that had it when something was chosen from outside the panel. It goes with the picture too, when the list of paths is
+ * shown instead: a panel that came back with the picture would take the focus from where the person is.
  */
-function useLineageSelection(model: LineageModel | null) {
+function useLineageSelection(model: LineageModel | null, listed: boolean) {
   const [selection, setSelection] = useState<LineageSelection | null>(null);
   const opener = useReturnFocus();
   const main = () => document.getElementById("main-content");
   const [vanished, setVanished] = useState(0);
+  if (selection && listed) setSelection(null);
   if (selection && model && !holdsSelection(model, selection)) {
     setSelection(null);
     setVanished(vanished + 1);
@@ -382,19 +389,16 @@ function useLineageSelection(model: LineageModel | null) {
 }
 
 /**
- * A button that takes itself off the page (by clearing what it was there for) would leave the keyboard on the body. `keep` is
- * called as it is pressed; once it has gone, the focus goes to [anchor].
+ * A link that opens the other view ("Show in the picture", "Where the data ends up") goes with the view it stood in: the
+ * keyboard goes above the view that opened. The view switch stays, and keeps the keyboard it has.
  */
-function useFocusAfterRemoval(anchor: RefObject<HTMLElement | null>) {
-  const pressed = useRef<Element | null>(null);
-  useLayoutEffect(() => {
-    if (!pressed.current || pressed.current.isConnected) return;
-    pressed.current = null;
+function useFocusOnViewChange(view: string, anchor: RefObject<HTMLElement | null>) {
+  const shown = useRef(view);
+  useEffect(() => {
+    if (shown.current === view) return;
+    shown.current = view;
     if (focusIsLost()) anchor.current?.focus();
-  });
-  return () => {
-    if (!focusIsLost()) pressed.current = document.activeElement;
-  };
+  }, [view, anchor]);
 }
 
 export default function Lineage() {
@@ -402,7 +406,8 @@ export default function Lineage() {
   // The database is the filter; the focus, the steps and the picked column are the view's own state, all in the address.
   const filterState = useViewFilters(SETTINGS_KEY, LINEAGE_FIELDS);
   const { applied: view, set, drop } = filterState;
-  const { databaseId, columnId, upstream, downstream } = view;
+  const { databaseId, columnId, upstream, downstream, level, fromId, toId } = view;
+  const listed = view.view === "paths";
   const focusId = view.focusId ?? undefined;
   const params: LineageParams =
     focusId === undefined ? { databaseId: databaseId ?? undefined } : { focusId, upstream, downstream };
@@ -411,6 +416,7 @@ export default function Lineage() {
     queryKey: ["graph", "lineage", params],
     queryFn: () => getLineage(params),
     placeholderData: keepPreviousData,
+    enabled: !listed,
   });
   const data = lineage.data;
   const stale = lineage.isPlaceholderData;
@@ -424,9 +430,10 @@ export default function Lineage() {
 
   const narrowed = useAskedWithFilter(params.databaseId !== undefined, stale);
   const { expanded, toggleRows } = useExpandedRows(model, columnId);
-  const { selection, select, close, forget } = useLineageSelection(model);
+  const { selection, select, close, forget } = useLineageSelection(model, listed);
   const controls = useRef<HTMLDivElement>(null);
   const keep = useFocusAfterRemoval(controls);
+  useFocusOnViewChange(view.view, controls);
   const pickColumn = (id: number) => set({ columnId: id === columnId ? null : id });
   // Another focus is another question, so the picked column goes; the button of the path's own line keeps it.
   const focusOn = (tableId: number) => {
@@ -448,6 +455,11 @@ export default function Lineage() {
   const focusTable = focusTableId === undefined ? undefined : model?.tables.get(focusTableId);
   const focusName = focusTable ? labels.get(focusTable.id) : focusId;
   const done = (side: LineageSide) => model !== null && !stale && !sideHasMore(model, side);
+
+  // The database does not narrow what is asked about one table: the focus of the picture, an end of a path.
+  let ignored: ParseKeys | null = null;
+  if (listed) ignored = fromId !== null || toId !== null ? "lineage.paths.filtersIgnored" : null;
+  else if (focusId !== undefined) ignored = "lineage.filtersIgnored";
 
   let content: ReactNode = null;
   if (lineage.isLoading) content = <LoadingBlock />;
@@ -502,6 +514,15 @@ export default function Lineage() {
   return (
     <Stack gap="sm">
       <PageHeader title={t("lineage.title")} description={t("lineage.description")} />
+      <Group>
+        <SegmentedControl
+          size="xs"
+          aria-label={t("lineage.view.label")}
+          value={view.view}
+          onChange={(value) => set({ view: value === "paths" ? "paths" : "picture" })}
+          data={VIEWS.map(([value, label]) => ({ value, label: t(label) }))}
+        />
+      </Group>
       <FilterPanel activeFilterCount={filterState.activeCount} storageKey={SETTINGS_KEY} link={filterState.link}>
         <Select
           label={t("catalog.kind.DATABASE")}
@@ -512,62 +533,68 @@ export default function Lineage() {
           searchable
           clearable
         />
-        {focusId !== undefined && (
+        {ignored && (
           <Text size="xs" c="dimmed">
-            {t("lineage.filtersIgnored")}
+            {t(ignored)}
           </Text>
         )}
       </FilterPanel>
-      {/* Takes the keyboard when a button near it has taken itself away. */}
-      <Group gap="md" align="center" ref={controls} tabIndex={-1}>
-        {focusId !== undefined && (
-          <>
-            <Badge
-              size="lg"
-              variant="light"
-              color="gray"
-              tt="none"
-              rightSection={<CloseButton size="xs" aria-label={t("graph.focus.clear")} onClick={clearFocus} />}
-            >
-              {t("graph.focus.chip", { name: focusName })}
-            </Badge>
-            <Steps side="upstream" steps={upstream} done={done("upstream")} onChange={(steps) => setSteps("upstream", steps)} />
-            <Steps side="downstream" steps={downstream} done={done("downstream")} onChange={(steps) => setSteps("downstream", steps)} />
-          </>
-        )}
-        <Group gap={6} wrap="nowrap">
-          <LinkLineSample kind="DERIVED_FROM" />
-          <Text size="xs">{t("lineage.legend")}</Text>
-        </Group>
-      </Group>
+      {listed ? (
+        <LineagePaths databaseId={databaseId} level={level} fromId={fromId} toId={toId} controls={controls} onChange={set} />
+      ) : (
+        <>
+          {/* Takes the keyboard when a button near it has taken itself away. */}
+          <Group gap="md" align="center" ref={controls} tabIndex={-1}>
+            {focusId !== undefined && (
+              <>
+                <Badge
+                  size="lg"
+                  variant="light"
+                  color="gray"
+                  tt="none"
+                  rightSection={<CloseButton size="xs" aria-label={t("graph.focus.clear")} onClick={clearFocus} />}
+                >
+                  {t("graph.focus.chip", { name: focusName })}
+                </Badge>
+                <Steps side="upstream" steps={upstream} done={done("upstream")} onChange={(steps) => setSteps("upstream", steps)} />
+                <Steps side="downstream" steps={downstream} done={done("downstream")} onChange={(steps) => setSteps("downstream", steps)} />
+              </>
+            )}
+            <Group gap={6} wrap="nowrap">
+              <LinkLineSample kind="DERIVED_FROM" />
+              <Text size="xs">{t("lineage.legend")}</Text>
+            </Group>
+          </Group>
 
-      <LineageAlerts model={model} error={lineage.error} focused={focusId !== undefined} onClearFocus={clearFocus} />
-      <PathStatus
-        model={model}
-        labels={labels}
-        path={path}
-        steps={{ upstream, downstream }}
-        onSteps={(side, steps) => {
-          keep();
-          setSteps(side, steps);
-        }}
-        onFocusTable={(tableId) => {
-          keep();
-          set({ focusId: tableId });
-        }}
-        onClear={clearPath}
-      />
-      {columnId !== null && model && !stale && !path && (
-        <Alert color="orange" variant="light" title={t("lineage.path.notShownTitle")}>
-          <Stack gap="xs" align="flex-start">
-            <Text size="sm">{t("lineage.path.notShown")}</Text>
-            <Button size="xs" variant="default" onClick={clearPath}>
-              {t("lineage.path.clear")}
-            </Button>
-          </Stack>
-        </Alert>
+          <LineageAlerts model={model} error={lineage.error} focused={focusId !== undefined} onClearFocus={clearFocus} />
+          <PathStatus
+            model={model}
+            labels={labels}
+            path={path}
+            steps={{ upstream, downstream }}
+            onSteps={(side, steps) => {
+              keep();
+              setSteps(side, steps);
+            }}
+            onFocusTable={(tableId) => {
+              keep();
+              set({ focusId: tableId });
+            }}
+            onClear={clearPath}
+          />
+          {columnId !== null && model && !stale && !path && (
+            <Alert color="orange" variant="light" title={t("lineage.path.notShownTitle")}>
+              <Stack gap="xs" align="flex-start">
+                <Text size="sm">{t("lineage.path.notShown")}</Text>
+                <Button size="xs" variant="default" onClick={clearPath}>
+                  {t("lineage.path.clear")}
+                </Button>
+              </Stack>
+            </Alert>
+          )}
+          {content}
+        </>
       )}
-      {content}
     </Stack>
   );
 }

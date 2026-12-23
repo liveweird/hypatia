@@ -8,7 +8,7 @@ import { classificationRef, database } from "../test/databaseFixtures";
 import { FakeWorker } from "../test/fakeWorker";
 import { assetDetail } from "../test/graphFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
-import { lineage, lineageColumn, lineageLink, lineageLinkDetail, lineageTable, shopLineage } from "../test/lineageFixtures";
+import { lineage, lineageColumn, lineageLink, lineageLinkDetail, lineageTable, shopLineage, shopLineagePaths } from "../test/lineageFixtures";
 import { renderWithProviders } from "../test/render";
 import type { Lineage as LineageAnswer } from "../api/lineage";
 import { LAYOUT_DEADLINE_MS } from "../hooks/useGraphLayoutWorker";
@@ -31,6 +31,7 @@ function setup(extra: MockRoute[] = [], answer: LineageAnswer = shopLineage()) {
   const fetchMock = mockFetch([
     ...extra,
     { match: "/api/v1/lineage", respond: answering(answer) },
+    { match: "/api/v1/lineage/paths", respond: () => jsonResponse(200, shopLineagePaths()) },
     { match: "/api/v1/databases", respond: { status: 200, body: page([database({ id: 1, name: "shop" })]) } },
     // The schemas of a chosen database, which the hook that drops a gone database reads along with the databases.
     { match: /\/api\/v1\/assets\?.*kind=SCHEMA/, respond: () => jsonResponse(200, page([])) },
@@ -48,7 +49,8 @@ function setup(extra: MockRoute[] = [], answer: LineageAnswer = shopLineage()) {
 type Setup = ReturnType<typeof setup>;
 
 const urls = (fetchMock: Setup) => fetchMock.mock.calls.map(([url]) => String(url));
-const lineageCalls = (fetchMock: Setup) => urls(fetchMock).filter((url) => url.startsWith("/api/v1/lineage"));
+const lineageCalls = (fetchMock: Setup) => urls(fetchMock).filter((url) => url.startsWith("/api/v1/lineage?"));
+const pathCalls = (fetchMock: Setup) => urls(fetchMock).filter((url) => url.startsWith("/api/v1/lineage/paths?"));
 const asked = (fetchMock: Setup) => new URL(lineageCalls(fetchMock).at(-1) ?? "", "http://x").searchParams;
 
 function renderPage(route = "/lineage") {
@@ -459,7 +461,7 @@ describe("Lineage page", () => {
   });
 
   describe("the panel", () => {
-    test("of a table says its facts and leads three ways", async () => {
+    test("of a table says its facts and leads four ways", async () => {
       const user = userEvent.setup();
       const fetchMock = setup();
       renderPage();
@@ -475,6 +477,16 @@ describe("Lineage page", () => {
       expect(within(panel).getByText(classificationRef().name)).toBeInTheDocument();
       expect(within(panel).getByRole("link", { name: "Open" })).toHaveAttribute("href", "/assets/3");
       expect(within(panel).getByRole("link", { name: "Show in graph" })).toHaveAttribute("href", "/graph?focusId=3");
+      const paths = () => within(panel).getByRole("link", { name: "Where the data ends up" });
+      expect(paths()).toHaveAttribute("href", "/lineage?view=paths&fromId=3&filters=none");
+      // It follows the picked column where that is one of this table's.
+      await user.click(within(panel).getByRole("button", { name: /^items_total/ }));
+      expect(paths()).toHaveAttribute("href", "/lineage?view=paths&level=COLUMN&fromId=33&filters=none");
+      await user.click(within(panel).getByRole("button", { name: /^items_total/ }));
+      // A picked column of another table is not this panel's to follow: the link leads from the table.
+      await user.click(row("orders", "id"));
+      expect(paths()).toHaveAttribute("href", "/lineage?view=paths&fromId=3&filters=none");
+      await user.click(row("orders", "id"));
       await user.click(within(panel).getByRole("button", { name: "Focus here" }));
       await waitFor(() => expect(asked(fetchMock).get("focusId")).toBe("3"));
       expect(screen.queryByRole("region", { name: /Details of/ })).not.toBeInTheDocument();
@@ -828,6 +840,84 @@ describe("Lineage page", () => {
     renderPage("/lineage?focusId=3&columnId=33");
     await user.click(await screen.findByRole("button", { name: headerName("order_totals") }));
     await user.click(screen.getByRole("button", { name: "Flows shown (3)" }));
+    await user.click(screen.getByRole("radio", { name: "Paths" }));
+    await user.click(await screen.findByRole("button", { name: /^Steps from shop\.public\.orders / }));
+    expect(pathCalls(fetchMock)).toHaveLength(1);
     expect(urls(fetchMock).filter((url) => /suggestion|suggested/.test(url))).toEqual([]);
+  });
+
+});
+
+describe("the two views of the Lineage screen", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("an address of before the list of paths opens the picture, and reads no paths", async () => {
+    const fetchMock = setup();
+    renderPage("/lineage?databaseId=1&focusId=3&upstream=2&downstream=3");
+    await drawn();
+    expect(screen.getByRole("radio", { name: "Picture" })).toBeChecked();
+    expect(pathCalls(fetchMock)).toEqual([]);
+  });
+
+  test("in the list of paths there is no canvas and the picture is not asked for; the switch writes the address", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup();
+    renderPage("/lineage?view=paths");
+    expect(await screen.findByRole("table", { name: "Paths" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Paths" })).toBeChecked();
+    expect(box("orders")).toBeNull();
+    expect(screen.queryByText(/A line points in the direction the data flows/)).not.toBeInTheDocument();
+    expect(lineageCalls(fetchMock)).toEqual([]);
+
+    await user.click(screen.getByRole("radio", { name: "Picture" }));
+    await drawn();
+    expect(address().has("view")).toBe(false);
+    expect(screen.queryByRole("table", { name: "Paths" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Paths" }));
+    expect(address().get("view")).toBe("paths");
+  });
+
+  test("each view keeps its own part of the address, and a panel does not come back with the picture", async () => {
+    const user = userEvent.setup();
+    setup();
+    renderPage("/lineage?focusId=3&columnId=33");
+    await user.click(await screen.findByRole("button", { name: headerName("order_totals") }));
+    expect(screen.getByRole("region", { name: "Details of order_totals" })).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Paths" }));
+    expect(address().get("focusId")).toBe("3");
+    expect(address().get("columnId")).toBe("33");
+    await user.click(screen.getByRole("radio", { name: "Picture" }));
+    await drawn();
+    expect(screen.getByText("Focus: order_totals")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Details of order_totals" })).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Picture" })).toHaveFocus();
+  });
+
+  test("a copied link of the list of paths says so", async () => {
+    const user = userEvent.setup();
+    const write = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: write } });
+    setup();
+    renderPage("/lineage?view=paths");
+    await screen.findByRole("table", { name: "Paths" });
+    await user.click(screen.getByRole("button", { name: "Copy link" }));
+    expect(write).toHaveBeenCalledWith(`${window.location.origin}/lineage?upstream=3&downstream=3&view=paths&filters=none`);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+  });
+
+  test("after the panel's 'Where the data ends up' the keyboard is above the list of paths", async () => {
+    const user = userEvent.setup();
+    setup();
+    renderPage();
+    await drawn();
+    await user.click(header("order_totals"));
+    await user.click(screen.getByRole("link", { name: "Where the data ends up" }));
+    const above = (await screen.findByRole("combobox", { name: "From" })).closest("[tabindex='-1']");
+    await waitFor(() => expect(above).toHaveFocus());
   });
 });

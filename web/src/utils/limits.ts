@@ -47,3 +47,5 @@ export const INTEGRATION_CLIENT_NAME_MAX = 100;
 
 /** The most steps a focused lineage walks to one side: `upstream` and `downstream` of `GET /api/v1/lineage`. */
 export const LINEAGE_MAX_DEPTH = 10;
+/** The most paths one answer of `GET /api/v1/lineage/paths` lists: `LineagePathsResponse.paths`. */
+export const LINEAGE_MAX_PATHS = 500;

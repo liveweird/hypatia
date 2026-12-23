@@ -1,5 +1,5 @@
 import type { Link } from "../api/assets";
-import type { Lineage, LineageColumn, LineageLink, LineageTable } from "../api/lineage";
+import type { Lineage, LineageColumn, LineageLink, LineagePath, LineagePaths, LineagePathStep, LineageTable } from "../api/lineage";
 import { ref } from "./assetFixtures";
 
 export function lineageColumn(overrides: Partial<LineageColumn> = {}): LineageColumn {
@@ -111,4 +111,30 @@ export function lineageLinkDetail(overrides: Partial<Link> = {}): Link {
     createdByName: null,
     ...overrides,
   };
+}
+
+export function lineagePathStep(fromId: number, toId: number, overrides: Partial<LineagePathStep> = {}): LineagePathStep {
+  return { fromId, toId, tableLinks: 1, columnLinks: 2, transformations: [], unstated: true, provenances: ["DATABASE"], ...overrides };
+}
+
+export function lineagePath(nodeIds: number[], overrides: Partial<LineagePath> = {}): LineagePath {
+  return { nodeIds, ways: 1, waysCut: false, moreUpstream: false, moreDownstream: false, ...overrides };
+}
+
+export function lineagePaths(overrides: Partial<LineagePaths> = {}): LineagePaths {
+  return { level: "TABLE", fromId: null, toId: null, tables: [], steps: [], paths: [], truncated: false, ...overrides };
+}
+
+/** The paths of tables of the small shop of `shopLineage`, nothing chosen: from `order_items` and from `orders` to `customer_totals`. */
+export function shopLineagePaths(overrides: Partial<LineagePaths> = {}): LineagePaths {
+  return lineagePaths({
+    tables: shopLineage().tables.map((table) => ({ ...table, columns: [] })),
+    steps: [
+      lineagePathStep(1, 3, { transformations: ["COPY"] }),
+      lineagePathStep(2, 3, { transformations: ["AGGREGATED"] }),
+      lineagePathStep(3, 4, { transformations: ["COPY", "AGGREGATED"] }),
+    ],
+    paths: [lineagePath([2, 3, 4]), lineagePath([1, 3, 4])],
+    ...overrides,
+  });
 }

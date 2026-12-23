@@ -47,6 +47,11 @@ export type Field<T> = {
    * person who opens it remembers (the sort, the graph's level and depth). The live address leaves a default out.
    */
   readonly explicit: boolean;
+  /**
+   * View state that is remembered only when the person changes it itself: a change of a filter on an opened link, which takes
+   * over all that is on screen, leaves it (how far a link's picture goes is the link's, not the person's).
+   */
+  readonly ownChangeOnly?: boolean;
   /** Whether a value that is not the default is in force, for the count on the Filters button (a classification is not while "not classified" is). */
   inForce?(value: T, all: Record<string, unknown>): boolean;
   /** Two values of the field that are the same one, where `sameValue` is too strict (a pin is its id; its name is not part of it). */

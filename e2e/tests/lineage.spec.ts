@@ -2,8 +2,8 @@ import type { Locator, Page } from "@playwright/test";
 import { columnOf, seedShop, tableOf } from "./catalog";
 import { expect, login, test } from "./helpers";
 
-// Owns: one throwaway database per journey (e2e-lineage-…, e2e-lineagepath-…) with its own source schema. The steps of a focus
-// live in this browser context's localStorage; everything else lives in the address.
+// Owns: one throwaway database per journey (e2e-lineage-…, e2e-lineagepath-…, e2e-lineagepaths-…) with its own source schema.
+// The steps of a focus live in this browser context's localStorage; everything else lives in the address.
 
 // The copied address is read back from the clipboard.
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
@@ -180,6 +180,102 @@ test("a column's whole path lights up from the asset page, and a line says what 
     await expect(page).toHaveURL(
       (url) => url.searchParams.get("focusId") === String(orders.id) && !url.searchParams.has("columnId"),
     );
+  } finally {
+    await shop.cleanup();
+  }
+});
+
+test("the paths list says where data ends up, for a database and for one column, and shows a path in the picture", async ({ page, request }) => {
+  const shop = await seedShop(request, "lineagepaths", SECOND_STEP);
+  try {
+    const orders = await tableOf(request, shop, "orders");
+    const last = await tableOf(request, shop, "customer_totals");
+    const quantity = await columnOf(request, shop, "order_items", "quantity");
+    // The catalog is shared, so the list is only read narrowed to this database or with an end of it chosen.
+    const place = `${shop.name}.${shop.schema}`;
+    const list = page.getByRole("table", { name: "Paths" });
+    const rows = list.getByRole("row");
+    const opener = (from: string, to: string) =>
+      page.getByRole("button", { name: `Steps from ${place}.${from} to ${place}.${to}`, exact: true });
+    const path = (from: string, to: string) => rows.filter({ has: opener(from, to) });
+    // The control's input is hidden under its label, which is what a person presses.
+    const choose = (group: string, choice: string) =>
+      page.getByRole("radiogroup", { name: group }).getByText(choice, { exact: true }).click();
+    const from = page.getByRole("combobox", { name: "From", exact: true });
+    const to = page.getByRole("combobox", { name: "To", exact: true });
+
+    await login(page);
+    await page.goto(`/lineage?databaseId=${shop.databaseId}`);
+    await choose("View", "Paths");
+    await expect(page).toHaveURL((url) => url.searchParams.get("view") === "paths");
+    // The header and one row for each starting point.
+    await expect(rows).toHaveCount(3);
+    for (const start of ["order_items", "orders"]) {
+      const row = path(start, "customer_totals");
+      await expect(row.getByRole("cell", { name: "2", exact: true })).toBeVisible();
+      await expect(row).toContainText(`Stays in ${shop.name}`);
+    }
+
+    await opener("orders", "customer_totals").click();
+    const steps = list.getByRole("listitem");
+    await expect(steps).toHaveCount(2);
+    await expect(steps.nth(0)).toContainText(`${place}.orders to ${place}.order_totals`);
+    await expect(steps.nth(0)).toContainText("Copied as is");
+    await expect(steps.nth(0)).toContainText("From the database");
+    await expect(steps.nth(1)).toContainText(`${place}.order_totals to ${place}.customer_totals`);
+    await expect(steps.nth(1)).toContainText("Aggregated");
+    await expect(steps.nth(1)).toContainText("From the database");
+
+    await page.getByRole("link", { name: "Show in the picture" }).click();
+    await expect(page).toHaveURL((url) => url.searchParams.get("focusId") === String(orders.id) && !url.searchParams.has("view"));
+    await expect(page.getByText("Focus: orders", { exact: true })).toBeVisible();
+    await expect(header(page, "order_totals")).toBeVisible();
+    await expect(header(page, "customer_totals")).toBeVisible();
+
+    // From the page of a column: its own paths, of columns.
+    await page.goto(`/assets/${quantity.id}`);
+    await page.getByRole("link", { name: "Where the data ends up" }).click();
+    await expect(page).toHaveURL(
+      (url) =>
+        url.searchParams.get("view") === "paths" &&
+        url.searchParams.get("level") === "COLUMN" &&
+        url.searchParams.get("fromId") === String(quantity.id),
+    );
+    await expect(page.getByRole("radio", { name: "Columns" })).toBeChecked();
+    const expectColumnPath = async () => {
+      await expect(from).toHaveValue(`${place}.order_items.quantity`);
+      await expect(rows).toHaveCount(2);
+      const row = path("order_items.quantity", "customer_totals.spent");
+      await expect(row.getByRole("cell", { name: "2", exact: true })).toBeVisible();
+      await expect(row).toContainText("Aggregated");
+    };
+    await expectColumnPath();
+    await page.reload();
+    await expectColumnPath();
+
+    await choose("Level", "Tables");
+    await expect(page).toHaveURL((url) => !url.searchParams.has("level"));
+    await expect(path("order_items", "customer_totals")).toBeVisible();
+    await expect(rows).toHaveCount(2);
+    await expect(
+      page.getByText(`Paths of tables: ${place}.order_items.quantity stands for its table. Switch to columns to follow the column itself.`),
+    ).toBeVisible();
+
+    // The picker searches the whole catalog; other journeys have a `customer_totals` too.
+    await to.click();
+    await to.fill("customer_totals");
+    await page.getByRole("option", { name: new RegExp(`^${shop.name}\\..*\\.customer_totals$`) }).click();
+    await expect(page).toHaveURL((url) => url.searchParams.get("toId") === String(last.id));
+    await expect(rows).toHaveCount(2);
+    await expect(path("order_items", "customer_totals")).toBeVisible();
+    await expect(list.getByRole("columnheader", { name: "Ways" })).toHaveCount(0);
+    await expect(list.getByRole("columnheader", { name: "Through" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Clear From", exact: true }).click();
+    await expect(page).toHaveURL((url) => !url.searchParams.has("fromId") && url.searchParams.get("toId") === String(last.id));
+    await expect(rows).toHaveCount(3);
+    await expect(path("orders", "customer_totals")).toBeVisible();
+    await expect(path("order_items", "customer_totals")).toBeVisible();
   } finally {
     await shop.cleanup();
   }

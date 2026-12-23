@@ -1,12 +1,12 @@
-# Lineage: the flow of data, a table in focus and the path of a column
+# Lineage: the flow of data, a table in focus, the path of a column and the list of paths
 
 - **Spec**: [tests/lineage.spec.ts](../tests/lineage.spec.ts)
 - **Actors**: the seed administrator
-- **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-lineage-…`, `e2e-lineagepath-…`)
-  with a source schema of its own, removed in `finally`. The number of steps lives in the browser context's
+- **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-lineage-…`, `e2e-lineagepath-…`,
+  `e2e-lineagepaths-…`) with a source schema of its own, removed in `finally`. The number of steps lives in the browser context's
   localStorage; everything else lives in the address.
 
-Both journeys read the sample shop with a second view over its view, so that data flows two steps: `orders` and
+All three journeys read the sample shop with a second view over its view, so that data flows two steps: `orders` and
 `order_items` into `order_totals`, and on into `customer_totals`.
 
 ## Scenario: lineage draws the flows of a database from source to result and puts a table in focus with a depth for each side
@@ -42,3 +42,25 @@ Both journeys read the sample shop with a second view over its view, so that dat
    - *Expected*: the table's page opens; the graph opens focused on the table.
 7. They open the lineage with the column picked again and choose `orders` among the starting points.
    - *Expected*: `orders` is in focus and no column is picked any more.
+
+## Scenario: the paths list says where data ends up, for a database and for one column, and shows a path in the picture
+
+1. The administrator opens **Lineage** narrowed to the seeded database and chooses **Paths**.
+   - *Expected*: the address holds `view=paths`; two rows, from `order_items` and from `orders`, both to `customer_totals`
+     in 2 steps, both staying in the seeded database.
+2. They open the row from `orders`.
+   - *Expected*: two steps, `orders` to `order_totals` and `order_totals` to `customer_totals`, each saying what happens
+     and "From the database".
+3. They press **Show in the picture**.
+   - *Expected*: the picture with `orders` in focus; `order_totals` and `customer_totals` are drawn.
+4. They open the page of `order_items.quantity` and press **Where the data ends up**.
+   - *Expected*: Paths of columns with From naming the column; the address holds `view=paths`, `level=COLUMN` and
+     `fromId`; one row to `customer_totals.spent`, 2 steps, "Aggregated".
+5. They reload.
+   - *Expected*: the same row.
+6. They choose **Tables**.
+   - *Expected*: one row from `order_items` to `customer_totals`; a note says the column stands for its table.
+7. They type `customer_totals` into **To** and choose the one of the seeded database.
+   - *Expected*: the address holds `toId`; one row; a "Through" column in place of "Ways".
+8. They clear **From**.
+   - *Expected*: two rows into `customer_totals`, from `orders` and from `order_items`.

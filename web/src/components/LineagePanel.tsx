@@ -17,6 +17,7 @@ import {
   type LineageModel,
   type LineageSelection,
 } from "../utils/lineageGraph";
+import { pathsFromLink } from "../utils/viewLinks";
 import AssetIcon from "./AssetIcon";
 import ClassificationBadges from "./ClassificationBadges";
 import LoadingBlock from "./LoadingBlock";
@@ -101,6 +102,8 @@ function TableDetails({ model, table, actions }: { model: LineageModel; table: L
   const asset = detail.data?.asset;
   const owner = asset?.owner ?? asset?.inheritedOwner?.owner;
   const isFocus = model.lineage.focusId === table.id;
+  // The list of paths leads from the picked column where that is one of this table's, else from the table.
+  const picked = table.columns.find((column) => column.id === actions.pickedColumn);
   return (
     <Stack gap="xs">
       <Text size="xs" c="dimmed" style={WRAP}>
@@ -165,6 +168,14 @@ function TableDetails({ model, table, actions }: { model: LineageModel; table: L
         </Button>
         <Button size="xs" variant="default" component={RouterLink} to={`/graph?focusId=${table.id}`}>
           {t("assets.page.showInGraph")}
+        </Button>
+        <Button
+          size="xs"
+          variant="default"
+          component={RouterLink}
+          to={pathsFromLink(picked ? { id: picked.id, kind: "COLUMN" } : { id: table.id, kind: "TABLE" })}
+        >
+          {t("assets.page.showPaths")}
         </Button>
       </Group>
     </Stack>

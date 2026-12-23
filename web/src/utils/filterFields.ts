@@ -174,14 +174,24 @@ export const GRAPH_FIELDS = {
 /** How many steps a focused lineage can be asked for on each side. */
 const LINEAGE_DEPTHS: ReadonlyArray<number> = Array.from({ length: LINEAGE_MAX_DEPTH + 1 }, (_, steps) => steps);
 
-/** The Lineage page. The database is its one filter; the focus, the steps and the picked column are the view's own state. */
+/**
+ * The Lineage page. The database is its one filter; the focus, the steps and the picked column of the picture, which of the two
+ * views is shown, and the level and the two ends of the list of paths are the view's own state.
+ */
 export const LINEAGE_FIELDS = {
   databaseId: idField("databaseId", "filter.databaseId"),
   focusId: idField("focusId", null, { filter: false }),
   // The browser's own: the column whose path is lit, never a parameter of the request.
   columnId: idField("columnId", null, { filter: false }),
-  upstream: numberChoiceField("upstream", "upstream", LINEAGE_DEPTHS, 3),
-  downstream: numberChoiceField("downstream", "downstream", LINEAGE_DEPTHS, 3),
+  // Remembered when the person steps, not when a filter change takes over a link: "Show in the picture" says 0 on one side.
+  upstream: { ...numberChoiceField("upstream", "upstream", LINEAGE_DEPTHS, 3), ownChangeOnly: true },
+  downstream: { ...numberChoiceField("downstream", "downstream", LINEAGE_DEPTHS, 3), ownChangeOnly: true },
+  // None of the four is remembered, so the screen opens with the picture and a link says exactly what it shows. Not `explicit`:
+  // with nothing remembered, a default left out is the default for every reader.
+  view: { ...viewChoiceField("view", null, ["picture", "paths"], "picture"), explicit: false },
+  level: { ...viewChoiceField("level", null, ["TABLE", "COLUMN"], "TABLE"), explicit: false },
+  fromId: idField("fromId", null, { filter: false }),
+  toId: idField("toId", null, { filter: false }),
 };
 
 /** The explorer's search is not remembered. */
@@ -212,9 +222,12 @@ export function withoutOrphanSchema<V extends { databaseId: number | null; schem
   return values.databaseId === null && values.schemaId !== null ? { ...values, schemaId: null } : values;
 }
 
-/** A link to a page that opens with exactly these filters (the others at their defaults), whatever the person remembers there. */
-export function viewLink<F extends FieldSet>(path: string, fields: F, filters: Partial<Values<F>> = {}): string {
+/**
+ * A link to a page that opens with exactly these filters (the others at their defaults), whatever the person remembers there.
+ * `full` says the view's own state too, also at its default, as a copied link does.
+ */
+export function viewLink<F extends FieldSet>(path: string, fields: F, filters: Partial<Values<F>> = {}, full = false): string {
   const values = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.initial])) as Values<F>;
   Object.assign(values, filters);
-  return `${path}${buildSearch(new URLSearchParams(), fields, values, isRemembered(fields))}`;
+  return `${path}${buildSearch(new URLSearchParams(), fields, values, isRemembered(fields), full)}`;
 }

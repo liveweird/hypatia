@@ -117,6 +117,7 @@
     "loadFailed": "The asset could not be loaded",
     "showInGraph": "Show in graph",
     "showLineage": "Show lineage",
+    "showPaths": "Where the data ends up",
     "facts": "Structure",
     "keys": "Keys and indexes",
     "keyColumns": "Columns",

@@ -2,9 +2,9 @@
 // they open in a new tab and for somebody who remembers other filters, and nothing is written into storage by a click. A pin carries
 // its id only: its name is the API's to say.
 
-import type { Asset } from "../api/assets";
+import type { Asset, AssetKind } from "../api/assets";
 import type { SuggestedGraphLine } from "../api/graph";
-import { DUPLICATE_FIELDS, LIST_FIELDS, NO_OWNER, SUGGESTION_FIELDS, viewLink } from "./filterFields";
+import { DUPLICATE_FIELDS, LINEAGE_FIELDS, LIST_FIELDS, NO_OWNER, SUGGESTION_FIELDS, viewLink } from "./filterFields";
 import type { Values } from "./viewAddress";
 
 /** The whole list of tables or columns, unfiltered, whatever the person remembers for it. */
@@ -50,3 +50,23 @@ export const suggestedLinksLink = (line: Pick<SuggestedGraphLine, "sourceId" | "
     linkKind: line.kind,
     linkAction: line.action,
   });
+
+/** The list of paths from a table, or from one column at the level of columns: everywhere its data ends up. */
+export const pathsFromLink = (asset: { id: number; kind: AssetKind }) =>
+  viewLink("/lineage", LINEAGE_FIELDS, { view: "paths", fromId: asset.id, level: asset.kind === "COLUMN" ? "COLUMN" : "TABLE" });
+
+/**
+ * The picture around one end of a path, deep enough to hold it: the first table with that many steps towards the results, or (where
+ * only the end of the data was asked for, `onlyTo`) the last with that many towards the sources. A column at that end has its own
+ * path lit. Both numbers of steps are said even at their default, or the reader's remembered ones would cut the path.
+ */
+export function lineagePictureLink(nodes: ReadonlyArray<{ table: { id: number }; column: { id: number } | null }>, onlyTo: boolean): string {
+  const end = onlyTo ? nodes[nodes.length - 1] : nodes[0];
+  const steps = nodes.length - 1;
+  return viewLink(
+    "/lineage",
+    LINEAGE_FIELDS,
+    { focusId: end.table.id, columnId: end.column?.id ?? null, upstream: onlyTo ? steps : 0, downstream: onlyTo ? 0 : steps },
+    true,
+  );
+}

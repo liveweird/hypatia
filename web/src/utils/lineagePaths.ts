@@ -1,0 +1,90 @@
+// The rows of the list of paths, from an answer of `GET /api/v1/lineage/paths`: what every id of a path names, the facts of its
+// steps and what they add up to. Pure.
+
+import type { LinkTransformation } from "../api/assets";
+import type { LineageColumn, LineagePath, LineagePaths, LineagePathStep, LineageTable } from "../api/lineage";
+import { placeOf } from "./lineageGraph";
+
+/** What one id of a path names: a table, or a column with its table. */
+export type PathEnd = { id: number; table: LineageTable; column: LineageColumn | null };
+
+export type PathStepRow = { from: PathEnd; to: PathEnd; facts: LineagePathStep };
+
+export type PathRow = {
+  key: string;
+  path: LineagePath;
+  nodes: PathEnd[];
+  steps: PathStepRow[];
+  /** What the links of the whole path say happens to the data, in the order met, each once. */
+  transformations: LinkTransformation[];
+  /** A link somewhere on the path does not say. */
+  unstated: boolean;
+  /** The databases the path goes through, in the order met: one that the path comes back to is named again. */
+  databases: string[];
+  /** What lies between the ends: each by its name, or by its whole path where another node of the answer has that name too. */
+  through: string[];
+};
+
+/** `table`, or `table.column`. */
+export const endName = (end: PathEnd) => (end.column ? `${end.table.name}.${end.column.name}` : end.table.name);
+
+/** `database.schema.table`, or `database.schema.table.column`: for sentences and accessible names. */
+export const endPath = (end: PathEnd) => `${placeOf(end.table)}.${endName(end)}`;
+
+function endsOf(answer: LineagePaths): Map<number, PathEnd> {
+  return new Map(
+    answer.tables.flatMap((table): Array<[number, PathEnd]> => [
+      [table.id, { id: table.id, table, column: null }],
+      ...table.columns.map((column): [number, PathEnd] => [column.id, { id: column.id, table, column }]),
+    ]),
+  );
+}
+
+/** The table or column an id of the answer names. */
+export const endOf = (answer: LineagePaths, id: number): PathEnd | undefined => endsOf(answer).get(id);
+
+/** Every table and column of an answer, by its id, as sentences name it. */
+export const endPaths = (answer: LineagePaths): Array<[number, string]> => [...endsOf(answer).values()].map((end) => [end.id, endPath(end)]);
+
+/** The names that more than one node of the answer's paths goes by (a table of one name in two schemas or databases). */
+function sharedNames(answer: LineagePaths, ends: ReadonlyMap<number, PathEnd>): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const id of new Set(answer.paths.flatMap((path) => path.nodeIds))) {
+    const end = ends.get(id);
+    if (!end) continue;
+    const name = endName(end);
+    if (seen.has(name)) shared.add(name);
+    seen.add(name);
+  }
+  return shared;
+}
+
+export function toPathRows(answer: LineagePaths): PathRow[] {
+  const ends = endsOf(answer);
+  const facts = new Map(answer.steps.map((step) => [`${step.fromId}>${step.toId}`, step]));
+  const shared = sharedNames(answer, ends);
+  return answer.paths.flatMap((path) => {
+    const nodes = path.nodeIds.flatMap((id) => ends.get(id) ?? []);
+    const steps = nodes.slice(1).flatMap((to, index) => {
+      const from = nodes[index];
+      const step = facts.get(`${from.id}>${to.id}`);
+      return step ? [{ from, to, facts: step }] : [];
+    });
+    // The contract names every node and every step of a path; one that is not all there is not shown as if it were.
+    if (nodes.length !== path.nodeIds.length || steps.length !== nodes.length - 1) return [];
+    const databases = nodes.filter((node, index) => index === 0 || node.table.databaseId !== nodes[index - 1].table.databaseId);
+    return [
+      {
+        key: path.nodeIds.join(">"),
+        path,
+        nodes,
+        steps,
+        transformations: [...new Set(steps.flatMap((step) => step.facts.transformations))],
+        unstated: steps.some((step) => step.facts.unstated),
+        databases: databases.map((node) => node.table.databaseName),
+        through: nodes.slice(1, -1).map((node) => (shared.has(endName(node)) ? endPath(node) : endName(node))),
+      },
+    ];
+  });
+}

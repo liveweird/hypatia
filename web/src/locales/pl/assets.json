@@ -131,6 +131,7 @@
     "loadFailed": "Nie udało się wczytać zasobu",
     "showInGraph": "Pokaż na grafie",
     "showLineage": "Pokaż pochodzenie",
+    "showPaths": "Dokąd trafiają dane",
     "facts": "Struktura",
     "keys": "Klucze i indeksy",
     "keyColumns": "Kolumny",

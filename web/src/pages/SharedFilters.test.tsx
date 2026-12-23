@@ -12,7 +12,7 @@ import Tables from "./Tables";
 import { asset, ownerEntry, page } from "../test/assetFixtures";
 import { classification, database } from "../test/databaseFixtures";
 import { assetDetail, graph } from "../test/graphFixtures";
-import { shopLineage } from "../test/lineageFixtures";
+import { shopLineage, shopLineagePaths } from "../test/lineageFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 
 vi.mock("@xyflow/react", () => import("../test/reactFlowStub"));
@@ -38,6 +38,7 @@ function serve(extra: MockRoute[] = []) {
     { match: "/api/v1/suggestions/counts", respond: { status: 200, body: { items: [] } } },
     { match: "/api/v1/graph", respond: () => jsonResponse(200, graph()) },
     { match: "/api/v1/lineage", respond: () => jsonResponse(200, shopLineage()) },
+    { match: "/api/v1/lineage/paths", respond: () => jsonResponse(200, shopLineagePaths()) },
     { match: "/api/v1/duplicate-candidates", respond: () => jsonResponse(200, page([])) },
     { match: "/api/v1/search", respond: () => jsonResponse(200, page([])) },
   ]);
@@ -455,6 +456,39 @@ describe("filters in the address", () => {
       await act(() => router.navigate("/lineage?databaseId=2"));
       expect(stored("lineage.filter.databaseId")).toBe("1");
       expect(stored("lineage.upstream")).toBe("5");
+    });
+
+    test("a filter changed on a link that says how far the picture goes leaves the remembered steps, changing them does not", async () => {
+      remember("lineage.upstream", 5);
+      const user = userEvent.setup();
+      const fetchMock = serve();
+      const { router } = renderWithRouter(ROUTES, { entries: ["/lineage?focusId=3&upstream=0&downstream=2&filters=none"] });
+      await waitFor(() => expect(calls(fetchMock, "/api/v1/lineage").at(-1)?.get("upstream")).toBe("0"));
+      await user.click(screen.getByRole("button", { name: /Filters/ }));
+      await user.click(screen.getByRole("combobox", { name: "Database" }));
+      await user.click(await screen.findByRole("option", { name: database().name }));
+      // The filter takes over as ever; how far the link goes is the link's, not the person's.
+      await waitFor(() => expect(stored("lineage.filter.databaseId")).toBe("1"));
+      expect(stored("lineage.upstream")).toBe("5");
+      expect(stored("lineage.downstream")).toBeNull();
+      expect(router.state.location.search).toBe("?databaseId=1&focusId=3&upstream=0&downstream=2");
+      await user.click(screen.getByRole("button", { name: "One step fewer towards the results" }));
+      await waitFor(() => expect(stored("lineage.downstream")).toBe("1"));
+      expect(stored("lineage.upstream")).toBe("5");
+    });
+
+    test("the view, the level and the ends of the lineage screen's list of paths are remembered nowhere", async () => {
+      const user = userEvent.setup();
+      serve();
+      const { router } = renderWithRouter(ROUTES, { entries: ["/lineage"] });
+      await screen.findByRole("heading", { level: 2, name: "Lineage" });
+      await user.click(screen.getByRole("radio", { name: "Paths" }));
+      await user.click(await screen.findByRole("radio", { name: "Columns" }));
+      await waitFor(() => expect(router.state.location.search).toBe("?view=paths&level=COLUMN"));
+      await user.click(screen.getByRole("combobox", { name: "To" }));
+      await user.click(await screen.findByRole("option", { name: invoices.path }));
+      await waitFor(() => expect(router.state.location.search).toBe("?view=paths&level=COLUMN&toId=10"));
+      expect(Object.keys(localStorage).filter((key) => key.startsWith(`${KEY}.lineage.`) && !key.endsWith(".filtersOpen"))).toEqual([]);
     });
 
     test("the graph keeps its focus and its query in the address beside the filters, and an old link still opens", async () => {

@@ -115,6 +115,13 @@ test("the pages of a populated catalog have no WCAG A/AA violations", async ({ p
     await expect(page.locator('.react-flow [data-table="order_totals"]')).toBeVisible();
     await scan(page);
 
+    // The same column's paths as a list, with its row opened.
+    await page.goto(`/lineage?view=paths&level=COLUMN&fromId=${column.id}`);
+    await expect(page.getByRole("table", { name: "Paths" })).toBeVisible();
+    await page.getByRole("button", { name: /^Steps from / }).click();
+    await expect(page.getByRole("link", { name: "Show in the picture" })).toBeVisible();
+    await scan(page);
+
     // The page that Toadie opens: nothing linked yet, then a table linked (an identifier with a slash, which the address carries as %2F).
     const entity = `team/${shop.name}`;
     const address = `/toadie/resource/${encodeURIComponent(entity)}`;

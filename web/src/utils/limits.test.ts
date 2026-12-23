@@ -20,6 +20,7 @@ import {
   SCAN_MAX_SECONDS,
   INTEGRATION_CLIENT_NAME_MAX,
   LINEAGE_MAX_DEPTH,
+  LINEAGE_MAX_PATHS,
   LINK_NOTE_MAX,
   ORIGIN_NOTE_MAX,
   OWNER_CONTACT_MAX,
@@ -103,6 +104,9 @@ const LIMITS: ReadonlyArray<readonly [name: string, web: number, contractPaths: 
     LINEAGE_MAX_DEPTH,
     ["paths./api/v1/lineage.get.parameters.name=upstream.schema.maximum", "paths./api/v1/lineage.get.parameters.name=downstream.schema.maximum"],
   ],
+  ["LINEAGE_MAX_PATHS", LINEAGE_MAX_PATHS, [field("LineagePathsResponse", "paths", "maxItems")]],
+  // A path of the most steps has one node more than it has steps.
+  ["LINEAGE_MAX_DEPTH + 1", LINEAGE_MAX_DEPTH + 1, [field("LineagePath", "nodeIds", "maxItems")]],
 ];
 
 describe("the limits the web checks by hand", () => {
