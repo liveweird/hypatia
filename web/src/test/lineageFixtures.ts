@@ -29,7 +29,19 @@ export function lineageLink(id: number, fromId: number, toId: number, overrides:
 }
 
 export function lineage(overrides: Partial<Lineage> = {}): Lineage {
-  return { focusId: null, tables: [], flows: [], links: [], total: overrides.tables?.length ?? 0, truncated: false, linksTruncated: false, ...overrides };
+  return {
+    focusId: null,
+    tables: [],
+    flows: [],
+    links: [],
+    total: overrides.tables?.length ?? 0,
+    truncated: false,
+    linksTruncated: false,
+    owners: [],
+    classifications: [],
+    classificationsTruncated: false,
+    ...overrides,
+  };
 }
 
 const columnLink = (id: number, fromId: number, fromTableId: number, toId: number, toTableId: number, overrides: Partial<LineageLink> = {}) =>

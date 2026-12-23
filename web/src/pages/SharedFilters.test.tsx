@@ -477,6 +477,18 @@ describe("filters in the address", () => {
       expect(stored("lineage.upstream")).toBe("5");
     });
 
+    test("the colouring of the lineage picture is said by the address and remembered nowhere", async () => {
+      const user = userEvent.setup();
+      const fetchMock = serve();
+      const { router } = renderWithRouter(ROUTES, { entries: ["/lineage"] });
+      await screen.findByRole("heading", { level: 2, name: "Lineage" });
+      await user.click(screen.getByRole("combobox", { name: "Colouring" }));
+      await user.click(await screen.findByRole("option", { name: "Owner" }));
+      await waitFor(() => expect(router.state.location.search).toBe("?colorBy=owner"));
+      expect(Object.keys(localStorage).filter((key) => key.startsWith("hypatia.viewSettings.lineage.") && key.includes("color"))).toEqual([]);
+      expect(calls(fetchMock, "/api/v1/lineage").every((params) => !params.has("colorBy"))).toBe(true);
+    });
+
     test("the view, the level and the ends of the lineage screen's list of paths are remembered nowhere", async () => {
       const user = userEvent.setup();
       serve();

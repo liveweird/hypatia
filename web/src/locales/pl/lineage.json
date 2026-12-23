@@ -62,7 +62,12 @@
     "moreColumns_few": "jeszcze {{count}} kolumny",
     "moreColumns_many": "jeszcze {{count}} kolumn",
     "moreColumns_other": "jeszcze {{count}} kolumny",
-    "fewerColumns": "Pokaż mniej kolumn"
+    "fewerColumns": "Pokaż mniej kolumn",
+    "ownerPlace": "{{owner}} · {{place}}",
+    "carries": "Ma klasyfikację {{name}}",
+    "carriesColumns": "Kolumny z klasyfikacją ({{count}}): {{name}}",
+    "check": "Bez klasyfikacji {{name}}, choć powstaje z danych, które ją mają",
+    "checks": "Kolumny do sprawdzenia: {{count}}"
   },
   "path": {
     "lit": "Podświetlona ścieżka kolumny {{name}}. Kolumny źródłowe: {{up}}, kolumny wynikowe: {{down}}.",
@@ -82,7 +87,8 @@
     "columnHint": "Wybierz kolumnę, aby podświetlić jej ścieżkę.",
     "allColumns": "Pokaż wszystkie jej kolumny na rysunku",
     "focused": "Ta tabela ma już fokus.",
-    "factsFailed": "Nie udało się wczytać właściciela i klasyfikacji"
+    "factsFailed": "Nie udało się wczytać właściciela i klasyfikacji",
+    "notMarked": "Bez klasyfikacji {{name}}"
   },
   "line": {
     "title": "Przepływ z {{from}} do {{to}}",
@@ -95,7 +101,8 @@
     "pair": "{{from}} do {{to}}",
     "back": "Wróć do przepływu",
     "detailsFailed": "Nie udało się wczytać szczegółów tego powiązania",
-    "gone": "Tego powiązania nie ma już w katalogu."
+    "gone": "Tego powiązania nie ma już w katalogu.",
+    "pairCheck": "{{from}} do {{to}}, do sprawdzenia"
   },
   "flows": {
     "title": "Pokazane przepływy ({{count}})",
@@ -172,5 +179,29 @@
     "onlyFrom": "Tylko ścieżki z {{name}}",
     "onlyTo": "Tylko ścieżki do {{name}}",
     "everyWay": "Każda droga między tymi dwoma"
+  },
+  "color": {
+    "label": "Kolorowanie",
+    "none": "Bez kolorowania",
+    "mixed": "Kilka różnych powiązań",
+    "partial": "Liczą się tu tylko wczytane powiązania.",
+    "ownerEntry": "{{name}}, tabele: {{count}}",
+    "otherOwners": "Pozostali właściciele, tabele: {{count}}",
+    "noOwner": "Bez właściciela, tabele: {{count}}",
+    "ownerHint": "Linia ma kolor właściciela tabeli, z której wychodzi. Własny kolor ma {{max}} właścicieli z największą liczbą tabel na tym rysunku.",
+    "classificationCheck": "{{name}}, do sprawdzenia: {{count}}",
+    "nothingClassified": "Nic z tego, co tu widać, nie ma klasyfikacji",
+    "nothingCarries": "Nic z tego, co tu widać, nie ma klasyfikacji {{name}}.",
+    "check": "Do sprawdzenia („!” na linii): kolumna powstaje z oznaczonych danych, a sama nie jest oznaczona",
+    "marksTruncatedTitle": "Za dużo klasyfikacji na jeden rysunek",
+    "marksTruncated": "Jest tu zbyt wiele klasyfikacji, aby pokazać wszystkie, dlatego nie pokazujemy żadnej: przy samej ich części oznaczone kolumny wyglądałyby na nieoznaczone. Wybierz bazę danych w filtrach albo ustaw fokus na tabeli.",
+    "marksTruncatedFocus": "Jest tu zbyt wiele klasyfikacji, aby pokazać wszystkie, dlatego nie pokazujemy żadnej: przy samej ich części oznaczone kolumny wyglądałyby na nieoznaczone. Zmniejsz liczbę kroków."
+  },
+  "checks": {
+    "title": "Wyniki do sprawdzenia ({{count}})",
+    "hint": "Każdy powstaje z kolumny z klasyfikacją {{name}}, a sam tej klasyfikacji nie ma. To może być w porządku: sprawdź to i w razie potrzeby oznacz wynik na jego stronie. Kolumna ma klasyfikację, gdy ma ją sama, jej tabela, schemat albo baza danych. Sprawdzamy po jednym powiązaniu między dwiema kolumnami; wyniku, który jest tylko agregacją, nie ma na liście, a przepływu bez wskazanych kolumn nie sprawdzamy.",
+    "none": "Wśród widocznych tu powiązań między kolumnami nie ma nic do sprawdzenia. Przepływów bez wskazanych kolumn nie sprawdzamy, a wyniki, które są tylko agregacją, pomijamy.",
+    "pair": "Kolumna {{from}} ma klasyfikację {{name}}, a powstająca z niej kolumna {{to}} jej nie ma. Sprawdź, czy też powinna ją mieć.",
+    "open": "Otwórz {{name}}"
   }
 }

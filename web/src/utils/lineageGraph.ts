@@ -4,8 +4,9 @@
 import type { Edge, Node } from "@xyflow/react";
 import { MarkerType, Position } from "@xyflow/react";
 import type { Lineage, LineageColumn, LineageLink, LineageTable } from "../api/lineage";
-import { framesAround, LINK_STYLE, type GraphFrame } from "./catalogGraph";
+import { framesAround, type GraphFrame } from "./catalogGraph";
 import { isVirtualized, layoutOptions, type GraphPositions, type LayoutRequest } from "./graphLayout";
+import { columnMark, lineColouring, nodeColouring, type Colouring, type NodeColouring } from "./lineageColours";
 
 export const LINEAGE_NODE_WIDTH = 260;
 export const LINEAGE_HEADER_HEIGHT = 56;
@@ -323,7 +324,7 @@ export type LineageNodeData = {
   table: LineageTable;
   height: number;
   handles: LineageHandle[];
-  rows: { column: LineageColumn; lit: boolean; picked: boolean }[];
+  rows: { column: LineageColumn; lit: boolean; picked: boolean; mark: ReturnType<typeof columnMark> }[];
   toggle: "more" | "fewer" | null;
   /** How many columns the "more" row stands for. */
   hiddenColumns: number;
@@ -337,7 +338,7 @@ export type LineageNodeData = {
   focused: boolean;
   hiddenSources: number;
   hiddenResults: number;
-};
+} & NodeColouring;
 export type LineageFlowNode = Node<LineageNodeData, "table">;
 
 export type LineageView = {
@@ -345,6 +346,7 @@ export type LineageView = {
   path: ColumnPath | null;
   /** What the panel is about: its table is outlined, its lines are drawn heavier. */
   selection: LineageSelection | null;
+  colouring: Colouring;
 };
 
 /** Whether the answer still has what a selection stands for. */
@@ -359,7 +361,7 @@ export function toLineageNodes(model: LineageModel, positions: GraphPositions, v
   const virtualized = isVirtualized(model.tables.size);
   const sources = neighbours(model, "upstream");
   const results = neighbours(model, "downstream");
-  const { expanded, path, selection } = view;
+  const { expanded, path, selection, colouring } = view;
   return [...model.tables.values()].map((table) => {
     const shape = shapeOf(model, table, expanded);
     const handles = handlesOf(model, table, expanded);
@@ -370,7 +372,12 @@ export function toLineageNodes(model: LineageModel, positions: GraphPositions, v
       table,
       height: shape.height,
       handles,
-      rows: shape.columns.map((column) => ({ column, lit: lit(column), picked: path?.columnId === column.id })),
+      rows: shape.columns.map((column) => ({
+        column,
+        lit: lit(column),
+        picked: path?.columnId === column.id,
+        mark: columnMark(colouring, column.id),
+      })),
       toggle: shape.toggle,
       hiddenColumns: table.columns.length - shape.columns.length,
       restLit: table.columns.some((column) => !drawn.has(column.id) && lit(column)),
@@ -380,6 +387,7 @@ export function toLineageNodes(model: LineageModel, positions: GraphPositions, v
       focused: model.lineage.focusId === table.id,
       hiddenSources: hiddenBeside(table, "upstream", sources),
       hiddenResults: hiddenBeside(table, "downstream", results),
+      ...nodeColouring(colouring, table),
     };
     return {
       id: String(table.id),
@@ -519,13 +527,14 @@ function isChosen(selection: LineageSelection | null, flow: Flow, line: Line): b
 }
 
 export function toLineageEdges(model: LineageModel, positions: GraphPositions, view: LineageView): Edge<LineageEdgeData>[] {
-  const look = LINK_STYLE.DERIVED_FROM;
-  const { expanded, path, selection } = view;
+  const { expanded, path, selection, colouring } = view;
   return [...model.flows.values()].flatMap((flow) =>
     linesOf(model, flow, expanded).map((line) => {
       const lit = path === null ? null : line.pairs.some((pair) => path.pairs.has(pair.id));
       const chosen = isChosen(selection, flow, line);
       const { width, opacity, className, zIndex, arrow } = lineLook(lit, chosen);
+      // Weight and opacity say what is chosen and lit; the colouring says the rest.
+      const worn = lineColouring(colouring, flow, line);
       return {
         id: line.id,
         type: "link",
@@ -533,12 +542,12 @@ export function toLineageEdges(model: LineageModel, positions: GraphPositions, v
         target: String(line.toId),
         sourceHandle: line.sourceHandle,
         targetHandle: line.targetHandle,
-        label: line.label,
+        label: worn.label,
         labelStyle: { fill: "var(--mantine-color-text)", fontSize: 11, ...(chosen ? { fontWeight: 700 } : {}) },
         labelBgStyle: { fill: "var(--mantine-color-body)" },
-        style: { stroke: look.stroke, strokeWidth: width, strokeDasharray: look.dash, opacity },
-        markerEnd: { type: MarkerType.ArrowClosed, color: look.stroke, width: arrow, height: arrow },
-        className,
+        style: { stroke: worn.stroke, strokeWidth: width, strokeDasharray: worn.dash, opacity },
+        markerEnd: { type: MarkerType.ArrowClosed, color: worn.stroke, width: arrow, height: arrow },
+        className: [className, worn.className].filter(Boolean).join(" "),
         zIndex,
         focusable: false,
         data: { line: line.select, overY: overYOf(model, line, positions) },

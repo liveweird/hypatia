@@ -1,9 +1,11 @@
 import { memo, useContext, useId, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { VisuallyHidden } from "@mantine/core";
-import { IconFocus2 } from "@tabler/icons-react";
+import { IconAlertTriangle, IconFocus2, IconTag, type Icon } from "@tabler/icons-react";
 import { Handle, type NodeProps } from "@xyflow/react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { LineageActionsContext } from "../utils/lineageActions";
+import { MARK_STROKE, markStroke } from "../utils/lineageColours";
 import {
   LINEAGE_HEADER_HEIGHT,
   LINEAGE_NODE_WIDTH,
@@ -57,12 +59,63 @@ function HiddenMark({ count, side, label }: { count: number; side: "left" | "rig
   );
 }
 
+/** A tag or a triangle, with a number where it stands for several columns. The words for it are beside it, hidden. */
+function Mark({ icon: Shape, color, title, count }: { icon: Icon; color: string; title: string; count?: number }) {
+  return (
+    <span aria-hidden="true" title={title} style={{ display: "inline-flex", alignItems: "center", gap: 2, flexShrink: 0, color, fontWeight: 600 }}>
+      <Shape size={12} />
+      {count}
+    </span>
+  );
+}
+
+const TAG = { icon: IconTag, color: MARK_STROKE };
+/** Orange is the app's soft finding. */
+const WARNING = { icon: IconAlertTriangle, color: markStroke("orange") };
+
+/** The sign at the end of the row of a column, and what it means. */
+function RowMark({ mark, name }: { mark: "carries" | "check"; name: string }) {
+  const { t } = useTranslation();
+  const words = t(mark === "check" ? "lineage.node.check" : "lineage.node.carries", { name });
+  return (
+    <>
+      <Mark {...(mark === "check" ? WARNING : TAG)} title={words} />{" "}
+      <VisuallyHidden component="span">{words}</VisuallyHidden>
+    </>
+  );
+}
+
+/** What the header of a box says of the classification drawn: each sign with its words. */
+function headerMarks(marked: NonNullable<LineageNodeData["marked"]>, t: TFunction) {
+  const { name, carries, carrying, checks } = marked;
+  const marks: { sign: typeof TAG; words: string; count?: number }[] = [];
+  if (carries) marks.push({ sign: TAG, words: t("lineage.node.carries", { name }) });
+  else if (carrying > 0) marks.push({ sign: TAG, words: t("lineage.node.carriesColumns", { name, count: carrying }), count: carrying });
+  if (checks > 0) marks.push({ sign: WARNING, words: t("lineage.node.checks", { count: checks }), count: checks });
+  return marks;
+}
+
+/** The mark of a whole box: a result to check says more than what it carries. */
+function boxMark(marked: LineageNodeData["marked"]): "check" | "carries" | undefined {
+  if (!marked) return undefined;
+  if (marked.checks > 0) return "check";
+  return marked.carries || marked.carrying > 0 ? "carries" : undefined;
+}
+
 function RowButton({
   children,
   onClick,
   style,
   ...props
-}: { children: ReactNode; onClick: () => void; style: CSSProperties; title?: string; "aria-pressed"?: boolean; "data-path"?: string }) {
+}: {
+  children: ReactNode;
+  onClick: () => void;
+  style: CSSProperties;
+  title?: string;
+  "aria-pressed"?: boolean;
+  "data-path"?: string;
+  "data-mark"?: string;
+}) {
   const click = (event: MouseEvent) => {
     event.stopPropagation();
     onClick();
@@ -83,13 +136,17 @@ function LineageTableNode({ data }: NodeProps<LineageFlowNode>) {
   const { t } = useTranslation();
   const actions = useContext(LineageActionsContext);
   const focusId = useId();
-  const { table, path, selected, focused } = data;
-  const place = placeOf(table);
+  const { table, path, selected, focused, owner, marked } = data;
+  // Coloured by owner, the owner is written on the box: never colour alone.
+  const place = owner ? t("lineage.node.ownerPlace", { owner: owner.name ?? t("assets.owner.none"), place: placeOf(table) }) : placeOf(table);
   const offPath = path === "off";
+  const marks = marked ? headerMarks(marked, t) : [];
   return (
     <div
       data-table={table.name}
       data-path={path}
+      data-owner={owner ? (owner.key ?? "") : undefined}
+      data-mark={boxMark(marked)}
       style={{
         width: LINEAGE_NODE_WIDTH,
         height: data.height,
@@ -135,6 +192,10 @@ function LineageTableNode({ data }: NodeProps<LineageFlowNode>) {
             flexDirection: "column",
             justifyContent: "center",
             gap: 2,
+            // The band takes no room, as the path's accent takes none; rounded with the box it lies on.
+            ...(owner?.stroke
+              ? { boxShadow: `inset 0 4px 0 ${owner.stroke}`, borderRadius: "var(--mantine-radius-md) var(--mantine-radius-md) 0 0" }
+              : {}),
           }}
         >
           <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
@@ -144,11 +205,18 @@ function LineageTableNode({ data }: NodeProps<LineageFlowNode>) {
             </span>
             {focused && <IconFocus2 size={14} aria-hidden="true" style={{ flexShrink: 0 }} />}
           </span>{" "}
-          <span style={{ ...truncate, fontSize: "var(--mantine-font-size-xs)", color: MUTED }} title={place}>
-            {place}
+          <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, fontSize: "var(--mantine-font-size-xs)" }}>
+            <span style={{ ...truncate, flex: 1, color: MUTED }} title={place}>
+              {place}
+            </span>
+            {marks.map(({ sign, words, count }) => (
+              <Mark key={words} {...sign} title={words} count={count} />
+            ))}
           </span>{" "}
           {/* The header is named by what it shows, followed by this. */}
-          <VisuallyHidden component="span">{t("lineage.node.counts", { sources: table.derivedFrom, results: table.feeds })}</VisuallyHidden>
+          <VisuallyHidden component="span">
+            {[t("lineage.node.counts", { sources: table.derivedFrom, results: table.feeds }), ...marks.map(({ words }) => `${words}.`)].join(" ")}
+          </VisuallyHidden>
         </div>
         {focused && (
           <VisuallyHidden id={focusId}>{t("graph.node.focused")}</VisuallyHidden>
@@ -156,17 +224,19 @@ function LineageTableNode({ data }: NodeProps<LineageFlowNode>) {
         <HiddenMark count={data.hiddenSources} side="left" label={t("lineage.node.moreSources", { count: data.hiddenSources })} />
         <HiddenMark count={data.hiddenResults} side="right" label={t("lineage.node.moreResults", { count: data.hiddenResults })} />
       </div>
-      {data.rows.map(({ column, lit, picked }) => (
+      {data.rows.map(({ column, lit, picked, mark }) => (
         <RowButton
           key={column.id}
           onClick={() => actions.onPickColumn(column.id)}
           aria-pressed={picked}
           data-path={lit ? "on" : path === "none" ? "none" : "off"}
+          data-mark={mark ?? undefined}
           title={column.dataType ? `${column.name}: ${column.dataType}` : column.name}
           style={{ ...pathStyle(path, lit), ...(picked ? { background: "var(--mantine-primary-color-light)" } : {}) }}
         >
           <span style={{ ...truncate, flex: 1 }}>{column.name}</span>{" "}
-          <span style={{ ...truncate, maxWidth: "45%", color: MUTED, fontWeight: 400 }}>{column.dataType}</span>
+          <span style={{ ...truncate, maxWidth: "45%", color: MUTED, fontWeight: 400 }}>{column.dataType}</span>{" "}
+          {mark && marked && <RowMark mark={mark} name={marked.name} />}
         </RowButton>
       ))}
       {data.toggle && (

@@ -1,12 +1,13 @@
-import { useEffect, useRef, type ReactNode } from "react";
-import { Alert, Button, CloseButton, Divider, Group, Paper, Stack, Text } from "@mantine/core";
-import { IconFocus2 } from "@tabler/icons-react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
+import { Alert, Anchor, Button, CloseButton, Divider, Group, Paper, Stack, Text } from "@mantine/core";
+import { IconAlertTriangle, IconFocus2 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import { getAsset, getLink } from "../api/assets";
 import { ApiError } from "../api/http";
 import type { LineageLink, LineageTable } from "../api/lineage";
+import { markStroke, type ClassificationMarks } from "../utils/lineageColours";
 import {
   columnLabel,
   LINEAGE_ROWS,
@@ -96,7 +97,63 @@ type TableActions = {
   onFocus: () => void;
 };
 
-function TableDetails({ model, table, actions }: { model: LineageModel; table: LineageTable; actions: TableActions }) {
+/** What the panel of a table says of a column beside its button, with a classification drawn. */
+function columnWords(marks: ClassificationMarks, columnId: number) {
+  if (marks.checkedColumns.has(columnId)) return "lineage.node.check";
+  return marks.carriesColumn(columnId) ? "lineage.node.carries" : "lineage.panel.notMarked";
+}
+
+/** The columns of a table to pick from; with a classification drawn, one to a line and each said to carry it or not. */
+function PanelColumns({ table, marks, actions }: { table: LineageTable; marks: ClassificationMarks | null; actions: TableActions }) {
+  const { t } = useTranslation();
+  const id = useId();
+  const name = marks?.classification?.name;
+  const buttons = table.columns.map((column) => {
+    const picked = actions.pickedColumn === column.id;
+    const said = `${id}-${column.id}`;
+    const button = (
+      <Button
+        key={column.id}
+        size="compact-xs"
+        variant={picked ? "filled" : "default"}
+        aria-pressed={picked}
+        aria-describedby={name === undefined ? undefined : said}
+        onClick={() => actions.onPickColumn(column.id)}
+        styles={{ label: { textTransform: "none" } }}
+      >
+        {column.name} {column.dataType && <Text component="span" size="xs" ml={6} inherit>{column.dataType}</Text>}
+      </Button>
+    );
+    if (name === undefined || !marks) return button;
+    return (
+      <Group key={column.id} gap={6}>
+        {button}
+        <Text size="xs" id={said} style={WRAP}>
+          {t(columnWords(marks, column.id), { name })}
+        </Text>
+      </Group>
+    );
+  });
+  return name === undefined ? (
+    <Group gap={4}>{buttons}</Group>
+  ) : (
+    <Stack gap={4} align="flex-start">
+      {buttons}
+    </Stack>
+  );
+}
+
+function TableDetails({
+  model,
+  table,
+  marks,
+  actions,
+}: {
+  model: LineageModel;
+  table: LineageTable;
+  marks: ClassificationMarks | null;
+  actions: TableActions;
+}) {
   const { t } = useTranslation();
   const detail = useQuery({ queryKey: ["assets", "detail", table.id], queryFn: () => getAsset(table.id) });
   const asset = detail.data?.asset;
@@ -131,23 +188,7 @@ function TableDetails({ model, table, actions }: { model: LineageModel; table: L
           <Text size="xs" c="dimmed">
             {t("lineage.panel.columnHint")}
           </Text>
-          <Group gap={4}>
-            {table.columns.map((column) => {
-              const picked = actions.pickedColumn === column.id;
-              return (
-                <Button
-                  key={column.id}
-                  size="compact-xs"
-                  variant={picked ? "filled" : "default"}
-                  aria-pressed={picked}
-                  onClick={() => actions.onPickColumn(column.id)}
-                  styles={{ label: { textTransform: "none" } }}
-                >
-                  {column.name} {column.dataType && <Text component="span" size="xs" ml={6} inherit>{column.dataType}</Text>}
-                </Button>
-              );
-            })}
-          </Group>
+          <PanelColumns table={table} marks={marks} actions={actions} />
           {model.detail && table.columns.length > LINEAGE_ROWS && (
             <Button size="compact-xs" variant="default" onClick={actions.onToggleRows}>
               {t(actions.expanded ? "lineage.node.fewerColumns" : "lineage.panel.allColumns")}
@@ -182,13 +223,32 @@ function TableDetails({ model, table, actions }: { model: LineageModel; table: L
   );
 }
 
+/** A pair of a flow as a button; one that is to check says so in its words. */
+function PairButton({ from, to, toCheck, onClick }: { from: string; to: string; toCheck: boolean; onClick: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Button
+      size="compact-xs"
+      variant="default"
+      leftSection={toCheck ? <IconAlertTriangle size={12} aria-hidden="true" style={{ color: markStroke("orange") }} /> : undefined}
+      // The words wrap in the narrow panel; they are never cut.
+      styles={{ root: { height: "auto", maxWidth: "100%" }, label: { whiteSpace: "normal", textAlign: "left", ...WRAP } }}
+      onClick={onClick}
+    >
+      {t(toCheck ? "lineage.line.pairCheck" : "lineage.line.pair", { from, to })}
+    </Button>
+  );
+}
+
 function FlowDetails({
   model,
   flow,
+  marks,
   onSelect,
 }: {
   model: LineageModel;
   flow: Flow;
+  marks: ClassificationMarks | null;
   onSelect: (selection: LineageSelection) => void;
 }) {
   const { t } = useTranslation();
@@ -210,9 +270,13 @@ function FlowDetails({
           </Text>
           <Stack gap={4} align="flex-start">
             {flow.pairs.map((pair) => (
-              <Button key={pair.id} size="compact-xs" variant="default" onClick={() => onSelect({ kind: "pair", flow: flow.id, pair: pair.id })}>
-                {t("lineage.line.pair", { from: columnName(pair.fromId), to: columnName(pair.toId) })}
-              </Button>
+              <PairButton
+                key={pair.id}
+                from={columnName(pair.fromId)}
+                to={columnName(pair.toId)}
+                toCheck={marks?.checkedPairs.has(pair.id) === true}
+                onClick={() => onSelect({ kind: "pair", flow: flow.id, pair: pair.id })}
+              />
             ))}
           </Stack>
           {!flow.complete && (
@@ -225,6 +289,48 @@ function FlowDetails({
           )}
         </Stack>
       )}
+    </Stack>
+  );
+}
+
+/**
+ * One column feeding another: its links, and above them, where the result is one to check, the warning with the way to the page
+ * of the result, where a person marks it. Nothing is marked from here.
+ */
+function PairDetails({
+  pair,
+  from,
+  to,
+  marks,
+  onBack,
+}: {
+  pair: ColumnPair;
+  from: string;
+  to: string;
+  marks: ClassificationMarks | null;
+  onBack: () => void;
+}) {
+  const { t } = useTranslation();
+  const name = marks?.checkedPairs.has(pair.id) ? marks.classification?.name : undefined;
+  return (
+    <Stack gap="xs" align="flex-start">
+      {name !== undefined && (
+        <>
+          <Group gap={6} wrap="nowrap" align="flex-start">
+            <IconAlertTriangle size={14} aria-hidden="true" style={{ color: markStroke("orange"), flexShrink: 0 }} />
+            <Text size="xs" style={WRAP}>
+              {t("lineage.checks.pair", { from, to, name })}
+            </Text>
+          </Group>
+          <Anchor component={RouterLink} to={`/assets/${pair.toId}`} size="xs" style={WRAP}>
+            {t("lineage.checks.open", { name: to })}
+          </Anchor>
+        </>
+      )}
+      <Links links={pair.links} />
+      <Button size="compact-xs" variant="default" onClick={onBack}>
+        {t("lineage.line.back")}
+      </Button>
     </Stack>
   );
 }
@@ -253,6 +359,7 @@ export default function LineagePanel({
   labels,
   selection,
   floating,
+  marks,
   onSelect,
   onClose,
   actions,
@@ -262,6 +369,8 @@ export default function LineagePanel({
   selection: LineageSelection;
   /** Over the canvas; false where there is no canvas to float over. */
   floating: boolean;
+  /** The classification the picture is coloured by; null without one. */
+  marks: ClassificationMarks | null;
   onSelect: (selection: LineageSelection) => void;
   onClose: () => void;
   actions: TableActions;
@@ -280,16 +389,17 @@ export default function LineagePanel({
   const title =
     content.kind === "table" ? content.table.name : t("lineage.line.title", { from: content.from, to: content.to });
   let body: ReactNode;
-  if (content.kind === "table") body = <TableDetails model={model} table={content.table} actions={actions} />;
-  else if (content.kind === "flow") body = <FlowDetails model={model} flow={content.flow} onSelect={onSelect} />;
+  if (content.kind === "table") body = <TableDetails model={model} table={content.table} marks={marks} actions={actions} />;
+  else if (content.kind === "flow") body = <FlowDetails model={model} flow={content.flow} marks={marks} onSelect={onSelect} />;
   else {
     body = (
-      <Stack gap="xs" align="flex-start">
-        <Links links={content.pair.links} />
-        <Button size="compact-xs" variant="default" onClick={() => onSelect({ kind: "flow", flow: content.flow.id })}>
-          {t("lineage.line.back")}
-        </Button>
-      </Stack>
+      <PairDetails
+        pair={content.pair}
+        from={content.from}
+        to={content.to}
+        marks={marks}
+        onBack={() => onSelect({ kind: "flow", flow: content.flow.id })}
+      />
     );
   }
   return (

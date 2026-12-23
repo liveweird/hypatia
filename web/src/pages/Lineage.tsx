@@ -9,11 +9,12 @@ import { getLineage, type LineageParams } from "../api/lineage";
 import EmptyState from "../components/EmptyState";
 import FilterPanel from "../components/FilterPanel";
 import LineageCanvas from "../components/LineageCanvas";
+import LineageChecks from "../components/LineageChecks";
+import LineageColouring from "../components/LineageColouring";
 import LineageEndpoints from "../components/LineageEndpoints";
 import LineageFlowList from "../components/LineageFlowList";
 import LineagePanel from "../components/LineagePanel";
 import LineagePaths from "../components/LineagePaths";
-import LinkLineSample from "../components/LinkLineSample";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import ReasonTooltip from "../components/ReasonTooltip";
@@ -24,6 +25,7 @@ import { useReturnFocus } from "../hooks/useReturnFocus";
 import { useViewFilters } from "../hooks/useViewFilters";
 import { LINEAGE_FIELDS } from "../utils/filterFields";
 import type { LineageActions } from "../utils/lineageActions";
+import { colouringOf } from "../utils/lineageColours";
 import { LINEAGE_MAX_DEPTH } from "../utils/limits";
 import {
   columnLabel,
@@ -321,6 +323,15 @@ function LineageBody({
         </Box>
       </Flex>
       <LineageFlowList model={model} labels={labels} onSelect={(flow) => onSelect({ kind: "flow", flow })} />
+      {view.colouring.marks?.classification && (
+        <LineageChecks
+          model={model}
+          labels={labels}
+          marks={view.colouring.marks}
+          name={view.colouring.marks.classification.name}
+          onSelect={onSelect}
+        />
+      )}
     </Stack>
   );
 }
@@ -423,6 +434,10 @@ export default function Lineage() {
   const model = useMemo(() => (data ? toLineageModel(data) : null), [data]);
   const labels = useMemo(() => (model ? tableLabels(model) : new Map<number, string>()), [model]);
   const path = useMemo(() => (model && columnId !== null ? columnPath(model, columnId) : null), [model, columnId]);
+  // What the legend describes: the answer on screen, and none where it is not shown.
+  const shown = lineage.isError ? null : model;
+  const { colorBy, colorClassification } = view;
+  const colouring = useMemo(() => colouringOf(shown, colorBy, colorClassification), [shown, colorBy, colorClassification]);
 
   const { databases } = useDatabaseSchemaOptions(databaseId);
   // A database that the catalog no longer has, remembered or from an address, is no filter: nobody could see or undo it.
@@ -477,7 +492,7 @@ export default function Lineage() {
           focusOn(tableId);
         }}
         onSelect={select}
-        view={{ expanded, path, selection }}
+        view={{ expanded, path, selection, colouring }}
         actions={{
           onSelectTable: (tableId) => select({ kind: "table", tableId }),
           onPickColumn: pickColumn,
@@ -490,6 +505,7 @@ export default function Lineage() {
               labels={labels}
               selection={selection}
               floating={floating}
+              marks={colouring.marks}
               onSelect={select}
               onClose={close}
               actions={{
@@ -560,10 +576,12 @@ export default function Lineage() {
                 <Steps side="downstream" steps={downstream} done={done("downstream")} onChange={(steps) => setSteps("downstream", steps)} />
               </>
             )}
-            <Group gap={6} wrap="nowrap">
-              <LinkLineSample kind="DERIVED_FROM" />
-              <Text size="xs">{t("lineage.legend")}</Text>
-            </Group>
+            {/* Both parameters at once, so the address always says what is shown. */}
+            <LineageColouring
+              model={shown}
+              colouring={colouring}
+              onChange={(by, key) => set({ colorBy: by, colorClassification: key })}
+            />
           </Group>
 
           <LineageAlerts model={model} error={lineage.error} focused={focusId !== undefined} onClearFocus={clearFocus} />

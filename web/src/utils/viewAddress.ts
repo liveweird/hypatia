@@ -9,6 +9,7 @@
 
 import { FILTER_TEXT_MAX_LENGTH } from "../hooks/useStoredState";
 import { CLASSIFICATION_KEY_MAX, FILTER_LIST_MAX_ITEMS } from "./limits";
+import { REGISTRY_KEY_PATTERN } from "./registryKey";
 
 /** The parameter that says "this view has no filters", for a link that must open unfiltered where somebody remembers some. */
 const NO_FILTERS_PARAM = "filters";
@@ -227,6 +228,28 @@ export function flagField(param: string, stored: string | null) {
 
 /** A key of a classification or an owner, as long as the contract says (`maxLength`; both are 63). */
 export const isKey = (value: unknown): value is string => typeof value === "string" && value !== "" && value.length <= CLASSIFICATION_KEY_MAX;
+
+/**
+ * The key of a registry entry that is the view's own state (the classification the lineage is coloured by): one value that is a
+ * key, or none. Not remembered and no parameter of a request. Only a key's own characters get this far, so only they reach the
+ * screen; whether the catalog has such an entry is not judged here.
+ */
+export function keyField(param: string) {
+  const isRegistryKey = (value: unknown): value is string => isKey(value) && REGISTRY_KEY_PATTERN.test(value);
+  return defineField<string | null>({
+    params: [param],
+    stored: null,
+    initial: null,
+    valid: (v) => v === null || isRegistryKey(v),
+    decode: (address) => {
+      const text = one(address, param);
+      if (text === undefined || text === INVALID) return text;
+      return isRegistryKey(text) ? text : INVALID;
+    },
+    encode: (value) => (value === null ? [] : [[param, value]]),
+    filter: false,
+  });
+}
 
 /**
  * A switch of the view that is not a filter (the graph's suggested links): remembered, in the address like the level and the depth

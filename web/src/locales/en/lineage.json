@@ -60,7 +60,12 @@
     "columnCount": "Columns in lineage: {{count}}",
     "moreColumns_one": "{{count}} more column",
     "moreColumns_other": "{{count}} more columns",
-    "fewerColumns": "Show fewer columns"
+    "fewerColumns": "Show fewer columns",
+    "ownerPlace": "{{owner}} · {{place}}",
+    "carries": "Marked {{name}}",
+    "carriesColumns": "Columns marked ({{count}}): {{name}}",
+    "check": "Not marked {{name}}, though made from data that is",
+    "checks": "Columns to check: {{count}}"
   },
   "path": {
     "lit": "The path of {{name}} is lit. Source columns: {{up}}, result columns: {{down}}.",
@@ -80,7 +85,8 @@
     "columnHint": "Choose a column to light up its path.",
     "allColumns": "Show all its columns in the picture",
     "focused": "This table is already in focus.",
-    "factsFailed": "Owner and classifications could not be loaded"
+    "factsFailed": "Owner and classifications could not be loaded",
+    "notMarked": "Not marked {{name}}"
   },
   "line": {
     "title": "Flow from {{from}} to {{to}}",
@@ -93,7 +99,8 @@
     "pair": "{{from}} to {{to}}",
     "back": "Back to the flow",
     "detailsFailed": "The details of this link could not be loaded",
-    "gone": "This link is no longer in the catalog."
+    "gone": "This link is no longer in the catalog.",
+    "pairCheck": "{{from}} to {{to}}, to check"
   },
   "flows": {
     "title": "Flows shown ({{count}})",
@@ -170,5 +177,29 @@
     "onlyFrom": "Only paths from {{name}}",
     "onlyTo": "Only paths into {{name}}",
     "everyWay": "Every way between these two"
+  },
+  "color": {
+    "label": "Colouring",
+    "none": "No colouring",
+    "mixed": "Several links that differ",
+    "partial": "Only the links that were loaded count here.",
+    "ownerEntry": "{{name}}, tables: {{count}}",
+    "otherOwners": "Other owners, tables: {{count}}",
+    "noOwner": "No owner, tables: {{count}}",
+    "ownerHint": "A line has the colour of the owner of the table it leaves. The {{max}} owners with the most tables in this picture have a colour of their own.",
+    "classificationCheck": "{{name}}, to check: {{count}}",
+    "nothingClassified": "Nothing shown here carries a classification",
+    "nothingCarries": "Nothing shown here carries {{name}}.",
+    "check": "To check (\"!\" on a line): made from marked data, not marked itself",
+    "marksTruncatedTitle": "Too many classifications for one picture",
+    "marksTruncated": "Too much is classified here to draw it all, so no classification is drawn: with only a part, marked columns would look unmarked. Choose a database in the filters, or focus on a table.",
+    "marksTruncatedFocus": "Too much is classified here to draw it all, so no classification is drawn: with only a part, marked columns would look unmarked. Take fewer steps."
+  },
+  "checks": {
+    "title": "Results to check ({{count}})",
+    "hint": "Each is made from a column marked {{name}} and is not marked itself. That may be right: check it, and mark the result on its page where it should be. A column counts as marked when it, its table, its schema or its database is. One link between two columns is checked at a time; a result that is only aggregated is not listed, and a flow that names no columns is not checked.",
+    "none": "Nothing to check among the links between columns shown here. A flow that names no columns is not checked, and a result that is only aggregated is left out.",
+    "pair": "{{from}} is marked {{name}} and {{to}}, which is made from it, is not. Check whether {{to}} should be marked too.",
+    "open": "Open {{name}}"
   }
 }

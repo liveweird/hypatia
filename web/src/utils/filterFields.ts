@@ -7,6 +7,7 @@ import { DATA_ORIGINS, LINK_KINDS, TABLE_TYPES, type DataOrigin, type LinkKind, 
 import { GRAPH_DEPTHS, GRAPH_LEVELS } from "../api/graph";
 import { MAX_QUERY_LENGTH } from "../api/queries";
 import { LINEAGE_MAX_DEPTH } from "./limits";
+import { COLOURINGS } from "./colourings";
 import { TOADIE_LINK_FILTERS, type ToadieLinkFilter } from "../api/toadie";
 import {
   SUGGESTED_LINK_ACTIONS,
@@ -26,6 +27,7 @@ import {
   INVALID,
   isKey,
   isRemembered,
+  keyField,
   listField,
   numberChoiceField,
   pinField,
@@ -175,8 +177,8 @@ export const GRAPH_FIELDS = {
 const LINEAGE_DEPTHS: ReadonlyArray<number> = Array.from({ length: LINEAGE_MAX_DEPTH + 1 }, (_, steps) => steps);
 
 /**
- * The Lineage page. The database is its one filter; the focus, the steps and the picked column of the picture, which of the two
- * views is shown, and the level and the two ends of the list of paths are the view's own state.
+ * The Lineage page. The database is its one filter; the focus, the steps, the picked column and the colouring of the picture,
+ * which of the two views is shown, and the level and the two ends of the list of paths are the view's own state.
  */
 export const LINEAGE_FIELDS = {
   databaseId: idField("databaseId", "filter.databaseId"),
@@ -186,12 +188,16 @@ export const LINEAGE_FIELDS = {
   // Remembered when the person steps, not when a filter change takes over a link: "Show in the picture" says 0 on one side.
   upstream: { ...numberChoiceField("upstream", "upstream", LINEAGE_DEPTHS, 3), ownChangeOnly: true },
   downstream: { ...numberChoiceField("downstream", "downstream", LINEAGE_DEPTHS, 3), ownChangeOnly: true },
-  // None of the four is remembered, so the screen opens with the picture and a link says exactly what it shows. Not `explicit`:
+  // None of what follows is remembered, so the screen opens with the picture and a link says exactly what it shows. Not `explicit`:
   // with nothing remembered, a default left out is the default for every reader.
   view: { ...viewChoiceField("view", null, ["picture", "paths"], "picture"), explicit: false },
   level: { ...viewChoiceField("level", null, ["TABLE", "COLUMN"], "TABLE"), explicit: false },
   fromId: idField("fromId", null, { filter: false }),
   toId: idField("toId", null, { filter: false }),
+  // What colours the picture. The browser's own: never a parameter of the request.
+  colorBy: { ...viewChoiceField("colorBy", null, COLOURINGS, "none"), explicit: false },
+  // The classification it follows. Not `classification`, which is the list filter of other pages.
+  colorClassification: keyField("colorClassification"),
 };
 
 /** The explorer's search is not remembered. */

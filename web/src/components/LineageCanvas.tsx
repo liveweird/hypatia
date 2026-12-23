@@ -7,6 +7,7 @@ import { useGraphLayoutWorker } from "../hooks/useGraphLayoutWorker";
 import { pictureBounds } from "../utils/catalogGraph";
 import { GRAPH_MIN_ZOOM, isVirtualized, LARGE_GRAPH_NODES } from "../utils/graphLayout";
 import { LineageActionsContext, type LineageActions } from "../utils/lineageActions";
+import { colouringOf, MARK_VARIABLE, markStroke } from "../utils/lineageColours";
 import {
   lineageFrames,
   toLineageEdges,
@@ -75,14 +76,18 @@ export default function LineageCanvas({
   const [flow, setFlow] = useState<ReactFlowInstance<LineageFlowNode> | null>(null);
 
   const drawn = layout.result;
-  // The sizes are those the positions were computed for; what is lit and chosen is what it is now.
+  // The colouring of the picture that is drawn, which for the time of a layout is that of the answer before.
+  const { by, key } = view.colouring;
+  const colouring = useMemo(() => colouringOf(drawn?.source.model ?? null, by, key), [drawn, by, key]);
+  const marked = colouring.marks?.classification;
+  // The sizes are those the positions were computed for; what is lit, chosen and coloured is what it is now.
   const nodes = useMemo(
-    () => (drawn ? toLineageNodes(drawn.source.model, drawn.positions, { expanded: drawn.source.expanded, path, selection }) : []),
-    [drawn, path, selection],
+    () => (drawn ? toLineageNodes(drawn.source.model, drawn.positions, { expanded: drawn.source.expanded, path, selection, colouring }) : []),
+    [drawn, path, selection, colouring],
   );
   const edges = useMemo(
-    () => (drawn ? toLineageEdges(drawn.source.model, drawn.positions, { expanded: drawn.source.expanded, path, selection }) : []),
-    [drawn, path, selection],
+    () => (drawn ? toLineageEdges(drawn.source.model, drawn.positions, { expanded: drawn.source.expanded, path, selection, colouring }) : []),
+    [drawn, path, selection, colouring],
   );
   const frames = useMemo(() => (drawn ? lineageFrames(drawn.source.model, drawn.positions, drawn.source.expanded) : []), [drawn]);
 
@@ -125,7 +130,12 @@ export default function LineageCanvas({
   if (!drawn) return gate(<GraphLayoutGate kind="computing" />);
 
   return (
-    <Paper withBorder radius="md" style={{ position: "relative", height: "max(420px, 65vh)" }}>
+    <Paper
+      withBorder
+      radius="md"
+      // One classification is drawn at a time: its lines, arrows and icons all take this.
+      style={{ position: "relative", height: "max(420px, 65vh)", ...(marked ? { [MARK_VARIABLE]: markStroke(marked.color) } : {}) }}
+    >
       <LineageActionsContext.Provider value={stableActions}>
         <ReactFlow
           nodes={nodes}

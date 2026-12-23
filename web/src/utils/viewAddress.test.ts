@@ -7,6 +7,7 @@ import {
   idField,
   isFiltered,
   isKey,
+  keyField,
   listField,
   numberChoiceField,
   paramsOf,
@@ -241,5 +242,32 @@ describe("a switch of the view that is not a filter", () => {
     expect(readAddress(SWITCH, "?suggestedLinks=true").carries).toBe(false);
     expect(activeFilters(SWITCH, { suggested: true, q: "" })).toBe(0);
     expect(isFiltered(SWITCH, { suggested: true, q: "" })).toBe(false);
+  });
+});
+
+describe("the key of the view's own state", () => {
+  const KEYED = { classification: keyField("colorClassification") };
+  const read = (search: string) => readAddress(KEYED, search);
+
+  test("takes one value that is a key, and is no filter", () => {
+    expect(read("?colorClassification=pci-dss-2")).toEqual({ carries: false, values: { classification: "pci-dss-2" }, invalid: [] });
+  });
+
+  test.each([
+    "colorClassification=GDPR",
+    "colorClassification=a_b",
+    "colorClassification=%3Cb%3E",
+    "colorClassification=",
+    `colorClassification=${"k".repeat(64)}`,
+    "colorClassification=gdpr&colorClassification=pci",
+  ])("leaves out %s", (search) => {
+    expect(read(`?${search}`)).toEqual({ carries: false, values: {}, invalid: ["classification"] });
+  });
+
+  test("is written when there is one, and never remembered or asked for", () => {
+    expect(buildSearch(new URLSearchParams(), KEYED, { classification: "gdpr" }, false)).toBe("?colorClassification=gdpr");
+    expect(buildSearch(new URLSearchParams(), KEYED, { classification: null }, false, true)).toBe("");
+    expect(KEYED.classification.stored).toBeNull();
+    expect(paramsOf(KEYED, { classification: "gdpr" })).toEqual({});
   });
 });

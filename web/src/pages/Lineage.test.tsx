@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useLocation } from "react-router-dom";
 import Lineage from "./Lineage";
 import { asset, ownerRef, page } from "../test/assetFixtures";
@@ -846,6 +846,273 @@ describe("Lineage page", () => {
     expect(urls(fetchMock).filter((url) => /suggestion|suggested/.test(url))).toEqual([]);
   });
 
+});
+
+describe("the colouring of the picture", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const owned = shopLineage({ owners: [{ owner: ownerRef(), tableIds: [1] }] });
+  const choose = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    await user.click(screen.getByRole("combobox", { name: "Colouring" }));
+    await user.click(await screen.findByRole("option", { name }));
+  };
+
+  test("is written to the address and read from it, with one request that never says it", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup([], owned);
+    renderPage();
+    await drawn();
+    await choose(user, "What happens to the data");
+    expect(address().get("colorBy")).toBe("transformation");
+    expect(edge("c:11:31")).toHaveAttribute("data-class", "lineage-t-copy");
+    expect(edge("c:22:33")).toHaveAttribute("data-class", "lineage-t-aggregated");
+    expect(screen.getByText("Copied as is")).toBeInTheDocument();
+    await choose(user, "Owner");
+    expect(address().get("colorBy")).toBe("owner");
+    expect(box("orders")).toHaveAttribute("data-owner", "payments");
+    expect(box("order_items")).toHaveAttribute("data-owner", "");
+    expect(within(box("order_items")).getByRole("button", { name: /^order_items / })).toHaveAccessibleName(
+      "order_items No owner · shop.public Sources: 0, results: 1.",
+    );
+    expect(within(box("orders")).getByRole("button", { name: /^orders / })).toHaveAccessibleName(
+      "orders Payments squad · shop.public Sources: 0, results: 1.",
+    );
+    expect(screen.getByText("Payments squad, tables: 1")).toBeInTheDocument();
+    await choose(user, "No colouring");
+    expect(address().has("colorBy")).toBe(false);
+    expect(box("orders")).not.toHaveAttribute("data-owner");
+    expect(lineageCalls(fetchMock)).toEqual(["/api/v1/lineage?"]);
+  });
+
+  test("comes from the address alone", async () => {
+    const fetchMock = setup([], owned);
+    renderPage("/lineage?colorBy=transformation");
+    await waitFor(() => expect(box("orders")).toBeInTheDocument());
+    expect(screen.getByRole("combobox", { name: "Colouring" })).toHaveValue("What happens to the data");
+    expect(edge("c:11:31")).toHaveAttribute("data-class", "lineage-t-copy");
+    expect(lineageCalls(fetchMock)).toEqual(["/api/v1/lineage?"]);
+  });
+
+  test("that is not one is left out with the note", async () => {
+    setup();
+    renderPage("/lineage?colorBy=rainbow");
+    await drawn();
+    expect(screen.getByRole("note")).toHaveTextContent("Part of the link you opened no longer applies");
+    expect(address().has("colorBy")).toBe(false);
+  });
+
+  test("asks for no new layout, whatever is chosen", async () => {
+    const user = userEvent.setup();
+    FakeWorker.reset();
+    vi.stubGlobal("Worker", FakeWorker);
+    setup([], shopLineage({ ...owned, classifications: [{ classification: classificationRef(), tableIds: [], columnIds: [12] }] }));
+    renderPage();
+    const posted = () => FakeWorker.instances.flatMap((worker) => worker.posted);
+    await waitFor(() => expect(posted()).toHaveLength(1));
+    act(() => FakeWorker.instances[0]!.answer());
+    await drawn();
+    await choose(user, "What happens to the data");
+    expect(edge("c:11:31")).toHaveAttribute("data-class", "lineage-t-copy");
+    await choose(user, "Owner");
+    expect(box("orders")).toHaveAttribute("data-owner", "payments");
+    await choose(user, "GDPR, to check: 1");
+    expect(edge("c:12:32")).toHaveAttribute("data-class", "lineage-check");
+    expect(posted()).toHaveLength(1);
+  });
+
+  test("colours the picture that is drawn while the next one is laid out", async () => {
+    const user = userEvent.setup();
+    FakeWorker.reset();
+    vi.stubGlobal("Worker", FakeWorker);
+    const search = ownerRef({ id: 4, key: "search", name: "Search team" });
+    const focused = shopLineage({ focusId: 4, owners: [{ owner: search, tableIds: [1] }] });
+    // Around a focus another team answers for `orders`, so that the two answers cannot be taken for one another.
+    setup([{ match: "/api/v1/lineage", respond: (url) => jsonResponse(200, url.includes("focusId") ? focused : owned) }], owned);
+    renderPage("/lineage?colorBy=owner");
+    const posted = () => FakeWorker.instances.flatMap((worker) => worker.posted);
+    await waitFor(() => expect(posted()).toHaveLength(1));
+    act(() => FakeWorker.instances[0]!.answer());
+    await waitFor(() => expect(box("orders")).toHaveAttribute("data-owner", "payments"));
+    await user.click(screen.getByRole("button", { name: entryName("customer_totals") }));
+    await waitFor(() => expect(posted()).toHaveLength(2));
+    // The legend is of the answer that has arrived; the boxes still on screen are of the one before.
+    expect(screen.getByText("Search team, tables: 1")).toBeInTheDocument();
+    expect(box("orders")).toHaveAttribute("data-owner", "payments");
+    act(() => FakeWorker.instances.at(-1)!.answer());
+    await waitFor(() => expect(box("orders")).toHaveAttribute("data-owner", "search"));
+  });
+
+  test("is not offered over the list of paths, and stays in the address for the picture", async () => {
+    const user = userEvent.setup();
+    setup([], owned);
+    renderPage("/lineage?colorBy=owner");
+    await screen.findByRole("list", { name: "Legend" });
+    await user.click(screen.getByRole("radio", { name: "Paths" }));
+    expect(screen.queryByRole("combobox", { name: "Colouring" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Legend" })).not.toBeInTheDocument();
+    expect(address().get("colorBy")).toBe("owner");
+    await user.click(screen.getByRole("radio", { name: "Picture" }));
+    expect(screen.getByRole("combobox", { name: "Colouring" })).toHaveValue("Owner");
+    await waitFor(() => expect(box("orders")).toHaveAttribute("data-owner", "payments"));
+  });
+});
+
+describe("the colouring by a classification", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const classified = shopLineage({
+    classifications: [{ classification: classificationRef(), tableIds: [], columnIds: [12, 22] }],
+  });
+  const asking = "/lineage?colorBy=classification&colorClassification=gdpr";
+  const loaded = () => waitFor(() => expect(box("orders")).toBeInTheDocument());
+
+  test("an option writes both parameters, and another colouring takes the key away", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup([], classified);
+    renderPage();
+    await drawn();
+    await user.click(screen.getByRole("combobox", { name: "Colouring" }));
+    await user.click(await screen.findByRole("option", { name: "GDPR, to check: 1" }));
+    expect(address().get("colorBy")).toBe("classification");
+    expect(address().get("colorClassification")).toBe("gdpr");
+    expect(edge("c:12:32")).toHaveAttribute("data-class", "lineage-check");
+    expect(edge("c:12:32")).toHaveTextContent("!");
+    expect(edge("c:22:33")).toHaveAttribute("data-class", "lineage-carries");
+    expect(row("orders", "customer_id")).toHaveAttribute("data-mark", "carries");
+    expect(row("orders", "customer_id")).toHaveAccessibleName("customer_id bigint Marked GDPR");
+    expect(row("order_totals", "customer_id")).toHaveAttribute("data-mark", "check");
+    expect(row("order_totals", "customer_id")).toHaveAccessibleName(
+      "customer_id bigint Not marked GDPR, though made from data that is",
+    );
+    expect(row("order_totals", "items_total")).not.toHaveAttribute("data-mark");
+    expect(row("customer_totals", "customer_id")).not.toHaveAttribute("data-mark");
+    expect(within(box("order_totals")).getByRole("button", { name: /^order_totals / })).toHaveAccessibleName(
+      "order_totals shop.public Sources: 2, results: 1. Columns to check: 1.",
+    );
+    expect(within(box("orders")).getByRole("button", { name: /^orders / })).toHaveAccessibleName(
+      "orders shop.public Sources: 0, results: 1. Columns marked (1): GDPR.",
+    );
+    await user.click(screen.getByRole("combobox", { name: "Colouring" }));
+    await user.click(await screen.findByRole("option", { name: "Owner" }));
+    expect(address().get("colorBy")).toBe("owner");
+    expect(address().has("colorClassification")).toBe(false);
+    expect(screen.queryByRole("button", { name: /^Results to check/ })).not.toBeInTheDocument();
+    expect(lineageCalls(fetchMock)).toEqual(["/api/v1/lineage?"]);
+  });
+
+  test("a key the answer lacks stays in the address and marks nothing", async () => {
+    setup([], classified);
+    renderPage("/lineage?colorBy=classification&colorClassification=secret");
+    await loaded();
+    expect(address().get("colorClassification")).toBe("secret");
+    expect(screen.getByText("Nothing shown here carries secret.")).toBeInTheDocument();
+    expect(document.querySelector("[data-mark]")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Results to check/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  test("a value that cannot be a key is left out with the note", async () => {
+    setup([], classified);
+    renderPage("/lineage?colorBy=classification&colorClassification=Not%20a%20key");
+    await loaded();
+    expect(screen.getByRole("note")).toHaveTextContent("Part of the link you opened no longer applies");
+    expect(address().has("colorClassification")).toBe(false);
+    expect(screen.getByRole("combobox", { name: "Colouring" })).toHaveValue("No colouring");
+  });
+
+  test("by classification without a key is no colouring", async () => {
+    setup([], classified);
+    renderPage("/lineage?colorBy=classification");
+    await loaded();
+    expect(screen.getByRole("combobox", { name: "Colouring" })).toHaveValue("No colouring");
+    expect(edge("c:12:32")).toHaveAttribute("data-class", "");
+    expect(edge("c:12:32")).toHaveAttribute("data-dash", "8 4");
+  });
+
+  test("says when the answer carries too many marks, and draws none", async () => {
+    setup([], shopLineage({ classificationsTruncated: true }));
+    renderPage(asking);
+    await loaded();
+    expect(screen.getByRole("alert")).toHaveTextContent("Too many classifications for one picture");
+    expect(document.querySelector("[data-mark]")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Results to check/ })).not.toBeInTheDocument();
+  });
+
+  test("the list selects a pair, and the panel says why and leads to the result's page", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup([], classified);
+    renderPage(asking);
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Results to check (1)" }));
+    await user.click(screen.getByRole("button", { name: "orders.customer_id to order_totals.customer_id" }));
+    const panel = screen.getByRole("region", { name: "Flow from orders.customer_id to order_totals.customer_id" });
+    expect(panel).toHaveFocus();
+    expect(panel).toHaveTextContent(
+      "orders.customer_id is marked GDPR and order_totals.customer_id, which is made from it, is not. Check whether order_totals.customer_id should be marked too.",
+    );
+    expect(within(panel).getByRole("link", { name: "Open order_totals.customer_id" })).toHaveAttribute("href", "/assets/32");
+    expect(urls(fetchMock).filter((url) => url.includes("suggestion"))).toEqual([]);
+  });
+
+  test("the panel of a pair that is not to check says nothing of it", async () => {
+    const user = userEvent.setup();
+    setup([], classified);
+    renderPage(asking);
+    await loaded();
+    await user.click(edge("c:22:33")!);
+    const panel = screen.getByRole("region", { name: /^Flow from/ });
+    expect(panel).not.toHaveTextContent("is not. Check whether");
+    expect(within(panel).queryByRole("link", { name: /^Open / })).not.toBeInTheDocument();
+  });
+
+  test("the panel of a flow says in words which of its pairs are to check", async () => {
+    const user = userEvent.setup();
+    setup([], classified);
+    renderPage(asking);
+    await loaded();
+    await user.click(screen.getByRole("button", { name: /^Flows shown/ }));
+    await user.click(screen.getByRole("button", { name: "orders to order_totals, column links: 2" }));
+    const panel = screen.getByRole("region", { name: "Flow from orders to order_totals" });
+    expect(within(panel).getByRole("button", { name: "id to order_id" })).toHaveTextContent(/^id to order_id$/);
+    const flagged = within(panel).getByRole("button", { name: "customer_id to customer_id, to check" });
+    expect(flagged).toHaveTextContent("customer_id to customer_id, to check");
+    await user.click(flagged);
+    expect(screen.getByRole("region", { name: "Flow from orders.customer_id to order_totals.customer_id" })).toBeInTheDocument();
+  });
+
+  test("the panel of a table says of a column that is to check why", async () => {
+    const user = userEvent.setup();
+    setup([], classified);
+    renderPage(asking);
+    await loaded();
+    await user.click(within(box("order_totals")).getByRole("button", { name: /^order_totals / }));
+    const panel = screen.getByRole("region", { name: "Details of order_totals" });
+    expect(within(panel).getByRole("button", { name: /^customer_id/ })).toHaveAccessibleDescription(
+      "Not marked GDPR, though made from data that is",
+    );
+    expect(within(panel).getByRole("button", { name: /^items_total/ })).toHaveAccessibleDescription("Not marked GDPR");
+  });
+
+  test("the panel of a table says of each column whether it is marked", async () => {
+    const user = userEvent.setup();
+    setup([], classified);
+    renderPage(asking);
+    await loaded();
+    await user.click(within(box("orders")).getByRole("button", { name: /^orders / }));
+    const panel = screen.getByRole("region", { name: "Details of orders" });
+    expect(within(panel).getByRole("button", { name: /^customer_id/ })).toHaveAccessibleDescription("Marked GDPR");
+    expect(within(panel).getByRole("button", { name: /^id/ })).toHaveAccessibleDescription("Not marked GDPR");
+  });
 });
 
 describe("the two views of the Lineage screen", () => {

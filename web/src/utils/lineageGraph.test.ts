@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest";
+import { ownerRef } from "../test/assetFixtures";
+import { classificationRef } from "../test/databaseFixtures";
 import { lineage, lineageColumn, lineageLink, lineageTable, shopLineage } from "../test/lineageFixtures";
 import { GRAPH_NODE_WIDTH, LARGE_GRAPH_NODES, layoutPositions, type GraphPositions } from "./graphLayout";
+import type { ColourBy } from "./colourings";
+import { colouringOf, NEUTRAL_STROKE, TRANSFORMATION_STYLE } from "./lineageColours";
 import {
   columnLabel,
   columnPath,
@@ -28,7 +32,7 @@ const NONE: ReadonlySet<number> = new Set();
 const inARow = (model: LineageModel): GraphPositions =>
   Object.fromEntries([...model.tables.keys()].map((id, index) => [String(id), { x: index * 400, y: 0 }]));
 
-const NOTHING = { expanded: NONE, path: null, selection: null };
+const NOTHING = { expanded: NONE, path: null, selection: null, colouring: colouringOf(null, "none") };
 const edgesOf = (model: LineageModel, expanded = NONE, positions = inARow(model)) =>
   toLineageEdges(model, positions, { ...NOTHING, expanded });
 
@@ -201,7 +205,7 @@ describe("the lines", () => {
 describe("what is chosen", () => {
   const model = toLineageModel(shopLineage());
   const chosen = (selection: Parameters<typeof holdsSelection>[1], path = columnPath(model, 33)) =>
-    toLineageEdges(model, inARow(model), { expanded: NONE, path, selection })
+    toLineageEdges(model, inARow(model), { ...NOTHING, path, selection })
       .filter((edge) => edge.className === "lineage-chosen")
       .map((edge) => [edge.id, edge.style?.strokeWidth, edge.style?.opacity]);
 
@@ -386,5 +390,86 @@ describe("the path of a column", () => {
 
   test("is nothing for a column that the answer does not have", () => {
     expect(columnPath(model, 999)).toBeNull();
+  });
+});
+
+describe("a colouring", () => {
+  const answer = shopLineage({ owners: [{ owner: ownerRef(), tableIds: [1, 3] }] });
+  const model = toLineageModel(answer);
+  const edges = (by: ColourBy) =>
+    Object.fromEntries(
+      toLineageEdges(model, inARow(model), { ...NOTHING, colouring: colouringOf(model, by) }).map((edge) => [edge.id, edge]),
+    );
+
+  test("by what happens to the data gives each line its class, stroke, dash and arrow", () => {
+    const drawn = edges("transformation");
+    expect(drawn["c:11:31"]!.className).toBe("lineage-t-copy");
+    expect(drawn["c:11:31"]!.style?.stroke).toBe(TRANSFORMATION_STYLE.COPY.stroke);
+    expect(drawn["c:11:31"]!.style?.strokeDasharray).toBeUndefined();
+    expect(drawn["c:11:31"]!.markerEnd).toMatchObject({ color: TRANSFORMATION_STYLE.COPY.stroke });
+    expect(drawn["c:22:33"]!.className).toBe("lineage-t-aggregated");
+    expect(drawn["c:22:33"]!.style?.strokeDasharray).toBe("2 3");
+    expect(drawn["c:21:31"]!.className).toBe("lineage-t-none");
+  });
+
+  test("by owner takes the colour of the table a line leaves and keeps the dash", () => {
+    const drawn = edges("owner");
+    const stroke = colouringOf(model, "owner").owners!.leading[0]!.stroke;
+    expect(drawn["c:11:31"]!.style).toMatchObject({ stroke, strokeDasharray: "8 4" });
+    expect(drawn["c:22:33"]!.style).toMatchObject({ stroke: NEUTRAL_STROKE, strokeDasharray: "8 4" });
+    expect(drawn["c:32:41"]!.markerEnd).toMatchObject({ color: stroke });
+  });
+
+  test("adds its class to what says that a line is chosen", () => {
+    const drawn = toLineageEdges(model, inARow(model), {
+      ...NOTHING,
+      selection: { kind: "pair", flow: "1:3", pair: "11:31" },
+      colouring: colouringOf(model, "transformation"),
+    });
+    expect(drawn.find((edge) => edge.id === "c:11:31")?.className).toBe("lineage-chosen lineage-t-copy");
+  });
+
+  test("changes no size: boxes and the places their lines end are the same", () => {
+    const nodes = toLineageNodes(model, {}, { ...NOTHING, colouring: colouringOf(model, "owner") });
+    const plain = toLineageNodes(model, {}, NOTHING);
+    expect(nodes.map((node) => [node.data.height, node.data.handles])).toEqual(plain.map((node) => [node.data.height, node.data.handles]));
+    expect(nodes[0]!.data.owner?.name).toBe("Payments squad");
+    expect(plain[0]!.data.owner).toBeNull();
+  });
+});
+
+describe("a classification", () => {
+  const classifications = [{ classification: classificationRef(), tableIds: [], columnIds: [12, 22] }];
+  const model = toLineageModel(shopLineage({ classifications }));
+  const view = { ...NOTHING, colouring: colouringOf(model, "classification", "gdpr") };
+
+  test("draws what is to check dotted with its sign, what carries solid and the rest gray", () => {
+    const drawn = Object.fromEntries(toLineageEdges(model, inARow(model), view).map((edge) => [edge.id, edge]));
+    expect([drawn["c:12:32"]!.className, drawn["c:12:32"]!.label, drawn["c:12:32"]!.style?.strokeDasharray]).toEqual(["lineage-check", "!", "2 4"]);
+    expect([drawn["c:22:33"]!.className, drawn["c:22:33"]!.label]).toEqual(["lineage-carries", undefined]);
+    expect(drawn["c:22:33"]!.style?.strokeDasharray).toBeUndefined();
+    expect(drawn["c:12:32"]!.markerEnd).toMatchObject({ color: "var(--lineage-mark)" });
+    expect(drawn["c:11:31"]!.style).toMatchObject({ stroke: NEUTRAL_STROKE, strokeDasharray: "8 4" });
+  });
+
+  test("marks the rows and the boxes", () => {
+    const nodes = toLineageNodes(model, {}, view);
+    expect(nodes[0]!.data.rows.map((row) => row.mark)).toEqual([null, "carries"]);
+    expect(nodes[2]!.data.rows.map((row) => row.mark)).toEqual([null, "check", null]);
+    expect(nodes[2]!.data.marked).toMatchObject({ checks: 1 });
+  });
+
+  test("counts on the header a result that is behind the 'more' row", () => {
+    const long = wide(12, { classifications: [{ classification: classificationRef(), tableIds: [1], columnIds: [] }] });
+    const answer = toLineageModel(long);
+    const [, result] = toLineageNodes(answer, {}, { ...NOTHING, colouring: colouringOf(answer, "classification", "gdpr") });
+    expect(result!.data.rows).toHaveLength(LINEAGE_ROWS);
+    expect(result!.data.marked).toMatchObject({ checks: 12 });
+    const lines = edgesOf(answer).length;
+    const merged = toLineageEdges(answer, inARow(answer), { ...NOTHING, colouring: colouringOf(answer, "classification", "gdpr") }).filter(
+      (edge) => edge.id.startsWith("m:"),
+    );
+    expect(lines).toBeGreaterThan(0);
+    expect(merged.map((edge) => [edge.className, edge.label])).toEqual([["lineage-check", "! ×2"]]);
   });
 });
