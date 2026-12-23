@@ -12,8 +12,8 @@ import {
 } from "./catalog";
 import { cardOf, expect, login, test, waitForApi } from "./helpers";
 
-// Owns: one throwaway database per journey (e2e-lineage-…, e2e-lineagepath-…, e2e-lineagepaths-…, e2e-lineagecolour-…) with its own
-// source schema, and an owner and a classification of its own for the colouring.
+// Owns: one throwaway database per journey (e2e-lineage-…, e2e-lineagepath-…, e2e-lineagepaths-…, e2e-lineagecolour-…,
+// e2e-lineagemore-…) with its own source schema, and an owner and a classification of its own for the colouring.
 // The steps of a focus live in this browser context's localStorage; everything else lives in the address.
 
 // The copied address is read back from the clipboard.
@@ -423,5 +423,113 @@ test("the picture is coloured by what happens to the data, by owner and by one c
     await withOwnApi(async (api, token) => {
       if (classificationId !== undefined) await api.delete(`/api/v1/classifications/${classificationId}`, { headers: bearer(token) });
     });
+  }
+});
+
+/** A second branch from `order_items`, two steps long: product_sales -> top_products. */
+const FORK =
+  "CREATE VIEW product_sales AS SELECT i.product_id, sum(i.quantity) AS sold FROM order_items i GROUP BY i.product_id;" +
+  "CREATE VIEW top_products AS SELECT s.product_id, s.sold FROM product_sales s;";
+
+/** Whether a table's box lies wholly inside the canvas, which cuts off what the view does not hold. */
+const inSight = (page: Page, table: string) =>
+  expect
+    .poll(async () => {
+      const canvas = await page.locator(".react-flow").boundingBox();
+      const node = await box(page, table).boundingBox();
+      if (!canvas || !node) return false;
+      return (
+        node.x >= canvas.x &&
+        node.y >= canvas.y &&
+        node.x + node.width <= canvas.x + canvas.width &&
+        node.y + node.height <= canvas.y + canvas.height
+      );
+    }, `${table} is in sight`)
+    .toBe(true);
+
+test("one table of the lineage goes a step further on its own, and back", async ({ page, request }) => {
+  const shop = await seedShop(request, "lineagemore", SECOND_STEP + FORK);
+  try {
+    const items = await tableOf(request, shop, "order_items");
+    const totals = await tableOf(request, shop, "order_totals");
+    const sales = await tableOf(request, shop, "product_sales");
+    const upstreamSteps = page.getByRole("group", { name: "Steps towards the sources" });
+    const downstreamSteps = page.getByRole("group", { name: "Steps towards the results" });
+    const chip = (count: number) => page.getByText(`Tables opened one by one: ${count}`, { exact: true });
+    /** The two lists of an address. */
+    const openedIn = (url: URL) => [url.searchParams.getAll("upstreamOfId"), url.searchParams.getAll("downstreamOfId")];
+    const expectOpened = (upstream: number[], downstream: number[]) =>
+      expect(page).toHaveURL((url) => JSON.stringify(openedIn(url)) === JSON.stringify([upstream.map(String), downstream.map(String)]));
+    const expectBoxes = async (...names: string[]) => {
+      // The count first: the picture of before stays on screen until the new one is laid out.
+      await expect(drawn(page)).toHaveAttribute("data-drawn-nodes", String(names.length));
+      for (const name of names) await expect(header(page, name)).toBeVisible();
+    };
+
+    await login(page);
+    await page.goto(`/lineage?focusId=${items.id}&upstream=0&downstream=1`);
+    await expectBoxes("order_items", "order_totals", "product_sales");
+    await expect(box(page, "order_totals")).toContainText("Results not shown: 1");
+    await expect(box(page, "order_totals")).toContainText("Sources not shown: 1");
+    await expect(box(page, "product_sales")).toContainText("Results not shown: 1");
+
+    // The number at the right edge: that table goes one step further, and nothing else does.
+    await box(page, "order_totals").getByRole("button", { name: "Results not shown: 1. Show those of order_totals" }).click();
+    await expectBoxes("order_items", "order_totals", "product_sales", "customer_totals");
+    await expect(header(page, "top_products")).toHaveCount(0);
+    await inSight(page, "order_totals");
+    await inSight(page, "customer_totals");
+    await expect(upstreamSteps).toContainText("0");
+    await expect(downstreamSteps).toContainText("1");
+    await expectOpened([], [totals.id]);
+
+    // The number at its left edge: a source that is not on the way from the focus.
+    await box(page, "order_totals").getByRole("button", { name: "Sources not shown: 1. Show those of order_totals" }).click();
+    const five = ["order_items", "order_totals", "product_sales", "customer_totals", "orders"];
+    await expectBoxes(...five);
+    await expectOpened([totals.id], [totals.id]);
+    // One table, opened on both sides.
+    await expect(chip(1)).toBeVisible();
+
+    await page.reload();
+    await expectBoxes(...five);
+
+    // By keyboard, from the panel of a table: one button, whose words change under the hands.
+    await header(page, "product_sales").press("Enter");
+    const panel = page.getByRole("region", { name: "Details of product_sales" });
+    await panel.getByRole("button", { name: "Show the other results: 1", exact: true }).press("Enter");
+    await expectBoxes(...five, "top_products");
+    const hide = panel.getByRole("button", { name: "Hide the results shown from here", exact: true });
+    await expect(hide).toBeFocused();
+    await expect(chip(2)).toBeVisible();
+
+    await page.keyboard.press("Enter");
+    await expectBoxes(...five);
+    await expect(header(page, "top_products")).toHaveCount(0);
+    await expect(chip(1)).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Show the other results: 1", exact: true })).toBeFocused();
+    await expectOpened([totals.id], [totals.id]);
+
+    // Open it again, so that the link holds two tables in one list.
+    await page.keyboard.press("Enter");
+    await expectBoxes(...five, "top_products");
+
+    await page.getByRole("button", { name: "Copy link" }).click();
+    await expect(page.getByText("Link copied", { exact: true })).toBeVisible();
+    const copied = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+    expect(copied.pathname).toBe("/lineage");
+    expect(copied.searchParams.get("focusId")).toBe(String(items.id));
+    expect(copied.searchParams.get("upstream")).toBe("0");
+    expect(copied.searchParams.get("downstream")).toBe("1");
+    expect(openedIn(copied)).toEqual([[String(totals.id)], [String(totals.id), String(sales.id)]]);
+
+    await page.getByRole("button", { name: "Hide everything opened one by one" }).click();
+    await expectBoxes("order_items", "order_totals", "product_sales");
+    await expectOpened([], []);
+    await expect(page.getByText(/^Tables opened one by one: /)).toHaveCount(0);
+    // The chip is gone, and the keyboard is on the controls it stood among.
+    await expect(page.locator(":focus").getByRole("group", { name: "Steps towards the sources" })).toBeVisible();
+  } finally {
+    await shop.cleanup();
   }
 });

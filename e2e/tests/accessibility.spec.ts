@@ -129,6 +129,13 @@ test("the pages of a populated catalog have no WCAG A/AA violations", async ({ p
       await scan(page);
     }
 
+    // The table alone with its results opened one by one: the marks at the edges of a box as buttons, and the chip.
+    await page.goto(`/lineage?focusId=${source.id}&upstream=0&downstream=0&downstreamOfId=${source.id}`);
+    await expect(page.getByText("Tables opened one by one: 1", { exact: true })).toBeVisible();
+    const totals = page.locator('.react-flow [data-table="order_totals"]');
+    await expect(totals.getByRole("button", { name: "Sources not shown: 1. Show those of order_totals" })).toBeVisible();
+    await scan(page);
+
     // The same column's paths as a list, with its row opened.
     await page.goto(`/lineage?view=paths&level=COLUMN&fromId=${column.id}`);
     await expect(page.getByRole("table", { name: "Paths" })).toBeVisible();

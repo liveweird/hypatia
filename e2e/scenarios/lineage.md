@@ -1,14 +1,15 @@
-# Lineage: the flow of data, a table in focus, the path of a column, the list of paths and the colouring
+# Lineage: the flow of data, a table in focus, the path of a column, the list of paths, the colouring and one table opened on its own
 
 - **Spec**: [tests/lineage.spec.ts](../tests/lineage.spec.ts)
 - **Actors**: the seed administrator
 - **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-lineage-…`, `e2e-lineagepath-…`,
-  `e2e-lineagepaths-…`, `e2e-lineagecolour-…`) with a source schema of its own, and for the colouring an owner and a
-  classification of its own, all removed in `finally`. The number of steps lives in the browser context's localStorage;
-  everything else lives in the address.
+  `e2e-lineagepaths-…`, `e2e-lineagecolour-…`, `e2e-lineagemore-…`) with a source schema of its own, and for the colouring an
+  owner and a classification of its own, all removed in `finally`. The number of steps lives in the browser context's
+  localStorage; everything else lives in the address.
 
-All four journeys read the sample shop with a second view over its view, so that data flows two steps: `orders` and
-`order_items` into `order_totals`, and on into `customer_totals`.
+All five journeys read the sample shop with a second view over its view, so that data flows two steps: `orders` and
+`order_items` into `order_totals`, and on into `customer_totals`. The fifth adds a second branch of two more views,
+`order_items` into `product_sales` and on into `top_products`.
 
 ## Scenario: lineage draws the flows of a database from source to result and puts a table in focus with a depth for each side
 
@@ -88,3 +89,25 @@ An owner of its own is set on `orders`, and a classification of its own on `orde
 5. They follow the link, add the classification on the column's page and save, go back, and reload.
    - *Expected*: both times `order_totals.customer_id` is marked, and `customer_totals.customer_id` is now the one result to
      check.
+
+## Scenario: one table of the lineage goes a step further on its own, and back
+
+1. The administrator opens **Lineage** with `order_items` in focus, 0 steps towards the sources and 1 towards the results.
+   - *Expected*: three boxes; `order_totals` says that one result and one source are not shown, `product_sales` one result.
+2. They press the number at the right edge of `order_totals`.
+   - *Expected*: `customer_totals` is drawn and `top_products` is not; `order_totals` and `customer_totals` are both inside the
+     canvas; the numbers of steps are still 0 and 1; the address has `downstreamOfId` once and no `upstreamOfId`.
+3. They press the number at its left edge.
+   - *Expected*: `orders` is drawn, a source that is not on the way from the focus; the address has both; the chip reads
+     "Tables opened one by one: 1", one table on both sides.
+4. They reload.
+   - *Expected*: the same five boxes.
+5. By keyboard: **Enter** on the header of `product_sales`, then **Enter** on "Show the other results: 1" in its panel.
+   - *Expected*: `top_products` is drawn; the button now says "Hide the results shown from here" and still has the keyboard; the
+     chip reads "Tables opened one by one: 2".
+6. They press **Enter** again.
+   - *Expected*: `top_products` is gone, the chip reads 1, and the button offers it again and still has the keyboard.
+7. They press **Enter** once more, then **Copy link**.
+   - *Expected*: the copied address says the focus, both numbers of steps and both lists, each id in the order of opening.
+8. They press the chip's **Hide everything opened one by one**.
+   - *Expected*: three boxes, neither list in the address, and the keyboard on the controls above the picture.
