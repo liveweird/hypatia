@@ -9,6 +9,7 @@ import {
   columnLabel,
   columnPath,
   endpoints,
+  hiddenAt,
   holdsSelection,
   LINEAGE_DETAIL_TABLES,
   LINEAGE_HEADER_HEIGHT,
@@ -16,17 +17,24 @@ import {
   LINEAGE_ROW_HEIGHT,
   LINEAGE_ROWS,
   lineageFrames,
+  openedCount,
+  openingOf,
   shapeOf,
   sideHasMore,
   tableLabels,
+  toggledBoxes,
   toLineageEdges,
   toLineageLayoutRequest,
   toLineageModel,
   toLineageNodes,
+  viewAfterToggle,
+  withToggled,
   type LineageModel,
+  type Opened,
 } from "./lineageGraph";
 
 const NONE: ReadonlySet<number> = new Set();
+const CLOSED: Opened = { upstream: [], downstream: [] };
 
 /** Every table in a row, left to right in the order of the answer: enough for what does not test the layout. */
 const inARow = (model: LineageModel): GraphPositions =>
@@ -277,7 +285,7 @@ describe("the boxes", () => {
 
   test("a box declares where its lines end, at the places it draws them", () => {
     const model = toLineageModel(wide(LINEAGE_ROWS + 2));
-    const [node] = toLineageNodes(model, {}, NOTHING);
+    const [node] = toLineageNodes(model, {}, NOTHING, CLOSED);
     expect(node.measured).toEqual({ width: LINEAGE_NODE_WIDTH, height: node.data.height });
     expect(node.handles).toBe(node.data.handles);
     const handle = (id: string) => node.data.handles.find((candidate) => candidate.id === id)!;
@@ -291,7 +299,7 @@ describe("the boxes", () => {
   test("a box says what of its sources and results is not on screen", () => {
     const answer = shopLineage();
     const tables = answer.tables.map((table) => (table.id === 3 ? { ...table, derivedFrom: 5, feeds: 3 } : table));
-    const nodes = toLineageNodes(toLineageModel({ ...answer, tables, focusId: 3 }), {}, { ...NOTHING, selection: { kind: "table", tableId: 3 } });
+    const nodes = toLineageNodes(toLineageModel({ ...answer, tables, focusId: 3 }), {}, { ...NOTHING, selection: { kind: "table", tableId: 3 } }, CLOSED);
     const totals = nodes.find((node) => node.id === "3")!.data;
     expect([totals.hiddenSources, totals.hiddenResults, totals.focused, totals.selected]).toEqual([3, 2, true, true]);
     expect(nodes[0].data.hiddenSources).toBe(0);
@@ -299,7 +307,7 @@ describe("the boxes", () => {
 
   test("a canvas so large that it is virtualized declares nothing, and draws boxes", () => {
     const model = toLineageModel(many(LARGE_GRAPH_NODES + 1));
-    const [node] = toLineageNodes(model, {}, NOTHING);
+    const [node] = toLineageNodes(model, {}, NOTHING, CLOSED);
     expect(node.handles).toBeUndefined();
     expect(node.measured).toBeUndefined();
     expect(node.data.columnCount).toBe(1);
@@ -430,8 +438,8 @@ describe("a colouring", () => {
   });
 
   test("changes no size: boxes and the places their lines end are the same", () => {
-    const nodes = toLineageNodes(model, {}, { ...NOTHING, colouring: colouringOf(model, "owner") });
-    const plain = toLineageNodes(model, {}, NOTHING);
+    const nodes = toLineageNodes(model, {}, { ...NOTHING, colouring: colouringOf(model, "owner") }, CLOSED);
+    const plain = toLineageNodes(model, {}, NOTHING, CLOSED);
     expect(nodes.map((node) => [node.data.height, node.data.handles])).toEqual(plain.map((node) => [node.data.height, node.data.handles]));
     expect(nodes[0]!.data.owner?.name).toBe("Payments squad");
     expect(plain[0]!.data.owner).toBeNull();
@@ -453,7 +461,7 @@ describe("a classification", () => {
   });
 
   test("marks the rows and the boxes", () => {
-    const nodes = toLineageNodes(model, {}, view);
+    const nodes = toLineageNodes(model, {}, view, CLOSED);
     expect(nodes[0]!.data.rows.map((row) => row.mark)).toEqual([null, "carries"]);
     expect(nodes[2]!.data.rows.map((row) => row.mark)).toEqual([null, "check", null]);
     expect(nodes[2]!.data.marked).toMatchObject({ checks: 1 });
@@ -462,7 +470,7 @@ describe("a classification", () => {
   test("counts on the header a result that is behind the 'more' row", () => {
     const long = wide(12, { classifications: [{ classification: classificationRef(), tableIds: [1], columnIds: [] }] });
     const answer = toLineageModel(long);
-    const [, result] = toLineageNodes(answer, {}, { ...NOTHING, colouring: colouringOf(answer, "classification", "gdpr") });
+    const [, result] = toLineageNodes(answer, {}, { ...NOTHING, colouring: colouringOf(answer, "classification", "gdpr") }, CLOSED);
     expect(result!.data.rows).toHaveLength(LINEAGE_ROWS);
     expect(result!.data.marked).toMatchObject({ checks: 12 });
     const lines = edgesOf(answer).length;
@@ -471,5 +479,125 @@ describe("a classification", () => {
     );
     expect(lines).toBeGreaterThan(0);
     expect(merged.map((edge) => [edge.className, edge.label])).toEqual([["lineage-check", "! ×2"]]);
+  });
+});
+
+describe("tables opened one by one", () => {
+  const shop = shopLineage();
+  /** The focus on `order_totals`, which has one result more than is shown, and `order_items` one source more. */
+  const answer = {
+    ...shop,
+    focusId: 3,
+    tables: shop.tables.map((table) => {
+      if (table.id === 2) return { ...table, derivedFrom: 1 };
+      return table.id === 3 ? { ...table, feeds: 2 } : table;
+    }),
+  };
+  const model = toLineageModel(answer);
+
+  test("how much of each side of a table is not shown", () => {
+    expect(hiddenAt(model, 3)).toEqual({ upstream: 0, downstream: 1 });
+    expect(hiddenAt(model, 2)).toEqual({ upstream: 1, downstream: 0 });
+    expect(hiddenAt(model, 99)).toEqual({ upstream: 0, downstream: 0 });
+  });
+
+  test("a side with something hidden can be shown, one that was opened hidden, and nothing else", () => {
+    expect(openingOf(model, CLOSED, 3, "downstream", 1)).toEqual({ hidden: 1, state: "show" });
+    expect(openingOf(model, CLOSED, 3, "upstream", 0)).toBeNull();
+    // Opened: it can be hidden, also with nothing left hidden.
+    expect(openingOf(model, { upstream: [], downstream: [3] }, 3, "downstream", 0)).toEqual({ hidden: 0, state: "hide" });
+  });
+
+  test("nothing is opened without a focus, nor while the answer is cut, but what is open can still be hidden", () => {
+    const overview = toLineageModel({ ...answer, focusId: null });
+    expect(openingOf(overview, CLOSED, 3, "downstream", 1)).toBeNull();
+    const cut = toLineageModel({ ...answer, truncated: true });
+    expect(openingOf(cut, CLOSED, 3, "downstream", 1)).toEqual({ hidden: 1, state: "full" });
+    expect(openingOf(cut, { upstream: [], downstream: [3] }, 3, "downstream", 1)).toMatchObject({ state: "hide" });
+  });
+
+  test("ten tables of a side that are on screen is the most", () => {
+    const tables = Array.from({ length: 12 }, (_, i) => lineageTable({ id: i + 1, name: `t${i}`, feeds: 1 }));
+    const wideModel = toLineageModel(lineage({ tables, focusId: 1 }));
+    const ten = Array.from({ length: 10 }, (_, i) => i + 1);
+    expect(openingOf(wideModel, { upstream: [], downstream: ten }, 11, "downstream", 1)).toEqual({ hidden: 1, state: "bound" });
+    // The other side has a bound of its own.
+    expect(openingOf(wideModel, { upstream: [], downstream: ten }, 11, "upstream", 1)).toMatchObject({ state: "show" });
+    // An id that is no table of the picture does not count.
+    const nine = { upstream: [], downstream: [...ten.slice(1), 99] };
+    expect(openingOf(wideModel, nine, 11, "downstream", 1)).toMatchObject({ state: "show" });
+  });
+
+  test("toggling adds at the end or takes out, and drops what is not on the picture", () => {
+    const opened = { upstream: [99, 2], downstream: [1, 98] };
+    expect(withToggled(opened, model, 3, "downstream")).toEqual({ upstream: [2], downstream: [1, 3] });
+    expect(withToggled(opened, model, 1, "downstream")).toEqual({ upstream: [2], downstream: [] });
+    expect(withToggled(opened, model, 2, "upstream")).toEqual({ upstream: [], downstream: [1] });
+    // Tables, not openings: one opened on both sides is one.
+    expect(openedCount(opened, model)).toBe(2);
+    expect(openedCount({ upstream: [2], downstream: [2] }, model)).toBe(1);
+    expect(openedCount(CLOSED, model)).toBe(0);
+    // With no picture to ask, all that the lists name.
+    expect(openedCount(opened)).toBe(4);
+    expect(openedCount({ upstream: [99], downstream: [99] })).toBe(1);
+  });
+
+  test("a box says which of its marks can be pressed, and what a press does", () => {
+    const [orders, items, totals] = toLineageNodes(model, {}, NOTHING, { upstream: [2], downstream: [] });
+    expect([orders!.data.openSources, orders!.data.openResults]).toEqual([null, null]);
+    expect([items!.data.openSources, items!.data.openResults]).toEqual(["hide", null]);
+    expect([totals!.data.openSources, totals!.data.openResults]).toEqual([null, "show"]);
+    const [, , cut] = toLineageNodes(toLineageModel({ ...answer, truncated: true }), {}, NOTHING, CLOSED);
+    expect([cut!.data.hiddenResults, cut!.data.openResults]).toEqual([1, null]);
+  });
+});
+
+describe("the view after a side was opened or hidden", () => {
+  const size = { width: 800, height: 600 };
+  /** Half size: the screen shows 1600 by 1200 of the layout, from (100, 200). */
+  const viewport = { x: -50, y: -100, zoom: 0.5 };
+  const was = { x: 500, y: 600 };
+  const now = { x: 800, y: 500 };
+
+  test("the table stays where it was on the screen when what was added is in sight", () => {
+    const group = { x: 800, y: 500, width: 660, height: 100 };
+    expect(viewAfterToggle(viewport, size, was, now, group)).toEqual({ viewport: { x: -200, y: -50, zoom: 0.5 } });
+    // Where the table was on the screen is where it is.
+    expect(was.x * 0.5 - 50).toBe(now.x * 0.5 - 200);
+    expect(was.y * 0.5 - 100).toBe(now.y * 0.5 - 50);
+  });
+
+  test("the view widens to hold both what was in sight and what was added outside it", () => {
+    const group = { x: 800, y: 500, width: 2000, height: 100 };
+    // In sight: from (400, 100), 1600 by 1200. The group, with its room of 48, ends at 2848.
+    expect(viewAfterToggle(viewport, size, was, now, group)).toEqual({ bounds: { x: 400, y: 100, width: 2448, height: 1200 } });
+  });
+
+  test("a table that was out of sight is brought in", () => {
+    // It stood far to the right of what the screen showed.
+    const out = { x: 5000, y: 600 };
+    const group = { x: 800, y: 500, width: 260, height: 80 };
+    expect(viewAfterToggle(viewport, size, out, now, group)).toEqual({ bounds: { x: -4100, y: 100, width: 5208, height: 1200 } });
+  });
+
+  test("a hiding, which adds nothing, holds the table", () => {
+    const group = { x: 500, y: 600, width: 260, height: 80 };
+    expect(viewAfterToggle(viewport, size, was, was, group)).toEqual({ viewport });
+  });
+
+  test("what has to be held is the pressed table with every table the new answer added", () => {
+    const shop = shopLineage();
+    const before = { model: toLineageModel({ ...shop, tables: shop.tables.slice(0, 3) }), positions: { "3": { x: 10, y: 20 } }, expanded: NONE };
+    const after = { model: toLineageModel(shop), positions: { "3": { x: 100, y: 50 }, "4": { x: 500, y: 0 } }, expanded: NONE };
+    const added = shapeOf(after.model, after.model.tables.get(4)!, NONE).height;
+    const pressed = shapeOf(after.model, after.model.tables.get(3)!, NONE).height;
+    expect(toggledBoxes(before, after, 3)).toEqual({
+      was: { x: 10, y: 20 },
+      now: { x: 100, y: 50 },
+      group: { x: 100, y: 0, width: 400 + LINEAGE_NODE_WIDTH, height: Math.max(added, 50 + pressed) },
+    });
+    // A table that one of the two pictures does not have holds nothing.
+    expect(toggledBoxes(before, after, 4)).toBeNull();
+    expect(toggledBoxes(after, before, 4)).toBeNull();
   });
 });

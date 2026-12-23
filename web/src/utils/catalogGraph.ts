@@ -146,7 +146,8 @@ export type GraphFrame = Boundary & Rect;
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
-function union(rects: ReadonlyArray<Rect>): Rect {
+/** The smallest rectangle that holds them all. */
+export function union(rects: ReadonlyArray<Rect>): Rect {
   const left = Math.min(...rects.map((r) => r.x));
   const top = Math.min(...rects.map((r) => r.y));
   const right = Math.max(...rects.map((r) => r.x + r.width));

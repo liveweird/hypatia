@@ -13,11 +13,22 @@ export type LineagePath = Schemas["LineagePath"];
 export type LineagePathStep = Schemas["LineagePathStep"];
 export type LineagePathLevel = Schemas["LineagePathLevel"];
 
-/** Without a focus: the whole catalog, or the flows that touch `databaseId`. With one: `upstream` and `downstream` steps around it. */
-export type LineageParams = { databaseId?: number; focusId?: number; upstream?: number; downstream?: number };
+/**
+ * Without a focus: the whole catalog, or the flows that touch `databaseId`. With one: `upstream` and `downstream` steps around it,
+ * and one step further on from each table `upstreamOfId` (its sources) and `downstreamOfId` (its results) names.
+ */
+export type LineageParams = {
+  databaseId?: number;
+  focusId?: number;
+  upstream?: number;
+  downstream?: number;
+  upstreamOfId?: number[];
+  downstreamOfId?: number[];
+};
 
-export function getLineage(params: LineageParams): Promise<Lineage> {
-  return jsonRequest(`/api/v1/lineage?${buildQuery(params)}`);
+export function getLineage({ upstreamOfId, downstreamOfId, ...params }: LineageParams): Promise<Lineage> {
+  const query = buildQuery({ ...params, upstreamOfId: upstreamOfId?.map(String), downstreamOfId: downstreamOfId?.map(String) });
+  return jsonRequest(`/api/v1/lineage?${query}`);
 }
 
 /** With no end: every starting point with its end points, over the flows that touch `databaseId` if one is given. */

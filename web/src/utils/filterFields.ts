@@ -6,7 +6,7 @@
 import { DATA_ORIGINS, LINK_KINDS, TABLE_TYPES, type DataOrigin, type LinkKind, type TableType } from "../api/assets";
 import { GRAPH_DEPTHS, GRAPH_LEVELS } from "../api/graph";
 import { MAX_QUERY_LENGTH } from "../api/queries";
-import { LINEAGE_MAX_DEPTH } from "./limits";
+import { LINEAGE_MAX_DEPTH, LINEAGE_MAX_OPENED } from "./limits";
 import { COLOURINGS } from "./colourings";
 import { TOADIE_LINK_FILTERS, type ToadieLinkFilter } from "../api/toadie";
 import {
@@ -24,6 +24,7 @@ import {
   defineField,
   flagField,
   idField,
+  idListField,
   INVALID,
   isKey,
   isRemembered,
@@ -177,8 +178,9 @@ export const GRAPH_FIELDS = {
 const LINEAGE_DEPTHS: ReadonlyArray<number> = Array.from({ length: LINEAGE_MAX_DEPTH + 1 }, (_, steps) => steps);
 
 /**
- * The Lineage page. The database is its one filter; the focus, the steps, the picked column and the colouring of the picture,
- * which of the two views is shown, and the level and the two ends of the list of paths are the view's own state.
+ * The Lineage page. The database is its one filter; the focus, the steps, the tables opened one by one, the picked column and the
+ * colouring of the picture, which of the two views is shown, and the level and the two ends of the list of paths are the view's own
+ * state.
  */
 export const LINEAGE_FIELDS = {
   databaseId: idField("databaseId", "filter.databaseId"),
@@ -188,6 +190,9 @@ export const LINEAGE_FIELDS = {
   // Remembered when the person steps, not when a filter change takes over a link: "Show in the picture" says 0 on one side.
   upstream: { ...numberChoiceField("upstream", "upstream", LINEAGE_DEPTHS, 3), ownChangeOnly: true },
   downstream: { ...numberChoiceField("downstream", "downstream", LINEAGE_DEPTHS, 3), ownChangeOnly: true },
+  // Tables of a focused picture whose own sources (results) go one step further. Never remembered: opening one is not stepping.
+  upstreamOfId: idListField("upstreamOfId", LINEAGE_MAX_OPENED),
+  downstreamOfId: idListField("downstreamOfId", LINEAGE_MAX_OPENED),
   // None of what follows is remembered, so the screen opens with the picture and a link says exactly what it shows. Not `explicit`:
   // with nothing remembered, a default left out is the default for every reader.
   view: { ...viewChoiceField("view", null, ["picture", "paths"], "picture"), explicit: false },
@@ -226,6 +231,12 @@ export const SUGGESTION_FIELDS = {
 /** A schema belongs to one database: one that has none, or is of another, is no filter. */
 export function withoutOrphanSchema<V extends { databaseId: number | null; schemaId: number | null }>(values: V): V {
   return values.databaseId === null && values.schemaId !== null ? { ...values, schemaId: null } : values;
+}
+
+/** Tables are opened around a focus: without one there are none. */
+export function normalizeLineage<V extends { focusId: number | null; upstreamOfId: number[]; downstreamOfId: number[] }>(values: V): V {
+  if (values.focusId !== null || values.upstreamOfId.length + values.downstreamOfId.length === 0) return values;
+  return { ...values, upstreamOfId: [], downstreamOfId: [] };
 }
 
 /**

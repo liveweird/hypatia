@@ -1,11 +1,12 @@
 // Shaping the lineage for the canvas: the model of an answer, which lines stand for which links, the size of every box with the
 // places its lines end, and the path of one column. Pure; the layout itself is `graphLayout.ts`.
 
-import type { Edge, Node } from "@xyflow/react";
+import type { Edge, Node, Viewport } from "@xyflow/react";
 import { MarkerType, Position } from "@xyflow/react";
 import type { Lineage, LineageColumn, LineageLink, LineageTable } from "../api/lineage";
-import { framesAround, type GraphFrame } from "./catalogGraph";
+import { framesAround, union, type GraphFrame, type Rect } from "./catalogGraph";
 import { isVirtualized, layoutOptions, type GraphPositions, type LayoutRequest } from "./graphLayout";
+import { LINEAGE_MAX_OPENED } from "./limits";
 import { columnMark, lineColouring, nodeColouring, type Colouring, type NodeColouring } from "./lineageColours";
 
 export const LINEAGE_NODE_WIDTH = 260;
@@ -158,6 +159,49 @@ export function sideHasMore(model: LineageModel, side: LineageSide): boolean {
     for (const next of shown.get(id) ?? []) reached.add(next);
   }
   return false;
+}
+
+/** How many of a table's sources and results the picture does not show. */
+export function hiddenAt(model: LineageModel, tableId: number): Record<LineageSide, number> {
+  const table = model.tables.get(tableId);
+  const at = (side: LineageSide) => (table ? hiddenBeside(table, side, neighbours(model, side)) : 0);
+  return { upstream: at("upstream"), downstream: at("downstream") };
+}
+
+/** The tables opened one by one, for each side, by id, in the order of opening: the two lists of the address. */
+export type Opened = Readonly<Record<LineageSide, readonly number[]>>;
+
+const onScreen = (model: LineageModel, ids: readonly number[]) => ids.filter((id) => model.tables.has(id));
+
+/**
+ * How many tables were opened, on one side or both: those on the picture of `model`, and all that the lists name where there is no
+ * picture to ask.
+ */
+export function openedCount(opened: Opened, model?: LineageModel): number {
+  const ids = [...new Set([...opened.upstream, ...opened.downstream])];
+  return model ? onScreen(model, ids).length : ids.length;
+}
+
+/**
+ * What can be done about one side of a table: show what is hidden there, hide what was shown from it, or neither, because the
+ * answer is cut at its limit ("full") or the most tables of a side are open ("bound").
+ */
+export type Opening = { hidden: number; state: "show" | "hide" | "full" | "bound" };
+
+/** Null where there is nothing to do: nothing hidden, or no focus to open around. [hidden]: how many the picture does not show. */
+export function openingOf(model: LineageModel, opened: Opened, tableId: number, side: LineageSide, hidden: number): Opening | null {
+  if (opened[side].includes(tableId)) return { hidden, state: "hide" };
+  if (model.lineage.focusId === null || hidden === 0) return null;
+  if (model.lineage.truncated) return { hidden, state: "full" };
+  if (onScreen(model, opened[side]).length >= LINEAGE_MAX_OPENED) return { hidden, state: "bound" };
+  return { hidden, state: "show" };
+}
+
+/** The lists after a table's side was opened or hidden. What is no table of the picture is dropped on the way. */
+export function withToggled(opened: Opened, model: LineageModel, tableId: number, side: LineageSide): Record<LineageSide, number[]> {
+  const next = { upstream: onScreen(model, opened.upstream), downstream: onScreen(model, opened.downstream) };
+  next[side] = next[side].includes(tableId) ? next[side].filter((id) => id !== tableId) : [...next[side], tableId];
+  return next;
 }
 
 export type ColumnPath = {
@@ -338,6 +382,9 @@ export type LineageNodeData = {
   focused: boolean;
   hiddenSources: number;
   hiddenResults: number;
+  /** What a press on the mark at that edge does; null where the mark is a plain number. */
+  openSources: "show" | "hide" | null;
+  openResults: "show" | "hide" | null;
 } & NodeColouring;
 export type LineageFlowNode = Node<LineageNodeData, "table">;
 
@@ -357,7 +404,13 @@ export function holdsSelection(model: LineageModel, selection: LineageSelection)
   return flow.pairs.some((pair) => pair.id === selection.pair);
 }
 
-export function toLineageNodes(model: LineageModel, positions: GraphPositions, view: LineageView): LineageFlowNode[] {
+/** What a press on a mark can do: a box says no more than the number where nothing can be opened. */
+function pressOf(opening: Opening | null): "show" | "hide" | null {
+  return opening?.state === "show" || opening?.state === "hide" ? opening.state : null;
+}
+
+/** [opened] is no member of the view, which the lines take too and must not be drawn anew for. */
+export function toLineageNodes(model: LineageModel, positions: GraphPositions, view: LineageView, opened: Opened): LineageFlowNode[] {
   const virtualized = isVirtualized(model.tables.size);
   const sources = neighbours(model, "upstream");
   const results = neighbours(model, "downstream");
@@ -368,6 +421,8 @@ export function toLineageNodes(model: LineageModel, positions: GraphPositions, v
     const drawn = new Set(shape.columns.map((column) => column.id));
     const lit = (column: LineageColumn) => path?.columns.has(column.id) === true;
     const onPath = table.columns.some(lit);
+    const hiddenSources = hiddenBeside(table, "upstream", sources);
+    const hiddenResults = hiddenBeside(table, "downstream", results);
     const data: LineageNodeData = {
       table,
       height: shape.height,
@@ -385,8 +440,10 @@ export function toLineageNodes(model: LineageModel, positions: GraphPositions, v
       path: path === null ? "none" : onPath ? "on" : "off",
       selected: selection?.kind === "table" && selection.tableId === table.id,
       focused: model.lineage.focusId === table.id,
-      hiddenSources: hiddenBeside(table, "upstream", sources),
-      hiddenResults: hiddenBeside(table, "downstream", results),
+      hiddenSources,
+      hiddenResults,
+      openSources: pressOf(openingOf(model, opened, table.id, "upstream", hiddenSources)),
+      openResults: pressOf(openingOf(model, opened, table.id, "downstream", hiddenResults)),
       ...nodeColouring(colouring, table),
     };
     return {
@@ -568,4 +625,62 @@ export function lineageFrames(model: LineageModel, positions: GraphPositions, ex
       boundaries: [{ key: `database:${table.databaseId}`, kind: "database" as const, label: table.databaseName }],
     })),
   );
+}
+
+/** A layout that is on the screen: the answer it was made for, where its tables are and which show all their rows. */
+export type DrawnLineage = { model: LineageModel; positions: GraphPositions; expanded: ReadonlySet<number> };
+
+/**
+ * What the view has to hold after a press on a side of a table: where the table was and where it is now, and the bounds of the table
+ * with every table the new answer added. Null where one of the two pictures does not have it.
+ */
+export function toggledBoxes(before: DrawnLineage, after: DrawnLineage, tableId: number) {
+  const was = before.positions[String(tableId)];
+  const now = after.positions[String(tableId)];
+  if (!was || !now) return null;
+  const boxes = [...after.model.tables.values()]
+    .filter((table) => table.id === tableId || !before.model.tables.has(table.id))
+    .map((table) => ({
+      ...(after.positions[String(table.id)] ?? { x: 0, y: 0 }),
+      width: LINEAGE_NODE_WIDTH,
+      height: shapeOf(after.model, table, after.expanded).height,
+    }));
+  return { was, now, group: union(boxes) };
+}
+
+/** The room kept around what was added where the view has to widen for it, in pixels of the screen as it was. */
+const ADDED_MARGIN = 24;
+
+const inside = (inner: Rect, outer: Rect) =>
+  inner.x >= outer.x &&
+  inner.y >= outer.y &&
+  inner.x + inner.width <= outer.x + outer.width &&
+  inner.y + inner.height <= outer.y + outer.height;
+
+/**
+ * The view after a table's side was opened or hidden in a picture that was laid out anew: the table stays where it was on the screen,
+ * at the same zoom, when the `group` (the table and what was added) is in sight that way; else the view widens from what was in sight
+ * just as far as it takes to hold the group too.
+ */
+export function viewAfterToggle(
+  viewport: Viewport,
+  size: { width: number; height: number },
+  was: { x: number; y: number },
+  now: { x: number; y: number },
+  group: Rect,
+): { viewport: Viewport } | { bounds: Rect } {
+  const d = { x: now.x - was.x, y: now.y - was.y };
+  // What was in sight, in the coordinates of the new layout.
+  const seen = {
+    x: -viewport.x / viewport.zoom + d.x,
+    y: -viewport.y / viewport.zoom + d.y,
+    width: size.width / viewport.zoom,
+    height: size.height / viewport.zoom,
+  };
+  if (inside(group, seen)) {
+    return { viewport: { x: viewport.x - d.x * viewport.zoom, y: viewport.y - d.y * viewport.zoom, zoom: viewport.zoom } };
+  }
+  const margin = ADDED_MARGIN / viewport.zoom;
+  const roomy = { x: group.x - margin, y: group.y - margin, width: group.width + 2 * margin, height: group.height + 2 * margin };
+  return { bounds: union([seen, roomy]) };
 }

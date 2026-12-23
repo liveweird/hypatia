@@ -2,11 +2,14 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { Alert, Anchor, Button, CloseButton, Divider, Group, Paper, Stack, Text } from "@mantine/core";
 import { IconAlertTriangle, IconFocus2 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
+import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import { getAsset, getLink } from "../api/assets";
 import { ApiError } from "../api/http";
 import type { LineageLink, LineageTable } from "../api/lineage";
+import { useFocusAfterRemoval } from "../hooks/useFocusAfterRemoval";
+import { LINEAGE_MAX_OPENED } from "../utils/limits";
 import { markStroke, type ClassificationMarks } from "../utils/lineageColours";
 import {
   columnLabel,
@@ -17,6 +20,8 @@ import {
   type Flow,
   type LineageModel,
   type LineageSelection,
+  type LineageSide,
+  type Opening,
 } from "../utils/lineageGraph";
 import { pathsFromLink } from "../utils/viewLinks";
 import AssetIcon from "./AssetIcon";
@@ -95,6 +100,11 @@ type TableActions = {
   onPickColumn: (columnId: number) => void;
   onToggleRows: () => void;
   onFocus: () => void;
+  /** What can be done about each side of the table: null where there is nothing to show or to hide. */
+  opening: Record<LineageSide, Opening | null>;
+  onToggleSide: (side: LineageSide) => void;
+  /** Whether one more step for the whole side can be taken. */
+  canStep: Record<LineageSide, boolean>;
 };
 
 /** What the panel of a table says of a column beside its button, with a classification drawn. */
@@ -143,6 +153,39 @@ function PanelColumns({ table, marks, actions }: { table: LineageTable; marks: C
   );
 }
 
+const OPENING_KEYS: Record<LineageSide, { show: ParseKeys; hide: ParseKeys }> = {
+  upstream: { show: "lineage.more.showSources", hide: "lineage.more.hideSources" },
+  downstream: { show: "lineage.more.showResults", hide: "lineage.more.hideResults" },
+};
+
+/** Shows one side of a table, or hides it again: one button whose words change, so that the keyboard stays on it. */
+function OpeningButton({
+  side,
+  opening,
+  canStep,
+  onClick,
+}: {
+  side: LineageSide;
+  opening: Opening;
+  canStep: boolean;
+  onClick: () => void;
+}) {
+  const { t } = useTranslation();
+  const { state, hidden } = opening;
+  let reason: string | null = null;
+  if (state === "full") reason = t("lineage.more.full");
+  else if (state === "bound") reason = t(canStep ? "lineage.more.bound" : "lineage.more.boundLast", { max: LINEAGE_MAX_OPENED });
+  return (
+    <ReasonTooltip reason={reason}>
+      {(off) => (
+        <Button size="compact-xs" variant="default" onClick={reason === null ? onClick : undefined} {...off}>
+          {state === "hide" ? t(OPENING_KEYS[side].hide) : t(OPENING_KEYS[side].show, { count: hidden })}
+        </Button>
+      )}
+    </ReasonTooltip>
+  );
+}
+
 function TableDetails({
   model,
   table,
@@ -170,6 +213,20 @@ function TableDetails({
         <Text size="xs">{t("lineage.panel.sources", { count: table.derivedFrom })}</Text>
         <Text size="xs">{t("lineage.panel.results", { count: table.feeds })}</Text>
       </Stack>
+      {(["upstream", "downstream"] as const).map((side) => {
+        const opening = actions.opening[side];
+        return (
+          opening && (
+            <OpeningButton
+              key={side}
+              side={side}
+              opening={opening}
+              canStep={actions.canStep[side]}
+              onClick={() => actions.onToggleSide(side)}
+            />
+          )
+        );
+      })}
       {detail.isError && <Text size="xs">{t("lineage.panel.factsFailed")}</Text>}
       {detail.isPending && <LoadingBlock py={0} size="xs" />}
       {asset && (
@@ -377,6 +434,8 @@ export default function LineagePanel({
 }) {
   const { t } = useTranslation();
   const panel = useRef<HTMLDivElement>(null);
+  // Hiding what was shown from a table can leave nothing to show there: the button goes, and the keyboard stays in the panel.
+  const keep = useFocusAfterRemoval(panel);
   const subject = JSON.stringify(selection);
   useEffect(() => {
     panel.current?.focus();
@@ -389,7 +448,13 @@ export default function LineagePanel({
   const title =
     content.kind === "table" ? content.table.name : t("lineage.line.title", { from: content.from, to: content.to });
   let body: ReactNode;
-  if (content.kind === "table") body = <TableDetails model={model} table={content.table} marks={marks} actions={actions} />;
+  if (content.kind === "table") {
+    const onToggleSide = (side: LineageSide) => {
+      keep();
+      actions.onToggleSide(side);
+    };
+    body = <TableDetails model={model} table={content.table} marks={marks} actions={{ ...actions, onToggleSide }} />;
+  }
   else if (content.kind === "flow") body = <FlowDetails model={model} flow={content.flow} marks={marks} onSelect={onSelect} />;
   else {
     body = (

@@ -13,8 +13,9 @@ beside it.
 - **Owners**: the team that answers for a database, schema or table. What is below inherits it, and what nobody answers for is easy to find.
 - **Find things among thousands of tables.** An explorer tree, filters every page remembers, a graph at the level of schemas,
   tables or columns, a lineage screen that follows the data from its sources to the results down to one column, as a picture or
-  as a list of paths (the picture coloured by what happens to the data, by owner or by one classification, naming the results
-  that lack it), suggestions of columns that look like duplicates, and a query language:
+  as a list of paths (the picture opens one table at a time a step further from the one in focus, and is coloured by what
+  happens to the data, by owner or by one classification, naming the results that lack it), suggestions of columns that look
+  like duplicates, and a query language:
 
   ```cypher
   MATCH (c:Column) WHERE c.name =~ '.*_id' AND c.byteLength < 8 RETURN c

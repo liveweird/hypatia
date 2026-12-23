@@ -36,6 +36,15 @@ type StubEdge = {
 /** The sorted node ids at every `fitBounds()` call: pins that a new layout is fitted. */
 export const fitBoundsCalls: string[][] = [];
 
+/** What each of those calls was told: the rectangle to hold and how. */
+export const fitBoundsViews: { bounds: { x: number; y: number; width: number; height: number }; options: unknown }[] = [];
+
+/** The view the canvas says it has (`getViewport`); a test moves it, and puts it back. */
+export const stubViewport = { x: 0, y: 0, zoom: 1 };
+
+/** Every view set by hand (`setViewport`): a canvas that holds a box in its place sets one and fits nothing. */
+export const setViewportCalls: { x: number; y: number; zoom: number }[] = [];
+
 export const MarkerType = { ArrowClosed: "arrowclosed" };
 export const Position = { Left: "left", Right: "right" };
 
@@ -73,7 +82,11 @@ export function ReactFlow({
   nodes: StubNode[];
   edges: StubEdge[];
   nodeTypes: Record<string, ComponentType<{ data: unknown }>>;
-  onInit?: (instance: { fitBounds: () => void }) => void;
+  onInit?: (instance: {
+    fitBounds: (bounds: { x: number; y: number; width: number; height: number }, options?: unknown) => void;
+    getViewport: () => { x: number; y: number; zoom: number };
+    setViewport: (viewport: { x: number; y: number; zoom: number }) => void;
+  }) => void;
   onNodeClick?: (event: unknown, node: StubNode) => void;
   onPaneClick?: () => void;
   onEdgeClick?: (event: unknown, edge: StubEdge) => void;
@@ -86,7 +99,14 @@ export function ReactFlow({
     nodesRef.current = nodes;
   });
   useEffect(() => {
-    onInit?.({ fitBounds: () => void fitBoundsCalls.push(nodesRef.current.map((n) => n.id).sort()) });
+    onInit?.({
+      fitBounds: (bounds, options) => {
+        fitBoundsCalls.push(nodesRef.current.map((n) => n.id).sort());
+        fitBoundsViews.push({ bounds, options });
+      },
+      getViewport: () => ({ ...stubViewport }),
+      setViewport: (viewport) => void setViewportCalls.push(viewport),
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- React Flow calls onInit once, when the instance exists
   }, []);
 
@@ -118,7 +138,7 @@ export function ReactFlow({
       {nodes.map((node) => {
         const Node = nodeTypes[node.type ?? ""];
         return (
-          <div key={node.id} data-testid={`node:${node.id}`} onClick={(event) => onNodeClick?.(event, node)}>
+          <div key={node.id} data-testid={`node:${node.id}`} data-x={node.position.x} data-y={node.position.y} onClick={(event) => onNodeClick?.(event, node)}>
             <Node data={node.data} />
           </div>
         );

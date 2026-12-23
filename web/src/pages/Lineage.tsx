@@ -8,7 +8,7 @@ import { ApiError } from "../api/http";
 import { getLineage, type LineageParams } from "../api/lineage";
 import EmptyState from "../components/EmptyState";
 import FilterPanel from "../components/FilterPanel";
-import LineageCanvas from "../components/LineageCanvas";
+import LineageCanvas, { type LineageAnchor } from "../components/LineageCanvas";
 import LineageChecks from "../components/LineageChecks";
 import LineageColouring from "../components/LineageColouring";
 import LineageEndpoints from "../components/LineageEndpoints";
@@ -23,24 +23,29 @@ import { useDatabaseSchemaOptions, useDropGoneChoice } from "../hooks/useDatabas
 import { focusIsLost, useFocusAfterRemoval } from "../hooks/useFocusAfterRemoval";
 import { useReturnFocus } from "../hooks/useReturnFocus";
 import { useViewFilters } from "../hooks/useViewFilters";
-import { LINEAGE_FIELDS } from "../utils/filterFields";
+import { LINEAGE_FIELDS, normalizeLineage } from "../utils/filterFields";
 import type { LineageActions } from "../utils/lineageActions";
 import { colouringOf } from "../utils/lineageColours";
 import { LINEAGE_MAX_DEPTH } from "../utils/limits";
 import {
   columnLabel,
   columnPath,
+  hiddenAt,
   holdsSelection,
   LINEAGE_DETAIL_TABLES,
   LINEAGE_ROWS,
+  openedCount,
+  openingOf,
   sideHasMore,
   tableLabels,
   toLineageModel,
+  withToggled,
   type ColumnPath,
   type LineageModel,
   type LineageSelection,
   type LineageSide,
   type LineageView,
+  type Opened,
 } from "../utils/lineageGraph";
 import { loadErrorMessage } from "../utils/saveError";
 
@@ -125,26 +130,50 @@ function Steps({
 
 const SIDES = ["upstream", "downstream"] as const;
 const PATH_STEP_KEYS: Record<LineageSide, ParseKeys> = { upstream: "lineage.path.stepUp", downstream: "lineage.path.stepDown" };
+const PATH_OPEN_KEYS = { upstream: "lineage.path.openUp", downstream: "lineage.path.openDown" } as const;
 
 /**
- * The ways to follow a path that leaves the picture, side by side: one more step of the focus where that brings something, else a
- * focus on the nearest of the path's tables that has more.
+ * The ways to follow a path that leaves the picture, side by side: what the table where it leaves has hidden on that side; else one
+ * more step of the focus where that brings something, else a focus on the nearest of the path's tables that has more. While the
+ * picture of before is still drawn, a table just opened (`asked`) offers nothing: what it says of that side is being asked for.
  */
-function pathOffers(model: LineageModel, path: ColumnPath, steps: Record<LineageSide, number>) {
+function pathOffers(
+  model: LineageModel,
+  path: ColumnPath,
+  steps: Record<LineageSide, number>,
+  opened: Opened,
+  asked: Opened | null,
+) {
   const { focusId } = model.lineage;
+  const opening: { side: LineageSide; tableId: number }[] = [];
   const stepping: LineageSide[] = [];
   const focusing = new Set<number>();
   for (const side of SIDES) {
     const up = side === "upstream";
     if ((up ? path.beyondUp : path.beyondDown) === 0) continue;
+    const tableId = up ? path.beyondUpTable : path.beyondDownTable;
+    if (tableId !== null && asked?.[side].includes(tableId)) continue;
+    if (tableId !== null && openingOf(model, opened, tableId, side, hiddenAt(model, tableId)[side])?.state === "show") {
+      opening.push({ side, tableId });
+      continue;
+    }
     if (focusId !== null && steps[side] < LINEAGE_MAX_DEPTH && sideHasMore(model, side)) {
       stepping.push(side);
       continue;
     }
-    const tableId = up ? path.beyondUpTable : path.beyondDownTable;
     if (tableId !== null && tableId !== focusId) focusing.add(tableId);
   }
-  return { stepping, focusing: [...focusing] };
+  return { opening, stepping, focusing: [...focusing] };
+}
+
+/** What can be done about each side of the chosen table. */
+function openingsOf(model: LineageModel, opened: Opened, tableId: number | null) {
+  if (tableId === null) return { upstream: null, downstream: null };
+  const hidden = hiddenAt(model, tableId);
+  return {
+    upstream: openingOf(model, opened, tableId, "upstream", hidden.upstream),
+    downstream: openingOf(model, opened, tableId, "downstream", hidden.downstream),
+  };
 }
 
 /** What is said, and offered, while a column's path is lit. The sentence is a live region that is always there. */
@@ -153,7 +182,10 @@ function PathStatus({
   labels,
   path,
   steps,
+  opened,
+  asked,
   onSteps,
+  onToggleSide,
   onFocusTable,
   onClear,
 }: {
@@ -161,12 +193,16 @@ function PathStatus({
   labels: ReadonlyMap<number, string>;
   path: ColumnPath | null;
   steps: Record<LineageSide, number>;
+  opened: Opened;
+  /** The lists of the address while the picture of before is still drawn; null otherwise. */
+  asked: Opened | null;
   onSteps: (side: LineageSide, steps: number) => void;
+  onToggleSide: (tableId: number, side: LineageSide) => void;
   onFocusTable: (tableId: number) => void;
   onClear: () => void;
 }) {
   const { t } = useTranslation();
-  const offers = model && path ? pathOffers(model, path, steps) : null;
+  const offers = model && path ? pathOffers(model, path, steps, opened, asked) : null;
   return (
     <Stack gap={4}>
       <Box role="status">
@@ -182,6 +218,11 @@ function PathStatus({
       </Box>
       {offers && (
         <Group gap="xs">
+          {offers.opening.map(({ side, tableId }) => (
+            <Button key={`${side}-${tableId}`} size="compact-xs" variant="default" onClick={() => onToggleSide(tableId, side)}>
+              {t(PATH_OPEN_KEYS[side], { name: labels.get(tableId) })}
+            </Button>
+          ))}
           {offers.stepping.map((side) => (
             <Button key={side} size="compact-xs" variant="default" onClick={() => onSteps(side, steps[side] + 1)}>
               {t(PATH_STEP_KEYS[side])}
@@ -206,11 +247,14 @@ function LineageAlerts({
   model,
   error,
   focused,
+  opened,
   onClearFocus,
 }: {
   model: LineageModel | null;
   error: Error | null;
   focused: boolean;
+  /** How many tables of the picture were opened one by one. */
+  opened: number;
   onClearFocus: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -220,6 +264,8 @@ function LineageAlerts({
   // Under a focus the database filter does not apply and a table is in focus already: what helps there is fewer steps.
   const under = data !== undefined && data.focusId !== null;
   const count = (value: number) => value.toLocaleString(i18n.language);
+  // What was opened one by one makes the picture larger too.
+  const helps = (advice: string) => (under && opened > 0 ? `${advice} ${t("lineage.more.alsoHide")}` : advice);
   return (
     <>
       {error && (
@@ -238,19 +284,21 @@ function LineageAlerts({
       )}
       {data?.truncated && (
         <Alert color="orange" variant="light" title={t("lineage.truncatedTitle")}>
-          {data.total > data.tables.length
-            ? t(under ? "lineage.truncatedFocus" : "lineage.truncated", { shown: count(data.tables.length), total: count(data.total) })
-            : t(under ? "lineage.flowsTruncatedFocus" : "lineage.flowsTruncated")}
+          {helps(
+            data.total > data.tables.length
+              ? t(under ? "lineage.truncatedFocus" : "lineage.truncated", { shown: count(data.tables.length), total: count(data.total) })
+              : t(under ? "lineage.flowsTruncatedFocus" : "lineage.flowsTruncated"),
+          )}
         </Alert>
       )}
       {data?.linksTruncated && (
         <Alert color="orange" variant="light" title={t("lineage.truncatedTitle")}>
-          {t(under ? "lineage.linksTruncatedFocus" : "lineage.linksTruncated")}
+          {helps(t(under ? "lineage.linksTruncatedFocus" : "lineage.linksTruncated"))}
         </Alert>
       )}
       {model && !model.detail && (
         <Alert color="gray" variant="light">
-          {t(under ? "lineage.collapsedFocus" : "lineage.collapsed", { max: LINEAGE_DETAIL_TABLES })}
+          {helps(t(under ? "lineage.collapsedFocus" : "lineage.collapsed", { max: LINEAGE_DETAIL_TABLES }))}
         </Alert>
       )}
     </>
@@ -264,6 +312,8 @@ function LineageBody({
   narrowed,
   stale,
   view,
+  opened,
+  anchor,
   actions,
   panel,
   onSelect,
@@ -276,6 +326,8 @@ function LineageBody({
   /** The picture is that of the previous question. */
   stale: boolean;
   view: LineageView;
+  opened: Opened;
+  anchor: LineageAnchor | null;
   actions: LineageActions;
   panel: (floating: boolean) => ReactNode;
   onSelect: (selection: LineageSelection | null) => void;
@@ -319,7 +371,15 @@ function LineageBody({
               <LoadingBlock py={0} size="xs" />
             </Box>
           )}
-          <LineageCanvas model={model} view={view} onSelect={onSelect} actions={actions} panel={panel} />
+          <LineageCanvas
+            model={model}
+            view={view}
+            opened={opened}
+            anchor={anchor}
+            onSelect={onSelect}
+            actions={actions}
+            panel={panel}
+          />
         </Box>
       </Flex>
       <LineageFlowList model={model} labels={labels} onSelect={(flow) => onSelect({ kind: "flow", flow })} />
@@ -399,6 +459,42 @@ function useLineageSelection(model: LineageModel | null, listed: boolean) {
   return { selection, select, close, forget };
 }
 
+const union = (a: readonly number[], b: readonly number[]) => [...new Set([...a, ...b])];
+
+/**
+ * The tables opened one by one. `opened`: the lists of the address. `marked`: what the marks of the picture say. While the picture
+ * of before is still drawn that is both its own lists and the new ones: a table just opened shows its minus at once, and one just
+ * hidden keeps it until the answer says how much is hidden, so that no button goes away under the person's hands meanwhile.
+ * `answeredWith`: the lists of the answer on screen. `otherFocus`: the picture still drawn is around another focus, so a press on
+ * it says nothing about this one.
+ */
+function useOpenedTables(focusId: number | undefined, upstream: number[], downstream: number[], answered: boolean) {
+  const opened = useMemo<Opened>(() => ({ upstream, downstream }), [upstream, downstream]);
+  // What the answer on screen was asked with.
+  const [drawn, setDrawn] = useState({ focusId, opened });
+  if (answered && (drawn.focusId !== focusId || drawn.opened !== opened)) setDrawn({ focusId, opened });
+  const marked = useMemo<Opened>(
+    () =>
+      answered
+        ? opened
+        : { upstream: union(drawn.opened.upstream, opened.upstream), downstream: union(drawn.opened.downstream, opened.downstream) },
+    [answered, opened, drawn],
+  );
+  return { opened, marked, answeredWith: drawn.opened, otherFocus: !answered && drawn.focusId !== focusId };
+}
+
+/**
+ * An answer that fails takes the picture away, with the panel and with whatever in them had the keyboard: it goes to the controls
+ * above, where the chip is that leads back. A page that never had a picture is left as it is.
+ */
+function useFocusOnFailure(failed: boolean, drawn: boolean, anchor: RefObject<HTMLElement | null>) {
+  const pictured = useRef(false);
+  useEffect(() => {
+    if (failed && pictured.current && focusIsLost()) anchor.current?.focus();
+    pictured.current ||= drawn && !failed;
+  }, [failed, drawn, anchor]);
+}
+
 /**
  * A link that opens the other view ("Show in the picture", "Where the data ends up") goes with the view it stood in: the
  * keyboard goes above the view that opened. The view switch stays, and keeps the keyboard it has.
@@ -414,14 +510,23 @@ function useFocusOnViewChange(view: string, anchor: RefObject<HTMLElement | null
 
 export default function Lineage() {
   const { t } = useTranslation();
-  // The database is the filter; the focus, the steps and the picked column are the view's own state, all in the address.
-  const filterState = useViewFilters(SETTINGS_KEY, LINEAGE_FIELDS);
+  // The database is the filter; the focus, the steps, the opened tables and the picked column are the view's own state, all in the address.
+  const filterState = useViewFilters(SETTINGS_KEY, LINEAGE_FIELDS, normalizeLineage);
   const { applied: view, set, drop } = filterState;
-  const { databaseId, columnId, upstream, downstream, level, fromId, toId } = view;
+  const { databaseId, columnId, upstream, downstream, upstreamOfId, downstreamOfId, level, fromId, toId } = view;
   const listed = view.view === "paths";
   const focusId = view.focusId ?? undefined;
   const params: LineageParams =
-    focusId === undefined ? { databaseId: databaseId ?? undefined } : { focusId, upstream, downstream };
+    focusId === undefined
+      ? { databaseId: databaseId ?? undefined }
+      : {
+          focusId,
+          upstream,
+          downstream,
+          // Only where there is something, so that a picture with nothing opened is asked for as it always was.
+          ...(upstreamOfId.length > 0 ? { upstreamOfId } : {}),
+          ...(downstreamOfId.length > 0 ? { downstreamOfId } : {}),
+        };
   const lineage = useQuery({
     // Under `graph`, so that imports, link changes and decisions refresh it.
     queryKey: ["graph", "lineage", params],
@@ -431,6 +536,8 @@ export default function Lineage() {
   });
   const data = lineage.data;
   const stale = lineage.isPlaceholderData;
+  const answered = data !== undefined && !stale;
+  const { opened, marked, answeredWith, otherFocus } = useOpenedTables(focusId, upstreamOfId, downstreamOfId, answered);
   const model = useMemo(() => (data ? toLineageModel(data) : null), [data]);
   const labels = useMemo(() => (model ? tableLabels(model) : new Map<number, string>()), [model]);
   const path = useMemo(() => (model && columnId !== null ? columnPath(model, columnId) : null), [model, columnId]);
@@ -448,28 +555,61 @@ export default function Lineage() {
   const { selection, select, close, forget } = useLineageSelection(model, listed);
   const controls = useRef<HTMLDivElement>(null);
   const keep = useFocusAfterRemoval(controls);
+  // The table the view is held by, when the answer to a press on its side arrives.
+  const [anchor, setAnchor] = useState<LineageAnchor | null>(null);
   useFocusOnViewChange(view.view, controls);
+  useFocusOnFailure(lineage.isError, data !== undefined, controls);
   const pickColumn = (id: number) => set({ columnId: id === columnId ? null : id });
-  // Another focus is another question, so the picked column goes; the button of the path's own line keeps it.
+  // Another focus, or none, is another question: what was opened one by one around the old one goes with it.
+  const refocus = (tableId: number | null, patch: { columnId?: null } = {}) => {
+    setAnchor(null);
+    set({ focusId: tableId, upstreamOfId: [], downstreamOfId: [], ...patch });
+  };
+  // The picked column goes too; the button of the path's own line keeps it.
   const focusOn = (tableId: number) => {
-    set({ focusId: tableId, columnId: null });
+    refocus(tableId, { columnId: null });
     forget();
   };
   const clearFocus = () => {
     keep();
-    set({ focusId: null });
+    refocus(null);
     forget();
   };
   const clearPath = () => {
     keep();
     set({ columnId: null });
   };
-  const setSteps = (side: LineageSide, steps: number) => set({ [side]: steps });
+  const setSteps = (side: LineageSide, steps: number) => {
+    setAnchor(null);
+    set({ [side]: steps });
+  };
+  const toggleSide = (tableId: number, side: LineageSide) => {
+    if (!model || otherFocus) return;
+    const state = openingOf(model, opened, tableId, side, hiddenAt(model, tableId)[side])?.state;
+    if (state !== "show" && state !== "hide") return;
+    const next = withToggled(opened, model, tableId, side);
+    // A press taken back before its answer came brings no new picture: what a later one brings is looked at whole.
+    setAnchor(JSON.stringify(next) === JSON.stringify(answeredWith) ? null : { tableId });
+    set({ upstreamOfId: next.upstream, downstreamOfId: next.downstream });
+  };
+  // A failed answer leaves no picture to count on: the chip stays for all the lists name, as the way back.
+  let openedTables = 0;
+  if (lineage.isError) openedTables = openedCount(opened);
+  else if (model) openedTables = openedCount(opened, model);
+  const hideOpened = () => {
+    keep();
+    setAnchor(null);
+    set({ upstreamOfId: [], downstreamOfId: [] });
+  };
 
   const focusTableId = data && !stale ? (data.focusId ?? undefined) : focusId;
   const focusTable = focusTableId === undefined ? undefined : model?.tables.get(focusTableId);
   const focusName = focusTable ? labels.get(focusTable.id) : focusId;
   const done = (side: LineageSide) => model !== null && !stale && !sideHasMore(model, side);
+  const canStep = {
+    upstream: upstream < LINEAGE_MAX_DEPTH && !done("upstream"),
+    downstream: downstream < LINEAGE_MAX_DEPTH && !done("downstream"),
+  };
 
   // The database does not narrow what is asked about one table: the focus of the picture, an end of a path.
   let ignored: ParseKeys | null = null;
@@ -493,10 +633,13 @@ export default function Lineage() {
         }}
         onSelect={select}
         view={{ expanded, path, selection, colouring }}
+        opened={marked}
+        anchor={anchor}
         actions={{
           onSelectTable: (tableId) => select({ kind: "table", tableId }),
           onPickColumn: pickColumn,
           onToggleRows: toggleRows,
+          onToggleSide: toggleSide,
         }}
         panel={(floating) =>
           selection && (
@@ -517,8 +660,11 @@ export default function Lineage() {
                 onFocus: () => {
                   if (tableSelected === null) return;
                   close();
-                  set({ focusId: tableSelected, columnId: null });
+                  refocus(tableSelected, { columnId: null });
                 },
+                opening: openingsOf(model, marked, tableSelected),
+                canStep,
+                onToggleSide: (side) => tableSelected !== null && toggleSide(tableSelected, side),
               }}
             />
           )
@@ -574,6 +720,17 @@ export default function Lineage() {
                 </Badge>
                 <Steps side="upstream" steps={upstream} done={done("upstream")} onChange={(steps) => setSteps("upstream", steps)} />
                 <Steps side="downstream" steps={downstream} done={done("downstream")} onChange={(steps) => setSteps("downstream", steps)} />
+                {openedTables > 0 && (
+                  <Badge
+                    size="lg"
+                    variant="light"
+                    color="gray"
+                    tt="none"
+                    rightSection={<CloseButton size="xs" aria-label={t("lineage.more.clear")} onClick={hideOpened} />}
+                  >
+                    {t("lineage.more.chip", { count: openedTables })}
+                  </Badge>
+                )}
               </>
             )}
             {/* Both parameters at once, so the address always says what is shown. */}
@@ -584,19 +741,31 @@ export default function Lineage() {
             />
           </Group>
 
-          <LineageAlerts model={model} error={lineage.error} focused={focusId !== undefined} onClearFocus={clearFocus} />
+          <LineageAlerts
+            model={model}
+            error={lineage.error}
+            focused={focusId !== undefined}
+            opened={openedTables}
+            onClearFocus={clearFocus}
+          />
           <PathStatus
             model={model}
             labels={labels}
             path={path}
             steps={{ upstream, downstream }}
+            opened={opened}
+            asked={stale ? opened : null}
             onSteps={(side, steps) => {
               keep();
               setSteps(side, steps);
             }}
+            onToggleSide={(tableId, side) => {
+              keep();
+              toggleSide(tableId, side);
+            }}
             onFocusTable={(tableId) => {
               keep();
-              set({ focusId: tableId });
+              refocus(tableId);
             }}
             onClear={clearPath}
           />

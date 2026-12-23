@@ -292,6 +292,26 @@ export function listField<T extends string>(param: string, stored: string | null
   });
 }
 
+/**
+ * Ids as the parameter repeated, each once, in the order given, and at most `max` of them: the view's own state (the tables of the
+ * lineage opened one by one). Not remembered and no parameter the field makes for a request.
+ */
+export function idListField(param: string, max: number) {
+  return defineField<number[]>({
+    params: [param],
+    stored: null,
+    initial: [],
+    valid: (v) => Array.isArray(v) && v.length <= max && v.every(isId),
+    decode: (address) => {
+      const all = address.getAll(param);
+      if (all.length === 0) return undefined;
+      return all.length <= max && all.every(isIdText) ? [...new Set(all.map(Number))] : INVALID;
+    },
+    encode: (value) => value.map((id) => [param, String(id)]),
+    filter: false,
+  });
+}
+
 /** A number of a closed list (the depth of the graph). */
 export function numberChoiceField(param: string, stored: string | null, values: readonly number[], initial: number) {
   return defineField<number>({

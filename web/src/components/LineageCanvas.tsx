@@ -10,13 +10,18 @@ import { LineageActionsContext, type LineageActions } from "../utils/lineageActi
 import { colouringOf, MARK_VARIABLE, markStroke } from "../utils/lineageColours";
 import {
   lineageFrames,
+  openedCount,
+  toggledBoxes,
   toLineageEdges,
   toLineageLayoutRequest,
   toLineageNodes,
+  viewAfterToggle,
+  type DrawnLineage,
   type LineageEdgeData,
   type LineageFlowNode,
   type LineageModel,
   type LineageSelection,
+  type Opened,
   type LineageView,
 } from "../utils/lineageGraph";
 import GraphFrames from "./GraphFrames";
@@ -34,8 +39,40 @@ function useStableActions(actions: LineageActions): LineageActions {
     onSelectTable: (tableId) => latest.current.onSelectTable(tableId),
     onPickColumn: (columnId) => latest.current.onPickColumn(columnId),
     onToggleRows: (tableId) => latest.current.onToggleRows(tableId),
+    onToggleSide: (tableId, side) => latest.current.onToggleSide(tableId, side),
   }));
   return stable;
+}
+
+/** The table whose side was just opened or hidden: the view holds it where it is. A new object at every press. */
+export type LineageAnchor = { tableId: number };
+
+/** The room between the floating panel and the right edge of the canvas (`LineagePanel`). */
+const PANEL_MARGIN = 12;
+
+/**
+ * How much of the canvas, from its right edge, is out of sight under the floating panel. None where that would be more than half of
+ * it, as on a phone: what is left there is no view to hold anything in.
+ */
+function coveredBy(canvas: HTMLElement): number {
+  const panel = canvas.querySelector<HTMLElement>("[data-lineage-panel]");
+  const covered = panel ? panel.offsetWidth + PANEL_MARGIN : 0;
+  return covered > canvas.clientWidth / 2 ? 0 : covered;
+}
+
+/** The view that keeps the pressed table where it was; null where the whole picture is to be looked at. */
+function heldView(
+  flow: ReactFlowInstance<LineageFlowNode>,
+  canvas: HTMLElement,
+  before: DrawnLineage,
+  after: DrawnLineage,
+  anchor: LineageAnchor,
+) {
+  const boxes = toggledBoxes(before, after, anchor.tableId);
+  if (!boxes) return null;
+  const covered = coveredBy(canvas);
+  const size = { width: canvas.clientWidth - covered, height: canvas.clientHeight };
+  return { ...viewAfterToggle(flow.getViewport(), size, boxes.was, boxes.now, boxes.group), covered };
 }
 
 const NODE_TYPES = { table: LineageTableNode };
@@ -49,12 +86,17 @@ const EDGE_TYPES = { link: GraphLinkEdge };
 export default function LineageCanvas({
   model,
   view,
+  opened,
+  anchor,
   onSelect,
   actions,
   panel,
 }: {
   model: LineageModel;
   view: LineageView;
+  /** The tables opened one by one, as their marks say it: at once, also while the picture of before is still drawn. */
+  opened: Opened;
+  anchor: LineageAnchor | null;
   onSelect: (selection: LineageSelection | null) => void;
   actions: LineageActions;
   panel: (floating: boolean) => ReactNode;
@@ -76,8 +118,11 @@ export default function LineageCanvas({
   const marked = colouring.marks?.classification;
   // The sizes are those the positions were computed for; what is lit, chosen and coloured is what it is now.
   const nodes = useMemo(
-    () => (drawn ? toLineageNodes(drawn.source.model, drawn.positions, { expanded: drawn.source.expanded, path, selection, colouring }) : []),
-    [drawn, path, selection, colouring],
+    () =>
+      drawn
+        ? toLineageNodes(drawn.source.model, drawn.positions, { expanded: drawn.source.expanded, path, selection, colouring }, opened)
+        : [],
+    [drawn, path, selection, colouring, opened],
   );
   const edges = useMemo(
     () => (drawn ? toLineageEdges(drawn.source.model, drawn.positions, { expanded: drawn.source.expanded, path, selection, colouring }) : []),
@@ -86,13 +131,26 @@ export default function LineageCanvas({
   const frames = useMemo(() => (drawn ? lineageFrames(drawn.source.model, drawn.positions, drawn.source.expanded) : []), [drawn]);
 
   // A new answer is a different picture: look at all of it. Showing more rows of a table is the same picture, and does not move it.
+  // The answer to a press on a side of a table keeps that table in its place (`viewAfterToggle`).
+  const canvas = useRef<HTMLDivElement>(null);
   const fitted = useRef<{ flow: unknown; model: LineageModel } | null>(null);
+  const laidOut = useRef<DrawnLineage | null>(null);
+  const answered = useRef<LineageAnchor | null>(null);
   useEffect(() => {
     if (!flow || !drawn || frames.length === 0) return;
-    if (fitted.current?.flow === flow && fitted.current.model === drawn.source.model) return;
-    fitted.current = { flow, model: drawn.source.model };
-    void flow.fitBounds(pictureBounds(frames), { padding: "24px" });
-  }, [flow, drawn, frames]);
+    const before = laidOut.current;
+    const after = { ...drawn.source, positions: drawn.positions };
+    laidOut.current = after;
+    if (fitted.current?.flow === flow && fitted.current.model === after.model) return;
+    const sameCanvas = fitted.current?.flow === flow;
+    fitted.current = { flow, model: after.model };
+    const press = anchor === answered.current ? null : anchor;
+    answered.current = anchor;
+    const held = press && sameCanvas && before && canvas.current ? heldView(flow, canvas.current, before, after, press) : null;
+    if (!held) void flow.fitBounds(pictureBounds(frames), { padding: "24px" });
+    else if ("viewport" in held) void flow.setViewport(held.viewport);
+    else void flow.fitBounds(held.bounds, { padding: { right: `${held.covered}px` } });
+  }, [flow, drawn, frames, anchor]);
 
   const inPlaceOfCanvas = (content: ReactNode) => (
     <Box>
@@ -112,13 +170,15 @@ export default function LineageCanvas({
     );
   }
   if (gate?.kind === "tooLarge") {
-    const text = t(model.lineage.focusId === null ? "lineage.tooLarge" : "lineage.tooLargeFocus");
+    let text = t(model.lineage.focusId === null ? "lineage.tooLarge" : "lineage.tooLargeFocus");
+    if (openedCount(opened, model) > 0) text = `${text} ${t("lineage.more.alsoHide")}`;
     return inPlaceOfCanvas(<GraphLayoutGate kind="tooLarge" text={text} />);
   }
   if (gate) return inPlaceOfCanvas(<GraphLayoutGate {...gate} />);
 
   return (
     <Paper
+      ref={canvas}
       withBorder
       radius="md"
       // One classification is drawn at a time: its lines, arrows and icons all take this.

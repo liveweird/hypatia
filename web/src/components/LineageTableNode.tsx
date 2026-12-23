@@ -13,6 +13,7 @@ import {
   placeOf,
   type LineageFlowNode,
   type LineageNodeData,
+  type LineageSide,
 } from "../utils/lineageGraph";
 import AssetIcon from "./AssetIcon";
 
@@ -45,17 +46,72 @@ function pathStyle(path: LineageNodeData["path"], lit: boolean): CSSProperties {
   return path === "none" ? {} : { color: MUTED };
 }
 
-/** How many of a table's sources or results are not on screen: a short mark at that edge of the header. */
-function HiddenMark({ count, side, label }: { count: number; side: "left" | "right"; label: string }) {
-  if (count === 0) return null;
+const HIDDEN_SIDES = {
+  upstream: { at: "left", more: "lineage.node.moreSources", show: "lineage.node.showSources", hide: "lineage.node.hideSources" },
+  downstream: { at: "right", more: "lineage.node.moreResults", show: "lineage.node.showResults", hide: "lineage.node.hideResults" },
+} as const;
+
+/**
+ * How many of a table's sources or results are not on screen: a short mark at that edge of the header. Where that side can be
+ * opened it is a button that shows them, and one that was opened has a minus that hides them again.
+ */
+function HiddenMark({
+  table,
+  count,
+  side,
+  press,
+  onPress,
+}: {
+  /** The name of the table, which the words of the button say: a canvas has many of them. */
+  table: string;
+  count: number;
+  side: LineageSide;
+  press: "show" | "hide" | null;
+  onPress: () => void;
+}) {
+  const { t } = useTranslation();
+  if (count === 0 && press !== "hide") return null;
+  const keys = HIDDEN_SIDES[side];
+  const text = press === "hide" ? "−" : `+${count}`;
+  const style: CSSProperties = { position: "absolute", fontSize: 11, fontWeight: 600, color: MUTED, lineHeight: 1 };
+  if (press === null) {
+    const label = t(keys.more, { count });
+    return (
+      <span title={label} style={{ ...style, [keys.at]: 4, top: 4 }}>
+        <span aria-hidden="true">{text}</span>
+        <VisuallyHidden>{label}</VisuallyHidden>
+      </span>
+    );
+  }
+  const words = press === "hide" ? t(keys.hide, { name: table }) : t(keys.show, { count, name: table });
   return (
-    <span
-      title={label}
-      style={{ position: "absolute", [side]: 4, top: 4, fontSize: 11, fontWeight: 600, color: MUTED, lineHeight: 1 }}
+    // Not a tab stop, as the rows are not: the keyboard opens a side from the panel of the table.
+    <button
+      type="button"
+      tabIndex={-1}
+      title={words}
+      onClick={(event) => {
+        event.stopPropagation();
+        onPress();
+      }}
+      style={{
+        ...style,
+        [keys.at]: 0,
+        // Below the band of an owner's colour.
+        top: 6,
+        minWidth: 24,
+        height: 24,
+        padding: 0,
+        cursor: "pointer",
+        fontFamily: "inherit",
+        background: "var(--mantine-color-body)",
+        border: "1px solid var(--mantine-color-default-border)",
+        borderRadius: "var(--mantine-radius-sm)",
+      }}
     >
-      <span aria-hidden="true">+{count}</span>
-      <VisuallyHidden>{label}</VisuallyHidden>
-    </span>
+      <span aria-hidden="true">{text}</span>
+      <VisuallyHidden>{words}</VisuallyHidden>
+    </button>
   );
 }
 
@@ -221,8 +277,20 @@ function LineageTableNode({ data }: NodeProps<LineageFlowNode>) {
         {focused && (
           <VisuallyHidden id={focusId}>{t("graph.node.focused")}</VisuallyHidden>
         )}
-        <HiddenMark count={data.hiddenSources} side="left" label={t("lineage.node.moreSources", { count: data.hiddenSources })} />
-        <HiddenMark count={data.hiddenResults} side="right" label={t("lineage.node.moreResults", { count: data.hiddenResults })} />
+        <HiddenMark
+          table={table.name}
+          count={data.hiddenSources}
+          side="upstream"
+          press={data.openSources}
+          onPress={() => actions.onToggleSide(table.id, "upstream")}
+        />
+        <HiddenMark
+          table={table.name}
+          count={data.hiddenResults}
+          side="downstream"
+          press={data.openResults}
+          onPress={() => actions.onToggleSide(table.id, "downstream")}
+        />
       </div>
       {data.rows.map(({ column, lit, picked, mark }) => (
         <RowButton

@@ -7,6 +7,7 @@ import {
   idField,
   isFiltered,
   isKey,
+  idListField,
   keyField,
   listField,
   numberChoiceField,
@@ -269,5 +270,36 @@ describe("the key of the view's own state", () => {
     expect(buildSearch(new URLSearchParams(), KEYED, { classification: null }, false, true)).toBe("");
     expect(KEYED.classification.stored).toBeNull();
     expect(paramsOf(KEYED, { classification: "gdpr" })).toEqual({});
+  });
+});
+
+describe("ids as a repeated parameter", () => {
+  const LISTED = { opened: idListField("downstreamOfId", 3) };
+  const read = (search: string) => readAddress(LISTED, search);
+
+  test("takes each id once, in the order given, and is no filter", () => {
+    expect(read("?downstreamOfId=7&downstreamOfId=2&downstreamOfId=7")).toEqual({ carries: false, values: { opened: [7, 2] }, invalid: [] });
+    expect(read("")).toEqual({ carries: false, values: {}, invalid: [] });
+    expect(isFiltered(LISTED, { opened: [7] })).toBe(false);
+  });
+
+  test.each([
+    "downstreamOfId=",
+    "downstreamOfId=0",
+    "downstreamOfId=-1",
+    "downstreamOfId=1.5",
+    "downstreamOfId=2147483648",
+    "downstreamOfId=1&downstreamOfId=x",
+    "downstreamOfId=1&downstreamOfId=2&downstreamOfId=3&downstreamOfId=4",
+  ])("leaves out %s", (search) => {
+    expect(read(`?${search}`)).toEqual({ carries: false, values: {}, invalid: ["opened"] });
+  });
+
+  test("writes one parameter for each, nothing for none, and is never remembered or asked for", () => {
+    expect(buildSearch(new URLSearchParams(), LISTED, { opened: [7, 2] }, false)).toBe("?downstreamOfId=7&downstreamOfId=2");
+    expect(buildSearch(new URLSearchParams("downstreamOfId=9"), LISTED, { opened: [] }, false, true)).toBe("");
+    expect(LISTED.opened.stored).toBeNull();
+    expect(paramsOf(LISTED, { opened: [7] })).toEqual({});
+    expect(LISTED.opened.valid([1, 2, 3, 4])).toBe(false);
   });
 });

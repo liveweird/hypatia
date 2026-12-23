@@ -458,6 +458,24 @@ describe("filters in the address", () => {
       expect(stored("lineage.upstream")).toBe("5");
     });
 
+    test("a copied lineage link says the steps and both lists of opened tables, which are remembered nowhere", async () => {
+      const write = vi.fn(async () => undefined);
+      const user = userEvent.setup();
+      clipboard(write);
+      const fetchMock = serve();
+      const { router } = renderWithRouter(ROUTES, { entries: ["/lineage?focusId=3&upstreamOfId=1&downstreamOfId=4&downstreamOfId=3"] });
+      await screen.findByRole("heading", { level: 2, name: "Lineage" });
+      await waitFor(() => expect(calls(fetchMock, "/api/v1/lineage").at(-1)?.getAll("downstreamOfId")).toEqual(["4", "3"]));
+      expect(calls(fetchMock, "/api/v1/lineage").at(-1)?.getAll("upstreamOfId")).toEqual(["1"]);
+      // The live address says neither number of steps; the copied link says both.
+      expect(router.state.location.search).toBe("?focusId=3&upstreamOfId=1&downstreamOfId=4&downstreamOfId=3");
+      await user.click(screen.getByRole("button", { name: "Copy link" }));
+      expect(write).toHaveBeenCalledWith(
+        `${window.location.origin}/lineage?focusId=3&upstream=3&downstream=3&upstreamOfId=1&downstreamOfId=4&downstreamOfId=3&filters=none`,
+      );
+      expect(Object.keys(localStorage).filter((key) => key.startsWith(`${KEY}.lineage.`) && !key.endsWith(".filtersOpen"))).toEqual([]);
+    });
+
     test("a filter changed on a link that says how far the picture goes leaves the remembered steps, changing them does not", async () => {
       remember("lineage.upstream", 5);
       const user = userEvent.setup();
