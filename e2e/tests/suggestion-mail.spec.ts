@@ -52,7 +52,8 @@ test("a person switches on the mail about waiting suggestions for themselves, it
 
     // And off again.
     const off = waitForApi(page, { method: "PUT", path });
-    await page.getByRole("switch", { name: LABEL }).click({ force: true });
+    // By keyboard: the page is still settling into the phone's width, and a forced click lands where the switch was.
+    await page.getByRole("switch", { name: LABEL }).press("Space");
     expect((await off).status()).toBe(204);
     await page.reload();
     // Not "unchecked" while the choice is still being read: the switch is disabled until it is known.

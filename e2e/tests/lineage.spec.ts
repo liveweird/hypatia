@@ -267,7 +267,8 @@ test("the paths list says where data ends up, for a database and for one column,
     await page.getByRole("option", { name: new RegExp(`^${shop.name}\\..*\\.customer_totals$`) }).click();
     await expect(page).toHaveURL((url) => url.searchParams.get("toId") === String(last.id));
     await expect(rows).toHaveCount(2);
-    await expect(path("order_items", "customer_totals")).toBeVisible();
+    // With both ends chosen a row is one way, and its name says what it goes through.
+    await expect(rows.filter({ has: opener("order_items", "customer_totals through order_totals") })).toBeVisible();
     await expect(list.getByRole("columnheader", { name: "Ways" })).toHaveCount(0);
     await expect(list.getByRole("columnheader", { name: "Through" })).toBeVisible();
 

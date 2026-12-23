@@ -17,17 +17,17 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** A link of data as the tests state it: from the first node to the second. */
-private typealias Edge = Pair<Int, Int>
+private typealias Hop = Pair<Int, Int>
 
-private fun graph(edges: Collection<Edge>): PathGraph {
+private fun graph(edges: Collection<Hop>): PathGraph {
     val facts = PairFacts.of(tableLinks = 1, columnLinks = 0, transformations = 1, provenances = 2)
     val pairs = packPairs(edges.map { PairRow(it.first, it.second, facts) })
     return PathGraph(pairs.from, pairs.to)
 }
 
-private fun graph(vararg edges: Edge): PathGraph = graph(edges.toList())
+private fun graph(vararg edges: Hop): PathGraph = graph(edges.toList())
 
-private fun chain(vararg nodes: Int): List<Edge> = nodes.toList().zipWithNext()
+private fun chain(vararg nodes: Int): List<Hop> = nodes.toList().zipWithNext()
 
 private fun nodes(vararg ids: Int): List<UInt> = ids.map(Int::toUInt)
 
@@ -44,7 +44,7 @@ private fun PathGraph.between(from: Int, to: Int) = search(PathQuestion.Between(
 private fun FoundPaths.told(): List<List<Int>> = paths.map { path -> path.nodes.map(UInt::toInt) }
 
 /** Every path of 1 to [steps] steps from [start] that holds no node twice, written the slow and obvious way. */
-private fun simplePaths(edges: Collection<Edge>, start: Int, steps: Int): List<List<Int>> {
+private fun simplePaths(edges: Collection<Hop>, start: Int, steps: Int): List<List<Int>> {
     val found = ArrayList<List<Int>>()
     fun go(path: List<Int>) {
         if (path.size > steps) return
@@ -62,7 +62,7 @@ private val BY_LENGTH_THEN_IDS = Comparator<List<Int>> { a, b ->
     if (a.size != b.size) a.size - b.size else a.indices.firstNotNullOfOrNull { (a[it] - b[it]).takeIf { d -> d != 0 } } ?: 0
 }
 
-private fun randomEdges(random: Random, nodes: Int): List<Edge> {
+private fun randomEdges(random: Random, nodes: Int): List<Hop> {
     val all = (1..nodes).flatMap { from -> (1..nodes).filter { it != from }.map { from to it } }
     return all.filter { random.nextInt(4) == 0 }
 }
