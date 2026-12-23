@@ -708,6 +708,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lineage/paths": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The paths data takes, as a list
+         * @description Only `DERIVED_FROM` links that are in force, told as the data flows. At `TABLE` level a node is a table and
+         *     a step is a flow between two different tables, whichever of their links is behind it; at `COLUMN` level a
+         *     node is a column and a step is a link between two columns (a link between two tables says nothing of
+         *     columns and is no step there). No path holds a node twice or has more than 10 steps.
+         *     Without `fromId` and `toId`: one path for every starting point and every end point it reaches; with
+         *     `databaseId`, over the flows that touch that database. A starting point is a node nothing feeds, an end
+         *     point one that feeds nothing; nodes that feed each other in a circle start or end a flow together when
+         *     nothing else feeds the circle, or is fed by it.
+         *     With `fromId`: from it to every end point it reaches. With `toId`: from every starting point that reaches
+         *     it. With both: every way from the one to the other, the shortest first. `databaseId` is ignored once
+         *     either is given.
+         *     A path is the shortest between its two ends and says in how many ways they are joined (`ways`).
+         *     Bounded: at most 500 paths, and a search reads at most 50,000 pairs of the level,
+         *     with both ends half of them from each. Above that an answer
+         *     without `fromId` and `toId` lists nothing, and one with either stops after fewer steps; both are
+         *     `truncated`. Not paged: the paths come out of a search, which has no total.
+         *     At most two searches run at once; another is `429`.
+         */
+        get: operations["listLineagePaths"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/query": {
         parameters: {
             query?: never;
@@ -2702,7 +2738,7 @@ export interface components {
             derivedFrom: number;
             /** @description How many other tables are derived from it, in the whole catalog. 0 with `derivedFrom` above 0: an end point. */
             feeds: number;
-            /** @description Only the columns that are an end of one of `links`, in the order of the table. */
+            /** @description Only the columns the answer is about: an end of one of `links`, or a node of one of `paths`; in the order of the table. */
             columns: components["schemas"]["LineageColumn"][];
         };
         LineageFlow: {
@@ -2764,6 +2800,63 @@ export interface components {
             truncated: boolean;
             /** @description Some flow has links that are not in `links`. */
             linksTruncated: boolean;
+        };
+        /** @enum {string} */
+        LineagePathLevel: "TABLE" | "COLUMN";
+        LineagePathStep: {
+            /**
+             * Format: int32
+             * @description Where the data comes from: a table at `TABLE` level, a column at `COLUMN` level.
+             */
+            fromId: number;
+            /**
+             * Format: int32
+             * @description Where it goes.
+             */
+            toId: number;
+            /** @description Links between the two tables themselves; 0 at `COLUMN` level. */
+            tableLinks: number;
+            /** @description Links between columns: of the two tables at `TABLE` level (0: no link says which columns), between the two columns at `COLUMN` level. */
+            columnLinks: number;
+            /** @description What the links behind the step say happens to the data, each once, in the order of the enumeration. */
+            transformations: components["schemas"]["LinkTransformation"][];
+            /** @description A link behind the step does not say what happens. */
+            unstated: boolean;
+            /** @description Where the links behind the step come from, each once, in the order of the enumeration. */
+            provenances: components["schemas"]["LinkProvenance"][];
+        };
+        LineagePath: {
+            /** @description From the source of the data to the result: tables at `TABLE` level, columns at `COLUMN` level, none twice. Each neighbouring pair is one of `steps`. */
+            nodeIds: number[];
+            /** @description How many different paths of at most 10 steps join the two ends, this one included. 1 with `fromId` and `toId`, where every way is a path of its own. */
+            ways: number;
+            /** @description `ways` is at least that many: the count stopped at its limit, or the search did not read every pair. */
+            waysCut: boolean;
+            /** @description The first node is not where the data starts: something feeds it that the search did not follow (beyond 10 steps, beyond what it may read, or outside the flows of `databaseId`). False when `fromId` was given. */
+            moreUpstream: boolean;
+            /** @description The last node is not where the data ends, likewise. False when `toId` was given. */
+            moreDownstream: boolean;
+        };
+        LineagePathsResponse: {
+            level: components["schemas"]["LineagePathLevel"];
+            /**
+             * Format: int32
+             * @description The starting end as the level reads it: at `TABLE` level the table (of a column that was asked for); at `COLUMN` level the column, or the table whose columns stand for it. Null when none was asked for.
+             */
+            fromId: number | null;
+            /**
+             * Format: int32
+             * @description The other end, likewise.
+             */
+            toId: number | null;
+            /** @description Every table on a path and the tables of `fromId` and `toId`, each once, by id. `columns` holds the columns on the paths and a column that was asked for. */
+            tables: components["schemas"]["LineageTable"][];
+            /** @description One per pair of neighbours on `paths`, by `fromId` and `toId`. */
+            steps: components["schemas"]["LineagePathStep"][];
+            /** @description By the names of the first node (database, schema, table, column), then of the last, then the fewest steps; with `fromId` and `toId` the fewest steps come first. */
+            paths: components["schemas"]["LineagePath"][];
+            /** @description Not every path is listed: more than 500 were found, or the search reached what it may read or do before it had them all. */
+            truncated: boolean;
         };
         QueryRequest: {
             query: string;
@@ -3716,7 +3809,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["ProblemDetail"];
             };
         };
-        /** @description Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on /login), or too many imports or catalog queries are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted. */
+        /** @description Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on /login), or too many imports, catalog queries or path searches are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted. */
         TooManyRequests: {
             headers: {
                 [name: string]: unknown;
@@ -5077,6 +5170,39 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listLineagePaths: {
+        parameters: {
+            query?: {
+                /** @description Paths of tables (the default) or of columns. */
+                level?: components["schemas"]["LineagePathLevel"];
+                /** @description A table or a column. At `TABLE` level a column stands for its table; at `COLUMN` level a table stands for all of its columns. */
+                fromId?: number;
+                /** @description The other end, read as `fromId` is. */
+                toId?: number;
+                databaseId?: components["parameters"]["DatabaseIdFilter"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The paths, the steps they are made of and the tables on them */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineagePathsResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalServerError"];
         };
     };

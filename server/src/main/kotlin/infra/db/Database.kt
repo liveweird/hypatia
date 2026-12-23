@@ -17,6 +17,8 @@ import ch.nokillswit.catalog.DuplicateCandidateService
 import ch.nokillswit.catalog.DuplicateCandidateServiceKey
 import ch.nokillswit.catalog.GraphService
 import ch.nokillswit.catalog.GraphServiceKey
+import ch.nokillswit.catalog.LineagePathService
+import ch.nokillswit.catalog.LineagePathServiceKey
 import ch.nokillswit.catalog.LineageService
 import ch.nokillswit.catalog.LineageServiceKey
 import ch.nokillswit.catalog.LinkService
@@ -339,7 +341,9 @@ private fun Application.publishCatalog(database: R2dbcDatabase) {
     attributes.put(QueryServiceKey, queries)
     attributes.put(SavedQueryServiceKey, SavedQueryService(database))
     attributes.put(GraphServiceKey, GraphService(database, queries))
-    attributes.put(LineageServiceKey, LineageService(database))
+    val lineage = LineageService(database)
+    attributes.put(LineageServiceKey, lineage)
+    attributes.put(LineagePathServiceKey, LineagePathService(database, lineage))
     attributes.put(SuggestionServiceKey, SuggestionService(database))
     attributes.put(SyncServiceKey, sync)
 }

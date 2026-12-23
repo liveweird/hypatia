@@ -1,5 +1,6 @@
 package ch.nokillswit.catalog
 
+import ch.nokillswit.infra.paging.optionalEnum
 import ch.nokillswit.infra.paging.optionalString
 import io.ktor.http.Parameters
 import io.ktor.resources.Resource
@@ -15,14 +16,27 @@ import kotlinx.serialization.Serializable
 @Resource("/api/v1/lineage")
 class LineageResource
 
-/** The flow of data between tables: a read of the catalog for any signed-in user, which audits nothing. */
+@Serializable
+@Resource("/api/v1/lineage/paths")
+class LineagePathsResource
+
+/** The flow of data between tables, as a picture and as a list of paths: reads for any signed-in user, which audit nothing. */
 fun Application.configureLineageRoutes() {
     val lineage = attributes[LineageServiceKey]
+    // Read at the first request, so that a test can put a service with small bounds in its place.
+    val paths by lazy { attributes[LineagePathServiceKey] }
 
     routing {
         authenticate {
             get<LineageResource> {
                 call.respond(lineage.lineage(call.request.queryParameters.lineageSelection()))
+            }
+            get<LineagePathsResource> {
+                val params = call.request.queryParameters
+                val level = params.optionalEnum<LineagePathLevel>("level") ?: LineagePathLevel.TABLE
+                val fromId = params.optionalId("fromId")
+                val toId = params.optionalId("toId")
+                call.respond(paths.paths(level, fromId, toId, params.optionalId("databaseId")))
             }
         }
     }

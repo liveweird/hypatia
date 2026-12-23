@@ -120,9 +120,10 @@ class SuggestionSeparationTest {
             "its one route is registered with the suggestions' routes, not the graph's",
         )
         // The code of the graph and of lineage never mentions a suggestion, so their answers cannot depend on what waits.
-        listOf("catalog/Graph.kt", "catalog/GraphRoutes.kt", "catalog/Lineage.kt", "catalog/LineageRoutes.kt").forEach {
-            assertFalse(Files.readString(root.resolve(it)).contains("uggest", ignoreCase = true), it)
-        }
+        listOf(
+            "catalog/Graph.kt", "catalog/GraphRoutes.kt", "catalog/Lineage.kt", "catalog/LineageRoutes.kt", "catalog/LineagePaths.kt",
+            "catalog/LineagePathSearch.kt",
+        ).forEach { assertFalse(Files.readString(root.resolve(it)).contains("uggest", ignoreCase = true), it) }
     }
 
     @Test
@@ -446,6 +447,8 @@ class SuggestionSeparationTest {
                 "/api/v1/graph?level=TABLE&focusId=${customers.id}&depth=3",
                 "/api/v1/lineage?databaseId=${db.id}",
                 "/api/v1/lineage?focusId=${view.id}&upstream=2&downstream=2",
+                "/api/v1/lineage/paths?databaseId=${db.id}",
+                "/api/v1/lineage/paths?level=COLUMN&fromId=${customers.id}",
             )
             suspend fun bodies() = graphs.map { path ->
                 val response = admin.get(path)

@@ -9,6 +9,7 @@ import ch.nokillswit.catalog.DatabasePage
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.GraphResponse
 import ch.nokillswit.catalog.KeyKind
+import ch.nokillswit.catalog.LineagePathsResponse
 import ch.nokillswit.catalog.LineageResponse
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.OverviewResponse
@@ -145,6 +146,15 @@ class DamagedRowTest {
         val overview = client.ok("/api/v1/lineage?databaseId=${s.good.id}").body<LineageResponse>()
         assertEquals(LineageResponse(null, emptyList(), emptyList(), emptyList(), 0, truncated = false, linksTruncated = false), overview)
         assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/lineage?focusId=${s.badOrders.id}").status)
+        // So does the list of paths: the damaged database has none, and neither end can be in it.
+        for (query in listOf("databaseId=${s.bad.id}", "databaseId=${s.good.id}", "fromId=${s.goodAmount.id}&level=COLUMN")) {
+            val paths = client.ok("/api/v1/lineage/paths?$query").body<LineagePathsResponse>()
+            assertEquals(emptyList(), paths.paths, query)
+            assertFalse(paths.truncated, query)
+        }
+        for (query in listOf("fromId=${s.badOrders.id}", "toId=${s.badAmount.id}&level=COLUMN")) {
+            assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/lineage/paths?$query").status, query)
+        }
 
         // The overview counts what is there.
         val after = client.overview()

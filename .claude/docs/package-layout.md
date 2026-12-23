@@ -15,7 +15,7 @@ auth/              login, refresh, logout, MFA by email, password reset, login/r
 auth/sso/          optional OIDC sign-in (SSO_ENABLED); its own bounded HTTP client lives in infra/fetch
 users/             accounts: ADMIN user management, own password and language, feature flags, SSO links
 catalog/           the catalog domain, and the template for a new feature (below): databases, assets, links,
-                   classifications, owners, references to Toadie (`ToadieReference*`, and `ToadieBrowserUrl`: the address of its links), graph, lineage, overview, duplicate candidates, metadata writes, ImportTimes (when a schedule's imports fall)
+                   classifications, owners, references to Toadie (`ToadieReference*`, and `ToadieBrowserUrl`: the address of its links), graph, lineage (`Lineage*`: the picture's read and the list of paths with its search), overview, duplicate candidates, metadata writes, ImportTimes (when a schedule's imports fall)
 connectors/        read the STRUCTURE of a live database: PostgresConnector and MySqlConnector (JDBC; the latter
                    for MariaDB too), ClickHouseConnector (HTTP), RedisConnector (its own RESP2 client:
                    RedisSession, RedisProtocol; RedisKeyPatterns derives the key patterns),

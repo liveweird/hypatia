@@ -76,6 +76,23 @@ Bounded: 500 tables (`total`, `truncated`), 2,000 flows, 5,000 links with their 
 first, so whole pairs come first and the last one kept may be partial (then `linksTruncated`). Left out: the other link kinds, inactive links, links into a damaged database, notes (`GET /api/v1/links/{id}`) and
 everything that only waits as a suggestion. What it costs is in `persistence.md` "A damaged row".
 
+**Paths** (`GET /api/v1/lineage/paths`, `catalog/LineagePaths.kt`, the search in `LineagePathSearch.kt`): the same links as a list, each path
+from a source of the data to a result. Two levels that never mix inside one path: at `TABLE` a node is a table and a step is a flow between
+two different tables, through links of either level (a flow inside one table is no step); at `COLUMN` a node is a column and a step is a
+link between two columns (a link between two tables says nothing of columns). A column asked for at `TABLE` stands for its table, a table
+asked for at `COLUMN` for all of its columns. A node **starts** a flow when no link leads into its strongly connected component and
+**ends** one when none leads out, so tables that feed each other in a circle start or end a flow together. A **row** is a pair of ends: the
+shortest path between them (ties go to the lower id) and `ways`, how many paths of at most 10 steps that hold no node twice join them.
+Without an end: every start with every end it reaches (with `databaseId`, over the flows that touch that database); with `fromId` or
+`toId`: everything it reaches or everything that reaches it; with both: every way as a row of its own, the shortest first. Then
+`databaseId` is ignored. A path stops at the tenth step. Flags: `moreUpstream` / `moreDownstream` say that the flow does not start or end
+where the path does (the catalog-wide counts are above those of what was read, or the tenth step was not the end; never for an end that
+was asked for), `waysCut` that the count stopped early, `truncated` that not every path is listed. Bounded by `LineagePathLimits`: 500
+rows, 50,000 pairs read by one search, half from each end when both are chosen (more and an overview lists nothing, as half a graph would show wrong starts; a walk from an end
+stops a level early), 2,000,000 links followed for the rows and as many again for their ways (200,000 for the rows of one start), two
+searches at once (`429`). A walk reads no links out of its tenth step, so a circle that closes only there is seen as going on. The loader reads pairs with their facts and lets the search run outside any transaction. A step says what
+happens (`transformations`, `unstated`) and who says so (`provenances`), never a note or an author.
+
 ## Classifications
 
 A classification has a key (what queries and agents use), a name, a category (confidentiality, regulation, other) and a colour. They are
@@ -113,10 +130,10 @@ an owner (measured with 100,000 owned tables and 500,000 columns: under 0.1 s). 
 An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets` (descriptions, origins, classifications and owners), `add_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both, with less for a `write` key (below, and `integration-api.md` "Suggesting and applying"). A suggestion
 (`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, an owner (of a database, schema or table), one
 classification added or removed, or one link added or removed (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
-filters, effective classifications, the query language, the graph, the lineage read, the overview, duplicate candidates), so an unconfirmed fact never
+filters, effective classifications, the query language, the graph, the lineage read, the paths read, the overview, duplicate candidates), so an unconfirmed fact never
 looks confirmed. There are TWO exceptions, both for people and neither for a key: the lists of tables and columns can be told
 which rows have something waiting, and how many, and are never told what (below, "Waiting suggestions in the lists"); and the graph can draw, behind a switch, the lines that waiting link suggestions make between the nodes on screen (below, "Suggested links on the graph"), told where they run, of what kind, add or remove, and how many, never what. `SuggestionSeparationTest` keeps the table out of all other code (part 1, source patterns) and asks every surface that shows the
-confirmed catalog (asset list, detail, query language, graph, lineage, overview, duplicate candidates, `search_assets`, `get_asset`) before and
+confirmed catalog (asset list, detail, query language, graph, lineage, paths, overview, duplicate candidates, `search_assets`, `get_asset`) before and
 after a person approves (part 2, behaviour). A suggestion leaves no history and does not change the asset's revision.
 
 **Waiting suggestions in the lists** (`suggestions/SuggestionCounts.kt`). The Tables and Columns lists show a badge "n suggested" on a row

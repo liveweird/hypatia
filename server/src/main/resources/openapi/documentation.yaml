@@ -1062,6 +1062,55 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/lineage/paths:
+    get:
+      tags: [catalog]
+      operationId: listLineagePaths
+      summary: The paths data takes, as a list
+      description: |
+        Only `DERIVED_FROM` links that are in force, told as the data flows. At `TABLE` level a node is a table and
+        a step is a flow between two different tables, whichever of their links is behind it; at `COLUMN` level a
+        node is a column and a step is a link between two columns (a link between two tables says nothing of
+        columns and is no step there). No path holds a node twice or has more than 10 steps.
+        Without `fromId` and `toId`: one path for every starting point and every end point it reaches; with
+        `databaseId`, over the flows that touch that database. A starting point is a node nothing feeds, an end
+        point one that feeds nothing; nodes that feed each other in a circle start or end a flow together when
+        nothing else feeds the circle, or is fed by it.
+        With `fromId`: from it to every end point it reaches. With `toId`: from every starting point that reaches
+        it. With both: every way from the one to the other, the shortest first. `databaseId` is ignored once
+        either is given.
+        A path is the shortest between its two ends and says in how many ways they are joined (`ways`).
+        Bounded: at most 500 paths, and a search reads at most 50,000 pairs of the level,
+        with both ends half of them from each. Above that an answer
+        without `fromId` and `toId` lists nothing, and one with either stops after fewer steps; both are
+        `truncated`. Not paged: the paths come out of a search, which has no total.
+        At most two searches run at once; another is `429`.
+      parameters:
+        - name: level
+          in: query
+          schema: { $ref: '#/components/schemas/LineagePathLevel' }
+          description: Paths of tables (the default) or of columns.
+        - name: fromId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: A table or a column. At `TABLE` level a column stands for its table; at `COLUMN` level a table stands for all of its columns.
+        - name: toId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: The other end, read as `fromId` is.
+        - $ref: '#/components/parameters/DatabaseIdFilter'
+      responses:
+        '200':
+          description: The paths, the steps they are made of and the tables on them
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LineagePathsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/query:
     post:
       tags: [query]
@@ -2648,7 +2697,7 @@ components:
     TooManyRequests:
       description: >-
         Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on
-        /login), or too many imports or catalog queries are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER
+        /login), or too many imports, catalog queries or path searches are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER
         telemetry bucket is exhausted.
       content:
         application/problem+json:
@@ -3641,7 +3690,7 @@ components:
         schemaName: { type: string, nullable: true }
         derivedFrom: { type: integer, description: 'How many other tables it is derived from, in the whole catalog. 0 with `feeds` above 0: a starting point.' }
         feeds: { type: integer, description: 'How many other tables are derived from it, in the whole catalog. 0 with `derivedFrom` above 0: an end point.' }
-        columns: { type: array, items: { $ref: '#/components/schemas/LineageColumn' }, description: 'Only the columns that are an end of one of `links`, in the order of the table.' }
+        columns: { type: array, items: { $ref: '#/components/schemas/LineageColumn' }, description: 'Only the columns the answer is about: an end of one of `links`, or a node of one of `paths`; in the order of the table.' }
     LineageFlow:
       type: object
       required: [fromId, toId, tableLinks, columnLinks]
@@ -3672,6 +3721,40 @@ components:
         total: { type: integer, description: Tables found before the cap. }
         truncated: { type: boolean, description: 'More tables than `tables` holds, or more flows between them than `flows` holds.' }
         linksTruncated: { type: boolean, description: 'Some flow has links that are not in `links`.' }
+    LineagePathLevel:
+      type: string
+      enum: [TABLE, COLUMN]
+    LineagePathStep:
+      type: object
+      required: [fromId, toId, tableLinks, columnLinks, transformations, unstated, provenances]
+      properties:
+        fromId: { type: integer, format: int32, description: 'Where the data comes from: a table at `TABLE` level, a column at `COLUMN` level.' }
+        toId: { type: integer, format: int32, description: Where it goes. }
+        tableLinks: { type: integer, description: 'Links between the two tables themselves; 0 at `COLUMN` level.' }
+        columnLinks: { type: integer, description: 'Links between columns: of the two tables at `TABLE` level (0: no link says which columns), between the two columns at `COLUMN` level.' }
+        transformations: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/LinkTransformation' }, description: 'What the links behind the step say happens to the data, each once, in the order of the enumeration.' }
+        unstated: { type: boolean, description: A link behind the step does not say what happens. }
+        provenances: { type: array, minItems: 1, maxItems: 3, items: { $ref: '#/components/schemas/LinkProvenance' }, description: 'Where the links behind the step come from, each once, in the order of the enumeration.' }
+    LineagePath:
+      type: object
+      required: [nodeIds, ways, waysCut, moreUpstream, moreDownstream]
+      properties:
+        nodeIds: { type: array, minItems: 2, maxItems: 11, items: { type: integer, format: int32 }, description: 'From the source of the data to the result: tables at `TABLE` level, columns at `COLUMN` level, none twice. Each neighbouring pair is one of `steps`.' }
+        ways: { type: integer, minimum: 1, description: 'How many different paths of at most 10 steps join the two ends, this one included. 1 with `fromId` and `toId`, where every way is a path of its own.' }
+        waysCut: { type: boolean, description: '`ways` is at least that many: the count stopped at its limit, or the search did not read every pair.' }
+        moreUpstream: { type: boolean, description: 'The first node is not where the data starts: something feeds it that the search did not follow (beyond 10 steps, beyond what it may read, or outside the flows of `databaseId`). False when `fromId` was given.' }
+        moreDownstream: { type: boolean, description: 'The last node is not where the data ends, likewise. False when `toId` was given.' }
+    LineagePathsResponse:
+      type: object
+      required: [level, fromId, toId, tables, steps, paths, truncated]
+      properties:
+        level: { $ref: '#/components/schemas/LineagePathLevel' }
+        fromId: { type: integer, format: int32, nullable: true, description: 'The starting end as the level reads it: at `TABLE` level the table (of a column that was asked for); at `COLUMN` level the column, or the table whose columns stand for it. Null when none was asked for.' }
+        toId: { type: integer, format: int32, nullable: true, description: 'The other end, likewise.' }
+        tables: { type: array, maxItems: 5502, items: { $ref: '#/components/schemas/LineageTable' }, description: 'Every table on a path and the tables of `fromId` and `toId`, each once, by id. `columns` holds the columns on the paths and a column that was asked for.' }
+        steps: { type: array, maxItems: 5000, items: { $ref: '#/components/schemas/LineagePathStep' }, description: 'One per pair of neighbours on `paths`, by `fromId` and `toId`.' }
+        paths: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/LineagePath' }, description: 'By the names of the first node (database, schema, table, column), then of the last, then the fewest steps; with `fromId` and `toId` the fewest steps come first.' }
+        truncated: { type: boolean, description: 'Not every path is listed: more than 500 were found, or the search reached what it may read or do before it had them all.' }
     QueryRequest:
       type: object
       required: [query]

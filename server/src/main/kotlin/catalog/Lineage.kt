@@ -89,7 +89,7 @@ internal class LineageLimits(
 )
 
 /** A link of lineage that is in force. [probed] as in [linkEndsSound]: for the statements that look links up one table at a time. */
-private fun lineageLink(l: String, probed: Boolean) =
+internal fun lineageLink(l: String, probed: Boolean) =
     "$l.kind = '${LinkKind.DERIVED_FROM.name}' AND $l.active AND ${linkEndsSound(l, probed)}"
 
 /**
@@ -198,7 +198,7 @@ class LineageService internal constructor(
     private fun LineageLink.columnEnds(): List<UInt> = listOfNotNull(fromId.takeIf { it != fromTableId }, toId.takeIf { it != toTableId })
 
     /** The tables with [ids], in that order and without their columns; how much flows in and out is counted over the whole catalog. */
-    private suspend fun tables(ids: List<UInt>): List<LineageTable> {
+    internal suspend fun tables(ids: List<UInt>): List<LineageTable> {
         if (ids.isEmpty()) return emptyList()
         fun others(end: String, other: String) =
             "(SELECT count(DISTINCT l.$other) FROM asset_links l WHERE l.$end = a.id AND ${lineageLink("l", probed = true)} " +
@@ -245,7 +245,7 @@ class LineageService internal constructor(
             .rows { it.toLineageLink() }
 
     /** The columns with [ids], each with the id of its table, in the order of the table. */
-    private suspend fun columns(ids: Set<UInt>): List<Pair<UInt, LineageColumn>> {
+    internal suspend fun columns(ids: Set<UInt>): List<Pair<UInt, LineageColumn>> {
         if (ids.isEmpty()) return emptyList()
         fun others(end: String, other: String) =
             "(SELECT count(DISTINCT l.$other) FROM asset_links l WHERE l.$end = c.id AND ${lineageLink("l", probed = true)})"

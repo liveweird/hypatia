@@ -120,6 +120,16 @@ A closed vocabulary without a CHECK can be overwritten past the application, wit
   case is a dense cyclic lineage** (200,000 links, every table from ten others anywhere): the overview 280 to 300 ms and a walk of depth
   3 around a table 200 ms, but a walk of depth 10 4.6 to 5 s, under the 30 s statement timeout: `UNION` drops a repeated
   `(table, depth)`, not a repeated table, so each table is visited again at every distance. No index changes that.
+- **The paths read** (`GET /api/v1/lineage/paths`, `catalog/LineagePaths.kt`) takes pairs from SQL and searches them in Kotlin, never in a
+  recursive statement: one with a path array multiplies by ten per step on the dense shape (every path from one table: 6 steps 1,192,887
+  rows in 4.0 s, 10 steps cancelled by the 30 s statement timeout), PostgreSQL 13 has no `CYCLE`, and SQL cannot say what it left out. The
+  facts of a step (links, what happens, who says so) ride with the pairs in the one load: asked for afterwards by two `= ANY` lists of ids
+  they cost 7 to 9 s on the dense shape. Measured when it was designed, with statements of these shapes (PostgreSQL 18.7, 20,000 tables,
+  200,000 columns): the whole scope 27 ms (tree: 200,000 column links into 19,999 table pairs), 41 to 43 ms (dense, stopping at the
+  50,001st pair); through r2dbc-postgresql 19,999 pairs 47 ms and 94,817 pairs 135 to 150 ms; one level of a walk from 1 table 0.5 to
+  2.5 ms, from 1,000 tables 11 ms; the hashed soundness predicate 52 ms where the probed one took 246 ms (10,000 tables), so these
+  statements use the hashed one; the search itself some tens of milliseconds at the cap; names and counts of 5,375 tables 297 ms. Each
+  statement has 5 s (`queryTimeout`); one over it is a `500`.
 - **A write** to a damaged database is refused with `409` (`DatabaseService.replace`); deleting it works. An import rewrites the
   structure it owns, and so mends a table type or a key kind it can read. A write that names an asset by id (metadata, bulk edits,
   references, a link by its id, a forced approval) finds none in a damaged database: `404`, as by its path, and a bulk edit that names
