@@ -11,6 +11,7 @@ import {
   readyFormDialog,
   test,
   waitForApi,
+  writeQuery,
 } from "./helpers";
 
 // Owns: throwaway owners (key e2e-own-…), in the second journey one throwaway regular user, and in the third and fourth one throwaway
@@ -225,7 +226,7 @@ test("tables are found by the owner they inherit or by having none, owners are s
     await page.getByRole("button", { name: /^Tables nobody answers for/ }).click();
     await expect(editor).toContainText("t.owner IS NULL");
     const asked = `MATCH (t:Table) WHERE t.database = '${shop.name}' AND t.owner IS NULL RETURN t`;
-    await editor.fill(asked);
+    await writeQuery(page, editor, asked);
     const [unowned] = await Promise.all([
       waitForApi(page, { method: "POST", path: "/api/v1/query" }),
       page.getByRole("button", { name: "Run", exact: true }).click(),
@@ -286,7 +287,7 @@ test("tables are found by the owner they inherit or by having none, owners are s
 
     // The query now finds nothing that is without an owner.
     await page.goto("/query");
-    await editor.fill(asked);
+    await writeQuery(page, editor, asked);
     await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.getByText("No asset matches this query.")).toBeVisible();
   } finally {
