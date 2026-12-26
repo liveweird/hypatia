@@ -8,7 +8,9 @@ import { Link as RouterLink } from "react-router-dom";
 import { getAsset, getLink } from "../api/assets";
 import { ApiError } from "../api/http";
 import type { LineageLink, LineageTable } from "../api/lineage";
+import type { components } from "../api/schema";
 import { useFocusAfterRemoval } from "../hooks/useFocusAfterRemoval";
+import { useResultMark } from "../hooks/useResultMark";
 import { LINEAGE_MAX_OPENED } from "../utils/limits";
 import { markStroke, type ClassificationMarks } from "../utils/lineageColours";
 import {
@@ -23,6 +25,7 @@ import {
   type LineageSide,
   type Opening,
 } from "../utils/lineageGraph";
+import { saveErrorMessage } from "../utils/saveError";
 import { pathsFromLink } from "../utils/viewLinks";
 import AssetIcon from "./AssetIcon";
 import ClassificationBadges from "./ClassificationBadges";
@@ -31,6 +34,12 @@ import ReasonTooltip from "./ReasonTooltip";
 import TimeAgo from "./TimeAgo";
 
 const WRAP = { overflowWrap: "anywhere" } as const;
+
+/** For a button whose words name assets: they wrap in the narrow panel, and are never cut. */
+const WRAPPING_BUTTON = {
+  root: { height: "auto", maxWidth: "100%" },
+  label: { whiteSpace: "normal", textAlign: "left", ...WRAP },
+} as const;
 
 /** What one stored link says: what happens to the data, who says so and the note. The last two are read when the line is opened. */
 function LinkFacts({ link }: { link: LineageLink }) {
@@ -288,8 +297,7 @@ function PairButton({ from, to, toCheck, onClick }: { from: string; to: string; 
       size="compact-xs"
       variant="default"
       leftSection={toCheck ? <IconAlertTriangle size={12} aria-hidden="true" style={{ color: markStroke("orange") }} /> : undefined}
-      // The words wrap in the narrow panel; they are never cut.
-      styles={{ root: { height: "auto", maxWidth: "100%" }, label: { whiteSpace: "normal", textAlign: "left", ...WRAP } }}
+      styles={WRAPPING_BUTTON}
       onClick={onClick}
     >
       {t(toCheck ? "lineage.line.pairCheck" : "lineage.line.pair", { from, to })}
@@ -350,35 +358,81 @@ function FlowDetails({
   );
 }
 
+/** The one press that puts the classification on the result, with what went wrong where it did. */
+function MarkResult({
+  resultId,
+  to,
+  classification,
+  onPress,
+}: {
+  resultId: number;
+  to: string;
+  classification: components["schemas"]["ClassificationRef"];
+  onPress: () => void;
+}) {
+  const { t } = useTranslation();
+  const mark = useResultMark();
+  return (
+    <>
+      <Button
+        size="compact-xs"
+        loading={mark.isPending}
+        styles={WRAPPING_BUTTON}
+        onClick={() => {
+          onPress();
+          mark.mutate({ resultId, classificationId: classification.id });
+        }}
+      >
+        {t("lineage.checks.mark", { to, name: classification.name })}
+      </Button>
+      {mark.isError && (
+        <Alert color="red" variant="light" p="xs">
+          {saveErrorMessage(mark.error, t, {
+            notFound: "lineage.checks.markGone",
+            invalid: "lineage.checks.markInvalid",
+            failedStatus: "common.error.saveFailedStatus",
+            failed: "common.error.saveFailedNetwork",
+          })}
+        </Alert>
+      )}
+    </>
+  );
+}
+
 /**
- * One column feeding another: its links, and above them, where the result is one to check, the warning with the way to the page
- * of the result, where a person marks it. Nothing is marked from here.
+ * One column feeding another: its links, and above them, where the result is one to check, the warning with the two ways to deal
+ * with it: the press that marks the result, and the way to its page.
  */
 function PairDetails({
   pair,
   from,
   to,
   marks,
+  onMark,
   onBack,
 }: {
   pair: ColumnPair;
   from: string;
   to: string;
   marks: ClassificationMarks | null;
+  /** As the button that marks is pressed, which the answer takes away. */
+  onMark: () => void;
   onBack: () => void;
 }) {
   const { t } = useTranslation();
-  const name = marks?.checkedPairs.has(pair.id) ? marks.classification?.name : undefined;
+  const classification = marks?.checkedPairs.has(pair.id) ? marks.classification : null;
   return (
     <Stack gap="xs" align="flex-start">
-      {name !== undefined && (
+      {classification && (
         <>
           <Group gap={6} wrap="nowrap" align="flex-start">
             <IconAlertTriangle size={14} aria-hidden="true" style={{ color: markStroke("orange"), flexShrink: 0 }} />
             <Text size="xs" style={WRAP}>
-              {t("lineage.checks.pair", { from, to, name })}
+              {t("lineage.checks.pair", { from, to, name: classification.name })}
             </Text>
           </Group>
+          {/* What a failure said is about this result and this classification, and goes with another. */}
+          <MarkResult key={`${pair.toId}:${classification.id}`} resultId={pair.toId} to={to} classification={classification} onPress={onMark} />
           <Anchor component={RouterLink} to={`/assets/${pair.toId}`} size="xs" style={WRAP}>
             {t("lineage.checks.open", { name: to })}
           </Anchor>
@@ -434,7 +488,8 @@ export default function LineagePanel({
 }) {
   const { t } = useTranslation();
   const panel = useRef<HTMLDivElement>(null);
-  // Hiding what was shown from a table can leave nothing to show there: the button goes, and the keyboard stays in the panel.
+  // Hiding what was shown from a table can leave nothing to show there, and a marked result is no longer to be marked: the button
+  // goes, and the keyboard stays in the panel.
   const keep = useFocusAfterRemoval(panel);
   const subject = JSON.stringify(selection);
   useEffect(() => {
@@ -463,6 +518,7 @@ export default function LineagePanel({
         from={content.from}
         to={content.to}
         marks={marks}
+        onMark={keep}
         onBack={() => onSelect({ kind: "flow", flow: content.flow.id })}
       />
     );

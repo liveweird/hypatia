@@ -217,9 +217,13 @@
   },
   "checks": {
     "title": "Wyniki do sprawdzenia ({{count}})",
-    "hint": "Każdy powstaje z kolumny z klasyfikacją {{name}}, a sam tej klasyfikacji nie ma. To może być w porządku: sprawdź to i w razie potrzeby oznacz wynik na jego stronie. Kolumna ma klasyfikację, gdy ma ją sama, jej tabela, schemat albo baza danych. Sprawdzamy po jednym powiązaniu między dwiema kolumnami; wyniku, który jest tylko agregacją, nie ma na liście, a przepływu bez wskazanych kolumn nie sprawdzamy.",
+    "hint": "Każdy powstaje z kolumny z klasyfikacją {{name}}, a sam tej klasyfikacji nie ma. To może być w porządku: sprawdź to i w razie potrzeby wybierz tutaj powiązanie i oznacz wynik. Kolumna ma klasyfikację, gdy ma ją sama, jej tabela, schemat albo baza danych. Sprawdzamy po jednym powiązaniu między dwiema kolumnami; wyniku, który jest tylko agregacją, nie ma na liście, a przepływu bez wskazanych kolumn nie sprawdzamy.",
     "none": "Wśród widocznych tu powiązań między kolumnami nie ma nic do sprawdzenia. Przepływów bez wskazanych kolumn nie sprawdzamy, a wyniki, które są tylko agregacją, pomijamy.",
     "pair": "Kolumna {{from}} ma klasyfikację {{name}}, a powstająca z niej kolumna {{to}} jej nie ma. Sprawdź, czy też powinna ją mieć.",
-    "open": "Otwórz {{name}}"
+    "open": "Otwórz {{name}}",
+    "mark": "Nadaj też {{to}} klasyfikację {{name}}",
+    "saved": "Oznaczono wynik",
+    "markGone": "Tego wyniku nie ma już w katalogu.",
+    "markInvalid": "Tej klasyfikacji już nie ma."
   }
 }

@@ -19,6 +19,7 @@ import {
   lineageFrames,
   openedCount,
   openingOf,
+  samePicture,
   shapeOf,
   sideHasMore,
   tableLabels,
@@ -583,6 +584,19 @@ describe("the view after a side was opened or hidden", () => {
   test("a hiding, which adds nothing, holds the table", () => {
     const group = { x: 500, y: 600, width: 260, height: 80 };
     expect(viewAfterToggle(viewport, size, was, was, group)).toEqual({ viewport });
+  });
+
+  test("two layouts are one picture when they have the same tables in the same places", () => {
+    const model = toLineageModel(shopLineage());
+    const drawn = (positions: GraphPositions) => ({ model, positions, expanded: NONE });
+    const before = drawn({ "3": { x: 10, y: 20 }, "4": { x: 500, y: 0 } });
+    expect(samePicture(before, drawn({ "4": { x: 500, y: 0 }, "3": { x: 10, y: 20 } }))).toBe(true);
+    // Moved across, moved down, one more, one fewer, one in the place of another.
+    expect(samePicture(before, drawn({ "3": { x: 11, y: 20 }, "4": { x: 500, y: 0 } }))).toBe(false);
+    expect(samePicture(before, drawn({ "3": { x: 10, y: 20 }, "4": { x: 500, y: 1 } }))).toBe(false);
+    expect(samePicture(before, drawn({ ...before.positions, "5": { x: 900, y: 0 } }))).toBe(false);
+    expect(samePicture(before, drawn({ "3": { x: 10, y: 20 } }))).toBe(false);
+    expect(samePicture(before, drawn({ "3": { x: 10, y: 20 }, "5": { x: 500, y: 0 } }))).toBe(false);
   });
 
   test("what has to be held is the pressed table with every table the new answer added", () => {

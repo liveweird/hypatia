@@ -631,6 +631,18 @@ export function lineageFrames(model: LineageModel, positions: GraphPositions, ex
 export type DrawnLineage = { model: LineageModel; positions: GraphPositions; expanded: ReadonlySet<number> };
 
 /**
+ * Whether two layouts put the same tables in the same places: what a newer answer to one question changed (a mark put on a result,
+ * say) then moved nothing, and there is nothing new to look at.
+ */
+export function samePicture(before: DrawnLineage, after: DrawnLineage): boolean {
+  const ids = Object.keys(after.positions);
+  return (
+    ids.length === Object.keys(before.positions).length &&
+    ids.every((id) => before.positions[id]?.x === after.positions[id]?.x && before.positions[id]?.y === after.positions[id]?.y)
+  );
+}
+
+/**
  * What the view has to hold after a press on a side of a table: where the table was and where it is now, and the bounds of the table
  * with every table the new answer added. Null where one of the two pictures does not have it.
  */

@@ -10,10 +10,11 @@ import {
   tableOf,
   withOwnApi,
 } from "./catalog";
-import { cardOf, expect, login, test, waitForApi } from "./helpers";
+import { cardOf, createUserViaUi, deleteUserRow, expect, login, test, waitForApi } from "./helpers";
 
 // Owns: one throwaway database per journey (e2e-lineage-…, e2e-lineagepath-…, e2e-lineagepaths-…, e2e-lineagecolour-…,
-// e2e-lineagemore-…) with its own source schema, and an owner and a classification of its own for the colouring.
+// e2e-lineagemore-…, e2e-lineagemark-…) with its own source schema, an owner and a classification of its own for the colouring,
+// and a classification and a throwaway user of its own for the mark from the picture.
 // The steps of a focus live in this browser context's localStorage; everything else lives in the address.
 
 // The copied address is read back from the clipboard.
@@ -420,6 +421,77 @@ test("the picture is coloured by what happens to the data, by owner and by one c
     await shop.cleanup();
     // Only once nothing carries them any more.
     if (ownerId !== undefined) await deleteOwner(ownerId);
+    await withOwnApi(async (api, token) => {
+      if (classificationId !== undefined) await api.delete(`/api/v1/classifications/${classificationId}`, { headers: bearer(token) });
+    });
+  }
+});
+
+test("a person who is no administrator marks a result from the picture with one press and the picture stays where it was", async ({
+  page,
+  request,
+}) => {
+  const shop = await seedShop(request, "lineagemark");
+  const stamp = Date.now().toString(36);
+  const className = `E2E Pressed ${stamp}`;
+  const key = `e2e-pressed-${stamp}`;
+  let classificationId: number | undefined;
+  let throwaway: { name: string; email: string; password: string } | undefined;
+  try {
+    const orderId = await columnOf(request, shop, "orders", "id");
+    const customer = await columnOf(request, shop, "orders", "customer_id");
+    const totalsCustomer = await columnOf(request, shop, "order_totals", "customer_id");
+    classificationId = (await createClassification(request, shop.token, { key, name: className, color: "grape" })).id;
+    await annotate(request, shop.token, orderId, { classificationIds: [classificationId] });
+    await annotate(request, shop.token, customer, { classificationIds: [classificationId] });
+
+    await login(page);
+    throwaway = await createUserViaUi(page, "E2E Marker");
+    await login(page, throwaway.email, throwaway.password);
+    await expect(page.getByRole("link", { name: "Classifications", exact: true })).toHaveCount(0);
+
+    await page.goto(`/lineage?databaseId=${shop.databaseId}&colorBy=classification&colorClassification=${key}`);
+    await expect(drawn(page)).toHaveAttribute("data-drawn-nodes", "3");
+    const checks = (count: number) => page.getByRole("button", { name: `Results to check (${count})`, exact: true });
+    const result = row(page, "order_totals", "customer_id");
+    await expect(result).toHaveAttribute("data-mark", "check");
+    await expect(checks(2)).toBeVisible();
+
+    // A view of the person's own, closer than the one that fits the whole picture: looking at all of it again would be seen.
+    const view = () => page.locator(".react-flow__viewport").evaluate((element) => (element as HTMLElement).style.transform);
+    // Two frames, here and below: whatever was going to move the view has moved it.
+    const settled = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await settled();
+    const fitted = await view();
+    await page.getByRole("button", { name: "Zoom In", exact: true }).click();
+    await expect.poll(view).not.toBe(fitted);
+    const chosen = await view();
+    const was = await left(page, "order_totals");
+
+    await checks(2).click();
+    await page.getByRole("button", { name: "orders.customer_id to order_totals.customer_id", exact: true }).click();
+    const panel = page.getByRole("region", { name: "Flow from orders.customer_id to order_totals.customer_id", exact: true });
+    const mark = panel.getByRole("button", { name: `Mark order_totals.customer_id as ${className} too`, exact: true });
+    const [marked] = await Promise.all([waitForApi(page, { method: "POST", path: "/api/v1/assets/metadata" }), mark.click()]);
+    expect(marked.status()).toBe(200);
+    expect(marked.request().postDataJSON()).toEqual({ assetIds: [totalsCustomer.id], addClassificationIds: [classificationId] });
+    await expect(page.getByText("Result marked")).toBeVisible();
+
+    await expect(result).toHaveAttribute("data-mark", "carries");
+    await expect(page.getByTestId(`rf__edge-c:${customer.id}:${totalsCustomer.id}`)).toHaveClass(/lineage-carries/);
+    await expect(checks(1)).toBeVisible();
+    await expect(mark).toHaveCount(0);
+    await expect(panel).toBeFocused();
+    await settled();
+    expect(await view()).toBe(chosen);
+    expect(await left(page, "order_totals")).toBe(was);
+  } finally {
+    await shop.cleanup();
+    if (throwaway) {
+      await login(page);
+      await deleteUserRow(page, throwaway.name);
+    }
+    // Only once nothing carries it any more.
     await withOwnApi(async (api, token) => {
       if (classificationId !== undefined) await api.delete(`/api/v1/classifications/${classificationId}`, { headers: bearer(token) });
     });

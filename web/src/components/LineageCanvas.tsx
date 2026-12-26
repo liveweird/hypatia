@@ -11,6 +11,7 @@ import { colouringOf, MARK_VARIABLE, markStroke } from "../utils/lineageColours"
 import {
   lineageFrames,
   openedCount,
+  samePicture,
   toggledBoxes,
   toLineageEdges,
   toLineageLayoutRequest,
@@ -85,6 +86,7 @@ const EDGE_TYPES = { link: GraphLinkEdge };
  */
 export default function LineageCanvas({
   model,
+  question,
   view,
   opened,
   anchor,
@@ -93,6 +95,8 @@ export default function LineageCanvas({
   panel,
 }: {
   model: LineageModel;
+  /** What `model` was asked with: one object for as long as the parameters say the same, however often they are answered. */
+  question: object;
   view: LineageView;
   /** The tables opened one by one, as their marks say it: at once, also while the picture of before is still drawn. */
   opened: Opened;
@@ -106,10 +110,11 @@ export default function LineageCanvas({
   const { expanded, path, selection } = view;
   const stableActions = useStableActions(actions);
   const build = useCallback(
-    (showAll: boolean) => ({ request: toLineageLayoutRequest(model, expanded, showAll), model, expanded }),
-    [model, expanded],
+    (showAll: boolean) => ({ request: toLineageLayoutRequest(model, expanded, showAll), model, expanded, question }),
+    [model, expanded, question],
   );
-  const { drawn, gate } = useGatedLayout(model.lineage, model.tables.size, build);
+  // "Show everything" is said about a question, not about one answer to it: a refetch does not ask again.
+  const { drawn, gate } = useGatedLayout(question, model.tables.size, build);
   const [flow, setFlow] = useState<ReactFlowInstance<LineageFlowNode> | null>(null);
 
   // The colouring of the picture that is drawn, which for the time of a layout is that of the answer before.
@@ -130,10 +135,11 @@ export default function LineageCanvas({
   );
   const frames = useMemo(() => (drawn ? lineageFrames(drawn.source.model, drawn.positions, drawn.source.expanded) : []), [drawn]);
 
-  // A new answer is a different picture: look at all of it. Showing more rows of a table is the same picture, and does not move it.
+  // The answer to another question is a different picture: look at all of it. Showing more rows of a table is the same picture, and
+  // does not move it, nor does a newer answer to the same question that puts every box where it was (a result marked from the picture).
   // The answer to a press on a side of a table keeps that table in its place (`viewAfterToggle`).
   const canvas = useRef<HTMLDivElement>(null);
-  const fitted = useRef<{ flow: unknown; model: LineageModel } | null>(null);
+  const fitted = useRef<{ flow: unknown; model: LineageModel; question: object } | null>(null);
   const laidOut = useRef<DrawnLineage | null>(null);
   const answered = useRef<LineageAnchor | null>(null);
   useEffect(() => {
@@ -143,9 +149,12 @@ export default function LineageCanvas({
     laidOut.current = after;
     if (fitted.current?.flow === flow && fitted.current.model === after.model) return;
     const sameCanvas = fitted.current?.flow === flow;
-    fitted.current = { flow, model: after.model };
+    // Of the answer that was laid out, which for the time of a layout is not the one asked for.
+    const sameQuestion = sameCanvas && fitted.current?.question === drawn.source.question;
+    fitted.current = { flow, model: after.model, question: drawn.source.question };
     const press = anchor === answered.current ? null : anchor;
     answered.current = anchor;
+    if (sameQuestion && before && samePicture(before, after)) return;
     const held = press && sameCanvas && before && canvas.current ? heldView(flow, canvas.current, before, after, press) : null;
     if (!held) void flow.fitBounds(pictureBounds(frames), { padding: "24px" });
     else if ("viewport" in held) void flow.setViewport(held.viewport);

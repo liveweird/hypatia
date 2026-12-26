@@ -15,9 +15,11 @@ import type { Lineage as LineageAnswer } from "../api/lineage";
 import { LAYOUT_DEADLINE_MS } from "../hooks/useGraphLayoutWorker";
 import { fitBoundsCalls, fitBoundsViews, setViewportCalls, stubViewport } from "../test/reactFlowStub";
 import { LINEAGE_NODE_WIDTH } from "../utils/lineageGraph";
+import { showSuccessToast } from "../utils/toast";
 
 // React Flow needs DOM measurement happy-dom cannot give: the shared stub draws the real node faces as a list.
 vi.mock("@xyflow/react", () => import("../test/reactFlowStub"));
+vi.mock("../utils/toast", () => ({ showSuccessToast: vi.fn() }));
 
 function Location() {
   const location = useLocation();
@@ -283,6 +285,22 @@ describe("Lineage page", () => {
     expect(within(gate).queryByRole("button", { name: "Show top level" })).not.toBeInTheDocument();
     await user.click(within(gate).getByRole("button", { name: "Show everything" }));
     await waitFor(() => expect(screen.getByTestId("flow")).toHaveAttribute("data-virtualized", "true"), { timeout: 10_000 });
+  });
+
+  test("very many tables shown in full stay shown when the same question is answered again", async () => {
+    const user = userEvent.setup();
+    const tables = Array.from({ length: 301 }, (_, i) => lineageTable({ id: i + 1, name: `t${i}` }));
+    let answer = lineage({ tables });
+    setup([{ match: "/api/v1/lineage", respond: (url) => answering(answer)(url) }]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithProviders(<Lineage />, { route: "/lineage", queryClient });
+    const gate = await screen.findByRole("region", { name: "Large graph" });
+    await user.click(within(gate).getByRole("button", { name: "Show everything" }));
+    await waitFor(() => expect(screen.getByTestId("flow")).toBeInTheDocument(), { timeout: 10_000 });
+    answer = lineage({ tables: [{ ...tables[0]!, name: "renamed" }, ...tables.slice(1)] });
+    await act(() => queryClient.invalidateQueries({ queryKey: ["graph"] }));
+    await waitFor(() => expect(document.querySelector('[data-table="renamed"]')).not.toBeNull(), { timeout: 10_000 });
+    expect(screen.queryByRole("region", { name: "Large graph" })).not.toBeInTheDocument();
   });
 
   test("a layout that does not finish offers another try", async () => {
@@ -1422,7 +1440,8 @@ describe("tables opened one by one", () => {
       canvasOf(5000);
       const never = new Promise<never>(() => {});
       let imported = false;
-      const later = withFeeds(closed, 1, { name: "purchases" });
+      // It brings a table: an answer that moved nothing would leave the view alone.
+      const later = open;
       setup(
         [
           { match: /downstreamOfId/, respond: () => never },
@@ -1441,6 +1460,28 @@ describe("tables opened one by one", () => {
       // An import, say, much later.
       imported = true;
       await act(() => queryClient.invalidateQueries({ queryKey: ["graph"] }));
+      await waitFor(() => expect(fitBoundsViews).toHaveLength(2));
+      expect(lastFit().options).toEqual(WHOLE);
+      expect(setViewportCalls).toEqual([]);
+    });
+
+    test("is left alone when the same question is answered again with every box where it was", async () => {
+      const user = userEvent.setup();
+      canvasOf(5000);
+      let answer = closed;
+      setup([{ match: "/api/v1/lineage", respond: (url) => answering(answer)(url) }], closed);
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      renderWithProviders(<Lineage />, { route: "/lineage?focusId=3&colorBy=classification&colorClassification=gdpr", queryClient });
+      await drawn();
+      await waitFor(() => expect(fitBoundsViews).toHaveLength(1));
+      // A mark put on a column: the answer differs in its classifications alone.
+      answer = { ...closed, classifications: [{ classification: classificationRef(), tableIds: [], columnIds: [33] }] };
+      await act(() => queryClient.invalidateQueries({ queryKey: ["graph"] }));
+      await waitFor(() => expect(row("order_totals", "items_total")).toHaveAttribute("data-mark", "carries"));
+      expect(fitBoundsViews).toHaveLength(1);
+      expect(setViewportCalls).toEqual([]);
+      // Another question with the same boxes is another picture, and is looked at whole.
+      await user.click(screen.getByRole("button", { name: "One step fewer towards the sources" }));
       await waitFor(() => expect(fitBoundsViews).toHaveLength(2));
       expect(lastFit().options).toEqual(WHOLE);
       expect(setViewportCalls).toEqual([]);
@@ -1685,6 +1726,60 @@ describe("the colouring by a classification", () => {
     expect(urls(fetchMock).filter((url) => url.includes("suggestion"))).toEqual([]);
   });
 
+  const pairToCheck = "Flow from orders.customer_id to order_totals.customer_id";
+  const markButton = "Mark order_totals.customer_id as GDPR too";
+
+  /** The panel of the one pair to check, as a signed-in person who is no administrator: the token names no role. */
+  async function openPairToCheck(user: ReturnType<typeof userEvent.setup>) {
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Results to check (1)" }));
+    await user.click(screen.getByRole("button", { name: "orders.customer_id to order_totals.customer_id" }));
+    return screen.getByRole("region", { name: pairToCheck });
+  }
+
+  test("one press marks the result, and the keyboard stays in the panel when the button leaves", async () => {
+    const user = userEvent.setup();
+    let answer = classified;
+    const bodies: unknown[] = [];
+    setup([
+      { match: "/api/v1/lineage", respond: (url) => answering(answer)(url) },
+      {
+        method: "POST",
+        match: "/api/v1/assets/metadata",
+        respond: (_url, init) => {
+          bodies.push(JSON.parse(String(init?.body)));
+          answer = shopLineage({ classifications: [{ classification: classificationRef(), tableIds: [], columnIds: [12, 22, 32] }] });
+          return jsonResponse(200, { changed: 1, unchanged: 0 });
+        },
+      },
+    ]);
+    renderPage(asking);
+    const panel = await openPairToCheck(user);
+    await user.click(within(panel).getByRole("button", { name: markButton }));
+    await waitFor(() => expect(within(panel).queryByRole("button", { name: markButton })).not.toBeInTheDocument());
+    expect(bodies).toEqual([{ assetIds: [32], addClassificationIds: [classificationRef().id] }]);
+    expect(panel).toHaveFocus();
+    expect(panel).not.toHaveTextContent("is not. Check whether");
+    expect(row("order_totals", "customer_id")).toHaveAttribute("data-mark", "carries");
+    // Marked, it passes it on: the list under the canvas now names the next result, and not this one.
+    expect(screen.queryByRole("button", { name: "orders.customer_id to order_totals.customer_id" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "order_totals.customer_id to customer_totals.customer_id" })).toBeInTheDocument();
+    await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Result marked"));
+  });
+
+  test.each([
+    [404, "The result is no longer in the catalog."],
+    [400, "The classification no longer exists."],
+  ])("a mark answered with %s says why and leaves the button", async (status, text) => {
+    const user = userEvent.setup();
+    setup([{ method: "POST", match: "/api/v1/assets/metadata", respond: () => jsonResponse(status, { title: "no" }) }], classified);
+    renderPage(asking);
+    const panel = await openPairToCheck(user);
+    await user.click(within(panel).getByRole("button", { name: markButton }));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent(text);
+    expect(within(panel).getByRole("button", { name: markButton })).toBeEnabled();
+  });
+
   test("the panel of a pair that is not to check says nothing of it", async () => {
     const user = userEvent.setup();
     setup([], classified);
@@ -1694,6 +1789,7 @@ describe("the colouring by a classification", () => {
     const panel = screen.getByRole("region", { name: /^Flow from/ });
     expect(panel).not.toHaveTextContent("is not. Check whether");
     expect(within(panel).queryByRole("link", { name: /^Open / })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: /^Mark / })).not.toBeInTheDocument();
   });
 
   test("the panel of a flow says in words which of its pairs are to check", async () => {

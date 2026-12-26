@@ -308,6 +308,7 @@ function LineageAlerts({
 /** The side list, the canvas and the list of flows, or what stands in their place when there is nothing to draw. */
 function LineageBody({
   model,
+  question,
   labels,
   narrowed,
   stale,
@@ -320,6 +321,8 @@ function LineageBody({
   onFocus,
 }: {
   model: LineageModel;
+  /** What the answer on screen was asked with (`useAnsweredQuestion`). */
+  question: object;
   labels: ReadonlyMap<number, string>;
   /** The answer on screen was asked for one database. */
   narrowed: boolean;
@@ -373,6 +376,7 @@ function LineageBody({
           )}
           <LineageCanvas
             model={model}
+            question={question}
             view={view}
             opened={opened}
             anchor={anchor}
@@ -459,6 +463,17 @@ function useLineageSelection(model: LineageModel | null, listed: boolean) {
   return { selection, select, close, forget };
 }
 
+/**
+ * The question the answer on screen was asked with, one object for as long as its parameters say the same: a newer answer to it is
+ * the same picture asked for again. While the picture of before is still drawn it is that one's.
+ */
+function useAnsweredQuestion(params: LineageParams, answered: boolean): object {
+  const asked = JSON.stringify(params);
+  const [key, setKey] = useState(asked);
+  if (answered && key !== asked) setKey(asked);
+  return useMemo(() => ({ key }), [key]);
+}
+
 const union = (a: readonly number[], b: readonly number[]) => [...new Set([...a, ...b])];
 
 /**
@@ -537,6 +552,7 @@ export default function Lineage() {
   const data = lineage.data;
   const stale = lineage.isPlaceholderData;
   const answered = data !== undefined && !stale;
+  const question = useAnsweredQuestion(params, answered);
   const { opened, marked, answeredWith, otherFocus } = useOpenedTables(focusId, upstreamOfId, downstreamOfId, answered);
   const model = useMemo(() => (data ? toLineageModel(data) : null), [data]);
   const labels = useMemo(() => (model ? tableLabels(model) : new Map<number, string>()), [model]);
@@ -623,6 +639,7 @@ export default function Lineage() {
     content = (
       <LineageBody
         model={model}
+        question={question}
         labels={labels}
         narrowed={narrowed}
         stale={stale}

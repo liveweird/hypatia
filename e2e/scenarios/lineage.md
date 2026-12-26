@@ -1,15 +1,17 @@
-# Lineage: the flow of data, a table in focus, the path of a column, the list of paths, the colouring and one table opened on its own
+# Lineage: the flow of data, a table in focus, the path of a column, the list of paths, the colouring, a result marked from the picture and one table opened on its own
 
 - **Spec**: [tests/lineage.spec.ts](../tests/lineage.spec.ts)
-- **Actors**: the seed administrator
+- **Actors**: the seed administrator, and for the mark from the picture a throwaway user who is no administrator
 - **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-lineage-…`, `e2e-lineagepath-…`,
-  `e2e-lineagepaths-…`, `e2e-lineagecolour-…`, `e2e-lineagemore-…`) with a source schema of its own, and for the colouring an
-  owner and a classification of its own, all removed in `finally`. The number of steps lives in the browser context's
-  localStorage; everything else lives in the address.
+  `e2e-lineagepaths-…`, `e2e-lineagecolour-…`, `e2e-lineagemore-…`, `e2e-lineagemark-…`) with a source schema of its own, for
+  the colouring an owner and a classification of its own, and for the mark from the picture a classification and a user of its
+  own, all removed in `finally`. The number of steps lives in the browser context's localStorage; everything else lives in the
+  address.
 
-All five journeys read the sample shop with a second view over its view, so that data flows two steps: `orders` and
-`order_items` into `order_totals`, and on into `customer_totals`. The fifth adds a second branch of two more views,
-`order_items` into `product_sales` and on into `top_products`.
+The first five journeys read the sample shop with a second view over its view, so that data flows two steps: `orders` and
+`order_items` into `order_totals`, and on into `customer_totals`. The mark from the picture reads the sample shop as it is, one
+step, so that a marked result has no next one. The last adds a second branch of two more views, `order_items` into
+`product_sales` and on into `top_products`.
 
 ## Scenario: lineage draws the flows of a database from source to result and puts a table in focus with a depth for each side
 
@@ -89,6 +91,20 @@ An owner of its own is set on `orders`, and a classification of its own on `orde
 5. They follow the link, add the classification on the column's page and save, go back, and reload.
    - *Expected*: both times `order_totals.customer_id` is marked, and `customer_totals.customer_id` is now the one result to
      check.
+
+## Scenario: a person who is no administrator marks a result from the picture with one press and the picture stays where it was
+
+A classification of its own is set on `orders.id` and `orders.customer_id`, and the administrator creates a user.
+
+1. The new user signs in and opens **Lineage** narrowed to the seeded database, coloured by that classification.
+   - *Expected*: no "Classifications" in the menu; three boxes; `order_totals.customer_id` is a result to check, and the list
+     reads "Results to check (2)".
+2. They press **Zoom In**, open the list and choose `orders.customer_id to order_totals.customer_id`.
+   - *Expected*: the view is closer than the one that fits the whole picture; the panel is about that pair.
+3. They press **Mark order_totals.customer_id as … too**.
+   - *Expected*: one request that adds the classification to that column, and "Result marked"; the row is marked and its line is
+     no longer one to check; the list reads "Results to check (1)"; the button is gone and the panel has the keyboard; the view
+     is at the same zoom and place, and the box of `order_totals` has not moved.
 
 ## Scenario: one table of the lineage goes a step further on its own, and back
 

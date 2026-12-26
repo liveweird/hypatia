@@ -215,9 +215,13 @@
   },
   "checks": {
     "title": "Results to check ({{count}})",
-    "hint": "Each is made from a column marked {{name}} and is not marked itself. That may be right: check it, and mark the result on its page where it should be. A column counts as marked when it, its table, its schema or its database is. One link between two columns is checked at a time; a result that is only aggregated is not listed, and a flow that names no columns is not checked.",
+    "hint": "Each is made from a column marked {{name}} and is not marked itself. That may be right: check it, and where the result should be marked too, choose its line here and mark it. A column counts as marked when it, its table, its schema or its database is. One link between two columns is checked at a time; a result that is only aggregated is not listed, and a flow that names no columns is not checked.",
     "none": "Nothing to check among the links between columns shown here. A flow that names no columns is not checked, and a result that is only aggregated is left out.",
     "pair": "{{from}} is marked {{name}} and {{to}}, which is made from it, is not. Check whether {{to}} should be marked too.",
-    "open": "Open {{name}}"
+    "open": "Open {{name}}",
+    "mark": "Mark {{to}} as {{name}} too",
+    "saved": "Result marked",
+    "markGone": "The result is no longer in the catalog.",
+    "markInvalid": "The classification no longer exists."
   }
 }
