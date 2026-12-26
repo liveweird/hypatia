@@ -36,9 +36,9 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Finding things
 
-- [new] **Mark the result too, from the picture**: one click where a result lacks the classification of its source, through the bulk edit.
-- [new] **Say that a result rightly lacks a classification**, so that it leaves the list of results to check. It needs a table.
-- [new] **Results to check in the whole catalog**, as a list of its own and on the Paths view.
+- [next] **Mark the result too, from the picture**: one click where a result lacks the classification of its source, through the bulk edit.
+- [next] **Say that a result rightly lacks a classification**, so that it leaves the list of results to check. It needs a table.
+- [next] **Results to check in the whole catalog**, as a list of its own and on the Paths view.
 - [new] **Remember the colouring of the Lineage screen.** Today it is only in the address.
 - [new] **Classifications on flows that name no columns.** They are not checked today, because nothing says which column went.
 - [new] **A path alone in the picture**: "Show in the picture" opens the tables of the path one by one, and not every table within its steps.
