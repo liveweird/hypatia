@@ -182,6 +182,8 @@ class SyncServiceTest {
     @Test
     fun `an import that makes the catalog noticeably larger leaves the planner knowing it`() = catalogTest {
         suspend fun rows(sql: String) = suspendTransaction(database) { SqlText(sql).rows { it.long("n") }.single() }
+        // What the planner knows is left by whatever ran before, more rows than there are included: then no import of a tenth is large.
+        suspendTransaction(database) { SqlText("ANALYZE assets").execute() }
         val columns = (1..rows("SELECT count(*) / 9 + 1 AS n FROM assets")).map { ColumnSnapshot("c$it", "text") }
         val schema = SchemaSnapshot("public", tables = listOf(TableSnapshot("wide", columns = columns)))
         val service = service(FakeConnector(DatabaseEngine.POSTGRESQL, reading = { listOf(schema) }))
