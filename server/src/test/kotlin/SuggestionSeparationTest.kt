@@ -125,7 +125,7 @@ class SuggestionSeparationTest {
         // The code of the graph and of lineage never mentions a suggestion, so their answers cannot depend on what waits.
         listOf(
             "catalog/Graph.kt", "catalog/GraphRoutes.kt", "catalog/Lineage.kt", "catalog/LineageRoutes.kt", "catalog/LineagePaths.kt",
-            "catalog/LineagePathSearch.kt",
+            "catalog/LineagePathSearch.kt", "catalog/LineageChecks.kt",
         ).forEach { assertFalse(Files.readString(root.resolve(it)).contains("uggest", ignoreCase = true), it) }
     }
 
@@ -211,7 +211,8 @@ class SuggestionSeparationTest {
                 .paths().contains(sku.path),
             getAssetKeys = asset.keys,
             getAssetLinkKinds = asset["links"]?.jsonArray.orEmpty().map { it.jsonObject["kind"]!!.jsonPrimitive.content },
-            lineageMarks = lineage.classifications.filter { it.classification.key == key }.flatMap { it.tableIds + it.columnIds },
+            lineageMarks = lineage.classifications.filter { it.classification.key == key }
+                .flatMap { entry -> entry.tableIds + entry.columnIds + entry.toCheck.flatMap { listOf(it.fromId, it.toId) } },
         )
     }
 
@@ -317,6 +318,44 @@ class SuggestionSeparationTest {
                 assertFalse("suggestions" in approved.getAssetKeys, "nothing waits any more")
                 val after = admin.get("/api/v1/assets?kind=COLUMN&databaseId=${db.id}&hasWaitingSuggestions=true&pageSize=100")
                 assertEquals(emptyList(), after.body<AssetPage>().items, "decided, so nothing waits any more")
+            }
+        }
+
+    @Test
+    fun `a waiting classification neither settles a result to check nor makes one, and both change once a person approves`() =
+        testApplication {
+            configureApp("integration.enabled" to "true")
+            startApplication()
+            val admin = catalogAdmin()
+            val db = admin.addDatabase()
+            fun table(name: String) = TableSnapshot(name, columns = listOf(columnOf("id", "integer", nullable = false)))
+            admin.importSchemas(db.id, SchemaSnapshot("public", null, listOf("a", "b", "c", "d").map(::table)))
+            suspend fun column(table: String) = admin.assetAt(db.id, "${db.name}.public.$table.id")
+            val a = column("a")
+            val b = column("b")
+            val c = column("c")
+            val d = column("d")
+            // Two flows: `b` from the marked `a`, and `d` from `c`, which nobody has marked yet.
+            admin.link(LinkKind.DERIVED_FROM, b.id, a.id)
+            admin.link(LinkKind.DERIVED_FROM, d.id, c.id)
+            val classification = admin.addClassification()
+            admin.annotateAsset(a, classificationIds = listOf(classification.id))
+            suspend fun toCheck() = admin.get("/api/v1/lineage?databaseId=${db.id}").body<LineageResponse>()
+                .classifications.single { it.classification.id == classification.id }.toCheck.map { it.fromId to it.toId }
+
+            withMcpAgent(IntegrationScope.WRITE) { agent ->
+                val annotated = agent.call(
+                    "annotate_assets",
+                    mcpArgs("items" to listOf(b, c).map { mapOf("path" to it.path, "addClassifications" to listOf(classification.key)) }),
+                )
+                assertEquals(2, annotated.int("suggested"))
+                assertEquals(listOf(a.id to b.id), toCheck(), "the mark that waits on `b` settles nothing, the one on `c` asks nothing")
+
+                val waiting = admin.get("/api/v1/suggestions?databaseId=${db.id}&clientId=${agent.clientId}")
+                    .body<SuggestionPage>().items.map { it.id }
+                val decision = admin.postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(waiting))
+                assertEquals(2, decision.body<SuggestionDecisionResponse>().decided)
+                assertEquals(listOf(c.id to d.id), toCheck())
             }
         }
 

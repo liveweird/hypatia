@@ -89,7 +89,7 @@ export function markStroke(color: ClassificationRef["color"]): string {
 export const MARK_VARIABLE = "--lineage-mark";
 export const MARK_STROKE = `var(${MARK_VARIABLE})`;
 
-/** One result to check: made from a column that carries the classification, not carrying it itself. */
+/** One result to check, as the answer lists it: a pair of columns, with the flow it is part of. */
 type Check = { flow: Flow; pair: ColumnPair };
 
 export type ClassificationMarks = {
@@ -106,9 +106,8 @@ export type ClassificationMarks = {
 };
 
 /**
- * THE rule of the warning (web/CLAUDE.md "Colouring"): one link between two columns, the source carries the classification in
- * effect, the result does not, and the link is not only an aggregation. A link between two tables is never judged, and a result
- * that is not marked passes nothing on.
+ * What one classification draws. Nothing is judged here: what is to check is what the answer lists under it (`toCheck`, decided by
+ * the server: `.claude/docs/catalog-model.md` "Results to check"). What carries it is worked out for the drawing alone.
  */
 export function classificationMarks(model: LineageModel, key: string): ClassificationMarks {
   const found = model.lineage.classifications.find((entry) => entry.classification.key === key);
@@ -119,13 +118,11 @@ export function classificationMarks(model: LineageModel, key: string): Classific
     const tableId = model.columns.get(columnId)?.tableId;
     return columns.has(columnId) || (tableId !== undefined && tables.has(tableId));
   };
-  const checks: Check[] = [];
-  for (const flow of model.flows.values()) {
-    for (const pair of flow.pairs) {
-      if (!carriesColumn(pair.fromId) || carriesColumn(pair.toId)) continue;
-      if (pair.links.some((link) => link.transformation !== "AGGREGATED")) checks.push({ flow, pair });
-    }
-  }
+  // Named as a `ColumnPair.id` is. In the order of the flows, not of the answer: the list reads as the picture is drawn.
+  const listed = new Set(found?.toCheck.map(({ fromId, toId }) => `${fromId}:${toId}`));
+  const checks: Check[] = [...model.flows.values()].flatMap((flow) =>
+    flow.pairs.filter((pair) => listed.has(pair.id)).map((pair) => ({ flow, pair })),
+  );
   return {
     classification: found?.classification ?? null,
     carriesTable,

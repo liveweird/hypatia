@@ -29,7 +29,7 @@ const val MAX_LINEAGE_TABLES = 500
 const val MAX_LINEAGE_FLOWS = 2_000
 const val MAX_LINEAGE_LINKS = 5_000
 
-/** Classification marks read for one answer: about two for every column it can list. */
+/** Classification marks read for one answer, and as many results to check: about two marks for every column it can list. */
 const val MAX_LINEAGE_MARKS = 20_000
 const val MAX_LINEAGE_DEPTH = 10
 const val DEFAULT_LINEAGE_DEPTH = 3
@@ -73,9 +73,21 @@ data class LineageLink(
 @Serializable
 data class LineageOwnership(val owner: OwnerRef, val tableIds: List<UInt>)
 
-/** A classification the answer carries: [tableIds] in effect (own, schema, database), [columnIds] by their own mark only. */
+/** Two columns that a link of the answer joins, as the data flows: from the source to the result. */
 @Serializable
-data class LineageClassified(val classification: ClassificationRef, val tableIds: List<UInt>, val columnIds: List<UInt>)
+data class LineagePair(val fromId: UInt, val toId: UInt)
+
+/**
+ * A classification the answer carries: [tableIds] in effect (own, schema, database), [columnIds] by their own mark only, and
+ * [toCheck], the pairs of columns among the links of the answer whose result lacks it ([lineageCheckRule]).
+ */
+@Serializable
+data class LineageClassified(
+    val classification: ClassificationRef,
+    val tableIds: List<UInt>,
+    val columnIds: List<UInt>,
+    val toCheck: List<LineagePair>,
+)
 
 @Serializable
 data class LineageResponse(
@@ -196,7 +208,7 @@ class LineageService internal constructor(
     /** The tables to show, in their order, and how many there were before the cap. */
     private class Found(val ids: List<UInt>, val total: Int)
 
-    /** The classifications of an answer, or none of them and [truncated] when it carries more marks than are read. */
+    /** The classifications of an answer, or none of them and [truncated] when there are more marks or results to check than are read. */
     private class Classified(val classifications: List<LineageClassified>, val truncated: Boolean)
 
     /** One classification on one table (in effect) or on one column (its own). */
@@ -268,7 +280,7 @@ class LineageService internal constructor(
         val ends = links.flatMapTo(HashSet()) { it.columnEnds() }
         val columnsOfTables = columns.filter { it.second.id in ends }.groupBy({ it.first }, { it.second })
         val linksOfPairs = links.groupingBy { it.fromTableId to it.toTableId }.eachCount()
-        val classified = classified(ids, ends)
+        val classified = withChecks(classified(ids, ends), links)
         return LineageResponse(
             focusId = focusId,
             tables = tables.map { it.copy(columns = columnsOfTables[it.id].orEmpty()) },
@@ -326,8 +338,26 @@ class LineageService internal constructor(
             .rows { it.toClassificationRef() }
             .map { classification ->
                 val (tables, columns) = byClassification.getValue(classification.id).partition { it.onTable }
-                LineageClassified(classification, tables.map { it.assetId }.sorted(), columns.map { it.assetId }.sorted())
+                LineageClassified(classification, tables.map { it.assetId }.sorted(), columns.map { it.assetId }.sorted(), emptyList())
             }
+    }
+
+    /**
+     * [classified], each with its results to check among [links], the links of the answer; none of the classifications at all when
+     * there are more of those than are read, as with the marks. The statement has a snapshot of its own: what it says of a
+     * classification that [classified] did not list is left out.
+     */
+    private suspend fun withChecks(classified: Classified, links: List<LineageLink>): Classified {
+        val linkIds = links.filter { it.fromId != it.fromTableId }.map { it.id }
+        if (classified.classifications.isEmpty() || linkIds.isEmpty()) return classified
+        val rows = checksOfLinks(linkIds, limits.marks)
+        if (rows.size > limits.marks) return Classified(emptyList(), truncated = true)
+        val pairs = rows.sortedWith(compareBy({ it.fromId }, { it.toId }))
+            .groupBy({ it.classificationId }, { LineagePair(it.fromId, it.toId) })
+        return Classified(
+            classified.classifications.map { it.copy(toCheck = pairs[it.classification.id].orEmpty()) },
+            truncated = false,
+        )
     }
 
     private fun LineageLink.columnEnds(): List<UInt> = listOfNotNull(fromId.takeIf { it != fromTableId }, toId.takeIf { it != toTableId })

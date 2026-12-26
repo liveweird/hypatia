@@ -709,7 +709,8 @@ export interface paths {
          *     Bounded: at most 500 tables (`truncated`, `total`; with a focus the nearest are kept, otherwise those with
          *     the most flows), at most 2000 flows between them and at most 5000 links with their facts (`linksTruncated`).
          *     Also who answers for each table (`owners`) and which classifications the tables and their listed columns
-         *     carry (`classifications`), both as confirmed; at most 20,000 marks (`classificationsTruncated`).
+         *     carry (`classifications`), both as confirmed, each with the pairs of columns whose result lacks it
+         *     (`toCheck`); at most 20,000 marks and 20,000 results to check (`classificationsTruncated`).
          *     A note is not here: `GET /api/v1/links/{id}`.
          */
         get: operations["getLineage"];
@@ -2801,12 +2802,27 @@ export interface components {
             /** @description The tables of `tables` it answers for, by id: their own owner, else the nearest above them (schema, then database). */
             tableIds: number[];
         };
+        /** @description Two columns that a link of the answer joins, as the data flows. */
+        LineagePair: {
+            /**
+             * Format: int32
+             * @description The source column.
+             */
+            fromId: number;
+            /**
+             * Format: int32
+             * @description The result column.
+             */
+            toId: number;
+        };
         LineageClassified: {
             classification: components["schemas"]["ClassificationRef"];
             /** @description The tables of `tables` that carry it themselves or through their schema or database, by id. Every column of such a table carries it. A table that has it only on some of its columns is not here. */
             tableIds: number[];
             /** @description The columns listed under `tables` that carry it themselves, by id. */
             columnIds: number[];
+            /** @description The results to check: the pairs of columns among `links` whose source carries it and whose result does not, by `fromId` then `toId`, each once. The rule is in `.claude/docs/catalog-model.md` "Results to check". */
+            toCheck: components["schemas"]["LineagePair"][];
         };
         LineageResponse: {
             /**
@@ -2829,7 +2845,7 @@ export interface components {
             owners: components["schemas"]["LineageOwnership"][];
             /** @description Every classification a table or a listed column of the answer carries, in the order of the registry. Only confirmed ones. Empty when `classificationsTruncated`. */
             classifications: components["schemas"]["LineageClassified"][];
-            /** @description The tables and columns of the answer carry more than 20,000 classification marks. None is listed then: part of them would show a marked column as unmarked. */
+            /** @description The tables and columns of the answer carry more than 20,000 classification marks, or its links lead to more than 20,000 results to check (one for each classification and pair of columns). No classification is listed then: part of them would show a marked column as unmarked, or leave a result to check unsaid. */
             classificationsTruncated: boolean;
         };
         /** @enum {string} */

@@ -1475,7 +1475,7 @@ describe("tables opened one by one", () => {
       await drawn();
       await waitFor(() => expect(fitBoundsViews).toHaveLength(1));
       // A mark put on a column: the answer differs in its classifications alone.
-      answer = { ...closed, classifications: [{ classification: classificationRef(), tableIds: [], columnIds: [33] }] };
+      answer = { ...closed, classifications: [{ classification: classificationRef(), tableIds: [], columnIds: [33], toCheck: [] }] };
       await act(() => queryClient.invalidateQueries({ queryKey: ["graph"] }));
       await waitFor(() => expect(row("order_totals", "items_total")).toHaveAttribute("data-mark", "carries"));
       expect(fitBoundsViews).toHaveLength(1);
@@ -1494,7 +1494,7 @@ describe("tables opened one by one", () => {
     const coloured: LineageAnswer = {
       ...withFeeds(open, 3, { derivedFrom: 3 }),
       owners: [{ owner: ownerRef(), tableIds: [3] }],
-      classifications: [{ classification: classificationRef(), tableIds: [3], columnIds: [] }],
+      classifications: [{ classification: classificationRef(), tableIds: [3], columnIds: [], toCheck: [{ fromId: 32, toId: 41 }] }],
     };
     setup([], coloured);
     const classification = colorBy === "classification" ? "&colorClassification=gdpr" : "";
@@ -1572,7 +1572,8 @@ describe("the colouring of the picture", () => {
     const user = userEvent.setup();
     FakeWorker.reset();
     vi.stubGlobal("Worker", FakeWorker);
-    setup([], shopLineage({ ...owned, classifications: [{ classification: classificationRef(), tableIds: [], columnIds: [12] }] }));
+    const marked = { classification: classificationRef(), tableIds: [], columnIds: [12], toCheck: [{ fromId: 12, toId: 32 }] };
+    setup([], shopLineage({ ...owned, classifications: [marked] }));
     renderPage();
     const posted = () => FakeWorker.instances.flatMap((worker) => worker.posted);
     await waitFor(() => expect(posted()).toHaveLength(1));
@@ -1633,7 +1634,7 @@ describe("the colouring by a classification", () => {
   });
 
   const classified = shopLineage({
-    classifications: [{ classification: classificationRef(), tableIds: [], columnIds: [12, 22] }],
+    classifications: [{ classification: classificationRef(), tableIds: [], columnIds: [12, 22], toCheck: [{ fromId: 12, toId: 32 }] }],
   });
   const asking = "/lineage?colorBy=classification&colorClassification=gdpr";
   const loaded = () => waitFor(() => expect(box("orders")).toBeInTheDocument());
@@ -1748,7 +1749,8 @@ describe("the colouring by a classification", () => {
         match: "/api/v1/assets/metadata",
         respond: (_url, init) => {
           bodies.push(JSON.parse(String(init?.body)));
-          answer = shopLineage({ classifications: [{ classification: classificationRef(), tableIds: [], columnIds: [12, 22, 32] }] });
+          const marked = { classification: classificationRef(), tableIds: [], columnIds: [12, 22, 32], toCheck: [{ fromId: 32, toId: 41 }] };
+          answer = shopLineage({ classifications: [marked] });
           return jsonResponse(200, { changed: 1, unchanged: 0 });
         },
       },

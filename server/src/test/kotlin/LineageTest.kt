@@ -78,6 +78,7 @@ private fun LineageResponse.assertSound() {
     assertEquals(classifications.size, classifications.map { it.classification.id }.toSet().size, "a classification is told once")
     assertTrue(classifications.all { it.tableIds.isNotEmpty() || it.columnIds.isNotEmpty() })
     assertTrue(!classificationsTruncated || classifications.isEmpty())
+    assertChecksAsTheBrowserJudged()
 }
 
 /**

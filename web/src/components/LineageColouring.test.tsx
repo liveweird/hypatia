@@ -19,8 +19,8 @@ function draw(by: ColourBy, overrides: Parameters<typeof shopLineage>[0] = {}, k
 
 const CLASSIFIED = {
   classifications: [
-    { classification: classificationRef(), tableIds: [], columnIds: [12] },
-    { classification: classificationRef({ id: 2, key: "pci", name: "PCI" }), tableIds: [4], columnIds: [] },
+    { classification: classificationRef(), tableIds: [], columnIds: [12], toCheck: [{ fromId: 12, toId: 32 }] },
+    { classification: classificationRef({ id: 2, key: "pci", name: "PCI" }), tableIds: [4], columnIds: [], toCheck: [] },
   ],
 };
 const options = async () => {

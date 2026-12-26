@@ -219,9 +219,18 @@ test("without a colouring a line looks as the screen always drew it", () => {
 });
 
 const gdpr = classificationRef();
-/** The shop with `orders.customer_id` and `order_items.quantity` marked, unless the carriers are given. */
-const marked = (tableIds: number[] = [], columnIds: number[] = [12, 22], overrides: Partial<ReturnType<typeof lineage>> = {}) =>
-  toLineageModel(shopLineage({ classifications: [{ classification: gdpr, tableIds, columnIds }], ...overrides }));
+/** Pairs of columns, source then result, as `toCheck` lists them. */
+const pairsOf = (...ends: [number, number][]) => ends.map(([fromId, toId]) => ({ fromId, toId }));
+/**
+ * The shop with `orders.customer_id` and `order_items.quantity` marked and the result of the first to check, unless the carriers
+ * and what the server lists to check are given.
+ */
+const marked = (
+  tableIds: number[] = [],
+  columnIds: number[] = [12, 22],
+  toCheck = pairsOf([12, 32]),
+  overrides: Partial<ReturnType<typeof lineage>> = {},
+) => toLineageModel(shopLineage({ classifications: [{ classification: gdpr, tableIds, columnIds, toCheck }], ...overrides }));
 
 const checkedOf = (model: LineageModel) => classificationMarks(model, "gdpr").checks.map((check) => check.pair.id);
 const look = (model: LineageModel, id: string, pairs = model.flows.get(id)!.pairs) =>
@@ -235,7 +244,7 @@ describe("what carries a classification", () => {
     const own = classificationMarks(marked(), "gdpr");
     expect([11, 12, 22].map(own.carriesColumn)).toEqual([false, true, true]);
     expect(own.carriesTable(1)).toBe(false);
-    const whole = classificationMarks(marked([1], []), "gdpr");
+    const whole = classificationMarks(marked([1], [], pairsOf([11, 31], [12, 32])), "gdpr");
     expect([11, 12, 22].map(whole.carriesColumn)).toEqual([true, true, false]);
     expect(whole.carriesTable(1)).toBe(true);
   });
@@ -251,56 +260,35 @@ describe("what carries a classification", () => {
   });
 });
 
-/** Column 11 of `orders`, which carries it, feeding column 31 of `order_totals` by these links. */
-const oneLink = (...said: Said[]) =>
-  toLineageModel(
-    shopLineage({
-      classifications: [{ classification: gdpr, tableIds: [], columnIds: [11] }],
-      flows: [{ fromId: 1, toId: 3, tableLinks: 0, columnLinks: said.length }],
-      links: said.map((transformation, index) => lineageLink(index + 1, 11, 31, { fromTableId: 1, toTableId: 3, transformation })),
-    }),
-  );
-
 describe("what is to check", () => {
-  test.each<Said>(["COPY", "TRANSFORMED", null])("a result a link saying %s makes, itself unmarked", (said) => {
-    expect(checkedOf(oneLink(said))).toEqual(["11:31"]);
+  test("is what the answer lists, and nothing is judged here", () => {
+    // Column 31 is made by a copy from column 11, which carries it, and is not listed; 33 is listed although only aggregated.
+    expect(checkedOf(marked([], [11, 22], pairsOf([22, 33])))).toEqual(["22:33"]);
+    expect(checkedOf(marked([], [11, 22], []))).toEqual([]);
   });
 
-  test("not an aggregation, unless another link of the pair says otherwise", () => {
-    expect(checkedOf(oneLink("AGGREGATED"))).toEqual([]);
-    expect(checkedOf(oneLink("AGGREGATED", "COPY"))).toEqual(["11:31"]);
+  test("goes by the order of the flows, and a listed pair that is not loaded is not drawn", () => {
+    const model = marked([], [11, 21, 32], pairsOf([11, 31], [12, 99], [32, 41], [21, 31]));
+    expect(checkedOf(model)).toEqual(["11:31", "21:31", "32:41"]);
+  });
+});
+
+describe("what a classification draws", () => {
+  test("a link between two tables is coloured only when the table it leaves carries it", () => {
+    const drawn = { links: [lineageLink(1, 1, 3)], flows: [{ fromId: 1, toId: 3, tableLinks: 1, columnLinks: 0 }] };
+    expect(look(marked([], [12], [], drawn), "1:3")).toMatchObject(GRAY);
+    expect(look(marked([1], [], [], drawn), "1:3")).toMatchObject(CARRIES);
   });
 
-  test("one step at a time: what follows is judged once the result is marked", () => {
-    expect(checkedOf(marked())).toEqual(["12:32"]);
-    expect(checkedOf(marked([], [12, 22, 32]))).toEqual(["32:41"]);
-  });
-
-  test("never a result whose table carries it, though what that one feeds is then judged", () => {
-    expect(checkedOf(marked([3]))).toEqual(["32:41"]);
-    expect(checkedOf(marked([3, 4]))).toEqual([]);
-  });
-
-  test("never a link between two tables, which is coloured only when the table it leaves carries it", () => {
-    const links = [lineageLink(1, 1, 3)];
-    const flows = [{ fromId: 1, toId: 3, tableLinks: 1, columnLinks: 0 }];
-    const column = marked([], [12], { flows, links });
-    expect(checkedOf(column)).toEqual([]);
-    expect(look(column, "1:3")).toMatchObject(GRAY);
-    expect(look(marked([1], [], { flows, links }), "1:3")).toMatchObject(CARRIES);
-  });
-
-  test("a flow inside one table is judged like any other", () => {
-    const model = marked([], [11], {
+  test("a pair inside one table that is to check is counted on its box", () => {
+    const model = marked([], [11], pairsOf([11, 12]), {
       flows: [{ fromId: 1, toId: 1, tableLinks: 0, columnLinks: 1 }],
       links: [lineageLink(1, 11, 12, { fromTableId: 1, toTableId: 1 })],
     });
     expect(checkedOf(model)).toEqual(["11:12"]);
     expect(nodeColouring(colouringOf(model, "classification", "gdpr"), model.tables.get(1)!).marked).toMatchObject({ carrying: 1, checks: 1 });
   });
-});
 
-describe("what a classification draws", () => {
   test("a line that stands for several takes a check over what carries, and what carries over gray", () => {
     const model = marked();
     const flow = model.flows.get("1:3")!;
@@ -312,7 +300,8 @@ describe("what a classification draws", () => {
   });
 
   test("a box says whether it carries it or how many of its columns do, and how many are to check", () => {
-    const model = marked([2], [12]);
+    // Also 21 to 31, which carries it through its table.
+    const model = marked([2], [12], pairsOf([12, 32], [21, 31]));
     const of = (id: number) => nodeColouring(colouringOf(model, "classification", "gdpr"), model.tables.get(id)!).marked;
     expect(of(1)).toEqual({ name: "GDPR", carries: false, carrying: 1, checks: 0 });
     expect(of(2)).toEqual({ name: "GDPR", carries: true, carrying: 0, checks: 0 });
@@ -326,8 +315,8 @@ describe("what a classification draws", () => {
     const model = toLineageModel(
       shopLineage({
         classifications: [
-          { classification: gdpr, tableIds: [], columnIds: [12] },
-          { classification: pci, tableIds: [4], columnIds: [] },
+          { classification: gdpr, tableIds: [], columnIds: [12], toCheck: pairsOf([12, 32]) },
+          { classification: pci, tableIds: [4], columnIds: [], toCheck: [] },
         ],
       }),
     );
@@ -338,7 +327,7 @@ describe("what a classification draws", () => {
   });
 
   test("two marked columns into one result are two pairs to check and one result", () => {
-    const model = marked([], [11, 21]);
+    const model = marked([], [11, 21], pairsOf([11, 31], [21, 31]));
     const marks = classificationMarks(model, "gdpr");
     expect(marks.checks.map((check) => check.pair.id)).toEqual(["11:31", "21:31"]);
     expect([...marks.checkedColumns]).toEqual([31]);

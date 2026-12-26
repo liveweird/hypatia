@@ -8,7 +8,10 @@ import { classificationMarks } from "../utils/lineageColours";
 import { tableLabels, toLineageModel } from "../utils/lineageGraph";
 import LineageChecks from "./LineageChecks";
 
-const marking = (columnIds: number[]) => [{ classification: classificationRef(), tableIds: [], columnIds }];
+/** `columnIds` marked, and the pairs (source, result) that the server lists to check for them. */
+const marking = (columnIds: number[], ...toCheck: [number, number][]) => [
+  { classification: classificationRef(), tableIds: [], columnIds, toCheck: toCheck.map(([fromId, toId]) => ({ fromId, toId })) },
+];
 
 async function open(answer: Parameters<typeof toLineageModel>[0]) {
   const user = userEvent.setup();
@@ -25,7 +28,7 @@ async function open(answer: Parameters<typeof toLineageModel>[0]) {
 
 describe("the results to check", () => {
   test("are counted, explained and listed, and a choice selects the pair", async () => {
-    const { user, onSelect, section } = await open(shopLineage({ classifications: marking([12]) }));
+    const { user, onSelect, section } = await open(shopLineage({ classifications: marking([12], [12, 32]) }));
     expect(within(section).getByRole("button", { name: "Results to check (1)" })).toHaveAttribute("aria-expanded", "true");
     expect(section).toHaveTextContent("Each is made from a column marked GDPR and is not marked itself. That may be right");
     expect(section).not.toHaveTextContent("Only the links that were loaded");
@@ -34,7 +37,7 @@ describe("the results to check", () => {
   });
 
   test("count results, as the boxes do, and list each pair that leads to one", async () => {
-    const { section } = await open(shopLineage({ classifications: marking([11, 21]) }));
+    const { section } = await open(shopLineage({ classifications: marking([11, 21], [11, 31], [21, 31]) }));
     expect(section).toHaveAccessibleName("Results to check (1)");
     expect(within(section).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
       "orders.id to order_totals.order_id",
@@ -59,7 +62,14 @@ describe("the results to check", () => {
         tables: [lineageTable({ id: 1, name: "a", columns: columns(1000) }), lineageTable({ id: 2, name: "b", columns: columns(2000) })],
         flows: [{ fromId: 1, toId: 2, tableLinks: 0, columnLinks: 201 }],
         links: columns(1000).map((column, i) => lineageLink(i + 1, column.id, 2000 + i, { fromTableId: 1, toTableId: 2 })),
-        classifications: [{ classification: classificationRef(), tableIds: [1], columnIds: [] }],
+        classifications: [
+          {
+            classification: classificationRef(),
+            tableIds: [1],
+            columnIds: [],
+            toCheck: columns(1000).map((column, i) => ({ fromId: column.id, toId: 2000 + i })),
+          },
+        ],
       }),
     );
     expect(within(section).getAllByRole("listitem")).toHaveLength(200);

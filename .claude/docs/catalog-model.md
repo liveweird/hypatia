@@ -87,10 +87,12 @@ The answer also says, about its tables and listed columns and as confirmed only,
 `owners`: each owner in effect with its tables (a table's own, else its schema's, else its database's; a table under none is in no
 entry). `classifications`: each with what carries it, in the order of the registry. A table *carries* one when it has it itself or
 through its schema or database, not when only some of its columns have it. A column is in `columnIds` only for its own mark; it also
-carries whatever its table does, so what it has from above is read from its table. At most 20,000 marks are read
-(`MAX_LINEAGE_MARKS`); above that no classification is listed and `classificationsTruncated` says so, because part of them would show a
-marked column as unmarked. The paths read says none of this. Which results the screen marks as lacking a classification is decided in
-the browser: `web/CLAUDE.md` "Colouring".
+carries whatever its table does, so what it has from above is read from its table. Each classification also has `toCheck`, its results to
+check among the links of the answer ("Results to check" below), by `fromId` and then `toId`. At most 20,000 marks are read, and at most
+20,000 results to check, one for each classification and pair of columns (`MAX_LINEAGE_MARKS` for each); above either no classification is
+listed and `classificationsTruncated` says so, because part of them would show a marked column as unmarked or leave a result to check
+unsaid. The marks and the results to check are two statements, each with its own snapshot: a result to check of a classification that the
+first did not list is left out. The paths read says none of this.
 
 **Paths** (`GET /api/v1/lineage/paths`, `catalog/LineagePaths.kt`, the search in `LineagePathSearch.kt`): the same links as a list, each path
 from a source of the data to a result. Two levels that never mix inside one path: at `TABLE` a node is a table and a step is a flow between
@@ -117,6 +119,23 @@ managed by administrators; `V7` seeds the usual ones.
 An asset **effectively** carries its own classifications and those of everything above it; a table also shows what its columns carry. The
 filters and the query language use the effective set, so classifying a schema `gdpr-personal` covers every column in it. Only the asset's
 own ones are stored.
+
+## Results to check
+
+A column made from data that carries a classification may need it too. For a classification, a pair of columns (a source and a result,
+as the data flows) joined by `DERIVED_FROM` links in force is **to check** when all of these hold:
+
+- the **source** carries it in effect: on the column, its table, its schema or its database;
+- the **result** does not carry it in effect, at any of those four places;
+- at least one of the links of the pair is not `AGGREGATED`. A link that states no transformation (or a damaged one) is checked.
+
+Only links between two columns are judged, also where both columns are in one table; a link between two tables says nothing of columns.
+It is one step at a time: a result that is not marked passes nothing on. Only confirmed marks count, on either side: one that waits as
+a suggestion neither settles a result nor asks for one. Nothing about it is stored; marking the result settles it.
+
+The rule is said once, on the server, in SQL (`lineageCheckRule`, `catalog/LineageChecks.kt`); the screen draws the pairs that a read
+lists and decides nothing. The lineage read judges the links its answer holds, so a pair whose other links were cut by the bound of 5,000
+is judged by those that are left. `LineageCheckTest` holds the rule as ten lines over an answer and compares every answer with it.
 
 ## Owners
 

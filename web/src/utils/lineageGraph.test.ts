@@ -448,7 +448,7 @@ describe("a colouring", () => {
 });
 
 describe("a classification", () => {
-  const classifications = [{ classification: classificationRef(), tableIds: [], columnIds: [12, 22] }];
+  const classifications = [{ classification: classificationRef(), tableIds: [], columnIds: [12, 22], toCheck: [{ fromId: 12, toId: 32 }] }];
   const model = toLineageModel(shopLineage({ classifications }));
   const view = { ...NOTHING, colouring: colouringOf(model, "classification", "gdpr") };
 
@@ -469,7 +469,8 @@ describe("a classification", () => {
   });
 
   test("counts on the header a result that is behind the 'more' row", () => {
-    const long = wide(12, { classifications: [{ classification: classificationRef(), tableIds: [1], columnIds: [] }] });
+    const toCheck = Array.from({ length: 12 }, (_, i) => ({ fromId: 100 + i, toId: 200 + i }));
+    const long = wide(12, { classifications: [{ classification: classificationRef(), tableIds: [1], columnIds: [], toCheck }] });
     const answer = toLineageModel(long);
     const [, result] = toLineageNodes(answer, {}, { ...NOTHING, colouring: colouringOf(answer, "classification", "gdpr") }, CLOSED);
     expect(result!.data.rows).toHaveLength(LINEAGE_ROWS);

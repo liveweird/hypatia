@@ -146,6 +146,13 @@ A closed vocabulary without a CHECK can be overwritten past the application, wit
   hands over at most one mark past `MAX_LINEAGE_MARKS`, because bulk edits can put 50 classifications on each of 10,000 columns. **Not
   measured.** An estimate from the driver's cost a row measured for the paths read (1.5 µs, 415 bytes) puts the cap at about 8 MiB of
   passing rows and some tens of milliseconds.
+- **The results to check of the lineage read** (`catalog/LineageChecks.kt`): one more statement, over the ids of the answer's links
+  between columns (at most 5,000), and only where the answer lists a classification. Each of the four levels a source can carry a mark
+  from looks those links up by their key, and the four levels of the result are anti joins (`LineageCheckTest` pins the plan); it hands
+  over at most one row past `MAX_LINEAGE_MARKS`. Measured as the statement alone through r2dbc-postgresql, ten runs each, with 200,000
+  columns in 20,000 tables and 200,000 column links, PostgreSQL 18 on a busy developer's machine: **5,000 links 0.14 to 0.5 s**, 100 or
+  500 links 20 to 200 ms, with between 3 and 720,000 classification marks and with none or half of the links to check. A generic plan
+  (`plan_cache_mode`) costs the same as a custom one.
 - **The paths read** (`GET /api/v1/lineage/paths`, `catalog/LineagePaths.kt`) takes pairs from SQL and searches them in Kotlin, never in a
   recursive statement: one with a path array multiplies by ten per step on the dense shape (every path from one table: 6 steps 1,192,887
   rows in 4.0 s, 10 steps cancelled by the 30 s statement timeout), PostgreSQL 13 has no `CYCLE`, and SQL cannot say what it left out. The
