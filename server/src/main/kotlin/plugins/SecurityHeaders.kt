@@ -25,7 +25,8 @@ private const val APP_CSP =
 // react-markdown with no raw HTML); these headers contain the blast radius of any future
 // regression and harden against clickjacking / MIME sniffing / referrer leakage.
 // The paths Swagger UI is served on (`swaggerUI(path = "openapi")` in Http.kt): the UI page and the spec. Exact on purpose: every other
-// `/openapi…` URL (`/openapi/x`, `/openapi%2Fx`, `/openapi-x`) is the SPA catch-all's app shell and needs the strict policy.
+// `/openapi…` URL is the SPA catch-all's app shell (`/openapi/x`, `/openapi-x`) or its refusal (`/openapi%2Fx`: the static content
+// takes no segment with a slash in it) and needs the strict policy.
 private val SWAGGER_PATHS = setOf("/openapi", "/openapi/documentation.yaml")
 
 fun Application.configureSecurityHeaders() {
