@@ -3,6 +3,7 @@ package ch.nokillswit
 import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.ClassificationResponse
+import ch.nokillswit.catalog.LineageExemptionRequest
 import ch.nokillswit.catalog.LineageLimits
 import ch.nokillswit.catalog.LineagePair
 import ch.nokillswit.catalog.LineageResponse
@@ -38,7 +39,8 @@ private val BY_ENDS = compareBy<LineagePair>({ it.fromId }, { it.toId })
 
 /**
  * The oracle: the rule as the browser judged it before it moved to the server (`classificationMarks` of the web), over what an answer
- * says of its links and of what carries each classification. Every answer a lineage test reads must list exactly these, in order.
+ * says of its links and of what carries each classification. Every answer a lineage test reads must list exactly these, in order,
+ * each either to check or decided about (`exempt`), never both.
  */
 internal fun LineageResponse.assertChecksAsTheBrowserJudged() {
     val tableOfColumn = tables.flatMap { table -> table.columns.map { it.id to table.id } }.toMap()
@@ -48,7 +50,11 @@ internal fun LineageResponse.assertChecksAsTheBrowserJudged() {
         val judged = pairs.filter { (pair, stored) ->
             carries(pair.fromId) && !carries(pair.toId) && stored.any { it.transformation != AGGREGATED }
         }
-        assertEquals(judged.keys.sortedWith(BY_ENDS), entry.toCheck, "to check for ${entry.classification.key}")
+        val decided = entry.exempt.map { LineagePair(it.fromId, it.toId) }
+        val key = entry.classification.key
+        assertEquals(judged.keys.sortedWith(BY_ENDS), (entry.toCheck + decided).sortedWith(BY_ENDS), "to check or decided for $key")
+        assertEquals(entry.toCheck.sortedWith(BY_ENDS), entry.toCheck, "to check for $key, in order")
+        assertEquals(decided.sortedWith(BY_ENDS), decided, "decided for $key, in order")
     }
 }
 
@@ -284,17 +290,40 @@ class LineageCheckTest {
         val classification = client.addClassification()
         client.mark(f.asset("s.a.id"), classification)
         // One mark and three results to check.
-        suspend fun answer(marks: Int) = LineageService(sharedDatabaseForTests(), LineageLimits(marks = marks))
-            .lineage(LineageSelection.Everything(f.databaseId)).also { it.assertChecksAsTheBrowserJudged() }
+        suspend fun answer(marks: Int, checks: Int) =
+            LineageService(sharedDatabaseForTests(), LineageLimits(marks = marks, checks = checks))
+                .lineage(LineageSelection.Everything(f.databaseId)).also { it.assertChecksAsTheBrowserJudged() }
 
-        val whole = answer(3)
+        // More results to check than marks: the two numbers are not one.
+        val whole = answer(marks = 1, checks = 3)
         assertFalse(whole.classificationsTruncated)
+        assertEquals(listOf(classification.id), whole.classifications.map { it.classification.id })
         assertEquals(3, whole.toCheck(classification).size)
 
-        val cut = answer(2)
+        val cut = answer(marks = 1, checks = 2)
         assertTrue(cut.classificationsTruncated)
         assertEquals(emptyList(), cut.classifications)
         assertEquals(listOf(owner.id), cut.owners.map { it.owner.id })
+
+        // A pair that is decided about counts as one to check does.
+        val from = f.id("s.a.id")
+        val decided = client.postJson("/api/v1/lineage/exemptions", LineageExemptionRequest(from, f.id("s.r1.id"), classification.id))
+        assertEquals(HttpStatusCode.Created, decided.status, decided.bodyAsText())
+        assertTrue(answer(marks = 1, checks = 2).classificationsTruncated)
+        val three = answer(marks = 1, checks = 3)
+        assertEquals(2 to 1, three.toCheck(classification).size to three.classifications.single().exempt.size)
+
+        // What a classification that is not listed would find is neither read nor counted.
+        val damaged = client.addClassification(position = 2)
+        client.mark(f.asset("s.a.id"), classification, damaged)
+        try {
+            damage("classifications", "category = 'NOT_OURS'", damaged.id)
+            val beside = answer(marks = 2, checks = 3)
+            assertFalse(beside.classificationsTruncated)
+            assertEquals(listOf(classification.id), beside.classifications.map { it.classification.id })
+        } finally {
+            damage("classifications", "category = 'OTHER'", damaged.id)
+        }
     }
 
     /**
@@ -332,9 +361,14 @@ class LineageCheckTest {
                 "SELECT a.id, (SELECT min(id) FROM classifications), (SELECT min(id) FROM users), 0 FROM assets a " +
                 "WHERE a.database_id = $databaseId AND (a.kind <> 'COLUMN' OR a.position = 1) " +
                 "AND (a.kind <> 'TABLE' OR a.name = 't1')",
+            // Decisions about one flow in ten, which the statement joins.
+            "INSERT INTO lineage_exemptions (to_id, from_id, classification_id, created_by, created_at) " +
+                "SELECT l.source_id, l.target_id, (SELECT min(id) FROM classifications), (SELECT min(id) FROM users), 0 " +
+                "FROM asset_links l JOIN assets a ON a.id = l.source_id WHERE a.database_id = $databaseId AND l.id % 10 = 0",
             "ANALYZE assets",
             "ANALYZE asset_links",
             "ANALYZE asset_classifications",
+            "ANALYZE lineage_exemptions",
         )
         val plan = suspendTransaction(database) {
             catalog.forEach { exec(it) }
@@ -342,7 +376,9 @@ class LineageCheckTest {
             val links = SqlText("SELECT l.id FROM asset_links l JOIN assets a ON a.id = l.source_id WHERE a.database_id = $databaseId")
                 .sql(" ORDER BY l.id DESC LIMIT 50").rows { it.id("id") }
             assertEquals(50, links.size)
-            val lines = SqlText("EXPLAIN ").add(checksOfLinksStatement(links, LineageLimits().marks))
+            val classifications = SqlText("SELECT min(id) FROM classifications").rows { it.get(0, Long::class.javaObjectType) }
+            val lines = SqlText("EXPLAIN ")
+                .add(checksOfLinksStatement(links, classifications.map { it.toInt().toUInt() }, LineageLimits().checks))
                 .rows { it.get(0, String::class.java).orEmpty() }.joinToString("\n")
             rollback()
             lines
@@ -352,10 +388,12 @@ class LineageCheckTest {
             exec("ANALYZE assets")
             exec("ANALYZE asset_links")
             exec("ANALYZE asset_classifications")
+            exec("ANALYZE lineage_exemptions")
         }
-        assertTrue("asset_links_pkey" in plan, plan)
+        assertEquals(4, plan.split("asset_links_pkey").size - 1, "each of the four places a source has it from:\n$plan")
         assertFalse("Seq Scan on asset_links" in plan, plan)
         assertFalse("Seq Scan on asset_classifications" in plan, plan)
+        assertFalse("Seq Scan on lineage_exemptions" in plan, plan)
         assertEquals(4, plan.split("Anti Join").size - 1, "the four places a result may have it from are joined:\n$plan")
     }
 }

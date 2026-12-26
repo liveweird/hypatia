@@ -46,6 +46,7 @@ class AuditCatalogTest {
         "classification.",
         "owner.",
         "toadie_reference.",
+        "lineage_exemption.",
         "saved_query.",
         "suggestion.",
     )

@@ -7,3 +7,9 @@
  */
 export const CONTENT_MAX_WIDTH = 1120;
 export const FORM_MAX_WIDTH = 640;
+
+/** For a button whose words name assets: they wrap in a narrow panel, and are never cut. */
+export const WRAPPING_BUTTON = {
+  root: { height: "auto", maxWidth: "100%" },
+  label: { whiteSpace: "normal", textAlign: "left", overflowWrap: "anywhere" },
+} as const;

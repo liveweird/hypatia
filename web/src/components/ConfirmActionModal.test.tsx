@@ -2,7 +2,7 @@ import { useState } from "react";
 import { describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import ConfirmActionModal from "./ConfirmActionModal";
-import { renderWithProviders, screen, waitFor, within } from "../test/render";
+import { act, renderWithProviders, screen, waitFor, within } from "../test/render";
 
 function renderModal(props: Partial<Parameters<typeof ConfirmActionModal>[0]> = {}) {
   const onConfirm = vi.fn();
@@ -22,7 +22,53 @@ function renderModal(props: Partial<Parameters<typeof ConfirmActionModal>[0]> = 
   return { onConfirm, onClose };
 }
 
+/** As a browser may with a button that is disabled while it waits; happy-dom leaves the focus on it, and will not blur it. */
+const loseTheKeyboard = () =>
+  act(() => {
+    const passing = document.body.appendChild(document.createElement("input"));
+    passing.focus();
+    passing.remove();
+  });
+
+/** A dialog whose action fails when the test presses the button that stands for the answer. */
+function Failing({ repeatable }: { repeatable: boolean }) {
+  const [state, setState] = useState<"idle" | "waiting" | "failed">("idle");
+  return (
+    <ConfirmActionModal
+      opened
+      onClose={() => {}}
+      title="Revoke this key?"
+      message={
+        <button type="button" onClick={() => setState("failed")}>
+          answer
+        </button>
+      }
+      cancelLabel="Cancel"
+      confirmLabel="Revoke"
+      loading={state === "waiting"}
+      confirmDisabled={state === "failed" && !repeatable}
+      error={state === "failed" ? { title: "Revoking failed", message: "No." } : null}
+      onConfirm={() => setState("waiting")}
+    />
+  );
+}
+
 describe("ConfirmActionModal", () => {
+  test.each([
+    ["the confirm button, where it can be tried again", true, "Revoke"],
+    ["cancel, where asking again would be answered the same", false, "Cancel"],
+  ])("after a failure the keyboard goes back to %s", async (_where, repeatable, button) => {
+    const user = userEvent.setup();
+    renderWithProviders(<Failing repeatable={repeatable} />);
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Revoke" }));
+    await loseTheKeyboard();
+    act(() => within(dialog).getByText("answer").click());
+    // The click of the script moves no focus: what has it now was given by the dialog.
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: button })).toHaveFocus());
+    expect(within(dialog).getByRole("button", { name: "Revoke" }).hasAttribute("disabled")).toBe(!repeatable);
+  });
+
   test("shows no error until an action failed", async () => {
     renderModal();
     const dialog = await screen.findByRole("dialog", { name: "Revoke this key?" });

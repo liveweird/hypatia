@@ -19,6 +19,7 @@ import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import ReasonTooltip from "../components/ReasonTooltip";
 import { useAskedWithFilter } from "../hooks/useAskedWithFilter";
+import { useDecisionFailure, type DecisionFailures } from "../hooks/useDecisionFailure";
 import { useDatabaseSchemaOptions, useDropGoneChoice } from "../hooks/useDatabaseSchemaOptions";
 import { focusIsLost, useFocusAfterRemoval } from "../hooks/useFocusAfterRemoval";
 import { useReturnFocus } from "../hooks/useReturnFocus";
@@ -242,6 +243,33 @@ function PathStatus({
   );
 }
 
+/** A decision that did not go through, where its panel is not there to say so. */
+function UnshownFailure({
+  failures,
+  shownInPanel,
+  onDismiss,
+}: {
+  failures: DecisionFailures;
+  shownInPanel: boolean;
+  onDismiss: () => void;
+}) {
+  const { t } = useTranslation();
+  const { failure } = failures;
+  if (!failure || shownInPanel) return null;
+  return (
+    <Alert
+      color="red"
+      variant="light"
+      title={t("lineage.checks.failureTitle", { to: failure.to })}
+      withCloseButton
+      closeButtonLabel={t("common.link.dismiss")}
+      onClose={onDismiss}
+    >
+      {failure.message}
+    </Alert>
+  );
+}
+
 /** What is wrong with the answer, or left out of it. */
 function LineageAlerts({
   model,
@@ -433,7 +461,7 @@ function useExpandedRows(model: LineageModel | null, columnId: number | null) {
  * one that had it when something was chosen from outside the panel. It goes with the picture too, when the list of paths is
  * shown instead: a panel that came back with the picture would take the focus from where the person is.
  */
-function useLineageSelection(model: LineageModel | null, listed: boolean) {
+function useLineageSelection(model: LineageModel | null, listed: boolean, leave: DecisionFailures["leave"]) {
   const [selection, setSelection] = useState<LineageSelection | null>(null);
   const opener = useReturnFocus();
   const main = () => document.getElementById("main-content");
@@ -452,9 +480,11 @@ function useLineageSelection(model: LineageModel | null, listed: boolean) {
   const select = (next: LineageSelection | null) => {
     // A press on the canvas leaves the focus on the body: the control used before stays the one to return to.
     if (next !== null && !focusIsLost() && !document.activeElement?.closest("[data-lineage-panel]")) opener.remember();
+    leave(selection, next);
     setSelection(next);
   };
   const close = () => {
+    leave(selection, null);
     setSelection(null);
     opener.restore(main);
   };
@@ -568,7 +598,8 @@ export default function Lineage() {
 
   const narrowed = useAskedWithFilter(params.databaseId !== undefined, stale);
   const { expanded, toggleRows } = useExpandedRows(model, columnId);
-  const { selection, select, close, forget } = useLineageSelection(model, listed);
+  const failures = useDecisionFailure(colouring.marks?.classification?.id ?? null);
+  const { selection, select, close, forget } = useLineageSelection(model, listed, failures.leave);
   const controls = useRef<HTMLDivElement>(null);
   const keep = useFocusAfterRemoval(controls);
   // The table the view is held by, when the answer to a press on its side arrives.
@@ -666,6 +697,7 @@ export default function Lineage() {
               selection={selection}
               floating={floating}
               marks={colouring.marks}
+              failures={failures}
               onSelect={select}
               onClose={close}
               actions={{
@@ -718,6 +750,15 @@ export default function Lineage() {
           </Text>
         )}
       </FilterPanel>
+      <UnshownFailure
+        failures={failures}
+        // A panel of that pair says it itself.
+        shownInPanel={!listed && !lineage.isError && selection?.kind === "pair" && failures.inPanelOf(selection.pair) !== null}
+        onDismiss={() => {
+          keep();
+          failures.clear();
+        }}
+      />
       {listed ? (
         <LineagePaths databaseId={databaseId} level={level} fromId={fromId} toId={toId} controls={controls} onChange={set} />
       ) : (

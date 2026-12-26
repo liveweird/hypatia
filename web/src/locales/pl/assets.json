@@ -312,6 +312,8 @@
     "linkRemoved": "Usunięto powiązanie ({{relation}})",
     "referenceAdded": "Dodano odniesienie do Toadie: {{relation}} {{entity}}",
     "referenceRemoved": "Usunięto odniesienie do Toadie: {{relation}} {{entity}}",
+    "exemptionAdded": "Sprawdzone: nie potrzebuje klasyfikacji {{classification}}, inaczej niż źródło",
+    "exemptionRemoved": "Cofnięto decyzję, że nie potrzebuje klasyfikacji {{classification}}",
     "byAgent": "{{name}} przez agenta",
     "fromSuggestion": "Z propozycji klucza",
     "suggestionEdited": "Osoba zatwierdzająca zmieniła propozycję przed zatwierdzeniem.",

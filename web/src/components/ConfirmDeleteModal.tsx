@@ -1,7 +1,8 @@
-import { type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { Alert, Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { DeleteConfirm } from "../hooks/useDeleteConfirm";
+import { useFocusAfterFailure } from "../hooks/useFocusAfterRemoval";
 import { saveErrorMessage } from "../utils/saveError";
 
 /** The shared destructive-action modal driven by useDeleteConfirm; errors render inline. */
@@ -20,6 +21,8 @@ export default function ConfirmDeleteModal<T>({
 }) {
   const { t } = useTranslation();
   const { target, opened, cancelDelete, confirmDelete, mutation } = confirm;
+  const button = useRef<HTMLButtonElement>(null);
+  useFocusAfterFailure(mutation.isError, () => button.current);
   return (
     <Modal opened={opened} onClose={cancelDelete} title={title} centered>
       <Stack gap="md">
@@ -38,7 +41,7 @@ export default function ConfirmDeleteModal<T>({
           <Button variant="default" onClick={cancelDelete} disabled={mutation.isPending}>
             {t("common.action.cancel")}
           </Button>
-          <Button color="red" onClick={confirmDelete} loading={mutation.isPending}>
+          <Button ref={button} color="red" onClick={confirmDelete} loading={mutation.isPending}>
             {t("common.action.delete")}
           </Button>
         </Group>

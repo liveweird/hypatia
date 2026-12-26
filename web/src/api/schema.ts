@@ -97,8 +97,9 @@ export interface paths {
         post?: never;
         /**
          * Remove a database from the catalog
-         * @description ADMIN only. Everything catalogued under it leaves the catalog with it, as do the links into it. The
-         *     database itself is not touched. `409` while an import of it is running.
+         * @description ADMIN only. Everything catalogued under it leaves the catalog with it, as do the links into it and the
+         *     decisions that one of its columns rightly lacks a classification. The database itself is not touched.
+         *     `409` while an import of it is running.
          */
         delete: operations["deleteDatabase"];
         options?: never;
@@ -604,7 +605,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a classification
-         * @description ADMIN only. `409` while any asset carries it.
+         * @description ADMIN only. `409` while any asset carries it. The decisions that a result rightly lacks it are deleted with it.
          */
         delete: operations["deleteClassification"];
         options?: never;
@@ -709,8 +710,9 @@ export interface paths {
          *     Bounded: at most 500 tables (`truncated`, `total`; with a focus the nearest are kept, otherwise those with
          *     the most flows), at most 2000 flows between them and at most 5000 links with their facts (`linksTruncated`).
          *     Also who answers for each table (`owners`) and which classifications the tables and their listed columns
-         *     carry (`classifications`), both as confirmed, each with the pairs of columns whose result lacks it
-         *     (`toCheck`); at most 20,000 marks and 20,000 results to check (`classificationsTruncated`).
+         *     carry (`classifications`), both as confirmed, each with the pairs of columns whose result lacks it:
+         *     those to check (`toCheck`) and those a person has said rightly lack it (`exempt`,
+         *     `POST /api/v1/lineage/exemptions`); at most 20,000 marks and 50,000 such pairs (`classificationsTruncated`).
          *     A note is not here: `GET /api/v1/links/{id}`.
          */
         get: operations["getLineage"];
@@ -753,6 +755,62 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lineage/exemptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say that a result rightly lacks a classification of its source
+         * @description Any authenticated user. For one flow between two columns and one classification: the pair leaves the results to check
+         *     (`toCheck` of `GET /api/v1/lineage`) and is listed as `exempt` instead. Nothing else changes, and the classification is
+         *     not put on anything. The decision is about this source, this result and this classification: another source of the same
+         *     result is another pair and is to check, and a changed `transformation` or a link that is removed and added again keeps the
+         *     decision. `404` for a column that is not in the catalog; `400` when `fromId` and `toId` are not two different columns, for an
+         *     unknown classification and for a note that is too long; `409` when the result is not to check for the classification now
+         *     (no link in force that is not an aggregation, the source does not carry it, or the result does) and when the decision
+         *     is there already. Leaves an `EXEMPTION_ADDED` line in the history of the result and does not change its revision; the
+         *     `note` is in no history line. No integration key reaches this.
+         */
+        post: operations["createLineageExemption"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lineage/exemptions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one decision that a result rightly lacks a classification
+         * @description Any authenticated user. `404` also when one of its two columns has left the catalog with its database. A decision is
+         *     readable while its flow says nothing (the result is marked, or the link or a column is gone).
+         */
+        get: operations["getLineageExemption"];
+        put?: never;
+        post?: never;
+        /**
+         * Take a decision back
+         * @description Any authenticated user; it is deleted for good, the pair is to check again if it still would be, and an
+         *     `EXEMPTION_REMOVED` line stays in the history of the result. There is no update: remove it and add it again.
+         */
+        delete: operations["deleteLineageExemption"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2487,7 +2545,7 @@ export interface components {
             /** @description Made over the MCP endpoint. */
             byAgent: boolean;
             /** @enum {string} */
-            type: "REMOVED" | "RESTORED" | "RENAMED" | "STRUCTURE_CHANGED" | "METADATA_CHANGED" | "LINK_ADDED" | "LINK_CHANGED" | "LINK_REMOVED" | "REFERENCE_ADDED" | "REFERENCE_REMOVED";
+            type: "REMOVED" | "RESTORED" | "RENAMED" | "STRUCTURE_CHANGED" | "METADATA_CHANGED" | "LINK_ADDED" | "LINK_CHANGED" | "LINK_REMOVED" | "REFERENCE_ADDED" | "REFERENCE_REMOVED" | "EXEMPTION_ADDED" | "EXEMPTION_REMOVED";
             /**
              * @description `RENAMED`: `name.from`, `name.to`; for a table that moved to another schema both are `schema.table`.
              *     `STRUCTURE_CHANGED` and `METADATA_CHANGED`: `changed` names the fields, comma-separated, and
@@ -2499,7 +2557,8 @@ export interface components {
              *     Metadata fields: `description`, `origin`, `originNote`, `classifications` (by key). `LINK_*`: `kind` (a
              *     `LinkKind`), `direction` (`OUT` when this asset is the source, else `IN`), `other` and `otherId` (path and
              *     id of the other end), `transformation` if set. `REFERENCE_*`: `kind` (a `ToadieReferenceKind`), `blueprint` and `identifier` of the
-             *     entity of Toadie. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED` or
+             *     entity of Toadie. `EXEMPTION_*` (on the result column): `classification` (its key), `other` and `otherId` (path
+             *     and id of the source column); never the decision's note. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED` or
              *     `LINK_REMOVED` that applied suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
              *     once, in the order of their suggestions, joined with a comma and a space; a key's name may itself contain
              *     commas, so it is not a list to split); the event's user is the person who approved them. When that person
@@ -2815,14 +2874,66 @@ export interface components {
              */
             toId: number;
         };
+        /** @description A pair of columns whose result lacks a classification of its source and, as a person decided, rightly so. */
+        LineageExemptPair: {
+            /**
+             * Format: int32
+             * @description The decision (`GET /api/v1/lineage/exemptions/{id}`).
+             */
+            id: number;
+            /**
+             * Format: int32
+             * @description The source column.
+             */
+            fromId: number;
+            /**
+             * Format: int32
+             * @description The result column.
+             */
+            toId: number;
+        };
+        LineageExemptionRequest: {
+            /**
+             * Format: int32
+             * @description The source column.
+             */
+            fromId: number;
+            /**
+             * Format: int32
+             * @description The result column.
+             */
+            toId: number;
+            /**
+             * Format: int32
+             * @description The classification that the result rightly lacks.
+             */
+            classificationId: number;
+            /** @description Why, in plain text. It describes the columns and never holds their data. Trimmed; blank is none. */
+            note?: string | null;
+        };
+        LineageExemptionResponse: {
+            /** Format: int32 */
+            id: number;
+            /** @description The source column. */
+            from: components["schemas"]["AssetRef"];
+            /** @description The result column. */
+            to: components["schemas"]["AssetRef"];
+            classification: components["schemas"]["ClassificationRef"];
+            note: string | null;
+            /** Format: int64 */
+            createdAt: number;
+            createdByName: string | null;
+        };
         LineageClassified: {
             classification: components["schemas"]["ClassificationRef"];
             /** @description The tables of `tables` that carry it themselves or through their schema or database, by id. Every column of such a table carries it. A table that has it only on some of its columns is not here. */
             tableIds: number[];
             /** @description The columns listed under `tables` that carry it themselves, by id. */
             columnIds: number[];
-            /** @description The results to check: the pairs of columns among `links` whose source carries it and whose result does not, by `fromId` then `toId`, each once. The rule is in `.claude/docs/catalog-model.md` "Results to check". */
+            /** @description The results to check: the pairs of columns among `links` whose source carries it and whose result does not, by `fromId` then `toId`, each once; without those in `exempt`. The rule is in `.claude/docs/catalog-model.md` "Results to check". */
             toCheck: components["schemas"]["LineagePair"][];
+            /** @description The pairs that would be in `toCheck` but for a decision that the result rightly lacks the classification, by `fromId` then `toId`, each once. */
+            exempt: components["schemas"]["LineageExemptPair"][];
         };
         LineageResponse: {
             /**
@@ -2845,7 +2956,7 @@ export interface components {
             owners: components["schemas"]["LineageOwnership"][];
             /** @description Every classification a table or a listed column of the answer carries, in the order of the registry. Only confirmed ones. Empty when `classificationsTruncated`. */
             classifications: components["schemas"]["LineageClassified"][];
-            /** @description The tables and columns of the answer carry more than 20,000 classification marks, or its links lead to more than 20,000 results to check (one for each classification and pair of columns). No classification is listed then: part of them would show a marked column as unmarked, or leave a result to check unsaid. */
+            /** @description The tables and columns of the answer carry more than 20,000 classification marks, or its links lead to more than 50,000 results to check or decided about (`toCheck` and `exempt`: one for each classification and pair of columns). No classification is listed then: part of them would show a marked column as unmarked, or leave a result to check unsaid. */
             classificationsTruncated: boolean;
         };
         /** @enum {string} */
@@ -5260,6 +5371,87 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    createLineageExemption: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LineageExemptionRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    /** @description URL of the new decision */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineageExemptionResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getLineageExemption: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The decision */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineageExemptionResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    deleteLineageExemption: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalServerError"];
         };
     };

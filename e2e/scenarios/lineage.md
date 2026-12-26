@@ -1,16 +1,17 @@
-# Lineage: the flow of data, a table in focus, the path of a column, the list of paths, the colouring, a result marked from the picture and one table opened on its own
+# Lineage: the flow of data, a table in focus, the path of a column, the list of paths, the colouring, a result marked from the picture or said not to need a classification, and one table opened on its own
 
 - **Spec**: [tests/lineage.spec.ts](../tests/lineage.spec.ts)
-- **Actors**: the seed administrator, and for the mark from the picture a throwaway user who is no administrator
+- **Actors**: the seed administrator, and for the mark from the picture and for the decision that a result does not need a
+  classification a throwaway user each who is no administrator
 - **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-lineage-…`, `e2e-lineagepath-…`,
-  `e2e-lineagepaths-…`, `e2e-lineagecolour-…`, `e2e-lineagemore-…`, `e2e-lineagemark-…`) with a source schema of its own, for
-  the colouring an owner and a classification of its own, and for the mark from the picture a classification and a user of its
-  own, all removed in `finally`. The number of steps lives in the browser context's localStorage; everything else lives in the
+  `e2e-lineagepaths-…`, `e2e-lineagecolour-…`, `e2e-lineagemore-…`, `e2e-lineagemark-…`, `e2e-lineageexempt-…`) with a source
+  schema of its own, for the colouring an owner and a classification of its own, and for the mark from the picture and for the
+  decision a classification and a user of their own, all removed in `finally`. The number of steps lives in the browser context's localStorage; everything else lives in the
   address.
 
 The first five journeys read the sample shop with a second view over its view, so that data flows two steps: `orders` and
-`order_items` into `order_totals`, and on into `customer_totals`. The mark from the picture reads the sample shop as it is, one
-step, so that a marked result has no next one. The last adds a second branch of two more views, `order_items` into
+`order_items` into `order_totals`, and on into `customer_totals`. The mark from the picture and the decision read the sample
+shop as it is, one step, so that a result has no next one. The last adds a second branch of two more views, `order_items` into
 `product_sales` and on into `top_products`.
 
 ## Scenario: lineage draws the flows of a database from source to result and puts a table in focus with a depth for each side
@@ -105,6 +106,25 @@ A classification of its own is set on `orders.id` and `orders.customer_id`, and 
    - *Expected*: one request that adds the classification to that column, and "Result marked"; the row is marked and its line is
      no longer one to check; the list reads "Results to check (1)"; the button is gone and the panel has the keyboard; the view
      is at the same zoom and place, and the box of `order_totals` has not moved.
+
+## Scenario: a result that does not need the classification is said so with a reason, leaves the results to check, and comes back when that is taken back
+
+A classification of its own is set on `orders.customer_id`, and the administrator creates a user.
+
+1. The new user signs in and opens **Lineage** narrowed to the seeded database, coloured by that classification.
+   - *Expected*: `order_totals.customer_id` is a result to check.
+2. They press **Zoom In**, open "Results to check (1)", choose `orders.customer_id to order_totals.customer_id` and press
+   **It does not need …**.
+   - *Expected*: a dialog says when to use this, that it covers this source only and that it can be taken back.
+3. They write why and press **Save**.
+   - *Expected*: one request with the two columns, the classification and the reason; "Taken off the results to check"; the row
+     is no longer marked to check; the list reads "Results to check (0)" and names the pair under "Checked, … not needed (1)";
+     the panel has the keyboard and says the reason and who said it; the view is at the same zoom and place.
+4. They reload, open the list, choose the pair, press **Take it back** and then Escape.
+   - *Expected*: the reason was kept; the dialog closes, the panel stays open and **Take it back** has the keyboard.
+5. They press **Take it back** again and confirm with **Take it back**.
+   - *Expected*: one request removes the decision; "Back among the results to check"; the row is to check
+     again, the list reads "Results to check (1)", the panel has the keyboard and offers the decision again.
 
 ## Scenario: one table of the lineage goes a step further on its own, and back
 

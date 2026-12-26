@@ -55,6 +55,16 @@ describe("AssetHistory lines", () => {
     expect(screen.getByText("SOMETHING_ELSE")).toBeInTheDocument();
   });
 
+  test("a decision that a result does not need a classification reads in words, with the source as a link", async () => {
+    const params = { classification: "gdpr", other: "shop.public.orders.customer_id", otherId: "12" };
+    renderHistory([event({ id: 1, type: "EXEMPTION_ADDED", params }), event({ id: 2, type: "EXEMPTION_REMOVED", params })]);
+    expect(await screen.findByText("Checked: does not need gdpr, unlike its source")).toBeInTheDocument();
+    expect(screen.getByText("Taken back: that it does not need gdpr")).toBeInTheDocument();
+    for (const link of screen.getAllByRole("link", { name: "shop.public.orders.customer_id" })) {
+      expect(link).toHaveAttribute("href", "/assets/12");
+    }
+  });
+
   test("a Toadie reference reads as how the asset relates to the entity, and which", async () => {
     renderHistory([
       event({ id: 1, type: "REFERENCE_ADDED", params: { kind: "SAME", blueprint: "resource", identifier: "orders-db" } }),

@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
-import { Alert, Anchor, Button, CloseButton, Divider, Group, Paper, Stack, Text } from "@mantine/core";
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
+import { Alert, Button, CloseButton, Divider, Group, Paper, Stack, Text } from "@mantine/core";
 import { IconAlertTriangle, IconFocus2 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import type { ParseKeys } from "i18next";
@@ -8,9 +8,9 @@ import { Link as RouterLink } from "react-router-dom";
 import { getAsset, getLink } from "../api/assets";
 import { ApiError } from "../api/http";
 import type { LineageLink, LineageTable } from "../api/lineage";
-import type { components } from "../api/schema";
+import type { DecisionFailures } from "../hooks/useDecisionFailure";
 import { useFocusAfterRemoval } from "../hooks/useFocusAfterRemoval";
-import { useResultMark } from "../hooks/useResultMark";
+import { WRAPPING_BUTTON } from "../utils/layout";
 import { LINEAGE_MAX_OPENED } from "../utils/limits";
 import { markStroke, type ClassificationMarks } from "../utils/lineageColours";
 import {
@@ -25,21 +25,15 @@ import {
   type LineageSide,
   type Opening,
 } from "../utils/lineageGraph";
-import { saveErrorMessage } from "../utils/saveError";
 import { pathsFromLink } from "../utils/viewLinks";
 import AssetIcon from "./AssetIcon";
 import ClassificationBadges from "./ClassificationBadges";
+import LineageDecision from "./LineageDecision";
 import LoadingBlock from "./LoadingBlock";
 import ReasonTooltip from "./ReasonTooltip";
 import TimeAgo from "./TimeAgo";
 
 const WRAP = { overflowWrap: "anywhere" } as const;
-
-/** For a button whose words name assets: they wrap in the narrow panel, and are never cut. */
-const WRAPPING_BUTTON = {
-  root: { height: "auto", maxWidth: "100%" },
-  label: { whiteSpace: "normal", textAlign: "left", ...WRAP },
-} as const;
 
 /** What one stored link says: what happens to the data, who says so and the note. The last two are read when the line is opened. */
 function LinkFacts({ link }: { link: LineageLink }) {
@@ -358,86 +352,30 @@ function FlowDetails({
   );
 }
 
-/** The one press that puts the classification on the result, with what went wrong where it did. */
-function MarkResult({
-  resultId,
-  to,
-  classification,
-  onPress,
-}: {
-  resultId: number;
-  to: string;
-  classification: components["schemas"]["ClassificationRef"];
-  onPress: () => void;
-}) {
-  const { t } = useTranslation();
-  const mark = useResultMark();
-  return (
-    <>
-      <Button
-        size="compact-xs"
-        loading={mark.isPending}
-        styles={WRAPPING_BUTTON}
-        onClick={() => {
-          onPress();
-          mark.mutate({ resultId, classificationId: classification.id });
-        }}
-      >
-        {t("lineage.checks.mark", { to, name: classification.name })}
-      </Button>
-      {mark.isError && (
-        <Alert color="red" variant="light" p="xs">
-          {saveErrorMessage(mark.error, t, {
-            notFound: "lineage.checks.markGone",
-            invalid: "lineage.checks.markInvalid",
-            failedStatus: "common.error.saveFailedStatus",
-            failed: "common.error.saveFailedNetwork",
-          })}
-        </Alert>
-      )}
-    </>
-  );
-}
-
-/**
- * One column feeding another: its links, and above them, where the result is one to check, the warning with the two ways to deal
- * with it: the press that marks the result, and the way to its page.
- */
+/** One column feeding another: what there is to decide about its result (`LineageDecision`), and its links. */
 function PairDetails({
   pair,
   from,
   to,
   marks,
-  onMark,
+  failures,
+  onPress,
+  panel,
   onBack,
 }: {
   pair: ColumnPair;
   from: string;
   to: string;
   marks: ClassificationMarks | null;
-  /** As the button that marks is pressed, which the answer takes away. */
-  onMark: () => void;
+  failures: DecisionFailures;
+  onPress: () => void;
+  panel: RefObject<HTMLElement | null>;
   onBack: () => void;
 }) {
   const { t } = useTranslation();
-  const classification = marks?.checkedPairs.has(pair.id) ? marks.classification : null;
   return (
     <Stack gap="xs" align="flex-start">
-      {classification && (
-        <>
-          <Group gap={6} wrap="nowrap" align="flex-start">
-            <IconAlertTriangle size={14} aria-hidden="true" style={{ color: markStroke("orange"), flexShrink: 0 }} />
-            <Text size="xs" style={WRAP}>
-              {t("lineage.checks.pair", { from, to, name: classification.name })}
-            </Text>
-          </Group>
-          {/* What a failure said is about this result and this classification, and goes with another. */}
-          <MarkResult key={`${pair.toId}:${classification.id}`} resultId={pair.toId} to={to} classification={classification} onPress={onMark} />
-          <Anchor component={RouterLink} to={`/assets/${pair.toId}`} size="xs" style={WRAP}>
-            {t("lineage.checks.open", { name: to })}
-          </Anchor>
-        </>
-      )}
+      <LineageDecision pair={pair} from={from} to={to} marks={marks} failures={failures} onPress={onPress} panel={panel} />
       <Links links={pair.links} />
       <Button size="compact-xs" variant="default" onClick={onBack}>
         {t("lineage.line.back")}
@@ -471,6 +409,7 @@ export default function LineagePanel({
   selection,
   floating,
   marks,
+  failures,
   onSelect,
   onClose,
   actions,
@@ -482,6 +421,8 @@ export default function LineagePanel({
   floating: boolean;
   /** The classification the picture is coloured by; null without one. */
   marks: ClassificationMarks | null;
+  /** What did not go through of what was decided about a pair. */
+  failures: DecisionFailures;
   onSelect: (selection: LineageSelection) => void;
   onClose: () => void;
   actions: TableActions;
@@ -514,11 +455,15 @@ export default function LineagePanel({
   else {
     body = (
       <PairDetails
+        // What is asked and awaited about one pair is not another's.
+        key={content.pair.id}
         pair={content.pair}
         from={content.from}
         to={content.to}
         marks={marks}
-        onMark={keep}
+        failures={failures}
+        onPress={keep}
+        panel={panel}
         onBack={() => onSelect({ kind: "flow", flow: content.flow.id })}
       />
     );
@@ -535,7 +480,8 @@ export default function LineagePanel({
       aria-label={content.kind === "table" ? t("graph.panel.title", { name: content.table.name }) : title}
       data-lineage-panel
       onKeyDown={(event) => {
-        if (event.key === "Escape") onClose();
+        // React hands on the keys of a dialog rendered from here too, though it is not inside: that Escape is the dialog's.
+        if (event.key === "Escape" && event.currentTarget.contains(event.target as Node)) onClose();
       }}
       style={{
         // Keeps the title and the close button clear of the 48px shell header when the panel is scrolled to.

@@ -10,7 +10,7 @@ import LineageChecks from "./LineageChecks";
 
 /** `columnIds` marked, and the pairs (source, result) that the server lists to check for them. */
 const marking = (columnIds: number[], ...toCheck: [number, number][]) => [
-  { classification: classificationRef(), tableIds: [], columnIds, toCheck: toCheck.map(([fromId, toId]) => ({ fromId, toId })) },
+  { classification: classificationRef(), tableIds: [], columnIds, toCheck: toCheck.map(([fromId, toId]) => ({ fromId, toId })), exempt: [] },
 ];
 
 async function open(answer: Parameters<typeof toLineageModel>[0]) {
@@ -30,7 +30,7 @@ describe("the results to check", () => {
   test("are counted, explained and listed, and a choice selects the pair", async () => {
     const { user, onSelect, section } = await open(shopLineage({ classifications: marking([12], [12, 32]) }));
     expect(within(section).getByRole("button", { name: "Results to check (1)" })).toHaveAttribute("aria-expanded", "true");
-    expect(section).toHaveTextContent("Each is made from a column marked GDPR and is not marked itself. That may be right");
+    expect(section).toHaveTextContent("Each is made from a column marked GDPR and is not marked itself. Check it");
     expect(section).not.toHaveTextContent("Only the links that were loaded");
     await user.click(within(section).getByRole("button", { name: "orders.customer_id to order_totals.customer_id" }));
     expect(onSelect).toHaveBeenCalledWith({ kind: "pair", flow: "1:3", pair: "12:32" });
@@ -55,6 +55,26 @@ describe("the results to check", () => {
     expect(within(section).queryByRole("listitem")).not.toBeInTheDocument();
   });
 
+  test("list apart the pairs that are said not to need it, so that the decision can be reached", async () => {
+    const [entry] = marking([11, 21], [21, 31]);
+    const { user, onSelect, section } = await open(
+      shopLineage({ classifications: [{ ...entry, exempt: [{ id: 7, fromId: 11, toId: 31 }] }] }),
+    );
+    expect(section).toHaveAccessibleName("Results to check (1)");
+    const decided = within(section).getByRole("list", { name: "Checked, GDPR not needed (1)" });
+    expect(within(decided).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["orders.id to order_totals.order_id"]);
+    expect(section).toHaveTextContent("either mark the result too or say that it does not need GDPR.");
+    await user.click(within(decided).getByRole("button", { name: "orders.id to order_totals.order_id" }));
+    expect(onSelect).toHaveBeenCalledWith({ kind: "pair", flow: "1:3", pair: "11:31" });
+  });
+
+  test("with nothing left to check, the decided ones are still listed", async () => {
+    const [entry] = marking([11]);
+    const { section } = await open(shopLineage({ classifications: [{ ...entry, exempt: [{ id: 7, fromId: 11, toId: 31 }] }] }));
+    expect(section).toHaveTextContent("Nothing to check among the links between columns shown here.");
+    expect(within(section).getByRole("list", { name: "Checked, GDPR not needed (1)" })).toBeInTheDocument();
+  });
+
   test("lists at most two hundred and counts the rest", async () => {
     const columns = (base: number) => Array.from({ length: 201 }, (_, i) => lineageColumn({ id: base + i, name: `c${i}` }));
     const { section } = await open(
@@ -68,6 +88,7 @@ describe("the results to check", () => {
             tableIds: [1],
             columnIds: [],
             toCheck: columns(1000).map((column, i) => ({ fromId: column.id, toId: 2000 + i })),
+            exempt: [],
           },
         ],
       }),

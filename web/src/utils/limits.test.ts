@@ -6,6 +6,7 @@ import { DECISION_LIMIT, REASON_MAX } from "../api/suggestions";
 import { FILTER_TEXT_MAX_LENGTH } from "../hooks/useStoredState";
 import { PAGE_SIZE_OPTIONS } from "../hooks/usePagedSort";
 import {
+  ASSET_CLASSIFICATIONS_MAX,
   ASSET_DESCRIPTION_MAX,
   BULK_ASSET_LIMIT,
   CLASSIFICATION_DESCRIPTION_MAX,
@@ -16,6 +17,7 @@ import {
   CONNECTION_FIELD_MAX,
   CONNECTION_PASSWORD_MAX,
   DATABASE_NAME_MAX,
+  EXEMPTION_NOTE_MAX,
   SCAN_MAX_KEYS,
   SCAN_MAX_SECONDS,
   INTEGRATION_CLIENT_NAME_MAX,
@@ -74,6 +76,12 @@ const LIMITS: ReadonlyArray<readonly [name: string, web: number, contractPaths: 
   ],
   ["MAX_PASSWORD_BYTES", MAX_PASSWORD_BYTES, [field("PasswordResetConfirmRequest", "password")]],
   ["ASSET_DESCRIPTION_MAX", ASSET_DESCRIPTION_MAX, [field("AssetMetadataRequest", "description"), field("SuggestionApproveOneRequest", "text")]],
+  [
+    "ASSET_CLASSIFICATIONS_MAX",
+    ASSET_CLASSIFICATIONS_MAX,
+    [field("AssetMetadataRequest", "classificationIds", "maxItems"), field("AssetBulkMetadataRequest", "addClassificationIds", "maxItems")],
+  ],
+  ["EXEMPTION_NOTE_MAX", EXEMPTION_NOTE_MAX, [field("LineageExemptionRequest", "note")]],
   ["ORIGIN_NOTE_MAX", ORIGIN_NOTE_MAX, [field("AssetMetadataRequest", "originNote")]],
   ["LINK_NOTE_MAX", LINK_NOTE_MAX, [field("LinkRequest", "note"), field("LinkUpdateRequest", "note")]],
   ["TOADIE_BLUEPRINT_MAX", TOADIE_BLUEPRINT_MAX, [field("ToadieReferenceRequest", "blueprint")]],

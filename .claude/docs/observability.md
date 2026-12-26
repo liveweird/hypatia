@@ -27,6 +27,7 @@
 - `asset.metadata_updated` (byUserId/assetId — only on an actual change) / `asset.metadata_bulk_updated` (byUserId/assets/changed, plus clientId for an agent's `annotate_assets`) — what changed is the assets' own history (`asset_events`),
 - `link.created` / `link.updated` / `link.deleted` (byUserId/linkId, plus clientId for an agent's) — links the database itself declares are written by an import and audit as that,
 - `toadie_reference.created` / `toadie_reference.deleted` (byUserId/referenceId) — what a person said about an asset and an entity of Toadie, and took away; ids alone, never the blueprint, the identifier or the note (they are in the asset's history, as `REFERENCE_ADDED` and `REFERENCE_REMOVED`),
+- `lineage_exemption.created` / `lineage_exemption.deleted` (byUserId/exemptionId) — a person said that a result rightly lacks a classification of its source, and took that back; ids alone, never the note (the classification and the source column are in the result's history, as `EXEMPTION_ADDED` and `EXEMPTION_REMOVED`). The decisions that go with a database or a classification that is deleted have no event of their own,
 - `classification.created` / `classification.updated` (byUserId/classificationId/key) / `classification.deleted` (byUserId/classificationId),
 - `owner.created` / `owner.updated` (byUserId/ownerId/key) / `owner.deleted` (byUserId/ownerId) — never the contact or the description,
 - `saved_query.created` / `saved_query.updated` / `saved_query.deleted` (byUserId/savedQueryId; the first two with visibility) — never the query's text,

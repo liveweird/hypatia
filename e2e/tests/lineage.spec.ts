@@ -10,11 +10,22 @@ import {
   tableOf,
   withOwnApi,
 } from "./catalog";
-import { cardOf, createUserViaUi, deleteUserRow, expect, login, test, waitForApi } from "./helpers";
+import {
+  cardOf,
+  createUserViaUi,
+  deleteUserRow,
+  expect,
+  login,
+  readyDialog,
+  readyFormDialog,
+  test,
+  waitForApi,
+} from "./helpers";
 
 // Owns: one throwaway database per journey (e2e-lineage-…, e2e-lineagepath-…, e2e-lineagepaths-…, e2e-lineagecolour-…,
-// e2e-lineagemore-…, e2e-lineagemark-…) with its own source schema, an owner and a classification of its own for the colouring,
-// and a classification and a throwaway user of its own for the mark from the picture.
+// e2e-lineagemore-…, e2e-lineagemark-…, e2e-lineageexempt-…) with its own source schema, an owner and a classification of its own
+// for the colouring, and a classification and a throwaway user of its own for the mark from the picture and for the decision that
+// a result does not need it.
 // The steps of a focus live in this browser context's localStorage; everything else lives in the address.
 
 // The copied address is read back from the clipboard.
@@ -485,6 +496,115 @@ test("a person who is no administrator marks a result from the picture with one 
     await settled();
     expect(await view()).toBe(chosen);
     expect(await left(page, "order_totals")).toBe(was);
+  } finally {
+    await shop.cleanup();
+    if (throwaway) {
+      await login(page);
+      await deleteUserRow(page, throwaway.name);
+    }
+    // Only once nothing carries it any more.
+    await withOwnApi(async (api, token) => {
+      if (classificationId !== undefined) await api.delete(`/api/v1/classifications/${classificationId}`, { headers: bearer(token) });
+    });
+  }
+});
+
+test("a result that does not need the classification is said so with a reason, leaves the results to check, and comes back when that is taken back", async ({
+  page,
+  request,
+}) => {
+  const shop = await seedShop(request, "lineageexempt");
+  const stamp = Date.now().toString(36);
+  const className = `E2E Lacked ${stamp}`;
+  const key = `e2e-lacked-${stamp}`;
+  const reason = "An internal number of the shop.";
+  let classificationId: number | undefined;
+  let throwaway: { name: string; email: string; password: string } | undefined;
+  try {
+    const customer = await columnOf(request, shop, "orders", "customer_id");
+    const totalsCustomer = await columnOf(request, shop, "order_totals", "customer_id");
+    classificationId = (await createClassification(request, shop.token, { key, name: className, color: "grape" })).id;
+    await annotate(request, shop.token, customer, { classificationIds: [classificationId] });
+
+    await login(page);
+    throwaway = await createUserViaUi(page, "E2E Decider");
+    await login(page, throwaway.email, throwaway.password);
+
+    await page.goto(`/lineage?databaseId=${shop.databaseId}&colorBy=classification&colorClassification=${key}`);
+    await expect(drawn(page)).toHaveAttribute("data-drawn-nodes", "3");
+    const checks = (count: number) => page.getByRole("button", { name: `Results to check (${count})`, exact: true });
+    const pair = page.getByRole("button", { name: "orders.customer_id to order_totals.customer_id", exact: true });
+    const panel = page.getByRole("region", { name: "Flow from orders.customer_id to order_totals.customer_id", exact: true });
+    const decided = page.getByRole("list", { name: `Checked, ${className} not needed (1)`, exact: true });
+    const result = row(page, "order_totals", "customer_id");
+    await expect(result).toHaveAttribute("data-mark", "check");
+    const view = () => page.locator(".react-flow__viewport").evaluate((element) => (element as HTMLElement).style.transform);
+    const settled = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await settled();
+    const fitted = await view();
+    await page.getByRole("button", { name: "Zoom In", exact: true }).click();
+    await expect.poll(view).not.toBe(fitted);
+    const chosen = await view();
+    const was = await left(page, "order_totals");
+
+    await checks(1).click();
+    await pair.click();
+    await panel.getByRole("button", { name: `It does not need ${className}…`, exact: true }).click();
+    const dialog = await readyFormDialog(page, `order_totals.customer_id does not need ${className}`);
+    await expect(dialog).toContainText(`order_totals.customer_id holds nothing that calls for ${className}`);
+    await expect(dialog).toContainText("for the source orders.customer_id only: a new source is listed again. You can take it back.");
+    await dialog.getByRole("textbox", { name: "Why (optional)" }).fill(reason);
+    const [said] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/lineage/exemptions" }),
+      dialog.getByRole("button", { name: "Save", exact: true }).click(),
+    ]);
+    expect(said.status()).toBe(201);
+    expect(said.request().postDataJSON()).toEqual({
+      fromId: customer.id,
+      toId: totalsCustomer.id,
+      classificationId,
+      note: reason,
+    });
+    const decisionId = ((await said.json()) as { id: number }).id;
+    await expect(page.getByText("Taken off the results to check")).toBeVisible();
+
+    await expect(result).not.toHaveAttribute("data-mark");
+    await expect(checks(0)).toBeVisible();
+    await expect(decided.getByRole("listitem")).toHaveCount(1);
+    await expect(panel).toBeFocused();
+    await expect(panel).toContainText(`Reason: ${reason}`);
+    await expect(panel).toContainText(`Who decided: ${throwaway.name}`);
+    await settled();
+    expect(await view()).toBe(chosen);
+    expect(await left(page, "order_totals")).toBe(was);
+
+    // Kept: after a reload it is where it was put, reached through the list.
+    await page.reload();
+    await checks(0).click();
+    await decided.getByRole("button", { name: "orders.customer_id to order_totals.customer_id", exact: true }).click();
+    await expect(panel).toContainText(`Reason: ${reason}`);
+    const takeBack = panel.getByRole("button", { name: "Take it back", exact: true });
+    await takeBack.click();
+    // Escape in the dialog closes the dialog and nothing under it.
+    const asked = await readyDialog(page, "Take the decision back?");
+    await page.keyboard.press("Escape");
+    await expect(asked).toBeHidden();
+    await expect(panel).toBeVisible();
+    await expect(takeBack).toBeFocused();
+    await takeBack.click();
+    const confirm = await readyDialog(page, "Take the decision back?");
+    const [takenBack] = await Promise.all([
+      waitForApi(page, { method: "DELETE", path: `/api/v1/lineage/exemptions/${decisionId}` }),
+      confirm.getByRole("button", { name: "Take it back", exact: true }).click(),
+    ]);
+    expect(takenBack.status()).toBe(204);
+    await expect(page.getByText("Back among the results to check")).toBeVisible();
+
+    await expect(result).toHaveAttribute("data-mark", "check");
+    await expect(checks(1)).toBeVisible();
+    await expect(decided).toHaveCount(0);
+    await expect(panel).toBeFocused();
+    await expect(panel.getByRole("button", { name: `It does not need ${className}…`, exact: true })).toBeVisible();
   } finally {
     await shop.cleanup();
     if (throwaway) {

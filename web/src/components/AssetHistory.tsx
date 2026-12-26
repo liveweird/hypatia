@@ -93,6 +93,11 @@ function describe(event: AssetEvent, t: TFunction): string {
       return t("assets.history.referenceAdded", referenceWords(params, t));
     case "REFERENCE_REMOVED":
       return t("assets.history.referenceRemoved", referenceWords(params, t));
+    // The source column is the link beneath, as the other end of a link is.
+    case "EXEMPTION_ADDED":
+      return t("assets.history.exemptionAdded", { classification: params.classification ?? "" });
+    case "EXEMPTION_REMOVED":
+      return t("assets.history.exemptionRemoved", { classification: params.classification ?? "" });
     default:
       return event.type;
   }

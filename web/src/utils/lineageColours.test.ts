@@ -230,7 +230,7 @@ const marked = (
   columnIds: number[] = [12, 22],
   toCheck = pairsOf([12, 32]),
   overrides: Partial<ReturnType<typeof lineage>> = {},
-) => toLineageModel(shopLineage({ classifications: [{ classification: gdpr, tableIds, columnIds, toCheck }], ...overrides }));
+) => toLineageModel(shopLineage({ classifications: [{ classification: gdpr, tableIds, columnIds, toCheck, exempt: [] }], ...overrides }));
 
 const checkedOf = (model: LineageModel) => classificationMarks(model, "gdpr").checks.map((check) => check.pair.id);
 const look = (model: LineageModel, id: string, pairs = model.flows.get(id)!.pairs) =>
@@ -270,6 +270,25 @@ describe("what is to check", () => {
   test("goes by the order of the flows, and a listed pair that is not loaded is not drawn", () => {
     const model = marked([], [11, 21, 32], pairsOf([11, 31], [12, 99], [32, 41], [21, 31]));
     expect(checkedOf(model)).toEqual(["11:31", "21:31", "32:41"]);
+  });
+});
+
+describe("what is said not to need it", () => {
+  test("is kept apart from what is to check, each pair with its decision, in the order of the flows", () => {
+    const exempt = [
+      { id: 8, fromId: 32, toId: 41 },
+      { id: 7, fromId: 11, toId: 31 },
+      { id: 9, fromId: 12, toId: 99 },
+    ];
+    const model = toLineageModel(
+      shopLineage({ classifications: [{ classification: gdpr, tableIds: [], columnIds: [11, 32], toCheck: [], exempt }] }),
+    );
+    const marks = classificationMarks(model, "gdpr");
+    expect([...marks.exempt]).toEqual([["32:41", 8], ["11:31", 7], ["12:99", 9]]);
+    expect(marks.decided.map((entry) => entry.pair.id)).toEqual(["11:31", "32:41"]);
+    expect(marks.checks).toEqual([]);
+    expect(columnMark(colouringOf(model, "classification", "gdpr"), 31)).toBeNull();
+    expect(look(model, "1:3")).toMatchObject(CARRIES);
   });
 });
 
@@ -315,8 +334,8 @@ describe("what a classification draws", () => {
     const model = toLineageModel(
       shopLineage({
         classifications: [
-          { classification: gdpr, tableIds: [], columnIds: [12], toCheck: pairsOf([12, 32]) },
-          { classification: pci, tableIds: [4], columnIds: [], toCheck: [] },
+          { classification: gdpr, tableIds: [], columnIds: [12], toCheck: pairsOf([12, 32]), exempt: [] },
+          { classification: pci, tableIds: [4], columnIds: [], toCheck: [], exempt: [] },
         ],
       }),
     );

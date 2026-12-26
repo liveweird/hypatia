@@ -33,7 +33,7 @@ private const val PARENTS = "LEFT JOIN assets s ON s.id = a.schema_id LEFT JOIN 
  */
 internal val ASSET_WITH_PARENTS = "assets a JOIN databases d ON d.id = a.database_id AND ${soundDatabase("d")} $PARENTS"
 
-/** [ASSET_WITH_PARENTS] for the one reader that must see an asset of a damaged database too: the removal of that database. */
+/** [ASSET_WITH_PARENTS] for who must name an asset of a damaged database too: the removal of that database, and a history line. */
 private const val ASSET_WITH_PARENTS_OF_ANY_DATABASE = "assets a JOIN databases d ON d.id = a.database_id $PARENTS"
 
 private const val PATH_ORDER =
@@ -269,6 +269,14 @@ internal suspend fun assetRefs(ids: Collection<UInt>, ofDamagedDatabases: Boolea
              FROM $from WHERE a.state <> 'DELETED' AND a.id = """,
     ).bindAnyId(ids).rows { it.toAssetRef() }.associateBy { it.id }
 }
+
+/**
+ * The path of an asset whatever its state, also of one that left the catalog with its database: the history of another asset may still
+ * have to name it.
+ */
+internal suspend fun pathOfAnyAsset(id: UInt): String =
+    SqlText("SELECT a.kind, a.name, d.name AS database_name, s.name AS schema_name, t.name AS table_name ")
+        .sql("FROM $ASSET_WITH_PARENTS_OF_ANY_DATABASE WHERE a.id = ").bind(id).rows { it.pathOf() }.single()
 
 internal fun Row.toAssetRef() = AssetRef(
     id = id("id"),

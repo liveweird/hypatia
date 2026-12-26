@@ -189,8 +189,9 @@ paths:
       operationId: deleteDatabase
       summary: Remove a database from the catalog
       description: |
-        ADMIN only. Everything catalogued under it leaves the catalog with it, as do the links into it. The
-        database itself is not touched. `409` while an import of it is running.
+        ADMIN only. Everything catalogued under it leaves the catalog with it, as do the links into it and the
+        decisions that one of its columns rightly lacks a classification. The database itself is not touched.
+        `409` while an import of it is running.
       responses:
         '204': { description: Removed }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -869,7 +870,7 @@ paths:
       tags: [classifications]
       operationId: deleteClassification
       summary: Delete a classification
-      description: ADMIN only. `409` while any asset carries it.
+      description: ADMIN only. `409` while any asset carries it. The decisions that a result rightly lacks it are deleted with it.
       responses:
         '204': { description: Deleted }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -1048,8 +1049,9 @@ paths:
         Bounded: at most 500 tables (`truncated`, `total`; with a focus the nearest are kept, otherwise those with
         the most flows), at most 2000 flows between them and at most 5000 links with their facts (`linksTruncated`).
         Also who answers for each table (`owners`) and which classifications the tables and their listed columns
-        carry (`classifications`), both as confirmed, each with the pairs of columns whose result lacks it
-        (`toCheck`); at most 20,000 marks and 20,000 results to check (`classificationsTruncated`).
+        carry (`classifications`), both as confirmed, each with the pairs of columns whose result lacks it:
+        those to check (`toCheck`) and those a person has said rightly lack it (`exempt`,
+        `POST /api/v1/lineage/exemptions`); at most 20,000 marks and 50,000 such pairs (`classificationsTruncated`).
         A note is not here: `GET /api/v1/links/{id}`.
       parameters:
         - name: focusId
@@ -1146,6 +1148,76 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/lineage/exemptions:
+    post:
+      tags: [catalog]
+      operationId: createLineageExemption
+      summary: Say that a result rightly lacks a classification of its source
+      description: |
+        Any authenticated user. For one flow between two columns and one classification: the pair leaves the results to check
+        (`toCheck` of `GET /api/v1/lineage`) and is listed as `exempt` instead. Nothing else changes, and the classification is
+        not put on anything. The decision is about this source, this result and this classification: another source of the same
+        result is another pair and is to check, and a changed `transformation` or a link that is removed and added again keeps the
+        decision. `404` for a column that is not in the catalog; `400` when `fromId` and `toId` are not two different columns, for an
+        unknown classification and for a note that is too long; `409` when the result is not to check for the classification now
+        (no link in force that is not an aggregation, the source does not carry it, or the result does) and when the decision
+        is there already. Leaves an `EXEMPTION_ADDED` line in the history of the result and does not change its revision; the
+        `note` is in no history line. No integration key reaches this.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LineageExemptionRequest' }
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL of the new decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LineageExemptionResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/lineage/exemptions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [catalog]
+      operationId: getLineageExemption
+      summary: Get one decision that a result rightly lacks a classification
+      description: |
+        Any authenticated user. `404` also when one of its two columns has left the catalog with its database. A decision is
+        readable while its flow says nothing (the result is marked, or the link or a column is gone).
+      responses:
+        '200':
+          description: The decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LineageExemptionResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    delete:
+      tags: [catalog]
+      operationId: deleteLineageExemption
+      summary: Take a decision back
+      description: |
+        Any authenticated user; it is deleted for good, the pair is to check again if it still would be, and an
+        `EXEMPTION_REMOVED` line stays in the history of the result. There is no update: remove it and add it again.
+      responses:
+        '204': { description: Removed }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/query:
@@ -3449,7 +3521,7 @@ components:
         userName: { type: string }
         userDeleted: { type: boolean }
         byAgent: { type: boolean, description: Made over the MCP endpoint. }
-        type: { type: string, enum: [REMOVED, RESTORED, RENAMED, STRUCTURE_CHANGED, METADATA_CHANGED, LINK_ADDED, LINK_CHANGED, LINK_REMOVED, REFERENCE_ADDED, REFERENCE_REMOVED] }
+        type: { type: string, enum: [REMOVED, RESTORED, RENAMED, STRUCTURE_CHANGED, METADATA_CHANGED, LINK_ADDED, LINK_CHANGED, LINK_REMOVED, REFERENCE_ADDED, REFERENCE_REMOVED, EXEMPTION_ADDED, EXEMPTION_REMOVED] }
         params:
           type: object
           additionalProperties: { type: string }
@@ -3464,7 +3536,8 @@ components:
             Metadata fields: `description`, `origin`, `originNote`, `classifications` (by key). `LINK_*`: `kind` (a
             `LinkKind`), `direction` (`OUT` when this asset is the source, else `IN`), `other` and `otherId` (path and
             id of the other end), `transformation` if set. `REFERENCE_*`: `kind` (a `ToadieReferenceKind`), `blueprint` and `identifier` of the
-            entity of Toadie. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED` or
+            entity of Toadie. `EXEMPTION_*` (on the result column): `classification` (its key), `other` and `otherId` (path
+            and id of the source column); never the decision's note. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED` or
             `LINK_REMOVED` that applied suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
             once, in the order of their suggestions, joined with a comma and a space; a key's name may itself contain
             commas, so it is not a list to split); the event's user is the person who approved them. When that person
@@ -3760,14 +3833,42 @@ components:
       properties:
         fromId: { type: integer, format: int32, description: The source column. }
         toId: { type: integer, format: int32, description: The result column. }
+    LineageExemptPair:
+      type: object
+      required: [id, fromId, toId]
+      description: A pair of columns whose result lacks a classification of its source and, as a person decided, rightly so.
+      properties:
+        id: { type: integer, format: int32, description: 'The decision (`GET /api/v1/lineage/exemptions/{id}`).' }
+        fromId: { type: integer, format: int32, description: The source column. }
+        toId: { type: integer, format: int32, description: The result column. }
+    LineageExemptionRequest:
+      type: object
+      required: [fromId, toId, classificationId]
+      properties:
+        fromId: { type: integer, format: int32, minimum: 0, description: The source column. }
+        toId: { type: integer, format: int32, minimum: 0, description: The result column. }
+        classificationId: { type: integer, format: int32, minimum: 0, description: The classification that the result rightly lacks. }
+        note: { type: string, nullable: true, maxLength: 2000, description: 'Why, in plain text. It describes the columns and never holds their data. Trimmed; blank is none.' }
+    LineageExemptionResponse:
+      type: object
+      required: [id, from, to, classification, note, createdAt, createdByName]
+      properties:
+        id: { type: integer, format: int32 }
+        from: { allOf: [{ $ref: '#/components/schemas/AssetRef' }], description: The source column. }
+        to: { allOf: [{ $ref: '#/components/schemas/AssetRef' }], description: The result column. }
+        classification: { $ref: '#/components/schemas/ClassificationRef' }
+        note: { type: string, nullable: true }
+        createdAt: { type: integer, format: int64 }
+        createdByName: { type: string, nullable: true }
     LineageClassified:
       type: object
-      required: [classification, tableIds, columnIds, toCheck]
+      required: [classification, tableIds, columnIds, toCheck, exempt]
       properties:
         classification: { $ref: '#/components/schemas/ClassificationRef' }
         tableIds: { type: array, maxItems: 500, items: { type: integer, format: int32 }, description: 'The tables of `tables` that carry it themselves or through their schema or database, by id. Every column of such a table carries it. A table that has it only on some of its columns is not here.' }
         columnIds: { type: array, maxItems: 10000, items: { type: integer, format: int32 }, description: 'The columns listed under `tables` that carry it themselves, by id.' }
-        toCheck: { type: array, maxItems: 5000, items: { $ref: '#/components/schemas/LineagePair' }, description: 'The results to check: the pairs of columns among `links` whose source carries it and whose result does not, by `fromId` then `toId`, each once. The rule is in `.claude/docs/catalog-model.md` "Results to check".' }
+        toCheck: { type: array, maxItems: 5000, items: { $ref: '#/components/schemas/LineagePair' }, description: 'The results to check: the pairs of columns among `links` whose source carries it and whose result does not, by `fromId` then `toId`, each once; without those in `exempt`. The rule is in `.claude/docs/catalog-model.md` "Results to check".' }
+        exempt: { type: array, maxItems: 5000, items: { $ref: '#/components/schemas/LineageExemptPair' }, description: 'The pairs that would be in `toCheck` but for a decision that the result rightly lacks the classification, by `fromId` then `toId`, each once.' }
     LineageResponse:
       type: object
       required: [focusId, tables, flows, links, total, truncated, linksTruncated, owners, classifications, classificationsTruncated]
@@ -3781,7 +3882,7 @@ components:
         linksTruncated: { type: boolean, description: 'Some flow has links that are not in `links`.' }
         owners: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/LineageOwnership' }, description: 'The owners in effect of `tables`, by name. A table under none of them has no owner.' }
         classifications: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/LineageClassified' }, description: 'Every classification a table or a listed column of the answer carries, in the order of the registry. Only confirmed ones. Empty when `classificationsTruncated`.' }
-        classificationsTruncated: { type: boolean, description: 'The tables and columns of the answer carry more than 20,000 classification marks, or its links lead to more than 20,000 results to check (one for each classification and pair of columns). No classification is listed then: part of them would show a marked column as unmarked, or leave a result to check unsaid.' }
+        classificationsTruncated: { type: boolean, description: 'The tables and columns of the answer carry more than 20,000 classification marks, or its links lead to more than 50,000 results to check or decided about (`toCheck` and `exempt`: one for each classification and pair of columns). No classification is listed then: part of them would show a marked column as unmarked, or leave a result to check unsaid.' }
     LineagePathLevel:
       type: string
       enum: [TABLE, COLUMN]

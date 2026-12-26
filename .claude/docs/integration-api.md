@@ -93,6 +93,8 @@ Paths name an asset from its database down (`shop.sales.customers.email`; a name
 | `remove_link` | write | remove a link a person or agent added; a link the database declares is `CONFLICT`. Suggests the removal or applies it |
 | `import_schema` | write | import a schema document for a database Hypatia cannot connect to (up to 100 schemas; `preview`, `complete`); creates the database when `engine` is given and it is new. Applies at once and unreviewed for `write` and `trusted` alike; a `write` key's brings the structure and foreign keys only, a `trusted` key's also the comments and `derivedFrom` lineage. The answer has `leftOut` (`comments`, `derivedFrom`) and, when either is above 0, a `message`. Waits up to 5 s for an import that is running, then `BUSY`: no run is left and no database is created |
 
+No key reads or does anything about the decisions that a result rightly lacks a classification of its source ([catalog-model.md](catalog-model.md) "Results to check"): no tool makes, shows or takes one back, `get_asset` says nothing of them, and the query language has no property for them. A `trusted` key's mark settles a result like any mark; a `write` key's waits, and the result stays to check.
+
 ### Suggesting and applying
 
 Each of the three entry tools says both behaviours in its description, so that an agent tells its user that entries wait and does not

@@ -217,13 +217,38 @@
   },
   "checks": {
     "title": "Wyniki do sprawdzenia ({{count}})",
-    "hint": "Każdy powstaje z kolumny z klasyfikacją {{name}}, a sam tej klasyfikacji nie ma. To może być w porządku: sprawdź to i w razie potrzeby wybierz tutaj powiązanie i oznacz wynik. Kolumna ma klasyfikację, gdy ma ją sama, jej tabela, schemat albo baza danych. Sprawdzamy po jednym powiązaniu między dwiema kolumnami; wyniku, który jest tylko agregacją, nie ma na liście, a przepływu bez wskazanych kolumn nie sprawdzamy.",
+    "hint": "Każdy powstaje z kolumny z klasyfikacją {{name}}, a sam jej nie ma. Sprawdź go, wybierz tutaj powiązanie i albo nadaj klasyfikację także wynikowi, albo wskaż, że nie potrzebuje klasyfikacji {{name}}. Klasyfikacja tabeli, schematu lub bazy danych obejmuje też ich kolumny. Nie sprawdzamy wyników, które są tylko agregacją, ani przepływów bez wskazanych kolumn.",
     "none": "Wśród widocznych tu powiązań między kolumnami nie ma nic do sprawdzenia. Przepływów bez wskazanych kolumn nie sprawdzamy, a wyniki, które są tylko agregacją, pomijamy.",
     "pair": "Kolumna {{from}} ma klasyfikację {{name}}, a powstająca z niej kolumna {{to}} jej nie ma. Sprawdź, czy też powinna ją mieć.",
     "open": "Otwórz {{name}}",
     "mark": "Nadaj też {{to}} klasyfikację {{name}}",
     "saved": "Oznaczono wynik",
     "markGone": "Tego wyniku nie ma już w katalogu.",
-    "markInvalid": "Tej klasyfikacji już nie ma."
+    "markInvalid": "Albo tej klasyfikacji już nie ma, albo wynik ma już {{max}} klasyfikacji, czyli najwięcej, ile może mieć.",
+    "lacks": "Nie potrzebuje klasyfikacji {{name}}…",
+    "exempted": "Usunięto z wyników do sprawdzenia",
+    "decided": "Kolumna {{to}} nie ma klasyfikacji {{name}}, choć powstaje z kolumny {{from}}, która ją ma. Ktoś to sprawdził i uznał, że ta kolumna jej nie potrzebuje.",
+    "decidedTitle": "Sprawdzone, bez potrzeby klasyfikacji {{name}} ({{count}})",
+    "decidedBy": "Kto tak zdecydował",
+    "reason": "Powód",
+    "noReason": "Nie podano powodu.",
+    "factsFailed": "Nie udało się wczytać, kto i dlaczego tak zdecydował",
+    "decisionGone": "Tę decyzję już cofnięto.",
+    "takeBack": "Cofnij decyzję",
+    "takeBackTitle": "Cofnąć decyzję?",
+    "takeBackBody": "Kolumna {{to}} wróci na listę do sprawdzenia dla klasyfikacji {{name}}, a powód decyzji, jeśli go podano, zostanie usunięty.",
+    "takeBackFailed": "Nie udało się cofnąć decyzji",
+    "takenBack": "Przywrócono do wyników do sprawdzenia",
+    "exemptGone": "Jednej z tych dwóch kolumn nie ma już w katalogu.",
+    "exemptStale": "Tak już nie jest: ktoś już o tym zdecydował albo nie ma tu nic do sprawdzenia.",
+    "exemptInvalid": "Albo tej klasyfikacji już nie ma, albo powód zawiera znaki, których nie można zapisać.",
+    "takeBackGone": "Tak już nie jest: tej decyzji już nie ma.",
+    "failureTitle": "Nie zapisano dla {{to}}"
+  },
+  "exemption": {
+    "title": "Kolumna {{to}} nie potrzebuje klasyfikacji {{name}}",
+    "what": "Wybierz to, gdy w kolumnie {{to}} nie ma niczego, co wymagałoby klasyfikacji {{name}}, na przykład jest w niej tylko „tak” lub „nie” wyliczone z adresu e-mail. Kolumna znika z listy do sprawdzenia tylko dla źródła {{from}}: nowe źródło znów trafi na listę. Można to cofnąć.",
+    "why": "Dlaczego (opcjonalnie)",
+    "whyHint": "Nie wklejaj danych."
   }
 }

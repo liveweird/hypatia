@@ -15,7 +15,8 @@ private val log = LoggerFactory.getLogger("ch.nokillswit.telemetry.StorageCollec
 internal val STORAGE_GROUPS: Map<String, List<String>> = linkedMapOf(
     "structure" to listOf("databases", "assets", "table_keys", "asset_links"),
     "metadata" to listOf(
-        "classifications", "asset_classifications", "owners", "asset_toadie_references", "suggestions", "saved_queries",
+        "classifications", "asset_classifications", "owners", "asset_toadie_references", "lineage_exemptions", "suggestions",
+        "saved_queries",
     ),
     "history" to listOf("asset_events", "sync_runs"),
     "accounts" to listOf(

@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { useLocation } from "react-router-dom";
 import { QueryClient } from "@tanstack/react-query";
 import Lineage from "./Lineage";
-import { asset, ownerRef, page } from "../test/assetFixtures";
+import { asset, ownerRef, page, ref } from "../test/assetFixtures";
 import { classificationRef, database } from "../test/databaseFixtures";
 import { FakeWorker } from "../test/fakeWorker";
 import { assetDetail } from "../test/graphFixtures";
@@ -58,13 +58,13 @@ const lineageCalls = (fetchMock: Setup) => urls(fetchMock).filter((url) => url.s
 const pathCalls = (fetchMock: Setup) => urls(fetchMock).filter((url) => url.startsWith("/api/v1/lineage/paths?"));
 const asked = (fetchMock: Setup) => new URL(lineageCalls(fetchMock).at(-1) ?? "", "http://x").searchParams;
 
-function renderPage(route = "/lineage") {
+function renderPage(route = "/lineage", { portals = false } = {}) {
   return renderWithProviders(
     <>
       <Lineage />
       <Location />
     </>,
-    { route },
+    { route, portals },
   );
 }
 
@@ -1475,7 +1475,7 @@ describe("tables opened one by one", () => {
       await drawn();
       await waitFor(() => expect(fitBoundsViews).toHaveLength(1));
       // A mark put on a column: the answer differs in its classifications alone.
-      answer = { ...closed, classifications: [{ classification: classificationRef(), tableIds: [], columnIds: [33], toCheck: [] }] };
+      answer = { ...closed, classifications: [{ classification: classificationRef(), tableIds: [], columnIds: [33], toCheck: [], exempt: [] }] };
       await act(() => queryClient.invalidateQueries({ queryKey: ["graph"] }));
       await waitFor(() => expect(row("order_totals", "items_total")).toHaveAttribute("data-mark", "carries"));
       expect(fitBoundsViews).toHaveLength(1);
@@ -1494,7 +1494,7 @@ describe("tables opened one by one", () => {
     const coloured: LineageAnswer = {
       ...withFeeds(open, 3, { derivedFrom: 3 }),
       owners: [{ owner: ownerRef(), tableIds: [3] }],
-      classifications: [{ classification: classificationRef(), tableIds: [3], columnIds: [], toCheck: [{ fromId: 32, toId: 41 }] }],
+      classifications: [{ classification: classificationRef(), tableIds: [3], columnIds: [], toCheck: [{ fromId: 32, toId: 41 }], exempt: [] }],
     };
     setup([], coloured);
     const classification = colorBy === "classification" ? "&colorClassification=gdpr" : "";
@@ -1572,7 +1572,7 @@ describe("the colouring of the picture", () => {
     const user = userEvent.setup();
     FakeWorker.reset();
     vi.stubGlobal("Worker", FakeWorker);
-    const marked = { classification: classificationRef(), tableIds: [], columnIds: [12], toCheck: [{ fromId: 12, toId: 32 }] };
+    const marked = { classification: classificationRef(), tableIds: [], columnIds: [12], toCheck: [{ fromId: 12, toId: 32 }], exempt: [] };
     setup([], shopLineage({ ...owned, classifications: [marked] }));
     renderPage();
     const posted = () => FakeWorker.instances.flatMap((worker) => worker.posted);
@@ -1625,6 +1625,13 @@ describe("the colouring of the picture", () => {
   });
 });
 
+/** The small shop with one result to check for GDPR, and the address that draws it. */
+const classified = shopLineage({
+  classifications: [{ classification: classificationRef(), tableIds: [], columnIds: [12, 22], toCheck: [{ fromId: 12, toId: 32 }], exempt: [] }],
+});
+const asking = "/lineage?colorBy=classification&colorClassification=gdpr";
+const loaded = () => waitFor(() => expect(box("orders")).toBeInTheDocument());
+
 describe("the colouring by a classification", () => {
   beforeEach(() => {
     localStorage.setItem("hypatia.auth.token", "fake-token");
@@ -1632,12 +1639,6 @@ describe("the colouring by a classification", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
-
-  const classified = shopLineage({
-    classifications: [{ classification: classificationRef(), tableIds: [], columnIds: [12, 22], toCheck: [{ fromId: 12, toId: 32 }] }],
-  });
-  const asking = "/lineage?colorBy=classification&colorClassification=gdpr";
-  const loaded = () => waitFor(() => expect(box("orders")).toBeInTheDocument());
 
   test("an option writes both parameters, and another colouring takes the key away", async () => {
     const user = userEvent.setup();
@@ -1726,6 +1727,15 @@ describe("the colouring by a classification", () => {
     expect(within(panel).getByRole("link", { name: "Open order_totals.customer_id" })).toHaveAttribute("href", "/assets/32");
     expect(urls(fetchMock).filter((url) => url.includes("suggestion"))).toEqual([]);
   });
+});
+
+describe("what is decided about a result, from the picture", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
 
   const pairToCheck = "Flow from orders.customer_id to order_totals.customer_id";
   const markButton = "Mark order_totals.customer_id as GDPR too";
@@ -1749,7 +1759,7 @@ describe("the colouring by a classification", () => {
         match: "/api/v1/assets/metadata",
         respond: (_url, init) => {
           bodies.push(JSON.parse(String(init?.body)));
-          const marked = { classification: classificationRef(), tableIds: [], columnIds: [12, 22, 32], toCheck: [{ fromId: 32, toId: 41 }] };
+          const marked = { classification: classificationRef(), tableIds: [], columnIds: [12, 22, 32], toCheck: [{ fromId: 32, toId: 41 }], exempt: [] };
           answer = shopLineage({ classifications: [marked] });
           return jsonResponse(200, { changed: 1, unchanged: 0 });
         },
@@ -1769,17 +1779,572 @@ describe("the colouring by a classification", () => {
     await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Result marked"));
   });
 
+  /** `classified` as it is answered once the pair is gone from the results to check, and nothing else has changed. */
+  const without = (columnIds: number[] = [12, 22]) =>
+    shopLineage({ classifications: [{ classification: classificationRef(), tableIds: [], columnIds, toCheck: [], exempt: [] }] });
+  const exempted = shopLineage({
+    classifications: [
+      { classification: classificationRef(), tableIds: [], columnIds: [12, 22], toCheck: [], exempt: [{ id: 7, fromId: 12, toId: 32 }] },
+    ],
+  });
+  const lacksButton = "It does not need GDPR…";
+  const panelNow = () => screen.getByRole("region", { name: pairToCheck });
+  const lineageRoute = (answer: () => LineageAnswer): MockRoute => ({
+    match: "/api/v1/lineage",
+    respond: (url) => answering(answer())(url),
+  });
+  const exemption = (note: string | null) => ({
+    id: 7,
+    from: ref({ id: 12, kind: "COLUMN", name: "customer_id", path: "shop.public.orders.customer_id", tableId: 1 }),
+    to: ref({ id: 32, kind: "COLUMN", name: "customer_id", path: "shop.public.order_totals.customer_id", tableId: 3 }),
+    classification: classificationRef(),
+    note,
+    createdAt: 1_700_000_000_000,
+    createdByName: "Alice",
+  });
+  const exemptionRoute = (note: string | null = "A hash, **not** the number"): MockRoute => ({
+    match: "/api/v1/lineage/exemptions/7",
+    respond: () => jsonResponse(200, exemption(note)),
+  });
+  /** An answer that arrives when the test says so. */
+  function held() {
+    let release: (response: Response) => void = () => {};
+    const promise = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    return { promise, release: (status: number, body: unknown = { title: "no" }) => release(jsonResponse(status, body)) };
+  }
+  /** As a browser may with a button that is disabled while it waits; happy-dom leaves the focus on it, and will not blur it. */
+  const loseTheKeyboard = () =>
+    act(() => {
+      const passing = document.body.appendChild(document.createElement("input"));
+      passing.focus();
+      passing.remove();
+    });
+  const openExempted = async (user: ReturnType<typeof userEvent.setup>) => {
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Results to check (0)" }));
+    await user.click(screen.getByRole("button", { name: "orders.customer_id to order_totals.customer_id" }));
+    return panelNow();
+  };
+
   test.each([
     [404, "The result is no longer in the catalog."],
-    [400, "The classification no longer exists."],
-  ])("a mark answered with %s says why and leaves the button", async (status, text) => {
+    [400, "Either the classification no longer exists, or the result already has 50 classifications, the most it can."],
+  ])("a mark answered with %s says why and reads what is there again", async (status, text) => {
     const user = userEvent.setup();
-    setup([{ method: "POST", match: "/api/v1/assets/metadata", respond: () => jsonResponse(status, { title: "no" }) }], classified);
+    const fetchMock = setup([{ method: "POST", match: "/api/v1/assets/metadata", respond: () => jsonResponse(status, { title: "no" }) }], classified);
+    renderPage(asking);
+    const panel = await openPairToCheck(user);
+    const before = lineageCalls(fetchMock).length;
+    await user.click(within(panel).getByRole("button", { name: markButton }));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent(text);
+    await waitFor(() => expect(lineageCalls(fetchMock)).toHaveLength(before + 1));
+    expect(within(panel).getByRole("button", { name: markButton })).toBeEnabled();
+    // Said in its panel, so not above the picture as well, and gone for good once the person has left it.
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    await user.click(within(panel).getByRole("button", { name: "Back to the flow" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a refused mark whose button the new answer takes away is still said, and the panel has the keyboard", async () => {
+    const user = userEvent.setup();
+    let answer = classified;
+    setup([
+      lineageRoute(() => answer),
+      {
+        method: "POST",
+        match: "/api/v1/assets/metadata",
+        respond: () => {
+          answer = shopLineage();
+          return jsonResponse(400, { title: "no" });
+        },
+      },
+    ]);
     renderPage(asking);
     const panel = await openPairToCheck(user);
     await user.click(within(panel).getByRole("button", { name: markButton }));
-    expect(await within(panel).findByRole("alert")).toHaveTextContent(text);
-    expect(within(panel).getByRole("button", { name: markButton })).toBeEnabled();
+    await waitFor(() => expect(within(panel).queryByRole("button", { name: markButton })).not.toBeInTheDocument());
+    expect(within(panel).getByRole("alert")).toHaveTextContent("Either the classification no longer exists");
+    expect(panel).toHaveFocus();
+  });
+
+  test("a failure gives the keyboard back to the button it was taken from, and reads nothing again for a 500", async () => {
+    const user = userEvent.setup();
+    const answer = held();
+    const fetchMock = setup([{ method: "POST", match: "/api/v1/assets/metadata", respond: () => answer.promise }], classified);
+    renderPage(asking);
+    const panel = await openPairToCheck(user);
+    const before = lineageCalls(fetchMock).length;
+    await user.click(within(panel).getByRole("button", { name: markButton }));
+    await loseTheKeyboard();
+    expect(document.body).toHaveFocus();
+    await act(async () => answer.release(500));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("Save failed (500)");
+    await waitFor(() => expect(within(panel).getByRole("button", { name: markButton })).toHaveFocus());
+    expect(lineageCalls(fetchMock)).toHaveLength(before);
+  });
+
+  test.each([
+    ["Back to the flow", "Back to the flow"],
+    ["the close button", "Close details"],
+  ])("a failure that comes after %s is said above the picture, until dismissed", async (_how, control) => {
+    const user = userEvent.setup();
+    const answer = held();
+    setup([{ method: "POST", match: "/api/v1/assets/metadata", respond: () => answer.promise }], classified);
+    renderPage(asking);
+    const panel = await openPairToCheck(user);
+    await user.click(within(panel).getByRole("button", { name: markButton }));
+    await user.click(within(panel).getByRole("button", { name: control }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await act(async () => answer.release(500));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Not saved for order_totals.customer_id");
+    expect(alert).toHaveTextContent("Save failed (500)");
+    await user.click(within(alert).getByRole("button", { name: "Dismiss this note" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a failure whose pair the new answer has not got at all is said above the picture", async () => {
+    const user = userEvent.setup();
+    let answer = classified;
+    setup([
+      lineageRoute(() => answer),
+      {
+        method: "POST",
+        match: "/api/v1/assets/metadata",
+        respond: () => {
+          const shop = shopLineage();
+          answer = { ...shop, links: shop.links.filter((link) => link.id !== 3) };
+          return jsonResponse(404, { title: "no" });
+        },
+      },
+    ]);
+    renderPage(asking);
+    const panel = await openPairToCheck(user);
+    await user.click(within(panel).getByRole("button", { name: markButton }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: pairToCheck })).not.toBeInTheDocument());
+    expect(screen.getByRole("alert")).toHaveTextContent("The result is no longer in the catalog.");
+  });
+
+  test("a result is said not to need the classification, with a reason, and the keyboard stays in the panel", async () => {
+    const user = userEvent.setup();
+    let answer = classified;
+    const bodies: unknown[] = [];
+    setup([
+      lineageRoute(() => answer),
+      exemptionRoute(),
+      {
+        method: "POST",
+        match: "/api/v1/lineage/exemptions",
+        respond: (_url, init) => {
+          bodies.push(JSON.parse(String(init?.body)));
+          answer = exempted;
+          return jsonResponse(201, exemption(null));
+        },
+      },
+    ]);
+    renderPage(asking);
+    const panel = await openPairToCheck(user);
+    await user.click(within(panel).getByRole("button", { name: lacksButton }));
+    const dialog = await screen.findByRole("dialog", { name: "order_totals.customer_id does not need GDPR" });
+    expect(dialog).toHaveTextContent(
+      "Use this when order_totals.customer_id holds nothing that calls for GDPR, for example only yes or no made from an e-mail address. It leaves the results to check for the source orders.customer_id only: a new source is listed again. You can take it back.",
+    );
+    const why = within(dialog).getByRole("textbox", { name: "Why (optional)" });
+    expect(why).toHaveAccessibleDescription("Do not paste data.");
+    expect(why).toHaveAttribute("maxlength", "2000");
+    await user.type(why, "  A hash  ");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(bodies).toEqual([{ fromId: 12, toId: 32, classificationId: 1, note: "A hash" }]);
+    await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Taken off the results to check"));
+    expect(panel).toHaveFocus();
+    expect(within(panel).queryByRole("button", { name: lacksButton })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: markButton })).not.toBeInTheDocument();
+    expect(panel).toHaveTextContent("Somebody checked it and said that it does not need it.");
+  });
+
+  test("a reason that is left empty is none, and cancelling gives the keyboard back to the button", async () => {
+    const user = userEvent.setup();
+    const bodies: unknown[] = [];
+    setup(
+      [
+        {
+          method: "POST",
+          match: "/api/v1/lineage/exemptions",
+          respond: (_url, init) => {
+            bodies.push(JSON.parse(String(init?.body)));
+            return jsonResponse(500, { title: "no" });
+          },
+        },
+      ],
+      classified,
+    );
+    renderPage(asking);
+    const panel = await openPairToCheck(user);
+    const opener = within(panel).getByRole("button", { name: lacksButton });
+    await user.click(opener);
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(bodies).toEqual([]);
+    await user.click(opener);
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }));
+    expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent("Save failed (500)");
+    expect(bodies).toEqual([{ fromId: 12, toId: 32, classificationId: 1, note: null }]);
+    // Said in the dialog, and not a second time once it is closed.
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test.each([
+    [409, "It is no longer so: this has been decided already, or there is nothing left to check here.", without(), true],
+    [404, "One of the two columns is no longer in the catalog.", without(), true],
+    [400, "Either the classification no longer exists, or the reason holds characters that cannot be saved.", classified, false],
+  ])("a decision refused with %s says why and reads what is there again", async (status, text, next, over) => {
+    const user = userEvent.setup();
+    let answer = classified;
+    const fetchMock = setup([
+      lineageRoute(() => answer),
+      {
+        method: "POST",
+        match: "/api/v1/lineage/exemptions",
+        respond: () => {
+          answer = next;
+          return jsonResponse(status, { title: "no" });
+        },
+      },
+    ]);
+    renderPage(asking);
+    const panel = await openPairToCheck(user);
+    const before = lineageCalls(fetchMock).length;
+    await user.click(within(panel).getByRole("button", { name: lacksButton }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(text);
+    expect(lineageCalls(fetchMock)).toHaveLength(before + 1);
+    // What would be answered the same is not offered again.
+    expect(within(dialog).getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(over);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    // The opener, or the panel where the new answer took the opener away.
+    await waitFor(() => expect(over ? panel : within(panel).getByRole("button", { name: lacksButton })).toHaveFocus());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("the dialog stays while the answer is awaited, and what failed gives the keyboard back to Save", async () => {
+    const user = userEvent.setup();
+    const answer = held();
+    setup([{ method: "POST", match: "/api/v1/lineage/exemptions", respond: () => answer.promise }], classified);
+    renderPage(asking, { portals: true });
+    const panel = await openPairToCheck(user);
+    await user.click(within(panel).getByRole("button", { name: lacksButton }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    // From inside the dialog: React hands the key on to the panel around it, which it is not meant for.
+    fireEvent.keyDown(within(dialog).getByRole("textbox", { name: "Why (optional)" }), { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(panel).toBeInTheDocument();
+    await loseTheKeyboard();
+    await act(async () => answer.release(500));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save" })).toHaveFocus());
+  });
+
+  test("a decided pair says who and why, read only when it is opened, and the reason as it was typed", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup([exemptionRoute()], exempted);
+    renderPage(asking);
+    await loaded();
+    const decisionCalls = () => urls(fetchMock).filter((url) => url.startsWith("/api/v1/lineage/exemptions"));
+    expect(decisionCalls()).toEqual([]);
+    const panel = await openExempted(user);
+    expect(panel).toHaveTextContent(
+      "order_totals.customer_id is not marked GDPR, although it is made from orders.customer_id, which is.",
+    );
+    expect(await within(panel).findByText("Reason: A hash, **not** the number")).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Who decided: Alice, ");
+    expect(decisionCalls()).toEqual(["/api/v1/lineage/exemptions/7"]);
+    expect(within(panel).queryByRole("button", { name: markButton })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: lacksButton })).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["without a reason", { status: 200, body: { ...exemption(null), createdByName: null } }, "No reason was given."],
+    ["that is gone", { status: 404, body: { title: "no" } }, "This decision has been taken back."],
+    ["that cannot be read", { status: 500, body: { title: "no" } }, "Who decided this, and why, could not be loaded"],
+  ])("a decision %s says so", async (_what, respond, text) => {
+    const user = userEvent.setup();
+    setup([{ match: "/api/v1/lineage/exemptions/7", respond }], exempted);
+    renderPage(asking);
+    const panel = await openExempted(user);
+    expect(await within(panel).findByText(text)).toBeInTheDocument();
+  });
+
+  test("taking a decision back asks first, then the pair is to check again and the panel has the keyboard", async () => {
+    const user = userEvent.setup();
+    let answer = exempted;
+    let deleted = 0;
+    setup([
+      lineageRoute(() => answer),
+      exemptionRoute(),
+      {
+        method: "DELETE",
+        match: "/api/v1/lineage/exemptions/7",
+        respond: () => {
+          deleted += 1;
+          answer = classified;
+          return new Response(null, { status: 204 });
+        },
+      },
+    ]);
+    renderPage(asking, { portals: true });
+    const panel = await openExempted(user);
+    const opener = within(panel).getByRole("button", { name: "Take it back" });
+    await user.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "Take the decision back?" });
+    expect(dialog).toHaveTextContent("order_totals.customer_id will be listed again as a result to check for GDPR, and any reason written for the decision goes with it.");
+    fireEvent.keyDown(within(dialog).getByRole("button", { name: "Cancel" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(panel).toBeInTheDocument();
+    await waitFor(() => expect(opener).toHaveFocus());
+    await user.click(opener);
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(deleted).toBe(0);
+    await user.click(opener);
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Take it back" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Back among the results to check"));
+    expect(deleted).toBe(1);
+    expect(panel).toHaveFocus();
+    expect(within(panel).getByRole("button", { name: markButton })).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "Take it back" })).not.toBeInTheDocument();
+  });
+
+  test("taking back what is no longer there says so, reads again and leaves the keyboard in the panel", async () => {
+    const user = userEvent.setup();
+    let answer = exempted;
+    const refusal = held();
+    setup([
+      lineageRoute(() => answer),
+      exemptionRoute(),
+      { method: "DELETE", match: "/api/v1/lineage/exemptions/7", respond: () => refusal.promise },
+    ]);
+    renderPage(asking, { portals: true });
+    const panel = await openExempted(user);
+    await user.click(within(panel).getByRole("button", { name: "Take it back" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Take it back" }));
+    fireEvent.keyDown(within(dialog).getByRole("button", { name: "Cancel" }), { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(panel).toBeInTheDocument();
+    await loseTheKeyboard();
+    answer = shopLineage();
+    await act(async () => refusal.release(404));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("It is no longer so: the decision is not there any more.");
+    // The new answer has not got the classification at all: what is asked keeps its name.
+    expect(dialog).toHaveTextContent("listed again as a result to check for GDPR, and any reason");
+    // Asking again would be answered the same.
+    expect(within(dialog).getByRole("button", { name: "Take it back" })).toBeDisabled();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus());
+    expect(within(panel).queryByRole("button", { name: "Take it back", hidden: true })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(panel).toHaveFocus());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  const pairButton = "orders.customer_id to order_totals.customer_id";
+  const otherPairButton = "orders.id to order_totals.order_id";
+  /** A route for marks that are answered when the test says so, one answer for each press. */
+  const heldMarks = () => {
+    const answers = [held(), held()];
+    let presses = 0;
+    const route: MockRoute = { method: "POST", match: "/api/v1/assets/metadata", respond: () => answers[presses++].promise };
+    return { route, answers };
+  };
+  /** Away from the pair and back to it, which leaves the panel with nothing under way of its own. */
+  const leaveAndReturn = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(within(panelNow()).getByRole("button", { name: "Back to the flow" }));
+    await user.click(screen.getByRole("button", { name: pairButton }));
+    return panelNow();
+  };
+
+  test("a save that is tried again and succeeds takes the failure of the first try away", async () => {
+    const user = userEvent.setup();
+    let answer = classified;
+    let tries = 0;
+    setup([
+      lineageRoute(() => answer),
+      exemptionRoute(),
+      {
+        method: "POST",
+        match: "/api/v1/lineage/exemptions",
+        respond: () => {
+          tries += 1;
+          if (tries === 1) return jsonResponse(500, { title: "no" });
+          answer = exempted;
+          return jsonResponse(201, exemption(null));
+        },
+      },
+    ]);
+    renderPage(asking);
+    const panel = await openPairToCheck(user);
+    await user.click(within(panel).getByRole("button", { name: lacksButton }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Save failed (500)");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(panel).toHaveTextContent("Somebody checked it"));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("taking back that is tried again and succeeds takes the failure of the first try away", async () => {
+    const user = userEvent.setup();
+    let answer = exempted;
+    let tries = 0;
+    setup([
+      lineageRoute(() => answer),
+      exemptionRoute(),
+      {
+        method: "DELETE",
+        match: "/api/v1/lineage/exemptions/7",
+        respond: () => {
+          tries += 1;
+          if (tries === 1) return jsonResponse(500, { title: "no" });
+          answer = classified;
+          return new Response(null, { status: 204 });
+        },
+      },
+    ]);
+    renderPage(asking);
+    const panel = await openExempted(user);
+    await user.click(within(panel).getByRole("button", { name: "Take it back" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Take it back" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Save failed (500)");
+    await user.click(within(dialog).getByRole("button", { name: "Take it back" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(within(panel).getByRole("button", { name: markButton })).toBeInTheDocument());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a mark that succeeds takes away the failure of an earlier press on the same result", async () => {
+    const user = userEvent.setup();
+    const marks = heldMarks();
+    setup([marks.route], classified);
+    renderPage(asking);
+    await user.click(within(await openPairToCheck(user)).getByRole("button", { name: markButton }));
+    const panel = await leaveAndReturn(user);
+    await user.click(within(panel).getByRole("button", { name: markButton }));
+    await act(async () => marks.answers[0].release(500));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("Save failed (500)");
+    await act(async () => marks.answers[1].release(200, { changed: 1, unchanged: 0 }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  test("a failure is of its classification: the warning of another does not say it", async () => {
+    const user = userEvent.setup();
+    const pci = classificationRef({ id: 2, key: "pci", name: "PCI DSS" });
+    const twice = shopLineage({
+      classifications: [
+        ...classified.classifications,
+        { classification: pci, tableIds: [], columnIds: [12], toCheck: [{ fromId: 12, toId: 32 }], exempt: [] },
+      ],
+    });
+    setup([{ method: "POST", match: "/api/v1/assets/metadata", respond: () => jsonResponse(500, { title: "no" }) }], twice);
+    renderPage(asking);
+    const panel = await openPairToCheck(user);
+    await user.click(within(panel).getByRole("button", { name: markButton }));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("Save failed (500)");
+    await user.click(screen.getByRole("combobox", { name: "Colouring" }));
+    await user.click(await screen.findByRole("option", { name: "PCI DSS, to check: 1" }));
+    expect(within(panel).getByRole("button", { name: "Mark order_totals.customer_id as PCI DSS too" })).toBeInTheDocument();
+    expect(within(panel).queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Not saved for order_totals.customer_id");
+    // It has not been read in a panel of its own, so leaving the pair does not forget it.
+    await user.click(within(panel).getByRole("button", { name: "Back to the flow" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Save failed (500)");
+  });
+
+  test("while a mark is awaited the other answer cannot be opened", async () => {
+    const user = userEvent.setup();
+    const marks = heldMarks();
+    setup([marks.route], classified);
+    renderPage(asking);
+    const panel = await openPairToCheck(user);
+    await user.click(within(panel).getByRole("button", { name: markButton }));
+    expect(within(panel).getByRole("button", { name: lacksButton })).toBeDisabled();
+    await act(async () => marks.answers[0].release(500));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("Save failed (500)");
+    expect(within(panel).getByRole("button", { name: lacksButton })).toBeEnabled();
+  });
+
+  test("while a decision is saved the mark cannot be pressed", async () => {
+    const user = userEvent.setup();
+    const answer = held();
+    setup([{ method: "POST", match: "/api/v1/lineage/exemptions", respond: () => answer.promise }], classified);
+    renderPage(asking);
+    const panel = await openPairToCheck(user);
+    await user.click(within(panel).getByRole("button", { name: lacksButton }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }));
+    expect(within(panel).getByRole("button", { name: markButton, hidden: true })).toBeDisabled();
+    await act(async () => answer.release(500));
+  });
+
+  test("closing the dialog forgets only what the dialog said, not a mark that failed meanwhile", async () => {
+    const user = userEvent.setup();
+    const marks = heldMarks();
+    setup([marks.route], classified);
+    renderPage(asking);
+    await user.click(within(await openPairToCheck(user)).getByRole("button", { name: markButton }));
+    const panel = await leaveAndReturn(user);
+    await user.click(within(panel).getByRole("button", { name: lacksButton }));
+    const dialog = await screen.findByRole("dialog");
+    await act(async () => marks.answers[0].release(500));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(within(panel).getByRole("alert")).toHaveTextContent("Save failed (500)");
+  });
+
+  test("a press on another result leaves the failure of the first to be said", async () => {
+    const user = userEvent.setup();
+    const marks = heldMarks();
+    const twoResults = shopLineage({
+      classifications: [
+        { ...classified.classifications[0], columnIds: [11, 12, 22], toCheck: [{ fromId: 12, toId: 32 }, { fromId: 11, toId: 31 }] },
+      ],
+    });
+    setup([marks.route], twoResults);
+    renderPage(asking);
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Results to check (2)" }));
+    await user.click(screen.getByRole("button", { name: pairButton }));
+    await user.click(within(panelNow()).getByRole("button", { name: markButton }));
+    await user.click(screen.getByRole("button", { name: otherPairButton }));
+    await act(async () => marks.answers[0].release(500));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not saved for order_totals.customer_id");
+    await user.click(screen.getByRole("button", { name: "Mark order_totals.order_id as GDPR too" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Not saved for order_totals.customer_id");
+    await act(async () => marks.answers[1].release(200, { changed: 1, unchanged: 0 }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Not saved for order_totals.customer_id");
+  });
+
+  test("a decision that turns out to be gone reads the lineage again, and the panel has the keyboard", async () => {
+    const user = userEvent.setup();
+    let answer = exempted;
+    const facts = held();
+    setup([lineageRoute(() => answer), { match: "/api/v1/lineage/exemptions/7", respond: () => facts.promise }]);
+    renderPage(asking);
+    const panel = await openExempted(user);
+    act(() => within(panel).getByRole("button", { name: "Take it back" }).focus());
+    answer = classified;
+    await act(async () => facts.release(404));
+    await waitFor(() => expect(within(panel).queryByRole("button", { name: "Take it back" })).not.toBeInTheDocument());
+    expect(within(panel).getByRole("button", { name: markButton })).toBeInTheDocument();
+    expect(panel).toHaveFocus();
   });
 
   test("the panel of a pair that is not to check says nothing of it", async () => {

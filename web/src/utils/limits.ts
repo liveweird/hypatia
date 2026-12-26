@@ -29,6 +29,11 @@ export const OWNER_NAME_MAX = 100;
 export const OWNER_CONTACT_MAX = 200;
 export const OWNER_DESCRIPTION_MAX = 2000;
 
+/** The most classifications one asset holds: `AssetMetadataRequest.classificationIds`. */
+export const ASSET_CLASSIFICATIONS_MAX = 50;
+/** Why a result does not need a classification: `LineageExemptionRequest.note`. */
+export const EXEMPTION_NOTE_MAX = 2000;
+
 /** The most assets one bulk change takes: `AssetBulkMetadataRequest.assetIds`. */
 export const BULK_ASSET_LIMIT = 500;
 

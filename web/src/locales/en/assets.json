@@ -294,6 +294,8 @@
     "linkRemoved": "Link removed ({{relation}})",
     "referenceAdded": "Toadie reference added: {{relation}} {{entity}}",
     "referenceRemoved": "Toadie reference removed: {{relation}} {{entity}}",
+    "exemptionAdded": "Checked: does not need {{classification}}, unlike its source",
+    "exemptionRemoved": "Taken back: that it does not need {{classification}}",
     "byAgent": "{{name}} via an agent",
     "fromSuggestion": "From a suggestion by",
     "suggestionEdited": "The approver changed the suggestion before approving it.",

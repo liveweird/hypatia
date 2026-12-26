@@ -347,6 +347,7 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         requireNoRunningSync(id)
         removeLinksOfDatabase(id, actingUserId)
         removeToadieReferencesOfDatabase(id)
+        removeLineageExemptionsOfDatabase(id)
         // After removeLinksOfDatabase: its advisory lock is what serialises two deletes that name one cross-database suggestion row.
         closeSuggestionsOfDatabase(id, actingUserId)
         SqlText("UPDATE assets SET state = 'DELETED', state_changed_at = ").bind(System.currentTimeMillis())

@@ -50,12 +50,16 @@ class ClassificationService(private val database: R2dbcDatabase) {
         Classifications.update({ (Classifications.id eq id) and (Classifications.markedAsDeleted eq false) }) { it.fill(request) }
     }
 
-    /** Deletes an unused classification. `409` while an asset carries it: deleting it would silently strip what people recorded. */
+    /**
+     * Deletes an unused classification. `409` while an asset carries it: deleting it would silently strip what people recorded. The
+     * decisions that a result rightly lacks it go with it, without a history line: no source carries it, so none of them says anything.
+     */
     suspend fun delete(id: UInt): Int = suspendTransaction(database) {
         SqlText("SELECT id FROM classifications WHERE id = ").bind(id).sql(" AND NOT marked_as_deleted FOR UPDATE")
             .rows { it.id("id") }.singleOrNull() ?: return@suspendTransaction 0
         val used = SqlText(CARRIERS).sql(" AND ac.classification_id = ").bind(id).long()
         if (used > 0) throw ConflictException("The classification is in use by $used assets")
+        removeLineageExemptionsOfClassification(id)
         Classifications.update({ Classifications.id eq id }) { it[markedAsDeleted] = true }
     }
 

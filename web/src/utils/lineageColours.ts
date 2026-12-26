@@ -103,11 +103,15 @@ export type ClassificationMarks = {
   checks: Check[];
   checkedPairs: ReadonlySet<string>;
   checkedColumns: ReadonlySet<number>;
+  /** The pairs whose result a person has said does not need it: the decision of each, by the pair's id. */
+  exempt: ReadonlyMap<string, number>;
+  /** Those pairs, in the order of the flows. */
+  decided: Check[];
 };
 
 /**
- * What one classification draws. Nothing is judged here: what is to check is what the answer lists under it (`toCheck`, decided by
- * the server: `.claude/docs/catalog-model.md` "Results to check"). What carries it is worked out for the drawing alone.
+ * What one classification draws. Nothing is judged here: what is to check, and what has been decided about, is what the answer lists
+ * under it (`toCheck` and `exempt`, decided by the server: `.claude/docs/catalog-model.md` "Results to check"). What carries it is worked out for the drawing alone.
  */
 export function classificationMarks(model: LineageModel, key: string): ClassificationMarks {
   const found = model.lineage.classifications.find((entry) => entry.classification.key === key);
@@ -119,10 +123,12 @@ export function classificationMarks(model: LineageModel, key: string): Classific
     return columns.has(columnId) || (tableId !== undefined && tables.has(tableId));
   };
   // Named as a `ColumnPair.id` is. In the order of the flows, not of the answer: the list reads as the picture is drawn.
-  const listed = new Set(found?.toCheck.map(({ fromId, toId }) => `${fromId}:${toId}`));
-  const checks: Check[] = [...model.flows.values()].flatMap((flow) =>
-    flow.pairs.filter((pair) => listed.has(pair.id)).map((pair) => ({ flow, pair })),
-  );
+  const pairId = ({ fromId, toId }: { fromId: number; toId: number }) => `${fromId}:${toId}`;
+  const listed = new Set(found?.toCheck.map(pairId));
+  const exempt = new Map(found?.exempt.map((pair) => [pairId(pair), pair.id]));
+  const inFlowOrder = (wanted: { has: (id: string) => boolean }): Check[] =>
+    [...model.flows.values()].flatMap((flow) => flow.pairs.filter((pair) => wanted.has(pair.id)).map((pair) => ({ flow, pair })));
+  const checks = inFlowOrder(listed);
   return {
     classification: found?.classification ?? null,
     carriesTable,
@@ -130,6 +136,8 @@ export function classificationMarks(model: LineageModel, key: string): Classific
     checks,
     checkedPairs: new Set(checks.map((check) => check.pair.id)),
     checkedColumns: new Set(checks.map((check) => check.pair.toId)),
+    exempt,
+    decided: inFlowOrder(exempt),
   };
 }
 

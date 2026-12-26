@@ -15,13 +15,15 @@ interface Options extends Omit<RenderOptions, "wrapper"> {
   route?: NonNullable<MemoryRouterProps["initialEntries"]>[number];
   /** A client the test owns, to inspect its cache or observers; default a fresh one with retries off. */
   queryClient?: QueryClient;
+  /** Draws dialogs outside their place in the page, as the app does: for what depends on where a dialog's events go. */
+  portals?: boolean;
 }
 
 export function renderWithProviders(ui: ReactElement, options: Options = {}) {
-  const { route = "/", queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }), ...rest } = options;
+  const { route = "/", queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }), portals = false, ...rest } = options;
   return render(ui, {
     wrapper: ({ children }) => (
-      <MantineProvider env="test" theme={TEST_THEME}>
+      <MantineProvider env={portals ? "default" : "test"} theme={TEST_THEME}>
         <LocalizedDefaults>
           <QueryClientProvider client={queryClient}>
             <MemoryRouter initialEntries={[route]}>{children}</MemoryRouter>

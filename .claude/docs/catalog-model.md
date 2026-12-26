@@ -32,6 +32,7 @@ outer whitespace is written in double quotes (`catalog/AssetPath.kt`).
 | keys and indexes (`table_keys`) | links with provenance USER or AGENT |
 | links with provenance DATABASE | owner of a database, schema or table (people; an agent only suggests one, and a `trusted` key's `annotate_assets` sets it at once) |
 | references to entities of Toadie on a database, schema or table (people only: no agent tool sets or shows one; an agent's `run_query` may ask for them, read only) |
+| | that a result rightly lacks a classification of its source (people only: no agent tool sets or shows it; "Results to check") |
 
 The database's comment (`db_comment`) and the description are separate on purpose: the first follows the database, the second survives it.
 
@@ -88,11 +89,13 @@ The answer also says, about its tables and listed columns and as confirmed only,
 entry). `classifications`: each with what carries it, in the order of the registry. A table *carries* one when it has it itself or
 through its schema or database, not when only some of its columns have it. A column is in `columnIds` only for its own mark; it also
 carries whatever its table does, so what it has from above is read from its table. Each classification also has `toCheck`, its results to
-check among the links of the answer ("Results to check" below), by `fromId` and then `toId`. At most 20,000 marks are read, and at most
-20,000 results to check, one for each classification and pair of columns (`MAX_LINEAGE_MARKS` for each); above either no classification is
-listed and `classificationsTruncated` says so, because part of them would show a marked column as unmarked or leave a result to check
-unsaid. The marks and the results to check are two statements, each with its own snapshot: a result to check of a classification that the
-first did not list is left out. The paths read says none of this.
+check among the links of the answer (`toCheck`) and those a person has decided about (`exempt`, "Results to check" below), each by
+`fromId` and then `toId`. At most 20,000 marks are read (`MAX_LINEAGE_MARKS`), and at most 50,000 results to check or decided about, one
+for each classification and pair of columns (`MAX_LINEAGE_CHECKS`); above either no classification is listed and
+`classificationsTruncated` says so, because part of them would show a marked column as unmarked or leave a result to check unsaid. The
+second number is its own because a few classifications on one database reach every link of a picture. The marks and the results to
+check are two statements, each with its own snapshot: the second asks about the classifications that the first listed and no other.
+The paths read says none of this.
 
 **Paths** (`GET /api/v1/lineage/paths`, `catalog/LineagePaths.kt`, the search in `LineagePathSearch.kt`): the same links as a list, each path
 from a source of the data to a result. Two levels that never mix inside one path: at `TABLE` a node is a table and a step is a flow between
@@ -131,7 +134,30 @@ as the data flows) joined by `DERIVED_FROM` links in force is **to check** when 
 
 Only links between two columns are judged, also where both columns are in one table; a link between two tables says nothing of columns.
 It is one step at a time: a result that is not marked passes nothing on. Only confirmed marks count, on either side: one that waits as
-a suggestion neither settles a result nor asks for one. Nothing about it is stored; marking the result settles it.
+a suggestion neither settles a result nor asks for one. Whether a pair is to check is not stored: marking the result settles it, and so
+does a person's decision that it rightly lacks the classification.
+
+**Rightly lacks** (`catalog/LineageExemptions.kt`, table `lineage_exemptions`, V24; `POST`, `GET` and `DELETE
+/api/v1/lineage/exemptions`). Any signed-in person may say, of one pair to check and one classification, that the result rightly lacks
+it, with a reason if they like (`note`, at most 2,000 characters), and any signed-in person may take that back. No integration key can:
+it silences a warning, which is a person's judgement. It is metadata of the result: written under its database's share lock, with
+`EXEMPTION_ADDED` or `EXEMPTION_REMOVED` (the classification by key, the source column) in the result's history, and without touching
+its revision. The **note is on the row alone**: in no history line, audit event, log or agent's answer. `409` when the pair is not to
+check for the classification, or is decided about already. A read lists a decided pair as `exempt`, not as `toCheck`.
+
+A decision is keyed on the **source column, the result column and the classification**, not on a link:
+
+| What happens | The decision |
+|---|---|
+| Another source of the result, or a source marked later with another classification | is another pair, which is to check |
+| The link's transformation changes, or the link is removed and added again | stays |
+| No link in force is left, or all that are left are `AGGREGATED` | says nothing until that changes |
+| The result is marked, on the column or above it | stays and says nothing; it speaks again if the mark goes |
+| A column is REMOVED by an import | says nothing (its links are inactive); it speaks again when the column is back |
+| A column is renamed, or taken over by an import | follows it: the id is the same |
+| The result's database is deleted | is deleted with it |
+| The source's database is deleted | stays and says nothing; reading it by id is `404`, and it can still be taken back |
+| The classification is deleted | is deleted with it, without a history line: nothing carries it, so it says nothing |
 
 The rule is said once, on the server, in SQL (`lineageCheckRule`, `catalog/LineageChecks.kt`); the screen draws the pairs that a read
 lists and decides nothing. The lineage read judges the links its answer holds, so a pair whose other links were cut by the bound of 5,000
@@ -591,7 +617,7 @@ and never fails (`.claude/docs/persistence.md` "A damaged row"):
 - An import, and an update or deletion of a database, lock its `databases` row `FOR UPDATE`.
 - While an import runs, the database can neither be deleted nor be pointed at another server (`409`): what is read from the old one would
   come back with the old numbers.
-- Everything else that writes to assets, their links or their references locks the rows of the databases involved `FOR SHARE`, in id order
+- Everything else that writes to assets, their links, their references or the decisions about their results locks the rows of the databases involved `FOR SHARE`, in id order
   (`shareDatabasesOf`). So metadata edits run side by side but never interleave with an import of that database.
 - Locked ids are re-read after the lock: what was read before it may be gone.
 - An import settles which links are active, and a deleted database takes its links along, also where the other end is in a database

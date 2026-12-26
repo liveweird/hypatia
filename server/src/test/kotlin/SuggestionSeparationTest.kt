@@ -1,5 +1,8 @@
 package ch.nokillswit
 
+import ch.nokillswit.catalog.LineageExemptionRequest
+import ch.nokillswit.catalog.LineageExemptionResponse
+import io.ktor.client.request.delete
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.AssetResponse
@@ -125,7 +128,8 @@ class SuggestionSeparationTest {
         // The code of the graph and of lineage never mentions a suggestion, so their answers cannot depend on what waits.
         listOf(
             "catalog/Graph.kt", "catalog/GraphRoutes.kt", "catalog/Lineage.kt", "catalog/LineageRoutes.kt", "catalog/LineagePaths.kt",
-            "catalog/LineagePathSearch.kt", "catalog/LineageChecks.kt",
+            "catalog/LineagePathSearch.kt", "catalog/LineageChecks.kt", "catalog/LineageExemptions.kt",
+            "catalog/LineageCheckRoutes.kt",
         ).forEach { assertFalse(Files.readString(root.resolve(it)).contains("uggest", ignoreCase = true), it) }
     }
 
@@ -350,11 +354,19 @@ class SuggestionSeparationTest {
                 )
                 assertEquals(2, annotated.int("suggested"))
                 assertEquals(listOf(a.id to b.id), toCheck(), "the mark that waits on `b` settles nothing, the one on `c` asks nothing")
+                // And a person's decision that a result rightly lacks it is judged by the confirmed marks alone.
+                suspend fun decide(from: UInt, to: UInt) =
+                    admin.postJson("/api/v1/lineage/exemptions", LineageExemptionRequest(from, to, classification.id))
+                assertEquals(HttpStatusCode.Conflict, decide(c.id, d.id).status, "the mark that waits on `c` asks nothing")
+                val decided = decide(a.id, b.id)
+                assertEquals(HttpStatusCode.Created, decided.status, "the mark that waits on `b` settles nothing")
+                val decision = decided.body<LineageExemptionResponse>().id
+                assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/lineage/exemptions/$decision").status)
 
                 val waiting = admin.get("/api/v1/suggestions?databaseId=${db.id}&clientId=${agent.clientId}")
                     .body<SuggestionPage>().items.map { it.id }
-                val decision = admin.postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(waiting))
-                assertEquals(2, decision.body<SuggestionDecisionResponse>().decided)
+                val approval = admin.postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(waiting))
+                assertEquals(2, approval.body<SuggestionDecisionResponse>().decided)
                 assertEquals(listOf(c.id to d.id), toCheck())
             }
         }

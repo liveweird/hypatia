@@ -29,8 +29,14 @@ const val MAX_LINEAGE_TABLES = 500
 const val MAX_LINEAGE_FLOWS = 2_000
 const val MAX_LINEAGE_LINKS = 5_000
 
-/** Classification marks read for one answer, and as many results to check: about two marks for every column it can list. */
+/** Classification marks read for one answer: about two for every column it can list. */
 const val MAX_LINEAGE_MARKS = 20_000
+
+/**
+ * Pairs read for one answer that are to check or decided about, one for each classification and pair of columns. A number of its own:
+ * a few classifications on one database reach every link of the picture, which is far past the marks that say so.
+ */
+const val MAX_LINEAGE_CHECKS = 50_000
 const val MAX_LINEAGE_DEPTH = 10
 const val DEFAULT_LINEAGE_DEPTH = 3
 
@@ -77,9 +83,14 @@ data class LineageOwnership(val owner: OwnerRef, val tableIds: List<UInt>)
 @Serializable
 data class LineagePair(val fromId: UInt, val toId: UInt)
 
+/** A pair of columns whose result lacks a classification of its source and, as the decision [id] says, rightly so. */
+@Serializable
+data class LineageExemptPair(val id: UInt, val fromId: UInt, val toId: UInt)
+
 /**
- * A classification the answer carries: [tableIds] in effect (own, schema, database), [columnIds] by their own mark only, and
- * [toCheck], the pairs of columns among the links of the answer whose result lacks it ([lineageCheckRule]).
+ * A classification the answer carries: [tableIds] in effect (own, schema, database), [columnIds] by their own mark only, and the pairs
+ * of columns among the links of the answer whose result lacks it ([lineageCheckRule]): [toCheck], and [exempt] those that a person has
+ * decided about.
  */
 @Serializable
 data class LineageClassified(
@@ -87,6 +98,7 @@ data class LineageClassified(
     val tableIds: List<UInt>,
     val columnIds: List<UInt>,
     val toCheck: List<LineagePair>,
+    val exempt: List<LineageExemptPair>,
 )
 
 @Serializable
@@ -123,6 +135,7 @@ internal class LineageLimits(
     val flows: Int = MAX_LINEAGE_FLOWS,
     val links: Int = MAX_LINEAGE_LINKS,
     val marks: Int = MAX_LINEAGE_MARKS,
+    val checks: Int = MAX_LINEAGE_CHECKS,
 )
 
 /** A link of lineage that is in force. [probed] as in [linkEndsSound]: for the statements that look links up one table at a time. */
@@ -338,24 +351,30 @@ class LineageService internal constructor(
             .rows { it.toClassificationRef() }
             .map { classification ->
                 val (tables, columns) = byClassification.getValue(classification.id).partition { it.onTable }
-                LineageClassified(classification, tables.map { it.assetId }.sorted(), columns.map { it.assetId }.sorted(), emptyList())
+                val onTables = tables.map { it.assetId }.sorted()
+                LineageClassified(classification, onTables, columns.map { it.assetId }.sorted(), emptyList(), emptyList())
             }
     }
 
     /**
      * [classified], each with its results to check among [links], the links of the answer; none of the classifications at all when
-     * there are more of those than are read, as with the marks. The statement has a snapshot of its own: what it says of a
-     * classification that [classified] did not list is left out.
+     * there are more of those than are read, as with the marks. The statement asks about the classifications that [classified] lists
+     * and no other, so that only theirs are read and counted: it has a snapshot of its own, and one marked since is left out.
      */
     private suspend fun withChecks(classified: Classified, links: List<LineageLink>): Classified {
         val linkIds = links.filter { it.fromId != it.fromTableId }.map { it.id }
         if (classified.classifications.isEmpty() || linkIds.isEmpty()) return classified
-        val rows = checksOfLinks(linkIds, limits.marks)
-        if (rows.size > limits.marks) return Classified(emptyList(), truncated = true)
-        val pairs = rows.sortedWith(compareBy({ it.fromId }, { it.toId }))
-            .groupBy({ it.classificationId }, { LineagePair(it.fromId, it.toId) })
+        val rows = checksOfLinks(linkIds, classified.classifications.map { it.classification.id }, limits.checks)
+        if (rows.size > limits.checks) return Classified(emptyList(), truncated = true)
+        val found = rows.sortedWith(compareBy({ it.fromId }, { it.toId })).groupBy { it.classificationId }
         return Classified(
-            classified.classifications.map { it.copy(toCheck = pairs[it.classification.id].orEmpty()) },
+            classified.classifications.map { entry ->
+                val pairs = found[entry.classification.id].orEmpty()
+                entry.copy(
+                    toCheck = pairs.filter { it.exemptionId == null }.map { LineagePair(it.fromId, it.toId) },
+                    exempt = pairs.mapNotNull { pair -> pair.exemptionId?.let { LineageExemptPair(it, pair.fromId, pair.toId) } },
+                )
+            },
             truncated = false,
         )
     }
