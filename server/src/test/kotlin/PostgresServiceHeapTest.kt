@@ -116,7 +116,8 @@ class PostgresServiceHeapTest {
     }
 
     private companion object {
-        const val MINUTES = 8L
+        /** Ends a child that hangs, and says nothing of speed: the longest takes about eight on GitHub's machines. */
+        const val MINUTES = 15L
 
         /**
          * Fixed, and not derived from the limits: a limit that is raised is a bound that must be raised here too, knowingly. It is 85% of
