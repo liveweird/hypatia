@@ -1,6 +1,6 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { annotate, apiLogin, bearer, classificationByKey, columnOf, createClient, createOwner, deleteOwner, mcpCall, revokeClient, type Seeded, seedShop, tableOf, withOwnApi } from "./catalog";
-import { expect, expectNoAccessibilityViolations, login, openFilters, openSuggestionsOf, test, uniqueText, waitForApi } from "./helpers";
+import { expect, expectNoAccessibilityViolations, login, openFilters, openSuggestionsOf, test, uniqueText, waitForApi, writeQuery } from "./helpers";
 
 async function expectContainedPage(page: Page) {
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
@@ -112,7 +112,7 @@ test("populated catalog lists, the explorer tree, the graph and the query editor
     await page.goto("/query");
     await expect(page.getByRole("heading", { name: "Query", exact: true })).toBeVisible();
     const editor = page.getByRole("textbox", { name: "Catalog query", exact: true });
-    await editor.fill("MATCH (t:Table) RETURN t");
+    await writeQuery(page, editor, "MATCH (t:Table) RETURN t");
     await expect.poll(() => editor.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(240);
     const run = page.getByRole("button", { name: "Run", exact: true });
     await expect(run).toBeEnabled();

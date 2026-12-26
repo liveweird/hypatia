@@ -1,5 +1,5 @@
 import { bearer, seedShop, withOwnApi } from "./catalog";
-import { expect, login, pickOption, test, waitForApi } from "./helpers";
+import { expect, login, pickOption, test, waitForApi, writeQuery } from "./helpers";
 
 // Owns: one throwaway database per journey (e2e-query-…, e2e-saved-…, e2e-guided-…) with its own source schema, and the saved queries
 // the second journey creates (deleted by it). Every query is scoped to the journey's own database by name, so the
@@ -7,7 +7,7 @@ import { expect, login, pickOption, test, waitForApi } from "./helpers";
 
 async function runQuery(page: import("@playwright/test").Page, text: string) {
   const editor = page.getByRole("textbox", { name: "Catalog query", exact: true });
-  await editor.fill(text);
+  await writeQuery(page, editor, text);
   const [response] = await Promise.all([
     waitForApi(page, { method: "POST", path: "/api/v1/query" }),
     page.getByRole("button", { name: "Run", exact: true }).click(),
@@ -49,7 +49,7 @@ test("the catalog answers the questions of the product brief and marks a mistake
 
     // A mistake is marked in the editor and explained under it, with its place, before anything is run.
     const editor = page.getByRole("textbox", { name: "Catalog query", exact: true });
-    await editor.fill("MATCH (t:Tabel) RETURN t");
+    await writeQuery(page, editor, "MATCH (t:Tabel) RETURN t");
     const diagnostics = page.getByRole("list", { name: "Diagnostics" });
     await expect(diagnostics.getByRole("listitem").first()).toContainText(/Line 1, column \d+/);
     await expect(diagnostics.getByRole("listitem").first()).toContainText("Table");
@@ -62,7 +62,7 @@ test("the catalog answers the questions of the product brief and marks a mistake
     expect(refused.status()).toBe(400);
     await expect(diagnostics.getByRole("listitem").first()).toContainText(/Line 1, column \d+/);
     // Correcting it clears the marks.
-    await editor.fill("MATCH (t:Table) RETURN t LIMIT 1");
+    await writeQuery(page, editor, "MATCH (t:Table) RETURN t LIMIT 1");
     await expect(diagnostics).toHaveCount(0);
     await expect(page.locator(".cm-lintRange")).toHaveCount(0);
 
@@ -72,7 +72,7 @@ test("the catalog answers the questions of the product brief and marks a mistake
     await expect(editor).toContainText("MATCH");
 
     // The answer to a query can be drawn: the link carries it to the graph.
-    await editor.fill(`MATCH (t:Table)-[:HAS]->(c:Column) WHERE t.database = '${shop.name}' AND c.name = 'email' RETURN t`);
+    await writeQuery(page, editor, `MATCH (t:Table)-[:HAS]->(c:Column) WHERE t.database = '${shop.name}' AND c.name = 'email' RETURN t`);
     await page.getByRole("link", { name: "Show as graph" }).click();
     await expect(page).toHaveURL(/\/graph\?query=/);
     await expect(page.locator(".react-flow[data-drawn-nodes]")).toHaveAttribute("data-drawn-nodes", "1");
@@ -90,7 +90,7 @@ test("a query is saved, found again after a reload, changed, shared with everyon
     await login(page);
     await page.goto("/query");
     const editor = page.getByRole("textbox", { name: "Catalog query", exact: true });
-    await editor.fill(text);
+    await writeQuery(page, editor, text);
     await expect(page.getByRole("button", { name: "Save as new" })).toBeEnabled();
 
     await page.getByRole("button", { name: "Save as new" }).click();
@@ -116,7 +116,7 @@ test("a query is saved, found again after a reload, changed, shared with everyon
     await expect(page.getByRole("table", { name: "Query results" }).getByRole("row", { name: /order_totals/ })).toBeVisible();
 
     // Edited text marks the query as modified; saving writes it back.
-    await editor.fill(`${text} LIMIT 5`);
+    await writeQuery(page, editor, `${text} LIMIT 5`);
     await expect(page.getByText("Modified", { exact: true })).toBeVisible();
     const [updated] = await Promise.all([
       waitForApi(page, { method: "PUT", path: `/api/v1/saved-queries/${savedId}` }),

@@ -18,6 +18,17 @@ export function waitForApi(page: Page, { method, path }: { method: string; path:
 }
 
 /**
+ * Replaces the text of a catalog query editor the way a person does. `fill` selects the old text in the page behind the back of
+ * CodeMirror, and whatever redraws the editor just then (the answer of the live check marks it) puts CodeMirror's own cursor back:
+ * the new text then lands beside the old one. The select-all key is CodeMirror's own command, so its selection holds.
+ */
+export async function writeQuery(page: Page, editor: Locator, text: string) {
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(text);
+}
+
+/**
  * Visibility alone does not mean a Mantine dialog finished entering: opacity zero still
  * counts as visible to Playwright, and a deferred slide can start AFTER its stability check.
  * Wait for the computed endpoint before interacting; never sleep or retry a destructive click.
