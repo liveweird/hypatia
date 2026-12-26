@@ -57,7 +57,7 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Slots for the lineage read**, as the query language has them (`QuerySlots`). In a catalog of millions of links one read takes 11 to
   22 s, and about 20 at once would hold every connection to the database.
 - [new] **OpenTelemetry 1.69 with its Ktor instrumentation.** Waits for opentelemetry-java-instrumentation 2.35.0 on Maven Central; then bump the
-  SDK, `opentelemetry-ktor` and semconv together and regenerate the locks and checksums. The SDK alone breaks startup (Dependabot #7, closed).
+  SDK, `opentelemetry-ktor` and semconv together and regenerate the locks and checksums. The SDK alone breaks startup (Dependabot #7, closed; #16, open).
 - [new] **Remove deleted databases for good** after a time. Their rows stay, and a catalog that lost many large ones gets slower.
 - [new] **Mail settings from the ConfigMap** in Kubernetes. An unset key would fall back to a transport that production refuses, so it
   needs a decision on the default.

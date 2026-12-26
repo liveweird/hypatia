@@ -17,6 +17,18 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.20.1",
+    date: "2026-12-26",
+    en: `- **Newer building blocks, nothing new to learn.** This release updates the libraries Hypatia is built on, among them the web server, the database access and the interface, and the system packages and the PostgreSQL image it runs with. Everything looks and works as before.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure. PostgreSQL stays at version 18.7; its container is replaced, so Hypatia is away for a moment.`,
+    pl: `- **Nowsze składniki, nic nowego do nauki.** To wydanie aktualizuje biblioteki, na których stoi Hypatia, między innymi serwer WWW, dostęp do bazy danych i interfejs, a także pakiety systemowe i obraz PostgreSQL, z którymi działa. Wszystko wygląda i działa jak dotąd.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych. PostgreSQL pozostaje w wersji 18.7; jego kontener jest wymieniany, więc przez chwilę Hypatia nie odpowiada.`,
+  },
+  {
     version: "0.20.0",
     date: "2026-12-23",
     en: `- **Go on from one table of the Lineage picture.** With a table in focus, a box shows at its left or right edge how many of its sources or results are not on the picture (+3). Press the number, or the button in the table's panel, and only that table goes one step further: nothing else opens. Press − to hide them again.
