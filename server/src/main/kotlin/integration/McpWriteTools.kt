@@ -341,17 +341,19 @@ private fun Server.addWithdrawSuggestions(context: McpToolContext, services: Int
     context.guarded("withdraw_suggestions", needs = IntegrationScope.WRITE) {
         val ids = request.argIds("ids", 1, MAX_ITEMS)
         val done = services.suggestionService.withdraw(context.principal.clientId, ids)
-        if (done.withdrawn > 0) context.auditWithdrawn(done.withdrawn)
+        if (done.withdrawn > 0) context.auditWithdrawn(done)
         toolResult(done.toJson())
     }
 }
 
 /** Spelled with `audit(`, not `auditWrite`: the event has no other emitter, and `AuditCatalogTest` reads that literal. */
-private fun McpToolContext.auditWithdrawn(withdrawn: Int) = audit(
+private fun McpToolContext.auditWithdrawn(done: Withdrawal) = audit(
     "suggestion.withdrawn",
     "byUserId" to principal.accountId().toLong(),
     "clientId" to principal.clientId.toLong(),
-    "withdrawn" to withdrawn,
+    "withdrawn" to done.withdrawn,
+    // At most MAX_ITEMS of them, as many as one call may name.
+    "suggestionIds" to done.deleted.joinToString(","),
 )
 
 private fun Withdrawal.toJson(): JsonObject = buildJsonObject {

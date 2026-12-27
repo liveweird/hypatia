@@ -112,8 +112,8 @@ data class SuggestionRefusal(
  * somebody added,
  *   changed or removed this very edge since, or (for a removal) the database has declared it since;
  * - [REJECTED_BEFORE] a person rejected the same content, whichever key suggested it, and no person approved that content (unedited)
- *   after that: what was said no to stays refused until a person says yes to it. Two texts are the same content when they look the
- *   same (`lookAlike` in `SuggestionMemory.kt`); the note of a link is no part of it;
+ *   after that: what was said no to stays refused until a person says yes to it or reopens the rejected suggestion. Two texts are
+ *   the same content when they look the same (`lookAlike` in `SuggestionMemory.kt`); the note of a link is no part of it;
  * - [RIVAL] another pending suggestion is about the same fact of the same asset (for a link: to add the edge that a pending removal
  *   would take away, or the reverse); only another key's row can be one of the same fact, because a key has one pending row per
  *   fact. A revoked key's row still is one;

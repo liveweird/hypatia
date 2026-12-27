@@ -1103,11 +1103,13 @@ export interface paths {
          *     transaction with one optional reason. Rejecting changes nothing in the catalog: no metadata, no revision, no
          *     history. The agent that suggested the same thing again is refused with this reason (the same asset, the same fact
          *     and the same content, whichever key suggests it; the content of a link is its kind, ends, action and transformation,
-         *     never its note), unless a person approved that content after this rejection: the newest decision wins. Two texts are
+         *     never its note), unless a person approved that content after this rejection or reopens the rejected suggestion: the
+         *     newest decision wins. Two texts are
          *     the same content when they look the same: equal after Unicode normalization (NFC), with every run of white space
          *     taken as one space and U+200C and U+200D left out.
          *
-         *     Until a person approves that content again, a pending suggestion of another key that has it is `REJECTED_BEFORE`:
+         *     Until a person approves that content again or reopens the rejected suggestion, a pending suggestion of another key that
+         *     has it is `REJECTED_BEFORE`:
          *     a bulk approval skips it, and `approveSuggestion` refuses it unless `force` is sent.
          *
          *     A partial outcome is a `200` that lists what was skipped, never an error: a suggestion that is no longer pending
@@ -3288,8 +3290,8 @@ export interface components {
          *     `REJECTED_BEFORE`: a person rejected the same content (the same fact of the same asset, action, origin and
          *     transformation, and a text that looks the same: equal after NFC and white space collapsed, U+200C and U+200D left out;
          *     never a link's note), whichever key suggested it, and no person approved that content, unedited, after that: what was
-         *     said no to stays refused until a person says yes to it. `earlierRejection` of the suggestion is the newest such
-         *     rejection. `RIVAL`: another key's pending suggestion is about the same fact of the same asset and says something else (two keys
+         *     said no to stays refused until a person says yes to it or reopens the rejected suggestion. `earlierRejection` of the
+         *     suggestion is the newest such rejection. `RIVAL`: another key's pending suggestion is about the same fact of the same asset and says something else (two keys
          *     that say the same are no rivals; a revoked key's counts); for a link also a pending suggestion to add the edge that a
          *     pending one to remove a link would take away, or the reverse, by whichever key (a removal counts only while its link is
          *     still there).
