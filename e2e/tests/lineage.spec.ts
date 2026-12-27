@@ -300,6 +300,18 @@ test("the paths list says where data ends up, for a database and for one column,
     await expect(rows).toHaveCount(3);
     await expect(path("orders", "customer_totals")).toBeVisible();
     await expect(path("order_items", "customer_totals")).toBeVisible();
+
+    // A column is found by its own name, and choosing it switches the list to columns.
+    await from.click();
+    await from.fill("quantity");
+    await page.getByRole("option", { name: `${place}.order_items.quantity`, exact: true }).click();
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.get("fromId") === String(quantity.id) && url.searchParams.get("level") === "COLUMN",
+    );
+    await expect(page.getByRole("radio", { name: "Columns" })).toBeChecked();
+    await expect(from).toHaveValue(`${place}.order_items.quantity`);
+    // The one way into the table chosen as To: to the total it is summed into.
+    await expect(rows).toHaveCount(2);
   } finally {
     await shop.cleanup();
   }

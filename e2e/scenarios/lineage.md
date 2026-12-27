@@ -69,6 +69,8 @@ shop as it is, one step, so that a result has no next one. The last adds a secon
    - *Expected*: the address holds `toId`; one row; a "Through" column in place of "Ways".
 8. They clear **From**.
    - *Expected*: two rows into `customer_totals`, from `orders` and from `order_items`.
+9. They type `quantity` into **From** and choose `order_items.quantity` of the seeded database.
+   - *Expected*: the address holds its `fromId` and `level=COLUMN`; **Columns** is chosen; From names the column; one row.
 
 ## Scenario: the paths say which of them lead to a result to check
 

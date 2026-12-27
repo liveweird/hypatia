@@ -1,10 +1,10 @@
 import type { RefObject } from "react";
 import { Alert, Box, Button, Group, SegmentedControl, Stack, Text } from "@mantine/core";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconArrowsSplit2 } from "@tabler/icons-react";
 import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
-import { listAssets } from "../api/assets";
+import { listAssets, type AssetKind } from "../api/assets";
 import { ApiError } from "../api/http";
 import { getLineagePaths, type LineagePathLevel, type LineagePathParams, type LineagePaths as Answer } from "../api/lineage";
 import { useAskedWithFilter } from "../hooks/useAskedWithFilter";
@@ -56,16 +56,31 @@ const TRUNCATED: Record<Question, ParseKeys> = {
   between: "lineage.paths.truncatedBetween",
 };
 
-/** How many tables a picker offers at a time. */
+/** How many tables, and how many columns, a picker offers at a time. */
 const END_OPTIONS = 20;
+
+/** The shortest term that searches columns too: one letter would match a column of nearly every table. */
+const COLUMN_TERM_MIN = 2;
+
+/** Under which the searches of both pickers are cached, by term. */
+const PATH_ENDS = ["assets", "lineagePathEnds"] as const;
+
+/** An offered end. Its kind stays in the cache of the search: the picker hands back a value and a label only. */
+type EndOption = PickedOption & { kind: AssetKind };
 
 /** For a sentence that holds a whole path, which has no space to break at on a phone. */
 const WRAP = { overflowWrap: "anywhere" } as const;
 
-/** The tables of the whole catalog that take part in lineage, also through their columns, by path. */
-async function searchEnds(term: string): Promise<PickedOption[]> {
-  const found = await listAssets({ kind: "TABLE", linked: "DERIVED_FROM", q: term || undefined, sort: "path", page: 1, pageSize: END_OPTIONS });
-  return found.items.map((asset) => ({ value: String(asset.id), label: asset.path }));
+/**
+ * The tables of the whole catalog that take part in lineage, also through their columns, by path, and after them, for a term long
+ * enough, the columns that do, by path too.
+ */
+async function searchEnds(term: string): Promise<EndOption[]> {
+  const kinds: AssetKind[] = [...term].length < COLUMN_TERM_MIN ? ["TABLE"] : ["TABLE", "COLUMN"];
+  const found = await Promise.all(
+    kinds.map((kind) => listAssets({ kind, linked: "DERIVED_FROM", q: term || undefined, sort: "path", page: 1, pageSize: END_OPTIONS })),
+  );
+  return found.flatMap((answer) => answer.items.map((asset) => ({ value: String(asset.id), label: asset.path, kind: asset.kind })));
 }
 
 /** That the answer read an end as something other than what was chosen: a column as its table, a table as its columns. */
@@ -101,7 +116,7 @@ function EndPicker({
         placeholder={t(from ? "lineage.paths.fromAny" : "lineage.paths.toAny")}
         clearLabel={t(from ? "lineage.paths.clearFrom" : "lineage.paths.clearTo")}
         noMatchLabel={t("assets.links.noMatch")}
-        queryKey={["assets", "lineagePathEnds"]}
+        queryKey={PATH_ENDS}
         search={searchEnds}
         picked={picked}
         onPick={onPick}
@@ -267,6 +282,12 @@ export default function LineagePaths({
   const narrowed = useAskedWithFilter(params.databaseId !== undefined, stale);
   const { nameOf, remember } = useEndNames(paths.data);
   const keep = useFocusAfterRemoval(controls);
+  const queryClient = useQueryClient();
+  /** Whether a search offered this value as a column. */
+  const offeredAsColumn = (value: string) =>
+    queryClient
+      .getQueriesData<EndOption[]>({ queryKey: PATH_ENDS })
+      .some(([, found]) => found?.some((option) => option.value === value && option.kind === "COLUMN"));
   // For a button that the change it asks for takes off the page.
   const changeAndKeep: typeof onChange = (patch) => {
     keep();
@@ -281,7 +302,8 @@ export default function LineagePaths({
       return;
     }
     remember(Number(option.value), option.label);
-    onChange({ [side]: Number(option.value) });
+    // A column is shown as itself only among paths of columns; a table is read at either level.
+    onChange({ [side]: Number(option.value), ...(offeredAsColumn(option.value) && { level: "COLUMN" as const }) });
   };
 
   let content = null;

@@ -189,7 +189,7 @@
     "clearFrom": "Clear From",
     "clearTo": "Clear To",
     "swap": "Swap From and To",
-    "pickHint": "Both search the tables of the whole catalog that take part in lineage. For a single column, use \"Where the data ends up\" on its page, or switch to columns and open a row.",
+    "pickHint": "Both search the tables of the whole catalog that take part in lineage. Type two letters or more of a column's own name to find columns too; choosing a column switches the list to columns.",
     "columnAsTable": "Paths of tables: {{name}} stands for its table. Switch to columns to follow the column itself.",
     "tableAsColumns": "Paths of columns: {{name}} stands for all of its columns.",
     "onlyFrom": "Only paths from {{name}}",

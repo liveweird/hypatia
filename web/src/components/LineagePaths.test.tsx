@@ -4,7 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { useLocation } from "react-router-dom";
 import Lineage from "../pages/Lineage";
 import type { LineagePaths } from "../api/lineage";
-import { asset, page } from "../test/assetFixtures";
+import { asset, column, page } from "../test/assetFixtures";
 import { classificationRef, database } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { lineageColumn, lineagePath, lineagePaths, lineagePathStep, lineageTable, shopLineage, shopLineagePaths } from "../test/lineageFixtures";
@@ -22,6 +22,9 @@ function Location() {
 /** What a picker is offered. */
 const ENDS = [asset({ id: 1, name: "orders", path: "shop.public.orders" }), asset({ id: 4, name: "customer_totals", path: "shop.public.customer_totals" })];
 
+/** What a picker is offered besides, from two typed characters on. */
+const END_COLUMNS = [column({ id: 22, name: "quantity", path: "shop.public.order_items.quantity" })];
+
 /** The answer echoes the question, as the server's does. */
 const answering = (answer: LineagePaths) => (url: string) => {
   const query = new URL(url, "http://x").searchParams;
@@ -36,6 +39,7 @@ function setup(answer: LineagePaths = shopLineagePaths(), extra: MockRoute[] = [
     { match: "/api/v1/lineage", respond: () => jsonResponse(200, shopLineage()) },
     { match: "/api/v1/databases", respond: () => jsonResponse(200, page([database({ id: 1, name: "shop" })])) },
     { match: /\/api\/v1\/assets\?.*kind=SCHEMA/, respond: () => jsonResponse(200, page([])) },
+    { match: /\/api\/v1\/assets\?.*kind=COLUMN/, respond: () => jsonResponse(200, page(END_COLUMNS)) },
     { match: "/api/v1/assets", respond: () => jsonResponse(200, page(ENDS)) },
   ]);
   vi.stubGlobal("fetch", fetchMock);
@@ -74,6 +78,8 @@ const pickerCalls = (fetchMock: Setup) =>
     .map(([url]) => new URL(String(url), "http://x"))
     .filter((url) => url.pathname === "/api/v1/assets")
     .map((url) => Object.fromEntries(url.searchParams));
+/** What the pickers asked for one typed term. */
+const pickerCallsFor = (fetchMock: Setup, term: string) => pickerCalls(fetchMock).filter((call) => call.q === term);
 
 describe("the list of paths", () => {
   beforeEach(() => {
@@ -549,6 +555,79 @@ describe("the list of paths", () => {
       await waitFor(() => expect(pickerCalls(fetchMock)).toEqual([{ kind: "TABLE", linked: "DERIVED_FROM", sort: "path", page: "1", pageSize: "20" }]));
       await user.type(to(), "cust");
       await waitFor(() => expect(pickerCalls(fetchMock).at(-1)).toMatchObject({ q: "cust" }));
+    });
+
+    test("search columns too, but only from two typed characters", async () => {
+      const user = userEvent.setup();
+      const fetchMock = setup();
+      renderPage();
+      await table();
+      const asks = { linked: "DERIVED_FROM", sort: "path", page: "1", pageSize: "20" };
+      await user.type(to(), "q");
+      await waitFor(() => expect(pickerCallsFor(fetchMock, "q")).toEqual([{ ...asks, kind: "TABLE", q: "q" }]));
+      await user.type(to(), "u");
+      await waitFor(() =>
+        expect(pickerCallsFor(fetchMock, "qu")).toEqual([
+          { ...asks, kind: "TABLE", q: "qu" },
+          { ...asks, kind: "COLUMN", q: "qu" },
+        ]),
+      );
+      expect(pickerCalls(fetchMock).filter((call) => call.kind === "COLUMN")).toHaveLength(1);
+      // The tables first, then the columns, each as the server sorted them.
+      await waitFor(() =>
+        expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+          "shop.public.orders",
+          "shop.public.customer_totals",
+          "shop.public.order_items.quantity",
+        ]),
+      );
+    });
+
+    test("a chosen column goes into the address with the level of columns", async () => {
+      const user = userEvent.setup();
+      const fetchMock = setup();
+      renderPage();
+      await table();
+      await user.type(from(), "quant");
+      await user.click(await screen.findByRole("option", { name: "shop.public.order_items.quantity" }));
+      await waitFor(() => expect(address().get("fromId")).toBe("22"));
+      expect(address().get("level")).toBe("COLUMN");
+      expect(screen.getByRole("radio", { name: "Columns" })).toBeChecked();
+      await waitFor(() => expect(asked(fetchMock).at(-1)).toEqual({ level: "COLUMN", fromId: "22" }));
+      expect(from()).toHaveValue("shop.public.order_items.quantity");
+    });
+
+    test("a chosen table leaves the level of columns as it is", async () => {
+      const user = userEvent.setup();
+      const fetchMock = setup();
+      renderPage("/lineage?view=paths&level=COLUMN");
+      await table();
+      await user.type(to(), "cust");
+      await user.click(await screen.findByRole("option", { name: "shop.public.customer_totals" }));
+      await waitFor(() => expect(asked(fetchMock).at(-1)).toEqual({ level: "COLUMN", toId: "4" }));
+      expect(address().get("level")).toBe("COLUMN");
+    });
+
+    test("a column offered from what one picker found already still switches to columns in the other", async () => {
+      const user = userEvent.setup();
+      let columnReads = 0;
+      setup(shopLineagePaths(), [
+        {
+          match: /\/api\/v1\/assets\?.*kind=COLUMN/,
+          // The first read answers and no later one does, so what the second picker offers comes from the cache.
+          respond: () => (++columnReads === 1 ? jsonResponse(200, page(END_COLUMNS)) : new Promise<Response>(() => {})),
+        },
+      ]);
+      renderPage();
+      await table();
+      await user.type(from(), "quant");
+      await screen.findByRole("option", { name: "shop.public.order_items.quantity" });
+      await user.tab();
+      expect(address().has("fromId")).toBe(false);
+      await user.type(to(), "quant");
+      await user.click(await screen.findByRole("option", { name: "shop.public.order_items.quantity" }));
+      await waitFor(() => expect(address().get("toId")).toBe("22"));
+      expect(address().get("level")).toBe("COLUMN");
     });
 
     test("a chosen table goes into the address, is named by the answer, and can be cleared", async () => {
