@@ -214,7 +214,7 @@ test("an administrator limits a key to one of two databases and then changes wha
     await expect(dialog.getByText("No database is chosen: the key changes nothing.")).toBeVisible();
     expect(await save(dialog)).toBe(204);
     await expect(dialog).not.toBeVisible();
-    await expect(row.getByText("Sees 1, changes 0", { exact: true })).toBeVisible();
+    await expect(row.getByText("Sees 1, changes nothing", { exact: true })).toBeVisible();
     const unchangeable = await describe(seenColumn);
     expect(unchangeable).toMatchObject({ isError: true, data: { code: "FORBIDDEN" } });
     expect(unchangeable.data.message).toContain(`sees ${seenColumn} but may not change it`);

@@ -46,7 +46,7 @@
      with `NOT_FOUND` in the same words; the write is `FORBIDDEN` (a read key).
 4. The administrator presses **Edit** on the row, chooses **Write, with approval**, then **Only the
    chosen databases** under **Changes** with none chosen, and saves.
-   - *Expected*: the dialog says the key changes nothing; `204`; the row says "Sees 1, changes 0".
+   - *Expected*: the dialog says the key changes nothing; `204`; the row says "Sees 1, changes nothing".
 5. The same key writes to the first database's column.
    - *Expected*: `FORBIDDEN`, naming the path and saying the key sees it but may not change it; the
      second database is still `NOT_FOUND`.
