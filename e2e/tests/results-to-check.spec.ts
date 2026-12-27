@@ -318,3 +318,72 @@ test("a decision that no longer applies is listed with why and cleared", async (
     });
   }
 });
+
+test("a column's page says what it is to check for, and it is decided, taken back and marked there", async ({ page, request }) => {
+  const shop = await seedShop(request, "checks-col");
+  const stamp = Date.now().toString(36);
+  const className = `E2E Column ${stamp}`;
+  const key = `e2e-column-${stamp}`;
+  const reason = "A number of the shop's own.";
+  let classificationId: number | undefined;
+  try {
+    const customer = await columnOf(request, shop, "orders", "customer_id");
+    const totalsCustomer = await columnOf(request, shop, "order_totals", "customer_id");
+    classificationId = (await createClassification(request, shop.token, { key, name: className, color: "grape" })).id;
+    await annotate(request, shop.token, customer, { classificationIds: [classificationId] });
+
+    await login(page);
+    await page.goto(`/assets/${totalsCustomer.id}`);
+    const toCheck = page.getByRole("group", { name: "Result to check", exact: true });
+    const decisions = page.getByRole("group", { name: "Decisions about this result", exact: true });
+    const open = toCheck.getByRole("table", { name: "To check", exact: true }).locator("tbody tr");
+    await expect(open).toHaveCount(1);
+    await expect(open).toContainText(className);
+    await expect(open).toContainText(customer.path);
+
+    const named = `${totalsCustomer.path}, ${className}, made from ${customer.path}`;
+    await page.getByRole("button", { name: `Does not need it…: ${named}`, exact: true }).click();
+    const dialog = await readyFormDialog(page, `${totalsCustomer.path} does not need ${className}`);
+    await dialog.getByRole("textbox", { name: "Why (optional)" }).fill(reason);
+    const [said] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/lineage/exemptions" }),
+      dialog.getByRole("button", { name: "Save", exact: true }).click(),
+    ]);
+    expect(said.status()).toBe(201);
+    expect(said.request().postDataJSON()).toEqual({ fromId: customer.id, toId: totalsCustomer.id, classificationId, note: reason });
+    const decisionId = ((await said.json()) as { id: number }).id;
+    await expect(page.getByText("Taken off the results to check")).toBeVisible();
+    await expect(dialog).toBeHidden();
+    const decided = decisions.getByRole("table", { name: "Decided", exact: true }).locator("tbody tr");
+    await expect(decided).toHaveCount(1);
+    await expect(decided).toContainText(`Reason: ${reason}`);
+    await expect(decisions).toBeFocused();
+
+    await page.getByRole("button", { name: `Take it back: ${named}`, exact: true }).click();
+    const confirm = await readyDialog(page, "Take the decision back?");
+    const [takenBack] = await Promise.all([
+      waitForApi(page, { method: "DELETE", path: `/api/v1/lineage/exemptions/${decisionId}` }),
+      confirm.getByRole("button", { name: "Take it back", exact: true }).click(),
+    ]);
+    expect(takenBack.status()).toBe(204);
+    await expect(confirm).toBeHidden();
+    await expect(open).toHaveCount(1);
+    await expect(toCheck).toBeFocused();
+
+    const mark = `Mark it too: ${totalsCustomer.path} as ${className}, made from ${customer.path}`;
+    await page.getByRole("button", { name: mark, exact: true }).click();
+    await expect(page.getByText("Result marked")).toBeVisible();
+    // Nothing is left to say: the card is gone, and the keyboard is on the page.
+    await expect(toCheck).toHaveCount(0);
+    await expect(decisions).toHaveCount(0);
+    await expect(page.locator("#main-content")).toBeFocused();
+    expect((await columnOf(request, shop, "order_totals", "customer_id")).classifications.map((c) => c.id)).toEqual([classificationId]);
+    // The history names a classification by its key.
+    await expect(cardOf(page, "History")).toContainText(key);
+  } finally {
+    await shop.cleanup();
+    await withOwnApi(async (api, token) => {
+      if (classificationId !== undefined) await api.delete(`/api/v1/classifications/${classificationId}`, { headers: bearer(token) });
+    });
+  }
+});

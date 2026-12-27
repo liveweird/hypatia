@@ -79,3 +79,18 @@ Classifications of its own are set on `orders.id` and `orders.customer_id` of th
      matches these filters." and has the keyboard.
 5. They open the page of `order_totals.customer_id`.
    - *Expected*: its history says that the decision was taken back.
+
+## Scenario: a column's page says what it is to check for, and it is decided, taken back and marked there
+
+`orders.customer_id` carries a classification of the journey's own.
+
+1. The administrator opens the page of `order_totals.customer_id`.
+   - *Expected*: a card "Result to check" with one row under "To check": that classification, made from `orders.customer_id`.
+2. They press **Does not need it…**, write why and press **Save**.
+   - *Expected*: one request says it for that pair; "Taken off the results to check"; the card is now "Decisions about this
+     result", with the row and the reason under "Decided", and has the keyboard.
+3. They press **Take it back** and confirm.
+   - *Expected*: one request removes the decision; the row is under "To check" again and the card has the keyboard.
+4. They press **Mark it too**.
+   - *Expected*: "Result marked"; the card is gone and the keyboard is on the page; the column carries the classification, and
+     its history names it by its key.

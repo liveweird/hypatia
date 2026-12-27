@@ -36,6 +36,11 @@ export function listLineageChecks(params: LineageCheckParams, signal?: AbortSign
   return read;
 }
 
+/** What one column is to check for and what was decided about it. A read of its own, not queued behind those of the list. */
+export function listAssetLineageChecks(id: number): Promise<Schemas["AssetLineageChecks"]> {
+  return jsonRequest(`/api/v1/assets/${id}/lineage-checks`);
+}
+
 export function createLineageExemption(body: Schemas["LineageExemptionRequest"]): Promise<Schemas["LineageExemptionResponse"]> {
   return jsonRequest("/api/v1/lineage/exemptions", { method: "POST", body: JSON.stringify(body) });
 }

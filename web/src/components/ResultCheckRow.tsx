@@ -60,6 +60,7 @@ function Decision({ check }: { check: LineageCheck }) {
 export default function ResultCheckRow({
   check,
   rowKey,
+  hideResult = false,
   selection,
   running,
   saving,
@@ -72,6 +73,8 @@ export default function ResultCheckRow({
 }: {
   check: LineageCheck;
   rowKey: string;
+  /** Where every row is of one result, which the page already says: the card of a column. */
+  hideResult?: boolean;
   /** The row's tick, where rows can be settled together. `disabled`: the rows on screen are not to be ticked now. */
   selection: { selected: boolean; disabled: boolean; onToggle: (on: boolean) => void } | null;
   /** Several rows are being settled. */
@@ -111,11 +114,13 @@ export default function ResultCheckRow({
           {classification.name}
         </Badge>
       </Table.Td>
-      <Table.Td style={WRAP}>
-        <Anchor component={RouterLink} to={`/assets/${to.id}`} size="sm">
-          <MarkedName text={to.path} />
-        </Anchor>
-      </Table.Td>
+      {!hideResult && (
+        <Table.Td style={WRAP}>
+          <Anchor component={RouterLink} to={`/assets/${to.id}`} size="sm">
+            <MarkedName text={to.path} />
+          </Anchor>
+        </Table.Td>
+      )}
       <Table.Td style={WRAP}>
         <Anchor component={RouterLink} to={`/assets/${from.id}`} size="sm">
           <MarkedName text={from.path} />

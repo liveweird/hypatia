@@ -8,9 +8,9 @@ import { CLASSIFICATIONS_KEY, listClassifications } from "../api/classifications
 import { listDatabases } from "../api/databases";
 import { ApiError } from "../api/http";
 import { LINEAGE_CHECK_STATES, listLineageChecks, type LineageCheck, type LineageCheckParams } from "../api/lineageChecks";
-import ConfirmActionModal from "../components/ConfirmActionModal";
 import DataTable from "../components/DataTable";
 import EmptyState from "../components/EmptyState";
+import FailuresElsewhere from "../components/FailuresElsewhere";
 import FilterPanel from "../components/FilterPanel";
 import LineageExemptionModal from "../components/LineageExemptionModal";
 import LoadingBlock from "../components/LoadingBlock";
@@ -18,8 +18,9 @@ import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
 import ResultCheckRow from "../components/ResultCheckRow";
 import ResultsBulkBar from "../components/ResultsBulkBar";
+import TakeBackDecisionModal from "../components/TakeBackDecisionModal";
 import { useAskedWithFilter } from "../hooks/useAskedWithFilter";
-import { useRowFailures, type RowFailure } from "../hooks/useDecisionFailure";
+import { useRowFailures } from "../hooks/useDecisionFailure";
 import { focusIsLost, useFocusAfterRemoval } from "../hooks/useFocusAfterRemoval";
 import { useCreateLineageExemption, useTakeBackLineageExemption } from "../hooks/useLineageExemptions";
 import { useModalTarget } from "../hooks/useModalTarget";
@@ -29,15 +30,10 @@ import { useSettledData } from "../hooks/useSettledData";
 import { useViewFilters, type ViewFilters } from "../hooks/useViewFilters";
 import { decisionRefusal, type Decided } from "../utils/decisionRefusal";
 import { CHECK_FIELDS } from "../utils/filterFields";
+import { failureKey, failureOfRow, keyOf, rowKey, unsaidFailures } from "../utils/resultChecks";
 import { loadErrorMessage } from "../utils/saveError";
 
 const SETTINGS_KEY = "resultsToCheck";
-
-/** A row is a pair of columns and a classification, and is called by the three. */
-const pairId = (check: LineageCheck) => `${check.from.id}:${check.to.id}`;
-const rowKey = (pair: string, classificationId: number) => `${pair}:${classificationId}`;
-const keyOf = (check: LineageCheck) => rowKey(pairId(check), check.classification.id);
-const failureKey = (failure: RowFailure) => rowKey(failure.pairId, failure.classificationId);
 
 /** The row a dialog was opened for, as it was then, the order of the rows at that time and the button that was pressed. */
 type Asked = { check: LineageCheck; was: ReadonlyArray<string>; opener: HTMLElement };
@@ -188,25 +184,6 @@ function LoadFailure({ error, narrowed, onRetry }: { error: unknown; narrowed: N
   );
 }
 
-/** What failed for a row that is not on screen: nothing is lost because the row left. */
-function FailuresElsewhere({ failures, onDismiss }: { failures: ReadonlyArray<RowFailure>; onDismiss: (failure: RowFailure) => void }) {
-  const { t } = useTranslation();
-  return failures.map((failure) => (
-    <Alert
-      key={failure.attempt}
-      color="red"
-      variant="light"
-      title={t("lineage.results.failureTitle", { to: failure.to, name: failure.name, from: failure.from })}
-      withCloseButton
-      closeButtonLabel={t("common.link.dismiss")}
-      onClose={() => onDismiss(failure)}
-      style={{ overflowWrap: "anywhere" }}
-    >
-      {failure.message}
-    </Alert>
-  ));
-}
-
 /** What a list without a row says, by which list it is and whether it was asked with a filter. */
 function NoRows({ state, filtered }: { state: (typeof LINEAGE_CHECK_STATES)[number]; filtered: boolean }) {
   const { t } = useTranslation();
@@ -302,15 +279,7 @@ export default function ResultsToCheck() {
 
   const rowFailures = useRowFailures();
   const report = (check: LineageCheck, decision: Decided, failed: unknown) =>
-    rowFailures.report({
-      pairId: pairId(check),
-      classificationId: check.classification.id,
-      decision,
-      from: check.from.path,
-      to: check.to.path,
-      name: check.classification.name,
-      message: decisionRefusal(failed, t, decision),
-    });
+    rowFailures.report(failureOfRow(check, decision, decisionRefusal(failed, t, decision)));
   const settle = (key: string, only?: Decided) =>
     rowFailures.clear((f) => failureKey(f) === key && (only === undefined || f.decision === only));
   // Rows that are settled, whichever way: what failed at marking or deciding them is moot, and they are not selected any more.
@@ -369,15 +338,10 @@ export default function ResultsToCheck() {
   const shown = new Set(items.map(keyOf));
   // The dialog that is open says the failure of its own decision.
   const asking = (dialog.opened && dialog.target) || (takeBack.opened && taking) || null;
-  const itsOwn: Decided = dialog.opened ? "exempt" : "takeBack";
-  const unsaid = rowFailures.failures.filter((f) => !(asking && failureKey(f) === keyOf(asking.check) && f.decision === itsOwn));
+  const unsaid = unsaidFailures(rowFailures.failures, asking ? asking.check : null, dialog.opened ? "exempt" : "takeBack");
   // In the order they came, so that a row says the latest of its own.
   const inRow = new Map(unsaid.map((f) => [failureKey(f), f]));
   const title = t("lineage.results.title");
-  // Taking back a decision that says nothing brings nothing back among the results: it has its own words.
-  const clearing = taking !== null && taking.check.silentBecause !== null;
-  const takenBack = { to: taking?.check.to.path ?? "", name: taking?.check.classification.name ?? "" };
-
   const pageRows: PickedResult[] = items.map((check) => ({
     key: keyOf(check),
     fromId: check.from.id,
@@ -512,26 +476,7 @@ export default function ResultsToCheck() {
           if (dialog.target) rows.focusFrom(dialog.target.was, keyOf(dialog.target.check), [keyOf(dialog.target.check)]);
         }}
       />
-      <ConfirmActionModal
-        opened={takeBack.opened}
-        onClose={closeTakeBack}
-        title={t(clearing ? "lineage.checks.clearTitle" : "lineage.checks.takeBackTitle")}
-        message={t(clearing ? "lineage.checks.clearBody" : "lineage.checks.takeBackBody", takenBack)}
-        cancelLabel={t("common.action.cancel")}
-        confirmLabel={t(clearing ? "lineage.checks.clear" : "lineage.checks.takeBack")}
-        onConfirm={takeBack.confirmDelete}
-        loading={takeBack.mutation.isPending}
-        // A decision that is gone cannot be taken back a second time either.
-        confirmDisabled={takeBack.mutation.error instanceof ApiError && takeBack.mutation.error.status === 404}
-        error={
-          takeBack.mutation.isError
-            ? {
-                title: t(clearing ? "lineage.checks.clearFailed" : "lineage.checks.takeBackFailed"),
-                message: decisionRefusal(takeBack.mutation.error, t, "takeBack"),
-              }
-            : null
-        }
-      />
+      <TakeBackDecisionModal takeBack={takeBack} check={taking?.check ?? null} onClose={closeTakeBack} />
     </Stack>
   );
 }
