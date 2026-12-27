@@ -47,6 +47,10 @@ class AssetsResource {
         @Serializable
         @Resource("duplicate-candidates")
         class DuplicateCandidates(val parent: Id)
+
+        @Serializable
+        @Resource("lineage-checks")
+        class LineageChecks(val parent: Id)
     }
 }
 
@@ -59,6 +63,7 @@ fun Application.configureAssetRoutes() {
     val assets = attributes[AssetServiceKey]
     val links = attributes[LinkServiceKey]
     val duplicates = attributes[DuplicateCandidateServiceKey]
+    val checks = attributes[LineageCheckServiceKey]
 
     routing {
         authenticate {
@@ -99,6 +104,9 @@ fun Application.configureAssetRoutes() {
             }
             get<AssetsResource.Id.DuplicateCandidates> { route ->
                 call.respond(duplicates.listFor(route.parent.id).orNotFound("Asset"))
+            }
+            get<AssetsResource.Id.LineageChecks> { route ->
+                call.respond(checks.ofResult(route.parent.id).orNotFound("Asset"))
             }
             get<DuplicateCandidatesResource> {
                 val parameters = call.request.queryParameters
