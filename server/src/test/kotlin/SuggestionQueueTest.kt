@@ -25,7 +25,6 @@ import ch.nokillswit.suggestions.SuggestionService
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.client.request.delete
-import io.ktor.client.request.post
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -848,8 +847,6 @@ class SuggestionQueueTest {
         return id
     }
 
-    private suspend fun HttpClient.reopen(id: UInt): HttpResponse = post("/api/v1/suggestions/$id/reopen")
-
     private fun keyLock(key: Key) = "SELECT pg_advisory_xact_lock(hashtext('hypatia.suggestions'), ${key.clientId})"
 
     @Test
@@ -858,14 +855,16 @@ class SuggestionQueueTest {
             key { key ->
                 val id = shop.rejectedSuggestion(key, SuggestedDescription(shop.column("customers.email"), "Twice"))
                 val other = catalogAdmin()
+                // Both saw the same rejection.
+                val seen = decidedAtOf(id)
                 val holder = holdLocks(keyLock(key))
                 try {
                     coroutineScope {
-                        val first = async(Dispatchers.IO) { shop.admin.reopen(id) }
+                        val first = async(Dispatchers.IO) { shop.admin.reopen(id, seen) }
                         var second: Deferred<HttpResponse>? = null
                         try {
                             awaitBlockedBy(holder.pid)
-                            second = async(Dispatchers.IO) { other.reopen(id) }
+                            second = async(Dispatchers.IO) { other.reopen(id, seen) }
                             awaitBlockedBehindWaiterOf(holder.pid)
                         } finally {
                             holder.release()

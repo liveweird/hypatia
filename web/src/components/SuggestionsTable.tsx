@@ -4,7 +4,13 @@ import { IconChecklist, IconFilter } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import classes from "../theme.module.css";
 import type { AssetRef } from "../api/assets";
-import { decidingText, type Suggestion, type SuggestionStatus } from "../api/suggestions";
+import {
+  decidingText,
+  hasDecisionTime,
+  type DecidedSuggestion,
+  type Suggestion,
+  type SuggestionStatus,
+} from "../api/suggestions";
 import { useSuggestionRowKeys, type RowCommand } from "../hooks/useSuggestionRowKeys";
 import { changeLabelKey, qualifiedName } from "../utils/suggestionRules";
 import { refPlace } from "../utils/assetPlace";
@@ -122,7 +128,7 @@ export default function SuggestionsTable({
   disclosure: { isOpen: (row: Suggestion) => boolean; setOpen: (row: Suggestion, open: boolean) => void };
   onCommand: (command: SuggestionRowCommand, row: Suggestion, via: "key" | "button") => void;
   /** Asks to make a rejected suggestion wait again; without it the rejected rows have no button. */
-  onReopen?: (row: Suggestion) => void;
+  onReopen?: (row: DecidedSuggestion) => void;
   onOnlyTable: (table: AssetRef) => void;
   onOnlyKey: (key: { id: number; name: string }) => void;
 }) {
@@ -208,7 +214,7 @@ export default function SuggestionsTable({
             </Text>
           )}
           {waiting && <SuggestionRowActions suggestion={row} busy={busy} onCommand={(command) => onCommand(command, row, "button")} />}
-          {status === "REJECTED" && onReopen && (
+          {status === "REJECTED" && onReopen && hasDecisionTime(row) && (
             <Group mt={6}>
               <Button
                 size="compact-xs"

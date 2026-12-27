@@ -136,7 +136,8 @@ fun Application.configureSuggestionRoutes() {
             }
             post<SuggestionsResource.Id.Reopen> { route ->
                 val caller = call.caller()
-                val reopened = suggestions.reopen(route.parent.id, caller.userId)
+                val request = call.receive<SuggestionReopenRequest>()
+                val reopened = suggestions.reopen(route.parent.id, request.decidedAt, caller.userId)
                 // Ids only: neither what was suggested nor why it was rejected is ever in an event.
                 audit(
                     "suggestion.reopened",

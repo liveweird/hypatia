@@ -22,7 +22,6 @@ import ch.nokillswit.suggestions.suggestionMailSubject
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.client.request.delete
-import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
@@ -185,7 +184,7 @@ class SuggestionMailTest {
             val rejection = admin.postJson("/api/v1/suggestions/reject", SuggestionRejectRequest(listOf(id)))
             assertEquals(HttpStatusCode.OK, rejection.status, rejection.bodyAsText())
 
-            val reopening = admin.post("/api/v1/suggestions/$id/reopen")
+            val reopening = admin.reopen(id)
             assertEquals(HttpStatusCode.NoContent, reopening.status, reopening.bodyAsText())
 
             // It keeps the time it was first made at, which the person was told of.

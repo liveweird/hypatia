@@ -29,6 +29,7 @@ import ch.nokillswit.suggestions.SuggestionFilter
 import ch.nokillswit.suggestions.SuggestionKind
 import ch.nokillswit.suggestions.SuggestionPage
 import ch.nokillswit.suggestions.SuggestionRejectRequest
+import ch.nokillswit.suggestions.SuggestionReopenRequest
 import ch.nokillswit.suggestions.SuggestionSkip
 import ch.nokillswit.suggestions.SuggestionSkipReason
 import ch.nokillswit.suggestions.SuggestionStatus
@@ -133,8 +134,6 @@ class SuggestionDecisionTest {
     }
 
     private fun notPending(vararg ids: UInt) = ids.map { SuggestionSkip(it, SuggestionSkipReason.NOT_PENDING) }
-
-    private suspend fun HttpClient.reopen(id: UInt): HttpResponse = post("/api/v1/suggestions/$id/reopen")
 
     private suspend fun HttpClient.reopened(id: UInt) {
         val response = reopen(id)
@@ -793,7 +792,7 @@ class SuggestionDecisionTest {
 
                 // 403 wins: a service account is refused before anything is read, whatever it asks about.
                 for (id in listOf(rejected, waiting, deleted, 2_000_000_000u)) {
-                    assertFailsWith<ForbiddenException> { TestSuggestions.service.reopen(id, key.serviceUserId) }
+                    assertFailsWith<ForbiddenException> { TestSuggestions.service.reopen(id, decidedAtOf(id), key.serviceUserId) }
                 }
                 for (id in listOf(2_000_000_000u, deleted)) {
                     val response = person.reopen(id)
@@ -811,6 +810,65 @@ class SuggestionDecisionTest {
     }
 
     @Test
+    fun `a reopen that names an earlier rejection than the one that stands is refused, and changes nothing`() = testApplication {
+        shop { shop ->
+            key { key ->
+                key.suggest(SuggestedDescription(shop.id("customers.email"), "The address"))
+                val id = key.ids().single()
+                val first = reviewer().client
+                first.rejected(listOf(id), "Not like this")
+                // Moved back, so that the two rejections cannot share a millisecond.
+                execute("UPDATE suggestions SET decided_at = 42 WHERE id = $id")
+                val seen = assertNotNull(shop.shown(id, "REJECTED").decidedAt)
+                val second = reviewer()
+                second.client.reopened(id)
+                second.client.rejected(listOf(id), "Not this either")
+                val standing = stored(key).single()
+
+                withAuditCapture { capture ->
+                    val late = first.reopen(id, seen)
+
+                    late.assertConflict("decided-again")
+                    assertFalse("Not this either" in late.bodyAsText(), late.bodyAsText())
+                    assertFalse(second.name in late.bodyAsText(), late.bodyAsText())
+                    assertTrue(capture.events.none { it.message.startsWith("suggestion.") })
+                }
+
+                val row = stored(key).single()
+                assertEquals(listOf("REJECTED", "Not this either"), listOf(row.status, row.reason))
+                assertEquals(second.id, row.decidedBy)
+                assertEquals(standing.decidedAt, row.decidedAt)
+
+                // Who has seen the rejection that stands takes it back.
+                first.reopened(id)
+                assertEquals("PENDING", stored(key).single().status)
+            }
+        }
+    }
+
+    @Test
+    fun `a reopen that does not say which rejection was seen is 400, and reopens nothing`() = testApplication {
+        shop { shop ->
+            key { key ->
+                key.suggest(SuggestedDescription(shop.id("customers.email"), "About it"))
+                val id = key.ids().single()
+                val person = catalogUser()
+                person.rejected(listOf(id))
+                for (body in listOf("""{}""", """{"decidedAt":null}""", """{"decidedAt":"soon"}""", """{"decidedAt":1.5}""", """""")) {
+                    val response = person.post("/api/v1/suggestions/$id/reopen") {
+                        contentType(ContentType.Application.Json)
+                        setBody(body)
+                    }
+                    assertEquals(HttpStatusCode.BadRequest, response.status, "$body: ${response.bodyAsText()}")
+                }
+                val noBody = person.post("/api/v1/suggestions/$id/reopen")
+                assertEquals(HttpStatusCode.BadRequest, noBody.status, noBody.bodyAsText())
+                assertEquals("REJECTED", stored(key).single().status)
+            }
+        }
+    }
+
+    @Test
     fun `an anonymous caller and an integration key may not reopen`() = testApplication {
         shop { shop ->
             key { key ->
@@ -823,6 +881,8 @@ class SuggestionDecisionTest {
                 try {
                     val withKey = jsonClient().post("/api/v1/suggestions/$id/reopen") {
                         header(HttpHeaders.Authorization, "Bearer $apiKey")
+                        contentType(ContentType.Application.Json)
+                        setBody(SuggestionReopenRequest(decidedAtOf(id)))
                     }
                     assertEquals(HttpStatusCode.Unauthorized, withKey.status)
                 } finally {
@@ -850,6 +910,9 @@ class SuggestionDecisionTest {
                     val newer = key.ids().max()
                     assertEquals(HttpStatusCode.NoContent, shop.admin.delete("/api/v1/databases/${other.id}").status)
 
+                    // That there is a newer rejection to read is said before what else stands in the way.
+                    person.reopen(link, decidedAtOf(link) - 1).assertConflict("decided-again")
+                    person.reopen(description, decidedAtOf(description) - 1).assertConflict("decided-again")
                     person.reopen(link).assertConflict("end-gone")
                     person.reopen(description).assertConflict("fact-waiting")
 

@@ -247,9 +247,16 @@ describe("What a column is to check for, on its page", () => {
   });
 
   test.each([
-    [decided, "Take it back", "Take the decision back?", /will be listed again/, "Back among the results to check"],
-    [silent, "Clear the decision", "Clear the decision?", /no longer applies, so the results to check stay/, "Decision cleared"],
-  ])("a decision is undone in words of its own (%#)", async (row, button, title, body, toast) => {
+    [decided, "Take it back", "Take the decision back?", /will be listed again/, "Back among the results to check", ""],
+    [
+      silent,
+      "Clear the decision",
+      "Clear the decision?",
+      /no longer applies, so the results to check stay/,
+      "Decision cleared",
+      "?onlySilent=true",
+    ],
+  ])("a decision is undone in words of its own (%#)", async (row, button, title, body, toast, query) => {
     const user = userEvent.setup();
     const fetchMock = setup(server([first, row]));
     await card();
@@ -258,8 +265,44 @@ describe("What a column is to check for, on its page", () => {
     expect(within(dialog).getByText(body)).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: button }));
     await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith(toast));
-    expect(sent(fetchMock, "DELETE")).toEqual([["/api/v1/lineage/exemptions/7", null]]);
+    expect(sent(fetchMock, "DELETE")).toEqual([[`/api/v1/lineage/exemptions/7${query}`, null]]);
     await waitFor(() => expect(screen.getByRole("group", { name: "Result to check" })).toHaveFocus());
+  });
+
+  test("a decision that applies again is kept: it is said why, not offered again, and the card is read again", async () => {
+    const user = userEvent.setup();
+    const backend = server([silent]);
+    const fetchMock = setup(backend, [
+      {
+        method: "DELETE",
+        match: "/api/v1/lineage/exemptions/7",
+        respond: () => {
+          backend.state.items = [decided];
+          return jsonResponse(409, { status: 409, type: "urn:hypatia:lineage-decision-applies", detail: "secret words" });
+        },
+      },
+    ]);
+    await card("Decisions about this result");
+    await user.click(screen.getByRole("button", { name: /^Clear the decision: / }));
+    const dialog = await screen.findByRole("dialog", { name: "Clear the decision?" });
+    const before = reads(fetchMock);
+    await user.click(within(dialog).getByRole("button", { name: "Clear the decision" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent("The decision could not be cleared");
+    expect(alert).toHaveTextContent("The decision applies again, so it was kept. To remove it all the same, take it back in the list “Decided”.");
+    expect(dialog).not.toHaveTextContent("secret");
+    expect(within(dialog).getByRole("button", { name: "Clear the decision" })).toBeDisabled();
+    // The row is under Decided now, and the dialog still speaks of what it was opened for.
+    await waitFor(() => expect(screen.getByRole("table", { name: "Decided", hidden: true })).toBeInTheDocument());
+    expect(screen.queryByRole("table", { name: "No longer applies", hidden: true })).not.toBeInTheDocument();
+    expect(reads(fetchMock)).toBeGreaterThan(before);
+    expect(screen.getByRole("dialog", { name: "Clear the decision?" })).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(/no longer applies, so the results to check stay/);
+    expect(sent(fetchMock, "DELETE")).toEqual([["/api/v1/lineage/exemptions/7?onlySilent=true", null]]);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Decisions about this result" })).toHaveFocus());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(showSuccessToast).not.toHaveBeenCalled();
   });
 
   test("a refusal is said in its row", async () => {

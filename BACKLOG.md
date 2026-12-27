@@ -29,8 +29,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [next] **A connection test beside the largest import.** A test of a server that floods it, while the largest database `SchemaLimits`
   allows is imported, takes the heap to 232 to 240 MiB, above the 216 MiB line, though the server survives (`security.md` "Heap
   layout"). Choose: a test takes its turn too, as imports do, or smaller limits.
-- [next] **Two people about one rejection.** Reopening does not notice that somebody reopened and rejected the suggestion again meanwhile: the
-  newer reason is lost. The same holds for clearing a decision that applies again. The request would name what the person saw.
 - [todo] **Who may approve.** Anybody who is signed in can; a right of its own would narrow it.
 - [todo] **Limits for keys**: which databases a key may see and change, and another scope without a new key.
 - [new] **Remove old decided suggestions** after a time. They all stay, because a rejected one must not come back.
@@ -61,6 +59,8 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **The list of results to check with millions of them.** One classification that reaches 2 million results takes 8 to 12 s to a page and is
   answered `400`.
 - [next] **"Rightly lacks" in the server's words.** The contract, the docs and two server messages still say it; the screen says "does not need".
+- [new] **A web test that fails now and then on a busy machine.** `SuggestionsAddress.test.tsx`, "an asset that the API does not know is left
+  out": failed in two of three full runs on 2026-12-27 (the chip was still there after a second), never alone.
 - [new] **Pin the memory of four lineage reads at the cap** in the heap tests: the figures behind the limit come from a temporary test.
 - [blocked] **OpenTelemetry 1.69 with its Ktor instrumentation.** Waits for opentelemetry-java-instrumentation 2.35.0 on Maven Central; then bump the
   SDK, `opentelemetry-ktor` and semconv together and regenerate the locks and checksums. The SDK alone breaks startup (Dependabot #7, closed; #16, open).

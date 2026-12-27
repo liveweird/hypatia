@@ -7,6 +7,7 @@ import ch.nokillswit.catalog.shareDatabasesOf
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.idOrNull
+import ch.nokillswit.infra.db.longOrNull
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
 
@@ -45,13 +46,15 @@ private suspend fun deleteWaiting(clientId: UInt, named: List<Triple<UInt, UInt,
 
 /**
  * Makes the rejected suggestion [id] wait again, as the person [actingUserId] asks: the same row with the same content, first date
- * and base, so its condition is judged like any waiting one. Who rejected it, when and why are forgotten on the row. The answers,
- * each before the next: `403` for a service account, `404` (no such suggestion, or one about an asset that is DELETED), then `409`
- * for one that is not rejected, a link whose other end left the catalog, and a fact the key has another suggestion waiting about.
+ * and base, so its condition is judged like any waiting one. Who rejected it, when and why are forgotten on the row. [seenDecidedAt]
+ * is the `decidedAt` of the rejection the person saw: a rejection made since is another decision, which they have not read. The
+ * answers, each before the next: `403` for a service account, `404` (no such suggestion, or one about an asset that is DELETED),
+ * then `409` for one that is not rejected, one rejected again since, a link whose other end left the catalog, and a fact the key has
+ * another suggestion waiting about.
  * Locks in the order of `storeSuggestions`: the databases of both ends `FOR SHARE`, the key's advisory lock, the row `FOR UPDATE`.
  * The key's lock makes the last answer exact: the key's own suggestions are stored under it, and so is another reopen.
  */
-internal suspend fun reopenSuggestion(id: UInt, actingUserId: UInt): Reopened {
+internal suspend fun reopenSuggestion(id: UInt, seenDecidedAt: Long, actingUserId: UInt): Reopened {
     requireHumanDecider(actingUserId)
     // What a row names never changes, so the read that says which databases and which key to lock needs no lock of its own.
     val named = SqlText(
@@ -63,13 +66,14 @@ internal suspend fun reopenSuggestion(id: UInt, actingUserId: UInt): Reopened {
     lockKey(clientId)
     // A later statement than the locks: a delete of the database or another reopen that went first is seen here.
     val row = SqlText(
-        "SELECT sg.status, sg.subject, sg.decided_by, a.state AS asset_state, ta.state AS target_state FROM suggestions sg " +
-            "JOIN assets a ON a.id = sg.asset_id LEFT JOIN assets ta ON ta.id = sg.target_id WHERE sg.id = ",
+        "SELECT sg.status, sg.subject, sg.decided_by, sg.decided_at, a.state AS asset_state, ta.state AS target_state " +
+            "FROM suggestions sg JOIN assets a ON a.id = sg.asset_id LEFT JOIN assets ta ON ta.id = sg.target_id WHERE sg.id = ",
     ).bind(id).sql(" FOR UPDATE OF sg").rows {
         LockedToReopen(
             status = it.text("status"),
             subject = it.text("subject"),
             rejectedBy = it.idOrNull("decided_by"),
+            rejectedAt = it.longOrNull("decided_at"),
             assetState = it.text("asset_state"),
             targetState = it.textOrNull("target_state"),
         )
@@ -77,6 +81,9 @@ internal suspend fun reopenSuggestion(id: UInt, actingUserId: UInt): Reopened {
     if (row == null || row.assetState == "DELETED") notFound(id)
     if (row.status != "REJECTED") {
         throw TypedConflictException("This suggestion is not a rejected one any more", NOT_REJECTED_PROBLEM_TYPE)
+    }
+    if (row.rejectedAt != seenDecidedAt) {
+        throw TypedConflictException("This suggestion was reopened and rejected again since", DECIDED_AGAIN_PROBLEM_TYPE)
     }
     if (row.targetState == "DELETED") {
         throw TypedConflictException("The other end of this link has left the catalog", END_GONE_PROBLEM_TYPE)
@@ -92,6 +99,7 @@ private class LockedToReopen(
     val status: String,
     val subject: String,
     val rejectedBy: UInt?,
+    val rejectedAt: Long?,
     val assetState: String,
     val targetState: String?,
 )

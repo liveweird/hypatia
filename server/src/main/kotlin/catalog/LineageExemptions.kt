@@ -2,6 +2,7 @@ package ch.nokillswit.catalog
 
 import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
+import ch.nokillswit.authz.TypedConflictException
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
@@ -21,6 +22,10 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 val LineageExemptionServiceKey = AttributeKey<LineageExemptionService>("LineageExemptionService")
 
+/** The problem `type` of clearing only a silent decision when the one named says something again. */
+const val DECISION_APPLIES_PROBLEM_TYPE = "urn:hypatia:lineage-decision-applies"
+
+private const val DECISION_APPLIES = "This decision applies again"
 internal const val DUPLICATE_LINEAGE_EXEMPTION = "This result is already said to rightly lack this classification"
 internal const val NOTHING_TO_CHECK = "There is nothing to check here: this result is not to check for this classification"
 private const val NOT_TWO_COLUMNS = "The source and the result must be two different columns"
@@ -109,11 +114,28 @@ class LineageExemptionService(private val database: R2dbcDatabase) {
         }
     }
 
-    /** Takes a decision back (also one whose flow is gone) and leaves its history line on the result; `404` when there is none. */
-    suspend fun delete(id: UInt, actingUserId: UInt) = suspendTransaction(database) {
-        val toId = SqlText("SELECT to_id FROM lineage_exemptions WHERE id = ").bind(id).rows { it.id("to_id") }.singleOrNull()
-            ?: throw NotFoundException(EXEMPTION_NOT_FOUND)
+    /**
+     * Takes a decision back (also one whose flow is gone) and leaves its history line on the result; `404` when there is none.
+     * With [onlySilent] it is taken back only while it says nothing now (a person clearing one they saw listed as such), and is
+     * `409` when the rule finds its pair as decided about again. It is judged by the one rule under the locks of [create], so a
+     * mark that is being taken off the result column itself is waited for and seen. Like [create] it does not lock the source's
+     * database, nor what the result inherits its marks from: a change there that is saved later comes after the clearing.
+     */
+    suspend fun delete(id: UInt, actingUserId: UInt, onlySilent: Boolean = false) = suspendTransaction(database) {
+        // What a row names never changes, so the read that says what to lock needs no lock of its own.
+        val (namedFromId, toId, namedClassificationId) =
+            SqlText("SELECT from_id, to_id, classification_id FROM lineage_exemptions WHERE id = ").bind(id)
+                .rows { Triple(it.id("from_id"), it.id("to_id"), it.id("classification_id")) }
+                .singleOrNull() ?: throw NotFoundException(EXEMPTION_NOT_FOUND)
         shareDatabasesOf(listOf(toId))
+        if (onlySilent) {
+            // The classification before the decision's row, which is also the order in which deleting a classification locks.
+            lockAssetsAndClassifications(listOf(toId), listOf(namedClassificationId))
+            // A decision that is gone by now is in no row of the rule, so it goes on to the `404` below.
+            if (checkOfFlow(namedFromId, toId, namedClassificationId)?.exemptionId == id) {
+                throw TypedConflictException(DECISION_APPLIES, DECISION_APPLIES_PROBLEM_TYPE)
+            }
+        }
         // Read again under the lock: a database or a classification that was being deleted has taken its decisions with it.
         val (fromId, classificationId) = SqlText("DELETE FROM lineage_exemptions WHERE id = ").bind(id)
             .sql(" RETURNING from_id, classification_id")

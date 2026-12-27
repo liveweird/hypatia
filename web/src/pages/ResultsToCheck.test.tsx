@@ -776,8 +776,46 @@ describe("Results to check", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(await screen.findByText("No decision that no longer applies")).toBeInTheDocument();
     await waitFor(() => expect(list()).toHaveFocus());
-    expect(sent(fetchMock, "DELETE")).toEqual([["/api/v1/lineage/exemptions/7", null]]);
+    expect(sent(fetchMock, "DELETE")).toEqual([["/api/v1/lineage/exemptions/7?onlySilent=true", null]]);
     expect(showSuccessToast).toHaveBeenCalledExactlyOnceWith("Decision cleared");
+  });
+
+  test("a decision that applies again is kept: it is said why, not offered again, and the list is read again", async () => {
+    const user = userEvent.setup();
+    const backend = server([], [], [silent]);
+    const fetchMock = setup(backend, [
+      {
+        method: "DELETE",
+        match: "/api/v1/lineage/exemptions/7",
+        respond: () => {
+          // Somebody took the mark off the result meanwhile: the decision applies again.
+          backend.state.silent = [];
+          backend.state.exempt = [decided];
+          return jsonResponse(409, { status: 409, type: "urn:hypatia:lineage-decision-applies", detail: "secret words" });
+        },
+      },
+    ]);
+    renderPage("/results-to-check?state=SILENT", { portals: true });
+    await table();
+    await user.click(screen.getByRole("button", { name: `Clear the decision: ${named(TO_C, FROM_C)}` }));
+    const dialog = await screen.findByRole("dialog", { name: "Clear the decision?" });
+    const reads = listCalls(fetchMock).length;
+    await user.click(within(dialog).getByRole("button", { name: "Clear the decision" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent("The decision could not be cleared");
+    expect(alert).toHaveTextContent("The decision applies again, so it was kept. To remove it all the same, take it back in the list “Decided”.");
+    expect(dialog).not.toHaveTextContent("secret");
+    expect(within(dialog).getByRole("button", { name: "Clear the decision" })).toBeDisabled();
+    expect(listCalls(fetchMock).length).toBeGreaterThan(reads);
+    // The row has left this list, and the dialog still speaks of what it was opened for.
+    expect(await screen.findByText("No decision that no longer applies")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(`The decision that ${TO_C} does not need GDPR no longer applies`);
+    expect(alert).toHaveTextContent("The decision applies again");
+    expect(sent(fetchMock, "DELETE")).toEqual([["/api/v1/lineage/exemptions/7?onlySilent=true", null]]);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(list()).toHaveFocus());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(showSuccessToast).not.toHaveBeenCalled();
   });
 
   test.each([

@@ -309,6 +309,7 @@
     "exemptStale": "It is no longer so: this has been decided already, or there is nothing left to check here.",
     "exemptInvalid": "Either the classification no longer exists, or the reason holds characters that cannot be saved.",
     "takeBackGone": "It is no longer so: the decision is not there any more.",
+    "clearStale": "The decision applies again, so it was kept. To remove it all the same, take it back in the list “Decided”.",
     "failureTitle": "Not saved for {{to}}",
     "wholeCatalog": "All results to check for {{name}} in the catalog",
     "bulk": {

@@ -269,8 +269,19 @@ const val REVISION_CHANGED_PROBLEM_TYPE = "urn:hypatia:suggestion-revision-chang
  */
 const val LINK_ALREADY_SO_PROBLEM_TYPE = "urn:hypatia:suggestion-already-so"
 
-/** The problem `type`s of reopening: not a rejected one, the other end of its link gone, the same fact waiting for the key. */
+/**
+ * What a person says to reopen a rejected suggestion: the `decidedAt` of the rejection as they saw it in the list, so that a
+ * rejection made since, by somebody else, is not taken back unseen.
+ */
+@Serializable
+data class SuggestionReopenRequest(val decidedAt: Long)
+
+/**
+ * The problem `type`s of reopening: not a rejected one, rejected again since the person saw it, the other end of its link gone,
+ * the same fact waiting for the key.
+ */
 const val NOT_REJECTED_PROBLEM_TYPE = "urn:hypatia:suggestion-not-rejected"
+const val DECIDED_AGAIN_PROBLEM_TYPE = "urn:hypatia:suggestion-decided-again"
 const val END_GONE_PROBLEM_TYPE = "urn:hypatia:suggestion-end-gone"
 const val FACT_WAITING_PROBLEM_TYPE = "urn:hypatia:suggestion-fact-waiting"
 

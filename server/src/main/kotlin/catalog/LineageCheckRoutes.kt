@@ -3,6 +3,7 @@ package ch.nokillswit.catalog
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.caller
 import ch.nokillswit.authz.orNotFound
+import ch.nokillswit.infra.paging.optionalBoolean
 import ch.nokillswit.infra.paging.optionalEnum
 import ch.nokillswit.infra.paging.optionalString
 import ch.nokillswit.infra.paging.parsePaging
@@ -61,7 +62,8 @@ fun Application.configureLineageCheckRoutes() {
             }
             delete<LineageExemptionId> { route ->
                 val caller = call.caller()
-                exemptions.delete(route.id, caller.userId)
+                val onlySilent = call.request.queryParameters.optionalBoolean("onlySilent") ?: false
+                exemptions.delete(route.id, caller.userId, onlySilent)
                 audit("lineage_exemption.deleted", "byUserId" to caller.userId.toLong(), "exemptionId" to route.id.toLong())
                 call.respond(HttpStatusCode.NoContent)
             }

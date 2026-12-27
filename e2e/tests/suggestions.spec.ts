@@ -18,7 +18,7 @@ import { badgeIn, cardOf, expect, login, openFilters, openSuggestionsOf, pickOpt
 
 // Owns: one throwaway database per journey (e2e-suggest-…, e2e-suggest-no-…, e2e-suggest-edit-…, e2e-suggest-user-…,
 // e2e-suggest-trusted-…, e2e-suggest-all-…, e2e-suggest-badge-… for the lists, e2e-suggest-owner-… for the owners,
-// e2e-suggest-back-… for taking a decision back and e2e-suggest-doc-… for the import) with its own source
+// e2e-suggest-back-… for taking a decision back, e2e-suggest-again-… for a rejection made again and e2e-suggest-doc-… for the import) with its own source
 // schema, the keys (revoked in `finally`), in the first journey one classification of its own, in the fourth one throwaway regular user
 // and in the owner journey three owners of its own (deleted in `finally`). Every journey narrows the Suggestions page to
 // its own database: the list and the badge of the navigation are workspace-wide and other journeys keep suggestions of their own.
@@ -849,6 +849,73 @@ test("a rejected suggestion is reopened by a person and waits again, and an agen
     await page.reload();
     await expect(nameRow).toBeVisible();
     await expect(priceRow).toHaveCount(0);
+  } finally {
+    await withOwnApi(async (api, token) => {
+      await revokeClient(api, token, writer.id);
+    });
+    await shop.cleanup();
+  }
+});
+
+test("a suggestion rejected again while its reopening is being confirmed stays rejected, with the newer reason", async ({ page, request }) => {
+  const shop = await seedShop(request, "suggest-again");
+  const agent = uniqueText("e2e-suggest-again");
+  const writer = await createClient(request, shop.token, agent, "write");
+  const newer = "The shop has its own words for it";
+  try {
+    const namePath = `${shop.name}.${shop.schema}.products.name`;
+    const proposed = await mcpCall(request, writer.apiKey, "annotate_assets", {
+      items: [{ path: namePath, description: "What the shop calls the product" }],
+    });
+    expect(proposed.data).toMatchObject({ mode: "suggested", suggested: 1, pending: 1 });
+    const listed = await mcpCall(request, writer.apiKey, "list_suggestions", {});
+    const id = (listed.data.items as Array<{ id: number }>)[0].id;
+    const reject = async (reason: string) => {
+      const answered = await request.post("/api/v1/suggestions/reject", { headers: bearer(shop.token), data: { ids: [id], reason } });
+      expect(answered.status(), "reject").toBe(200);
+    };
+    const rejection = async () => {
+      const answered = await request.get(`/api/v1/suggestions?status=REJECTED&databaseId=${shop.databaseId}`, { headers: bearer(shop.token) });
+      const { items } = (await answered.json()) as { items: Array<{ id: number; decidedAt: number; reason: string | null }> };
+      return items.find((item) => item.id === id)!;
+    };
+    await reject("Ask the shop first");
+    const seen = await rejection();
+
+    await login(page);
+    const table = await openSuggestionsOf(page, shop);
+    await pickOption(page, page.getByRole("combobox", { name: "Show", exact: true }), "Rejected");
+    const reopen = table.getByRole("button", { name: "Reopen: Set the description, products.name", exact: true });
+    await reopen.click();
+    const dialog = await readyDialog(page, "Reopen this suggestion?");
+
+    // Meanwhile a colleague reopens it and rejects it again, for another reason.
+    const reopenedMeanwhile = await request.post(`/api/v1/suggestions/${id}/reopen`, {
+      headers: bearer(shop.token),
+      data: { decidedAt: seen.decidedAt },
+    });
+    expect(reopenedMeanwhile.status(), "the colleague reopens it").toBe(204);
+    await reject(newer);
+
+    const [refused] = await Promise.all([
+      waitForApi(page, { method: "POST", path: `/api/v1/suggestions/${id}/reopen` }),
+      dialog.getByRole("button", { name: "Reopen", exact: true }).click(),
+    ]);
+    expect(refused.status()).toBe(409);
+    expect(refused.request().postDataJSON()).toEqual({ decidedAt: seen.decidedAt });
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Somebody has reopened this suggestion and rejected it again meanwhile. Close this and look at the newer rejection first.",
+    );
+    await expect(dialog.getByRole("button", { name: "Reopen", exact: true })).toBeDisabled();
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    // A decided row has no name of its own: it is the one with the button.
+    const stillRejected = table
+      .getByRole("row")
+      .filter({ has: page.getByRole("button", { name: "Reopen: Set the description, products.name", exact: true }) });
+    await expect(stillRejected).toContainText(newer);
+    expect((await rejection()).reason).toBe(newer);
   } finally {
     await withOwnApi(async (api, token) => {
       await revokeClient(api, token, writer.id);

@@ -5,6 +5,9 @@ import type { useTakeBackLineageExemption } from "../hooks/useLineageExemptions"
 import { decisionRefusal } from "../utils/decisionRefusal";
 import ConfirmActionModal from "./ConfirmActionModal";
 
+/** A decision that is gone cannot be taken back a second time, and one that applies again cannot be cleared from here. */
+const isOver = (error: unknown) => error instanceof ApiError && (error.status === 404 || error.status === 409);
+
 /**
  * Asks before a decision is taken back. One that says nothing now is cleared instead, in words of its own: taking it back brings
  * nothing back among the results. [check] is the row it was opened for, kept while the dialog fades out.
@@ -33,8 +36,7 @@ export default function TakeBackDecisionModal({
       confirmLabel={t(clearing ? "lineage.checks.clear" : "lineage.checks.takeBack")}
       onConfirm={takeBack.confirmDelete}
       loading={takeBack.mutation.isPending}
-      // A decision that is gone cannot be taken back a second time either.
-      confirmDisabled={takeBack.mutation.error instanceof ApiError && takeBack.mutation.error.status === 404}
+      confirmDisabled={isOver(takeBack.mutation.error)}
       error={
         takeBack.mutation.isError
           ? {

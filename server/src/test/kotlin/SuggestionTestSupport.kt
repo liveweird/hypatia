@@ -5,8 +5,10 @@ import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.suggestions.SuggestedFact
+import ch.nokillswit.suggestions.SuggestionReopenRequest
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
+import io.ktor.client.statement.HttpResponse
 import io.ktor.server.testing.ApplicationTestBuilder
 import java.util.UUID
 import kotlinx.coroutines.delay
@@ -51,6 +53,16 @@ internal suspend fun SuggestingKey.ids(): List<UInt> = suspendTransaction(shared
 }
 
 internal suspend fun executeSql(sql: String) = suspendTransaction(sharedDatabaseForTests()) { SqlText(sql).execute() }
+
+/** The `decided_at` of the row of suggestion [id], which the list shows as `decidedAt`; 0 where there is no row or no decision. */
+internal suspend fun decidedAtOf(id: UInt): Long = suspendTransaction(sharedDatabaseForTests()) {
+    SqlText("SELECT COALESCE(decided_at, 0) AS decided_at FROM suggestions WHERE id = ").bind(id).rows { it.long("decided_at") }
+        .singleOrNull() ?: 0L
+}
+
+/** Reopens suggestion [id], naming [decidedAt] as the rejection that was seen: unless a test says otherwise, the one that stands. */
+internal suspend fun HttpClient.reopen(id: UInt, decidedAt: Long? = null): HttpResponse =
+    postJson("/api/v1/suggestions/$id/reopen", SuggestionReopenRequest(decidedAt ?: decidedAtOf(id)))
 
 internal suspend fun HttpClient.revision(asset: UInt) = assetDetail(asset).asset.revision
 

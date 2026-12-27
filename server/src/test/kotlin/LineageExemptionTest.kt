@@ -580,6 +580,39 @@ class LineageExemptionTest {
     }
 
     @Test
+    fun `clearing only a silent decision waits for a mark that is leaving the result, and is then refused`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val flow = admin.flow()
+        val person = person()
+        val decided = person.exempt(flow.request())
+        admin.mark(flow.to, flow.classification)
+        val other = admin.addClassification()
+        // The change that takes the mark off holds the result's row and waits at this other classification.
+        val held = holdLocks("SELECT id FROM classifications WHERE id = ${other.id} FOR UPDATE")
+        try {
+            coroutineScope {
+                val unmarking = async(Dispatchers.IO) { admin.mark(flow.to, other) }
+                try {
+                    awaitBlockedBy(held.pid)
+                    val clearing = async(Dispatchers.IO) { person.delete("$EXEMPTIONS/${decided.id}?onlySilent=true") }
+                    awaitBlockedBehindWaiterOf(held.pid)
+                    held.release()
+                    val refused = clearing.await()
+                    assertEquals(HttpStatusCode.Conflict, refused.status, refused.bodyAsText())
+                } finally {
+                    held.release()
+                }
+                unmarking.await()
+            }
+        } finally {
+            held.release()
+        }
+        assertEquals(1L, rowsOf(flow.classification))
+        assertEquals(listOf(AssetEventType.EXEMPTION_ADDED), admin.exemptionEvents(flow.to.id).map { it.type })
+    }
+
+    @Test
     fun `two people who decide at once make one decision, and the second is told so`() = testApplication {
         usePostgresTestcontainer()
         val admin = catalogAdmin()

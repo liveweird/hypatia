@@ -49,6 +49,10 @@ export function getLineageExemption(id: number): Promise<Schemas["LineageExempti
   return jsonRequest(`/api/v1/lineage/exemptions/${id}`);
 }
 
-export function deleteLineageExemption(id: number): Promise<void> {
-  return voidRequest(`/api/v1/lineage/exemptions/${id}`, { method: "DELETE" });
+/**
+ * Takes a decision back. `onlySilent` is for clearing one that was seen as saying nothing: one that applies again is a `409` and
+ * stays.
+ */
+export function deleteLineageExemption(id: number, onlySilent = false): Promise<void> {
+  return voidRequest(`/api/v1/lineage/exemptions/${id}${onlySilent ? "?onlySilent=true" : ""}`, { method: "DELETE" });
 }

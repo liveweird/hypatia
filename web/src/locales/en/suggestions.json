@@ -314,6 +314,7 @@
     "failedTitle": "The suggestion could not be reopened",
     "error": {
       "notRejected": "Somebody has reopened this suggestion already.",
+      "decidedAgain": "Somebody has reopened this suggestion and rejected it again meanwhile. Close this and look at the newer rejection first.",
       "endGone": "The other end of this link is no longer in the catalog, so the suggestion cannot wait again.",
       "factWaiting": "The same key has another suggestion waiting about the same thing. Decide that one first."
     }

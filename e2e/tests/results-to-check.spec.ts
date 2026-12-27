@@ -390,3 +390,63 @@ test("a column's page says what it is to check for, and it is decided, taken bac
     });
   }
 });
+
+test("a decision that applies again while its clearing is being confirmed is kept", async ({ page, request }) => {
+  const shop = await seedShop(request, "checks-again");
+  const stamp = Date.now().toString(36);
+  const className = `E2E Again ${stamp}`;
+  const key = `e2e-again-${stamp}`;
+  const reason = "A number of the shop's own.";
+  let classificationId: number | undefined;
+  try {
+    const customer = await columnOf(request, shop, "orders", "customer_id");
+    const totalsCustomer = await columnOf(request, shop, "order_totals", "customer_id");
+    classificationId = (await createClassification(request, shop.token, { key, name: className, color: "grape" })).id;
+    await annotate(request, shop.token, customer, { classificationIds: [classificationId] });
+    const said = await request.post("/api/v1/lineage/exemptions", {
+      headers: bearer(shop.token),
+      data: { fromId: customer.id, toId: totalsCustomer.id, classificationId, note: reason },
+    });
+    expect(said.status(), "say that the result does not need it").toBe(201);
+    const decisionId = ((await said.json()) as { id: number }).id;
+    // The result is marked after all: the decision says nothing any more.
+    await annotate(request, shop.token, totalsCustomer, { classificationIds: [classificationId] });
+
+    await login(page);
+    await page.goto(`/results-to-check?classification=${key}&databaseId=${shop.databaseId}&state=SILENT`);
+    const rows = page.getByRole("table", { name: "Results to check", exact: true }).locator("tbody tr");
+    await expect(rows).toHaveCount(1);
+    const named = `${totalsCustomer.path}, ${className}, made from ${customer.path}`;
+    await page.getByRole("button", { name: `Clear the decision: ${named}`, exact: true }).click();
+    const confirm = await readyDialog(page, "Clear the decision?");
+
+    // Meanwhile a colleague takes the mark off the result: the decision applies again.
+    await annotate(request, shop.token, totalsCustomer, { classificationIds: [] });
+
+    const [refused] = await Promise.all([
+      waitForApi(page, { method: "DELETE", path: `/api/v1/lineage/exemptions/${decisionId}` }),
+      confirm.getByRole("button", { name: "Clear the decision", exact: true }).click(),
+    ]);
+    expect(refused.status()).toBe(409);
+    expect(new URL(refused.url()).search).toBe("?onlySilent=true");
+    await expect(confirm.getByRole("alert")).toContainText(
+      "The decision applies again, so it was kept. To remove it all the same, take it back in the list “Decided”.",
+    );
+    await expect(confirm.getByRole("button", { name: "Clear the decision", exact: true })).toBeDisabled();
+    // Read again: the row has left this list, and the dialog still says what it was asked about.
+    await expect(page.getByText("No decision that no longer applies matches these filters.")).toBeVisible();
+    await expect(confirm).toContainText("no longer applies, so the results to check stay as they are");
+    await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(confirm).toBeHidden();
+    await expect(page.getByRole("group", { name: "Results to check", exact: true })).toBeFocused();
+
+    await page.getByText("Decided", { exact: true }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText(`Reason: ${reason}`);
+  } finally {
+    await shop.cleanup();
+    await withOwnApi(async (api, token) => {
+      if (classificationId !== undefined) await api.delete(`/api/v1/classifications/${classificationId}`, { headers: bearer(token) });
+    });
+  }
+});

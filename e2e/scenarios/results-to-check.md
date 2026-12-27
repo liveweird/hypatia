@@ -94,3 +94,20 @@ Classifications of its own are set on `orders.id` and `orders.customer_id` of th
 4. They press **Mark it too**.
    - *Expected*: "Result marked"; the card is gone and the keyboard is on the page; the column carries the classification, and
      its history names it by its key.
+
+## Scenario: a decision that applies again while its clearing is being confirmed is kept
+
+`orders.customer_id` carries a classification of the journey's own. Through the API the administrator says, with a reason, that
+`order_totals.customer_id` does not need it, and then marks that column with it after all.
+
+1. The administrator opens **Results to check** under **No longer applies**, narrowed to that classification and the seeded
+   database, and presses **Clear the decision**.
+   - *Expected*: a dialog "Clear the decision?".
+2. While it is open a colleague (through the API) takes the mark off `order_totals.customer_id`. The administrator confirms.
+   - *Expected*: the request says to remove only a decision that still says nothing and answers `409`; the dialog says that the
+     decision applies again and was kept, and **Clear the decision** is disabled; the list is read again and has no row, and the
+     dialog still says what it was asked about.
+3. The administrator presses **Cancel**.
+   - *Expected*: the list has the keyboard.
+4. They choose **Decided**.
+   - *Expected*: the row, with the reason.

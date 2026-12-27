@@ -167,7 +167,10 @@ its note, who decided and when. **Every decision that can be told is in exactly 
 decisions that the rule does not find as decided (`catalog/LineageSilentDecisions.kt`), so the rule is still said once. A silent row says
 why in `silentBecause`, the first of `COLUMN_REMOVED`, `NO_FLOW`, `RESULT_MARKED` and `SOURCE_UNMARKED` that holds, worked out for the
 rows of a page alone; it explains and decides nothing, and a change of the rule has to be followed there. Clearing a silent decision is
-taking it back: the same request, history line and audit event. Neither list holds a decision about anything in a damaged database or of
+taking it back: the same request, history line and audit event, with `onlySilent=true`, so that a decision that has come to apply again
+since the person saw it is not lost: it is judged by the rule once more, under the locks of deciding, and is `409`
+`lineage-decision-applies` and stays. One that is silent for another reason by then is cleared, and one that is gone is `404`. Without
+the parameter a decision is taken back whatever it says. Neither list holds a decision about anything in a damaged database or of
 a damaged classification, or whose source left the catalog with its database. The list is paged, narrowed by
 `classification` and by the result's `databaseId`, and ordered by classification (the registry's order), result path and source. At most
 two reads run at once (`429`) and each statement has 5 s: past that the answer is a `400` that asks for a narrower question, which a
@@ -283,11 +286,13 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
 - **Reopening** (`POST /api/v1/suggestions/{id}/reopen`, `reopenSuggestion` in `SuggestionTakeBack.kt`): any signed-in person makes a
   REJECTED suggestion wait again, also one somebody else rejected and one of a revoked key. It is the same row: id, content, first date
   and base stay; status goes back to PENDING and who rejected it, when and why are cleared (the audit log keeps who rejected and who
-  reopened, never the reason). Nothing in the catalog changes and no history is written. The answers, each before the next: `403` for a
-  service account, before anything is read; `404` (no such suggestion, or its asset is DELETED); `409`
-  `suggestion-not-rejected`; `409` `suggestion-end-gone` (the other end of a link has left the catalog); `409`
-  `suggestion-fact-waiting` (the same key has another suggestion waiting about the same fact: decide that one first). Its condition is
-  then judged like any waiting row's: `CHANGED_SINCE` when the catalog changed since it was made, `ASSET_REMOVED`, `ALREADY_SO`,
+  reopened, never the reason). Nothing in the catalog changes and no history is written. **The request names `decidedAt`**, the time of
+  the rejection as the person saw it in the list: a row that somebody else reopened and rejected again since is another decision, with a
+  reason they have not read, so it is not taken back. The answers, each before the next: `400` for a body without a `decidedAt`; `403`
+  for a service account, before anything is read; `404` (no such suggestion, or its asset is DELETED); `409`
+  `suggestion-not-rejected`; `409` `suggestion-decided-again` (the rejection is not the one that was seen; the answer says neither who
+  nor why); `409` `suggestion-end-gone` (the other end of a link has left the catalog); `409` `suggestion-fact-waiting` (the same key
+  has another suggestion waiting about the same fact: decide that one first). Its condition is then judged like any waiting row's: `CHANGED_SINCE` when the catalog changed since it was made, `ASSET_REMOVED`, `ALREADY_SO`,
   `CLASSIFICATION_GONE` and `OWNER_GONE` for what left (none of these stops the reopening; such a row can be rejected again), and
   `REJECTED_BEFORE` while another rejection of the same content stands. The mail goes by the first date, which a reopen keeps,
   so the row is news only to a person who has had no mail since it was first made (or has turned the mail off and on again). It is not

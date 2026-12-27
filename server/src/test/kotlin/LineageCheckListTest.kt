@@ -439,6 +439,72 @@ class LineageCheckListTest {
         assertContains(admin.assetEvents(result).map { it.type }, AssetEventType.EXEMPTION_REMOVED)
     }
 
+    private suspend fun HttpClient.clearSilent(id: UInt, onlySilent: String = "true") =
+        delete("/api/v1/lineage/exemptions/$id?onlySilent=$onlySilent")
+
+    @Test
+    fun `with onlySilent a decision that says nothing is taken back, also for another reason than it was seen with`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val shop = admin.shop()
+        val person = person()
+        val result = shop.first.id("s.r1.y")
+        val decided = person.exempt(shop.a, result, shop.root)
+        // Seen as silent because the result is marked; by the time it is cleared the source has lost the mark instead.
+        admin.mark(shop.first.asset("s.r1.y"), shop.root)
+        admin.mark(shop.source.asset(""))
+        admin.mark(shop.first.asset("s.r1.y"))
+        assertEquals(mapOf<UInt?, LineageSilence?>(decided.id to LineageSilence.SOURCE_UNMARKED), person.silent(shop.root))
+
+        withAuditCapture { capture ->
+            val cleared = person.clearSilent(decided.id)
+
+            assertEquals(HttpStatusCode.NoContent, cleared.status, cleared.bodyAsText())
+            assertNotNull(
+                capture.awaitEvent {
+                    it.message == "lineage_exemption.deleted" && it.hasKeyValue("exemptionId", decided.id.toLong())
+                },
+            )
+        }
+
+        person.assertLists("classification=${shop.root.key}&state=SILENT", emptyList())
+        assertContains(admin.assetEvents(result).map { it.type }, AssetEventType.EXEMPTION_REMOVED)
+        // Gone is gone, not a decision that applies.
+        assertEquals(HttpStatusCode.NotFound, person.clearSilent(decided.id).status)
+    }
+
+    @Test
+    fun `with onlySilent a decision that applies again is refused and stays, and without it is taken back`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val shop = admin.shop()
+        val person = person()
+        val result = shop.first.id("s.r1.y")
+        val decided = person.exempt(shop.a, result, shop.root)
+        admin.mark(shop.first.asset("s.r1.y"), shop.root)
+        admin.mark(shop.first.asset("s.r1.y"))
+        val history = admin.assetEvents(result)
+        val exempt = "classification=${shop.root.key}&state=EXEMPT"
+        val row = listOf(Row(shop.root.id, shop.a, result))
+
+        withAuditCapture { capture ->
+            val refused = person.clearSilent(decided.id)
+
+            assertEquals(HttpStatusCode.Conflict, refused.status, refused.bodyAsText())
+            assertEquals("urn:hypatia:lineage-decision-applies", refused.body<ProblemDetail>().type)
+            for (value in listOf("yes", "TRUE", "1")) {
+                assertEquals(HttpStatusCode.BadRequest, person.clearSilent(decided.id, value).status, value)
+            }
+            assertTrue(capture.events.none { it.message.startsWith("lineage_exemption.") })
+        }
+        assertEquals(history, admin.assetEvents(result))
+        person.assertLists(exempt, row)
+
+        val takenBack = person.delete("/api/v1/lineage/exemptions/${decided.id}")
+        assertEquals(HttpStatusCode.NoContent, takenBack.status, takenBack.bodyAsText())
+        person.assertLists(exempt, emptyList())
+    }
+
     @Test
     fun `a damaged database and a damaged classification are left out of the rows and of the total`() = testApplication {
         usePostgresTestcontainer()

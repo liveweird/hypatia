@@ -114,9 +114,19 @@ export function approveSuggestion(id: number, body: Partial<SuggestionApproveOne
   return voidRequest(`/api/v1/suggestions/${id}/approve`, { method: "POST", body: JSON.stringify(body) });
 }
 
-/** Makes a rejected suggestion wait again, under its id; who rejected it and why are not kept. */
-export function reopenSuggestion(id: number): Promise<void> {
-  return voidRequest(`/api/v1/suggestions/${id}/reopen`, { method: "POST" });
+/** A suggestion that says when it was decided, as every decided one does. */
+export type DecidedSuggestion = Suggestion & { decidedAt: number };
+
+export function hasDecisionTime(suggestion: Suggestion): suggestion is DecidedSuggestion {
+  return suggestion.decidedAt !== null;
+}
+
+/**
+ * Makes a rejected suggestion wait again, under its id; who rejected it and why are not kept. `decidedAt` is the rejection as the
+ * person saw it: a suggestion that was reopened and rejected again since is a `409` and stays rejected.
+ */
+export function reopenSuggestion(id: number, decidedAt: number): Promise<void> {
+  return voidRequest(`/api/v1/suggestions/${id}/reopen`, { method: "POST", body: JSON.stringify({ decidedAt }) });
 }
 
 /**

@@ -8,7 +8,10 @@ import { useDeleteConfirm } from "./useDeleteConfirm";
 
 type NewExemption = components["schemas"]["LineageExemptionRequest"];
 
-/** A decision to take back: its id, and the classification it is about. `silent`: it says nothing now, so taking it back clears it. */
+/**
+ * A decision to take back: its id, and the classification it is about. `silent`: it said nothing when it was shown, so taking it
+ * back clears it, and only while it still says nothing.
+ */
 type Taken = { id: number; classificationId: number; silent?: boolean };
 
 /**
@@ -46,7 +49,7 @@ export function useTakeBackLineageExemption(onDone: (taken: Taken) => void, onFa
   return useDeleteConfirm<Taken>({
     mutationFn: async (taken) => {
       try {
-        await deleteLineageExemption(taken.id);
+        await deleteLineageExemption(taken.id, taken.silent);
       } catch (error) {
         onFailure(error, taken);
         await invalidateAfterRefusal(queryClient, error);

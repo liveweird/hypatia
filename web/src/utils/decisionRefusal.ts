@@ -10,7 +10,8 @@ import { saveErrorMessage } from "./saveError";
 const REFUSALS = {
   mark: { notFound: "lineage.checks.markGone" },
   exempt: { notFound: "lineage.checks.exemptGone", conflict: "lineage.checks.exemptStale", invalid: "lineage.checks.exemptInvalid" },
-  takeBack: { notFound: "lineage.checks.takeBackGone" },
+  // Only clearing is refused with a conflict: the server is told to delete only what still says nothing.
+  takeBack: { notFound: "lineage.checks.takeBackGone", conflict: "lineage.checks.clearStale" },
 } satisfies Record<string, { notFound: ParseKeys; conflict?: ParseKeys; invalid?: ParseKeys }>;
 
 export type Decided = keyof typeof REFUSALS;

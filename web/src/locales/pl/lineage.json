@@ -311,6 +311,7 @@
     "exemptStale": "Tak już nie jest: ktoś już o tym zdecydował albo nie ma tu nic do sprawdzenia.",
     "exemptInvalid": "Albo tej klasyfikacji już nie ma, albo powód zawiera znaki, których nie można zapisać.",
     "takeBackGone": "Tak już nie jest: tej decyzji już nie ma.",
+    "clearStale": "Decyzja znów jest aktualna, więc została zachowana. Aby mimo to ją usunąć, cofnij ją na liście „Z decyzją”.",
     "failureTitle": "Nie zapisano dla {{to}}",
     "wholeCatalog": "Wszystkie wyniki w katalogu do sprawdzenia dla klasyfikacji {{name}}",
     "bulk": {

@@ -374,6 +374,7 @@
     "failedTitle": "Nie udało się ponownie otworzyć propozycji",
     "error": {
       "notRejected": "Ktoś już ponownie otworzył tę propozycję.",
+      "decidedAgain": "Ktoś w międzyczasie ponownie otworzył tę propozycję i znów ją odrzucił. Zamknij to okno i najpierw sprawdź nowsze odrzucenie.",
       "endGone": "Drugiego końca tego powiązania nie ma już w katalogu, więc propozycja nie może znów czekać na decyzję.",
       "factWaiting": "Ten sam klucz ma już inną propozycję w tej samej sprawie, która czeka na decyzję. Najpierw zdecyduj o niej."
     }

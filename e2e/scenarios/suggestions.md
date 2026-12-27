@@ -4,7 +4,7 @@
 - **Actors**: the seed administrator, write-scope and trusted-scope integration keys (always more than one in the second journey),
   and in the fourth journey a throwaway regular user; the owner journey has three owners of its own (`e2e-sug-own-…`, deleted in `finally`)
 - **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-suggest-…`, `e2e-suggest-no-…`,
-  `e2e-suggest-edit-…`, `e2e-suggest-user-…`, `e2e-suggest-all-…`, `e2e-suggest-trusted-…`, `e2e-suggest-badge-…`, `e2e-suggest-owner-…`, `e2e-suggest-back-…`, each from a source schema of its own; `e2e-suggest-doc-…`
+  `e2e-suggest-edit-…`, `e2e-suggest-user-…`, `e2e-suggest-all-…`, `e2e-suggest-trusted-…`, `e2e-suggest-badge-…`, `e2e-suggest-owner-…`, `e2e-suggest-back-…`, `e2e-suggest-again-…`, each from a source schema of its own; `e2e-suggest-doc-…`
   for the import, which has no source), the keys (revoked in `finally`), in the first journey one classification of its own
   (`e2e-sug-…`, deleted after its database) and in the fourth the regular user (deleted in `finally`). The Suggestions page and the
   badge of the navigation are workspace-wide and other files keep suggestions of their own, so every journey narrows the page to
@@ -172,6 +172,19 @@
    reloads the page.
    - *Expected*: `withdrawn: 1` and `pending: 1`; then `withdrawn: 0` with the id in `notWaiting`; the list has the row of
      `products.name` only.
+
+## Scenario: a suggestion rejected again while its reopening is being confirmed stays rejected, with the newer reason
+
+1. A write key proposes a description for `products.name` and the administrator rejects it through the API, with a reason.
+   - *Expected*: one suggestion, rejected.
+2. The administrator opens Suggestions narrowed to the database, shows "Rejected" and presses "Reopen" on the row.
+   - *Expected*: the dialog "Reopen this suggestion?".
+3. While it is open a colleague (through the API) reopens the suggestion and rejects it again, with another reason. The
+   administrator confirms.
+   - *Expected*: the request names the time of the rejection that was on the screen and answers `409`; the dialog says that
+     somebody reopened it and rejected it again meanwhile, and "Reopen" is disabled.
+4. The administrator presses "Cancel".
+   - *Expected*: the row is still on the rejected list and shows the newer reason; the API says the same.
 
 ## Not covered here (and why)
 

@@ -352,7 +352,7 @@ export default function Suggestions() {
         confirmColor="hypatia"
         onConfirm={reopen.confirmDelete}
         loading={reopen.mutation.isPending}
-        // A suggestion that is gone, or waits already, cannot be reopened by a second press.
+        // A suggestion that is gone, waits already or was rejected again cannot be reopened by a second press.
         confirmDisabled={reopenIsOver(reopen.mutation.error)}
         error={
           reopen.mutation.isError

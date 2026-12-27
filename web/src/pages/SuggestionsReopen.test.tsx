@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { act, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
 import Suggestions from "./Suggestions";
 import type { Suggestion } from "../api/suggestions";
 import { page } from "../test/assetFixtures";
@@ -14,11 +15,12 @@ vi.mock("../utils/toast", () => ({ showSuccessToast: vi.fn() }));
 
 // Reopening a rejected suggestion: the only thing that can be done with one that was decided.
 
+const DECIDED_AT = Date.now() - 60_000;
 const rejected = suggestion({
   id: 5,
   status: "REJECTED",
   decidedByName: "Ada",
-  decidedAt: Date.now() - 1000,
+  decidedAt: DECIDED_AT,
   reason: "Wrong table",
 });
 const NAME = "Reopen: Set the description, customers.email";
@@ -115,14 +117,48 @@ describe("Suggestions page: reopening", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Reopen" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(showSuccessToast).toHaveBeenCalledWith("Suggestion reopened");
-    expect(posts(fetchMock).map(([url]) => url)).toEqual(["/api/v1/suggestions/5/reopen"]);
+    expect(posts(fetchMock).map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([
+      ["/api/v1/suggestions/5/reopen", { decidedAt: DECIDED_AT }],
+    ]);
     expect(listReads(fetchMock)).toBeGreaterThan(reads);
     expect(screen.queryByRole("button", { name: NAME })).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("group", { name: "Suggestions" })).toHaveFocus());
   });
 
+  test("a rejection made since the dialog was opened is kept: what was asked about is sent, and the newer reason is read", async () => {
+    let row = rejected;
+    const newer = { ...rejected, decidedByName: "Bea", decidedAt: DECIDED_AT + 1000, reason: "Still the wrong table" };
+    const fetchMock = mockFetch([
+      {
+        method: "POST",
+        match: "/api/v1/suggestions/5/reopen",
+        respond: () => jsonResponse(409, { status: 409, type: "urn:hypatia:suggestion-decided-again" }),
+      },
+      { match: "/api/v1/suggestions", respond: () => jsonResponse(200, page([row])) },
+      { match: "/api/v1/databases", respond: { status: 200, body: page([database()]) } },
+    ]);
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithProviders(<Suggestions />, { route: "/suggestions?status=REJECTED", queryClient });
+    const dialog = await ask();
+    // The list is read again under the open dialog, and shows the newer rejection.
+    row = newer;
+    await act(() => queryClient.invalidateQueries({ queryKey: ["suggestions"] }));
+    expect(await screen.findByText("Still the wrong table")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Reopen" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("rejected it again meanwhile");
+    expect(within(dialog).getByRole("button", { name: "Reopen" })).toBeDisabled();
+    expect(posts(fetchMock).map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ decidedAt: DECIDED_AT }]);
+  });
+
   test.each([
     [409, "urn:hypatia:suggestion-not-rejected", "Somebody has reopened this suggestion already.", true],
+    [
+      409,
+      "urn:hypatia:suggestion-decided-again",
+      "Somebody has reopened this suggestion and rejected it again meanwhile. Close this and look at the newer rejection first.",
+      true,
+    ],
     [
       409,
       "urn:hypatia:suggestion-end-gone",

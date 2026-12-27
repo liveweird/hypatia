@@ -873,6 +873,9 @@ export interface paths {
          * Take a decision back
          * @description Any authenticated user; it is deleted for good, the pair is to check again if it still would be, and an
          *     `EXEMPTION_REMOVED` line stays in the history of the result. There is no update: remove it and add it again.
+         *     With `onlySilent=true`, for clearing a decision that was seen as saying nothing (`state=SILENT` of the results to
+         *     check), it is deleted only while it still says nothing: a decision that applies again is `409` and stays. One that
+         *     says nothing for another reason than before is deleted. A decision that is gone is `404`, never `409`.
          */
         delete: operations["deleteLineageExemption"];
         options?: never;
@@ -1257,11 +1260,15 @@ export interface paths {
          *     against are unchanged, so its condition is judged as for any waiting suggestion (`CHANGED_SINCE` when the catalog
          *     changed since, `REJECTED_BEFORE` while another rejection of the same content stands). Who rejected it, when and why
          *     are not kept. Nothing in the catalog changes and no history is written. Only a rejected suggestion can be reopened:
-         *     an approved one is undone by editing the asset. There is no request body. Success is `204`.
+         *     an approved one is undone by editing the asset. The body names the `decidedAt` of the rejection as the person saw it,
+         *     so that a suggestion that was reopened and rejected again since, perhaps with another reason, stays rejected. Success
+         *     is `204`.
          *
-         *     **The order of the answers**, each before the next: `403` for a service account; `404` (no such suggestion, or one
-         *     about an asset that is DELETED); `409` not rejected (waiting again, approved or closed); `409` the other end of a link
-         *     has left the catalog; `409` the same key has another suggestion waiting about the same fact.
+         *     **The order of the answers**, each before the next: `400` for a request wrong on its face (no body, or no whole number
+         *     `decidedAt`); `403` for a service account; `404` (no such suggestion, or one about an asset that is DELETED); `409`
+         *     not rejected (waiting again, approved or closed); `409` rejected again since (`decidedAt` is not the rejection's);
+         *     `409` the other end of a link has left the catalog; `409` the same key has another suggestion waiting about the same
+         *     fact.
          */
         post: operations["reopenSuggestion"];
         delete?: never;
@@ -3453,6 +3460,13 @@ export interface components {
         };
         SuggestionApproveRequest: {
             ids: number[];
+        };
+        SuggestionReopenRequest: {
+            /**
+             * Format: int64
+             * @description The `decidedAt` of the rejection as the person saw it in the list: `409` when the suggestion was reopened and rejected again since.
+             */
+            decidedAt: number;
         };
         /** @description Every field is optional; an empty object approves the suggestion as it is. */
         SuggestionApproveOneRequest: {
@@ -5649,7 +5663,10 @@ export interface operations {
     };
     deleteLineageExemption: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Take the decision back only while it says nothing now. */
+                onlySilent?: boolean;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ResourceId"];
@@ -5668,6 +5685,18 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            /**
+             * @description Only with `onlySilent=true`: the decision applies again, so nothing changed. The problem `type` is
+             *     `urn:hypatia:lineage-decision-applies`.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -6136,7 +6165,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestionReopenRequest"];
+            };
+        };
         responses: {
             /** @description Waiting again */
             204: {
@@ -6151,8 +6184,9 @@ export interface operations {
             404: components["responses"]["NotFound"];
             /**
              * @description The suggestion cannot wait again; nothing changed. The problem `type` is one of
-             *     `urn:hypatia:suggestion-not-rejected`, `urn:hypatia:suggestion-end-gone` (the other end of a link has left the
-             *     catalog) or `urn:hypatia:suggestion-fact-waiting` (the key has another suggestion waiting about the same fact:
+             *     `urn:hypatia:suggestion-not-rejected`, `urn:hypatia:suggestion-decided-again` (reopened and rejected again since
+             *     the `decidedAt` that was sent; read the list again), `urn:hypatia:suggestion-end-gone` (the other end of a link has
+             *     left the catalog) or `urn:hypatia:suggestion-fact-waiting` (the key has another suggestion waiting about the same fact:
              *     decide that one first).
              */
             409: {
