@@ -2,6 +2,7 @@
   "title": "Lineage",
   "description": "Where data comes from and where it goes. Data flows from left to right: from a source to what is derived from it.",
   "loadFailed": "The lineage could not be loaded",
+  "busy": "Too many pictures of the lineage are being read right now. Try again in a moment.",
   "legend": "A line points in the direction the data flows. ×n on a line: that many column links are behind it.",
   "filtersIgnored": "While a table is in focus, the database filter does not apply.",
   "focus": {

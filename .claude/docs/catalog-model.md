@@ -82,7 +82,8 @@ and the kept tables stay joined to the focus.
 The counts of a table (other tables it is derived from and feeds) and of a column (columns) are of the whole catalog, not of the answer.
 Bounded: 500 tables (`total`, `truncated`), 2,000 flows, 5,000 links with their facts. Links come pair by pair, those of the focus
 first, so whole pairs come first and the last one kept may be partial (then `linksTruncated`). Left out: the other link kinds, inactive links, links into a damaged database, notes (`GET /api/v1/links/{id}`) and
-everything that only waits as a suggestion. What it costs is in `persistence.md` "A damaged row".
+everything that only waits as a suggestion. What it costs, and how many are read at once before a request waits and is then
+refused (`429`), is in `persistence.md` "A damaged row".
 
 The answer also says, about its tables and listed columns and as confirmed only, who answers for them and how they are classified.
 `owners`: each owner in effect with its tables (a table's own, else its schema's, else its database's; a table under none is in no

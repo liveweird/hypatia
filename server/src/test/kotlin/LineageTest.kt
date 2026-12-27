@@ -9,6 +9,8 @@ import ch.nokillswit.catalog.LineageLimits
 import ch.nokillswit.catalog.LineageResponse
 import ch.nokillswit.catalog.LineageSelection
 import ch.nokillswit.catalog.LineageService
+import ch.nokillswit.catalog.LineageSlots
+import ch.nokillswit.catalog.LineageSlotsKey
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkTransformation
@@ -30,7 +32,9 @@ import io.ktor.client.request.get
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
@@ -39,6 +43,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 
 /** A flow as the tests state it, by the names of its tables: how many links between the tables, and between their columns. */
 private data class Flow(val from: String, val to: String, val tableLinks: Int = 0, val columnLinks: Int = 0)
@@ -130,6 +135,23 @@ class LineageTest {
 
     /** The columns of a table by name, each with how many columns it is derived from and how many it feeds. */
     private fun LineageResponse.columns(id: UInt) = table(id).columns.map { Triple(it.name, it.derivedFrom, it.feeds) }
+
+    // --- Slots -----------------------------------------------------------------------------------------------------------------
+
+    @Test
+    fun `a read beyond those that may run is refused with a problem, after the parameters are judged`() = testApplication {
+        configureApp()
+        application { attributes.put(LineageSlotsKey, LineageSlots(total = 0, patience = Duration.ZERO)) }
+        startApplication()
+        val client = admin()
+        val refused = client.lineageResponse()
+        assertEquals(HttpStatusCode.TooManyRequests, refused.status, refused.bodyAsText())
+        assertEquals(ContentType.Application.ProblemJson, refused.contentType()?.withoutParameters())
+        assertTrue("Too many pictures of the lineage are being read" in refused.bodyAsText(), refused.bodyAsText())
+        // Judged before a slot is asked for; what the read itself would say comes after it.
+        assertEquals(HttpStatusCode.BadRequest, client.lineageResponse("upstream" to "x").status)
+        assertEquals(HttpStatusCode.TooManyRequests, client.lineageResponse("focusId" to 999_999_999).status)
+    }
 
     // --- The overview ----------------------------------------------------------------------------------------------------------
 

@@ -154,8 +154,12 @@ A closed vocabulary without a CHECK can be overwritten past the application, wit
   (`-Xmx256m`), 5,000 column links between two databases of 250 tables and an in-process client: **one answer at the cap 63 to 66 MiB
   at its highest** (43 to 58 at rest; 59 to 64 for the same answer without any classification), 8 at once 143 to 152 (143 to 170
   without), 12 at once 219 to 233, and 16 ran out of memory, as they did without any classification. The cap was 50,000: one answer
-  81 MiB, 8 at once 168 to 228, and 12 ran out of memory. **Nothing bounds how many lineage reads run at once**, so 16 of the largest
-  end the server, with or without classifications. The statement also left joins `lineage_exemptions` by its unique
+  81 MiB, 8 at once 168 to 228, and 12 ran out of memory. **So at most 4 lineage reads run at once, 2 of them for one account**
+  (`catalog/LineageSlots.kt`; `LineageSlotsTest`, `LineageTest`): half of the 8 measured here (4 were not measured on their own), and
+  16 of the pool's 20 connections stay free. A request that finds no slot waits up to 5 s before it reads anything, so while it waits
+  it holds no connection and nothing of an answer, and is then `429`; the slot is held until the answer, its JSON included, is handed
+  over. The paths, the list of results to check and the query language have bounds of their own, and what all of them hold together at
+  once is not measured. The statement also left joins `lineage_exemptions` by its unique
   index (V24). Measured, before that join and before the classifications were named, as the statement alone through r2dbc-postgresql, ten runs each, with 200,000
   columns in 20,000 tables and 200,000 column links, PostgreSQL 18 on a busy developer's machine: **5,000 links 0.14 to 0.5 s**, 100 or
   500 links 20 to 200 ms, with between 3 and 720,000 classification marks and with none or half of the links to check. A generic plan

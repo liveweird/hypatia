@@ -277,6 +277,7 @@ function LineageAlerts({
   focused,
   opened,
   onClearFocus,
+  onRetry,
 }: {
   model: LineageModel | null;
   error: Error | null;
@@ -284,9 +285,11 @@ function LineageAlerts({
   /** How many tables of the picture were opened one by one. */
   opened: number;
   onClearFocus: () => void;
+  onRetry: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const status = error instanceof ApiError ? error.status : undefined;
+  const busy = status === 429;
   const focusError = focused && (status === 404 || status === 400);
   const data = model?.lineage;
   // Under a focus the database filter does not apply and a table is in focus already: what helps there is fewer steps.
@@ -296,7 +299,17 @@ function LineageAlerts({
   const helps = (advice: string) => (under && opened > 0 ? `${advice} ${t("lineage.more.alsoHide")}` : advice);
   return (
     <>
-      {error && (
+      {busy && (
+        <Alert color="orange" variant="light" title={t("lineage.loadFailed")}>
+          <Stack gap="xs" align="flex-start">
+            <Text size="sm">{t("lineage.busy")}</Text>
+            <Button size="xs" variant="default" onClick={onRetry}>
+              {t("lineage.paths.retry")}
+            </Button>
+          </Stack>
+        </Alert>
+      )}
+      {error && !busy && (
         <Alert color="red" variant="light" title={t(focusError && status === 404 ? "lineage.focus.goneTitle" : "lineage.loadFailed")}>
           {focusError ? (
             <Stack gap="xs" align="flex-start">
@@ -805,6 +818,10 @@ export default function Lineage() {
             focused={focusId !== undefined}
             opened={openedTables}
             onClearFocus={clearFocus}
+            onRetry={() => {
+              keep();
+              void lineage.refetch();
+            }}
           />
           <PathStatus
             model={model}

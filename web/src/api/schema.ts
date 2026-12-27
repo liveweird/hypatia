@@ -714,6 +714,8 @@ export interface paths {
          *     those to check (`toCheck`) and those a person has said rightly lack it (`exempt`,
          *     `POST /api/v1/lineage/exemptions`); at most 20,000 marks and 20,000 such pairs (`classificationsTruncated`).
          *     A note is not here: `GET /api/v1/links/{id}`.
+         *     At most 4 of these answers are read at once, and 2 for one account; a request beyond that waits up to 5
+         *     seconds for its turn and is then `429`.
          */
         get: operations["getLineage"];
         put?: never;
@@ -4036,7 +4038,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["ProblemDetail"];
             };
         };
-        /** @description Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on /login), or too many imports, catalog queries, path searches or reads of the results to check are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted. */
+        /** @description Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on /login), or too many imports, catalog queries, path searches, reads of the results to check or pictures of the lineage are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted. */
         TooManyRequests: {
             headers: {
                 [name: string]: unknown;
@@ -5407,6 +5409,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalServerError"];
         };
     };

@@ -2,6 +2,7 @@
   "title": "Pochodzenie",
   "description": "Skąd dane pochodzą i dokąd trafiają. Dane płyną od lewej do prawej: od źródła do tego, co z niego powstaje.",
   "loadFailed": "Nie udało się wczytać pochodzenia",
+  "busy": "W tej chwili wczytywanych jest zbyt wiele rysunków pochodzenia. Spróbuj ponownie za chwilę.",
   "legend": "Linia wskazuje kierunek przepływu danych. ×n na linii: tyle powiązań kolumn za nią stoi.",
   "filtersIgnored": "Gdy tabela ma fokus, filtr bazy danych nie działa.",
   "focus": {

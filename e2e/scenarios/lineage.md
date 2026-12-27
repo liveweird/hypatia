@@ -171,3 +171,8 @@ A classification of its own is set on `orders.customer_id`, and the administrato
    - *Expected*: the copied address says the focus, both numbers of steps and both lists, each id in the order of opening.
 8. They press the chip's **Hide everything opened one by one**.
    - *Expected*: three boxes, neither list in the address, and the keyboard on the controls above the picture.
+
+## Not covered here (and why)
+
+- **A server too busy to draw** (`429`): a journey cannot fill the slots without flooding the shared stack. The bound and the wait are
+  in `LineageSlotsTest` and `LineageTest` (server), the alert and "Try again" in `Lineage.test.tsx`.

@@ -2472,3 +2472,31 @@ describe("the two views of the Lineage screen", () => {
     await waitFor(() => expect(above).toHaveFocus());
   });
 });
+
+describe("a server too busy to draw the lineage", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("a busy server is told, and asked again on request", async () => {
+    const user = userEvent.setup();
+    let calls = 0;
+    const fetchMock = setup([
+      { match: "/api/v1/lineage", respond: (url) => (calls++ === 0 ? jsonResponse(429, {}) : answering(shopLineage())(url)) },
+    ]);
+    renderPage("/lineage?focusId=1");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The lineage could not be loaded");
+    expect(alert).toHaveTextContent("Too many pictures of the lineage are being read right now. Try again in a moment.");
+    expect(alert).not.toHaveTextContent("429");
+    expect(lineageCalls(fetchMock)).toHaveLength(1);
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+    await drawn();
+    expect(lineageCalls(fetchMock)).toHaveLength(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => expect(controls()).toHaveFocus());
+  });
+});

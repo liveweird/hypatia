@@ -1,5 +1,6 @@
 package ch.nokillswit.catalog
 
+import ch.nokillswit.authz.caller
 import ch.nokillswit.infra.paging.optionalEnum
 import ch.nokillswit.infra.paging.optionalString
 import ch.nokillswit.infra.paging.repeatedValues
@@ -26,11 +27,14 @@ fun Application.configureLineageRoutes() {
     val lineage = attributes[LineageServiceKey]
     // Read at the first request, so that a test can put a service with small bounds in its place.
     val paths by lazy { attributes[LineagePathServiceKey] }
+    val slots by lazy { attributes[LineageSlotsKey] }
 
     routing {
         authenticate {
             get<LineageResource> {
-                call.respond(lineage.lineage(call.request.queryParameters.lineageSelection()))
+                // The parameters are judged before a slot is asked for. The slot covers the JSON too: it is on the same heap.
+                val selection = call.request.queryParameters.lineageSelection()
+                slots.withSlot(call.caller().userId) { call.respond(lineage.lineage(selection)) }
             }
             get<LineagePathsResource> {
                 val params = call.request.queryParameters

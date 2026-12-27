@@ -25,6 +25,8 @@ import ch.nokillswit.catalog.LineagePathService
 import ch.nokillswit.catalog.LineagePathServiceKey
 import ch.nokillswit.catalog.LineageService
 import ch.nokillswit.catalog.LineageServiceKey
+import ch.nokillswit.catalog.LineageSlots
+import ch.nokillswit.catalog.LineageSlotsKey
 import ch.nokillswit.catalog.LinkService
 import ch.nokillswit.catalog.LinkServiceKey
 import ch.nokillswit.catalog.ToadieReferenceService
@@ -350,6 +352,7 @@ private fun Application.publishCatalog(database: R2dbcDatabase) {
     val lineage = LineageService(database)
     attributes.put(LineageServiceKey, lineage)
     attributes.put(LineagePathServiceKey, LineagePathService(database, lineage))
+    attributes.put(LineageSlotsKey, LineageSlots())
     attributes.put(SuggestionServiceKey, SuggestionService(database))
     attributes.put(SyncServiceKey, sync)
 }
