@@ -41,8 +41,8 @@ sync/              schema imports: SyncService (runs, permits, the turn, timeout
 query/             the query language: lexer, parser, AST, binder, SQL compiler, vocabulary, suggestions,
                    QueryService (read-only run under a budget), saved queries
 integration/       the machine API: MCP over HTTP at /integration/mcp, integration-client keys (admin routes under
-                   /api/v1/integration-clients), per-client limits, body scan, the read and write tools and McpSchemas
-                   (the builders of their JSON schemas)
+                   /api/v1/integration-clients), per-client limits, body scan, the read and write tools, KeyCatalog
+                   (their only way to the catalog) and McpSchemas (the builders of their JSON schemas)
 telemetry/         the process's own vital signs (observability.md "Telemetry"): the sampler (TelemetrySampler, configureTelemetry),
                    its collectors (JvmProbe, CgroupProbe, LatencyCollector, PressureCollector, StorageCollectors/HeavyCollectors),
                    the store (TelemetryStore, the V19 tables, retention) and the ADMIN read API (TelemetryRoutes, TelemetryReads,

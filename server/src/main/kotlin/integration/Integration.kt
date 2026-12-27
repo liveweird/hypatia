@@ -28,7 +28,7 @@ fun Application.configureIntegration() {
         return
     }
     val clients = attributes[IntegrationClientServiceKey]
-    val services = integrationServices()
+    val catalogs = KeyCatalog.Source(this)
     // The admission-permit count is a test seam only (never set in application.yaml): zero permits prove admission runs AFTER
     // authentication. Honoured in development mode only and never negative, so production keeps the fixed bound.
     val limits = environment.config.propertyOrNull("integration.admissionPermits")?.getString()?.toInt()
@@ -48,7 +48,7 @@ fun Application.configureIntegration() {
                 post {
                     val principal = call.authenticateIntegration(clients, limits) ?: return@post
                     withAdmission(limits) {
-                        call.respondIntegrationMcp(principal, limits, services)
+                        call.respondIntegrationMcp(principal, limits, catalogs)
                     }
                 }
             }

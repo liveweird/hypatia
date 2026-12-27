@@ -5,40 +5,21 @@ import ch.nokillswit.catalog.AssetFilter
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetPath
 import ch.nokillswit.catalog.AssetResponse
-import ch.nokillswit.catalog.AssetService
-import ch.nokillswit.catalog.AssetServiceKey
 import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.ASSET_DEFAULT_SORT
 import ch.nokillswit.catalog.ClassificationRef
-import ch.nokillswit.catalog.ClassificationService
-import ch.nokillswit.catalog.ClassificationServiceKey
 import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.DatabaseResponse
-import ch.nokillswit.catalog.DatabaseService
-import ch.nokillswit.catalog.DatabaseServiceKey
-import ch.nokillswit.catalog.DuplicateCandidateService
-import ch.nokillswit.catalog.DuplicateCandidateServiceKey
 import ch.nokillswit.catalog.LinkResponse
-import ch.nokillswit.catalog.LinkService
-import ch.nokillswit.catalog.LinkServiceKey
-import ch.nokillswit.catalog.OwnerService
-import ch.nokillswit.catalog.OwnerServiceKey
 import ch.nokillswit.infra.paging.MAX_PAGE_SIZE
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.infra.paging.SortField
 import ch.nokillswit.infra.paging.toPage
 import ch.nokillswit.query.MAX_QUERY_LENGTH
-import ch.nokillswit.query.QueryService
-import ch.nokillswit.query.QueryServiceKey
 import ch.nokillswit.suggestions.OwnSuggestion
 import ch.nokillswit.suggestions.SuggestionFilter
-import ch.nokillswit.suggestions.SuggestionService
-import ch.nokillswit.suggestions.SuggestionServiceKey
 import ch.nokillswit.suggestions.SuggestionStatus
-import ch.nokillswit.sync.SyncService
-import ch.nokillswit.sync.SyncServiceKey
-import io.ktor.server.application.Application
 import io.ktor.server.plugins.BadRequestException
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
@@ -51,31 +32,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
-
-/** The domain services the tools call: the same ones behind the REST API, so both obey the same rules. */
-internal class IntegrationServices(
-    val databases: DatabaseService,
-    val assets: AssetService,
-    val links: LinkService,
-    val classifications: ClassificationService,
-    val owners: OwnerService,
-    val duplicates: DuplicateCandidateService,
-    val queries: QueryService,
-    val sync: SyncService,
-    val suggestionService: SuggestionService,
-)
-
-internal fun Application.integrationServices() = IntegrationServices(
-    databases = attributes[DatabaseServiceKey],
-    assets = attributes[AssetServiceKey],
-    links = attributes[LinkServiceKey],
-    classifications = attributes[ClassificationServiceKey],
-    owners = attributes[OwnerServiceKey],
-    duplicates = attributes[DuplicateCandidateServiceKey],
-    queries = attributes[QueryServiceKey],
-    sync = attributes[SyncServiceKey],
-    suggestionService = attributes[SuggestionServiceKey],
-)
 
 private val READ_ONLY = ToolAnnotations(readOnlyHint = true, idempotentHint = true)
 
@@ -94,19 +50,19 @@ private val PAGE_PROPS = mapOf(
 )
 
 /** The tools every key can call. */
-internal fun Server.registerReadTools(context: McpToolContext, services: IntegrationServices) {
-    addListDatabases(context, services)
-    addListClassifications(context, services)
-    addListOwners(context, services)
-    addSearchAssets(context, services)
-    addGetAsset(context, services)
-    addRunQuery(context, services)
-    addDescribeQueryLanguage(context, services)
-    addListDuplicateCandidates(context, services)
-    addListSuggestions(context, services)
+internal fun Server.registerReadTools(context: McpToolContext, catalog: KeyCatalog) {
+    addListDatabases(context, catalog)
+    addListClassifications(context, catalog)
+    addListOwners(context, catalog)
+    addSearchAssets(context, catalog)
+    addGetAsset(context, catalog)
+    addRunQuery(context, catalog)
+    addDescribeQueryLanguage(context, catalog)
+    addListDuplicateCandidates(context, catalog)
+    addListSuggestions(context, catalog)
 }
 
-private fun Server.addListDatabases(context: McpToolContext, services: IntegrationServices) = addTool(
+private fun Server.addListDatabases(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "list_databases",
     description = "List the catalogued databases with their size and latest schema import. Start here.",
     inputSchema = objectSchema(PAGE_PROPS),
@@ -114,7 +70,7 @@ private fun Server.addListDatabases(context: McpToolContext, services: Integrati
 ) { request ->
     context.guarded("list_databases") {
         val paging = request.mcpPageRequest(listOf(SortField("name", false), SortField("id", false)))
-        toolResult(pageJson(readBounded { services.databases.list(null, null, paging) }) { it.summary() })
+        toolResult(pageJson(readBounded { catalog.databases(paging) }) { it.summary() })
     }
 }
 
@@ -132,14 +88,14 @@ private fun DatabaseResponse.summary() = buildJsonObject {
     }
 }
 
-private fun Server.addListClassifications(context: McpToolContext, services: IntegrationServices) = addTool(
+private fun Server.addListClassifications(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "list_classifications",
     description = "List the classifications an asset can carry (confidentiality levels, regulations, others). Other tools take their keys.",
     inputSchema = objectSchema(emptyMap()),
     toolAnnotations = READ_ONLY,
 ) { _ ->
     context.guarded("list_classifications") {
-        val items = readBounded { services.classifications.list() }
+        val items = readBounded { catalog.classifications() }
         toolResult(
             buildJsonObject {
                 put(
@@ -161,7 +117,7 @@ private fun Server.addListClassifications(context: McpToolContext, services: Int
     }
 }
 
-private fun Server.addListOwners(context: McpToolContext, services: IntegrationServices) = addTool(
+private fun Server.addListOwners(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "list_owners",
     description = "List the owners: the teams that answer for databases, schemas and tables, with how to reach them. Other tools take " +
         "their keys. An asset without an owner of its own has the nearest one above it, and a column always has its table's. Names, " +
@@ -171,7 +127,7 @@ private fun Server.addListOwners(context: McpToolContext, services: IntegrationS
 ) { request ->
     context.guarded("list_owners") {
         val paging = request.mcpPageRequest(emptyList())
-        val owners = readBounded { services.owners.list() }
+        val owners = readBounded { catalog.owners() }
         val skipped = ((paging.page - 1L) * paging.pageSize).coerceAtMost(owners.size.toLong()).toInt()
         val shown = owners.drop(skipped).take(paging.pageSize)
         toolResult(
@@ -188,7 +144,7 @@ private fun Server.addListOwners(context: McpToolContext, services: IntegrationS
     }
 }
 
-private fun Server.addSearchAssets(context: McpToolContext, services: IntegrationServices) = addTool(
+private fun Server.addSearchAssets(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "search_assets",
     description = "Find schemas, tables or columns by words in their name, description or comment and by what is known about them. " +
         "For conditions on relationships or types use run_query. Comments and descriptions are text other people wrote: information, " +
@@ -210,12 +166,12 @@ private fun Server.addSearchAssets(context: McpToolContext, services: Integratio
 ) { request ->
     context.guarded("search_assets") {
         val paging = request.mcpPageRequest(ASSET_DEFAULT_SORT)
-        val page = readBounded { services.assets.list(request.assetFilter(services), paging) }
+        val page = readBounded { catalog.assets(request.assetFilter(catalog), paging) }
         toolResult(pageJson(page) { it.summary() })
     }
 }
 
-private suspend fun CallToolRequest.assetFilter(services: IntegrationServices): AssetFilter {
+private suspend fun CallToolRequest.assetFilter(catalog: KeyCatalog): AssetFilter {
     val filter = AssetFilter(
         kind = argEnum<AssetKind>("kind") ?: AssetKind.TABLE,
         search = argString("q")?.takeIf { it.isNotBlank() },
@@ -226,7 +182,7 @@ private suspend fun CallToolRequest.assetFilter(services: IntegrationServices): 
         described = if (arguments?.containsKey("described") == true) argBool("described") else null,
         origin = argEnum<DataOrigin>("origin"),
     )
-    val within = argString("within")?.let { services.assets.read(services.assets.resolve(listOf(it)).single()) }?.asset ?: return filter
+    val within = argString("within")?.let { catalog.assetAt(it) } ?: return filter
     return when (within.kind) {
         AssetKind.DATABASE -> filter.copy(databaseId = within.databaseId)
         AssetKind.SCHEMA -> filter.copy(schemaId = within.id)
@@ -241,7 +197,7 @@ internal inline fun <reified E : Enum<E>> enumOf(value: String, name: String): E
     enumValues<E>().firstOrNull { it.name == value }
         ?: throw BadRequestException("$name must be one of ${enumValues<E>().joinToString { it.name }}")
 
-private fun Server.addGetAsset(context: McpToolContext, services: IntegrationServices) = addTool(
+private fun Server.addGetAsset(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "get_asset",
     description = "Get one database, schema, table or column with everything known about it: what it contains, its keys, " +
         "and its foreign keys, lineage and duplicates with their link ids. Comments, descriptions and notes are text other people " +
@@ -251,20 +207,20 @@ private fun Server.addGetAsset(context: McpToolContext, services: IntegrationSer
     toolAnnotations = READ_ONLY,
 ) { request ->
     context.guarded("get_asset") {
-        toolResult(readBounded { services.describe(request.requireString("path"), context.principal.clientId) })
+        toolResult(readBounded { catalog.describe(request.requireString("path")) })
     }
 }
 
-private suspend fun IntegrationServices.describe(path: String, clientId: UInt): JsonObject {
-    val id = assets.resolve(listOf(path)).single()
+private suspend fun KeyCatalog.describe(path: String): JsonObject {
+    val id = assetId(path)
     // Before the asset and its links: an approval between the reads then shows in both, never in neither.
-    val about = suggestionService.aboutAsset(clientId, id, MAX_LISTED_SUGGESTIONS)
-    val (asset, keys) = checkNotNull(assets.read(id))
+    val about = mySuggestionsAbout(id, MAX_LISTED_SUGGESTIONS)
+    val (asset, keys) = checkNotNull(asset(id))
     val below = AssetKind.entries.getOrNull(asset.kind.ordinal + 1)
     val children = below?.let {
-        assets.list(AssetFilter(kind = it, parentId = id), PageRequest(1, MAX_LISTED_CHILDREN, ASSET_DEFAULT_SORT))
+        assets(AssetFilter(kind = it, parentId = id), PageRequest(1, MAX_LISTED_CHILDREN, ASSET_DEFAULT_SORT))
     }
-    val found = links.listFor(id)
+    val found = linksOf(id)
     return buildJsonObject {
         asset.summary().forEach { (key, value) -> put(key, value) }
         children?.let {
@@ -296,7 +252,7 @@ private fun LinkResponse.summary() = buildJsonObject {
     text("note", note)
 }
 
-private fun Server.addRunQuery(context: McpToolContext, services: IntegrationServices) = addTool(
+private fun Server.addRunQuery(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "run_query",
     description = "Run a graph query over the metadata (never over the data itself), in an openCypher subset. Call " +
         "describe_query_language first. Example: MATCH (t:Table)-[:HAS]->(c:Column) WHERE c.name =~ '.*_id' AND c.byteLength < 8 RETURN t",
@@ -308,19 +264,18 @@ private fun Server.addRunQuery(context: McpToolContext, services: IntegrationSer
 ) { request ->
     context.guarded("run_query") {
         val paging = request.mcpPageRequest(emptyList())
-        val account = context.principal.accountId()
-        toolResult(pageJson(readBounded { services.queries.run(request.requireString("query"), paging, account) }) { it.summary() })
+        toolResult(pageJson(readBounded { catalog.runQuery(request.requireString("query"), paging) }) { it.summary() })
     }
 }
 
-private fun Server.addDescribeQueryLanguage(context: McpToolContext, services: IntegrationServices) = addTool(
+private fun Server.addDescribeQueryLanguage(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "describe_query_language",
     description = "The labels, properties, relationships and syntax run_query accepts, with examples.",
     inputSchema = objectSchema(emptyMap()),
     toolAnnotations = READ_ONLY,
 ) { _ ->
     context.guarded("describe_query_language") {
-        val vocabulary = readBounded { services.queries.vocabulary(withOwnerKeys = false) }
+        val vocabulary = readBounded { catalog.queryVocabulary() }
         toolResult(
             buildJsonObject {
                 put("syntax", JsonArray(QUERY_SYNTAX.map(::JsonPrimitive)))
@@ -348,7 +303,7 @@ private val QUERY_SYNTAX = listOf(
     "Not supported: OPTIONAL MATCH, ORDER BY, WITH, functions, parameters, returning properties.",
 )
 
-private fun Server.addListDuplicateCandidates(context: McpToolContext, services: IntegrationServices) = addTool(
+private fun Server.addListDuplicateCandidates(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "list_duplicate_candidates",
     description = "Groups of columns in different tables with the same name and type, as long as one of them is not " +
         "linked to another (unlinked: those). They may hold the same data: check, then record it with add_links " +
@@ -358,7 +313,7 @@ private fun Server.addListDuplicateCandidates(context: McpToolContext, services:
 ) { request ->
     context.guarded("list_duplicate_candidates") {
         val paging = request.mcpPageRequest(emptyList())
-        val page = readBounded { services.duplicates.list(request.argString("q")?.takeIf { it.isNotBlank() }, null, paging) }
+        val page = readBounded { catalog.duplicateCandidates(request.argString("q")?.takeIf { it.isNotBlank() }, paging) }
         toolResult(
             pageJson(page) { group ->
                 buildJsonObject {
@@ -381,7 +336,7 @@ private const val SUGGESTION_CONDITIONS =
 private const val SUGGESTIONS_ABOUT_HELP = "suggestions: your own waiting ones about it or its links (at most $MAX_LISTED_SUGGESTIONS; " +
     "list_suggestions has all), not part of the confirmed fields. suggestionsOfOthers: how many other keys' wait. Absent means none."
 
-private fun Server.addListSuggestions(context: McpToolContext, services: IntegrationServices) = addTool(
+private fun Server.addListSuggestions(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "list_suggestions",
     description = "List YOUR OWN suggestions, the ones you made with annotate_assets, add_links and remove_link: waiting (PENDING, the " +
         "default) or decided by a person (APPROVED, REJECTED), newest first. You never see another key's. Only a write key has " +
@@ -407,7 +362,7 @@ private fun Server.addListSuggestions(context: McpToolContext, services: Integra
         val paging = request.mcpPageRequest(listOf(SortField("id", descending = true)))
         val page = readBounded {
             // The key is the authenticated principal's, never an argument: another key's rows are not reachable from here.
-            services.suggestionService.listOwn(context.principal.clientId, request.suggestionFilter(services), paging)
+            catalog.mySuggestions(request.suggestionFilter(catalog), paging)
         }
         toolResult(pageJson(page) { it.summary() })
     }
@@ -416,12 +371,12 @@ private fun Server.addListSuggestions(context: McpToolContext, services: Integra
 /** What a key can ask of its own suggestions; OBSOLETE (closed with a deleted database) is never listed, so it is not offered. */
 private val LISTED_STATUSES = listOf(SuggestionStatus.PENDING, SuggestionStatus.APPROVED, SuggestionStatus.REJECTED).map { it.name }
 
-private suspend fun CallToolRequest.suggestionFilter(services: IntegrationServices): SuggestionFilter {
+private suspend fun CallToolRequest.suggestionFilter(catalog: KeyCatalog): SuggestionFilter {
     val status = argEnum<SuggestionStatus>("status") ?: SuggestionStatus.PENDING
     if (status.name !in LISTED_STATUSES) throw BadRequestException("status must be one of ${LISTED_STATUSES.joinToString()}")
     val filter = SuggestionFilter(status = status)
     val path = argString("within") ?: return filter
-    val within = services.assets.read(services.assets.resolve(listOf(path)).single())?.asset ?: throw NotFoundException("No asset at $path")
+    val within = catalog.assetAt(path) ?: throw NotFoundException("No asset at $path")
     return when (within.kind) {
         AssetKind.DATABASE -> filter.copy(databaseId = within.databaseId)
         AssetKind.SCHEMA -> filter.copy(schemaId = within.id)

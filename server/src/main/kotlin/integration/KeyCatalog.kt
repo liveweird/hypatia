@@ -1,0 +1,141 @@
+package ch.nokillswit.integration
+
+import ch.nokillswit.catalog.AssetDetailResponse
+import ch.nokillswit.catalog.AssetFilter
+import ch.nokillswit.catalog.AssetKind
+import ch.nokillswit.catalog.AssetPage
+import ch.nokillswit.catalog.AssetResponse
+import ch.nokillswit.catalog.AssetServiceKey
+import ch.nokillswit.catalog.ClassificationServiceKey
+import ch.nokillswit.catalog.DatabaseEngine
+import ch.nokillswit.catalog.DatabasePage
+import ch.nokillswit.catalog.DatabaseRequest
+import ch.nokillswit.catalog.DatabaseResponse
+import ch.nokillswit.catalog.DatabaseServiceKey
+import ch.nokillswit.catalog.DuplicateCandidateServiceKey
+import ch.nokillswit.catalog.LinkProvenance
+import ch.nokillswit.catalog.LinkRequest
+import ch.nokillswit.catalog.LinkServiceKey
+import ch.nokillswit.catalog.MetadataEdit
+import ch.nokillswit.catalog.OwnerServiceKey
+import ch.nokillswit.infra.paging.PageRequest
+import ch.nokillswit.query.QueryServiceKey
+import ch.nokillswit.suggestions.SuggestedFact
+import ch.nokillswit.suggestions.SuggestionFilter
+import ch.nokillswit.suggestions.SuggestionServiceKey
+import ch.nokillswit.sync.ImportContent
+import ch.nokillswit.sync.SchemaDocumentRequest
+import ch.nokillswit.sync.SyncServiceKey
+import io.ktor.server.application.Application
+
+/**
+ * What a tool may ask of the catalog, for one request: one method per need, in the words of the tools. It is a tool's only way to
+ * the domain services, which are the same ones behind the REST API, so both obey the same rules. A tool that needs something new
+ * adds a method here, so that what its key reaches ([McpToolContext.reach]) has one place to be judged; nothing here applies it yet.
+ * Whose key asks, and under which account it writes, comes from the request, never from a tool's arguments.
+ */
+internal class KeyCatalog private constructor(
+    private val services: IntegrationServices,
+    private val context: McpToolContext,
+) {
+    private class IntegrationServices(application: Application) {
+        val databases = application.attributes[DatabaseServiceKey]
+        val assets = application.attributes[AssetServiceKey]
+        val links = application.attributes[LinkServiceKey]
+        val classifications = application.attributes[ClassificationServiceKey]
+        val owners = application.attributes[OwnerServiceKey]
+        val duplicates = application.attributes[DuplicateCandidateServiceKey]
+        val queries = application.attributes[QueryServiceKey]
+        val sync = application.attributes[SyncServiceKey]
+        val suggestionService = application.attributes[SuggestionServiceKey]
+    }
+
+    /** Made once, when the application starts; each request asks it for its own [KeyCatalog]. */
+    class Source(application: Application) {
+        private val services = IntegrationServices(application)
+
+        fun of(context: McpToolContext) = KeyCatalog(services, context)
+    }
+
+    private val principal get() = context.principal
+
+    // --- Databases -------------------------------------------------------------------------------------------------------------
+
+    suspend fun databases(paging: PageRequest): DatabasePage = services.databases.list(null, null, paging)
+
+    suspend fun databaseNamed(name: String): DatabaseResponse? = services.databases.findByName(name)
+
+    suspend fun createDatabase(request: DatabaseRequest): UInt = services.databases.create(request, principal.accountId())
+
+    fun requireImportable(document: SchemaDocumentRequest, name: String, engine: DatabaseEngine, brings: ImportContent) =
+        services.sync.requireImportable(document, name, engine, brings)
+
+    /** [target] names the database, or creates it. A tool never imports over a connection, so a database that has one is refused. */
+    suspend fun importDocument(document: SchemaDocumentRequest, brings: ImportContent, target: suspend () -> UInt) =
+        services.sync.importDocument(document, principal.accountId(), brings, refuseConnection = true, target = target)
+
+    // --- Assets ----------------------------------------------------------------------------------------------------------------
+
+    /** The id of the asset at [path]; `404` when there is none. */
+    suspend fun assetId(path: String): UInt = assetIds(listOf(path)).single()
+
+    /** The ids of the assets at [paths], in order; `404` names the first that does not exist. */
+    suspend fun assetIds(paths: List<String>): List<UInt> = services.assets.resolve(paths)
+
+    /** The asset at [path]; `404` when the path leads nowhere, null when the asset left the catalog right after that. */
+    suspend fun assetAt(path: String): AssetResponse? = asset(assetId(path))?.asset
+
+    suspend fun asset(id: UInt): AssetDetailResponse? = services.assets.read(id)
+
+    suspend fun assets(filter: AssetFilter, paging: PageRequest): AssetPage = services.assets.list(filter, paging)
+
+    suspend fun assetKinds(ids: List<UInt>): Map<UInt, AssetKind> = services.assets.kindsOf(ids)
+
+    suspend fun editAssets(edits: List<MetadataEdit>): Int = services.assets.editMetadata(edits, principal.accountId())
+
+    // --- Links -----------------------------------------------------------------------------------------------------------------
+
+    suspend fun linksOf(assetId: UInt) = services.links.listFor(assetId)
+
+    suspend fun link(id: UInt) = services.links.read(id)
+
+    /** Adds [links] as an agent's; one that is already there is left as it is. Returns the ids of those added. */
+    suspend fun addLinks(links: List<LinkRequest>): List<UInt> =
+        services.links.create(links, LinkProvenance.AGENT, principal.accountId(), skipExisting = true)
+
+    suspend fun removeLink(id: UInt) {
+        services.links.delete(id, principal.accountId())
+    }
+
+    // --- Registries, duplicates and queries ------------------------------------------------------------------------------------
+
+    suspend fun classifications() = services.classifications.list()
+
+    suspend fun classificationIds(keys: Collection<String>): Map<String, UInt> = services.classifications.idsByKey(keys)
+
+    suspend fun owners() = services.owners.list()
+
+    suspend fun ownerIds(keys: Collection<String>): Map<String, UInt> = services.owners.idsByKey(keys)
+
+    suspend fun duplicateCandidates(search: String?, paging: PageRequest) = services.duplicates.list(search, null, paging)
+
+    suspend fun runQuery(text: String, paging: PageRequest): AssetPage = services.queries.run(text, paging, principal.accountId())
+
+    /** Without the keys of the owners: an agent has `list_owners` for those. */
+    suspend fun queryVocabulary() = services.queries.vocabulary(withOwnerKeys = false)
+
+    // --- The key's own suggestions ---------------------------------------------------------------------------------------------
+
+    /** Stores [facts] as this key's suggestions, all or none. */
+    suspend fun suggest(facts: List<SuggestedFact>) =
+        services.suggestionService.suggest(principal.clientId, principal.accountId(), facts)
+
+    suspend fun mySuggestions(filter: SuggestionFilter, paging: PageRequest) =
+        services.suggestionService.listOwn(principal.clientId, filter, paging)
+
+    /** This key's waiting ones about the asset and its links, at most [limit], and the number only of other keys'. */
+    suspend fun mySuggestionsAbout(assetId: UInt, limit: Int) =
+        services.suggestionService.aboutAsset(principal.clientId, assetId, limit)
+
+    suspend fun withdrawSuggestions(ids: List<UInt>) = services.suggestionService.withdraw(principal.clientId, ids)
+}

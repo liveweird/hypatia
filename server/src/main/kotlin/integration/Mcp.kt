@@ -59,7 +59,7 @@ internal const val MCP_MAX_BATCH_SIZE = 64
 internal suspend fun ApplicationCall.respondIntegrationMcp(
     principal: IntegrationClientPrincipal,
     limits: IntegrationLimits,
-    services: IntegrationServices,
+    catalogs: KeyCatalog.Source,
 ) {
     val call = this
     var session: ServerSession? = null
@@ -69,7 +69,7 @@ internal suspend fun ApplicationCall.respondIntegrationMcp(
                 val transport = StreamableHttpServerTransport(
                     StreamableHttpServerTransport.Configuration(enableJsonResponse = true, maxRequestBodySize = MCP_MAX_BODY_BYTES),
                 ).also { it.setSessionIdGenerator(null) }
-                session = buildMcpServer(McpToolContext(principal, limits), services).createSession(transport)
+                session = buildMcpServer(McpToolContext(principal, limits), catalogs).createSession(transport)
                 transport.handleRequest(null, call)
             }
             true
@@ -82,13 +82,14 @@ internal suspend fun ApplicationCall.respondIntegrationMcp(
     }
 }
 
-private fun buildMcpServer(context: McpToolContext, services: IntegrationServices): Server {
+private fun buildMcpServer(context: McpToolContext, catalogs: KeyCatalog.Source): Server {
     val server = Server(
         Implementation(name = MCP_SERVER_NAME, version = MCP_SERVER_VERSION),
         ServerOptions(ServerCapabilities(tools = ServerCapabilities.Tools(listChanged = false))),
     )
-    server.registerReadTools(context, services)
-    server.registerWriteTools(context, services)
+    val catalog = catalogs.of(context)
+    server.registerReadTools(context, catalog)
+    server.registerWriteTools(context, catalog)
     return server
 }
 

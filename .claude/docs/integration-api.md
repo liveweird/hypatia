@@ -203,7 +203,9 @@ Rules for tools:
 - A tool result larger than `MAX_RESPONSE_BYTES` (4 MiB) becomes `RESULT_TOO_LARGE` instead of being buffered whole.
 - A new tool: register it in the right file, declare the scope it needs with `needs = IntegrationScope.WRITE` (or higher) when it writes,
   and decide whether a `write` key suggests it or applies it, give it an input schema with
-  bounds, audit through `guarded`, and extend the test for the catalogue and the scope matrix.
+  bounds, audit through `guarded`, and extend the test for the catalogue and the scope matrix. It goes through the facade: what it
+  asks of the catalog is a method of `KeyCatalog` (`KeyCatalog.kt`, made for each request, which takes the key and its service account
+  from the request), a new one when none fits. The domain services are private to it, so no tool file names one (`McpDoorTest`).
 
 ## Limits
 
@@ -232,6 +234,7 @@ The per-IP bucket sits above the per-key one, so several keys behind one NAT can
 ## Tests
 
 `IntegrationMcpTest` (the protocol, body caps, the shared catalogue), `McpToolsTest` (argument decoding, the `guarded` mapper, the ranking of scopes and the refusal, the per-call allowance), `McpSuggestionToolsTest` (what a `write` key's entries do and say), `McpSuggestionReadTest` (what a key reads back, and never of another key), `McpCatalogToolsTest` (a `trusted` key's), `McpBodyScanTest`, `McpSdkSmokeTest`,
+`McpDoorTest` (source pins: the tools name no service, and nothing of `integration/` takes `Reach.EVERYTHING`),
 `IntegrationLimitsTest`, `ClientBudgetTest`, `IntegrationClientTest` (key management), `IntegrationClientSecurityTest` (reverse credentials, key
 handling). A test of a domain tool pins its scope, its all-or-none writes and its audit event; one that applies an entry uses a `trusted` key, because a `write` key suggests. The admission-permit count has one test seam, `integration.admissionPermits`, honoured in development mode only; zero
 permits prove that admission runs after authentication.

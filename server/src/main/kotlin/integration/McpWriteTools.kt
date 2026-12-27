@@ -9,7 +9,6 @@ import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.KeyKind
 import ch.nokillswit.catalog.LinkKind
-import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.MAX_DESCRIPTION_LENGTH
@@ -59,12 +58,12 @@ private const val MAX_SCHEMAS_PER_CALL = 100
  * A `write` key's entries about assets and links are suggestions, a `trusted` key's apply at once. Creating a database applies at
  * once for both; so does importing a schema, but a `write` key's import brings the structure only: comments and lineage need a person.
  */
-internal fun Server.registerWriteTools(context: McpToolContext, services: IntegrationServices) {
-    addAnnotateAssets(context, services)
-    addAddLinks(context, services)
-    addRemoveLink(context, services)
-    addWithdrawSuggestions(context, services)
-    addImportSchema(context, services)
+internal fun Server.registerWriteTools(context: McpToolContext, catalog: KeyCatalog) {
+    addAnnotateAssets(context, catalog)
+    addAddLinks(context, catalog)
+    addRemoveLink(context, catalog)
+    addWithdrawSuggestions(context, catalog)
+    addImportSchema(context, catalog)
 }
 
 @Serializable
@@ -101,7 +100,7 @@ private inline fun <reified T> decode(value: JsonObject, what: String): T = try 
 private inline fun <reified T> CallToolRequest.items(name: String, max: Int): List<T> =
     argObjects(name, min = 1, max = max).mapIndexed { index, item -> decode(item, "$name[$index]") }
 
-private fun Server.addAnnotateAssets(context: McpToolContext, services: IntegrationServices) = addTool(
+private fun Server.addAnnotateAssets(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "annotate_assets",
     description = "Describe and classify databases, schemas, tables and columns, up to $MAX_ITEMS in one call; all are taken or none. " +
         "A field you leave out stays as it is; an empty text clears it. What a schema or table carries also applies to everything in it, " +
@@ -140,30 +139,30 @@ private fun Server.addAnnotateAssets(context: McpToolContext, services: Integrat
 ) { request ->
     context.guarded("annotate_assets", needs = IntegrationScope.WRITE) {
         val items = request.items<Annotation>("items", MAX_ITEMS)
-        val ids = services.assets.resolve(items.map { it.path })
+        val ids = catalog.assetIds(items.map { it.path })
         val keys = items.flatMapTo(linkedSetOf()) { it.addClassifications + it.removeClassifications }
-        val classifications = services.classifications.idsByKey(keys)
+        val classifications = catalog.classificationIds(keys)
         (keys - classifications.keys).firstOrNull()?.let { throw BadRequestException("There is no classification '$it'") }
-        val owners = ownersOf(services, items, ids)
+        val owners = ownersOf(catalog, items, ids)
         if (context.principal.appliesAtOnce()) {
-            applyAnnotations(context, services, items, ids, classifications, owners)
+            applyAnnotations(context, catalog, items, ids, classifications, owners)
         } else {
             val names = Names(ids.zip(items.map { it.path }).toMap(), classifications.entries.associate { it.value to it.key })
-            context.suggest(services, items.zip(ids).flatMap { (item, id) -> item.facts(id, classifications, owners) }, names)
+            context.suggest(catalog, items.zip(ids).flatMap { (item, id) -> item.facts(id, classifications, owners) }, names)
         }
     }
 }
 
 private suspend fun applyAnnotations(
     context: McpToolContext,
-    services: IntegrationServices,
+    catalog: KeyCatalog,
     items: List<Annotation>,
     ids: List<UInt>,
     classifications: Map<String, UInt>,
     owners: Map<String, UInt>,
 ): CallToolResult {
     val edits = items.zip(ids) { item, id -> item.edit(id, classifications, owners) }
-    val changed = services.assets.editMetadata(edits, context.principal.accountId())
+    val changed = catalog.editAssets(edits)
     context.auditWrite("asset.metadata_bulk_updated", "assets" to ids.distinct().size, "changed" to changed)
     return toolResult(
         buildJsonObject {
@@ -189,12 +188,12 @@ private fun Annotation.classificationChanges(classifications: Map<String, UInt>)
  * The ids of the owners the items name, by key. `400` for a key that is no owner and for an owner on a column (naming the item by its
  * path), both before anything is judged or stored, so a call is all or none. An empty key names none: it takes the asset's own away.
  */
-private suspend fun ownersOf(services: IntegrationServices, items: List<Annotation>, ids: List<UInt>): Map<String, UInt> {
+private suspend fun ownersOf(catalog: KeyCatalog, items: List<Annotation>, ids: List<UInt>): Map<String, UInt> {
     val keys = items.mapNotNullTo(linkedSetOf()) { it.owner?.takeIf(String::isNotEmpty) }
-    val found = if (keys.isEmpty()) emptyMap() else services.owners.idsByKey(keys)
+    val found = if (keys.isEmpty()) emptyMap() else catalog.ownerIds(keys)
     (keys - found.keys).firstOrNull()?.let { throw BadRequestException("There is no owner '$it'") }
     if (items.any { it.owner != null }) {
-        val kinds = services.assets.kindsOf(ids)
+        val kinds = catalog.assetKinds(ids)
         items.zip(ids).firstOrNull { (item, id) -> item.owner != null && kinds[id] == AssetKind.COLUMN }?.let { (item, _) ->
             throw BadRequestException("${item.path}: a column has no owner of its own; owners are of databases, schemas and tables")
         }
@@ -230,7 +229,7 @@ private fun Annotation.facts(assetId: UInt, classifications: Map<String, UInt>, 
     ) + added.map { SuggestedClassification(assetId, it, add = true) } + removed.map { SuggestedClassification(assetId, it, add = false) }
 }
 
-private fun Server.addAddLinks(context: McpToolContext, services: IntegrationServices) = addTool(
+private fun Server.addAddLinks(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "add_links",
     description = "Record how tables or columns relate, up to $MAX_ITEMS links in one call; all are stored or none. " +
         "DERIVED_FROM is lineage, from the copy or result to its source. DUPLICATES says two hold the same data. " +
@@ -263,14 +262,14 @@ private fun Server.addAddLinks(context: McpToolContext, services: IntegrationSer
     context.guarded("add_links", needs = IntegrationScope.WRITE) {
         val links = request.items<NewLink>("links", MAX_ITEMS)
         val paths = links.flatMap { listOf(it.source, it.target) }
-        val resolved = services.assets.resolve(paths)
+        val resolved = catalog.assetIds(paths)
         val requests = links.zip(resolved.chunked(2)) { link, (source, target) ->
             LinkRequest(link.kind, source, target, link.transformation, link.note)
         }
         if (context.principal.appliesAtOnce()) {
-            // A suggesting key's text is judged the same way by `SuggestionService`; here nothing stands between an agent and the catalog.
+            // A suggesting key's text is judged the same way when it is stored; here nothing stands between an agent and the catalog.
             links.forEach { requireNoInvisibleCharacters(it.note, "note") }
-            val added = services.links.create(requests, LinkProvenance.AGENT, context.principal.accountId(), skipExisting = true)
+            val added = catalog.addLinks(requests)
             added.forEach { context.auditWrite("link.created", "linkId" to it.toLong()) }
             toolResult(
                 buildJsonObject {
@@ -280,12 +279,12 @@ private fun Server.addAddLinks(context: McpToolContext, services: IntegrationSer
                 },
             )
         } else {
-            context.suggest(services, requests.map(::SuggestedLink), Names(resolved.zip(paths).toMap()))
+            context.suggest(catalog, requests.map(::SuggestedLink), Names(resolved.zip(paths).toMap()))
         }
     }
 }
 
-private fun Server.addRemoveLink(context: McpToolContext, services: IntegrationServices) = addTool(
+private fun Server.addRemoveLink(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "remove_link",
     description = "Remove a link a person or an agent added. Links the database declares itself cannot be removed. $SUGGESTING_HELP " +
         "The answer then has mode \"suggested\" and the counts annotate_assets gives, and the link stays until a person approves. " +
@@ -297,7 +296,7 @@ private fun Server.addRemoveLink(context: McpToolContext, services: IntegrationS
         val id = request.argInt("linkId", default = 0, min = 1, max = Int.MAX_VALUE)
         if (id == 0) throw BadRequestException("linkId is required")
         if (context.principal.appliesAtOnce()) {
-            services.links.delete(id.toUInt(), context.principal.accountId())
+            catalog.removeLink(id.toUInt())
             context.auditWrite("link.deleted", "linkId" to id.toLong())
             toolResult(
                 buildJsonObject {
@@ -306,9 +305,9 @@ private fun Server.addRemoveLink(context: McpToolContext, services: IntegrationS
                 },
             )
         } else {
-            val link = services.links.read(id.toUInt()) ?: throw NotFoundException("Link not found")
+            val link = catalog.link(id.toUInt()) ?: throw NotFoundException("Link not found")
             context.suggest(
-                services,
+                catalog,
                 listOf(SuggestedLinkRemoval(id.toUInt())),
                 Names(mapOf(link.source.id to link.source.path, link.target.id to link.target.path)),
             )
@@ -316,7 +315,7 @@ private fun Server.addRemoveLink(context: McpToolContext, services: IntegrationS
     }
 }
 
-private fun Server.addWithdrawSuggestions(context: McpToolContext, services: IntegrationServices) = addTool(
+private fun Server.addWithdrawSuggestions(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "withdraw_suggestions",
     description = "Take back YOUR OWN waiting suggestions, by their ids (from list_suggestions or get_asset), up to $MAX_ITEMS in " +
         "a call. A suggestion taken back is deleted: no person sees it any more and nothing in the catalog changes. Use it for " +
@@ -340,7 +339,7 @@ private fun Server.addWithdrawSuggestions(context: McpToolContext, services: Int
 ) { request ->
     context.guarded("withdraw_suggestions", needs = IntegrationScope.WRITE) {
         val ids = request.argIds("ids", 1, MAX_ITEMS)
-        val done = services.suggestionService.withdraw(context.principal.clientId, ids)
+        val done = catalog.withdrawSuggestions(ids)
         if (done.withdrawn > 0) context.auditWithdrawn(done)
         toolResult(done.toJson())
     }
@@ -373,7 +372,7 @@ private fun Withdrawal.message(): String {
     return "Taken back: $withdrawn.$left Your suggestions still waiting for a person: $pending."
 }
 
-private fun Server.addImportSchema(context: McpToolContext, services: IntegrationServices) = addTool(
+private fun Server.addImportSchema(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "import_schema",
     description = "Import the structure of a database that has no connection in Hypatia: an engine it cannot connect to, " +
         "or a schema you read from migrations or code (for Redis, key patterns). Creates the database when it is new. " +
@@ -412,9 +411,7 @@ private fun Server.addImportSchema(context: McpToolContext, services: Integratio
         // The database is looked up, and created when it is new, only once the import has its turn: a busy server leaves none behind.
         // A tool never imports over a connection, so the claim of the database judges it again under its lock (a connection may have
         // been added since `databaseFor` read it).
-        val imported = services.sync.importDocument(document, context.principal.accountId(), brings, refuseConnection = true) {
-            context.databaseFor(services, name, engine, document, brings)
-        }
+        val imported = catalog.importDocument(document, brings) { context.databaseFor(catalog, name, engine, document, brings) }
         val detail = imported.detail
         context.auditWrite(
             "database.schema_import_started",
@@ -443,21 +440,21 @@ private fun Server.addImportSchema(context: McpToolContext, services: Integratio
  * reads is complete and current, so a document does not compete with it.
  */
 private suspend fun McpToolContext.databaseFor(
-    services: IntegrationServices,
+    catalog: KeyCatalog,
     name: String,
     engine: DatabaseEngine?,
     document: SchemaDocumentRequest,
     brings: ImportContent,
 ): UInt {
-    services.databases.findByName(name)?.let { found ->
+    catalog.databaseNamed(name)?.let { found ->
         if (engine != null && engine != found.engine) throw BadRequestException("The engine of ${found.name} is ${found.engine}")
         if (found.hasConnection) throw importedOverConnection(found.name)
         return found.id
     }
     engine ?: throw BadRequestException("There is no database '$name': give its engine to create it")
-    services.sync.requireImportable(document, name, engine, brings)
+    catalog.requireImportable(document, name, engine, brings)
     if (document.preview) throw BadRequestException("There is no database '$name' yet, so the whole document would be new")
-    val id = services.databases.create(DatabaseRequest(name, engine).sanitized(), principal.accountId())
+    val id = catalog.createDatabase(DatabaseRequest(name, engine).sanitized())
     auditWrite("database.created", "databaseId" to id.toLong())
     return id
 }
@@ -539,11 +536,11 @@ private fun SuggestOutcome.message(): String {
 }
 
 /**
- * Stores [facts] as the key's suggestions (`SuggestionService.suggest`: all or none, the key's cap a `CONFLICT`) and answers what
+ * Stores [facts] as the key's suggestions ([KeyCatalog.suggest]: all or none, the key's cap a `CONFLICT`) and answers what
  * was stored. The audit event counts only: never the texts, the notes or the reasons.
  */
-private suspend fun McpToolContext.suggest(services: IntegrationServices, facts: List<SuggestedFact>, names: Names): CallToolResult {
-    val outcome = services.suggestionService.suggest(principal.clientId, principal.accountId(), facts)
+private suspend fun McpToolContext.suggest(catalog: KeyCatalog, facts: List<SuggestedFact>, names: Names): CallToolResult {
+    val outcome = catalog.suggest(facts)
     if (outcome.suggested + outcome.withdrawn > 0) {
         audit(
             "suggestion.created",

@@ -4,6 +4,7 @@ import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.paging.DEFAULT_PAGE_SIZE
 import ch.nokillswit.infra.paging.MAX_PAGE_SIZE
 import ch.nokillswit.infra.paging.PageRequest
@@ -36,6 +37,9 @@ internal class McpToolContext(
     val principal: IntegrationClientPrincipal,
     val limits: IntegrationLimits = IntegrationLimits(),
 ) {
+    /** What the key of this request reaches: what it reached when it authenticated. */
+    val reach: Reach = principal.reach
+
     private val requestLock = Mutex()
     private val callCount = AtomicInteger(0)
 

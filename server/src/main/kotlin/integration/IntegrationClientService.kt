@@ -272,7 +272,7 @@ class IntegrationClientService(val database: R2dbcDatabase) {
             scope = IntegrationScope.valueOf(row[IntegrationClients.scope].uppercase()),
             serviceUserId = row[IntegrationClients.serviceUserId]?.value,
             // Most keys reach everything, and then the list says nothing: no statement for it.
-            reach = if (seesAll && changesAll) Reach.EVERYTHING else Reach.of(seesAll, changesAll, keyReachRows(clientId)),
+            reach = Reach.of(seesAll, changesAll, if (seesAll && changesAll) emptyMap() else keyReachRows(clientId)),
         )
     }
 
