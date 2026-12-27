@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import type { Decided } from "../utils/decisionRefusal";
 import type { LineageSelection } from "../utils/lineageGraph";
 
 /** What a decision about a result is about: the pair of columns, and the classification. */
@@ -19,6 +20,7 @@ export type DecisionFailures = {
 };
 
 const pairOf = (selection: LineageSelection | null) => (selection?.kind === "pair" ? selection.pair : null);
+const sameDecision = (a: Decision, b: Decision) => a.pairId === b.pairId && a.classificationId === b.classificationId;
 
 /**
  * Kept by the page and not by the button that was pressed: the person may have left the panel before the answer came, and reading
@@ -34,13 +36,32 @@ export function useDecisionFailure(drawn: number | null): DecisionFailures {
     inPanelOf,
     report: setFailure,
     clear: (decision) =>
-      setFailure((current) => {
-        const another = decision && (current?.pairId !== decision.pairId || current.classificationId !== decision.classificationId);
-        return another ? current : null;
-      }),
+      setFailure((current) => (decision && (current === null || !sameDecision(current, decision)) ? current : null)),
     leave: (left, next) => {
       const pair = pairOf(left);
       if (pair !== null && inPanelOf(pair) && pairOf(next) !== pair) setFailure(null);
     },
+  };
+}
+
+/** What a row of a list of results failed at. `attempt` tells one failure from the next, also of the same words. */
+export type RowFailure = DecisionFailure & { decision: Decided; from: string; name: string; attempt: number };
+
+/**
+ * The same for a list, where several rows can be under way at once: one failure is kept for each pair, classification and
+ * decision, so that a second never takes the place of another row's, nor of what another decision of the same row failed at.
+ */
+export function useRowFailures() {
+  const [failures, setFailures] = useState<ReadonlyArray<RowFailure>>([]);
+  const attempts = useRef(0);
+  return {
+    failures,
+    report: (failure: Omit<RowFailure, "attempt">) => {
+      attempts.current += 1;
+      const attempt = attempts.current;
+      const again = (other: RowFailure) => sameDecision(other, failure) && other.decision === failure.decision;
+      setFailures((current) => [...current.filter((other) => !again(other)), { ...failure, attempt }]);
+    },
+    clear: (gone: (failure: RowFailure) => boolean) => setFailures((current) => current.filter((failure) => !gone(failure))),
   };
 }

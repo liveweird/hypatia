@@ -2,7 +2,6 @@ import { useRef, useState, type RefObject } from "react";
 import { Alert, Anchor, Button, Group, Stack, Text } from "@mantine/core";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ParseKeys, TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import { ApiError } from "../api/http";
@@ -14,11 +13,10 @@ import { useCreateLineageExemption, useTakeBackLineageExemption } from "../hooks
 import { useModalTarget } from "../hooks/useModalTarget";
 import { useResultMark } from "../hooks/useResultMark";
 import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
+import { decisionRefusal as refusal, type Decided } from "../utils/decisionRefusal";
 import { WRAPPING_BUTTON } from "../utils/layout";
-import { ASSET_CLASSIFICATIONS_MAX } from "../utils/limits";
 import { markStroke, type ClassificationMarks } from "../utils/lineageColours";
 import type { ColumnPair } from "../utils/lineageGraph";
-import { saveErrorMessage } from "../utils/saveError";
 import ConfirmActionModal from "./ConfirmActionModal";
 import LineageExemptionModal from "./LineageExemptionModal";
 import LoadingBlock from "./LoadingBlock";
@@ -27,25 +25,6 @@ import TimeAgo from "./TimeAgo";
 type ClassificationRef = components["schemas"]["ClassificationRef"];
 
 const WRAP = { overflowWrap: "anywhere" } as const;
-
-/** Each of the three decisions, by what the server can refuse it for. */
-const REFUSALS = {
-  mark: { notFound: "lineage.checks.markGone" },
-  exempt: { notFound: "lineage.checks.exemptGone", conflict: "lineage.checks.exemptStale", invalid: "lineage.checks.exemptInvalid" },
-  takeBack: { notFound: "lineage.checks.takeBackGone" },
-} satisfies Record<string, { notFound: ParseKeys; conflict?: ParseKeys; invalid?: ParseKeys }>;
-
-function refusal(error: unknown, t: TFunction, decision: keyof typeof REFUSALS): string {
-  // The one refusal that names a number: the most classifications an asset holds.
-  if (decision === "mark" && error instanceof ApiError && error.status === 400) {
-    return t("lineage.checks.markInvalid", { max: ASSET_CLASSIFICATIONS_MAX });
-  }
-  return saveErrorMessage(error, t, {
-    ...REFUSALS[decision],
-    failedStatus: "common.error.saveFailedStatus",
-    failed: "common.error.saveFailedNetwork",
-  });
-}
 
 /**
  * The two answers to a result to check: the one press that puts the classification on it, and the way to say that it does not need
@@ -187,7 +166,7 @@ export default function LineageDecision({
   const toCheck = classification !== null && marks?.checkedPairs.has(pair.id) === true;
   const exemptionId = classification === null ? undefined : marks?.exempt.get(pair.id);
   const toPanel = () => panel.current?.focus();
-  const report = (error: unknown, classificationId: number, decision: keyof typeof REFUSALS) =>
+  const report = (error: unknown, classificationId: number, decision: Decided) =>
     failures.report({ pairId: pair.id, classificationId, to, message: refusal(error, t, decision) });
   const settle = (classificationId: number) => failures.clear({ pairId: pair.id, classificationId });
 

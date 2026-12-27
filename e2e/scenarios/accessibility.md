@@ -20,8 +20,8 @@ generated from a list, so a single scenario section stands in for all of them.
 
 ## Scenario: `<path>` has no WCAG A/AA violations
 
-1. The admin signs in, opens `<path>` (Overview, Databases, Explorer, Tables, Columns, Graph, Lineage, Query,
-   Duplicates, Suggestions, Classifications, Owners, Users, Feature flags, Integration clients, Changelog) and
+1. The admin signs in, opens `<path>` (Overview, Databases, Explorer, Tables, Columns, Graph, Lineage, Results to check,
+   Query, Duplicates, Suggestions, Classifications, Owners, Users, Feature flags, Integration clients, Changelog) and
    waits for its heading.
    - *Expected*: an axe scan (same tags and waiver) reports zero violations.
 
@@ -32,7 +32,7 @@ generated from a list, so a single scenario section stands in for all of them.
    the Graph focused on that column, Lineage around its table with the column's path lit, the
    same picture coloured by what happens to the data, by owner and by the classification "GDPR: personal data" put on that column
    (with the list of results to check open), that table in focus alone with its results opened one by one (the marks at the
-   edges of the boxes as buttons), and the paths from that column as a list with its row opened.
+   edges of the boxes as buttons), the paths from that column as a list with its row opened, and the results to check of the database with the filters open.
    - *Expected*: every page passes the same axe scan.
 
 ## Scenario: a classification of any colour reads well, as a badge and as an outline, in the light and the dark scheme

@@ -38,6 +38,13 @@ describe("what the fields of the filters bring with them", () => {
     expect(packages).not.toContain("@xyflow/react");
   });
 
+  test("nor does the page of the results to check, which shares what is decided with the picture", () => {
+    const packages = packagesOf("/src/pages/ResultsToCheck.tsx");
+    expect(packages).not.toContain("@dagrejs/dagre");
+    expect(packages).not.toContain("@xyflow/react");
+    expect(packages).toContain("@tanstack/react-query");
+  });
+
   test("the scan does follow imports to the layout library", () => {
     expect(packagesOf("/src/utils/lineageColours.ts")).toContain("@dagrejs/dagre");
   });

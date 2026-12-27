@@ -10,6 +10,7 @@
     "columns": "Columns",
     "graph": "Graph",
     "lineage": "Lineage",
+    "checks": "Results to check",
     "query": "Query",
     "duplicates": "Duplicates",
     "suggestions": "Suggestions",

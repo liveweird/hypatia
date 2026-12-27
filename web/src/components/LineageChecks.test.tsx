@@ -36,6 +36,14 @@ describe("the results to check", () => {
     expect(onSelect).toHaveBeenCalledWith({ kind: "pair", flow: "1:3", pair: "12:32" });
   });
 
+  test("lead to the list of the whole catalog for the classification drawn", async () => {
+    const { section } = await open(shopLineage({ classifications: marking([12], [12, 32]) }));
+    expect(within(section).getByRole("link", { name: "All results to check for GDPR in the catalog" })).toHaveAttribute(
+      "href",
+      "/results-to-check?classification=gdpr",
+    );
+  });
+
   test("count results, as the boxes do, and list each pair that leads to one", async () => {
     const { section } = await open(shopLineage({ classifications: marking([11, 21], [11, 31], [21, 31]) }));
     expect(section).toHaveAccessibleName("Results to check (1)");

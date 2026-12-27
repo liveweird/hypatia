@@ -39,6 +39,7 @@ const Duplicates = lazy(() => import("./pages/Duplicates"));
 const Suggestions = lazy(() => import("./pages/Suggestions"));
 const Graph = lazy(() => import("./pages/Graph"));
 const Lineage = lazy(() => import("./pages/Lineage"));
+const ResultsToCheck = lazy(() => import("./pages/ResultsToCheck"));
 const Query = lazy(() => import("./pages/Query"));
 const Classifications = lazy(() => import("./pages/Classifications"));
 const Owners = lazy(() => import("./pages/Owners"));
@@ -240,6 +241,7 @@ export const appRoutes = createRoutesFromElements(
         <Route path="suggestions" element={<Suggestions />} />
         <Route path="graph" element={<Graph />} />
         <Route path="lineage" element={<Lineage />} />
+        <Route path="results-to-check" element={<ResultsToCheck />} />
         <Route path="query" element={<Query />} />
         <Route path="classifications" element={<Classifications />} />
         <Route path="owners" element={<Owners />} />

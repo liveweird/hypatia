@@ -203,7 +203,7 @@ async function pagesOf(request: APIRequestContext, shop: Seeded, userId: number)
   expect(said.status(), "a reference for the page of Toadie's entity").toBe(201);
   return [
     `/toadie/resource/${encodeURIComponent(identifier)}`, "/", "/databases", `/databases/${shop.databaseId}`, `/assets/${shop.assetId}`, `/assets/${table.id}`, `/assets/${column.id}`, "/explorer",
-    "/tables", "/columns", "/duplicates", "/suggestions", `/graph?focusId=${table.id}`, `/lineage?focusId=${table.id}`, `/lineage?focusId=${table.id}&colorBy=owner`, `/lineage?view=paths&fromId=${table.id}`, "/query", "/classifications", "/owners", "/users", "/users/new",
+    "/tables", "/columns", "/duplicates", "/suggestions", `/graph?focusId=${table.id}`, `/lineage?focusId=${table.id}`, `/lineage?focusId=${table.id}&colorBy=owner`, `/lineage?view=paths&fromId=${table.id}`, `/results-to-check?databaseId=${shop.databaseId}`, "/query", "/classifications", "/owners", "/users", "/users/new",
     `/users/${userId}/edit`, `/users/${userId}/features`, "/feature-flags", "/integration-clients", "/change-password", "/changelog", "/nowhere",
   ];
 }
@@ -255,6 +255,8 @@ async function walkOnPhone(
     await page.setViewportSize({ width: 390, height: 844 });
     for (const path of await pagesOf(request, shop, id)) {
       await openOnPhone(page, path);
+      // The one column that lacks the classification with the longest name, so that the row and its badge are what is measured.
+      if (path.startsWith("/results-to-check")) await expect(page.getByRole("main").locator("table tbody tr"), path).toHaveCount(1);
       await expectNothingCut(page, path);
       await expectNoAccessibilityViolations(page, { include: ["body"] });
     }

@@ -1,0 +1,134 @@
+import { annotate, bearer, columnOf, createClassification, seedShop, tableOf, withOwnApi } from "./catalog";
+import {
+  createUserViaUi,
+  deleteUserRow,
+  expect,
+  login,
+  openFilters,
+  pickOption,
+  readyDialog,
+  readyFormDialog,
+  test,
+  waitForApi,
+} from "./helpers";
+
+// Owns: one throwaway database (e2e-checks-…) with its own source schema, a classification and a throwaway user of its own. The
+// list is narrowed to that classification and that database, so that nothing of another journey is on it.
+
+test("the results to check of the whole catalog are marked or decided from their list by a person who is no administrator", async ({
+  page,
+  request,
+}) => {
+  const shop = await seedShop(request, "checks");
+  const stamp = Date.now().toString(36);
+  const className = `E2E Listed ${stamp}`;
+  const key = `e2e-listed-${stamp}`;
+  const reason = "A number of the shop's own.";
+  let classificationId: number | undefined;
+  let throwaway: { name: string; email: string; password: string } | undefined;
+  try {
+    const orderId = await columnOf(request, shop, "orders", "id");
+    const customer = await columnOf(request, shop, "orders", "customer_id");
+    const totalsOrder = await columnOf(request, shop, "order_totals", "order_id");
+    const totalsCustomer = await columnOf(request, shop, "order_totals", "customer_id");
+    const totals = await tableOf(request, shop, "order_totals");
+    classificationId = (await createClassification(request, shop.token, { key, name: className, color: "grape" })).id;
+    await annotate(request, shop.token, orderId, { classificationIds: [classificationId] });
+    await annotate(request, shop.token, customer, { classificationIds: [classificationId] });
+
+    await login(page);
+    throwaway = await createUserViaUi(page, "E2E Checker");
+    await login(page, throwaway.email, throwaway.password);
+
+    // From the picture to the list of the whole catalog, narrowed to the classification that is drawn.
+    await page.goto(`/lineage?databaseId=${shop.databaseId}&colorBy=classification&colorClassification=${key}`);
+    await page.getByRole("button", { name: "Results to check (2)", exact: true }).click();
+    await page.getByRole("link", { name: `All results to check for ${className} in the catalog`, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/results-to-check\\?classification=${key}$`));
+    await expect(page.getByRole("heading", { name: "Results to check", exact: true })).toBeVisible();
+
+    // Narrowed to this journey's database as well.
+    await openFilters(page);
+    await pickOption(page, page.getByRole("combobox", { name: "Database of the result" }), shop.name, { type: true });
+    await expect(page).toHaveURL(new RegExp(`databaseId=${shop.databaseId}`));
+
+    const list = page.getByRole("group", { name: "Results to check", exact: true });
+    const table = page.getByRole("table", { name: "Results to check", exact: true });
+    const rows = table.locator("tbody tr");
+    await expect(rows).toHaveCount(2);
+    const orderRow = rows.filter({ hasText: totalsOrder.path });
+    const customerRow = rows.filter({ hasText: totalsCustomer.path });
+    await expect(orderRow).toContainText(orderId.path);
+    await expect(customerRow).toContainText(customer.path);
+    await expect(customerRow).toContainText(className);
+
+    const [marked] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/assets/metadata" }),
+      page
+        .getByRole("button", { name: `Mark it too: ${totalsOrder.path} as ${className}, made from ${orderId.path}`, exact: true })
+        .click(),
+    ]);
+    expect(marked.status()).toBe(200);
+    expect(marked.request().postDataJSON()).toEqual({ assetIds: [totalsOrder.id], addClassificationIds: [classificationId] });
+    await expect(page.getByText("Result marked")).toBeVisible();
+    await expect(rows).toHaveCount(1);
+    // The keyboard is on the row that is left, on the way to its result.
+    await expect(customerRow.getByRole("link").first()).toBeFocused();
+
+    const named = `${totalsCustomer.path}, ${className}, made from ${customer.path}`;
+    await page.getByRole("button", { name: `Does not need it…: ${named}`, exact: true }).click();
+    const dialog = await readyFormDialog(page, `${totalsCustomer.path} does not need ${className}`);
+    await expect(dialog).toContainText(`for the source ${customer.path} only`);
+    await dialog.getByRole("textbox", { name: "Why (optional)" }).fill(reason);
+    const [said] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/lineage/exemptions" }),
+      dialog.getByRole("button", { name: "Save", exact: true }).click(),
+    ]);
+    expect(said.status()).toBe(201);
+    expect(said.request().postDataJSON()).toEqual({ fromId: customer.id, toId: totalsCustomer.id, classificationId, note: reason });
+    const decisionId = ((await said.json()) as { id: number }).id;
+    await expect(page.getByText("No result to check matches these filters.")).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await expect(list).toBeFocused();
+
+    await page.getByText("Decided", { exact: true }).click();
+    await expect(page.getByRole("radio", { name: "Decided" })).toBeChecked();
+    await expect(rows).toHaveCount(1);
+    await expect(customerRow).toContainText(`Reason: ${reason}`);
+    await expect(customerRow).toContainText(`Who decided: ${throwaway.name}`);
+
+    const takeBack = page.getByRole("button", { name: `Take it back: ${named}`, exact: true });
+    await takeBack.click();
+    const asked = await readyDialog(page, "Take the decision back?");
+    await page.keyboard.press("Escape");
+    await expect(asked).toBeHidden();
+    await expect(takeBack).toBeFocused();
+    await takeBack.click();
+    const confirm = await readyDialog(page, "Take the decision back?");
+    const [takenBack] = await Promise.all([
+      waitForApi(page, { method: "DELETE", path: `/api/v1/lineage/exemptions/${decisionId}` }),
+      confirm.getByRole("button", { name: "Take it back", exact: true }).click(),
+    ]);
+    expect(takenBack.status()).toBe(204);
+    await expect(page.getByText("No decision matches these filters.")).toBeVisible();
+    await expect(confirm).toBeHidden();
+    await expect(list).toBeFocused();
+
+    await page.getByText("To check", { exact: true }).click();
+    await expect(rows).toHaveCount(1);
+    await customerRow.getByRole("link", { name: `Show in the picture: ${named}`, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/lineage\\?focusId=${totals.id}&`));
+    await expect(page.locator('.react-flow [data-table="order_totals"]')).toBeVisible();
+    await expect(page.getByRole("button", { name: "Results to check (1)", exact: true })).toBeVisible();
+  } finally {
+    await shop.cleanup();
+    if (throwaway) {
+      await login(page);
+      await deleteUserRow(page, throwaway.name);
+    }
+    // Only once nothing carries it any more.
+    await withOwnApi(async (api, token) => {
+      if (classificationId !== undefined) await api.delete(`/api/v1/classifications/${classificationId}`, { headers: bearer(token) });
+    });
+  }
+});

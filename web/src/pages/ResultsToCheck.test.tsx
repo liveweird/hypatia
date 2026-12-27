@@ -1,0 +1,902 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { useLocation } from "react-router-dom";
+import ResultsToCheck from "./ResultsToCheck";
+import type { LineageCheck } from "../api/lineageChecks";
+import { page, ref } from "../test/assetFixtures";
+import { classificationRef, database } from "../test/databaseFixtures";
+import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
+import { renderWithProviders } from "../test/render";
+import { showSuccessToast } from "../utils/toast";
+
+vi.mock("../utils/toast", () => ({ showSuccessToast: vi.fn() }));
+
+const gdpr = classificationRef();
+const column = (id: number, path: string) => ref({ id, name: path.split(".").at(-1)!, path, tableId: Math.floor(id / 10) });
+const check = (fromId: number, from: string, toId: number, to: string, extra: Partial<LineageCheck> = {}): LineageCheck => ({
+  classification: gdpr,
+  from: column(fromId, from),
+  to: column(toId, to),
+  exemptionId: null,
+  note: null,
+  exemptedAt: null,
+  exemptedByName: null,
+  ...extra,
+});
+
+const FROM_A = "shop.public.orders.email";
+const FROM_B = "shop.public.users.email";
+const FROM_C = "shop.public.orders.phone";
+const TO_A = "shop.public.totals.contact";
+const TO_C = "shop.public.totals.phone";
+/** Three pairs: two of them of one result. */
+const first = check(11, FROM_A, 31, TO_A);
+const second = check(21, FROM_B, 31, TO_A);
+const third = check(12, FROM_C, 32, TO_C);
+const TO_D = "shop.public.totals.fax";
+const fourth = check(13, "shop.public.orders.fax", 33, TO_D);
+const decided = check(12, FROM_C, 32, TO_C, {
+  exemptionId: 7,
+  note: "Only **yes** or no.",
+  exemptedAt: 1_700_000_000_000,
+  exemptedByName: "Alice",
+});
+
+/** The server: what it lists, and the three decisions, which change that. */
+function server(toCheck: LineageCheck[] = [first, third], exempt: LineageCheck[] = []) {
+  const state = { toCheck: [...toCheck], exempt: [...exempt] };
+  const list = (url: string) => {
+    const asked = new URL(url, "http://x").searchParams;
+    const rows = asked.get("state") === "EXEMPT" ? state.exempt : state.toCheck;
+    const size = Number(asked.get("pageSize"));
+    const at = Number(asked.get("page"));
+    return jsonResponse(200, { items: rows.slice((at - 1) * size, at * size), page: at, pageSize: size, total: rows.length });
+  };
+  const mark = (_url: string, init?: RequestInit) => {
+    const { assetIds } = JSON.parse(String(init?.body)) as { assetIds: number[] };
+    state.toCheck = state.toCheck.filter((row) => !assetIds.includes(row.to.id));
+    return jsonResponse(200, { changed: 1, unchanged: 0 });
+  };
+  const exemptIt = (_url: string, init?: RequestInit) => {
+    const { fromId, toId } = JSON.parse(String(init?.body)) as { fromId: number; toId: number };
+    const found = state.toCheck.find((row) => row.from.id === fromId && row.to.id === toId)!;
+    state.toCheck = state.toCheck.filter((row) => row !== found);
+    state.exempt.push({ ...found, exemptionId: 7, exemptedAt: 1_700_000_000_000, exemptedByName: "Bob" });
+    return jsonResponse(201, {});
+  };
+  const takeBack = () => {
+    state.toCheck.push(...state.exempt.map((row) => ({ ...row, exemptionId: null, note: null, exemptedAt: null, exemptedByName: null })));
+    state.exempt = [];
+    return new Response(null, { status: 204 });
+  };
+  return { state, list, mark, exemptIt, takeBack };
+}
+
+type Server = ReturnType<typeof server>;
+
+function setup(backend: Server = server(), extra: MockRoute[] = []) {
+  const fetchMock = mockFetch([
+    ...extra,
+    { match: "/api/v1/lineage/checks", respond: backend.list },
+    { method: "POST", match: "/api/v1/assets/metadata", respond: backend.mark },
+    { method: "POST", match: "/api/v1/lineage/exemptions", respond: backend.exemptIt },
+    { method: "DELETE", match: "/api/v1/lineage/exemptions/7", respond: backend.takeBack },
+    { match: "/api/v1/classifications", respond: () => jsonResponse(200, { items: [gdpr, classificationRef({ id: 2, key: "pci", name: "PCI" })] }) },
+    { match: "/api/v1/databases", respond: () => jsonResponse(200, page([database({ id: 1, name: "shop" })])) },
+  ]);
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function Location() {
+  const location = useLocation();
+  return <output data-testid="location">{location.search}</output>;
+}
+
+function renderPage(route = "/results-to-check", { portals = false, queryClient }: { portals?: boolean; queryClient?: QueryClient } = {}) {
+  return renderWithProviders(
+    <>
+      <ResultsToCheck />
+      <Location />
+    </>,
+    { route, portals, queryClient },
+  );
+}
+
+type Setup = ReturnType<typeof setup>;
+const listCalls = (fetchMock: Setup) => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/v1/lineage/checks"));
+const asked = (fetchMock: Setup) => new URL(listCalls(fetchMock).at(-1) ?? "", "http://x").searchParams;
+const sent = (fetchMock: Setup, method: string) =>
+  fetchMock.mock.calls.filter(([, init]) => init?.method === method).map(([url, init]) => [String(url), init?.body ? JSON.parse(String(init.body)) : null]);
+
+const table = () => screen.findByRole("table", { name: "Results to check" });
+const list = () => screen.getByRole("group", { name: "Results to check" });
+/** The body rows, in their order. */
+const rows = () => within(screen.getByRole("table", { name: "Results to check" })).getAllByRole("row").slice(1);
+const named = (to: string, from: string) => `${to}, GDPR, made from ${from}`;
+const markName = (to: string, from: string) => `Mark it too: ${to} as GDPR, made from ${from}`;
+const markButton = (to: string, from: string) => screen.getByRole("button", { name: markName(to, from) });
+const lacksButton = (to: string, from: string) => screen.getByRole("button", { name: `Does not need it…: ${named(to, from)}` });
+const takeBackButton = (to: string, from: string) => screen.getByRole("button", { name: `Take it back: ${named(to, from)}` });
+/** The link of a row's result, where the keyboard goes when a row leaves. */
+const resultLink = (at: number) => within(rows()[at]).getAllByRole("link")[0];
+const elsewhereTitle = (to: string, from: string) => `Not saved: ${to}, GDPR, made from ${from}`;
+
+/** An answer that the test gives when it wants to. */
+function held() {
+  let release: (response: Response) => void = () => {};
+  const promise = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release: (status: number) => release(status === 204 ? new Response(null, { status }) : jsonResponse(status, { title: "no" })) };
+}
+const gates: { holding: boolean; answers: ReturnType<typeof held>[] }[] = [];
+/** The list kept from answering while [holding]: [answers] has one for each request sent meanwhile, in their order. */
+function heldList(backend: Server) {
+  const gate = { holding: false, answers: [] as ReturnType<typeof held>[] };
+  gates.push(gate);
+  const route: MockRoute = {
+    match: "/api/v1/lineage/checks",
+    respond: (url) => {
+      if (!gate.holding) return backend.list(url);
+      const answer = held();
+      gate.answers.push(answer);
+      return answer.promise.then((response) => (response.ok ? backend.list(url) : response));
+    },
+  };
+  return { gate, route };
+}
+/** As a browser may with a button that is disabled while it waits; happy-dom leaves the focus on it, and will not blur it. */
+const loseTheKeyboard = () =>
+  act(() => {
+    const passing = document.body.appendChild(document.createElement("input"));
+    passing.focus();
+    passing.remove();
+  });
+
+beforeEach(() => {
+  localStorage.setItem("hypatia.auth.token", "fake-token");
+  vi.mocked(showSuccessToast).mockClear();
+});
+afterEach(async () => {
+  // The list is read one request at a time: one that a failing test left unanswered would hold up every later test.
+  for (const gate of gates.splice(0)) {
+    gate.holding = false;
+    for (const answer of gate.answers) answer.release(500);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  vi.unstubAllGlobals();
+});
+
+describe("Results to check", () => {
+
+  test("lists what is to check with the way to both columns and to the picture, for a person who is no administrator", async () => {
+    const fetchMock = setup();
+    renderPage();
+    await table();
+    expect(rows()).toHaveLength(2);
+    expect(within(rows()[0]).getByText("GDPR")).toBeInTheDocument();
+    expect(within(rows()[0]).getAllByRole("link").slice(0, 2).map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      [TO_A, "/assets/31"],
+      [FROM_A, "/assets/11"],
+    ]);
+    const picture = within(rows()[0]).getByRole("link", { name: `Show in the picture: ${named(TO_A, FROM_A)}` });
+    const address = new URL(picture.getAttribute("href")!, "http://x");
+    expect(address.pathname).toBe("/lineage");
+    expect(Object.fromEntries(address.searchParams)).toMatchObject({
+      focusId: "3",
+      colorBy: "classification",
+      colorClassification: "gdpr",
+      upstream: "3",
+    });
+    expect(markButton(TO_A, FROM_A)).toHaveTextContent("Mark it too");
+    expect(lacksButton(TO_A, FROM_A)).toHaveTextContent("Does not need it…");
+    expect(screen.getByText(/A result that only aggregates .* is not listed/)).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Decision" })).not.toBeInTheDocument();
+    expect(Object.fromEntries(asked(fetchMock))).toEqual({ page: "1", pageSize: "20", state: "TO_CHECK" });
+  });
+
+  test("an opened link is what is asked, and leaves what the person remembers as it is", async () => {
+    localStorage.setItem("hypatia.viewSettings.resultsToCheck.filter.classification", JSON.stringify("pci"));
+    const fetchMock = setup(server([], [decided]));
+    renderPage("/results-to-check?classification=gdpr&databaseId=1&state=EXEMPT");
+    await table();
+    expect(Object.fromEntries(asked(fetchMock))).toMatchObject({ classification: "gdpr", databaseId: "1", state: "EXEMPT" });
+    expect(screen.getByRole("radio", { name: "Decided" })).toBeChecked();
+    expect(screen.getByRole("button", { name: /^Filters/ })).toHaveTextContent("2");
+    expect(localStorage.getItem("hypatia.viewSettings.resultsToCheck.filter.classification")).toBe('"pci"');
+    expect(localStorage.getItem("hypatia.viewSettings.resultsToCheck.filter.state")).toBeNull();
+  });
+
+  test("the classification and the list chosen by the person are remembered", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup();
+    renderPage();
+    await table();
+    await user.click(screen.getByRole("button", { name: /^Filters/ }));
+    await user.click(screen.getByRole("combobox", { name: "Classification" }));
+    await user.click(await screen.findByRole("option", { name: "PCI" }));
+    await waitFor(() => expect(asked(fetchMock).get("classification")).toBe("pci"));
+    await user.click(screen.getByRole("radio", { name: "Decided" }));
+    await waitFor(() => expect(asked(fetchMock).get("state")).toBe("EXEMPT"));
+    expect(localStorage.getItem("hypatia.viewSettings.resultsToCheck.filter.classification")).toBe('"pci"');
+    expect(localStorage.getItem("hypatia.viewSettings.resultsToCheck.filter.state")).toBe('"EXEMPT"');
+    expect(screen.getByTestId("location")).toHaveTextContent("classification=pci");
+  });
+
+  test.each([
+    ["classification=nothing", "classification"],
+    ["databaseId=99", "databaseId"],
+  ])("a filter of a link that the catalog no longer has (%s) is left out and said", async (query, name) => {
+    const fetchMock = setup();
+    renderPage(`/results-to-check?${query}`);
+    expect(await screen.findByText("Part of the link you opened no longer applies, so it was left out.")).toBeInTheDocument();
+    await waitFor(() => expect(asked(fetchMock).get(name)).toBeNull());
+  });
+
+  test("one press marks the result, the row leaves and the keyboard goes to the row that took its place", async () => {
+    const user = userEvent.setup();
+    const backend = server();
+    const answer = held();
+    const fetchMock = setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/assets/metadata",
+        respond: (url, init) => answer.promise.then(() => backend.mark(url, init)),
+      },
+    ]);
+    renderPage();
+    await table();
+    await user.click(markButton(TO_A, FROM_A));
+    await loseTheKeyboard();
+    expect(document.body).toHaveFocus();
+    await act(async () => answer.release(200));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    await waitFor(() => expect(resultLink(0)).toHaveFocus());
+    expect(resultLink(0)).toHaveTextContent(TO_C);
+    expect(sent(fetchMock, "POST")).toEqual([["/api/v1/assets/metadata", { assetIds: [31], addClassificationIds: [1] }]]);
+    expect(showSuccessToast).toHaveBeenCalledWith("Result marked");
+  });
+
+  test.each([
+    ["the first row after it that is still there", [first, second, third, fourth], TO_C],
+    ["the last row before it where none is after it", [third, fourth, first, second], TO_D],
+  ])("a mark that takes several rows leaves the keyboard on %s", async (_name, listed, result) => {
+    const user = userEvent.setup();
+    setup(server(listed));
+    renderPage();
+    await table();
+    // Both sources of one result leave together.
+    await user.click(markButton(TO_A, FROM_B));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await waitFor(() => expect(document.activeElement).toHaveTextContent(result));
+    expect(document.activeElement).toHaveAttribute("href", expect.stringMatching(/^\/assets\//));
+  });
+
+  test("the last row to leave gives the keyboard to the list, which says that there is nothing to check", async () => {
+    const user = userEvent.setup();
+    setup(server([first]));
+    renderPage();
+    await table();
+    await user.click(markButton(TO_A, FROM_A));
+    expect(await screen.findByText("Nothing to check")).toBeInTheDocument();
+    await waitFor(() => expect(list()).toHaveFocus());
+  });
+
+  test("the last row of a page leads to the page before, and never says that there is nothing", async () => {
+    const user = userEvent.setup();
+    const many = Array.from({ length: 21 }, (_, i) => check(100 + i, `shop.public.a.s${i}`, 300 + i, `shop.public.b.r${i}`));
+    const backend = server(many);
+    const { gate, route } = heldList(backend);
+    setup(backend, [route]);
+    // Nothing kept of a page that is left, so that the page before has to be waited for.
+    renderPage("/results-to-check", { queryClient: new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }) });
+    await table();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    gate.holding = true;
+    await user.click(markButton("shop.public.b.r20", "shop.public.a.s20"));
+    await waitFor(() => expect(gate.answers).toHaveLength(1));
+    await act(async () => gate.answers[0].release(200));
+    // The page past the end has answered and the one before has not.
+    await waitFor(() => expect(gate.answers).toHaveLength(2));
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByText("Nothing to check")).not.toBeInTheDocument();
+    await waitFor(() => expect(list()).toHaveFocus());
+    await act(async () => gate.answers[1].release(200));
+    await waitFor(() => expect(rows()).toHaveLength(20));
+    expect(list()).toHaveFocus();
+  });
+
+  test("the rows of one list are not shown under the other while that one is on its way", async () => {
+    const user = userEvent.setup();
+    const backend = server([first], [decided]);
+    const { gate, route } = heldList(backend);
+    setup(backend, [route]);
+    renderPage();
+    await table();
+    gate.holding = true;
+    await user.click(screen.getByRole("radio", { name: "Decided" }));
+    await waitFor(() => expect(gate.answers).toHaveLength(1));
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Mark it too/ })).not.toBeInTheDocument();
+    await act(async () => gate.answers[0].release(200));
+    expect(await screen.findByRole("button", { name: /^Take it back/ })).toBeInTheDocument();
+  });
+
+  test.each([200, 500])(
+    "one read of the list is under way at a time, one overtaken meanwhile is never sent, and a %i of the earlier holds up nothing",
+    async (status) => {
+      const user = userEvent.setup();
+      const backend = server([first, third, fourth]);
+      const { gate, route } = heldList(backend);
+      const fetchMock = setup(backend, [route]);
+      renderPage();
+      await table();
+      const before = listCalls(fetchMock).length;
+      gate.holding = true;
+      // Three marks, each of which reads the list again while the read of the first is unanswered.
+      for (const [to, from] of [
+        [TO_A, FROM_A],
+        [TO_C, FROM_C],
+        [TO_D, "shop.public.orders.fax"],
+      ]) {
+        await user.click(markButton(to, from));
+        await waitFor(() => expect(backend.state.toCheck.some((row) => row.to.path === to)).toBe(false));
+      }
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(listCalls(fetchMock)).toHaveLength(before + 1);
+      gate.holding = false;
+      await act(async () => gate.answers[0].release(status));
+      expect(await screen.findByText("Nothing to check")).toBeInTheDocument();
+      expect(listCalls(fetchMock)).toHaveLength(before + 2);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  test("a filter changed on a later page asks for the first page only, not for the page that is left first", async () => {
+    const user = userEvent.setup();
+    const many = Array.from({ length: 21 }, (_, i) => check(100 + i, `shop.public.a.s${i}`, 300 + i, `shop.public.b.r${i}`));
+    const fetchMock = setup(server(many, [decided]));
+    renderPage();
+    await table();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    const before = listCalls(fetchMock).length;
+    await user.click(screen.getByRole("radio", { name: "Decided" }));
+    expect(await screen.findByRole("button", { name: /^Take it back/ })).toBeInTheDocument();
+    expect(listCalls(fetchMock).slice(before)).toEqual(["/api/v1/lineage/checks?state=EXEMPT&page=1&pageSize=20"]);
+  });
+
+  test("a failure is said in its row, gives the keyboard back to the button, and reads nothing again for a 500", async () => {
+    const user = userEvent.setup();
+    const answer = held();
+    const fetchMock = setup(server(), [{ method: "POST", match: "/api/v1/assets/metadata", respond: () => answer.promise }]);
+    renderPage();
+    await table();
+    const before = listCalls(fetchMock).length;
+    await user.click(markButton(TO_A, FROM_A));
+    await loseTheKeyboard();
+    await act(async () => answer.release(500));
+    expect(await within(rows()[0]).findByRole("alert")).toHaveTextContent("Save failed (500)");
+    await waitFor(() => expect(markButton(TO_A, FROM_A)).toHaveFocus());
+    expect(within(rows()[1]).queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(listCalls(fetchMock)).toHaveLength(before);
+  });
+
+  test("each row keeps its own failure, and only its own retry takes it away", async () => {
+    const user = userEvent.setup();
+    const backend = server();
+    let failing = true;
+    setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/assets/metadata",
+        respond: (url, init) => (failing ? jsonResponse(500, { title: "no" }) : backend.mark(url, init)),
+      },
+    ]);
+    renderPage();
+    await table();
+    await user.click(markButton(TO_A, FROM_A));
+    await within(rows()[0]).findByRole("alert");
+    await user.click(markButton(TO_C, FROM_C));
+    await within(rows()[1]).findByRole("alert");
+    expect(within(rows()[0]).getByRole("alert")).toBeInTheDocument();
+    failing = false;
+    await user.click(markButton(TO_C, FROM_C));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(within(rows()[0]).getByRole("alert")).toHaveTextContent("Save failed (500)");
+    await user.click(markButton(TO_A, FROM_A));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  test("a mark from another row of the same result settles the failure of the first", async () => {
+    const user = userEvent.setup();
+    const backend = server([first, second]);
+    let failing = true;
+    setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/assets/metadata",
+        respond: (url, init) => (failing ? jsonResponse(500, { title: "no" }) : backend.mark(url, init)),
+      },
+    ]);
+    renderPage();
+    await table();
+    await user.click(markButton(TO_A, FROM_A));
+    await within(rows()[0]).findByRole("alert");
+    failing = false;
+    await user.click(markButton(TO_A, FROM_B));
+    expect(await screen.findByText("Nothing to check")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test.each([
+    [500, "Save failed (500)"],
+    [409, "this has been decided already"],
+  ])("closing a dialog that failed with a %i brings back what the mark of the same row failed at", async (status, message) => {
+    const user = userEvent.setup();
+    const backend = server();
+    setup(backend, [
+      { method: "POST", match: "/api/v1/assets/metadata", respond: () => jsonResponse(503, { title: "no" }) },
+      {
+        method: "POST",
+        match: "/api/v1/lineage/exemptions",
+        respond: () => {
+          if (status === 409) backend.state.toCheck = [third];
+          return jsonResponse(status, { title: "no" });
+        },
+      },
+    ]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(markButton(TO_A, FROM_A));
+    await within(rows()[0]).findByRole("alert");
+    await user.click(lacksButton(TO_A, FROM_A));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(message);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const said = screen.getByRole("alert");
+    expect(said).toHaveTextContent("Save failed (503)");
+    await user.click(within(said).getByRole("button", { name: "Dismiss this note" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("dismissing the failure of a row leaves the keyboard in that row", async () => {
+    const user = userEvent.setup();
+    setup(server(), [{ method: "POST", match: "/api/v1/assets/metadata", respond: () => jsonResponse(500, { title: "no" }) }]);
+    renderPage();
+    await table();
+    await user.click(markButton(TO_C, FROM_C));
+    await user.click(await within(rows()[1]).findByRole("button", { name: "Dismiss this note" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(resultLink(1)).toHaveFocus();
+  });
+
+  test.each([
+    [404, "The result is no longer in the catalog."],
+    [409, "Save failed (409)"],
+    [400, "Either the classification no longer exists"],
+  ])("a %i that takes the row away reads the list again and is said above it, named by its row", async (status, message) => {
+    const user = userEvent.setup();
+    const backend = server();
+    const fetchMock = setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/assets/metadata",
+        respond: () => {
+          backend.state.toCheck = [third];
+          return jsonResponse(status, { title: "no" });
+        },
+      },
+    ]);
+    renderPage();
+    await table();
+    const before = listCalls(fetchMock).length;
+    await user.click(markButton(TO_A, FROM_A));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(listCalls(fetchMock)).toHaveLength(before + 1);
+    const said = screen.getByRole("alert");
+    expect(said).toHaveTextContent(elsewhereTitle(TO_A, FROM_A));
+    expect(said).toHaveTextContent(message);
+    await waitFor(() => expect(resultLink(0)).toHaveFocus());
+    await user.click(within(said).getByRole("button", { name: "Dismiss this note" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(list()).toHaveFocus();
+  });
+
+  test("a failure of a row that another filter took off the screen is still said", async () => {
+    const user = userEvent.setup();
+    const answer = held();
+    setup(server([first], []), [{ method: "POST", match: "/api/v1/assets/metadata", respond: () => answer.promise }]);
+    renderPage();
+    await table();
+    await user.click(markButton(TO_A, FROM_A));
+    await user.click(screen.getByRole("radio", { name: "Decided" }));
+    expect(await screen.findByText("No decisions yet")).toBeInTheDocument();
+    await act(async () => answer.release(500));
+    expect(await screen.findByRole("alert")).toHaveTextContent(elsewhereTitle(TO_A, FROM_A));
+  });
+
+  test("while a row is marked it cannot be said not to need it, and the other row can", async () => {
+    const user = userEvent.setup();
+    const answer = held();
+    setup(server(), [{ method: "POST", match: "/api/v1/assets/metadata", respond: () => answer.promise }]);
+    renderPage();
+    await table();
+    await user.click(markButton(TO_A, FROM_A));
+    expect(lacksButton(TO_A, FROM_A)).toBeDisabled();
+    expect(lacksButton(TO_C, FROM_C)).toBeEnabled();
+    expect(markButton(TO_C, FROM_C)).toBeEnabled();
+    await act(async () => answer.release(500));
+    await waitFor(() => expect(lacksButton(TO_A, FROM_A)).toBeEnabled());
+  });
+
+  test("the dialog names the row it was opened for, whatever the list shows meanwhile", async () => {
+    const user = userEvent.setup();
+    const backend = server();
+    const answer = held();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const fetchMock = setup(backend, [{ method: "POST", match: "/api/v1/lineage/exemptions", respond: () => answer.promise }]);
+    renderPage("/results-to-check", { portals: true, queryClient });
+    await table();
+    await user.click(lacksButton(TO_A, FROM_A));
+    const dialog = await screen.findByRole("dialog", { name: `${TO_A} does not need GDPR` });
+    // The list moves under it.
+    backend.state.toCheck = [third];
+    await act(() => queryClient.invalidateQueries({ queryKey: ["graph"] }));
+    await waitFor(() => expect(screen.getAllByRole("row", { hidden: true })).toHaveLength(2));
+    expect(dialog).toHaveAccessibleName(`${TO_A} does not need GDPR`);
+    expect(dialog).toHaveTextContent(`for the source ${FROM_A} only`);
+    await user.type(within(dialog).getByRole("textbox", { name: "Why (optional)" }), "A yes or no.");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(sent(fetchMock, "POST")).toEqual([
+      ["/api/v1/lineage/exemptions", { fromId: 11, toId: 31, classificationId: 1, note: "A yes or no." }],
+    ]);
+  });
+
+  test("while a row's decision is saved it cannot be marked, and the other row can", async () => {
+    const user = userEvent.setup();
+    const answer = held();
+    setup(server(), [{ method: "POST", match: "/api/v1/lineage/exemptions", respond: () => answer.promise }]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(lacksButton(TO_A, FROM_A));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("button", { name: markName(TO_A, FROM_A), hidden: true })).toBeDisabled();
+    expect(screen.getByRole("button", { name: markName(TO_C, FROM_C), hidden: true })).toBeEnabled();
+    await act(async () => answer.release(500));
+    await screen.findByRole("alert");
+  });
+
+  test("a decision that failed and then went through leaves nothing said", async () => {
+    const user = userEvent.setup();
+    const backend = server();
+    let failing = true;
+    setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/lineage/exemptions",
+        respond: (url, init) => (failing ? jsonResponse(500, { title: "no" }) : backend.exemptIt(url, init)),
+      },
+    ]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(lacksButton(TO_A, FROM_A));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Save failed (500)");
+    failing = false;
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a decision saved in the dialog takes the row away and leaves the keyboard on the next", async () => {
+    const user = userEvent.setup();
+    const backend = server();
+    setup(backend);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(lacksButton(TO_A, FROM_A));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    await waitFor(() => expect(resultLink(0)).toHaveFocus());
+    expect(showSuccessToast).toHaveBeenCalledWith("Taken off the results to check");
+  });
+
+  test("closing the dialog without saving gives the keyboard back to the button that opened it", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup();
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    const opener = lacksButton(TO_C, FROM_C);
+    await user.click(opener);
+    fireEvent.keyDown(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(sent(fetchMock, "POST")).toEqual([]);
+  });
+
+  test("a decision somebody else made first is said in the dialog, and closing it leaves the keyboard in the list", async () => {
+    const user = userEvent.setup();
+    const backend = server();
+    setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/lineage/exemptions",
+        respond: () => {
+          backend.state.toCheck = [third];
+          return jsonResponse(409, { title: "no" });
+        },
+      },
+    ]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(lacksButton(TO_A, FROM_A));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("this has been decided already");
+    await waitFor(() => expect(screen.getAllByRole("row", { hidden: true })).toHaveLength(2));
+    // Said in the dialog, so not behind it too.
+    expect(screen.getAllByRole("alert", { hidden: true })).toHaveLength(1);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(resultLink(0)).toHaveFocus());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("the decided ones say why, as plain text, and by whom, and are taken back after a confirmation", async () => {
+    const user = userEvent.setup();
+    const backend = server([], [decided]);
+    const fetchMock = setup(backend);
+    renderPage("/results-to-check?state=EXEMPT", { portals: true });
+    await table();
+    expect(screen.getByRole("columnheader", { name: "Decision" })).toBeInTheDocument();
+    expect(rows()[0]).toHaveTextContent("Reason: Only **yes** or no.");
+    expect(rows()[0]).toHaveTextContent("Who decided: Alice, ");
+    expect(screen.queryByRole("button", { name: /^Mark it too/ })).not.toBeInTheDocument();
+    await user.click(takeBackButton(TO_C, FROM_C));
+    const dialog = await screen.findByRole("dialog", { name: "Take the decision back?" });
+    expect(dialog).toHaveTextContent(`${TO_C} will be listed again as a result to check for GDPR`);
+    await user.click(within(dialog).getByRole("button", { name: "Take it back" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByText("No decisions yet")).toBeInTheDocument();
+    await waitFor(() => expect(list()).toHaveFocus());
+    expect(sent(fetchMock, "DELETE")).toEqual([["/api/v1/lineage/exemptions/7", null]]);
+    expect(showSuccessToast).toHaveBeenCalledWith("Back among the results to check");
+  });
+
+  test("a decision found gone is not offered again, and closing leaves the keyboard in the list", async () => {
+    const user = userEvent.setup();
+    const backend = server([], [decided]);
+    setup(backend, [
+      {
+        method: "DELETE",
+        match: "/api/v1/lineage/exemptions/7",
+        respond: () => {
+          backend.state.exempt = [];
+          return jsonResponse(404, { title: "no" });
+        },
+      },
+    ]);
+    renderPage("/results-to-check?state=EXEMPT", { portals: true });
+    await table();
+    await user.click(takeBackButton(TO_C, FROM_C));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Take it back" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("the decision is not there any more");
+    expect(within(dialog).getByRole("button", { name: "Take it back" })).toBeDisabled();
+    expect(await screen.findByText("No decisions yet")).toBeInTheDocument();
+    // The list no longer has the row: what was asked keeps its name.
+    expect(dialog).toHaveTextContent(`${TO_C} will be listed again as a result to check for GDPR`);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(list()).toHaveFocus());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a decision that could not be taken back stays, with the keyboard on the button that asks again", async () => {
+    const user = userEvent.setup();
+    const answer = held();
+    setup(server([], [decided]), [{ method: "DELETE", match: "/api/v1/lineage/exemptions/7", respond: () => answer.promise }]);
+    renderPage("/results-to-check?state=EXEMPT", { portals: true });
+    await table();
+    const opener = takeBackButton(TO_C, FROM_C);
+    await user.click(opener);
+    const dialog = await screen.findByRole("dialog");
+    const confirm = within(dialog).getByRole("button", { name: "Take it back" });
+    await user.click(confirm);
+    await loseTheKeyboard();
+    await act(async () => answer.release(500));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Save failed (500)");
+    await waitFor(() => expect(confirm).toHaveFocus());
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["", "Nothing to check"],
+    ["?classification=gdpr", "No result to check matches these filters."],
+    ["?state=EXEMPT", "No decisions yet"],
+    ["?state=EXEMPT&databaseId=1", "No decision matches these filters."],
+  ])("an empty list opened with %j says %j and why aggregated results are not listed", async (query, text) => {
+    setup(server([], []));
+    renderPage(`/results-to-check${query}`);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.getAllByText(/aggregate/).length).toBeGreaterThan(0);
+    // Where nothing is left to check, it may be because everything was decided: it says where those are.
+    if (!query.includes("EXEMPT")) expect(screen.getByText(/are under “Decided”/)).toBeInTheDocument();
+  });
+
+  test.each([
+    ["", "Narrow it in the filters: choose a classification, a database, or both."],
+    ["?classification=gdpr", "Narrow it further in the filters: choose a database too."],
+    ["?databaseId=1", "Narrow it further in the filters: choose a classification too."],
+    ["?classification=gdpr&databaseId=1", "although it is narrowed to one classification and one database. Try again in a moment."],
+  ])("a list opened with %j that takes too long says what still narrows it, and can be asked again", async (query, advice) => {
+    const user = userEvent.setup();
+    const backend = server();
+    let slow = true;
+    setup(backend, [{ match: "/api/v1/lineage/checks", respond: (url) => (slow ? jsonResponse(400, { title: "slow" }) : backend.list(url)) }]);
+    renderPage(`/results-to-check${query}`);
+    const said = await screen.findByRole("alert");
+    expect(said).toHaveTextContent("The list took too long to read");
+    expect(said).toHaveTextContent(advice);
+    expect(screen.queryByText("Nothing to check")).not.toBeInTheDocument();
+    slow = false;
+    await user.click(within(said).getByRole("button", { name: "Try again" }));
+    await table();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a busy list says to try again, and the keyboard stays with the list when the button leaves", async () => {
+    const user = userEvent.setup();
+    const backend = server();
+    let busy = true;
+    setup(backend, [{ match: "/api/v1/lineage/checks", respond: (url) => (busy ? jsonResponse(429, { title: "busy" }) : backend.list(url)) }]);
+    renderPage();
+    expect(await screen.findByRole("alert")).toHaveTextContent("The list is being read too often right now. Try again in a moment.");
+    busy = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await table();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => expect(list()).toHaveFocus());
+  });
+});
+
+// A browser fades a dialog out, and the keyboard is still inside it while the list has already lost the row. The other tests
+// take a dialog away at once, which hides who has to move the keyboard.
+describe("Results to check, with a dialog that fades out", () => {
+  const matchMedia = window.matchMedia;
+  beforeEach(() => {
+    window.matchMedia = (query: string) => ({ ...matchMedia(query), matches: false, addEventListener: () => {}, removeEventListener: () => {} });
+  });
+  afterEach(async () => {
+    // No timer of a transition may outlive the page.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+    window.matchMedia = matchMedia;
+  });
+  const dialogGone = () => waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument(), { timeout: 3000 });
+
+  test("saving a decision leaves the keyboard on the next row", async () => {
+    const user = userEvent.setup();
+    setup();
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(lacksButton(TO_A, FROM_A));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }));
+    await dialogGone();
+    await waitFor(() => expect(resultLink(0)).toHaveFocus());
+    expect(rows()).toHaveLength(1);
+  });
+
+  test("closing after the row has left leaves the keyboard on the row in its place", async () => {
+    const user = userEvent.setup();
+    const backend = server();
+    setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/lineage/exemptions",
+        respond: () => {
+          backend.state.toCheck = [third];
+          return jsonResponse(409, { title: "no" });
+        },
+      },
+    ]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(lacksButton(TO_A, FROM_A));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await within(dialog).findByRole("alert");
+    await waitFor(() => expect(screen.getAllByRole("row", { hidden: true })).toHaveLength(2));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await dialogGone();
+    await waitFor(() => expect(resultLink(0)).toHaveFocus());
+  });
+
+  // The row before it leaves along with the one asked about, so its place in the list is another's by then.
+  test.each([
+    ["saving", 201],
+    ["closing after a refusal", 409],
+  ])("%s, with a row before it gone too, leaves the keyboard on the row that was next", async (_name, status) => {
+    const user = userEvent.setup();
+    const backend = server([first, second, third, fourth]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/lineage/exemptions",
+        respond: () => {
+          backend.state.toCheck = [third, fourth];
+          return jsonResponse(status, { title: "no" });
+        },
+      },
+    ]);
+    renderPage("/results-to-check", { portals: true, queryClient });
+    await table();
+    await user.click(lacksButton(TO_A, FROM_B));
+    const dialog = await screen.findByRole("dialog");
+    // The row before goes while the dialog is open.
+    backend.state.toCheck = [second, third, fourth];
+    await act(() => queryClient.invalidateQueries({ queryKey: ["graph"] }));
+    await waitFor(() => expect(screen.getAllByRole("row", { hidden: true })).toHaveLength(4));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    if (status === 409) {
+      await within(dialog).findByRole("alert");
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    }
+    await dialogGone();
+    expect(rows()).toHaveLength(2);
+    await waitFor(() => expect(resultLink(0)).toHaveFocus());
+  });
+
+  test("taking a decision back, with a row before it gone too, leaves the keyboard on the row that was next", async () => {
+    const user = userEvent.setup();
+    const rowOf = (from: LineageCheck, exemptionId: number) => ({ ...from, exemptionId, exemptedAt: 1_700_000_000_000 });
+    const exempt = [rowOf(first, 8), rowOf(second, 7), rowOf(third, 9), rowOf(fourth, 10)];
+    const backend = server([], exempt);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    setup(backend, [
+      {
+        method: "DELETE",
+        match: "/api/v1/lineage/exemptions/7",
+        respond: () => {
+          backend.state.exempt = exempt.slice(2);
+          return new Response(null, { status: 204 });
+        },
+      },
+    ]);
+    renderPage("/results-to-check?state=EXEMPT", { portals: true, queryClient });
+    await table();
+    await user.click(takeBackButton(TO_A, FROM_B));
+    const dialog = await screen.findByRole("dialog");
+    backend.state.exempt = exempt.slice(1);
+    await act(() => queryClient.invalidateQueries({ queryKey: ["graph"] }));
+    await waitFor(() => expect(screen.getAllByRole("row", { hidden: true })).toHaveLength(4));
+    await user.click(within(dialog).getByRole("button", { name: "Take it back" }));
+    await dialogGone();
+    expect(rows()).toHaveLength(2);
+    await waitFor(() => expect(resultLink(0)).toHaveFocus());
+  });
+
+  test("taking the last decision back leaves the keyboard on the list", async () => {
+    const user = userEvent.setup();
+    setup(server([], [decided]));
+    renderPage("/results-to-check?state=EXEMPT", { portals: true });
+    await table();
+    await user.click(takeBackButton(TO_C, FROM_C));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Take it back" }));
+    await dialogGone();
+    await waitFor(() => expect(list()).toHaveFocus());
+  });
+});

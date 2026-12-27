@@ -246,6 +246,13 @@ describe("a switch of the view that is not a filter", () => {
   });
 });
 
+describe("a key that is remembered", () => {
+  test("is remembered under what it is given, and nowhere otherwise", () => {
+    expect(keyField("classification").stored).toBeNull();
+    expect(keyField("classification", "filter.classification").stored).toBe("filter.classification");
+  });
+});
+
 describe("the key of the view's own state", () => {
   const KEYED = { classification: keyField("colorClassification") };
   const read = (search: string) => readAddress(KEYED, search);

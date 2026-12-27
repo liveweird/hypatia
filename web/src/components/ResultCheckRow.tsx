@@ -1,0 +1,163 @@
+import { useRef } from "react";
+import { Alert, Anchor, Badge, Button, Group, Stack, Table, Text } from "@mantine/core";
+import { useTranslation } from "react-i18next";
+import { Link as RouterLink } from "react-router-dom";
+import type { LineageCheck } from "../api/lineageChecks";
+import { useFocusAfterFailure } from "../hooks/useFocusAfterRemoval";
+import { useResultMark } from "../hooks/useResultMark";
+import { WRAPPING_BUTTON } from "../utils/layout";
+import { checkPictureLink } from "../utils/viewLinks";
+import MarkedName from "./MarkedName";
+import TimeAgo from "./TimeAgo";
+
+const WRAP = { overflowWrap: "anywhere" } as const;
+
+/** Why somebody decided it, in plain text and never Markdown, who and when. */
+function Decision({ check }: { check: LineageCheck }) {
+  const { t } = useTranslation();
+  return (
+    <Stack gap={4}>
+      {check.note ? (
+        <Text size="sm" style={{ whiteSpace: "pre-wrap", ...WRAP }}>
+          {t("lineage.checks.reason")}: {check.note}
+        </Text>
+      ) : (
+        <Text size="sm" c="dimmed">
+          {t("lineage.checks.noReason")}
+        </Text>
+      )}
+      {check.exemptedAt !== null && (
+        <Text size="xs" style={WRAP}>
+          {t("lineage.checks.decidedBy")}: {check.exemptedByName}
+          {check.exemptedByName ? ", " : ""}
+          <TimeAgo at={check.exemptedAt} size="xs" />
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+/**
+ * One row of the list: a pair of columns and a classification. A result to check is marked with one press or, through the dialog
+ * the page opens, said not to need it; neither can be given while the other is under way. A decided one says why and by whom and
+ * can be taken back. `data-row` is how the page finds the row to give the keyboard to.
+ */
+export default function ResultCheckRow({
+  check,
+  rowKey,
+  saving,
+  failure,
+  onDismiss,
+  onMarked,
+  onMarkFailed,
+  onLacks,
+  onTakeBack,
+}: {
+  check: LineageCheck;
+  rowKey: string;
+  /** That the result does not need it is being saved. */
+  saving: boolean;
+  /** What went wrong with the last decision of this row. */
+  failure: { message: string; attempt: number } | null;
+  onDismiss: () => void;
+  onMarked: () => void;
+  onMarkFailed: (error: unknown) => void;
+  onLacks: (opener: HTMLElement) => void;
+  onTakeBack: (opener: HTMLElement) => void;
+}) {
+  const { t } = useTranslation();
+  const mark = useResultMark(onMarked, onMarkFailed);
+  const button = useRef<HTMLButtonElement>(null);
+  // The button was disabled while it waited, which may have taken the keyboard from it.
+  useFocusAfterFailure(mark.isError || mark.isSuccess, () => button.current);
+  const { classification, from, to } = check;
+  const named = { to: to.path, from: from.path, name: classification.name };
+  return (
+    <Table.Tr data-row={rowKey}>
+      <Table.Td style={WRAP}>
+        <Badge color={classification.color} size="sm" tt="none">
+          {classification.name}
+        </Badge>
+      </Table.Td>
+      <Table.Td style={WRAP}>
+        <Anchor component={RouterLink} to={`/assets/${to.id}`} size="sm">
+          <MarkedName text={to.path} />
+        </Anchor>
+      </Table.Td>
+      <Table.Td style={WRAP}>
+        <Anchor component={RouterLink} to={`/assets/${from.id}`} size="sm">
+          <MarkedName text={from.path} />
+        </Anchor>
+      </Table.Td>
+      {check.exemptionId !== null && (
+        <Table.Td>
+          <Decision check={check} />
+        </Table.Td>
+      )}
+      <Table.Td>
+        <Stack gap={6} align="flex-start">
+          <Group gap={6}>
+            {check.exemptionId === null ? (
+              <>
+                <Button
+                  ref={button}
+                  size="compact-xs"
+                  loading={mark.isPending}
+                  disabled={saving}
+                  styles={WRAPPING_BUTTON}
+                  aria-label={t("lineage.results.markAria", named)}
+                  onClick={() => mark.mutate({ resultId: to.id, classificationId: classification.id })}
+                >
+                  {t("lineage.results.mark")}
+                </Button>
+                <Button
+                  size="compact-xs"
+                  variant="default"
+                  disabled={mark.isPending}
+                  styles={WRAPPING_BUTTON}
+                  aria-label={t("lineage.results.lacksAria", named)}
+                  onClick={(event) => onLacks(event.currentTarget)}
+                >
+                  {t("lineage.results.lacks")}
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="compact-xs"
+                variant="default"
+                styles={WRAPPING_BUTTON}
+                aria-label={t("lineage.results.takeBackAria", named)}
+                onClick={(event) => onTakeBack(event.currentTarget)}
+              >
+                {t("lineage.checks.takeBack")}
+              </Button>
+            )}
+          </Group>
+          {to.tableId !== null && (
+            <Anchor
+              component={RouterLink}
+              to={checkPictureLink(to.tableId, classification.key)}
+              size="xs"
+              aria-label={t("lineage.results.pictureAria", named)}
+            >
+              {t("lineage.paths.showInPicture")}
+            </Anchor>
+          )}
+          {failure && (
+            <Alert
+              key={failure.attempt}
+              color="red"
+              variant="light"
+              p="xs"
+              withCloseButton
+              closeButtonLabel={t("common.link.dismiss")}
+              onClose={onDismiss}
+            >
+              {failure.message}
+            </Alert>
+          )}
+        </Stack>
+      </Table.Td>
+    </Table.Tr>
+  );
+}

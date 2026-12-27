@@ -14,8 +14,9 @@ beside it.
 - **Find things among thousands of tables.** An explorer tree, filters every page remembers, a graph at the level of schemas,
   tables or columns, a lineage screen that follows the data from its sources to the results down to one column, as a picture or
   as a list of paths (the picture opens one table at a time a step further from the one in focus, and is coloured by what
-  happens to the data, by owner or by one classification, naming the results that lack it), suggestions of columns that look
-  like duplicates, and a query language:
+  happens to the data, by owner or by one classification, naming the results that lack it), one list of those results across the
+  whole catalog, where each is marked too or said not to need the classification, suggestions of columns that look like
+  duplicates, and a query language:
 
   ```cypher
   MATCH (c:Column) WHERE c.name =~ '.*_id' AND c.byteLength < 8 RETURN c

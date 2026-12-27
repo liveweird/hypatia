@@ -1,5 +1,6 @@
 import type { ParseKeys } from "i18next";
 import {
+  IconAlertTriangle,
   IconArrowsSplit2,
   IconBinaryTree,
   IconChecklist,
@@ -54,6 +55,7 @@ const NAV_SECTIONS: ReadonlyArray<NavSection> = [
       { to: "/columns", label: "appShell.nav.columns", icon: IconColumns3 },
       { to: "/graph", label: "appShell.nav.graph", icon: IconSchema },
       { to: "/lineage", label: "appShell.nav.lineage", icon: IconArrowsSplit2 },
+      { to: "/results-to-check", label: "appShell.nav.checks", icon: IconAlertTriangle },
       { to: "/query", label: "appShell.nav.query", icon: IconTerminal2 },
       { to: "/duplicates", label: "appShell.nav.duplicates", icon: IconCopy },
       { to: "/suggestions", label: "appShell.nav.suggestions", icon: IconChecklist, badge: "pendingSuggestions" },

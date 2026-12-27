@@ -4,7 +4,7 @@
 
 import type { Asset, AssetKind } from "../api/assets";
 import type { SuggestedGraphLine } from "../api/graph";
-import { DUPLICATE_FIELDS, LINEAGE_FIELDS, LIST_FIELDS, NO_OWNER, SUGGESTION_FIELDS, viewLink } from "./filterFields";
+import { CHECK_FIELDS, DUPLICATE_FIELDS, LINEAGE_FIELDS, LIST_FIELDS, NO_OWNER, SUGGESTION_FIELDS, viewLink } from "./filterFields";
 import type { Values } from "./viewAddress";
 
 /** The whole list of tables or columns, unfiltered, whatever the person remembers for it. */
@@ -70,3 +70,14 @@ export function lineagePictureLink(nodes: ReadonlyArray<{ table: { id: number };
     true,
   );
 }
+
+/** The results to check of one classification across the catalog, whatever the person remembers for the list. */
+export const resultsToCheckLink = (classificationKey: string) =>
+  viewLink("/results-to-check", CHECK_FIELDS, { classification: classificationKey });
+
+/**
+ * The picture around a result's table, coloured by the classification it was listed for. Both numbers of steps are said, or a
+ * reader who remembers none towards the sources would not see what the result is made from.
+ */
+export const checkPictureLink = (tableId: number, classificationKey: string) =>
+  viewLink("/lineage", LINEAGE_FIELDS, { focusId: tableId, colorBy: "classification", colorClassification: classificationKey }, true);

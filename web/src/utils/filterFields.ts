@@ -5,6 +5,7 @@
 
 import { DATA_ORIGINS, LINK_KINDS, TABLE_TYPES, type DataOrigin, type LinkKind, type TableType } from "../api/assets";
 import { GRAPH_DEPTHS, GRAPH_LEVELS } from "../api/graph";
+import { LINEAGE_CHECK_STATES } from "../api/lineageChecks";
 import { MAX_QUERY_LENGTH } from "../api/queries";
 import { LINEAGE_MAX_DEPTH, LINEAGE_MAX_OPENED } from "./limits";
 import { COLOURINGS } from "./colourings";
@@ -203,6 +204,19 @@ export const LINEAGE_FIELDS = {
   colorBy: { ...viewChoiceField("colorBy", null, COLOURINGS, "none"), explicit: false },
   // The classification it follows. Not `classification`, which is the list filter of other pages.
   colorClassification: keyField("colorClassification"),
+};
+
+/** The list of results to check: one classification, the database of the result, and which of its two lists. */
+export const CHECK_FIELDS = {
+  // One key, as the API takes one. A filter of this list, unlike the same kind of value on the picture, which colours it.
+  classification: {
+    ...keyField("classification", "filter.classification"),
+    filter: true,
+    api: (value: string | null) => ({ classification: value ?? undefined }),
+  },
+  databaseId: idField("databaseId", "filter.databaseId"),
+  // Its control stands above the list, so that the decisions are found.
+  state: { ...requiredChoiceField("state", "filter.state", LINEAGE_CHECK_STATES), outsideDrawer: true },
 };
 
 /** The explorer's search is not remembered. */

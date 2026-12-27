@@ -231,14 +231,14 @@ export const isKey = (value: unknown): value is string => typeof value === "stri
 
 /**
  * The key of a registry entry that is the view's own state (the classification the lineage is coloured by): one value that is a
- * key, or none. Not remembered and no parameter of a request. Only a key's own characters get this far, so only they reach the
- * screen; whether the catalog has such an entry is not judged here.
+ * key, or none. Remembered only where `stored` says under what, and no parameter of a request. Only a key's own characters get this
+ * far, so only they reach the screen; whether the catalog has such an entry is not judged here.
  */
-export function keyField(param: string) {
+export function keyField(param: string, stored: string | null = null) {
   const isRegistryKey = (value: unknown): value is string => isKey(value) && REGISTRY_KEY_PATTERN.test(value);
   return defineField<string | null>({
     params: [param],
-    stored: null,
+    stored,
     initial: null,
     valid: (v) => v === null || isRegistryKey(v),
     decode: (address) => {

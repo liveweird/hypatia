@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
 import {
   classifiedListLink,
+  checkPictureLink,
   lineagePictureLink,
+  resultsToCheckLink,
   pathsFromLink,
   suggestionsBeneathLink,
   suggestionsOfAssetLink,
@@ -48,6 +50,13 @@ describe("the links the application itself offers", () => {
   test("the list of paths from a table, or from a column at the level of columns", () => {
     expect(pathsFromLink({ id: 3, kind: "TABLE" })).toBe("/lineage?view=paths&fromId=3&filters=none");
     expect(pathsFromLink({ id: 33, kind: "COLUMN" })).toBe("/lineage?view=paths&level=COLUMN&fromId=33&filters=none");
+  });
+
+  test("the results to check of one classification, and the picture around one of them with both numbers of steps", () => {
+    expect(resultsToCheckLink("gdpr")).toBe("/results-to-check?classification=gdpr");
+    expect(checkPictureLink(3, "gdpr")).toBe(
+      "/lineage?focusId=3&upstream=3&downstream=3&colorBy=classification&colorClassification=gdpr&filters=none",
+    );
   });
 
   test("the picture around one end of a path says both numbers of steps, at three too", () => {

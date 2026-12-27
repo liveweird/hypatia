@@ -2,7 +2,7 @@
 // pages.
 import AxeBuilder from "@axe-core/playwright";
 import { annotate, bearer, classificationByKey, columnOf, createClassification, createClient, mcpCall, revokeClient, seedShop, tableOf, withOwnApi } from "./catalog";
-import { expect, expectNoAccessibilityViolations, expectReadableBadges, login, openSuggestionsOf, readyDialog, readyFormDialog, test, uniqueText } from "./helpers";
+import { expect, expectNoAccessibilityViolations, expectReadableBadges, login, openFilters, openSuggestionsOf, readyDialog, readyFormDialog, test, uniqueText } from "./helpers";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
@@ -54,6 +54,7 @@ const AUTHED_PAGES: { path: string; heading: string }[] = [
   { path: "/columns", heading: "Columns" },
   { path: "/graph", heading: "Graph" },
   { path: "/lineage", heading: "Lineage" },
+  { path: "/results-to-check", heading: "Results to check" },
   { path: "/query", heading: "Query" },
   { path: "/duplicates", heading: "Duplicates" },
   { path: "/suggestions", heading: "Suggestions" },
@@ -141,6 +142,13 @@ test("the pages of a populated catalog have no WCAG A/AA violations", async ({ p
     await expect(page.getByRole("table", { name: "Paths" })).toBeVisible();
     await page.getByRole("button", { name: /^Steps from / }).click();
     await expect(page.getByRole("link", { name: "Show in the picture" })).toBeVisible();
+    await scan(page);
+
+    // What lacks that classification, as the list of the whole catalog narrowed to the database, with its filters open.
+    await page.goto(`/results-to-check?databaseId=${shop.databaseId}`);
+    await expect(page.getByRole("table", { name: "Results to check" })).toBeVisible();
+    await openFilters(page);
+    await expect(page.getByRole("combobox", { name: "Database of the result" })).toBeVisible();
     await scan(page);
 
     // The page that Toadie opens: nothing linked yet, then a table linked (an identifier with a slash, which the address carries as %2F).

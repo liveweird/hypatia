@@ -2,8 +2,10 @@ import { useId, useState } from "react";
 import { Anchor, Button, Stack, Text } from "@mantine/core";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
+import { Link as RouterLink } from "react-router-dom";
 import type { ClassificationMarks } from "../utils/lineageColours";
 import { columnLabel, type LineageModel, type LineageSelection } from "../utils/lineageGraph";
+import { resultsToCheckLink } from "../utils/viewLinks";
 
 /** How many results are listed; the rest are counted. */
 const LIST_LIMIT = 200;
@@ -121,6 +123,11 @@ export default function LineageChecks({
             <Text size="xs" c="dimmed">
               {t("lineage.color.partial")}
             </Text>
+          )}
+          {marks.classification && (
+            <Anchor component={RouterLink} to={resultsToCheckLink(marks.classification.key)} size="xs" style={{ overflowWrap: "anywhere" }}>
+              {t("lineage.checks.wholeCatalog", { name })}
+            </Anchor>
           )}
         </Stack>
       )}

@@ -215,6 +215,37 @@
     "marksTruncated": "Jest tu zbyt wiele klasyfikacji, aby pokazać wszystkie, dlatego nie pokazujemy żadnej: przy samej ich części oznaczone kolumny wyglądałyby na nieoznaczone. Wybierz bazę danych w filtrach albo ustaw fokus na tabeli.",
     "marksTruncatedFocus": "Jest tu zbyt wiele klasyfikacji, aby pokazać wszystkie, dlatego nie pokazujemy żadnej: przy samej ich części oznaczone kolumny wyglądałyby na nieoznaczone. Zmniejsz liczbę kroków."
   },
+  "results": {
+    "title": "Wyniki do sprawdzenia",
+    "description": "Kolumny z całego katalogu, które powstają z danych z klasyfikacją, a same jej nie mają. Nadaj klasyfikację także takiemu wynikowi albo wskaż, że jej nie potrzebuje. Wynik, który jest tylko agregacją (liczba, suma, średnia), nie trafia na listę, bo zwykle nie zawiera już samych wartości; nie trafia na nią też przepływ bez wskazanych kolumn.",
+    "which": "Które wyniki",
+    "toCheck": "Do sprawdzenia",
+    "decided": "Z decyzją",
+    "classification": "Klasyfikacja",
+    "database": "Baza danych wyniku",
+    "result": "Wynik",
+    "source": "Powstaje z",
+    "decision": "Decyzja",
+    "mark": "Nadaj też klasyfikację",
+    "markAria": "Nadaj też klasyfikację: {{to}}, {{name}}, źródło: {{from}}",
+    "lacks": "Nie potrzebuje klasyfikacji…",
+    "lacksAria": "Nie potrzebuje klasyfikacji…: {{to}}, {{name}}, źródło: {{from}}",
+    "takeBackAria": "Cofnij decyzję: {{to}}, {{name}}, źródło: {{from}}",
+    "pictureAria": "Pokaż na rysunku: {{to}}, {{name}}, źródło: {{from}}",
+    "empty": "Nie ma nic do sprawdzenia",
+    "emptyHint": "Kolumna trafia tutaj, gdy powstaje z kolumny z klasyfikacją, a sama jej nie ma. Wyników, które są tylko agregacją, ani przepływów bez wskazanych kolumn nie oceniamy. Kolumny, o których ktoś zdecydował, że nie potrzebują klasyfikacji, są w widoku „Z decyzją”.",
+    "noMatches": "Żaden wynik do sprawdzenia nie pasuje do filtrów.",
+    "noDecisions": "Nie ma jeszcze żadnych decyzji",
+    "noDecisionsHint": "Wynik, o którym ktoś zdecyduje, że nie potrzebuje klasyfikacji, trafia tutaj razem z powodem, dopóki bez tej decyzji byłby do sprawdzenia. Decyzję można cofnąć.",
+    "noDecisionMatches": "Żadna decyzja nie pasuje do filtrów.",
+    "loadFailed": "Nie udało się wczytać wyników",
+    "tooSlow": "Odczyt listy trwał zbyt długo. Zawęź ją w filtrach: wybierz klasyfikację, bazę danych albo jedno i drugie.",
+    "tooSlowAddDatabase": "Odczyt listy trwał zbyt długo. Zawęź ją bardziej w filtrach: wybierz też bazę danych.",
+    "tooSlowAddClassification": "Odczyt listy trwał zbyt długo. Zawęź ją bardziej w filtrach: wybierz też klasyfikację.",
+    "tooSlowNarrowed": "Odczyt listy trwał zbyt długo, choć jest zawężona do jednej klasyfikacji i jednej bazy danych. Spróbuj ponownie za chwilę.",
+    "busy": "Lista jest teraz odczytywana zbyt często. Spróbuj ponownie za chwilę.",
+    "failureTitle": "Nie zapisano: {{to}}, {{name}}, źródło: {{from}}"
+  },
   "checks": {
     "title": "Wyniki do sprawdzenia ({{count}})",
     "hint": "Każdy powstaje z kolumny z klasyfikacją {{name}}, a sam jej nie ma. Sprawdź go, wybierz tutaj powiązanie i albo nadaj klasyfikację także wynikowi, albo wskaż, że nie potrzebuje klasyfikacji {{name}}. Klasyfikacja tabeli, schematu lub bazy danych obejmuje też ich kolumny. Nie sprawdzamy wyników, które są tylko agregacją, ani przepływów bez wskazanych kolumn.",
@@ -243,7 +274,8 @@
     "exemptStale": "Tak już nie jest: ktoś już o tym zdecydował albo nie ma tu nic do sprawdzenia.",
     "exemptInvalid": "Albo tej klasyfikacji już nie ma, albo powód zawiera znaki, których nie można zapisać.",
     "takeBackGone": "Tak już nie jest: tej decyzji już nie ma.",
-    "failureTitle": "Nie zapisano dla {{to}}"
+    "failureTitle": "Nie zapisano dla {{to}}",
+    "wholeCatalog": "Wszystkie wyniki w katalogu do sprawdzenia dla klasyfikacji {{name}}"
   },
   "exemption": {
     "title": "Kolumna {{to}} nie potrzebuje klasyfikacji {{name}}",
