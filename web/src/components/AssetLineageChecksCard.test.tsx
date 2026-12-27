@@ -122,19 +122,20 @@ describe("What a column is to check for, on its page", () => {
     expect(links[0]).toHaveTextContent(A);
     expect(within(table("Decided")).getByText(/Only yes or no\./)).toBeInTheDocument();
     expect(within(table("No longer applies")).getByText(/no longer made from this source/)).toBeInTheDocument();
-    expect(screen.queryByText(/Only the first/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/of them are shown/)).not.toBeInTheDocument();
   });
 
   test("with only decisions the card is named after them, and says when there are more rows", async () => {
     setup(server([decided], true));
     await card("Decisions about this result");
     expect(screen.queryByRole("table", { name: "To check" })).not.toBeInTheDocument();
-    expect(screen.getByText("Only the first 200 are shown. The page “Results to check” has all of them.")).toBeInTheDocument();
+    expect(screen.getByText("Only 200 of them are shown. The page “Results to check” has all of them.")).toBeInTheDocument();
   });
 
   test("an answer that failed is said, and is not taken for nothing to check", async () => {
     setup(server([]), [{ match: "/api/v1/assets/20/lineage-checks", respond: { status: 500, body: { title: "no" } } }]);
     expect(await screen.findByText("The list could not be loaded")).toBeInTheDocument();
+    expect(screen.queryByText("Decisions about this result")).not.toBeInTheDocument();
   });
 
   test("a mark is sent for this column, said, and both this card and the list are read again", async () => {

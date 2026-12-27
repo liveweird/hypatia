@@ -108,7 +108,9 @@ export default function AssetLineageChecksCard({ column }: { column: Asset }) {
   // behind an open dialog: it would take with it what the dialog has to say.
   if (!isError && !dialogOpen && items.length === 0 && elsewhere.length === 0) return null;
 
-  const title = t(items.some((c) => c.exemptionId === null) ? "assets.checks.title" : "assets.checks.titleDecided");
+  // Only rows can say that there are decisions: a list that could not be read says nothing about them.
+  const decidedOnly = items.length > 0 && items.every((c) => c.exemptionId !== null);
+  const title = t(decidedOnly ? "assets.checks.titleDecided" : "assets.checks.title");
 
   const row = (check: LineageCheck) => {
     const key = keyOf(check);

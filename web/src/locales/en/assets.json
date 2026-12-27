@@ -285,7 +285,7 @@
     "title": "Result to check",
     "titleDecided": "Decisions about this result",
     "hint": "Classifications of the columns this one is made from: what is to check, and what somebody has decided.",
-    "truncated": "Only the first {{max}} are shown. The page “Results to check” has all of them."
+    "truncated": "Only {{max}} of them are shown. The page “Results to check” has all of them."
   },
   "history": {
     "title": "History",
