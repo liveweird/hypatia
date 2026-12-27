@@ -41,6 +41,9 @@ class SuggestionService(private val database: R2dbcDatabase, private val maxPend
     suspend fun reject(ids: List<UInt>, reason: String?, actingUserId: UInt): Rejected =
         suspendTransaction(database) { rejectSuggestions(ids, reason, actingUserId) }
 
+    /** A rejected suggestion waits again, as the person [actingUserId] asks (`SuggestionTakeBack.kt`). */
+    suspend fun reopen(id: UInt, actingUserId: UInt): Reopened = suspendTransaction(database) { reopenSuggestion(id, actingUserId) }
+
     /**
      * Approves the pending suggestions among [ids] as the person [actingUserId], who becomes the author of what is entered
      * (`SuggestionApproval.kt` says what is applied, what is only marked and what is left; `SuggestionLinkApproval.kt` how a link

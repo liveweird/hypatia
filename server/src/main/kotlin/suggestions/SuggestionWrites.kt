@@ -295,8 +295,9 @@ private fun contentsJson(wanted: List<Proposal>): String = JsonArray(
 /**
  * The newest rejection of each content [wanted] asks about, by any key, that no later approval of the same content outweighs
  * (`standingRejection`), by the place of the fact in [wanted]: what a person said no to stays refused, whoever asks again, until a
- * person says yes to it. The comparison is the SQL's alone, so the answer carries the place and no text is compared here. Decided
- * rows never change, so nothing is locked; one row per fact is read however often it was rejected.
+ * person says yes to it. The comparison is the SQL's alone, so the answer carries the place and no text is compared here. A
+ * decided row changes only when a person reopens a rejected one (`reopenSuggestion`), and nothing is locked: a read just before
+ * a reopen refuses what the next call no longer would. One row per fact is read however often it was rejected.
  */
 private suspend fun readRejections(wanted: List<Proposal>): Map<Int, Rejection> =
     SqlText("SELECT DISTINCT ON (f.ord) f.ord, s.reason, s.decided_at FROM jsonb_to_recordset(CAST(").bind(contentsJson(wanted))

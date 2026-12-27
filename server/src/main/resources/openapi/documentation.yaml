@@ -1760,6 +1760,41 @@ paths:
               schema: { $ref: '#/components/schemas/ProblemDetail' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/suggestions/{id}/reopen:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [suggestions]
+      operationId: reopenSuggestion
+      summary: Reopen a rejected suggestion
+      description: |
+        Any signed-in person, also the one who rejected it; an integration key cannot call this endpoint. The suggestion waits
+        for a decision again as the same row: its id, what the agent suggested, when it was first made and what it was made
+        against are unchanged, so its condition is judged as for any waiting suggestion (`CHANGED_SINCE` when the catalog
+        changed since, `REJECTED_BEFORE` while another rejection of the same content stands). Who rejected it, when and why
+        are not kept. Nothing in the catalog changes and no history is written. Only a rejected suggestion can be reopened:
+        an approved one is undone by editing the asset. There is no request body. Success is `204`.
+
+        **The order of the answers**, each before the next: `403` for a service account; `404` (no such suggestion, or one
+        about an asset that is DELETED); `409` not rejected (waiting again, approved or closed); `409` the other end of a link
+        has left the catalog; `409` the same key has another suggestion waiting about the same fact.
+      responses:
+        '204': { description: Waiting again }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: |
+            The suggestion cannot wait again; nothing changed. The problem `type` is one of
+            `urn:hypatia:suggestion-not-rejected`, `urn:hypatia:suggestion-end-gone` (the other end of a link has left the
+            catalog) or `urn:hypatia:suggestion-fact-waiting` (the key has another suggestion waiting about the same fact:
+            decide that one first).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/integration-clients:
     get:
       tags: [integration-clients]

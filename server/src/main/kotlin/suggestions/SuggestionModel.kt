@@ -269,6 +269,14 @@ const val REVISION_CHANGED_PROBLEM_TYPE = "urn:hypatia:suggestion-revision-chang
  */
 const val LINK_ALREADY_SO_PROBLEM_TYPE = "urn:hypatia:suggestion-already-so"
 
+/** The problem `type`s of reopening: not a rejected one, the other end of its link gone, the same fact waiting for the key. */
+const val NOT_REJECTED_PROBLEM_TYPE = "urn:hypatia:suggestion-not-rejected"
+const val END_GONE_PROBLEM_TYPE = "urn:hypatia:suggestion-end-gone"
+const val FACT_WAITING_PROBLEM_TYPE = "urn:hypatia:suggestion-fact-waiting"
+
+/** What reopening found: for the audit event. */
+data class Reopened(val clientId: UInt, val rejectedBy: UInt)
+
 @Serializable
 data class SuggestionSkip(val id: UInt, val why: SuggestionSkipReason)
 

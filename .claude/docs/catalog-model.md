@@ -261,8 +261,23 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   `client_id` of the key that calls and nothing else (not the same name or service account, nor a key made after a rotation; a revoked key
   cannot call, so only a person decides what it left). The row is deleted and leaves no history, so counts, badges, the graph overlay, the
   cap and the mail, all read from waiting rows, follow. An id that is not a waiting suggestion of the key (another key's, decided, closed,
-  replaced, unknown) is left and answered alike, so nothing can be probed. A rejection cannot be taken back and stays refused; a new
-  suggestion of the same fact starts again, with a new base and a new `created_at`.
+  replaced, unknown) is left and answered alike, so nothing can be probed. A key cannot take back a rejected row, so what was said no to
+  stays refused until a person approves it or reopens it ("Reopening"); a new suggestion of the same fact starts again, with a new base
+  and a new `created_at`.
+- **Reopening** (`POST /api/v1/suggestions/{id}/reopen`, `reopenSuggestion` in `SuggestionTakeBack.kt`): any signed-in person makes a
+  REJECTED suggestion wait again, also one somebody else rejected and one of a revoked key. It is the same row: id, content, first date
+  and base stay; status goes back to PENDING and who rejected it, when and why are cleared (the audit log keeps who rejected and who
+  reopened, never the reason). Nothing in the catalog changes and no history is written. The answers, each before the next: `403` for a
+  service account, before anything is read; `404` (no such suggestion, or its asset is DELETED); `409`
+  `suggestion-not-rejected`; `409` `suggestion-end-gone` (the other end of a link has left the catalog); `409`
+  `suggestion-fact-waiting` (the same key has another suggestion waiting about the same fact: decide that one first). Its condition is
+  then judged like any waiting row's: `CHANGED_SINCE` when the catalog changed since it was made, `ASSET_REMOVED`, `ALREADY_SO`,
+  `CLASSIFICATION_GONE` and `OWNER_GONE` for what left (none of these stops the reopening; such a row can be rejected again), and
+  `REJECTED_BEFORE` while another rejection of the same content stands. It is no news for the mail (its first date is old), and it is
+  not held against the key's cap when it is reopened (the key's next call that adds is). For its key it is a waiting row like any other:
+  the key may correct it or take it back. An APPROVED one is not reopened: undoing it is an ordinary edit with its own history line,
+  a waiting row would read `ALREADY_SO`, and flipping it would bring back older rejections that the approval outweighs. An OBSOLETE one
+  never is.
 - **Owner** (`SuggestedOwner`, kind `OWNER`, actions `SET` and `CLEAR`, subject `owner`: one fact per asset; V23 adds `suggestions.owner_id`, a foreign key `ON DELETE RESTRICT` that only an OWNER SET row has, `ck_suggestions_owner_sets_one` and `ck_suggestions_owner_only_for_owner`). Only a database, schema or table has one (`requireOwnable`), and the owner must exist and not be deleted when it is suggested. Its base is the md5 of the asset's OWN `owner_id` as text (`md5('')` says it had none; no base is `CHANGED_SINCE`, failing closed), so an owner whose key was renamed is still the same one. The asset's own owner judges `ALREADY_SO` (a CLEAR is already so when it has none of its own, whatever it inherits), `CHANGED_SINCE` (the identity differs from the base) and `RIVAL` (another owner or the clearing); what was rejected is the same asset, action and owner. `OWNER_GONE` (the suggested owner is deleted) comes right after `CLASSIFICATION_GONE`: it cannot be approved, not with `force` and not with an edit to another owner (`409` `owner-gone`; reject it). An approval locks the suggested owners `FOR SHARE` after the classifications and the owner delete locks the owner `FOR UPDATE`, so a delete that races an approval either comes first (the row is `OWNER_GONE`) or finds the owner in use. **Approving one** takes `ownerId` as the edit of an OWNER SET row (another owner; `400` for an unknown or deleted one, or on another kind); the history line is the ordinary `owner.from`/`owner.to` with `suggestedBy` and, for an edit, `suggestionEdited`. An agent reads its own as the owner's key (`OwnSuggestion.owner`; `factName` is `owner`), and the list shows `owner` (the suggested one) and `current.owner` (the asset's own). Nothing that reads confirmed metadata reads it: `SuggestionSeparationTest` pins it for the lists, the detail, the query language, the overview, the graph and the tools.
 - A text suggestion remembers the md5 of the text it would replace (`base_hash`), so a later hand edit can be told from a stale
   suggestion. A classification suggestion carries no base: it is judged against the present AND against the asset's history (see `CHANGED_SINCE` below).
@@ -409,7 +424,8 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   request is judged, so a service account calling the service gets `403` even for a request that is a `400` for a person. The route decodes
   the body before the service runs, so a body that cannot be decoded is a `400` for whoever sent it. Over HTTP only people arrive (no
   route a key can reach calls it).
-- **What was rejected stays refused, until a person approves it.** `suggest()` compares each fact with the REJECTED rows of the same asset
+- **What was rejected stays refused, until a person approves it** (or reopens that row: its own rejection then no longer stands,
+  while every other rejection of the same content does). `suggest()` compares each fact with the REJECTED rows of the same asset
   and fact (`subject`), of any key, with the same action and value (for a link: its transformation, never its note, which is words
   about the link and not part of what was said no to; a key's own pending row with another note is still a correction). **Two texts
   are the same when they look the same**: equal after removing U+200C and U+200D, Unicode normalization form C and collapsing every run

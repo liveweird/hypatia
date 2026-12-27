@@ -14,6 +14,7 @@ import ch.nokillswit.suggestions.SuggestionFilter
 import ch.nokillswit.suggestions.SuggestionMail
 import ch.nokillswit.suggestions.SuggestionMailKey
 import ch.nokillswit.suggestions.SuggestionMailStore
+import ch.nokillswit.suggestions.SuggestionRejectRequest
 import ch.nokillswit.suggestions.WaitingInDatabase
 import ch.nokillswit.suggestions.WaitingNow
 import ch.nokillswit.suggestions.suggestionMailBody
@@ -21,6 +22,9 @@ import ch.nokillswit.suggestions.suggestionMailSubject
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.client.request.delete
+import io.ktor.client.request.post
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -167,6 +171,26 @@ class SuggestionMailTest {
             // What was told of is not news again, however long it waits.
             assertEquals(0, run(second + 5 * DAY))
             assertEquals(2, post.to(me).size)
+        }
+    }
+
+    @Test
+    fun `a rejected suggestion that a person reopens is not new`() = scenario { admin, shop, key ->
+        person { me ->
+            key.suggest(SuggestedDescription(admin.column(shop, "customers.email"), "The address"))
+            key.madeAt(base + 10 * MINUTE)
+            val first = base + 2 * HOUR
+            assertEquals(1, run(first))
+            val id = key.ids().single()
+            val rejection = admin.postJson("/api/v1/suggestions/reject", SuggestionRejectRequest(listOf(id)))
+            assertEquals(HttpStatusCode.OK, rejection.status, rejection.bodyAsText())
+
+            val reopening = admin.post("/api/v1/suggestions/$id/reopen")
+            assertEquals(HttpStatusCode.NoContent, reopening.status, reopening.bodyAsText())
+
+            // It keeps the time it was first made at, which the person was told of.
+            assertEquals(0, run(first + 2 * DAY))
+            assertEquals(1, post.to(me).size)
         }
     }
 

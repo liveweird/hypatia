@@ -36,6 +36,10 @@ class SuggestionsResource {
         @Serializable
         @Resource("approve")
         class Approve(val parent: Id)
+
+        @Serializable
+        @Resource("reopen")
+        class Reopen(val parent: Id)
     }
 }
 
@@ -128,6 +132,19 @@ fun Application.configureSuggestionRoutes() {
                 }
                 approval.linkCreated?.let { audit("link.created", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
                 approval.linkRemoved?.let { audit("link.deleted", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
+                call.respond(HttpStatusCode.NoContent)
+            }
+            post<SuggestionsResource.Id.Reopen> { route ->
+                val caller = call.caller()
+                val reopened = suggestions.reopen(route.parent.id, caller.userId)
+                // Ids only: neither what was suggested nor why it was rejected is ever in an event.
+                audit(
+                    "suggestion.reopened",
+                    "byUserId" to caller.userId.toLong(),
+                    "suggestionId" to route.parent.id.toLong(),
+                    "clientId" to reopened.clientId.toLong(),
+                    "rejectedBy" to reopened.rejectedBy.toLong(),
+                )
                 call.respond(HttpStatusCode.NoContent)
             }
             // A read with a body: up to 500 ids do not fit in an address (API-RES-004 is about GET; `POST /query` is the precedent).

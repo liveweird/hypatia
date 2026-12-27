@@ -163,7 +163,7 @@ waits and what a person decided (`suggestions/SuggestionModel.kt` `OwnSuggestion
   every status, `within`, paging and made-up arguments. Only the NUMBER of other keys' waiting suggestions about an asset is told.
 - **`list_suggestions(status, within, page, pageSize)`**, for every scope. `status` is `PENDING` (default), `APPROVED` or `REJECTED`
   (`OBSOLETE`, a suggestion closed because its database was deleted, is never listed, nor is any suggestion of a deleted database);
-  there are no withdrawn rows: a withdrawal (`withdraw_suggestions`, or the catalog coming to say the same) deletes the row. `within` is a database, schema, table or column (a link counts where it
+  there are no withdrawn rows: a withdrawal (`withdraw_suggestions`, or the catalog coming to say the same) deletes the row. A rejected suggestion that a person reopened is `PENDING` again under its id, with no `reason` or `decidedAt`. `within` is a database, schema, table or column (a link counts where it
   starts, also for a column: one that ends there is not found). Newest first by id, which is stable. Only a `write` key has any: a `read` key
   suggests nothing and a `trusted` key's entries apply at once, so theirs is empty, and a key does not see what an earlier key
   suggested (a rotation starts empty).

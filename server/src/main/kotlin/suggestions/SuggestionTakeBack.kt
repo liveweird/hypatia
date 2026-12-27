@@ -1,9 +1,14 @@
 package ch.nokillswit.suggestions
 
+import ch.nokillswit.authz.NotFoundException
+import ch.nokillswit.authz.TypedConflictException
+import ch.nokillswit.catalog.inSoundDatabase
 import ch.nokillswit.catalog.shareDatabasesOf
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.idOrNull
+import ch.nokillswit.infra.db.text
+import ch.nokillswit.infra.db.textOrNull
 
 /** What a key's withdrawal did: how many rows went, the ids that were left, and what the key has waiting now. */
 data class Withdrawal(val withdrawn: Int, val notWaiting: List<UInt>, val pending: Int, val limit: Int)
@@ -34,4 +39,72 @@ private suspend fun deleteWaiting(clientId: UInt, named: List<Triple<UInt, UInt,
         .sql(" AND id = ").bindAnyId(named.map { it.first }).sql(" ORDER BY id FOR UPDATE").rows { it.id("id") }.toSet()
     if (locked.isNotEmpty()) SqlText("DELETE FROM suggestions WHERE id = ").bindAnyId(locked).execute()
     return locked
+}
+
+/**
+ * Makes the rejected suggestion [id] wait again, as the person [actingUserId] asks: the same row with the same content, first date
+ * and base, so its condition is judged like any waiting one. Who rejected it, when and why are forgotten on the row. The answers,
+ * each before the next: `403` for a service account, `404` (no such suggestion, or one about an asset that is DELETED), then `409`
+ * for one that is not rejected, a link whose other end left the catalog, and a fact the key has another suggestion waiting about.
+ * Locks in the order of `storeSuggestions`: the databases of both ends `FOR SHARE`, the key's advisory lock, the row `FOR UPDATE`.
+ * The key's lock makes the last answer exact: the key's own suggestions are stored under it, and so is another reopen.
+ */
+internal suspend fun reopenSuggestion(id: UInt, actingUserId: UInt): Reopened {
+    requireHumanDecider(actingUserId)
+    // What a row names never changes, so the read that says which databases and which key to lock needs no lock of its own.
+    val named = SqlText(
+        "SELECT sg.client_id, sg.asset_id, sg.target_id FROM suggestions sg JOIN assets a ON a.id = sg.asset_id " +
+            "WHERE a.state <> 'DELETED' AND ${inSoundDatabase("a")} AND ${soundSuggestion("sg")} AND sg.id = ",
+    ).bind(id).rows { Triple(it.id("client_id"), it.id("asset_id"), it.idOrNull("target_id")) }.singleOrNull() ?: notFound(id)
+    val (clientId, assetId, targetId) = named
+    shareDatabasesOf(listOfNotNull(assetId, targetId))
+    lockKey(clientId)
+    // A later statement than the locks: a delete of the database or another reopen that went first is seen here.
+    val row = SqlText(
+        "SELECT sg.status, sg.subject, sg.decided_by, a.state AS asset_state, ta.state AS target_state FROM suggestions sg " +
+            "JOIN assets a ON a.id = sg.asset_id LEFT JOIN assets ta ON ta.id = sg.target_id WHERE sg.id = ",
+    ).bind(id).sql(" FOR UPDATE OF sg").rows {
+        LockedToReopen(
+            status = it.text("status"),
+            subject = it.text("subject"),
+            rejectedBy = it.idOrNull("decided_by"),
+            assetState = it.text("asset_state"),
+            targetState = it.textOrNull("target_state"),
+        )
+    }.singleOrNull()
+    if (row == null || row.assetState == "DELETED") notFound(id)
+    if (row.status != "REJECTED") {
+        throw TypedConflictException("This suggestion is not a rejected one any more", NOT_REJECTED_PROBLEM_TYPE)
+    }
+    if (row.targetState == "DELETED") {
+        throw TypedConflictException("The other end of this link has left the catalog", END_GONE_PROBLEM_TYPE)
+    }
+    requireFactFree(clientId, assetId, row.subject)
+    SqlText(
+        "UPDATE suggestions SET status = 'PENDING', decided_by = NULL, decided_at = NULL, reason = NULL, edited = FALSE WHERE id = ",
+    ).bind(id).execute()
+    return Reopened(clientId, checkNotNull(row.rejectedBy) { "rejected suggestion $id without a decider" })
+}
+
+private class LockedToReopen(
+    val status: String,
+    val subject: String,
+    val rejectedBy: UInt?,
+    val assetState: String,
+    val targetState: String?,
+)
+
+/** The message approving one suggestion answers with. */
+private fun notFound(id: UInt): Nothing = throw NotFoundException("Suggestion $id not found")
+
+/** One fact waits once for a key (`uq_suggestions_pending_fact`). */
+private suspend fun requireFactFree(clientId: UInt, assetId: UInt, subject: String) {
+    val waiting = SqlText("SELECT id FROM suggestions WHERE status = 'PENDING' AND client_id = ").bind(clientId)
+        .sql(" AND asset_id = ").bind(assetId).sql(" AND subject = ").bind(subject).sql(" LIMIT 1").rows { it.id("id") }
+    if (waiting.isNotEmpty()) {
+        throw TypedConflictException(
+            "The key has another suggestion waiting about the same; decide that one first",
+            FACT_WAITING_PROBLEM_TYPE,
+        )
+    }
 }
