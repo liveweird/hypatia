@@ -571,7 +571,7 @@ export default function Lineage() {
   // The database is the filter; the focus, the steps, the opened tables and the picked column are the view's own state, all in the address.
   const filterState = useViewFilters(SETTINGS_KEY, LINEAGE_FIELDS, normalizeLineage);
   const { applied: view, set, drop } = filterState;
-  const { databaseId, columnId, upstream, downstream, upstreamOfId, downstreamOfId, level, fromId, toId } = view;
+  const { databaseId, columnId, upstream, downstream, upstreamOfId, downstreamOfId, level, fromId, toId, toCheckOnly } = view;
   const listed = view.view === "paths";
   const focusId = view.focusId ?? undefined;
   const params: LineageParams =
@@ -773,7 +773,15 @@ export default function Lineage() {
         }}
       />
       {listed ? (
-        <LineagePaths databaseId={databaseId} level={level} fromId={fromId} toId={toId} controls={controls} onChange={set} />
+        <LineagePaths
+          databaseId={databaseId}
+          level={level}
+          fromId={fromId}
+          toId={toId}
+          toCheckOnly={toCheckOnly}
+          controls={controls}
+          onChange={set}
+        />
       ) : (
         <>
           {/* Takes the keyboard when a button near it has taken itself away. */}

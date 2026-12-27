@@ -1,4 +1,6 @@
 import { describe, expect, test } from "vitest";
+import { LINEAGE_FIELDS } from "./filterFields";
+import { buildSearch, paramsOf, readAddress, resolveValues } from "./viewAddress";
 
 // Source scan (the markdownSources.test.ts idiom). Home and every list page load `filterFields.ts`, so what it imports is in their
 // download: the layout library of the graph and the canvas must not be reachable from it.
@@ -47,5 +49,28 @@ describe("what the fields of the filters bring with them", () => {
 
   test("the scan does follow imports to the layout library", () => {
     expect(packagesOf("/src/utils/lineageColours.ts")).toContain("@dagrejs/dagre");
+  });
+});
+
+describe("the switch for the paths with something to check", () => {
+  const fields = { toCheckOnly: LINEAGE_FIELDS.toCheckOnly };
+  const value = (search: string) => resolveValues(fields, readAddress(fields, search), { toCheckOnly: false }).toCheckOnly;
+
+  test("is read from the address, and a word that is not a yes or a no is dropped", () => {
+    expect(value("?toCheckOnly=true")).toBe(true);
+    expect(value("")).toBe(false);
+    expect(value("?toCheckOnly=yes")).toBe(false);
+    expect(readAddress(fields, "?toCheckOnly=yes").invalid).toContain("toCheckOnly");
+  });
+
+  test("is not remembered, is no filter and is no part of a request", () => {
+    expect(LINEAGE_FIELDS.toCheckOnly.stored).toBeNull();
+    expect(LINEAGE_FIELDS.toCheckOnly.filter).toBe(false);
+    expect(paramsOf(fields, { toCheckOnly: true })).toEqual({});
+  });
+
+  test("is said by a copied link only when it is on", () => {
+    expect(buildSearch(new URLSearchParams(), fields, { toCheckOnly: false }, false, true)).toBe("");
+    expect(buildSearch(new URLSearchParams(), fields, { toCheckOnly: true }, false, true)).toBe("?toCheckOnly=true");
   });
 });

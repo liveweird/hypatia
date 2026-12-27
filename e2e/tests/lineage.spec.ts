@@ -356,6 +356,18 @@ test("the paths say which of them lead to a result to check", async ({ page, req
     await expect(toCheck("orders").getByText(className, { exact: true })).toBeVisible();
     await expect(toCheck("order_items")).toHaveText("");
 
+    // Narrowed to the paths with something to check, over what is listed, and the address says so.
+    const onlyToCheck = page.getByRole("switch", { name: "Only with something to check" });
+    await onlyToCheck.click();
+    await expect(onlyToCheck).toBeChecked();
+    await expect(page).toHaveURL((url) => url.searchParams.get("toCheckOnly") === "true");
+    await expect(opener("order_items")).toHaveCount(0);
+    await expect(opener("orders")).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Paths with something to check:" })).toBeVisible();
+    await onlyToCheck.click();
+    await expect(onlyToCheck).not.toBeChecked();
+    await expect(opener("order_items")).toBeVisible();
+
     // The first step is where it is: the customer of an order is not marked in the totals made from it.
     await opener("orders").click();
     await expect(steps.nth(0)).toContainText(`To check: ${className}`);

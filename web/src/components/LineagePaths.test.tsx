@@ -962,3 +962,94 @@ describe("the notes of an opened row of the list of paths", () => {
     expect(linkCalls(fetchMock)).toEqual(["/api/v1/assets/301/links"]);
   });
 });
+
+describe("the list of paths narrowed to what there is to check", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  const gdpr = classificationRef();
+  /** Only the step from `order_items` is to check, so one of the two paths has something and the other has nothing. */
+  const oneFlagged = (overrides: Partial<LineagePaths> = {}) => {
+    const shop = shopLineagePaths();
+    return shopLineagePaths({
+      classifications: [gdpr],
+      steps: shop.steps.map((step) => (step.fromId === 2 ? { ...step, toCheck: [1] } : step)),
+      ...overrides,
+    });
+  };
+  const onlySwitch = () => screen.getByRole("switch", { name: "Only with something to check" });
+  const narrowedRoute = "/lineage?view=paths&toCheckOnly=true";
+  const UNLISTED = "Paths that are not listed were not looked at. The page “Results to check” has every result.";
+
+  test("with the switch on, only the paths with something to check are listed, and a line says how many of the listed", async () => {
+    const fetchMock = setup(oneFlagged());
+    renderPage(narrowedRoute);
+    await table();
+    expect(onlySwitch()).toBeChecked();
+    expect(opener("order_items", "customer_totals")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Steps from shop.public.orders to shop.public.customer_totals" })).not.toBeInTheDocument();
+    const line = screen.getByText("Paths with something to check: 1 of the 2 listed.");
+    expect(line).toHaveAttribute("role", "status");
+    // The browser narrows what it was given: the request says nothing of it.
+    expect(asked(fetchMock)).toEqual([{ level: "TABLE" }]);
+  });
+
+  test("every listed path is shown until the switch is pressed, and pressing it says so in the address only", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup(oneFlagged());
+    renderPage();
+    await table();
+    expect(onlySwitch()).not.toBeChecked();
+    expect(opener("orders", "customer_totals")).toBeInTheDocument();
+    expect(screen.queryByText(/^Paths with something to check/)).not.toBeInTheDocument();
+
+    await user.click(onlySwitch());
+    expect(address().get("toCheckOnly")).toBe("true");
+    expect(screen.queryByRole("button", { name: "Steps from shop.public.orders to shop.public.customer_totals" })).not.toBeInTheDocument();
+
+    await user.click(onlySwitch());
+    expect(address().has("toCheckOnly")).toBe(false);
+    expect(opener("orders", "customer_totals")).toBeInTheDocument();
+    expect(asked(fetchMock)).toEqual([{ level: "TABLE" }]);
+  });
+
+  test("a narrowed list that was cut says that what is not listed was not looked at", async () => {
+    setup(oneFlagged({ truncated: true }));
+    renderPage(narrowedRoute);
+    await table();
+    expect(screen.getByText(/^Paths with something to check:/)).toHaveTextContent(
+      `Paths with something to check: 1 of the 2 listed. ${UNLISTED}`,
+    );
+  });
+
+  test.each([
+    ["whole", false],
+    ["cut", true],
+  ])("with nothing to check on any path of a %s list, a sentence stands in place of the table", async (_, truncated) => {
+    setup(shopLineagePaths({ truncated }));
+    renderPage(narrowedRoute);
+    const none = await screen.findByText(/^None of the 2 listed paths has anything to check\./);
+    expect(none).toHaveAttribute("role", "status");
+    expect(none.textContent).toBe(`No listed path has anything to check (paths listed: 2).${truncated ? ` ${UNLISTED}` : ""}`);
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    // The switch is still there to be turned off.
+    expect(onlySwitch()).toBeEnabled();
+  });
+
+  test("an answer that could not tell what is to check is not narrowed, and says why", async () => {
+    setup(shopLineagePaths({ checksLeftOut: true }));
+    renderPage(narrowedRoute);
+    await table();
+    expect(opener("orders", "customer_totals")).toBeInTheDocument();
+    expect(opener("order_items", "customer_totals")).toBeInTheDocument();
+    expect(onlySwitch()).toBeChecked();
+    expect(onlySwitch()).toBeEnabled();
+    expect(screen.getByText("The list is not narrowed: it is not known what is to check.")).toBeInTheDocument();
+    expect(screen.queryByText(/^Paths with something to check|^None of the/)).not.toBeInTheDocument();
+  });
+});

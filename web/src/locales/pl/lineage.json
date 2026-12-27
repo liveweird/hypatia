@@ -212,7 +212,12 @@
       "COLUMN": "Druga kolumna nie ma klasyfikacji {{name}}, choć powstaje z pierwszej, która ją ma. Sprawdź, czy też powinna ją mieć."
     },
     "checksLeftOutTitle": "Nie pokazujemy, co jest do sprawdzenia",
-    "checksLeftOut": "Było tego zbyt dużo do odczytania albo odczyt się nie udał lub trwał za długo, dlatego żadna ścieżka nie mówi, co jest do sprawdzenia. To nie znaczy, że nic takiego nie ma. Krótsza lista, z wybranym Skąd albo Dokąd, może to pokazać, a strona „Wyniki do sprawdzenia” wymienia wyniki z całego katalogu."
+    "checksLeftOut": "Było tego zbyt dużo do odczytania albo odczyt się nie udał lub trwał za długo, dlatego żadna ścieżka nie mówi, co jest do sprawdzenia. To nie znaczy, że nic takiego nie ma. Krótsza lista, z wybranym Skąd albo Dokąd, może to pokazać, a strona „Wyniki do sprawdzenia” wymienia wyniki z całego katalogu.",
+    "onlyToCheck": "Tylko z czymś do sprawdzenia",
+    "onlyToCheckCount": "Ścieżki z czymś do sprawdzenia: {{shown}} z {{listed}} na liście.",
+    "onlyToCheckUnlisted": "Ścieżek, których nie ma na liście, nie sprawdziliśmy. Wszystkie wyniki są na stronie „Wyniki do sprawdzenia”.",
+    "onlyToCheckNone": "Na żadnej ścieżce z listy nie ma nic do sprawdzenia (ścieżek na liście: {{listed}}).",
+    "onlyToCheckUnknown": "Lista nie jest zawężona: nie wiadomo, co jest do sprawdzenia."
   },
   "color": {
     "label": "Kolorowanie",

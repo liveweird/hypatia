@@ -239,6 +239,12 @@ describe("a switch of the view that is not a filter", () => {
     expect(buildSearch(new URLSearchParams(), SWITCH, off, false, true)).toBe("?suggestedLinks=false");
   });
 
+  test("that nothing remembers and no link need say is said by a copied link only when on", () => {
+    const fields = { only: { ...viewFlagField("only", null), explicit: false } };
+    expect(buildSearch(new URLSearchParams(), fields, { only: false }, false, true)).toBe("");
+    expect(buildSearch(new URLSearchParams(), fields, { only: true }, false, true)).toBe("?only=true");
+  });
+
   test("is no filter: a link that has only it opens with the filters one remembers, and it is not counted", () => {
     expect(readAddress(SWITCH, "?suggestedLinks=true").carries).toBe(false);
     expect(activeFilters(SWITCH, { suggested: true, q: "" })).toBe(0);
