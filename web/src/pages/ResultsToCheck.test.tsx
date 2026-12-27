@@ -965,17 +965,18 @@ describe("Results to check, several rows at once", () => {
     await table();
     // Found by label and by text: a search by role through 60 rows takes most of a test's time.
     const all = () => screen.getByLabelText("Select all rows on this page");
-    const mark = () => screen.getByText("Mark the results too").closest("button");
+    const button = (words: string) => screen.getByText(words).closest("button")!;
+    const actions = () => [button("Mark the results too"), button("They do not need it…")];
     fireEvent.click(all());
-    expect(mark()).toBeEnabled();
+    for (const action of actions()) expect(action).toBeEnabled();
     fireEvent.click(screen.getByLabelText("Next page"));
     const last = await screen.findByLabelText("Select shop.public.b.r100, made from shop.public.a.s100, for GDPR");
     fireEvent.click(all());
     expect(screen.getByText("101 selected")).toBeInTheDocument();
-    expect(mark()).toBeDisabled();
+    for (const action of actions()) expect(action).toBeDisabled();
     expect(screen.getByText("At most 100 rows can be settled at once. Clear part of the selection.")).toBeInTheDocument();
     fireEvent.click(last);
-    expect(mark()).toBeEnabled();
+    for (const action of actions()) expect(action).toBeEnabled();
   });
 
   test("marking sends one request for each classification with each result once, then reads the list once", async () => {
@@ -1129,5 +1130,168 @@ describe("Results to check, several rows at once", () => {
     expect(bar()).toHaveTextContent("2 selected");
     await waitFor(() => expect(markAll()).toHaveFocus());
     expect(sent(fetchMock, "POST")).toEqual([]);
+  });
+});
+
+describe("Results to check, several results that do not need it", () => {
+  const bar = () => screen.queryByRole("region", { name: "Bulk actions" });
+  const tickPage = () => screen.getByRole("checkbox", { name: "Select all rows on this page" });
+  const lackAll = () => screen.getByRole("button", { name: "They do not need it…" });
+  const askWhy = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(lackAll());
+    return screen.findByRole("dialog", { name: "The selected results do not need the classification" });
+  };
+  const reasonOf = (dialog: HTMLElement) => within(dialog).getByRole("textbox", { name: "Why (optional)" });
+  const save = (dialog: HTMLElement) => within(dialog).getByRole("button", { name: "Save" });
+  /** A server that answers the decision about the result of [third] with [status]. */
+  const refusing = (backend: Server, status: () => number | null): MockRoute => ({
+    method: "POST",
+    match: "/api/v1/lineage/exemptions",
+    respond: (url, init) => {
+      const answer = String(init?.body).includes('"toId":32') ? status() : null;
+      return answer === null ? backend.exemptIt(url, init) : jsonResponse(answer, { title: "no" });
+    },
+  });
+  const decisions = (fetchMock: Setup) => sent(fetchMock, "POST").map(([, body]) => body);
+  const about = (fromId: number, toId: number, note: string | null) => ({ fromId, toId, classificationId: 1, note });
+
+  test.each([
+    ["  A yes or no.  ", "A yes or no."],
+    ["   ", null],
+  ])("one request for each row in the order of the list, with the reason %j trimmed, and one read after them", async (typed, note) => {
+    const user = userEvent.setup();
+    const answer = held();
+    const backend = server([first, third, fourth]);
+    const fetchMock = setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/lineage/exemptions",
+        respond: (url, init) =>
+          String(init?.body).includes('"toId":32') ? answer.promise.then(() => backend.exemptIt(url, init)) : backend.exemptIt(url, init),
+      },
+    ]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    // Ticked from the bottom up: what is sent follows the list, not the ticking.
+    for (const box of screen.getAllByRole("checkbox", { name: /^Select shop/ }).reverse()) await user.click(box);
+    const reads = listCalls(fetchMock).length;
+    const dialog = await askWhy(user);
+    expect(dialog).toHaveTextContent("(rows: 3)");
+    await user.type(reasonOf(dialog), typed);
+    await user.click(save(dialog));
+    await waitFor(() => expect(decisions(fetchMock)).toHaveLength(2));
+    expect(within(dialog).getByText("1 of 3")).toHaveAttribute("aria-live", "polite");
+    expect(listCalls(fetchMock)).toHaveLength(reads);
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    // A second press while the run is going starts nothing.
+    fireEvent.submit(reasonOf(dialog).closest("form")!);
+    expect(screen.getByRole("button", { name: markName(TO_D, "shop.public.orders.fax"), hidden: true })).toBeDisabled();
+    await act(async () => answer.release(200));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(decisions(fetchMock)).toEqual([about(11, 31, note), about(12, 32, note), about(13, 33, note)]);
+    expect(listCalls(fetchMock)).toHaveLength(reads + 1);
+    expect(showSuccessToast).toHaveBeenCalledExactlyOnceWith("Taken off the results to check: 3");
+    expect(screen.queryByText(/^Left as they are/)).not.toBeInTheDocument();
+    expect(await screen.findByText("Nothing to check")).toBeInTheDocument();
+    expect(bar()).not.toBeInTheDocument();
+    await waitFor(() => expect(list()).toHaveFocus());
+  });
+
+  test.each([409, 404])("a row with nothing left to decide (%i) is counted and said, and the run goes on", async (status) => {
+    const user = userEvent.setup();
+    const backend = server([first, third, fourth]);
+    const fetchMock = setup(backend, [
+      refusing(backend, () => {
+        backend.state.toCheck = backend.state.toCheck.filter((row) => row !== third);
+        return status;
+      }),
+    ]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(tickPage());
+    const dialog = await askWhy(user);
+    await user.click(save(dialog));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(decisions(fetchMock)).toHaveLength(3);
+    expect(showSuccessToast).toHaveBeenCalledExactlyOnceWith("Taken off the results to check: 2");
+    const said = screen.getByRole("note");
+    expect(said).toHaveTextContent("Left as they are: 1. They were no longer to check, or somebody had decided already.");
+    expect(said.closest('[role="status"]')).not.toBeNull();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(bar()).not.toBeInTheDocument();
+    await user.click(within(said).getByRole("button", { name: "Dismiss this note" }));
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    await waitFor(() => expect(list()).toHaveFocus());
+  });
+
+  test("a failure stops the run, says how far it got and leaves the rest selected", async () => {
+    const user = userEvent.setup();
+    const backend = server([first, third, fourth]);
+    let failing = true;
+    const fetchMock = setup(backend, [refusing(backend, () => (failing ? 500 : null))]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(tickPage());
+    const reads = listCalls(fetchMock).length;
+    const dialog = await askWhy(user);
+    await user.type(reasonOf(dialog), "A number.");
+    await user.click(save(dialog));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Save failed (500) Stopped after 1 of 3. The rest is still selected.",
+    );
+    expect(screen.getAllByRole("alert", { hidden: true })).toHaveLength(1);
+    expect(decisions(fetchMock)).toHaveLength(2);
+    expect(listCalls(fetchMock)).toHaveLength(reads + 1);
+    expect(showSuccessToast).toHaveBeenCalledExactlyOnceWith("Taken off the results to check: 1");
+    expect(dialog).toHaveTextContent("(rows: 2)");
+    failing = false;
+    await user.click(save(dialog));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(decisions(fetchMock).slice(2)).toEqual([about(12, 32, "A number."), about(13, 33, "A number.")]);
+    expect(await screen.findByText("Nothing to check")).toBeInTheDocument();
+    await waitFor(() => expect(list()).toHaveFocus());
+  });
+
+  test("a reason that cannot be saved stays in the dialog, and closing it keeps the selection", async () => {
+    const user = userEvent.setup();
+    const answer = held();
+    const fetchMock = setup(server(), [{ method: "POST", match: "/api/v1/lineage/exemptions", respond: () => answer.promise }]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(tickPage());
+    const dialog = await askWhy(user);
+    await user.type(reasonOf(dialog), "Odd.");
+    await user.click(save(dialog));
+    await loseTheKeyboard();
+    await act(async () => answer.release(400));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Either the classification no longer exists, or the reason holds characters that cannot be saved. Stopped after 0 of 2.",
+    );
+    expect(reasonOf(dialog)).toHaveValue("Odd.");
+    await waitFor(() => expect(save(dialog)).toHaveFocus());
+    expect(decisions(fetchMock)).toHaveLength(1);
+    expect(showSuccessToast).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(bar()).toHaveTextContent("2 selected");
+    await waitFor(() => expect(lackAll()).toHaveFocus());
+    // Opened again it starts empty.
+    const again = await askWhy(user);
+    expect(reasonOf(again)).toHaveValue("");
+    expect(within(again).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a decision saved by a row's own dialog takes that row out of the selection", async () => {
+    const user = userEvent.setup();
+    setup();
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(tickPage());
+    await user.click(lacksButton(TO_A, FROM_A));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(bar()).toHaveTextContent("1 selected");
   });
 });

@@ -294,8 +294,15 @@
       "tooMany": "At most {{limit}} rows can be settled at once. Clear part of the selection.",
       "marked": "Results marked: {{count}}",
       "markFailedTitle": "Not all results were marked",
-      "markFailed": "Nothing was marked as {{name}}: a result is no longer in the catalog, the classification is gone, or a result already has {{max}} classifications. The list was read again and the rest is still selected.",
-      "stillSelected": "The rows that were not marked are still selected."
+      "markFailed": "Nothing was marked as {{name}}: a result is no longer in the catalog, the classification is gone, or a result already has {{max}} classifications. The list was read again and the rest is still selected. If it fails again, clear the selection and choose the rows again.",
+      "stillSelected": "The rows that were not marked are still selected.",
+      "lack": "They do not need it…",
+      "lackTitle": "The selected results do not need the classification",
+      "lackBody": "Use this when none of them holds anything that calls for the classification of its row (rows: {{count}}). Each leaves the results to check for its own source only, and each can be taken back. The reason is saved with every one of them.",
+      "progress": "{{done}} of {{count}}",
+      "decided": "Taken off the results to check: {{count}}",
+      "skipped": "Left as they are: {{count}}. They were no longer to check, or somebody had decided already.",
+      "stopped": "Stopped after {{done}} of {{count}}. The rest is still selected."
     }
   },
   "exemption": {

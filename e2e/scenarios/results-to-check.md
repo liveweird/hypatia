@@ -46,3 +46,16 @@ Classifications of its own are set on `orders.id` and `orders.customer_id` of th
    - *Expected*: one request for each classification, each with its own result only; "Results marked: 2"; the list says "No
      result to check matches these filters." and has the keyboard, and the bar is gone. Each column of `order_totals` carries the
      classification of its source and not the other.
+
+## Scenario: several results are said not to need the classification at once, with one reason
+
+`orders.id` and `orders.customer_id` carry one classification.
+
+1. The administrator opens **Results to check** narrowed to that classification and the seeded database, ticks **Select all
+   rows on this page** and presses **They do not need it…**.
+   - *Expected*: two rows selected; a dialog that says it is about two rows and asks why.
+2. They write why and press **Save**.
+   - *Expected*: one request for each row, both with that reason; "Taken off the results to check: 2"; the list says "No
+     result to check matches these filters." and has the keyboard, and the bar is gone.
+3. They choose **Decided**.
+   - *Expected*: the two rows, each with the reason, and nothing to tick.

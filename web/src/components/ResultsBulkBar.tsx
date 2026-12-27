@@ -6,6 +6,7 @@ import type { PickedResult, useResultsBulk } from "../hooks/useResultsBulk";
 import { ASSET_CLASSIFICATIONS_MAX } from "../utils/limits";
 import { saveErrorMessage } from "../utils/saveError";
 import ConfirmActionModal from "./ConfirmActionModal";
+import ResultsDecisionModal from "./ResultsDecisionModal";
 
 /** The most rows one run settles: each decision is a request of its own, a line in a history and an audit event. */
 const RESULTS_BULK_LIMIT = 100;
@@ -13,18 +14,22 @@ const RESULTS_BULK_LIMIT = 100;
 type Bulk = ReturnType<typeof useResultsBulk>;
 
 /**
- * The bar over the results to check while rows are ticked, and the dialog that asks before all of them are marked. The selection is
- * the page's. While a row's own answer is awaited nothing is started from here, as no row can be answered while a run is under way.
+ * The bar over the results to check while rows are ticked, the dialogs that ask before all of them are marked or said not to need
+ * it, and what a run has to say afterwards. The selection is the page's. While a row's own answer is awaited nothing is started
+ * from here, as no row can be answered while a run is under way.
  */
 export default function ResultsBulkBar({
   picked,
   bulk,
   onClear,
+  keepFocus,
   onRun,
 }: {
   picked: ReadonlyArray<PickedResult>;
   bulk: Bulk;
   onClear: () => void;
+  /** Told as a button is pressed that takes itself off the page. */
+  keepFocus: () => void;
   /** Called as a run starts; what it gives back is told which rows the run has settled. */
   onRun: () => (settled: (key: string) => boolean) => void;
 }) {
@@ -49,6 +54,25 @@ export default function ResultsBulkBar({
 
   return (
     <>
+      {/* In the page before anything is said in it: a status that appears with its text is easily missed. */}
+      <div role="status" aria-live="polite" style={bulk.left > 0 ? undefined : { marginTop: "calc(-1 * var(--mantine-spacing-md))" }}>
+        {bulk.left > 0 && (
+          <Alert
+            color="orange"
+            variant="light"
+            role="note"
+            withCloseButton
+            closeButtonLabel={t("common.link.dismiss")}
+            onClose={() => {
+              keepFocus();
+              bulk.dismissLeft();
+            }}
+          >
+            {t("lineage.checks.bulk.skipped", { count: bulk.left })}
+          </Alert>
+        )}
+      </div>
+
       {count > 0 && (
         <Paper withBorder radius="md" p="sm" role="region" aria-label={t("assets.bulk.region")}>
           <Group justify="space-between" gap="sm">
@@ -59,7 +83,18 @@ export default function ResultsBulkBar({
               <Button size="xs" variant="default" onClick={() => bulk.openMark(count)} disabled={off}>
                 {t("lineage.checks.bulk.mark")}
               </Button>
-              <Button size="xs" variant="subtle" color="gray" onClick={onClear}>
+              <Button size="xs" variant="default" onClick={() => bulk.openDecision(count)} disabled={off}>
+                {t("lineage.checks.bulk.lack")}
+              </Button>
+              <Button
+                size="xs"
+                variant="subtle"
+                color="gray"
+                onClick={() => {
+                  keepFocus();
+                  onClear();
+                }}
+              >
                 {t("assets.bulk.clear")}
               </Button>
             </Group>
@@ -85,6 +120,15 @@ export default function ResultsBulkBar({
         loading={bulk.running}
         confirmDisabled={stale}
         error={markError}
+      />
+      <ResultsDecisionModal
+        opened={bulk.deciding.opened}
+        count={count || (bulk.deciding.target ?? 0)}
+        running={bulk.running}
+        progress={bulk.progress}
+        stopped={bulk.stopped}
+        onClose={bulk.deciding.close}
+        onSubmit={(note) => void bulk.decide(picked, note, onRun())}
       />
     </>
   );

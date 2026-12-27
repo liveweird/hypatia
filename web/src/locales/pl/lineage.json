@@ -296,8 +296,15 @@
       "tooMany": "Jednorazowo można rozstrzygnąć najwyżej {{limit}} wierszy. Odznacz część wierszy.",
       "marked": "Oznaczone wyniki: {{count}}",
       "markFailedTitle": "Nie wszystkie wyniki zostały oznaczone",
-      "markFailed": "Nie nadano klasyfikacji {{name}}: któregoś wyniku nie ma już w katalogu, tej klasyfikacji już nie ma albo któryś wynik ma już {{max}} klasyfikacji. Lista została wczytana ponownie, a pozostałe wiersze są nadal zaznaczone.",
-      "stillSelected": "Nieoznaczone wiersze są nadal zaznaczone."
+      "markFailed": "Nie nadano klasyfikacji {{name}}: któregoś wyniku nie ma już w katalogu, tej klasyfikacji już nie ma albo któryś wynik ma już {{max}} klasyfikacji. Lista została wczytana ponownie, a pozostałe wiersze są nadal zaznaczone. Jeśli znów się nie uda, wyczyść zaznaczenie i wybierz wiersze ponownie.",
+      "stillSelected": "Nieoznaczone wiersze są nadal zaznaczone.",
+      "lack": "Nie potrzebują jej…",
+      "lackTitle": "Zaznaczone wyniki nie potrzebują klasyfikacji",
+      "lackBody": "Wybierz to, gdy w żadnym z nich nie ma niczego, co wymagałoby klasyfikacji z jego wiersza (wierszy: {{count}}). Każdy znika z listy do sprawdzenia tylko dla swojego źródła i każdy można cofnąć. Powód zostanie zapisany przy każdym z nich.",
+      "progress": "{{done}} z {{count}}",
+      "decided": "Usunięte z wyników do sprawdzenia: {{count}}",
+      "skipped": "Pozostawione bez zmian: {{count}}. Nie były już do sprawdzenia albo ktoś już o nich zdecydował.",
+      "stopped": "Przerwano po {{done}} z {{count}}. Pozostałe wiersze są nadal zaznaczone."
     }
   },
   "exemption": {

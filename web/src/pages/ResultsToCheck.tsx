@@ -336,7 +336,7 @@ export default function ResultsToCheck() {
       if (taking) report(taking.check, "takeBack", failed);
     },
   );
-  useFocusAfterRowLeft(rows, dialog.opened || takeBack.opened || bulk.marking.opened);
+  useFocusAfterRowLeft(rows, dialog.opened || takeBack.opened || bulk.marking.opened || bulk.deciding.opened);
 
   // A dialog closed without its answer: what it said has been read there, and a row that left meanwhile took its button along.
   const closed = (asked: Asked | null, failed: boolean, decision: Decided) => {
@@ -468,10 +468,8 @@ export default function ResultsToCheck() {
       <ResultsBulkBar
         picked={selection.picked}
         bulk={bulk}
-        onClear={() => {
-          keepFocus();
-          selection.clear();
-        }}
+        onClear={selection.clear}
+        keepFocus={keepFocus}
         onRun={startRun}
       />
       <Box ref={list} tabIndex={-1} role="group" aria-label={title} aria-busy={isPlaceholderData || undefined} onFocus={rows.onFocus}>

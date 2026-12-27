@@ -199,3 +199,62 @@ test("several results are marked at once from the list", async ({ page, request 
     });
   }
 });
+
+test("several results are said not to need the classification at once, with one reason", async ({ page, request }) => {
+  const shop = await seedShop(request, "checks-lack");
+  const stamp = Date.now().toString(36);
+  const reason = "Numbers of the shop's own.";
+  let classificationId: number | undefined;
+  try {
+    const orderId = await columnOf(request, shop, "orders", "id");
+    const customer = await columnOf(request, shop, "orders", "customer_id");
+    const totalsOrder = await columnOf(request, shop, "order_totals", "order_id");
+    const totalsCustomer = await columnOf(request, shop, "order_totals", "customer_id");
+    const className = `E2E Lacked ${stamp}`;
+    const key = `e2e-lacked-${stamp}`;
+    classificationId = (await createClassification(request, shop.token, { key, name: className, color: "grape" })).id;
+    await annotate(request, shop.token, orderId, { classificationIds: [classificationId] });
+    await annotate(request, shop.token, customer, { classificationIds: [classificationId] });
+
+    await login(page);
+    await page.goto(`/results-to-check?classification=${key}&databaseId=${shop.databaseId}`);
+    const rows = page.getByRole("table", { name: "Results to check", exact: true }).locator("tbody tr");
+    await expect(rows).toHaveCount(2);
+
+    const bar = page.getByRole("region", { name: "Bulk actions", exact: true });
+    await page.getByRole("checkbox", { name: "Select all rows on this page", exact: true }).check();
+    await expect(bar).toContainText("2 selected");
+    await bar.getByRole("button", { name: "They do not need it…", exact: true }).click();
+    const dialog = await readyFormDialog(page, "The selected results do not need the classification");
+    await expect(dialog).toContainText("(rows: 2)");
+    await dialog.getByRole("textbox", { name: "Why (optional)" }).fill(reason);
+
+    const said: unknown[] = [];
+    page.on("request", (sent) => {
+      if (sent.method() === "POST" && new URL(sent.url()).pathname === "/api/v1/lineage/exemptions") said.push(sent.postDataJSON());
+    });
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Taken off the results to check: 2")).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("No result to check matches these filters.")).toBeVisible();
+    await expect(bar).toBeHidden();
+    await expect(page.getByRole("group", { name: "Results to check", exact: true })).toBeFocused();
+    expect(said).toHaveLength(2);
+    expect(said).toEqual(
+      expect.arrayContaining([
+        { fromId: orderId.id, toId: totalsOrder.id, classificationId, note: reason },
+        { fromId: customer.id, toId: totalsCustomer.id, classificationId, note: reason },
+      ]),
+    );
+
+    await page.getByText("Decided", { exact: true }).click();
+    await expect(rows).toHaveCount(2);
+    for (const row of await rows.all()) await expect(row).toContainText(`Reason: ${reason}`);
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
+  } finally {
+    await shop.cleanup();
+    await withOwnApi(async (api, token) => {
+      if (classificationId !== undefined) await api.delete(`/api/v1/classifications/${classificationId}`, { headers: bearer(token) });
+    });
+  }
+});
