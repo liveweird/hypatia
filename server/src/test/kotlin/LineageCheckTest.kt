@@ -2,7 +2,9 @@ package ch.nokillswit
 
 import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.AssetResponse
+import ch.nokillswit.catalog.CHECK_PLAN_SETTINGS
 import ch.nokillswit.catalog.ClassificationResponse
+import ch.nokillswit.catalog.LineageCheckState
 import ch.nokillswit.catalog.LineageExemptionRequest
 import ch.nokillswit.catalog.LineageLimits
 import ch.nokillswit.catalog.LineagePair
@@ -14,6 +16,7 @@ import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.LinkTransformation.AGGREGATED
 import ch.nokillswit.catalog.LinkTransformation.COPY
 import ch.nokillswit.catalog.LinkTransformation.TRANSFORMED
+import ch.nokillswit.catalog.checkCountStatement
 import ch.nokillswit.catalog.checksOfLinksStatement
 import ch.nokillswit.connectors.ColumnSource
 import ch.nokillswit.connectors.SchemaSnapshot
@@ -31,6 +34,7 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -327,14 +331,14 @@ class LineageCheckTest {
     }
 
     /**
-     * The links of an answer are found by their key and the result's side is joined, not asked about row by row. A catalog of 20,000
-     * links between columns is inserted, analyzed and ROLLED BACK in the same transaction, with sequential scans off, as
-     * `LineageTest` does for the walk.
+     * The plans of what [statements] makes of the catalog's database id, with sequential scans off and after [settings]. A catalog of
+     * 20,000 links between columns is inserted, analyzed and ROLLED BACK in the same transaction, as `LineageTest` does for the walk.
+     * The classification `lineage-check-plan` is on five columns and on one table, the first of the registry on many columns.
      */
-    @Test
-    fun `the rule over the links of an answer reads them by their key and joins the side of the result`() = testApplication {
-        usePostgresTestcontainer()
-        startApplication()
+    private suspend fun plansOverALargeCatalog(
+        settings: List<String> = emptyList(),
+        statements: suspend (UInt) -> List<SqlText>,
+    ): List<String> {
         val database = sharedDatabaseForTests()
         val databaseId = "(SELECT id FROM databases WHERE name = 'lineage-check-plan-test')"
         // The columns of the tables `t1` to `t2001`, ten each, by the table's number and their own.
@@ -353,6 +357,8 @@ class LineageCheckTest {
             "INSERT INTO assets (kind, database_id, parent_id, schema_id, table_id, name, position, state_changed_at, created_at) " +
                 "SELECT 'COLUMN', t.database_id, t.id, t.schema_id, t.id, 'c' || g, g, 0, 0 " +
                 "FROM assets t, generate_series(1, 10) g WHERE t.kind = 'TABLE' AND t.database_id = $databaseId",
+            // Without statistics of the columns just inserted, the join that links them can be planned as a nested loop of minutes.
+            "ANALYZE assets",
             "INSERT INTO asset_links (kind, source_id, target_id, source_table_id, target_table_id, provenance, created_at) " +
                 "SELECT 'DERIVED_FROM', r.id, s.id, r.table_id, s.table_id, 'DATABASE', 0 " +
                 "FROM $columns s JOIN $columns r ON r.n = s.n + 1 AND r.k = s.k",
@@ -365,23 +371,27 @@ class LineageCheckTest {
             "INSERT INTO lineage_exemptions (to_id, from_id, classification_id, created_by, created_at) " +
                 "SELECT l.source_id, l.target_id, (SELECT min(id) FROM classifications), (SELECT min(id) FROM users), 0 " +
                 "FROM asset_links l JOIN assets a ON a.id = l.source_id WHERE a.database_id = $databaseId AND l.id % 10 = 0",
-            "ANALYZE assets",
+            "INSERT INTO classifications (key, name, category, color, position) " +
+                "VALUES ('lineage-check-plan', 'Lineage check plan', 'OTHER', 'red', 100)",
+            "INSERT INTO asset_classifications (asset_id, classification_id, added_by, added_at) " +
+                "SELECT a.id, (SELECT id FROM classifications WHERE key = 'lineage-check-plan'), (SELECT min(id) FROM users), 0 " +
+                "FROM assets a WHERE a.database_id = $databaseId AND ((a.kind = 'TABLE' AND a.name = 't7') OR " +
+                "(a.kind = 'COLUMN' AND a.position = 2 AND a.table_id IN (SELECT t.id FROM assets t WHERE t.database_id = " +
+                "$databaseId AND t.kind = 'TABLE' AND t.name IN ('t11', 't12', 't13', 't14', 't15'))))",
             "ANALYZE asset_links",
             "ANALYZE asset_classifications",
             "ANALYZE lineage_exemptions",
         )
-        val plan = suspendTransaction(database) {
+        val plans = suspendTransaction(database) {
             catalog.forEach { exec(it) }
             exec("SET LOCAL enable_seqscan = off")
-            val links = SqlText("SELECT l.id FROM asset_links l JOIN assets a ON a.id = l.source_id WHERE a.database_id = $databaseId")
-                .sql(" ORDER BY l.id DESC LIMIT 50").rows { it.id("id") }
-            assertEquals(50, links.size)
-            val classifications = SqlText("SELECT min(id) FROM classifications").rows { it.get(0, Long::class.javaObjectType) }
-            val lines = SqlText("EXPLAIN ")
-                .add(checksOfLinksStatement(links, classifications.map { it.toInt().toUInt() }, LineageLimits().checks))
-                .rows { it.get(0, String::class.java).orEmpty() }.joinToString("\n")
+            settings.forEach { exec(it) }
+            val id = SqlText("SELECT d.id FROM databases d WHERE d.id = $databaseId").rows { it.id("id") }.single()
+            val explained = statements(id).map { statement ->
+                SqlText("EXPLAIN ").add(statement).rows { it.get(0, String::class.java).orEmpty() }.joinToString("\n")
+            }
             rollback()
-            lines
+            explained
         }
         // relpages and reltuples are not transactional: what the rolled-back ANALYZE left is corrected for the next test.
         suspendTransaction(database) {
@@ -390,10 +400,47 @@ class LineageCheckTest {
             exec("ANALYZE asset_classifications")
             exec("ANALYZE lineage_exemptions")
         }
+        return plans
+    }
+
+    @Test
+    fun `the rule over the links of an answer reads them by their key and joins the side of the result`() = testApplication {
+        usePostgresTestcontainer()
+        startApplication()
+
+        val plan = plansOverALargeCatalog { databaseId ->
+            val links = SqlText("SELECT l.id FROM asset_links l JOIN assets a ON a.id = l.source_id WHERE a.database_id = $databaseId")
+                .sql(" ORDER BY l.id DESC LIMIT 50").rows { it.id("id") }
+            assertEquals(50, links.size)
+            val first = SqlText("SELECT min(id) AS id FROM classifications").rows { it.id("id") }
+            listOf(checksOfLinksStatement(links, first, LineageLimits().checks))
+        }.single()
+
         assertEquals(4, plan.split("asset_links_pkey").size - 1, "each of the four places a source has it from:\n$plan")
         assertFalse("Seq Scan on asset_links" in plan, plan)
         assertFalse("Seq Scan on asset_classifications" in plan, plan)
         assertFalse("Seq Scan on lineage_exemptions" in plan, plan)
         assertEquals(4, plan.split("Anti Join").size - 1, "the four places a result may have it from are joined:\n$plan")
+    }
+
+    /**
+     * What the list sets for its transaction holds whatever PostgreSQL expects: nothing is merged on the classification alone. At this
+     * size it reads every derivation link for each level a mark can be on (by an index, as sequential scans are off here).
+     */
+    @Test
+    fun `the count of the list reads the marks of its classification by their index and merges nothing`() = testApplication {
+        usePostgresTestcontainer()
+        startApplication()
+        val plans = plansOverALargeCatalog(CHECK_PLAN_SETTINGS) { databaseId ->
+            val marked = SqlText("SELECT id FROM classifications WHERE key = 'lineage-check-plan'").rows { it.id("id") }.single()
+            listOf(null, databaseId).map { checkCountStatement(marked, it, LineageCheckState.TO_CHECK) }
+        }
+
+        for (plan in plans) {
+            assertContains(plan, "idx_asset_classifications_classification")
+            assertFalse("Seq Scan on asset_links" in plan, plan)
+            assertFalse("Merge Join" in plan || "Merge Anti Join" in plan, plan)
+            assertEquals(8, plan.split("Anti Join").size - 1, "for the result's four levels and the four decisions:\n$plan")
+        }
     }
 }

@@ -87,7 +87,9 @@ class LineageExemptionService(private val database: R2dbcDatabase) {
             val source = ends[fromId] ?: throw NotFoundException("Asset $fromId not found")
             val result = ends[toId] ?: throw NotFoundException("Asset $toId not found")
             if (source.kind != AssetKind.COLUMN || result.kind != AssetKind.COLUMN) throw BadRequestException(NOT_TWO_COLUMNS)
-            val key = classificationKey(classificationId, deletedToo = false)
+            // As every read tells it: one with a damaged category is none, and nothing may be written that no read would answer.
+            val classification = SqlText("SELECT id, key, name, category, color FROM classifications WHERE NOT marked_as_deleted AND id = ")
+                .bind(classificationId).rows { it.toClassificationRef() }.singleOrNull()
                 ?: throw BadRequestException("Unknown classification: $classificationId")
             val judged = checkOfFlow(fromId, toId, classificationId) ?: throw ConflictException(NOTHING_TO_CHECK)
             if (judged.exemptionId != null) throw ConflictException(DUPLICATE_LINEAGE_EXEMPTION)
@@ -97,7 +99,8 @@ class LineageExemptionService(private val database: R2dbcDatabase) {
             note?.let { insert.bind(it) } ?: insert.sql("NULL")
             val id = insert.sql(", ").bind(actingUserId).sql(", ").bind(System.currentTimeMillis()).sql(") RETURNING id")
                 .rows { it.id("id") }.single()
-            events.createInTransaction(toId, actingUserId, AssetEventType.EXEMPTION_ADDED.name, eventParams(key, source.path, fromId))
+            val params = eventParams(classification.key, source.path, fromId)
+            events.createInTransaction(toId, actingUserId, AssetEventType.EXEMPTION_ADDED.name, params)
             id
         }
     }
@@ -113,18 +116,13 @@ class LineageExemptionService(private val database: R2dbcDatabase) {
             .rows { it.id("from_id") to it.id("classification_id") }
             .singleOrNull() ?: throw NotFoundException(EXEMPTION_NOT_FOUND)
         // The source may have left the catalog with its database, and the history still says which column it was.
-        val params = eventParams(
-            checkNotNull(classificationKey(classificationId, deletedToo = true)),
-            pathOfAnyAsset(fromId),
-            fromId,
-        )
+        val params = eventParams(classificationKey(classificationId), pathOfAnyAsset(fromId), fromId)
         events.createInTransaction(toId, actingUserId, AssetEventType.EXEMPTION_REMOVED.name, params)
     }
 
-    private suspend fun classificationKey(id: UInt, deletedToo: Boolean): String? =
-        SqlText("SELECT key FROM classifications WHERE id = ").bind(id)
-            .sql(if (deletedToo) "" else " AND NOT marked_as_deleted")
-            .rows { it.text("key") }.singleOrNull()
+    /** The key alone, whatever else of the classification can be told, and deleted or not: what a history line names it by. */
+    private suspend fun classificationKey(id: UInt): String =
+        SqlText("SELECT key FROM classifications WHERE id = ").bind(id).rows { it.text("key") }.single()
 }
 
 /** Removes the decisions about the results of a database that leaves the catalog, in the caller's transaction (it holds the row). */

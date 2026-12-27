@@ -802,9 +802,10 @@ class LineageTest {
     // --- The caps --------------------------------------------------------------------------------------------------------------
 
     @Test
-    fun `an answer holds at most 500 tables, 2000 flows, 5000 links and 20000 classification marks`() {
+    fun `an answer holds at most 500 tables, 2000 flows, 5000 links, 20000 classification marks and 20000 results to check`() {
         val limits = LineageLimits()
-        assertEquals(listOf(500, 2_000, 5_000, 20_000), listOf(limits.tables, limits.flows, limits.links, limits.marks))
+        val caps = listOf(limits.tables, limits.flows, limits.links, limits.marks, limits.checks)
+        assertEquals(listOf(500, 2_000, 5_000, 20_000, 20_000), caps)
     }
 
     @Test

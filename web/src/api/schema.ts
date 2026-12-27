@@ -712,7 +712,7 @@ export interface paths {
          *     Also who answers for each table (`owners`) and which classifications the tables and their listed columns
          *     carry (`classifications`), both as confirmed, each with the pairs of columns whose result lacks it:
          *     those to check (`toCheck`) and those a person has said rightly lack it (`exempt`,
-         *     `POST /api/v1/lineage/exemptions`); at most 20,000 marks and 50,000 such pairs (`classificationsTruncated`).
+         *     `POST /api/v1/lineage/exemptions`); at most 20,000 marks and 20,000 such pairs (`classificationsTruncated`).
          *     A note is not here: `GET /api/v1/links/{id}`.
          */
         get: operations["getLineage"];
@@ -752,6 +752,33 @@ export interface paths {
          *     At most two searches run at once; another is `429`.
          */
         get: operations["listLineagePaths"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lineage/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The results to check across the catalog
+         * @description Any authenticated user. Each row is a pair of columns and one classification: the source `from` carries it, the result
+         *     `to` does not, and at least one `DERIVED_FROM` link in force between them is not an aggregation (the rule of the
+         *     `toCheck` of `GET /api/v1/lineage`, over every link of the catalog rather than those of one answer; only confirmed
+         *     marks count). `state=EXEMPT` lists instead the pairs that a person has said rightly lack the classification
+         *     (`exempt` there), with that decision. A decision about a pair that would not be to check now (the result is marked,
+         *     the link is gone) is in neither list. Ordered by classification in the order of the registry, then by the path of the
+         *     result, then by the source; there is no `sort`. Two reads run at once; another is `429`. A read that takes more than
+         *     5 seconds is stopped with `400`: choose a classification or a database. No integration key reaches this.
+         */
+        get: operations["listLineageChecks"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2874,6 +2901,37 @@ export interface components {
              */
             toId: number;
         };
+        /** @enum {string} */
+        LineageCheckState: "TO_CHECK" | "EXEMPT";
+        /** @description A result that lacks a classification of its source, to check or, with the decision, rightly so. */
+        LineageCheck: {
+            classification: components["schemas"]["ClassificationRef"];
+            /** @description The source column. */
+            from: components["schemas"]["AssetRef"];
+            /** @description The result column. */
+            to: components["schemas"]["AssetRef"];
+            /**
+             * Format: int32
+             * @description The decision that the result rightly lacks it (`GET /api/v1/lineage/exemptions/{id}`); null in the list of what is to check, as the three fields below are.
+             */
+            exemptionId: number | null;
+            /** @description Why, in plain text; null when the person gave no reason. */
+            note: string | null;
+            /**
+             * Format: int64
+             * @description Epoch milliseconds
+             */
+            exemptedAt: number | null;
+            /** @description Also null when the account is gone. */
+            exemptedByName: string | null;
+        };
+        LineageCheckPage: {
+            items: components["schemas"]["LineageCheck"][];
+            page: number;
+            pageSize: number;
+            /** Format: int64 */
+            total: number;
+        };
         /** @description A pair of columns whose result lacks a classification of its source and, as a person decided, rightly so. */
         LineageExemptPair: {
             /**
@@ -2956,7 +3014,7 @@ export interface components {
             owners: components["schemas"]["LineageOwnership"][];
             /** @description Every classification a table or a listed column of the answer carries, in the order of the registry. Only confirmed ones. Empty when `classificationsTruncated`. */
             classifications: components["schemas"]["LineageClassified"][];
-            /** @description The tables and columns of the answer carry more than 20,000 classification marks, or its links lead to more than 50,000 results to check or decided about (`toCheck` and `exempt`: one for each classification and pair of columns). No classification is listed then: part of them would show a marked column as unmarked, or leave a result to check unsaid. */
+            /** @description The tables and columns of the answer carry more than 20,000 classification marks, or its links lead to more than 20,000 results to check or decided about (`toCheck` and `exempt`: one for each classification and pair of columns). No classification is listed then: part of them would show a marked column as unmarked, or leave a result to check unsaid. */
             classificationsTruncated: boolean;
         };
         /** @enum {string} */
@@ -3967,7 +4025,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["ProblemDetail"];
             };
         };
-        /** @description Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on /login), or too many imports, catalog queries or path searches are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted. */
+        /** @description Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on /login), or too many imports, catalog queries, path searches or reads of the results to check are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted. */
         TooManyRequests: {
             headers: {
                 [name: string]: unknown;
@@ -5370,6 +5428,41 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listLineageChecks: {
+        parameters: {
+            query?: {
+                /** @description 1-based page index. Defaults to 1. */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page. Defaults to 20, maximum 100. */
+                pageSize?: components["parameters"]["PageSize"];
+                /** @description The key of a classification. An unknown key is an empty page. */
+                classification?: string;
+                /** @description The database of the result; the source may be in another. An unknown id is an empty page. */
+                databaseId?: number;
+                /** @description The results to check (the default) or those decided about. */
+                state?: components["schemas"]["LineageCheckState"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the results */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineageCheckPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalServerError"];
         };

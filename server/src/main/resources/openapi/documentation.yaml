@@ -1051,7 +1051,7 @@ paths:
         Also who answers for each table (`owners`) and which classifications the tables and their listed columns
         carry (`classifications`), both as confirmed, each with the pairs of columns whose result lacks it:
         those to check (`toCheck`) and those a person has said rightly lack it (`exempt`,
-        `POST /api/v1/lineage/exemptions`); at most 20,000 marks and 50,000 such pairs (`classificationsTruncated`).
+        `POST /api/v1/lineage/exemptions`); at most 20,000 marks and 20,000 such pairs (`classificationsTruncated`).
         A note is not here: `GET /api/v1/links/{id}`.
       parameters:
         - name: focusId
@@ -1147,6 +1147,46 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/lineage/checks:
+    get:
+      tags: [catalog]
+      operationId: listLineageChecks
+      summary: The results to check across the catalog
+      description: |
+        Any authenticated user. Each row is a pair of columns and one classification: the source `from` carries it, the result
+        `to` does not, and at least one `DERIVED_FROM` link in force between them is not an aggregation (the rule of the
+        `toCheck` of `GET /api/v1/lineage`, over every link of the catalog rather than those of one answer; only confirmed
+        marks count). `state=EXEMPT` lists instead the pairs that a person has said rightly lack the classification
+        (`exempt` there), with that decision. A decision about a pair that would not be to check now (the result is marked,
+        the link is gone) is in neither list. Ordered by classification in the order of the registry, then by the path of the
+        result, then by the source; there is no `sort`. Two reads run at once; another is `429`. A read that takes more than
+        5 seconds is stopped with `400`: choose a classification or a database. No integration key reaches this.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: classification
+          in: query
+          schema: { type: string }
+          description: The key of a classification. An unknown key is an empty page.
+        - name: databaseId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: The database of the result; the source may be in another. An unknown id is an empty page.
+        - name: state
+          in: query
+          schema: { $ref: '#/components/schemas/LineageCheckState' }
+          description: The results to check (the default) or those decided about.
+      responses:
+        '200':
+          description: A page of the results
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LineageCheckPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
@@ -2806,7 +2846,7 @@ components:
     TooManyRequests:
       description: >-
         Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on
-        /login), or too many imports, catalog queries or path searches are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER
+        /login), or too many imports, catalog queries, path searches or reads of the results to check are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER
         telemetry bucket is exhausted.
       content:
         application/problem+json:
@@ -3833,6 +3873,29 @@ components:
       properties:
         fromId: { type: integer, format: int32, description: The source column. }
         toId: { type: integer, format: int32, description: The result column. }
+    LineageCheckState:
+      type: string
+      enum: [TO_CHECK, EXEMPT]
+    LineageCheck:
+      type: object
+      required: [classification, from, to, exemptionId, note, exemptedAt, exemptedByName]
+      description: A result that lacks a classification of its source, to check or, with the decision, rightly so.
+      properties:
+        classification: { $ref: '#/components/schemas/ClassificationRef' }
+        from: { allOf: [{ $ref: '#/components/schemas/AssetRef' }], description: The source column. }
+        to: { allOf: [{ $ref: '#/components/schemas/AssetRef' }], description: The result column. }
+        exemptionId: { type: integer, format: int32, nullable: true, description: 'The decision that the result rightly lacks it (`GET /api/v1/lineage/exemptions/{id}`); null in the list of what is to check, as the three fields below are.' }
+        note: { type: string, nullable: true, description: 'Why, in plain text; null when the person gave no reason.' }
+        exemptedAt: { type: integer, format: int64, nullable: true, description: Epoch milliseconds }
+        exemptedByName: { type: string, nullable: true, description: Also null when the account is gone. }
+    LineageCheckPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/LineageCheck' } }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer, format: int64 }
     LineageExemptPair:
       type: object
       required: [id, fromId, toId]
@@ -3882,7 +3945,7 @@ components:
         linksTruncated: { type: boolean, description: 'Some flow has links that are not in `links`.' }
         owners: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/LineageOwnership' }, description: 'The owners in effect of `tables`, by name. A table under none of them has no owner.' }
         classifications: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/LineageClassified' }, description: 'Every classification a table or a listed column of the answer carries, in the order of the registry. Only confirmed ones. Empty when `classificationsTruncated`.' }
-        classificationsTruncated: { type: boolean, description: 'The tables and columns of the answer carry more than 20,000 classification marks, or its links lead to more than 50,000 results to check or decided about (`toCheck` and `exempt`: one for each classification and pair of columns). No classification is listed then: part of them would show a marked column as unmarked, or leave a result to check unsaid.' }
+        classificationsTruncated: { type: boolean, description: 'The tables and columns of the answer carry more than 20,000 classification marks, or its links lead to more than 20,000 results to check or decided about (`toCheck` and `exempt`: one for each classification and pair of columns). No classification is listed then: part of them would show a marked column as unmarked, or leave a result to check unsaid.' }
     LineagePathLevel:
       type: string
       enum: [TABLE, COLUMN]

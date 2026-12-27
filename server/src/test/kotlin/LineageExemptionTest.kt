@@ -21,6 +21,7 @@ import ch.nokillswit.catalog.MAX_NOTE_LENGTH
 import ch.nokillswit.sync.SyncStatus
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
+import ch.nokillswit.infra.db.DamagedRows
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.integration.IntegrationScope
@@ -51,9 +52,13 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeout
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 private const val EXEMPTIONS = "/api/v1/lineage/exemptions"
+
+/** The most a request that must not wait for a held transaction may take, on a loaded machine. */
+private const val HELD_MILLIS = 15_000L
 
 private val EXEMPTION_EVENTS = setOf(AssetEventType.EXEMPTION_ADDED, AssetEventType.EXEMPTION_REMOVED)
 
@@ -258,6 +263,26 @@ class LineageExemptionTest {
         assertEquals(1L, rowsOf(flow.classification))
         assertEquals(1, admin.exemptionEvents(to).size)
         assertNull(person.read(created.id).body<LineageExemptionResponse>().note)
+    }
+
+    @Test
+    fun `a classification with a damaged category is unknown to a decision, and nothing is written`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val flow = admin.flow()
+        val person = person()
+        try {
+            damage("classifications", "category = 'NOT_OURS'", flow.classification.id)
+
+            person.refused(flow.request("why"), HttpStatusCode.BadRequest, "Unknown classification")
+
+            assertEquals(0L, rowsOf(flow.classification))
+            assertEquals(emptyList(), admin.exemptionEvents(flow.to.id))
+        } finally {
+            damage("classifications", "category = 'OTHER'", flow.classification.id)
+            DamagedRows.forget()
+        }
+        person.exempt(flow.request())
     }
 
     @Test
@@ -513,7 +538,8 @@ class LineageExemptionTest {
                 assertFalse(secret in capture.events.joinToString { "${it.message} ${it.keyValuePairs}" })
             }
             assertFalse(secret in log.text())
-            assertFalse(secret in log.events.joinToString { it.keyValuePairs.toString() })
+            // A line with no key-value pairs has null for them, which a template takes and `toString()` on it does not.
+            assertFalse(secret in log.events.joinToString { "${it.keyValuePairs}" })
         } finally {
             log.detach()
         }
@@ -612,52 +638,228 @@ class LineageExemptionTest {
         assertEquals(0L, rowsOf(flow.classification), "no decision is left on an asset that left the catalog")
     }
 
+    /**
+     * The deletion holds its database's row from its first statement; here it is stopped further on, at a row the holder has, so that
+     * the other writer is seen to queue behind it.
+     */
     @Test
     fun `a decision and its removal wait for a database that is being deleted, and then find nothing`() = testApplication {
         usePostgresTestcontainer()
         val admin = catalogAdmin()
         val flow = admin.flow()
         val person = person()
-        var deleting = holdLocks("SELECT id FROM databases WHERE id = ${flow.f.database.id} FOR UPDATE")
+        // The deletion stops where it marks the assets.
+        val asset = holdLocks("SELECT id FROM assets WHERE id = ${flow.to.id} FOR UPDATE")
         try {
             coroutineScope {
-                val deciding = async(Dispatchers.IO) { person.postJson(EXEMPTIONS, flow.request()) }
+                val deleting = async(Dispatchers.IO) { admin.delete("/api/v1/databases/${flow.f.database.id}") }
                 try {
-                    awaitBlockedBy(deleting.pid)
-                    assertEquals(0L, rowsOf(flow.classification))
-                    deleting.connection.createStatement().use {
-                        it.execute("UPDATE assets SET state = 'DELETED' WHERE database_id = ${flow.f.database.id}")
-                    }
-                    deleting.connection.commit()
+                    awaitBlockedBy(asset.pid)
+                    val deciding = async(Dispatchers.IO) { person.postJson(EXEMPTIONS, flow.request()) }
+                    awaitBlockedBehindWaiterOf(asset.pid)
+                    asset.release()
+                    assertEquals(HttpStatusCode.NoContent, deleting.await().status)
+                    assertEquals(HttpStatusCode.NotFound, deciding.await().status)
                 } finally {
-                    deleting.release()
+                    asset.release()
                 }
-                assertEquals(HttpStatusCode.NotFound, deciding.await().status)
             }
         } finally {
-            deleting.release()
+            asset.release()
         }
         assertEquals(0L, rowsOf(flow.classification))
 
         val again = admin.flow()
         val decided = person.exempt(again.request())
-        deleting = holdLocks("SELECT id FROM databases WHERE id = ${again.f.database.id} FOR UPDATE")
+        // The deletion stops where it takes the decisions along.
+        val decision = holdLocks("SELECT id FROM lineage_exemptions WHERE id = ${decided.id} FOR UPDATE")
         try {
             coroutineScope {
-                val removing = async(Dispatchers.IO) { person.takeBack(decided.id) }
+                val deleting = async(Dispatchers.IO) { admin.delete("/api/v1/databases/${again.f.database.id}") }
                 try {
-                    awaitBlockedBy(deleting.pid)
-                    assertEquals(1L, rowsOf(again.classification), "nothing is deleted while the database is held")
-                    deleting.connection.createStatement().use { it.execute("DELETE FROM lineage_exemptions WHERE id = ${decided.id}") }
-                    deleting.connection.commit()
+                    awaitBlockedBy(decision.pid)
+                    val removing = async(Dispatchers.IO) { person.takeBack(decided.id) }
+                    awaitBlockedBehindWaiterOf(decision.pid)
+                    assertEquals(1L, rowsOf(again.classification), "nothing is deleted while the decision is held")
+                    decision.release()
+                    assertEquals(HttpStatusCode.NoContent, deleting.await().status)
+                    assertEquals(HttpStatusCode.NotFound, removing.await().status)
                 } finally {
-                    deleting.release()
+                    decision.release()
                 }
-                assertEquals(HttpStatusCode.NotFound, removing.await().status)
             }
         } finally {
-            deleting.release()
+            decision.release()
         }
+        assertEquals(0L, rowsOf(again.classification))
+    }
+
+    @Test
+    fun `the deletion of the result's database waits for a removal that holds it`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val flow = admin.flow()
+        val (first, firstId) = catalogAdminAndId()
+        val decided = first.exempt(flow.request())
+        // The removal is held at the foreign key of its history line; it shares the database by then.
+        val held = holdLocks("SELECT id FROM users WHERE id = $firstId FOR UPDATE")
+        try {
+            coroutineScope {
+                val removing = async(Dispatchers.IO) { first.takeBack(decided.id) }
+                try {
+                    awaitBlockedBy(held.pid)
+                    val deleting = async(Dispatchers.IO) { admin.delete("/api/v1/databases/${flow.f.database.id}") }
+                    awaitBlockedBehindWaiterOf(held.pid)
+                    held.release()
+                    assertEquals(HttpStatusCode.NoContent, removing.await().status)
+                    assertEquals(HttpStatusCode.NoContent, deleting.await().status)
+                } finally {
+                    held.release()
+                }
+            }
+        } finally {
+            held.release()
+        }
+        assertEquals(0L, rowsOf(flow.classification))
+    }
+
+    /** A column of one database derived from a marked column of another: the flow a decision is made about, whose ends can part. */
+    private class Across(
+        val source: Fixture,
+        val result: Fixture,
+        val classification: ClassificationResponse,
+    ) {
+        val from = source.id("s.source.id")
+        val to = result.id("s.result.id")
+
+        fun request() = LineageExemptionRequest(from, to, classification.id)
+    }
+
+    private suspend fun HttpClient.across(): Across {
+        val source = fixture(schema("s", table("source", "id")))
+        val result = fixture(schema("s", table("result", "id")))
+        link(LinkKind.DERIVED_FROM, result.id("s.result.id"), source.id("s.source.id"), COPY)
+        val classification = addClassification()
+        mark(source.asset("s.source.id"), classification)
+        return Across(source, result, classification)
+    }
+
+    @Test
+    fun `a decision does not wait for the deletion of the source's database, and leaves a row that says nothing`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val flow = admin.across()
+        val person = person()
+        // The deletion has removed the link and stops where it marks the assets: FOR SHARE, which a foreign key passes.
+        val held = holdLocks("SELECT id FROM assets WHERE id = ${flow.from} FOR SHARE")
+        val decided = try {
+            coroutineScope {
+                val deleting = async(Dispatchers.IO) { admin.delete("/api/v1/databases/${flow.source.database.id}") }
+                try {
+                    awaitBlockedBy(held.pid)
+                    val created = withTimeout(HELD_MILLIS) { person.exempt(flow.request()) }
+                    held.release()
+                    assertEquals(HttpStatusCode.NoContent, deleting.await().status)
+                    created
+                } finally {
+                    held.release()
+                }
+            }
+        } finally {
+            held.release()
+        }
+        assertEquals(1L, rowsOf(flow.classification))
+        assertEquals(nothing, person.said(flow.result, flow.classification))
+        assertEquals(HttpStatusCode.NotFound, person.read(decided.id).status)
+        assertEquals(HttpStatusCode.NoContent, person.takeBack(decided.id).status)
+        assertEquals(0L, rowsOf(flow.classification))
+    }
+
+    @Test
+    fun `the deletion of the source's database does not wait for a decision that is being made`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val flow = admin.across()
+        val (first, firstId) = catalogAdminAndId()
+        // The decision has judged the flow and is held at the foreign key of its row, after those of its two columns.
+        val held = holdLocks("SELECT id FROM users WHERE id = $firstId FOR UPDATE")
+        try {
+            coroutineScope {
+                val deciding = async(Dispatchers.IO) { first.postJson(EXEMPTIONS, flow.request()) }
+                try {
+                    awaitBlockedBy(held.pid)
+                    val deleted = withTimeout(HELD_MILLIS) { admin.delete("/api/v1/databases/${flow.source.database.id}") }
+                    assertEquals(HttpStatusCode.NoContent, deleted.status)
+                    held.release()
+                    // The row is written, and answering it is a read by id, which has no source to tell by now.
+                    assertEquals(HttpStatusCode.NotFound, deciding.await().status)
+                } finally {
+                    held.release()
+                }
+            }
+        } finally {
+            held.release()
+        }
+        assertEquals(1L, rowsOf(flow.classification))
+        assertEquals(nothing, admin.said(flow.result, flow.classification))
+    }
+
+    @Test
+    fun `a removal and the deletion of its classification wait for each other, whichever comes first`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val (first, firstId) = catalogAdminAndId()
+
+        // The removal first: held at the foreign key of its history line, with the row deleted.
+        val flow = admin.flow()
+        val decided = first.exempt(flow.request())
+        admin.mark(flow.from)
+        var held = holdLocks("SELECT id FROM users WHERE id = $firstId FOR UPDATE")
+        try {
+            coroutineScope {
+                val removing = async(Dispatchers.IO) { first.takeBack(decided.id) }
+                try {
+                    awaitBlockedBy(held.pid)
+                    val deleting = async(Dispatchers.IO) { admin.delete("/api/v1/classifications/${flow.classification.id}") }
+                    awaitBlockedBehindWaiterOf(held.pid)
+                    held.release()
+                    assertEquals(HttpStatusCode.NoContent, removing.await().status)
+                    assertEquals(HttpStatusCode.NoContent, deleting.await().status)
+                } finally {
+                    held.release()
+                }
+            }
+        } finally {
+            held.release()
+        }
+        assertEquals(
+            listOf(AssetEventType.EXEMPTION_REMOVED, AssetEventType.EXEMPTION_ADDED),
+            admin.exemptionEvents(flow.to.id).map { it.type },
+        )
+
+        // The classification first: it has removed the decision and is held before it says that the classification is deleted.
+        val again = admin.flow()
+        val taken = first.exempt(again.request())
+        admin.mark(again.from)
+        held = holdLocks("LOCK TABLE classifications IN SHARE MODE")
+        try {
+            coroutineScope {
+                val deleting = async(Dispatchers.IO) { admin.delete("/api/v1/classifications/${again.classification.id}") }
+                try {
+                    awaitBlockedBy(held.pid)
+                    val removing = async(Dispatchers.IO) { first.takeBack(taken.id) }
+                    awaitBlockedBehindWaiterOf(held.pid)
+                    held.release()
+                    assertEquals(HttpStatusCode.NoContent, deleting.await().status)
+                    assertEquals(HttpStatusCode.NotFound, removing.await().status)
+                } finally {
+                    held.release()
+                }
+            }
+        } finally {
+            held.release()
+        }
+        assertEquals(0L, rowsOf(again.classification))
         assertEquals(listOf(AssetEventType.EXEMPTION_ADDED), admin.exemptionEvents(again.to.id).map { it.type })
     }
 

@@ -7,6 +7,7 @@ import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.DatabaseResponse
+import ch.nokillswit.catalog.LineageCheckPage
 import ch.nokillswit.catalog.LineageResponse
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.OverviewResponse
@@ -344,16 +345,26 @@ class SuggestionSeparationTest {
             admin.link(LinkKind.DERIVED_FROM, d.id, c.id)
             val classification = admin.addClassification()
             admin.annotateAsset(a, classificationIds = listOf(classification.id))
-            suspend fun toCheck() = admin.get("/api/v1/lineage?databaseId=${db.id}").body<LineageResponse>()
-                .classifications.single { it.classification.id == classification.id }.toCheck.map { it.fromId to it.toId }
+            // What the lineage read and the list of the results to check say, which is the same.
+            suspend fun toCheck(): List<Pair<UInt, UInt>> {
+                val picture = admin.get("/api/v1/lineage?databaseId=${db.id}").body<LineageResponse>()
+                    .classifications.single { it.classification.id == classification.id }.toCheck.map { it.fromId to it.toId }
+                val listed = admin.get("/api/v1/lineage/checks?classification=${classification.key}").body<LineageCheckPage>()
+                assertEquals(picture, listed.items.map { it.from.id to it.to.id })
+                assertEquals(picture.size.toLong(), listed.total)
+                return picture
+            }
 
             withMcpAgent(IntegrationScope.WRITE) { agent ->
                 val annotated = agent.call(
                     "annotate_assets",
-                    mcpArgs("items" to listOf(b, c).map { mapOf("path" to it.path, "addClassifications" to listOf(classification.key)) }),
+                    mcpArgs(
+                        "items" to listOf(b, c).map { mapOf("path" to it.path, "addClassifications" to listOf(classification.key)) } +
+                            mapOf("path" to a.path, "removeClassifications" to listOf(classification.key)),
+                    ),
                 )
-                assertEquals(2, annotated.int("suggested"))
-                assertEquals(listOf(a.id to b.id), toCheck(), "the mark that waits on `b` settles nothing, the one on `c` asks nothing")
+                assertEquals(3, annotated.int("suggested"))
+                assertEquals(listOf(a.id to b.id), toCheck(), "what waits on `a`, `b` and `c` takes nothing away, settles and asks nothing")
                 // And a person's decision that a result rightly lacks it is judged by the confirmed marks alone.
                 suspend fun decide(from: UInt, to: UInt) =
                     admin.postJson("/api/v1/lineage/exemptions", LineageExemptionRequest(from, to, classification.id))
@@ -366,7 +377,7 @@ class SuggestionSeparationTest {
                 val waiting = admin.get("/api/v1/suggestions?databaseId=${db.id}&clientId=${agent.clientId}")
                     .body<SuggestionPage>().items.map { it.id }
                 val approval = admin.postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(waiting))
-                assertEquals(2, approval.body<SuggestionDecisionResponse>().decided)
+                assertEquals(3, approval.body<SuggestionDecisionResponse>().decided)
                 assertEquals(listOf(c.id to d.id), toCheck())
             }
         }

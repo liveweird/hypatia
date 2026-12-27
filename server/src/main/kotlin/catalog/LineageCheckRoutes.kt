@@ -3,8 +3,12 @@ package ch.nokillswit.catalog
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.caller
 import ch.nokillswit.authz.orNotFound
+import ch.nokillswit.infra.paging.optionalEnum
+import ch.nokillswit.infra.paging.optionalString
+import ch.nokillswit.infra.paging.parsePaging
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Parameters
 import io.ktor.resources.Resource
 import io.ktor.server.application.*
 import io.ktor.server.auth.authenticate
@@ -19,6 +23,10 @@ import io.ktor.server.routing.routing
 import kotlinx.serialization.Serializable
 
 @Serializable
+@Resource("/api/v1/lineage/checks")
+class LineageChecksResource
+
+@Serializable
 @Resource("/api/v1/lineage/exemptions")
 class LineageExemptionsResource
 
@@ -27,14 +35,20 @@ class LineageExemptionsResource
 class LineageExemptionId(val id: UInt)
 
 /**
- * The decisions about the results to check, open to every signed-in person as metadata edits and links are: removing a
- * classification from a source, which silences more, is open to everybody too. No integration key reaches these routes.
+ * The list of the results to check and the decisions about them, open to every signed-in person as metadata edits and links are:
+ * removing a classification from a source, which silences more, is open to everybody too. No integration key reaches these routes.
+ * Reading the list audits nothing.
  */
 fun Application.configureLineageCheckRoutes() {
     val exemptions = attributes[LineageExemptionServiceKey]
+    val checks = attributes[LineageCheckServiceKey]
 
     routing {
         authenticate {
+            get<LineageChecksResource> {
+                val paging = call.parsePaging(emptySet())
+                call.respond(checks.list(call.request.queryParameters.lineageCheckFilter(), paging))
+            }
             post<LineageExemptionsResource> {
                 val caller = call.caller()
                 val id = exemptions.create(call.receive<LineageExemptionRequest>(), caller.userId)
@@ -54,3 +68,9 @@ fun Application.configureLineageCheckRoutes() {
         }
     }
 }
+
+private fun Parameters.lineageCheckFilter() = LineageCheckFilter(
+    classification = optionalString("classification"),
+    databaseId = optionalId("databaseId"),
+    state = optionalEnum<LineageCheckState>("state") ?: LineageCheckState.TO_CHECK,
+)

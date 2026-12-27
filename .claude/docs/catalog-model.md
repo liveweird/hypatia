@@ -90,7 +90,7 @@ entry). `classifications`: each with what carries it, in the order of the regist
 through its schema or database, not when only some of its columns have it. A column is in `columnIds` only for its own mark; it also
 carries whatever its table does, so what it has from above is read from its table. Each classification also has `toCheck`, its results to
 check among the links of the answer (`toCheck`) and those a person has decided about (`exempt`, "Results to check" below), each by
-`fromId` and then `toId`. At most 20,000 marks are read (`MAX_LINEAGE_MARKS`), and at most 50,000 results to check or decided about, one
+`fromId` and then `toId`. At most 20,000 marks are read (`MAX_LINEAGE_MARKS`), and at most 20,000 results to check or decided about, one
 for each classification and pair of columns (`MAX_LINEAGE_CHECKS`); above either no classification is listed and
 `classificationsTruncated` says so, because part of them would show a marked column as unmarked or leave a result to check unsaid. The
 second number is its own because a few classifications on one database reach every link of a picture. The marks and the results to
@@ -156,8 +156,15 @@ A decision is keyed on the **source column, the result column and the classifica
 | A column is REMOVED by an import | says nothing (its links are inactive); it speaks again when the column is back |
 | A column is renamed, or taken over by an import | follows it: the id is the same |
 | The result's database is deleted | is deleted with it |
-| The source's database is deleted | stays and says nothing; reading it by id is `404`, and it can still be taken back |
+| The source's database is deleted | stays and says nothing, and no read shows it: by id it is `404`, so only somebody who already has the id can still take it back |
 | The classification is deleted | is deleted with it, without a history line: nothing carries it, so it says nothing |
+
+**The list** (`GET /api/v1/lineage/checks`) is the same rule over the whole catalog, for any signed-in person and no key: with `state`
+`TO_CHECK` the pairs to check, with `EXEMPT` those decided about, each with its note, who decided and when. A decision that says nothing
+just now is in neither, and nor is anything in a damaged database or of a damaged classification. It is paged, narrowed by
+`classification` and by the result's `databaseId`, and ordered by classification (the registry's order), result path and source. At most
+two reads run at once (`429`) and each statement has 5 s: past that the answer is a `400` that asks for a narrower question, which a
+catalog of millions of column links can reach (`persistence.md` has the figures).
 
 The rule is said once, on the server, in SQL (`lineageCheckRule`, `catalog/LineageChecks.kt`); the screen draws the pairs that a read
 lists and decides nothing. The lineage read judges the links its answer holds, so a pair whose other links were cut by the bound of 5,000

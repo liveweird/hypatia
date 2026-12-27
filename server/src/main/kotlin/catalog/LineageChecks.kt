@@ -1,14 +1,74 @@
 package ch.nokillswit.catalog
 
+import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.idOrNull
+import ch.nokillswit.infra.db.known
+import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.text
+import ch.nokillswit.infra.db.textOrNull
+import ch.nokillswit.infra.paging.PageRequest
+import ch.nokillswit.infra.paging.PageResponse
+import ch.nokillswit.infra.paging.toPage
+import ch.nokillswit.infra.translatingFailures
+import ch.nokillswit.plugins.isQueryCanceled
+import io.ktor.server.plugins.BadRequestException
+import io.ktor.util.AttributeKey
 import io.r2dbc.spi.Row
+import java.util.concurrent.Semaphore
+import kotlinx.serialization.Serializable
+import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /*
  * The results to check: which result of a flow between two columns lacks a classification that its source carries. The rule is in
  * `.claude/docs/catalog-model.md` "Results to check"; here it is said once, in SQL, for whoever reads it.
  */
+
+val LineageCheckServiceKey = AttributeKey<LineageCheckService>("LineageCheckService")
+
+/** Lists read at once: each may hold a database connection for two statements of the whole catalog, so nobody waits for one. */
+const val MAX_LINEAGE_CHECK_READS = 2
+
+/** For one statement; the list has a count and a page, and a few small reads around them. */
+private const val CHECK_STATEMENT_SECONDS = 5
+
+private const val TOO_MANY_CHECK_READS = "Too many lists of results to check are being read: try again in a moment"
+private const val CHECKS_TOO_SLOW =
+    "Listing the results to check took longer than $CHECK_STATEMENT_SECONDS seconds: choose a classification or a database"
+
+/**
+ * What the list sets for its own transaction before it reads; `LOCAL` ends with the transaction. PostgreSQL can expect a few hundred
+ * times fewer rows of the rule's joins than there are (with a database filter, and in the generic plan of a prepared statement), and
+ * then merges the side of the result on the classification alone and throws away rows by the hundred million; without merge joins it
+ * hashes on the classification and the asset, whatever it expects (measured: 13 s to 1 s, 401,000 links). And compiling a statement
+ * of this length costs more than it saves (measured: 2.7 s of 10 s at 2.5 million links). Figures: `persistence.md`.
+ */
+internal val CHECK_PLAN_SETTINGS = listOf("SET LOCAL enable_mergejoin = off", "SET LOCAL jit = off")
+
+/** Which results the list holds: those to check, or those a person has decided rightly lack the classification. */
+enum class LineageCheckState { TO_CHECK, EXEMPT }
+
+/** [classification] is a key; [databaseId] is the database of the result. */
+data class LineageCheckFilter(val classification: String?, val databaseId: UInt?, val state: LineageCheckState)
+
+/**
+ * One result of the list: the column [to] lacks [classification], which its source [from] carries. The last four fields are the
+ * decision that it rightly does, and are null in the list of what is to check.
+ */
+@Serializable
+data class LineageCheck(
+    val classification: ClassificationRef,
+    val from: AssetRef,
+    val to: AssetRef,
+    val exemptionId: UInt?,
+    val note: String?,
+    val exemptedAt: Long?,
+    val exemptedByName: String?,
+)
+
+typealias LineageCheckPage = PageResponse<LineageCheck>
 
 /**
  * One pair of columns that the rule finds for one classification, as the data flows from the source to the result: to check, or, when
@@ -18,9 +78,10 @@ internal data class CheckRow(val classificationId: UInt, val fromId: UInt, val t
 
 /**
  * The results to check among the links between two columns that [narrow] holds for (one condition over `asset_links l`), for the
- * classification marks that [marks] holds for (one condition over `asset_classifications m`): one row for each classification and pair
- * of columns, with `classification_id`, `from_id`, `to_id`, `from_table_id`, `to_table_id` and `exemption_id`. A pair with an
- * `exemption_id` is one a person has decided about: the rule still finds it, and whoever reads keeps it apart from those to check.
+ * classification marks that [marks] holds for (one condition over `asset_classifications m`; either may name both): one row for
+ * each classification and pair of columns, with `classification_id`, `from_id`, `to_id`, `from_table_id`, `to_table_id` and
+ * `exemption_id`. A pair with an `exemption_id` is one a person has decided about: the rule still finds it, and whoever reads
+ * keeps it apart from those to check.
  *
  * The source carries a mark through one of four equality joins (itself, its table, its schema, its database) and the result lacks it
  * through four `NOT EXISTS` of their own, never one `OR` or `IN` over the levels: so PostgreSQL can start from the marks or from the
@@ -92,3 +153,121 @@ internal suspend fun checkOfFlow(fromId: UInt, toId: UInt, classificationId: UIn
     ).rows { it.toCheckRow() }.singleOrNull()
 
 private fun Row.toCheckRow() = CheckRow(id("classification_id"), id("from_id"), id("to_id"), idOrNull("exemption_id"))
+
+/** A decision about the flow of the link `l` for the mark `m`: the data goes from the link's target to its source. */
+private const val DECIDED = "EXISTS (SELECT 1 FROM lineage_exemptions d " +
+    "WHERE d.to_id = l.source_id AND d.from_id = l.target_id AND d.classification_id = m.classification_id)"
+
+/**
+ * The rule over the whole catalog, or over the results in the database [databaseId], for one classification or for every one that
+ * can be told (a deleted or damaged one is left out here, so that the count and the pages agree), and for the pairs of one [state].
+ *
+ * The state is said inside the rule's own narrowing, not by a filter on `exemption_id` around it: PostgreSQL takes such a filter
+ * into the rule's `LEFT JOIN`, expects next to no row to pass it and joins the pages to the assets row by row (measured: seconds
+ * for a page that takes tenths). So every row of the list to check has no `exemption_id`, and every row of the other has one.
+ */
+private fun checksOfCatalog(classificationId: UInt?, databaseId: UInt?, state: LineageCheckState): SqlText = lineageCheckRule(
+    narrow = {
+        val decided = SqlText(if (state == LineageCheckState.EXEMPT) DECIDED else "NOT $DECIDED")
+        if (databaseId == null) {
+            decided
+        } else {
+            decided.sql(" AND l.source_table_id IN (SELECT x.id FROM assets x WHERE x.database_id = ").bind(databaseId)
+                .sql(" AND x.kind = 'TABLE')")
+        }
+    },
+    marks = {
+        if (classificationId == null) {
+            SqlText("m.classification_id NOT IN (SELECT x.id FROM classifications x WHERE x.marked_as_deleted OR NOT ")
+                .sql("${known<ClassificationCategory>("x.category")})")
+        } else {
+            SqlText("m.classification_id = ").bind(classificationId)
+        }
+    },
+)
+
+/** How many rows [checkPageStatement] pages through. */
+internal fun checkCountStatement(classificationId: UInt?, databaseId: UInt?, state: LineageCheckState): SqlText =
+    SqlText("SELECT count(*) FROM (").add(checksOfCatalog(classificationId, databaseId, state)).sql(") f")
+
+/**
+ * One page of the rows: by classification in the order of the registry, then by the place of the result, then by the source, which
+ * is total (a pair of columns is found once for a classification). The decisions themselves are read afterwards, by their ids
+ * ([decisionsStatement]): joined here, beside a rule that PostgreSQL expects one row of, every row scanned the whole table of them
+ * (measured: 26 s for a page of 20,000 decisions).
+ */
+internal fun checkPageStatement(classificationId: UInt?, databaseId: UInt?, state: LineageCheckState, paging: PageRequest): SqlText =
+    SqlText(
+        "SELECT f.from_id, f.to_id, f.exemption_id, c.id, c.key, c.name, c.category, c.color FROM $ASSET_WITH_PARENTS JOIN (",
+    ).add(checksOfCatalog(classificationId, databaseId, state)).sql(
+        ") f ON f.to_id = a.id JOIN classifications c ON c.id = f.classification_id " +
+            "ORDER BY c.position, LOWER(c.name), c.id, $BY_PATH, f.from_id",
+    ).page(paging)
+
+/** What the decisions [ids] say: their notes, when they were made and by whom. */
+private fun decisionsStatement(ids: Collection<UInt>): SqlText = SqlText(
+    "SELECT e.id, e.note, e.created_at, u.name AS created_by_name FROM lineage_exemptions e " +
+        "JOIN users u ON u.id = e.created_by WHERE e.id = ",
+).bindAnyId(ids)
+
+/** A row of the page before its two columns and its decision are read. */
+private class ListedCheck(val classification: ClassificationRef, val fromId: UInt, val toId: UInt, val exemptionId: UInt?)
+
+private class Decision(val note: String?, val at: Long, val byName: String)
+
+/**
+ * The list of the results to check across the catalog. It reads by the one rule, so it names the pairs that the lineage read names.
+ * At most [MAX_LINEAGE_CHECK_READS] are read at once (`429`), and each statement has [CHECK_STATEMENT_SECONDS] seconds: past that
+ * the answer is a `400` that says how to narrow the list.
+ */
+class LineageCheckService(private val database: R2dbcDatabase) {
+    private val running = Semaphore(MAX_LINEAGE_CHECK_READS)
+
+    suspend fun list(filter: LineageCheckFilter, paging: PageRequest): LineageCheckPage {
+        if (!running.tryAcquire()) throw TooManyRequestsException(TOO_MANY_CHECK_READS)
+        try {
+            return translatingFailures({ if (it.isQueryCanceled()) BadRequestException(CHECKS_TOO_SLOW) else null }) {
+                suspendTransaction(database, readOnly = true) {
+                    queryTimeout = CHECK_STATEMENT_SECONDS
+                    CHECK_PLAN_SETTINGS.forEach { exec(it) }
+                    read(filter, paging)
+                }
+            }
+        } finally {
+            running.release()
+        }
+    }
+
+    private suspend fun read(filter: LineageCheckFilter, paging: PageRequest): LineageCheckPage {
+        noticeDamagedDatabases()
+        // A key that names no classification finds nothing, as in the lists of assets.
+        val classificationId = filter.classification?.let { classificationId(it) ?: return paging.toPage(emptyList(), 0) }
+        val total = checkCountStatement(classificationId, filter.databaseId, filter.state).long()
+        if (total == 0L) return paging.toPage(emptyList(), 0)
+        val rows = checkPageStatement(classificationId, filter.databaseId, filter.state, paging).rows { row ->
+            row.toClassificationRef()?.let { ListedCheck(it, row.id("from_id"), row.id("to_id"), row.idOrNull("exemption_id")) }
+        }
+        val ends = assetRefs(rows.flatMapTo(HashSet()) { listOf(it.fromId, it.toId) })
+        val decisions = decisions(rows.mapNotNull { it.exemptionId })
+        // Every statement has its own snapshot: a row whose column or decision is gone by now is left out.
+        val items = rows.mapNotNull { row ->
+            val from = ends[row.fromId] ?: return@mapNotNull null
+            val to = ends[row.toId] ?: return@mapNotNull null
+            val decision = row.exemptionId?.let { decisions[it] ?: return@mapNotNull null }
+            LineageCheck(row.classification, from, to, row.exemptionId, decision?.note, decision?.at, decision?.byName)
+        }
+        return paging.toPage(items, total)
+    }
+
+    private suspend fun decisions(ids: List<UInt>): Map<UInt, Decision> {
+        if (ids.isEmpty()) return emptyMap()
+        return decisionsStatement(ids)
+            .rows { it.id("id") to Decision(it.textOrNull("note"), it.long("created_at"), it.text("created_by_name")) }
+            .toMap()
+    }
+
+    private suspend fun classificationId(key: String): UInt? =
+        SqlText("SELECT id FROM classifications WHERE NOT marked_as_deleted AND ")
+            .sql("${known<ClassificationCategory>("category")} AND key = ").bind(key)
+            .rows { it.id("id") }.singleOrNull()
+}

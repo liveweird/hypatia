@@ -34,9 +34,11 @@ const val MAX_LINEAGE_MARKS = 20_000
 
 /**
  * Pairs read for one answer that are to check or decided about, one for each classification and pair of columns. A number of its own:
- * a few classifications on one database reach every link of the picture, which is far past the marks that say so.
+ * a few classifications on one database reach every link of the picture, which is far past the marks that say so. As high as four
+ * classifications on every link, and no higher for the heap's sake: nothing bounds how many answers are built at once
+ * (`persistence.md` has the figures).
  */
-const val MAX_LINEAGE_CHECKS = 50_000
+const val MAX_LINEAGE_CHECKS = 20_000
 const val MAX_LINEAGE_DEPTH = 10
 const val DEFAULT_LINEAGE_DEPTH = 3
 

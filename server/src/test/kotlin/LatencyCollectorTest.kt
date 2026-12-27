@@ -260,7 +260,8 @@ class LatencyCollectorTest {
             listOf(
                 "/api/v1/assets/{id}/duplicate-candidates", "/api/v1/databases/{id}/connection-test",
                 "/api/v1/databases/{id}/schema-document", "/api/v1/databases/{id}/sync-runs", "/api/v1/duplicate-candidates",
-                "/api/v1/graph", "/api/v1/lineage", "/api/v1/lineage/paths", "/api/v1/overview", "/api/v1/query", "/api/v1/query/check",
+                "/api/v1/graph", "/api/v1/lineage", "/api/v1/lineage/checks", "/api/v1/lineage/paths", "/api/v1/overview",
+                "/api/v1/query", "/api/v1/query/check",
                 "/integration/mcp",
             ),
             labelled,
@@ -276,7 +277,7 @@ class LatencyCollectorTest {
         for (route in listOf(
             "/api/v1/zz/graph", "/api/v1/zz/overview", "/api/v1/zz/query", "/api/v1/zz/query/check", "/api/v1/zz/{id}/sync-runs",
             "/api/v1/zz/{id}/connection-test", "/api/v1/zz/{id}/schema-document", "/api/v1/zz/duplicate-candidates",
-            "/api/v1/zz/lineage", "/api/v1/zz/lineage/paths", "/integration/anything",
+            "/api/v1/zz/lineage", "/api/v1/zz/lineage/paths", "/api/v1/zz/lineage/checks", "/integration/anything",
         )) {
             assertTrue(isLabelled(route), route)
         }
