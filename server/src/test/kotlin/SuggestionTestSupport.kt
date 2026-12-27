@@ -1,5 +1,6 @@
 package ch.nokillswit
 
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.long
@@ -45,7 +46,7 @@ internal suspend fun ApplicationTestBuilder.reviewer(): ReviewerUser {
 }
 
 internal suspend fun SuggestingKey.suggest(vararg facts: SuggestedFact) =
-    TestSuggestions.service.suggest(clientId, serviceUserId, facts.toList())
+    TestSuggestions.service.suggest(clientId, serviceUserId, facts.toList(), Reach.EVERYTHING)
 
 /** The ids of the key's suggestions, oldest first, whatever their status. */
 internal suspend fun SuggestingKey.ids(): List<UInt> = suspendTransaction(sharedDatabaseForTests()) {

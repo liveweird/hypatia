@@ -184,6 +184,13 @@ class McpReachTest {
         "search_assets" to { agent, b -> searches(b).map { agent.answer("search_assets", it) } },
         "get_asset" to { agent, b -> b.seenAssets.keys.map { agent.answer("get_asset", mcpArgs("path" to it)) } },
         "describe_query_language" to { agent, _ -> listOf(agent.answer("describe_query_language")) },
+        // It names only what the key sees: a hidden path would be echoed by its own refusal, which the test of the paths below holds.
+        "annotate_assets" to { agent, b ->
+            val answer = agent.answer("annotate_assets", mcpArgs("items" to b.seenAssets.keys.map(::annotation)))
+            // A refusal would hold no canary either: only a call that did its work says anything.
+            assertTrue("\"mode\":\"suggested\"" in answer, answer)
+            listOf(answer)
+        },
     )
 
     private fun searches(b: Boundary): List<JsonObject> = listOf(AssetKind.SCHEMA, AssetKind.TABLE, AssetKind.COLUMN).flatMap { kind ->
@@ -215,12 +222,12 @@ class McpReachTest {
         enabled()
         val b = boundary()
         // The fixture can be seen: a key without a reach is told the canary by every case that could tell it.
-        withMcpAgent(IntegrationScope.READ) { agent ->
-            for ((tool, case) in cases - "describe_query_language") {
+        withMcpAgent(IntegrationScope.WRITE) { agent ->
+            for ((tool, case) in cases - TELL_NOTHING) {
                 assertTrue(case(agent, b).any { b.canary in it }, "$tool never shows the hidden database, even to who sees it")
             }
         }
-        withMcpAgent(b.seesOnly(IntegrationScope.READ)) { agent ->
+        withMcpAgent(b.seesOnly(IntegrationScope.WRITE)) { agent ->
             for ((tool, case) in cases) {
                 // A search for the canary itself echoes nothing of the request, so nothing is left out of the check.
                 assertNoCanary(b, tool, case(agent, b))
@@ -429,6 +436,9 @@ class McpReachTest {
     }
 
     private companion object {
+        /** The cases whose answers hold nothing of the hidden database for any key: no vocabulary of its own, only counts. */
+        val TELL_NOTHING = setOf("describe_query_language", "annotate_assets")
+
         /**
          * These still answer from, or write to, the whole catalog; each step that limits one takes it from here. `get_asset` is not
          * among them, but the suggestions it shows are not limited yet either.
@@ -439,7 +449,6 @@ class McpReachTest {
             "run_query",
             "list_duplicate_candidates",
             "list_suggestions",
-            "annotate_assets",
             "add_links",
             "remove_link",
             "withdraw_suggestions",

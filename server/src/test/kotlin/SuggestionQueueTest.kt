@@ -5,6 +5,7 @@ import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.DatabaseResponse
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.idOrNull
@@ -96,7 +97,7 @@ class SuggestionQueueTest {
     }
 
     private suspend fun SuggestionService.suggest(key: Key, vararg facts: SuggestedFact): SuggestOutcome =
-        suggest(key.clientId, key.serviceUserId, facts.toList())
+        suggest(key.clientId, key.serviceUserId, facts.toList(), Reach.EVERYTHING)
 
     private suspend fun rows(key: Key): List<Row> = suspendTransaction(sharedDatabaseForTests()) {
         SqlText("SELECT * FROM suggestions WHERE client_id = ").bind(key.clientId).sql(" ORDER BY id").rows {

@@ -5,6 +5,7 @@ import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.suggestions.SuggestedClassification
 import ch.nokillswit.suggestions.SuggestionCondition
@@ -540,12 +541,15 @@ class McpSuggestionReadTest {
                 }
 
                 withFillers(21) { classifications ->
-                    fun suggest(ids: List<UInt>) = ids.map { SuggestedClassification(name.id, it, add = true) }
-                    TestSuggestions.service.suggest(agent.clientId, agent.serviceUserId, suggest(classifications.take(20)))
+                    suspend fun suggest(ids: List<UInt>) = TestSuggestions.service.suggest(
+                        agent.clientId, agent.serviceUserId, ids.map { SuggestedClassification(name.id, it, add = true) },
+                        Reach.EVERYTHING,
+                    )
+                    suggest(classifications.take(20))
                     val exactly = agent.asset(name.path).data
                     assertEquals(20, exactly["suggestions"]!!.jsonArray.size)
                     assertNull(exactly["suggestionsTruncated"], "20 is not more than 20")
-                    TestSuggestions.service.suggest(agent.clientId, agent.serviceUserId, suggest(classifications.takeLast(1)))
+                    suggest(classifications.takeLast(1))
                     val many = agent.asset(name.path)
                     assertEquals(20, many.data["suggestions"]!!.jsonArray.size)
                     assertTrue(many.data["suggestionsTruncated"]!!.jsonPrimitive.boolean)

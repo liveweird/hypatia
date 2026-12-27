@@ -9,6 +9,7 @@ import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.MAX_DESCRIPTION_LENGTH
 import ch.nokillswit.catalog.MAX_NOTE_LENGTH
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.AssetRef
 import ch.nokillswit.catalog.assetRefs
 import ch.nokillswit.catalog.normalized
@@ -164,14 +165,22 @@ private class Plan(
  * an asset that is not active (or a link that is not there), `400` an unknown classification, a link to remove whose end is not
  * active (named by its path), a text that would be refused when typed by hand or a link that cannot join its ends, `409` a link to
  * remove that the database declares and a call that would leave the key with more than [maxPending] suggestions waiting (a call that
- * does not add to what is waiting is never refused, even over the cap). A fact that a person rejected before, with the same content,
+ * does not add to what is waiting is never refused, even over the cap). A fact about an asset (not a link) that [reach] may not
+ * change refuses the call too ([Reach.requireChange]: after the `404`s of those facts, before their values are judged against the
+ * catalog). A fact that a person rejected before, with the same content,
  * is not stored and comes back in [SuggestOutcome.refused] item by item, never as an error. Two facts about the same thing in one
  * call count as one: the later wins, except for the same link to add, where the first does (`LinkService.create` inserts the first
  * and skips the second). Locks, in this order: the databases of every asset the call names (both ends of a link) `FOR SHARE`, the
  * key's advisory lock, the key's pending rows of the facts in the call `FOR UPDATE` in id order (`.claude/docs/persistence.md`). A
  * link row is never locked: a link to remove is read, its databases shared, and read again.
  */
-internal suspend fun storeSuggestions(clientId: UInt, suggestedBy: UInt, facts: List<SuggestedFact>, maxPending: Int): SuggestOutcome {
+internal suspend fun storeSuggestions(
+    clientId: UInt,
+    suggestedBy: UInt,
+    facts: List<SuggestedFact>,
+    maxPending: Int,
+    reach: Reach,
+): SuggestOutcome {
     val metadata = facts.filterIsInstance<SuggestedMetadata>().map(SuggestedMetadata::toProposal)
     // The same edge twice in one call: the first wins, as in `LinkService.create` (the later of two facts about one thing wins).
     val additions = facts.filterIsInstance<SuggestedLink>().map { suggested ->
@@ -187,6 +196,8 @@ internal suspend fun storeSuggestions(clientId: UInt, suggestedBy: UInt, facts: 
     val refs = assetRefs(assetIds)
     val wanted = (metadata + linkProposals(additions, stillThere(removals), refs)).associateBy(Proposal::fact).values.toList()
     val paths = activePaths(metadata.mapTo(LinkedHashSet()) { it.assetId }, refs)
+    // Metadata facts only: what a key may do to a link turns on both of its ends (`additions`, `removals`), which is not judged here.
+    reach.requireChange(metadata.map { refs.getValue(it.assetId) })
     requireOwnable(wanted, refs)
     requireKnownClassifications(wanted)
     requireKnownOwners(wanted)

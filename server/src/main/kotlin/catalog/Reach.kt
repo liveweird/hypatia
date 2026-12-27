@@ -1,5 +1,6 @@
 package ch.nokillswit.catalog
 
+import ch.nokillswit.authz.ForbiddenException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.infra.db.SqlText
 
@@ -20,9 +21,23 @@ class Reach private constructor(
     /** Whether no database is hidden, whatever may be changed: there is then nothing to ask about what is read. */
     val seesEverything: Boolean get() = seenIds == null
 
+    /** Whether nothing is hidden and nothing is read only: there is then nothing to ask about what is changed. */
+    val changesEverything: Boolean get() = seenIds == null && changeableIds == null
+
     fun sees(databaseId: UInt): Boolean = seenIds?.contains(databaseId) ?: true
 
     fun changes(databaseId: UInt): Boolean = sees(databaseId) && (changeableIds?.contains(databaseId) ?: true)
+
+    /**
+     * Judges the [assets] a call is about to change, all of them before any: an [OutOfSightException] for the first that is not
+     * seen, worded as for one that is not there, then an [OutOfReachException] naming the first, by its `path`, that is seen and
+     * may not be changed. The one judgement of it: a tool asks before it judges values, with the paths as they were given, and
+     * the write asks again with what it read itself under its lock on the database.
+     */
+    fun requireChange(assets: Collection<AssetRef>) {
+        assets.firstOrNull { !sees(it.databaseId) }?.let { throw OutOfSightException("Asset ${it.id} not found", it.databaseId) }
+        assets.firstOrNull { !changes(it.databaseId) }?.let { throw OutOfReachException(it.path, it.databaseId) }
+    }
 
     /**
      * SQL: the database id in [column] (text this codebase wrote) is one that is seen. Null when every database is, so that such a
@@ -59,3 +74,12 @@ class Reach private constructor(
  * (the message is the same, built from what was asked); the subclass only lets the server say in its audit trail which database it was.
  */
 class OutOfSightException(message: String, val databaseId: UInt) : NotFoundException(message)
+
+/**
+ * [path] leads into a database the reach sees and may not change. Unlike [OutOfSightException] the one who asked is told so, and
+ * in other words than a scope that does not suffice.
+ */
+class OutOfReachException(path: String, val databaseId: UInt) : ForbiddenException(
+    "This key sees $path but may not change it, so nothing of this call was stored. " +
+        "An administrator chooses the databases a key may change.",
+)

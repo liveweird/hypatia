@@ -89,11 +89,17 @@ application reaches everything.
   `linksOutside` is how many more lead to a database the key does not see, all kinds together, absent when there is none. The number
   is all that is told of them: no path, note or constraint name.
 
+**What keeps to what a key changes** (`Reach.requireChange`, asked by the tool and again by the write under its lock on the database):
+- `annotate_assets`: a `trusted` key's edit and a `write` key's suggestion alike. One asset that is seen and not changeable refuses the
+  whole call with `FORBIDDEN`, naming the path as it was given, in words a refused scope does not use; nothing is stored, and
+  `integration.limit_denied` records it. Order of answers: a call that cannot be read (`BAD_REQUEST`), a path that leads nowhere or is
+  hidden (`NOT_FOUND`), one that may not be changed (`FORBIDDEN`), the values (`BAD_REQUEST`), the state (`CONFLICT`).
+
 **What does not keep to it yet**, so a key with chosen databases still learns of the others there: the `assets` counts of
 `list_classifications` and `list_owners`; `run_query`; `list_duplicate_candidates`; a key's own suggestions (`list_suggestions`,
 `suggestions` and `suggestionsOfOthers` of `get_asset`, `withdraw_suggestions`); `remove_link`, which takes a link id; and
-`import_schema`, which finds no database it does not see but does not add one it creates to the key's lists. Nothing judges yet what a
-key may **change**: it writes to whatever it sees.
+`import_schema`, which finds no database it does not see but does not add one it creates to the key's lists. What a key may **change**
+is not judged yet by `add_links`, `remove_link` and `import_schema`: through them it writes to whatever it sees.
 
 `McpReachTest` calls every limited tool with a key that does not see a database whose texts all carry a marker, and no answer may hold
 it; its `NOT_YET_LIMITED` names the tools still open, and with its cases it must name every tool of `tools/list`.

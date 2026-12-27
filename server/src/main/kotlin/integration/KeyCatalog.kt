@@ -85,6 +85,13 @@ internal class KeyCatalog private constructor(
     /** The ids of the assets at [paths], in order; `404` names the first that does not exist for the key. */
     suspend fun assetIds(paths: List<String>): List<UInt> = services.assets.resolve(paths, reach)
 
+    /** As [assetIds], for assets the call changes: `403` naming the first, as it was asked for, that the key may not change. */
+    suspend fun assetIdsToChange(paths: List<String>): List<UInt> {
+        val ids = assetIds(paths)
+        services.assets.requireChange(ids, paths, reach)
+        return ids
+    }
+
     /** The asset at [path]; `404` when the path leads nowhere, null when the asset left the catalog right after that. */
     suspend fun assetAt(path: String): AssetResponse? = asset(assetId(path))?.asset
 
@@ -94,7 +101,7 @@ internal class KeyCatalog private constructor(
 
     suspend fun assetKinds(ids: List<UInt>): Map<UInt, AssetKind> = services.assets.kindsOf(ids)
 
-    suspend fun editAssets(edits: List<MetadataEdit>): Int = services.assets.editMetadata(edits, principal.accountId())
+    suspend fun editAssets(edits: List<MetadataEdit>): Int = services.assets.editMetadata(edits, principal.accountId(), reach)
 
     // --- Links -----------------------------------------------------------------------------------------------------------------
 
@@ -131,7 +138,7 @@ internal class KeyCatalog private constructor(
 
     /** Stores [facts] as this key's suggestions, all or none. */
     suspend fun suggest(facts: List<SuggestedFact>) =
-        services.suggestionService.suggest(principal.clientId, principal.accountId(), facts)
+        services.suggestionService.suggest(principal.clientId, principal.accountId(), facts, reach)
 
     suspend fun mySuggestions(filter: SuggestionFilter, paging: PageRequest) =
         services.suggestionService.listOwn(principal.clientId, filter, paging)

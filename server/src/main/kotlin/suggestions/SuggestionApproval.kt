@@ -5,6 +5,7 @@ import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.MAX_CLASSIFICATIONS_PER_ASSET
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.changeMetadata
 import ch.nokillswit.catalog.lockAssetsAndClassifications
 import ch.nokillswit.catalog.lockLinkRows
@@ -146,6 +147,7 @@ internal suspend fun write(events: EventLog, ready: List<Ready>, actingUserId: U
         events,
         byAsset.keys.sorted(),
         actingUserId,
+        Reach.EVERYTHING,
         eventParams = { asset -> suggestionEventParams(folded.getValue(asset).applied, edited) },
     ) { asset, current ->
         fold(current, byAsset.getValue(asset)).also { folded[asset] = it }.metadata

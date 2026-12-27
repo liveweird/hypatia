@@ -5,6 +5,7 @@ import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkRequest
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.idOrNull
@@ -111,7 +112,8 @@ class SuggestionDecisionTest {
         }
     }
 
-    private suspend fun Key.suggest(vararg facts: SuggestedFact) = TestSuggestions.service.suggest(clientId, serviceUserId, facts.toList())
+    private suspend fun Key.suggest(vararg facts: SuggestedFact) =
+        TestSuggestions.service.suggest(clientId, serviceUserId, facts.toList(), Reach.EVERYTHING)
 
     private suspend fun stored(key: Key): List<Stored> = suspendTransaction(sharedDatabaseForTests()) {
         SqlText("SELECT * FROM suggestions WHERE client_id = ").bind(key.clientId).sql(" ORDER BY id").rows {

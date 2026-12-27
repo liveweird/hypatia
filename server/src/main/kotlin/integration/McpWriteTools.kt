@@ -110,7 +110,8 @@ private fun Server.addAnnotateAssets(context: McpToolContext, catalog: KeyCatalo
         "a person like everything else. $SUGGESTING_HELP The answer then has mode \"suggested\" and counts " +
         "suggested (stored now), alreadyWaiting (your own waiting suggestion is the same), unchanged (the catalog already says it), " +
         "withdrawn (you had one waiting and the catalog now says the same), pending (yours waiting, out of limit) and refused. " +
-        "$REFUSED_HELP With a trusted key the changes apply at once: mode \"applied\", with changed and unchanged.",
+        "$REFUSED_HELP With a trusted key the changes apply at once: mode \"applied\", with changed and unchanged. A key may be " +
+        "allowed to change only some of the databases it sees; one path outside them refuses the whole call with FORBIDDEN.",
     inputSchema = objectSchema(
         mapOf(
             "items" to arrayProp(
@@ -139,7 +140,7 @@ private fun Server.addAnnotateAssets(context: McpToolContext, catalog: KeyCatalo
 ) { request ->
     context.guarded("annotate_assets", needs = IntegrationScope.WRITE) {
         val items = request.items<Annotation>("items", MAX_ITEMS)
-        val ids = catalog.assetIds(items.map { it.path })
+        val ids = catalog.assetIdsToChange(items.map { it.path })
         val keys = items.flatMapTo(linkedSetOf()) { it.addClassifications + it.removeClassifications }
         val classifications = catalog.classificationIds(keys)
         (keys - classifications.keys).firstOrNull()?.let { throw BadRequestException("There is no classification '$it'") }

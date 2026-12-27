@@ -48,7 +48,8 @@ private class StoredMetadata(val metadata: AssetMetadata, val revision: Long, va
 /**
  * Applies [next] to the metadata of every asset in [assetIds], in the caller's transaction, and records one history event per
  * asset that really changed. Returns the ids of those. `404` names an unknown asset, `400` an unknown classification or owner or an
- * owner on a column, `409` an asset whose revision is no longer [expectedRevision]. [eventParams] adds to the params of an asset's
+ * owner on a column, `409` an asset whose revision is no longer [expectedRevision]. An asset that [reach] may not change is judged
+ * after the unknown ones and before any value ([Reach.requireChange]). [eventParams] adds to the params of an asset's
  * event what the caller knows about it (the keys of the changes themselves are never overwritten); it runs after every [next] has,
  * once per asset that changed.
  */
@@ -56,6 +57,7 @@ internal suspend fun changeMetadata(
     events: EventLog,
     assetIds: Collection<UInt>,
     actingUserId: UInt,
+    reach: Reach,
     expectedRevision: Long? = null,
     eventParams: (UInt) -> Map<String, String> = { emptyMap() },
     next: (UInt, AssetMetadata) -> AssetMetadata,
@@ -63,6 +65,10 @@ internal suspend fun changeMetadata(
     shareDatabasesOf(assetIds)
     val stored = lockMetadata(assetIds)
     assetIds.firstOrNull { it !in stored }?.let { throw NotFoundException("Asset $it not found") }
+    if (!reach.changesEverything) {
+        val refs = assetRefs(assetIds)
+        reach.requireChange(assetIds.map(refs::getValue))
+    }
     if (expectedRevision != null && stored.values.any { it.revision != expectedRevision }) {
         throw ConflictException("Somebody changed this asset in the meantime")
     }

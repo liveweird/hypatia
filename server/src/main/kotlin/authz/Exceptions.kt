@@ -2,7 +2,8 @@ package ch.nokillswit.authz
 
 class UnauthorizedException(message: String = "Authentication required") : RuntimeException(message)
 
-class ForbiddenException(message: String = "Forbidden") : RuntimeException(message)
+/** `open` for `OutOfReachException`, which an agent is told and the audit trail records apart from a refused scope. */
+open class ForbiddenException(message: String = "Forbidden") : RuntimeException(message)
 
 /**
  * Addressed resource does not exist (or is soft-deleted / lives under a different parent path)

@@ -9,6 +9,7 @@ import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkTransformation
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.infra.db.SqlText
@@ -81,7 +82,8 @@ class SuggestionListTest {
         }
     }
 
-    private suspend fun Key.suggest(vararg facts: SuggestedFact) = TestSuggestions.service.suggest(clientId, serviceUserId, facts.toList())
+    private suspend fun Key.suggest(vararg facts: SuggestedFact) =
+        TestSuggestions.service.suggest(clientId, serviceUserId, facts.toList(), Reach.EVERYTHING)
 
     /** Decides a pending suggestion as only a later step will: by hand, in the table. */
     private suspend fun decide(id: UInt, status: SuggestionStatus, decidedBy: UInt, reason: String? = null, at: Long = 1_000) =

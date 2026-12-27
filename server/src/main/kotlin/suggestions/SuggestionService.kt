@@ -2,6 +2,7 @@ package ch.nokillswit.suggestions
 
 import ch.nokillswit.catalog.AssetEvents
 import ch.nokillswit.catalog.GraphLevel
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.PageResponse
@@ -20,10 +21,10 @@ class SuggestionService(private val database: R2dbcDatabase, private val maxPend
 
     /**
      * Stores [facts] for the key [clientId], whose service account is [suggestedBy], or none of them (`SuggestionWrites.kt` says
-     * when). Nothing the catalog says is touched: no metadata, no revision, no history.
+     * when; [reach] is the key's). Nothing the catalog says is touched: no metadata, no revision, no history.
      */
-    suspend fun suggest(clientId: UInt, suggestedBy: UInt, facts: List<SuggestedFact>): SuggestOutcome =
-        suspendTransaction(database) { storeSuggestions(clientId, suggestedBy, facts, maxPending) }
+    suspend fun suggest(clientId: UInt, suggestedBy: UInt, facts: List<SuggestedFact>, reach: Reach): SuggestOutcome =
+        suspendTransaction(database) { storeSuggestions(clientId, suggestedBy, facts, maxPending, reach) }
 
     /**
      * Deletes the waiting suggestions of the key [clientId] among [ids]; every other id is left and never an error

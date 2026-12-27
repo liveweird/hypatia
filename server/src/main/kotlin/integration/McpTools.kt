@@ -4,6 +4,7 @@ import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.catalog.OutOfReachException
 import ch.nokillswit.catalog.OutOfSightException
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.paging.DEFAULT_PAGE_SIZE
@@ -66,9 +67,9 @@ internal suspend fun <T> readBounded(block: suspend () -> T): T = withTimeout(MC
  * exhausted; refuses a tool for a key whose scope ranks below [needs] with `FORBIDDEN` (naming both), audited
  * `integration.scope_denied` with the tool and the scope it needs; maps a domain exception to a structured [CallToolResult] (never a
  * JSON-RPC protocol error — a rejected write is a normal MCP tool failure, not a broken call), an [OutOfSightException] to the same
- * `NOT_FOUND` as anything missing, audited `integration.limit_denied`; enforces the result size limit; and
- * audits exactly once as `integration.mcp_call`. [CancellationException] (other than a per-tool [TimeoutCancellationException])
- * always propagates unswallowed, but the call is still audited, `ok=false`, on its way out.
+ * `NOT_FOUND` as anything missing and an [OutOfReachException] to `FORBIDDEN`, both audited `integration.limit_denied`; enforces
+ * the result size limit; and audits exactly once as `integration.mcp_call`. [CancellationException] (other than a per-tool
+ * [TimeoutCancellationException]) always propagates unswallowed, but the call is still audited, `ok=false`, on its way out.
  */
 // The MCP tool boundary — every failure must answer a CallToolResult, never crash the session.
 @Suppress("TooGenericExceptionCaught")
@@ -112,12 +113,11 @@ internal suspend fun McpToolContext.guarded(
             toolError("BAD_REQUEST", e.message ?: "Bad request")
         } catch (e: ConflictException) {
             toolError("CONFLICT", e.message ?: "Conflict")
-        } catch (e: OutOfSightException) {
-            // The answer is the one of the next branch, to the byte: only the audit trail tells a hidden asset from a missing one.
-            auditLimitDenied(tool, limit = "sees", databaseId = e.databaseId)
-            toolError("NOT_FOUND", e.message ?: "Not found")
         } catch (e: NotFoundException) {
-            toolError("NOT_FOUND", e.message ?: "Not found")
+            notFound(tool, e)
+        } catch (e: OutOfReachException) {
+            auditLimitDenied(tool, limit = "changes", databaseId = e.databaseId)
+            toolError("FORBIDDEN", e.message ?: "Forbidden")
         } catch (e: TooManyRequestsException) {
             toolError("BUSY", e.message ?: "Busy — retry shortly")
         } catch (e: Exception) {
@@ -134,6 +134,12 @@ internal suspend fun McpToolContext.guarded(
     }
     auditMcpCall(tool, ok = result.isError != true)
     result
+}
+
+/** A hidden asset and a missing one are answered alike, to the byte: only the audit trail tells them apart. */
+private fun McpToolContext.notFound(tool: String, e: NotFoundException): CallToolResult {
+    if (e is OutOfSightException) auditLimitDenied(tool, limit = "sees", databaseId = e.databaseId)
+    return toolError("NOT_FOUND", e.message ?: "Not found")
 }
 
 private fun McpToolContext.auditLimitDenied(tool: String, limit: String, databaseId: UInt) {

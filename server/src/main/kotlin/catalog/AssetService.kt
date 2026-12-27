@@ -50,6 +50,18 @@ class AssetService(private val database: R2dbcDatabase) {
         }
     }
 
+    /**
+     * [Reach.requireChange] for the assets [ids], each named as [paths] spelled it to [resolve]. One that left the catalog since
+     * is left to the write, which does not find it.
+     */
+    suspend fun requireChange(ids: List<UInt>, paths: List<String>, reach: Reach) {
+        if (reach.changesEverything) return
+        suspendTransaction(database) {
+            val refs = assetRefs(ids)
+            reach.requireChange(ids.zip(paths).mapNotNull { (id, path) -> refs[id]?.copy(path = AssetPath.format(AssetPath.parse(path))) })
+        }
+    }
+
     /** The kinds of the assets [ids] that exist and are not DELETED. */
     suspend fun kindsOf(ids: Collection<UInt>): Map<UInt, AssetKind> =
         suspendTransaction(database, readOnly = true) { assetRefs(ids).mapValues { it.value.kind } }
@@ -57,14 +69,17 @@ class AssetService(private val database: R2dbcDatabase) {
     /** Replaces the metadata of one asset; false when it already was as wanted. */
     suspend fun updateMetadata(id: UInt, wanted: AssetMetadata, revision: Long, actingUserId: UInt): Boolean =
         suspendTransaction(database) {
-            changeMetadata(events, listOf(id), actingUserId, revision) { _, _ -> wanted }.isNotEmpty()
+            changeMetadata(events, listOf(id), actingUserId, Reach.EVERYTHING, revision) { _, _ -> wanted }.isNotEmpty()
         }
 
-    /** Applies every edit or none; returns how many assets changed. Edits of one asset apply in order. */
-    suspend fun editMetadata(edits: List<MetadataEdit>, actingUserId: UInt): Int {
+    /**
+     * Applies every edit or none; returns how many assets changed. Edits of one asset apply in order. None when [reach] may not
+     * change one of the assets ([Reach.requireChange]).
+     */
+    suspend fun editMetadata(edits: List<MetadataEdit>, actingUserId: UInt, reach: Reach): Int {
         val byAsset = edits.groupBy { it.assetId }
         return suspendTransaction(database) {
-            changeMetadata(events, byAsset.keys, actingUserId) { id, metadata ->
+            changeMetadata(events, byAsset.keys, actingUserId, reach) { id, metadata ->
                 byAsset.getValue(id).fold(metadata) { current, edit -> edit.change(current) }
             }.size
         }
@@ -85,6 +100,7 @@ class AssetService(private val database: R2dbcDatabase) {
                 }
             },
             actingUserId,
+            Reach.EVERYTHING,
         )
         return AssetBulkMetadataResponse(changed, ids.size - changed)
     }
