@@ -83,7 +83,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`users.spec.ts`](scenarios/users.md): an administrator manages users; a regular user has no management surface.
 - [`sso.spec.ts`](scenarios/sso.md): single sign-on through the stub identity provider (needs the overlay).
 - [`i18n.spec.ts`](scenarios/i18n.md): the language choice persists across reload and a fresh device.
-- [`integration-clients.spec.ts`](scenarios/integration-clients.md): an MCP key is created, used, hidden from non-admins and revoked, and a revoked key still leads to its waiting suggestions.
+- [`integration-clients.spec.ts`](scenarios/integration-clients.md): an MCP key is created, used, hidden from non-admins and revoked, and a revoked key still leads to its waiting suggestions; a key that sees one of two databases finds that one only, with a link into the other as a number, and the same key follows each change an administrator makes to its scope and lists, a save over a change made meanwhile writing nothing.
 - [`changelog.spec.ts`](scenarios/changelog.md): the what's-new dot leads to the changelog and clears.
 - [`command-palette.spec.ts`](scenarios/command-palette.md): Ctrl K jumps to pages and offers the administrator's quick action.
 - [`telemetry.spec.ts`](scenarios/telemetry.md): the ADMIN telemetry panel (Hypatia's own vital signs): opened from the account menu, it reads memory against the container limit, the catalog's size and the import permits, survives a reload, and never shows to a regular user.
