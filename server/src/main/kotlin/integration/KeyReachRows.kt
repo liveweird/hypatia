@@ -4,6 +4,7 @@ import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.insertRows
+import ch.nokillswit.infra.db.quantizedForInList
 import ch.nokillswit.integration.IntegrationClientService.IntegrationClientDatabases
 import ch.nokillswit.integration.IntegrationClientService.IntegrationClients
 import kotlinx.coroutines.flow.map
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.toList
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.vendors.ForUpdateOption.PostgreSQL
 import org.jetbrains.exposed.v1.r2dbc.deleteWhere
 import org.jetbrains.exposed.v1.r2dbc.insert
@@ -33,11 +35,21 @@ internal suspend fun lockKeyClient(clientId: UInt): ResultRow? = IntegrationClie
     .singleOrNull()
 
 /** The databases listed for a client, each with whether it may be changed. */
-internal suspend fun keyReachRows(clientId: UInt): Map<UInt, Boolean> = IntegrationClientDatabases.selectAll()
-    .where { IntegrationClientDatabases.clientId eq clientId }
-    .map { it[IntegrationClientDatabases.databaseId].value to it[IntegrationClientDatabases.mayChange] }
+internal suspend fun keyReachRows(clientId: UInt): Map<UInt, Boolean> = keyReachRowsByClient(listOf(clientId))[clientId].orEmpty()
+
+/** [keyReachRows] of several clients in one statement; a client with no row is left out. */
+internal suspend fun keyReachRowsByClient(clientIds: List<UInt>): Map<UInt, Map<UInt, Boolean>> = IntegrationClientDatabases.selectAll()
+    .where { IntegrationClientDatabases.clientId inList clientIds.quantizedForInList() }
+    .map {
+        Triple(
+            it[IntegrationClientDatabases.clientId].value,
+            it[IntegrationClientDatabases.databaseId].value,
+            it[IntegrationClientDatabases.mayChange],
+        )
+    }
     .toList()
-    .toMap()
+    .groupBy { it.first }
+    .mapValues { (_, rows) -> rows.associate { it.second to it.third } }
 
 /**
  * Stores the lists of [access] for a client that has no rows; the modes are the caller's to store. "May change" is stored only

@@ -118,6 +118,7 @@ when Hypatia needs something a sister app has, take that implementation.
   `write` key's only the structure, foreign keys included; its comments and lineage need a person, so the answer counts them as `leftOut`.
 - **Stored connection passwords never leave the server**: not in a response, log, audit event, history entry or error message.
 - **403 wins over 400**: guards run before the body is judged.
+- **`KeyCatalog` hands every service the key's `Reach`**; the services judge it, and what a key changes is judged before the write and again under its lock. A parameter of type `Reach` never has a default.
 - **Every mutation and denial a security review would ask about emits an `audit(...)` event** and has its line in `observability.md`.
 - **The query language is compiled to bound parameters.** No text of a query ever becomes SQL.
 - **A changed endpoint changes the contract in the same commit**, and with it `web/src/api/schema.ts`.

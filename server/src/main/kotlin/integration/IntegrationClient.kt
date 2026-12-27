@@ -21,11 +21,31 @@ enum class IntegrationScope {
     @SerialName("trusted") TRUSTED,
 }
 
+/** A new key. The four access fields default to everything, so a request that names none of them is what it always was. */
 @Serializable
 data class IntegrationClientRequest(
     val name: String,
     val scope: IntegrationScope = IntegrationScope.READ,
-)
+    val seesAll: Boolean = true,
+    val seesDatabaseIds: List<UInt> = emptyList(),
+    val changesAll: Boolean = true,
+    val changesDatabaseIds: List<UInt> = emptyList(),
+) {
+    fun access() = KeyAccess(scope, seesAll, seesDatabaseIds, changesAll, changesDatabaseIds)
+}
+
+/** A full replace of what a key may do and reach. Nothing has a default: a field left out is a `400`, never "everything". */
+@Serializable
+data class IntegrationClientAccessRequest(
+    val scope: IntegrationScope,
+    val seesAll: Boolean,
+    val seesDatabaseIds: List<UInt>,
+    val changesAll: Boolean,
+    val changesDatabaseIds: List<UInt>,
+    val revision: Long,
+) {
+    fun access() = KeyAccess(scope, seesAll, seesDatabaseIds, changesAll, changesDatabaseIds)
+}
 
 @Serializable
 data class IntegrationClientResponse(
@@ -37,6 +57,11 @@ data class IntegrationClientResponse(
     val revoked: Boolean,
     val revokedAt: Long? = null,
     val scope: IntegrationScope,
+    val seesAll: Boolean,
+    val seesDatabaseIds: List<UInt>,
+    val changesAll: Boolean,
+    val changesDatabaseIds: List<UInt>,
+    val accessRevision: Long,
 )
 
 /** The one-time create response: only the key's SHA-256 digest is stored. */

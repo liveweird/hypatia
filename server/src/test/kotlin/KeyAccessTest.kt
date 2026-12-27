@@ -24,6 +24,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.r2dbc.selectAll
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
@@ -198,6 +200,28 @@ class KeyAccessTest {
         val judged = service.setAccess(created.id, chosen(most + most), 0)
         assertEquals(AccessOutcome.UNKNOWN_DATABASE, judged.outcome)
         assertEquals(most, judged.unknownDatabaseIds)
+    }
+
+    /** Every database a change names is locked for it, so the cap is judged before one of them is waited for. */
+    @Test
+    fun `a list that is too long is refused before any database is waited for`() = testApplication {
+        val (_, ids) = databases(1)
+        val held = ids.single()
+        val created = key()
+        val tooMany = listOf(held) + (1..MAX_KEY_DATABASES).map { 2_000_000_000u + it.toUInt() }
+        listOf(chosen(tooMany), changing(tooMany)).forEach { access ->
+            val holder = holdLocks("SELECT id FROM databases WHERE id = $held FOR UPDATE")
+            coroutineScope {
+                val change = async(Dispatchers.IO) { runCatching { service.setAccess(created.id, access, 0) } }
+                // The lock is let go before anything is judged: a change that did wait then ends, and the test fails and does not hang.
+                val refused = try {
+                    withContext(Dispatchers.IO) { withTimeoutOrNull(15_000) { change.await() } }
+                } finally {
+                    holder.release()
+                }
+                assertIs<BadRequestException>(assertNotNull(refused, "the change waited for a database").exceptionOrNull())
+            }
+        }
     }
 
     @Test

@@ -27,6 +27,22 @@ data class KeyAccess(
 internal fun KeyAccess.normalized(): KeyAccess =
     copy(seesDatabaseIds = seesDatabaseIds.distinct().sorted(), changesDatabaseIds = changesDatabaseIds.distinct().sorted())
 
+/**
+ * A `400` for a list of more than [MAX_KEY_DATABASES] entries, naming the list. The routes ask it of the lists as sent, the service
+ * of the [normalized] ones, each database once. Judged before any database is shared: `setAccess` shares the old list and both new
+ * ones before the rules are judged, so this bounds what one change locks to three times [MAX_KEY_DATABASES] rows.
+ */
+internal fun KeyAccess.requireListLengths() {
+    requireListLength(seesDatabaseIds, "sees")
+    requireListLength(changesDatabaseIds, "changes")
+}
+
+private fun requireListLength(databaseIds: List<UInt>, does: String) {
+    if (databaseIds.size > MAX_KEY_DATABASES) {
+        throw BadRequestException("The list a key $does names at most $MAX_KEY_DATABASES databases")
+    }
+}
+
 /** Every database either list names. */
 internal fun KeyAccess.databaseIds(): Set<UInt> = seesDatabaseIds.toSet() + changesDatabaseIds
 
@@ -36,9 +52,7 @@ internal fun KeyAccess.requireValid() {
     if (changesAll && changesDatabaseIds.isNotEmpty()) {
         throw BadRequestException("A key that changes everything it sees names no database it changes")
     }
-    if (maxOf(seesDatabaseIds.size, changesDatabaseIds.size) > MAX_KEY_DATABASES) {
-        throw BadRequestException("A list of a key names at most $MAX_KEY_DATABASES databases")
-    }
+    requireListLengths()
     if (!seesAll && !seesDatabaseIds.toSet().containsAll(changesDatabaseIds)) {
         throw BadRequestException("A key may change only databases it sees")
     }

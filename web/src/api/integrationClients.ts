@@ -1,5 +1,5 @@
 // Integration clients API — admin key management for the MCP endpoint (`/integration/mcp`).
-// A key's immutable scope: read = the MCP read tools; write = additionally the MCP write tools, whose entries wait for a person's
+// A key's scope: read = the MCP read tools; write = additionally the MCP write tools, whose entries wait for a person's
 // approval; trusted = the same tools, everything applies at once.
 // Thin endpoint wrappers: transport and session-bound refresh live in ./http.
 
@@ -26,7 +26,8 @@ export async function getIntegrationClient(id: number): Promise<IntegrationClien
 }
 
 export async function createIntegrationClient(name: string, scope: IntegrationScope): Promise<IntegrationClientCreated> {
-  const body: IntegrationClientCreateBody = { name, scope };
+  // The access fields are left to the server's defaults: a new key sees and changes everything.
+  const body: Pick<IntegrationClientCreateBody, "name" | "scope"> = { name, scope };
   return jsonRequest<IntegrationClientCreated>("/api/v1/integration-clients", {
     method: "POST",
     body: JSON.stringify(body),

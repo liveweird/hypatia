@@ -23,15 +23,25 @@ domain the tools expose: [catalog-model.md](catalog-model.md); the language `run
 ## Keys and clients
 
 `/api/v1/integration-clients` is ordinary JWT REST, ADMIN-only for every method including reads: a paged list that keeps revoked
-rows (only `id` sortable), `POST` create, `GET {id}`, `POST {id}/revoke`. A name is a trimmed single line of 1 to 100 characters with none of the characters that a key or a name may not hold (`.claude/docs/catalog-model.md`; reviewers see it next to what the key suggested); a name made before that rule is left as it is.
+rows (only `id` sortable), `POST` create, `GET {id}`, `PUT {id}/access`, `POST {id}/revoke`. A name is a trimmed single line of 1 to 100 characters with none of the characters that a key or a name may not hold (`.claude/docs/catalog-model.md`; reviewers see it next to what the key suggested); a name made before that rule is left as it is.
 Create answers `201` with `Location` and `{client, apiKey}`; the key appears only there (and in the SPA's one-time reveal). Read
 and list responses never carry a key or a hash, and key-bearing responses send `Cache-Control: no-store`. Revoke is `204`, a repeat
-`409`, an unknown id `404`. There is no edit, re-enable or delete: rotate by creating another client. `revoked_at` is a terminal
+`409`, an unknown id `404`. A client's name and key never change, and there is no re-enable or delete: rotate by creating another
+client. `revoked_at` is a terminal
 removal, the documented exception to soft delete; the row stays for inspection. A client is independent of the account that
 created it: changing or deleting that account revokes nothing, and an admin must revoke explicitly.
 
-**Scopes.** A key has an immutable scope, `read`, `write` or `trusted` (`IntegrationScope`). They rank in that order and a scope
-grants what the ones before it do (`McpToolContext.guarded(tool, needs)` compares the ranks, so the order of the constants matters).
+**Changing what a key may do.** Create takes `scope` and the two lists of "What a key reaches" (`seesAll`, `seesDatabaseIds`,
+`changesAll`, `changesDatabaseIds`; a request that names none of the four reaches everything), and the client answers with them and
+its `accessRevision`. `PUT {id}/access` replaces all of it for a live client, `{scope, seesAll, seesDatabaseIds, changesAll,
+changesDatabaseIds, revision}`, every field required, `204`. The key stays the same and the change reaches it at its next request.
+`revision` is the `accessRevision` that was read: a stale one is `409` `urn:hypatia:access-changed`, so a form never writes over a
+change it has not seen. The order of answers is in the contract (`documentation.yaml`). An access the client already has writes
+nothing; a real change is audited `integration_client.access_changed` ([observability.md](observability.md)).
+
+**Scopes.** A key has a scope, `read`, `write` or `trusted` (`IntegrationScope`), which an administrator may change. They rank in
+that order and a scope grants what the ones before it do (`McpToolContext.guarded(tool, needs)` compares the ranks, so the order of
+the constants matters). A change of scope touches nothing the key has suggested: it stays waiting for a person ("What a key reads").
 - `read`: the read tools.
 - `write`: additionally the write tools, where what the key enters about assets and links is only **suggested**: `annotate_assets`,
   `add_links` and `remove_link` store suggestions ([catalog-model.md](catalog-model.md) "Suggestions") that wait for a person to
@@ -76,8 +86,8 @@ grants what the ones before it do (`McpToolContext.guarded(tool, needs)` compare
 
 A key **sees** every database, new ones too, or the chosen ones, and **changes** everything it sees or chosen ones among those
 (`catalog/Reach.kt`; the code and these documents say "reach", because "limits" are the rate limits below). The unit is the whole
-database. Each request has the reach the key had when it authenticated. No REST route sets it yet, so every key made through the
-application reaches everything.
+database. Each request has the reach the key had when it authenticated. An administrator sets it (“Changing what a key may do”,
+above); a new key reaches everything unless the request says otherwise.
 
 **What keeps to what a key sees**:
 - `list_databases`: only those databases, in `items` and `total`.

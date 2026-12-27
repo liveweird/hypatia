@@ -158,13 +158,14 @@ class IntegrationClientService(val database: R2dbcDatabase) {
     }
 
     suspend fun read(id: UInt): IntegrationClientResponse? = suspendTransaction(database) {
-        joined().where { IntegrationClients.id eq id }.map { it.toResponse() }.singleOrNull()
+        val row = joined().where { IntegrationClients.id eq id }.singleOrNull() ?: return@suspendTransaction null
+        listOf(row).toResponses().single()
     }
 
     suspend fun list(paging: PageRequest): IntegrationClientListResponse = suspendTransaction(database) {
         val total = IntegrationClients.selectAll().count()
         val items = joined().applyPaging(paging, mapOf("id" to IntegrationClients.id))
-            .map { it.toResponse() }.toList()
+            .toList().toResponses()
         paging.toPage(items, total)
     }
 
@@ -205,10 +206,12 @@ class IntegrationClientService(val database: R2dbcDatabase) {
      * read for that without a lock. It can only have grown by the time the row is held if the revision moved too, and can only
      * have shrunk by a database that left the catalog.
      *
-     * The lists are judged (a `400`) after the client: a missing, revoked or stale one is told first.
+     * The lists are judged (a `400`) after the client: a missing, revoked or stale one is told first. Their length alone is judged
+     * before everything, since it bounds what is shared.
      */
     suspend fun setAccess(id: UInt, access: KeyAccess, revision: Long): AccessChange {
         val after = access.normalized()
+        after.requireListLengths()
         return lockingTransaction(database) {
             val cataloged = shareCatalogedDatabases(keyReachRows(id).keys + after.databaseIds())
             val row = lockKeyClient(id)
@@ -289,10 +292,24 @@ class IntegrationClientService(val database: R2dbcDatabase) {
         IntegrationClients.lastUsedAt,
         IntegrationClients.revokedAt,
         IntegrationClients.scope,
+        IntegrationClients.seesAll,
+        IntegrationClients.changesAll,
+        IntegrationClients.accessRevision,
         UserService.Users.name,
     )
 
-    private fun ResultRow.toResponse() = IntegrationClientResponse(
+    /**
+     * The clients' rows with their lists, which are read in one statement for all of them. The clients are read FIRST: a change or
+     * a grant moves `access_revision` in the transaction that writes the lists, so one that falls between the two reads leaves the
+     * answer with the older revision, and a form made from it is told to read again instead of writing over it. A deleted database
+     * leaves the lists without moving the revision: a form that still names it is told that it is unknown.
+     */
+    private suspend fun List<ResultRow>.toResponses(): List<IntegrationClientResponse> {
+        val listed = keyReachRowsByClient(map { it[IntegrationClients.id].value })
+        return map { row -> row.toResponse(storedAccess(row, listed[row[IntegrationClients.id].value].orEmpty())) }
+    }
+
+    private fun ResultRow.toResponse(access: KeyAccess) = IntegrationClientResponse(
         id = this[IntegrationClients.id].value,
         name = this[IntegrationClients.name],
         createdAt = this[IntegrationClients.createdAt],
@@ -300,6 +317,11 @@ class IntegrationClientService(val database: R2dbcDatabase) {
         lastUsedAt = this[IntegrationClients.lastUsedAt],
         revoked = this[IntegrationClients.revokedAt] != null,
         revokedAt = this[IntegrationClients.revokedAt],
-        scope = IntegrationScope.valueOf(this[IntegrationClients.scope].uppercase()),
+        scope = access.scope,
+        seesAll = access.seesAll,
+        seesDatabaseIds = access.seesDatabaseIds,
+        changesAll = access.changesAll,
+        changesDatabaseIds = access.changesDatabaseIds,
+        accessRevision = this[IntegrationClients.accessRevision],
     )
 }

@@ -3,6 +3,7 @@ package ch.nokillswit
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.integration.INTEGRATION_API_KEY_PREFIX
+import ch.nokillswit.integration.IntegrationClientAccessRequest
 import ch.nokillswit.integration.IntegrationClientCreateResponse
 import ch.nokillswit.integration.IntegrationClientListResponse
 import ch.nokillswit.integration.IntegrationClientRequest
@@ -10,14 +11,19 @@ import ch.nokillswit.integration.IntegrationClientResponse
 import ch.nokillswit.integration.IntegrationClientService
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.integration.RevokeOutcome
+import ch.nokillswit.integration.MAX_KEY_DATABASES
+import ch.nokillswit.plugins.ProblemDetail
+import ch.nokillswit.infra.db.id
 import ch.nokillswit.integration.apiKeyHash
 import ch.nokillswit.integration.generateApiKey
 import ch.nokillswit.integration.accountId
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
@@ -26,15 +32,29 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.exposed.v1.core.eq
+import org.slf4j.LoggerFactory
 import org.jetbrains.exposed.v1.r2dbc.deleteWhere
 import org.jetbrains.exposed.v1.r2dbc.insert
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
@@ -119,6 +139,7 @@ class IntegrationClientTest {
         assertEquals(HttpStatusCode.Unauthorized, plain.get("/api/v1/integration-clients").status)
         assertEquals(HttpStatusCode.Unauthorized, plain.createClient("x").status)
         assertEquals(HttpStatusCode.Unauthorized, plain.post("/api/v1/integration-clients/1/revoke").status)
+        assertEquals(HttpStatusCode.Unauthorized, plain.setAccess(1u, access(1)).status)
     }
 
     @Test
@@ -131,6 +152,9 @@ class IntegrationClientTest {
         assertEquals(HttpStatusCode.Forbidden, client.createClient(" ").status)
         assertEquals(HttpStatusCode.Forbidden, client.get("/api/v1/integration-clients/999999999").status)
         assertEquals(HttpStatusCode.Forbidden, client.post("/api/v1/integration-clients/999999999/revoke").status)
+        // Neither the missing client nor the broken lists are told.
+        val broken = access(0, sees = tooMany())
+        assertEquals(HttpStatusCode.Forbidden, client.setAccess(999999999u, broken).status)
     }
 
     @Test
@@ -192,7 +216,7 @@ class IntegrationClientTest {
     }
 
     @Test
-    fun `key scope defaults to read, is immutable, and rejects an unknown value`() = testApplication {
+    fun `key scope defaults to read, round-trips, and rejects an unknown value`() = testApplication {
         usePostgresTestcontainer()
         val adminEmail = uniqueEmail("intc-scope")
         TestUsers.seed(adminEmail, "pw")
@@ -298,6 +322,393 @@ class IntegrationClientTest {
         assertEquals(first.total, far.total)
         for (query in listOf("page=0", "page=no", "pageSize=101", "pageSize=0", "sort=name", "page=1&page=2")) {
             assertEquals(HttpStatusCode.BadRequest, admin.get("/api/v1/integration-clients?$query").status)
+        }
+    }
+
+    // --- what a key reaches, over REST ------------------------------------------------------------------------------------
+
+    /** Chosen lists; [sees] null is every database and [changes] null is everything the key sees. */
+    private fun access(
+        revision: Long,
+        sees: List<UInt>? = null,
+        changes: List<UInt>? = null,
+        scope: IntegrationScope = IntegrationScope.WRITE,
+    ) = IntegrationClientAccessRequest(scope, sees == null, sees.orEmpty(), changes == null, changes.orEmpty(), revision)
+
+    /** One database more than a list may name, none of them in the catalog. */
+    private fun tooMany() = (1..MAX_KEY_DATABASES + 1).map { 2_000_000_000u + it.toUInt() }
+
+    private suspend fun HttpClient.setAccess(id: UInt, request: IntegrationClientAccessRequest) =
+        putJson("/api/v1/integration-clients/$id/access", request)
+
+    private suspend fun HttpClient.client(id: UInt): IntegrationClientResponse =
+        get("/api/v1/integration-clients/$id").body()
+
+    private suspend fun HttpClient.key(request: IntegrationClientRequest): IntegrationClientCreateResponse {
+        val response = postJson("/api/v1/integration-clients", request)
+        assertEquals(HttpStatusCode.Created, response.status, response.bodyAsText())
+        return response.body()
+    }
+
+    private fun limitedTo(sees: List<UInt>, scope: IntegrationScope = IntegrationScope.READ) =
+        IntegrationClientRequest(uniqueName("intc-limited"), scope, seesAll = false, seesDatabaseIds = sees)
+
+    /** The five access fields of a client: scope, both lists (null is "all") and the revision. */
+    private fun IntegrationClientResponse.reaches() = listOf(
+        scope,
+        seesDatabaseIds.takeUnless { seesAll },
+        changesDatabaseIds.takeUnless { changesAll },
+        accessRevision,
+    )
+
+    private suspend fun HttpResponse.assertProblem(status: HttpStatusCode, detail: String, type: String = "about:blank") {
+        assertEquals(status, this.status, bodyAsText())
+        val problem = body<ProblemDetail>()
+        assertEquals(type, problem.type)
+        assertEquals(detail, problem.detail)
+    }
+
+    @Test
+    fun `a new key reaches everything unless the request says otherwise, and the client says what it reaches`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val (a, b) = List(2) { admin.addDatabase().id }.sorted()
+
+        val plain = admin.postJson("/api/v1/integration-clients", mapOf("name" to uniqueName("intc-all")))
+        assertEquals(HttpStatusCode.Created, plain.status, plain.bodyAsText())
+        val everything = plain.body<IntegrationClientCreateResponse>().client
+        assertEquals(listOf(IntegrationScope.READ, null, null, 0L), everything.reaches())
+        val shape = """"seesAll":true,"seesDatabaseIds":[],"changesAll":true,"changesDatabaseIds":[],"accessRevision":0"""
+        assertTrue(shape in plain.bodyAsText(), plain.bodyAsText())
+
+        // Out of order and repeated: what is told back is each database once, in id order.
+        val chosen = admin.key(
+            IntegrationClientRequest(
+                uniqueName("intc-chosen"),
+                IntegrationScope.WRITE,
+                seesAll = false,
+                seesDatabaseIds = listOf(b, a, b),
+                changesAll = false,
+                changesDatabaseIds = listOf(a, a),
+            ),
+        ).client
+        assertEquals(listOf(IntegrationScope.WRITE, listOf(a, b), listOf(a), 0L), chosen.reaches())
+        assertEquals(chosen, admin.client(chosen.id))
+
+        suspend fun refused(detail: String, request: IntegrationClientRequest) =
+            admin.postJson("/api/v1/integration-clients", request).assertProblem(HttpStatusCode.BadRequest, detail)
+        val name = uniqueName("intc-refused")
+        refused("A key that sees all databases names none it sees", IntegrationClientRequest(name, seesDatabaseIds = listOf(a)))
+        refused(
+            "A key that changes everything it sees names no database it changes",
+            IntegrationClientRequest(name, changesDatabaseIds = listOf(a)),
+        )
+        refused(
+            "A key may change only databases it sees",
+            limitedTo(listOf(a)).copy(name = name, changesAll = false, changesDatabaseIds = listOf(b)),
+        )
+        refused("Unknown database: 2000000000", limitedTo(listOf(a, 2_000_000_000u)).copy(name = name))
+        // The entries are counted as they are sent, so one database named too often is too long a list too.
+        for (long in listOf(tooMany(), List(MAX_KEY_DATABASES + 1) { a })) {
+            refused("The list a key sees names at most $MAX_KEY_DATABASES databases", limitedTo(long).copy(name = name))
+        }
+        refused(
+            "The list a key changes names at most $MAX_KEY_DATABASES databases",
+            IntegrationClientRequest(name, changesAll = false, changesDatabaseIds = tooMany()),
+        )
+        // A misspelled or null field is refused: read as left out, it would make a key that reaches everything.
+        for (body in listOf("""{"name":"$name","seesDatabaseId":[$a]}""", """{"name":"$name","seesAll":null}""")) {
+            val response = admin.post("/api/v1/integration-clients") {
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
+            assertEquals(HttpStatusCode.BadRequest, response.status, body)
+        }
+        val newest = admin.get("/api/v1/integration-clients?pageSize=100&sort=-id").body<IntegrationClientListResponse>()
+        assertTrue(newest.items.none { it.name == name }, "a refused request made a key")
+    }
+
+    @Test
+    fun `an administrator replaces what a key may do and reach, and only a real change moves the revision`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val (a, b) = List(2) { admin.addDatabase().id }.sorted()
+        val id = admin.key(IntegrationClientRequest(uniqueName("intc-put"))).client.id
+
+        val changed = admin.setAccess(id, access(0, sees = listOf(b, a), changes = listOf(b), scope = IntegrationScope.TRUSTED))
+        assertEquals(HttpStatusCode.NoContent, changed.status, changed.bodyAsText())
+        assertEquals("no-store", changed.headers[HttpHeaders.CacheControl])
+        val after = listOf(IntegrationScope.TRUSTED, listOf(a, b), listOf(b), 1L)
+        assertEquals(after, admin.client(id).reaches())
+
+        // The access the client already has: nothing is written.
+        val same = access(1, sees = listOf(a, b), changes = listOf(b), scope = IntegrationScope.TRUSTED)
+        assertEquals(HttpStatusCode.NoContent, admin.setAccess(id, same).status)
+        assertEquals(after, admin.client(id).reaches())
+
+        // A form made from the client as it was before the change, even one that asks for what is there now.
+        for (stale in listOf(access(0), same.copy(revision = 0), same.copy(revision = 2))) {
+            admin.setAccess(id, stale).assertProblem(
+                HttpStatusCode.Conflict,
+                "The key's access was changed in the meantime; read the client again",
+                "urn:hypatia:access-changed",
+            )
+        }
+        assertEquals(after, admin.client(id).reaches())
+
+        // Every database again, with a list of the ones it may change, on a key that changes nothing until its scope is raised.
+        val reading = access(1, changes = listOf(a), scope = IntegrationScope.READ)
+        assertEquals(HttpStatusCode.NoContent, admin.setAccess(id, reading).status)
+        assertEquals(listOf(IntegrationScope.READ, null, listOf(a), 2L), admin.client(id).reaches())
+        assertEquals(HttpStatusCode.NoContent, admin.setAccess(id, access(2)).status)
+        assertEquals(listOf(IntegrationScope.WRITE, null, null, 3L), admin.client(id).reaches())
+    }
+
+    @Test
+    fun `a missing or revoked client and a wrong body are refused in the order of the contract`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val a = admin.addDatabase().id
+        val id = admin.key(limitedTo(listOf(a))).client.id
+        val before = admin.client(id)
+        val missing = 999999999u
+        val brokenRules = access(0, changes = null).copy(seesDatabaseIds = listOf(a))
+
+        // The shape first, whatever the client: a field left out or null, an unknown scope, a list that is too long.
+        val whole = """{"scope":"read","seesAll":true,"seesDatabaseIds":[],"changesAll":true,"changesDatabaseIds":[],"revision":0}"""
+        val bodies = listOf("scope", "seesAll", "seesDatabaseIds", "changesAll", "changesDatabaseIds", "revision").map { field ->
+            val rest = Json.parseToJsonElement(whole).jsonObject.filterKeys { it != field }
+            JsonObject(rest).toString()
+        } + listOf(
+            "{",
+            whole.replace("\"read\"", "\"admin\""),
+            whole.replace("\"seesAll\":true", "\"seesAll\":null"),
+            whole.dropLast(1) + ""","seesDatabaseId":[]}""",
+        )
+        for (target in listOf(id, missing)) {
+            for (body in bodies) {
+                val response = admin.put("/api/v1/integration-clients/$target/access") {
+                    contentType(ContentType.Application.Json)
+                    setBody(body)
+                }
+                assertEquals(HttpStatusCode.BadRequest, response.status, body)
+            }
+            val repeated = List(MAX_KEY_DATABASES + 1) { a }
+            val tooLong = listOf(
+                "sees" to access(0, sees = tooMany()),
+                "changes" to access(0, changes = tooMany()),
+                "sees" to access(0, sees = repeated),
+            )
+            for ((list, request) in tooLong) {
+                admin.setAccess(target, request).assertProblem(
+                    HttpStatusCode.BadRequest,
+                    "The list a key $list names at most $MAX_KEY_DATABASES databases",
+                )
+            }
+        }
+        // Then the client, before anything its lists break.
+        admin.setAccess(missing, brokenRules).assertProblem(HttpStatusCode.NotFound, "Integration client not found")
+        admin.setAccess(id, brokenRules.copy(revision = 7)).assertProblem(
+            HttpStatusCode.Conflict,
+            "The key's access was changed in the meantime; read the client again",
+            "urn:hypatia:access-changed",
+        )
+        admin.setAccess(id, brokenRules).assertProblem(HttpStatusCode.BadRequest, "A key that sees all databases names none it sees")
+        admin.setAccess(id, access(0, sees = emptyList(), changes = listOf(a)))
+            .assertProblem(HttpStatusCode.BadRequest, "A key may change only databases it sees")
+        admin.setAccess(id, access(0, sees = listOf(a, 2_000_000_000u)))
+            .assertProblem(HttpStatusCode.BadRequest, "Unknown database: 2000000000")
+        assertEquals(before, admin.client(id))
+
+        // Revoked is told before a stale revision and before the lists.
+        assertEquals(HttpStatusCode.NoContent, admin.post("/api/v1/integration-clients/$id/revoke").status)
+        for (request in listOf(access(0), brokenRules.copy(revision = 7))) {
+            admin.setAccess(id, request).assertProblem(HttpStatusCode.Conflict, "Client is revoked")
+        }
+        assertEquals(before.reaches(), admin.client(id).reaches())
+    }
+
+    /** Every database a change names is locked for it, so a list past the cap is refused while one of them is held by somebody else. */
+    @Test
+    fun `a list that is too long is refused before any database is shared`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val a = admin.addDatabase().id
+        val id = admin.key(IntegrationClientRequest(uniqueName("intc-long"))).client.id
+        val holder = holdLocks("SELECT id FROM databases WHERE id = $a FOR UPDATE")
+        coroutineScope {
+            val change = async(Dispatchers.IO) { admin.setAccess(id, access(0, sees = tooMany() + a)) }
+            // The lock is let go before anything is judged: a request that did wait then ends, and the test fails and does not hang.
+            val refused = try {
+                withContext(Dispatchers.IO) { withTimeoutOrNull(20_000) { change.await() } }
+            } finally {
+                holder.release()
+            }
+            assertEquals(HttpStatusCode.BadRequest, assertNotNull(refused, "the change waited for a database").status)
+        }
+    }
+
+    @Test
+    fun `a database deleted meanwhile is unknown to a form that names it, and an emptied list stays chosen`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val a = admin.addDatabase().id
+        val created = admin.key(limitedTo(listOf(a)))
+        val id = created.client.id
+
+        assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/databases/$a").status)
+        // The list lost its only database and is still a chosen one: nothing, never everything. No form was made stale by it.
+        assertEquals(listOf(IntegrationScope.READ, emptyList<UInt>(), null, 0L), admin.client(id).reaches())
+        assertFalse(assertNotNull(TestIntegrationClients.service.authenticate(created.apiKey)).reach.sees(a))
+        admin.setAccess(id, access(0, sees = listOf(a))).assertProblem(HttpStatusCode.BadRequest, "Unknown database: $a")
+
+        assertEquals(HttpStatusCode.NoContent, admin.setAccess(id, access(0, sees = emptyList())).status)
+        assertEquals(listOf(IntegrationScope.WRITE, emptyList<UInt>(), null, 1L), admin.client(id).reaches())
+    }
+
+    @Test
+    fun `a change reaches the key at its next request, and the key stays the same`() = testApplication {
+        configureApp("integration.enabled" to "true")
+        startApplication()
+        val admin = catalogAdmin()
+        val first = admin.addDatabase()
+        val second = admin.addDatabase()
+        val created = admin.key(limitedTo(listOf(first.id)))
+        val id = created.client.id
+        val agent = McpAgent(jsonClient(), created.apiKey, id, created.client.name, serviceUserId = 0u)
+        suspend fun listed() = agent.call("list_databases").items.map { it["name"]!!.jsonPrimitive.content }
+        suspend fun annotate() = agent.call(
+            "annotate_assets",
+            mcpArgs("items" to listOf(mapOf("path" to second.name, "description" to "Said by an agent"))),
+        )
+        suspend fun change(revision: Long, scope: IntegrationScope) =
+            assertEquals(HttpStatusCode.NoContent, admin.setAccess(id, access(revision, sees = listOf(second.id), scope = scope)).status)
+        assertEquals(listOf(first.name), listed())
+
+        change(0, IntegrationScope.READ)
+        assertEquals(listOf(second.name), listed())
+        annotate().assertFailed("FORBIDDEN")
+        change(1, IntegrationScope.WRITE)
+        assertFalse(annotate().isError)
+        change(2, IntegrationScope.READ)
+        annotate().assertFailed("FORBIDDEN")
+
+        // Revoked: the key opens nothing, and its access can no longer be changed.
+        assertEquals(HttpStatusCode.NoContent, admin.post("/api/v1/integration-clients/$id/revoke").status)
+        val refused = assertFailsWith<IllegalStateException> { listed() }
+        assertTrue("401" in refused.message.orEmpty(), refused.message)
+        admin.setAccess(id, access(3)).assertProblem(HttpStatusCode.Conflict, "Client is revoked")
+    }
+
+    @Test
+    fun `a page of keys tells each its own lists, read in one statement`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val (a, b, c) = List(3) { admin.addDatabase().id }.sorted()
+        val keys = listOf(listOf(a), listOf(b, c), emptyList()).map { admin.key(limitedTo(it)).client }
+        val exposed = LoggerFactory.getLogger("Exposed") as Logger
+        val level = exposed.level
+        val capture = LogCapture("Exposed")
+        exposed.level = Level.DEBUG
+        try {
+            val page = admin.get("/api/v1/integration-clients?sort=-id&pageSize=3").body<IntegrationClientListResponse>()
+            assertEquals(keys.reversed().map { it.reaches() }, page.items.map { it.reaches() })
+            val reads = capture.events.count { "from integration_client_databases" in it.formattedMessage.lowercase() }
+            assertEquals(1, reads)
+        } finally {
+            exposed.level = level
+            capture.detach()
+        }
+    }
+
+    @Test
+    fun `a change of access is audited as what it was and is, and only when something changed`() = testApplication {
+        usePostgresTestcontainer()
+        val (admin, adminId) = catalogAdminAndId()
+        val (a, b, c) = List(3) { admin.addDatabase().id }.sorted()
+        withAuditCapture { capture ->
+            fun events(name: String, id: UInt) =
+                capture.events.filter { it.message == name && it.hasKeyValue("clientId", id.toLong()) }
+            fun ILoggingEvent.fields() = keyValuePairs.associate { it.key to it.value }
+            val id = admin.key(limitedTo(listOf(a, b), IntegrationScope.WRITE)).client.id
+            val created = events("integration_client.created", id).single().fields()
+            assertEquals("chosen:2", created["sees"])
+            assertEquals("all", created["changes"])
+            assertEquals("$a,$b", created["seesDatabaseIds"])
+            assertEquals("", created["changesDatabaseIds"])
+
+            val change = access(0, sees = listOf(b, c), changes = listOf(c), scope = IntegrationScope.TRUSTED)
+            assertEquals(HttpStatusCode.NoContent, admin.setAccess(id, change).status)
+            val expected = mapOf<String, Any>(
+                "byUserId" to adminId.toLong(),
+                "clientId" to id.toLong(),
+                "scopeFrom" to "write",
+                "scopeTo" to "trusted",
+                "seesFrom" to "chosen:2",
+                "seesTo" to "chosen:2",
+                "changesFrom" to "all",
+                "changesTo" to "chosen:1",
+                "seesAdded" to "$c",
+                "seesAddedCount" to 1,
+                "seesRemoved" to "$a",
+                "seesRemovedCount" to 1,
+                "changesAdded" to "$c",
+                "changesAddedCount" to 1,
+                "changesRemoved" to "",
+                "changesRemovedCount" to 0,
+            )
+            assertEquals(expected, events("integration_client.access_changed", id).single().fields())
+
+            // Unchanged, stale, refused: nothing is told.
+            admin.setAccess(id, change.copy(revision = 1))
+            admin.setAccess(id, change)
+            admin.setAccess(id, access(1, sees = listOf(2_000_000_000u)))
+            assertEquals(1, events("integration_client.access_changed", id).size)
+
+            // The right to change moves from one database to another, and what the key sees stays.
+            val moved = change.copy(changesDatabaseIds = listOf(b), revision = 1)
+            assertEquals(HttpStatusCode.NoContent, admin.setAccess(id, moved).status)
+            val second = events("integration_client.access_changed", id).last().fields()
+            assertEquals(listOf("", ""), listOf(second["seesAdded"], second["seesRemoved"]))
+            assertEquals("$b", second["changesAdded"])
+            assertEquals("$c", second["changesRemoved"])
+            assertEquals(1, second["changesRemovedCount"])
+
+            // Both ids of a key that was made with both lists chosen.
+            val both = admin.key(limitedTo(listOf(b, a)).copy(changesAll = false, changesDatabaseIds = listOf(b))).client.id
+            val named = events("integration_client.created", both).single().fields()
+            assertEquals("$a,$b", named["seesDatabaseIds"])
+            assertEquals("$b", named["changesDatabaseIds"])
+            assertEquals("chosen:1", named["changes"])
+        }
+    }
+
+    @Test
+    fun `an audited change names every database of a long list`() = testApplication {
+        usePostgresTestcontainer()
+        val (admin, adminId) = catalogAdminAndId()
+        val prefix = uniqueName("intc-many")
+        val database = TestIntegrationClients.service.database
+        val many = suspendTransaction(database) {
+            SqlText("INSERT INTO databases (name, engine, created_by, created_at) SELECT ").bind(prefix)
+                .sql(" || n, 'OTHER', ").bind(adminId).sql(", 0 FROM generate_series(1, 101) n RETURNING id")
+                .rows { it.id("id") }
+        }.sorted()
+        try {
+            val id = admin.key(IntegrationClientRequest(uniqueName("intc-many-key"))).client.id
+            withAuditCapture { capture ->
+                assertEquals(HttpStatusCode.NoContent, admin.setAccess(id, access(0, sees = many)).status)
+                val event = capture.events.single {
+                    it.message == "integration_client.access_changed" && it.hasKeyValue("clientId", id.toLong())
+                }
+                assertTrue(event.hasKeyValue("seesAdded", many.joinToString(",")))
+                assertTrue(event.hasKeyValue("seesAddedCount", 101))
+            }
+        } finally {
+            suspendTransaction(database) {
+                SqlText("DELETE FROM integration_client_databases WHERE database_id = ").bindAnyId(many).execute()
+                SqlText("DELETE FROM databases WHERE id = ").bindAnyId(many).execute()
+            }
         }
     }
 

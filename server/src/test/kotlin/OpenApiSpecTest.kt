@@ -37,7 +37,8 @@ class OpenApiSpecTest {
             .withHeader("Content-Type", "application/json")
             .withBody(
                 """{"id":1,"name":"c","createdAt":1,"createdByName":"a","lastUsedAt":$timestamp,""" +
-                    """"revoked":false,"revokedAt":null,"scope":"read"}""",
+                    """"revoked":false,"revokedAt":null,"scope":"read","seesAll":true,"seesDatabaseIds":[],""" +
+                    """"changesAll":true,"changesDatabaseIds":[],"accessRevision":0}""",
             )
             .build()
         assertFalse(OpenApiSpec.validator.validate(request, response("null")).hasErrors())

@@ -1290,8 +1290,9 @@ export interface paths {
         /**
          * List integration clients
          * @description Lists a page of integration clients — the technical identities holding API keys for the
-         *     MCP endpoint `POST /integration/mcp`. A key's immutable `scope` (`read`, `write` or `trusted`) decides
-         *     whether the MCP write tools are available and whether what they enter waits for approval. ADMIN only, reads included. Uses the standard page envelope, ordered by id
+         *     MCP endpoint `POST /integration/mcp`. A key's `scope` (`read`, `write` or `trusted`) decides
+         *     whether the MCP write tools are available and whether what they enter waits for approval; its two lists say which databases it
+         *     sees and which of those it may change. ADMIN only, reads included. Uses the standard page envelope, ordered by id
          *     ascending by default (only `id` is sortable; `-id` reverses the order). Revoked clients stay listed (`revoked: true`) as the audit
          *     trail; keys themselves are never returned (only the one-time create response carries
          *     the plaintext key). Every client also owns its own service account (never listed under
@@ -1304,8 +1305,11 @@ export interface paths {
          * @description ADMIN only. Generates the client's API key server-side (`hypatia_int_` + 43 URL-safe
          *     characters, 256 bits) and returns it EXACTLY ONCE in this response — only its SHA-256
          *     digest is stored, so the key cannot be retrieved again (the key is returned only here). The name is a trimmed single-line label (≤ 100
-         *     characters, control characters rejected). The key's `scope` defaults to `read` and is
-         *     immutable — rotate by creating a new client; it says what the key may do, never who may approve: no key can, whatever its scope. Every client, regardless of scope, is also
+         *     characters, control characters rejected). The key's `scope` defaults to `read`; it says what the key may do, never who may
+         *     approve: no key can, whatever its scope. `seesAll` and `changesAll` default to `true`: a request that names none of the four
+         *     access fields makes a key that sees every database, new ones too, and changes all it sees. A list names at most 1,000 ids as
+         *     sent; an id named twice is stored once. The scope and both lists can be
+         *     changed later (`PUT /api/v1/integration-clients/{id}/access`); the name and the key cannot. Every client, regardless of scope, is also
          *     given its own service account (never listed under `/users`) so a write made
          *     through the client carries an ordinary `created_by`.
          */
@@ -1338,6 +1342,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/integration-clients/{id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace what a key may do and reach
+         * @description ADMIN only. Replaces the whole access of a LIVE client: its `scope` and both lists. The key itself stays the same, and the change
+         *     reaches it at its next request (a request already under way finishes with what it had). `seesAll: true` is every database, new
+         *     ones too; with `false` the key sees only `seesDatabaseIds`. `changesAll: true` is everything it sees; with `false` it changes only
+         *     `changesDatabaseIds`, each of which it must see. An empty chosen list reaches nothing. A `read` key may hold a list of
+         *     databases to change, which counts once its scope is raised. A list names at most 1,000 ids as sent; an id named twice is stored
+         *     once.
+         *
+         *     The change waits while an import is writing, or a delete removing, a database on a list the key has or is to have. Past the
+         *     server's statement timeout it fails with `500` and changes nothing. Revoking waits for no database, so it stops a key at once.
+         *
+         *     `revision` is the client's `accessRevision` as it was read. It moves with every real change of the access, also when the key
+         *     itself adds a database it has just created to its lists. A stale one is a `409` of type `urn:hypatia:access-changed` and changes
+         *     nothing: read the client again. A call that asks for the access the client already has is a `204` that writes and audits
+         *     nothing; a real change is audited as `integration_client.access_changed`.
+         *
+         *     Order of answers: `401`, `403`, `400` (the body does not have the shape, or a list names more than 1,000 ids), `404`, `409` (revoked),
+         *     `409` (stale `revision`), `400` (the lists break a rule or name a database that is unknown or deleted).
+         */
+        put: operations["setIntegrationClientAccess"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integration-clients/{id}/revoke": {
         parameters: {
             query?: never;
@@ -1352,8 +1394,8 @@ export interface paths {
         /**
          * Revoke an integration client's key
          * @description ADMIN only. Terminal: the key stops authenticating immediately and can never be
-         *     re-enabled (create a new client instead) — keys are immutable, so there is no DELETE on this resource; revocation IS the
-         *     removal (the row stays listed as the audit trail). Repeating the action on an already-revoked client is `409`.
+         *     re-enabled (create a new client instead) — a key is never replaced or brought back, so there is no DELETE on this resource;
+         *     revocation IS the removal (the row stays listed as the audit trail). Repeating the action on an already-revoked client is `409`.
          */
         post: operations["revokeIntegrationClient"];
         delete?: never;
@@ -3550,11 +3592,51 @@ export interface components {
             /** @description Single-line display label for the client (trimmed; blank rejected). Control characters and invisible or direction-changing characters (zero-width, bidi controls, line and paragraph separators, the tag block) are rejected, because reviewers read the name beside what the key suggested. Names that exist already are not changed. */
             name: string;
             /**
-             * @description The scopes rank `read` < `write` < `trusted`, and each grants what the ones before it do. `read` grants the MCP read tools. `write` additionally grants the MCP write tools, where what the agent enters about assets and links (descriptions, origins, classifications, owners, links) is only suggested and waits for a person's approval (`/api/v1/suggestions`), while creating a database and importing a schema apply at once; an import of a `write` key brings the structure and the foreign keys, not its comments or `derivedFrom` lineage. `trusted` grants the same tools with everything applying at once, the comments and lineage of an import included. Immutable — rotate by creating a new client.
+             * @description The scopes rank `read` < `write` < `trusted`, and each grants what the ones before it do. `read` grants the MCP read tools. `write` additionally grants the MCP write tools, where what the agent enters about assets and links (descriptions, origins, classifications, owners, links) is only suggested and waits for a person's approval (`/api/v1/suggestions`), while creating a database and importing a schema apply at once; an import of a `write` key brings the structure and the foreign keys, not its comments or `derivedFrom` lineage. `trusted` grants the same tools with everything applying at once, the comments and lineage of an import included.
              * @default read
              * @enum {string}
              */
             scope: "read" | "write" | "trusted";
+            /**
+             * @description Whether the key sees every database, new ones too. With `false` it sees only `seesDatabaseIds`, and is told nothing of another: not its name, not that it exists (links into it are only counted). One exception: when the key creates a database under a name that a hidden one has, it is refused as taken.
+             * @default true
+             */
+            seesAll: boolean;
+            /**
+             * @description The databases the key sees when `seesAll` is `false`; empty otherwise. An empty chosen list reaches nothing.
+             * @default []
+             */
+            seesDatabaseIds: number[];
+            /**
+             * @description Whether the key may change everything it sees. What kind of change is the `scope`'s to say.
+             * @default true
+             */
+            changesAll: boolean;
+            /**
+             * @description The databases the key may change when `changesAll` is `false`, each one it sees; empty otherwise.
+             * @default []
+             */
+            changesDatabaseIds: number[];
+        };
+        IntegrationClientAccessRequest: {
+            /**
+             * @description As in `IntegrationClientRequest`.
+             * @enum {string}
+             */
+            scope: "read" | "write" | "trusted";
+            /** @description Whether the key sees every database, new ones too. */
+            seesAll: boolean;
+            /** @description The databases the key sees when `seesAll` is `false`; empty otherwise. An empty chosen list reaches nothing. */
+            seesDatabaseIds: number[];
+            /** @description Whether the key may change everything it sees. */
+            changesAll: boolean;
+            /** @description The databases the key may change when `changesAll` is `false`, each one it sees; empty otherwise. */
+            changesDatabaseIds: number[];
+            /**
+             * Format: int64
+             * @description The client's `accessRevision` as it was read.
+             */
+            revision: number;
         };
         IntegrationClientResponse: {
             /** Format: int32 */
@@ -3573,10 +3655,23 @@ export interface components {
             /** Format: int64 */
             revokedAt?: number | null;
             /**
-             * @description `read` grants the MCP read tools; `write` additionally the MCP write tools, whose entries about assets and links wait for a person's approval; `trusted` the same tools with everything applying at once. Immutable.
+             * @description `read` grants the MCP read tools; `write` additionally the MCP write tools, whose entries about assets and links wait for a person's approval; `trusted` the same tools with everything applying at once.
              * @enum {string}
              */
             scope: "read" | "write" | "trusted";
+            /** @description Whether the key sees every database, new ones too. */
+            seesAll: boolean;
+            /** @description The databases the key sees when `seesAll` is `false`, in id order; empty otherwise. A deleted database leaves the list, which stays a chosen one: emptied, it reaches nothing. */
+            seesDatabaseIds: number[];
+            /** @description Whether the key may change everything it sees. */
+            changesAll: boolean;
+            /** @description The databases the key may change when `changesAll` is `false`, in id order; empty otherwise. */
+            changesDatabaseIds: number[];
+            /**
+             * Format: int64
+             * @description Sent back as `revision` to change the access; it moves with every real change of the scope or a list.
+             */
+            accessRevision: number;
         };
         IntegrationClientCreateResponse: {
             client: components["schemas"]["IntegrationClientResponse"];
@@ -6271,7 +6366,7 @@ export interface operations {
                     "application/json": components["schemas"]["IntegrationClientCreateResponse"];
                 };
             };
-            /** @description Validation error (blank or over-long name, control or invisible characters) */
+            /** @description Validation error: a blank or over-long name, control or invisible characters, a list of more than 1,000 ids, ids given in a list whose `seesAll` or `changesAll` is `true`, a database in `changesDatabaseIds` that the key does not see, or a database that is unknown or deleted. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -6325,6 +6420,60 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    setIntegrationClientAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntegrationClientAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description The client has this access now */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body does not have the shape or a list names more than 1,000 ids; or ids are given in a list whose `seesAll` or `changesAll` is `true`, a database in `changesDatabaseIds` is one the key does not see, or a database is unknown or deleted. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Caller is not ADMIN */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description The client is revoked; or its access was changed since `revision` was read (problem type `urn:hypatia:access-changed`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
             500: components["responses"]["InternalServerError"];
         };
     };

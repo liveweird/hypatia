@@ -439,7 +439,7 @@ sensitive/authed data, `max-age` for static assets) rather than relying on defau
 against the resource's `ETag` and return `412 Precondition Failed` on mismatch. Domain-level
 guards (e.g. "only the latest document is editable" → `409`) are an acceptable alternative
 where they fit the model better — document which one each write uses. *(Registered gap: no
-`If-Match`/`412` anywhere, and most writes remain unguarded; the asset metadata write carries the
+`If-Match`/`412` anywhere, and most writes remain unguarded; the asset metadata write and the write of a key's access carry the
 documented revision/`409` alternative. The per-write inventory lives under the known-gaps register.)*
 **Check:** concurrency-sensitive `PUT`/`DELETE` have a documented lost-update defense.
 
@@ -670,7 +670,7 @@ prioritized. Reviewers cite these as "registered gap"; the Spectral ruleset carr
 | API-ERR-007 | Generic unique-violation `409`s carry no `instance` URI | `ConflictException` rides `ProblemDetail` (`plugins/ErrorHandling.kt`); no conflict site populates `instance` yet. Adopt it where the service knows the conflicting row's id (the last-admin and running-import `409`s could; the generic 23505 handler never can, and the existence-disclosure rules of API-ERR-006 apply) |
 | API-RATE-001 | No `Retry-After` / `RateLimit-*` headers on `429`s | `TooManyRequestsException.retryAfterSeconds` already makes the error handler send `Retry-After`; no throw site sets it yet. Set it where the wait is known (the login lockout knows its window) |
 | API-CACHE-001/002 | No `ETag`/`304`; `Cache-Control` only on CSS | Install `ConditionalHeaders`; extend the `CachingHeaders` config in `plugins/Http.kt` with deliberate per-class policies (`no-store` on API responses) |
-| API-CACHE-003 | No `If-Match`/`ETag`/`412` conditional writes; the asset metadata write has a required body `revision` with a plain `409`, and the remaining full-document writes are last-write-wins (see the inventory below) | Add `ETag` + `If-Match`, or the same explicit revision alternative, to other writes where contention materializes |
+| API-CACHE-003 | No `If-Match`/`ETag`/`412` conditional writes; the asset metadata write and the write of a key's access have a required body `revision` with a `409`, and the remaining full-document writes are last-write-wins (see the inventory below) | Add `ETag` + `If-Match`, or the same explicit revision alternative, to other writes where contention materializes |
 | API-IDEM-001 | No `Idempotency-Key` handling | Domain no-duplicate `409`s cover double-submits today; adopt the header if external/retrying clients appear |
 | API-HTTP-001 | HTTP/1.1 only (Netty defaults; no edge HTTP/2) | Configure HTTP/2 at the TLS-terminating ingress when one exists |
 | API-META-001/002 | No `x-sla`, no `info.termsOfService` in the spec | Add both to `documentation.yaml` when commitments/terms exist to publish |
@@ -681,7 +681,7 @@ prioritized. Reviewers cite these as "registered gap"; the Spectral ruleset carr
 
 Per API-CACHE-003, each concurrency-sensitive write documents its defense:
 
-- **Revision-guarded** — `PUT /api/v1/assets/{id}/metadata` takes the asset's `revision` (required, returned by the asset reads). A stale value answers `409` and changes nothing. The bulk metadata write (`POST /api/v1/assets/metadata`) has no revision: it adds and removes classifications and sets the origin, which merge instead of replacing.
+- **Revision-guarded** — `PUT /api/v1/assets/{id}/metadata` takes the asset's `revision` (required, returned by the asset reads). A stale value answers `409` and changes nothing. `PUT /api/v1/integration-clients/{id}/access` takes the client's `accessRevision` as `revision` (required) in the same way, its `409` typed `urn:hypatia:access-changed`; the revision also moves when the key itself adds a database to its lists. The bulk metadata write (`POST /api/v1/assets/metadata`) has no revision: it adds and removes classifications and sets the origin, which merge instead of replacing.
 - **Nothing to lose** — a decision that a result does not need a classification (`/api/v1/lineage/exemptions`) is created and deleted, never replaced: two people who create one at once are serialised by the result's row lock and the second gets `409` (a unique index behind it), and the second of two deletes gets `404`. Clearing one that says nothing is the exception: it is domain-guarded, below.
 - **Serialized by a lock** — schema imports hold the database's row `FOR UPDATE` and metadata and link writers hold it `FOR SHARE`, so an import never meets a half-made edit (`.claude/docs/persistence.md`); one import per database runs at a time (`409`).
 - **Accepted last-write-wins** — the other full-replace writes: link update, saved-query PUT (creator only), classification PUT and owner PUT (ADMIN only), database PUT (ADMIN only), user PUT and the per-user features PUT (ADMIN only, wholesale replace by design). The writers are few and scoped. Two admins editing the same registry entry at once can overwrite each other: a deliberate trade-off at this scale.
