@@ -637,8 +637,8 @@ class McpSuggestionToolsTest {
                         assertEquals(0, outcome.int("pending"))
                         assertEquals(ids, outcome.notWaiting(), "each id once, in the order sent")
                         assertEquals(
-                            "Taken back: 0. Left as they were: 4; they are not waiting suggestions of yours. " +
-                                "Your suggestions still waiting for a person: 0.",
+                            "Taken back: 0. Left as they were: 4; they are not waiting suggestions of yours, or are about a " +
+                                "database this key does not see. Your suggestions still waiting for a person: 0.",
                             outcome.text("message"),
                         )
                         assertNotNull(

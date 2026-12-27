@@ -322,9 +322,10 @@ private fun Server.addWithdrawSuggestions(context: McpToolContext, catalog: KeyC
         "a call. A suggestion taken back is deleted: no person sees it any more and nothing in the catalog changes. Use it for " +
         "something you suggested by mistake. To correct a suggestion, send the right value with annotate_assets or add_links " +
         "instead: that replaces the waiting one. Do not take a suggestion back in order to send the same again. The answer has " +
-        "withdrawn (how many went), notWaiting (the ids left as they were: not yours, decided or closed by now, or never there; it " +
-        "is not said which), pending and limit. What a person rejected stays rejected and cannot be taken back. A trusted key has " +
-        "no suggestions: what it enters applies at once.",
+        "withdrawn (how many went), notWaiting (the ids left as they were: not yours, decided or closed by now, about a database " +
+        "this key does not see, or never there; it is not said which), pending (those about such a database count too) and " +
+        "limit. What a person rejected stays rejected and cannot be taken back. A trusted key makes " +
+        "no suggestions, what it enters applies at once, but can take back what it made while it was a write key.",
     inputSchema = objectSchema(
         mapOf(
             "ids" to arrayProp(
@@ -368,7 +369,8 @@ private fun Withdrawal.message(): String {
     val left = if (notWaiting.isEmpty()) {
         ""
     } else {
-        " Left as they were: ${notWaiting.size}; they are not waiting suggestions of yours."
+        " Left as they were: ${notWaiting.size}; they are not waiting suggestions of yours, " +
+            "or are about a database this key does not see."
     }
     return "Taken back: $withdrawn.$left Your suggestions still waiting for a person: $pending."
 }

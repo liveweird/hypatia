@@ -161,6 +161,7 @@ class SuggestionDecisionTest {
         clientId,
         SuggestionFilter(status = status),
         PageRequest(1, 100, listOf(SortField("id", descending = false))),
+        Reach.EVERYTHING,
     ).items
 
     private suspend fun execute(sql: String) = suspendTransaction(sharedDatabaseForTests()) { SqlText(sql).execute() }
@@ -1035,7 +1036,7 @@ class SuggestionDecisionTest {
                         person.reopened(id)
 
                         assertEquals(2, shop.admin.waiting(email))
-                        assertEquals(1, TestSuggestions.service.withdraw(key.clientId, listOf(id)).withdrawn)
+                        assertEquals(1, TestSuggestions.service.withdraw(key.clientId, listOf(id), Reach.EVERYTHING).withdrawn)
                         // Taken back, so the rejection went with the row: the same content is a new waiting one.
                         assertEquals(1, key.suggest(SuggestedDescription(email, "Mine")).suggested)
                         assertTrue(key.ids().single() != id)

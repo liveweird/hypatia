@@ -3,6 +3,7 @@ package ch.nokillswit.suggestions
 import ch.nokillswit.catalog.GraphLevel
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.MAX_GRAPH_NODES
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.int
@@ -55,7 +56,7 @@ internal fun SuggestedGraphLinksRequest.distinctNodeIds(): List<UInt> {
 /**
  * The lines the waiting link suggestions make between [nodeIds] at [level], as the graph rolls up the confirmed links: a schema stands
  * for its tables' and columns' links, a table for its columns', and inside one node there is nothing to draw. Waiting is the list's
- * own notion (`SuggestionFilter().conditions()`, which the counts use too): no DELETED asset, no damaged database or row.
+ * own notion (`SuggestionFilter().conditions(Reach.EVERYTHING)`, which the counts use too): no DELETED asset, no damaged database or row.
  */
 internal suspend fun suggestedGraphLinks(
     level: GraphLevel,
@@ -63,7 +64,7 @@ internal suspend fun suggestedGraphLinks(
     limit: Int = MAX_SUGGESTED_GRAPH_LINES,
 ): SuggestedGraphLinks {
     noticeDamagedSuggestions()
-    val waiting = SuggestionFilter(link = SuggestedLinkScope()).conditions().joined(" AND ")
+    val waiting = SuggestionFilter(link = SuggestedLinkScope()).conditions(Reach.EVERYTHING).joined(" AND ")
     val ends = SqlText(
         "SELECT ${liftedEnds(level, "a")} AS s, ${liftedEnds(level, "ta")} AS t, sg.link_kind AS kind, sg.action AS action " +
             "FROM assets a $SUGGESTION_JOINS WHERE ",

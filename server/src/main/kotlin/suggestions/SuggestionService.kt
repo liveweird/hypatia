@@ -27,11 +27,11 @@ class SuggestionService(private val database: R2dbcDatabase, private val maxPend
         suspendTransaction(database) { storeSuggestions(clientId, suggestedBy, facts, maxPending, reach) }
 
     /**
-     * Deletes the waiting suggestions of the key [clientId] among [ids]; every other id is left and never an error
-     * (`SuggestionTakeBack.kt` says what "its own" is and which locks are taken).
+     * Deletes the waiting suggestions of the key [clientId] among [ids] that [reach] sees; every other id is left and never an
+     * error (`SuggestionTakeBack.kt` says what "its own" is and which locks are taken).
      */
-    suspend fun withdraw(clientId: UInt, ids: List<UInt>): Withdrawal =
-        suspendTransaction(database) { withdrawSuggestions(clientId, ids, maxPending) }
+    suspend fun withdraw(clientId: UInt, ids: List<UInt>, reach: Reach): Withdrawal =
+        suspendTransaction(database) { withdrawSuggestions(clientId, ids, reach, maxPending) }
 
     /**
      * Rejects the pending suggestions among [ids] as the person [actingUserId], with one optional [reason] (one line). A service
@@ -87,21 +87,22 @@ class SuggestionService(private val database: R2dbcDatabase, private val maxPend
     /**
      * One page of the suggestions of the key [clientId] and of NOBODY else's, as that key reads them (`OwnSuggestion`): the key comes
      * from the authenticated principal and replaces any key [filter] carries, so no argument of a caller can widen it. A person
-     * who decided is not in the answer, and neither is another key.
+     * who decided is not in the answer, neither is another key, and neither is a suggestion that names an asset [reach] does not see.
      */
-    suspend fun listOwn(clientId: UInt, filter: SuggestionFilter, paging: PageRequest): PageResponse<OwnSuggestion> =
+    suspend fun listOwn(clientId: UInt, filter: SuggestionFilter, paging: PageRequest, reach: Reach): PageResponse<OwnSuggestion> =
         suspendTransaction(database, readOnly = true) {
-            val (rows, total) = listedPage(filter.copy(clientId = clientId), paging)
+            val (rows, total) = listedPage(filter.copy(clientId = clientId), paging, reach)
             paging.toPage(rows.map { it.toOwn() }, total)
         }
 
     /**
      * What the key [clientId] may know of the pending suggestions about [assetId] and the links from or to it: its own newest
-     * [limit] and their number, and the number only of the pending ones of other keys. One statement when it has none of its own.
+     * [limit] and their number, and the number only of the pending ones of other keys; both of those only that [reach] sees. One
+     * statement when it has none of its own.
      */
-    suspend fun aboutAsset(clientId: UInt, assetId: UInt, limit: Int): SuggestionsAbout =
+    suspend fun aboutAsset(clientId: UInt, assetId: UInt, limit: Int, reach: Reach): SuggestionsAbout =
         suspendTransaction(database, readOnly = true) {
-            val found = pendingAbout(clientId, assetId, limit)
+            val found = pendingAbout(clientId, assetId, limit, reach)
             // A row an approval or a rejection took from PENDING since the count is no longer one that waits; the cut is the limit's.
             val waiting = found.own.filter { it.response.status == SuggestionStatus.PENDING }
             SuggestionsAbout(waiting.map { it.toOwn() }, found.ownTotal > limit, found.ofOthers)

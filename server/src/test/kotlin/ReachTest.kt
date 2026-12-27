@@ -23,6 +23,10 @@ import ch.nokillswit.catalog.soundDatabase
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.joined
 import ch.nokillswit.infra.db.long
+import ch.nokillswit.suggestions.SuggestionFilter
+import ch.nokillswit.suggestions.conditions
+import ch.nokillswit.suggestions.soundSuggestion
+import ch.nokillswit.suggestions.waitingNamed
 import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -166,6 +170,23 @@ class ReachTest {
                     """ WHERE a.id = m.id) x
                WHERE x.nth <= 20 ORDER BY x.place, x.nth""",
                 duplicates.membersStatement("[]", null, null, reach).toString(),
+            )
+        }
+    }
+
+    @Test
+    fun `without a chosen list to see, the statements over suggestions are word for word those without a reach`() {
+        val base = "(a.state <> 'DELETED') AND (${inSoundDatabase("a")} AND ${soundSuggestion("sg")})"
+        for (reach in listOf(Reach.EVERYTHING, Reach.of(seesAll = true, changesAll = false, listed = mapOf(1u to true)))) {
+            fun filtered(filter: SuggestionFilter) = filter.conditions(reach).joined(" AND ").toString()
+            assertEquals("$base AND (sg.status = ?)", filtered(SuggestionFilter()))
+            assertEquals(
+                "$base AND (sg.status = ?) AND ((sg.asset_id = ? OR sg.target_id = ?)) AND (sg.client_id = ?)",
+                filtered(SuggestionFilter(assetId = 1u, clientId = 2u)),
+            )
+            assertEquals(
+                "SELECT id, asset_id, target_id FROM suggestions WHERE status = 'PENDING' AND client_id = ? AND id = ANY(?)",
+                waitingNamed(1u, listOf(2u), reach).toString(),
             )
         }
     }

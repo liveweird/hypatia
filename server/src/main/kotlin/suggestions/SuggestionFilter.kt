@@ -1,5 +1,6 @@
 package ch.nokillswit.suggestions
 
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.inSoundDatabase
 import ch.nokillswit.catalog.optionalId
 import ch.nokillswit.catalog.searchText
@@ -64,11 +65,14 @@ fun Parameters.suggestionFilter(): SuggestionFilter {
 /**
  * The filter as conditions over the joins of `SUGGESTION_JOINS`: `sg` the suggestion, `a` its asset, `ta` the other end, `c` the
  * classification. The text searched is the asset's name and the suggested text; LIKE wildcards in it are escaped
- * (`SqlText.containsNormalized`).
+ * (`SqlText.containsNormalized`). A suggestion exists for [reach] only when it sees every asset the suggestion names: its own and,
+ * for a link to add or to remove, the other end. A person sees everything, and nothing is then added to the text.
  */
-internal fun SuggestionFilter.conditions(): List<SqlText> = buildList {
+internal fun SuggestionFilter.conditions(reach: Reach): List<SqlText> = buildList {
     add(SqlText("a.state <> 'DELETED'"))
     add(SqlText("${inSoundDatabase("a")} AND ${soundSuggestion("sg")}"))
+    reach.seen("a.database_id")?.let { add(it) }
+    reach.seen("ta.database_id")?.let { add(SqlText("sg.kind <> 'LINK' OR ").add(it)) }
     add(SqlText("sg.status = ").bind(status.name))
     kind?.let { add(SqlText("sg.kind = ").bind(it.name)) }
     condition?.let { add(SqlText("($SUGGESTION_CONDITION) = ").bind(it.name)) }

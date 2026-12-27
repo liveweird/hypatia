@@ -9,8 +9,11 @@ import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.KeyKind
 import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.LinkList
+import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkService
+import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.connectors.KeySnapshot
 import ch.nokillswit.connectors.SchemaSnapshot
@@ -19,8 +22,16 @@ import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.integration.KeyAccess
+import ch.nokillswit.suggestions.SuggestedDescription
+import ch.nokillswit.suggestions.SuggestedLink
+import ch.nokillswit.suggestions.SuggestedLinkRemoval
+import ch.nokillswit.suggestions.SuggestionPage
+import ch.nokillswit.suggestions.SuggestionRejectRequest
+import ch.nokillswit.suggestions.SuggestionResponse
 import io.ktor.client.HttpClient
+import io.ktor.client.call.body
 import io.ktor.client.request.delete
+import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.ApplicationTestBuilder
@@ -177,6 +188,97 @@ class McpReachTest {
         link(LinkKind.DUPLICATES, id, other)
     }
 
+    // --- What waits for a person ------------------------------------------------------------------------------------------------
+
+    /**
+     * Suggests, as [agent]'s key and whatever it reaches (as a key may have done before it was limited), links across the boundary
+     * both ways, to add and to remove, a description of a hidden column, and two suggestions that name seen assets only. The
+     * [words] of those across carry the canary.
+     */
+    private suspend fun Boundary.suggest(agent: McpAgent) {
+        val words = "$canary suggested"
+        val hiddenTable = "$schema.$table"
+        val id = asset("$hiddenTable.$column").id
+        val typed = asset("$hiddenTable.$canary-typed").id
+        fun link(source: UInt, target: UInt, note: String) = SuggestedLink(LinkRequest(LinkKind.DERIVED_FROM, source, target, note = note))
+        val name = asset("public.customers.name").id
+        val facts = listOf(
+            link(asset("public.orders.id").id, id, words),
+            link(typed, name, words),
+            SuggestedLinkRemoval(linkId("public.orders.total", LinkKind.REFERENCES)),
+            SuggestedLinkRemoval(linkId("public.customers.id", LinkKind.REFERENCES)),
+            SuggestedDescription(id, words),
+            SuggestedDescription(asset("public.customers.email").id, "a seen suggestion"),
+            link(name, asset("late.notes.body").id, "a seen suggested note"),
+        )
+        assertEquals(facts.size, TestSuggestions.service.suggest(agent.clientId, agent.serviceUserId, facts, Reach.EVERYTHING).suggested)
+    }
+
+    /** The one link of [kind] that a person entered at the asset [path]. */
+    private suspend fun Boundary.linkId(path: String, kind: LinkKind): UInt =
+        admin.get("/api/v1/assets/${asset(path).id}/links").body<LinkList>().items
+            .single { it.kind == kind && it.provenance == LinkProvenance.USER }.id
+
+    private suspend fun Boundary.waitingOf(agent: McpAgent): List<SuggestionResponse> =
+        admin.get("/api/v1/suggestions?clientId=${agent.clientId}&pageSize=100").body<SuggestionPage>().items
+
+    /** A person rejects, with a reason, a link across the boundary and one between seen assets that each of [agents] suggested. */
+    private suspend fun Boundary.reject(vararg agents: McpAgent, transformation: LinkTransformation? = null) {
+        val from = asset("public.orders.customer_id").id
+        val other = asset("$schema.$table.$canary-other").id
+        for ((target, reason) in listOf(other to "$canary reason", asset("late.notes.body").id to "a seen reason")) {
+            // Every key suggests before any is decided: what a person rejected is not stored again.
+            for (agent in agents) {
+                val fact = SuggestedLink(LinkRequest(LinkKind.DERIVED_FROM, from, target, transformation))
+                val stored = TestSuggestions.service.suggest(agent.clientId, agent.serviceUserId, listOf(fact), Reach.EVERYTHING)
+                assertEquals(1, stored.suggested)
+            }
+            val ids = agents.flatMap { waitingOf(it) }.filter { it.asset.id == from }.map { it.id }
+            val response = admin.postJson("/api/v1/suggestions/reject", SuggestionRejectRequest(ids, reason))
+            assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+        }
+    }
+
+    @Test
+    fun `the numbers of what waits are those of the suggestions that name seen assets only`() = testApplication {
+        enabled()
+        val b = boundary()
+        withMcpAgent(IntegrationScope.WRITE) { other ->
+            b.suggest(other)
+            withMcpAgent(IntegrationScope.WRITE) { whole ->
+                withMcpAgent(b.seesOnly(IntegrationScope.WRITE)) { limited ->
+                    for (agent in listOf(whole, limited)) b.suggest(agent)
+                    b.reject(whole, limited)
+
+                    suspend fun McpAgent.total(status: String) = call("list_suggestions", mcpArgs("status" to status)).int("total")
+                    assertEquals(listOf(7, 2), listOf(whole.total("PENDING"), whole.total("REJECTED")))
+                    assertEquals(listOf(2, 1), listOf(limited.total("PENDING"), limited.total("REJECTED")))
+
+                    /** Its own waiting suggestions about the asset at [path] and the number of the other keys', absent as 0. */
+                    suspend fun McpAgent.about(path: String): Pair<Int, Int> {
+                        val data = call("get_asset", mcpArgs("path" to "${b.seen.name}.$path")).data
+                        val others = data["suggestionsOfOthers"]?.jsonPrimitive?.content?.toInt() ?: 0
+                        return (data["suggestions"]?.jsonArray?.size ?: 0) to others
+                    }
+                    // Of the others: `other` and the second probing key.
+                    val expected = mapOf(
+                        "public.orders.id" to ((1 to 2) to (0 to 0)),
+                        "public.orders.total" to ((1 to 2) to (0 to 0)),
+                        "public.customers.id" to ((1 to 2) to (0 to 0)),
+                        "public.customers.name" to ((2 to 4) to (1 to 2)),
+                        "public.customers.email" to ((1 to 2) to (1 to 2)),
+                        "late.notes.body" to ((1 to 2) to (1 to 2)),
+                        "public.orders.customer_id" to ((0 to 0) to (0 to 0)),
+                    )
+                    for ((path, numbers) in expected) {
+                        assertEquals(numbers.first, whole.about(path), "everything: $path")
+                        assertEquals(numbers.second, limited.about(path), "limited: $path")
+                    }
+                }
+            }
+        }
+    }
+
     // --- The sweep -------------------------------------------------------------------------------------------------------------
 
     /** The calls of one tool that could tell of the hidden database, as whole answers. */
@@ -197,6 +299,15 @@ class McpReachTest {
         "list_duplicate_candidates" to { agent, b ->
             val calls = listOf(mcpArgs("pageSize" to 100), mcpArgs("q" to b.canary))
             calls.map { agent.answer("list_duplicate_candidates", it) }
+        },
+        "list_suggestions" to { agent, b ->
+            listOf("PENDING", "APPROVED", "REJECTED").map {
+                agent.answer("list_suggestions", mcpArgs("status" to it, "pageSize" to 100))
+            } + agent.answer("list_suggestions", mcpArgs("within" to b.seen.name, "pageSize" to 100))
+        },
+        // Every waiting id of the key, those about the hidden database among them.
+        "withdraw_suggestions" to { agent, b ->
+            listOf(agent.answer("withdraw_suggestions", mcpArgs("ids" to b.waitingOf(agent).map { it.id.toInt() })))
         },
     )
 
@@ -228,13 +339,21 @@ class McpReachTest {
     fun `no answer of a limited tool says anything of a database the key does not see`() = testApplication {
         enabled()
         val b = boundary()
-        // The fixture can be seen: a key without a reach is told the canary by every case that could tell it.
+        // The fixture can be seen: a key without a reach is told the canary by every case that could tell it. A withdrawal answers
+        // with ids and numbers only, so no canary can show what it leaves (`McpSuggestionReadTest` does).
         withMcpAgent(IntegrationScope.WRITE) { agent ->
+            b.suggest(agent)
+            b.reject(agent)
             for ((tool, case) in cases - TELL_NOTHING) {
                 assertTrue(case(agent, b).any { b.canary in it }, "$tool never shows the hidden database, even to who sees it")
             }
         }
         withMcpAgent(b.seesOnly(IntegrationScope.WRITE)) { agent ->
+            // Another key's wait beside its own.
+            withMcpAgent(IntegrationScope.WRITE) { other -> b.suggest(other) }
+            b.suggest(agent)
+            // Another content than what was rejected above, which would not be stored again.
+            b.reject(agent, transformation = LinkTransformation.AGGREGATED)
             for ((tool, case) in cases) {
                 // A search for the canary itself echoes nothing of the request, so nothing is left out of the check.
                 assertNoCanary(b, tool, case(agent, b))
@@ -561,19 +680,15 @@ class McpReachTest {
     }
 
     private companion object {
-        /** The cases whose answers hold nothing of the hidden database for any key: no vocabulary of its own, only counts (each has a test of its numbers). */
-        val TELL_NOTHING = setOf("describe_query_language", "annotate_assets", "list_classifications", "list_owners")
+        /** The cases whose answers hold nothing of the hidden database for any key: only counts and ids, tested elsewhere, or no name. */
+        val TELL_NOTHING =
+            setOf("describe_query_language", "annotate_assets", "list_classifications", "list_owners", "withdraw_suggestions")
 
-        /**
-         * These still answer from, or write to, the whole catalog; each step that limits one takes it from here. `get_asset` is not
-         * among them, but the suggestions it shows are not limited yet either.
-         */
+        /** These still answer from, or write to, the whole catalog; each step that limits one takes it from here. */
         val NOT_YET_LIMITED = setOf(
             "run_query",
-            "list_suggestions",
             "add_links",
             "remove_link",
-            "withdraw_suggestions",
             "import_schema",
         )
     }

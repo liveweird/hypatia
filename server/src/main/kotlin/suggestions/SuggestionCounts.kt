@@ -1,6 +1,7 @@
 package ch.nokillswit.suggestions
 
 import ch.nokillswit.catalog.AssetKind
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.int
@@ -43,7 +44,7 @@ fun List<String>.toCountedIds(): List<UInt> {
  * any other filter.
  */
 private fun waitingEnds(kinds: Set<AssetKind>): SqlText {
-    val base = SuggestionFilter().conditions().joined(" AND ")
+    val base = SuggestionFilter().conditions(Reach.EVERYTHING).joined(" AND ")
     val from = " FROM assets a JOIN suggestions sg ON sg.asset_id = a.id WHERE "
     val branches = buildList {
         if (AssetKind.TABLE in kinds) add("SELECT COALESCE(a.table_id, a.id) AS end_id, 'TABLE' AS end_kind$from")

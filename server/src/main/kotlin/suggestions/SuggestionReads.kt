@@ -9,6 +9,7 @@ import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.OwnerRef
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.assetRefs
 import ch.nokillswit.catalog.inSoundDatabase
 import ch.nokillswit.catalog.page
@@ -198,22 +199,25 @@ private fun orderBy(sort: List<SortField>): String = sort.joinToString(", ") { f
 
 /** One page of the suggestions matching [filter], and how many match. */
 internal suspend fun suggestionPage(filter: SuggestionFilter, paging: PageRequest): Pair<List<SuggestionResponse>, Long> {
-    val (rows, total) = listedPage(filter, paging)
+    val (rows, total) = listedPage(filter, paging, Reach.EVERYTHING)
     return rows.map { it.response } to total
 }
 
-/** [suggestionPage] with each row's stored subject beside it, for what words the fact itself (`OwnSuggestion.fact`). */
-internal suspend fun listedPage(filter: SuggestionFilter, paging: PageRequest): Pair<List<ListedSuggestion>, Long> {
+/**
+ * As [suggestionPage], of those only that [reach] sees, with each row's stored subject beside it, for what words the fact itself
+ * (`OwnSuggestion.fact`).
+ */
+internal suspend fun listedPage(filter: SuggestionFilter, paging: PageRequest, reach: Reach): Pair<List<ListedSuggestion>, Long> {
     noticeDamagedSuggestions()
-    val total = SqlText("SELECT count(*) FROM assets a $SUGGESTION_JOINS WHERE ").add(filter.where()).long()
-    return if (total == 0L) emptyList<ListedSuggestion>() to 0L else listedRows(filter, paging) to total
+    val total = SqlText("SELECT count(*) FROM assets a $SUGGESTION_JOINS WHERE ").add(filter.where(reach)).long()
+    return if (total == 0L) emptyList<ListedSuggestion>() to 0L else listedRows(filter, paging, reach) to total
 }
 
-private fun SuggestionFilter.where() = conditions().joined(" AND ")
+private fun SuggestionFilter.where(reach: Reach) = conditions(reach).joined(" AND ")
 
 /** The rows of one page, found by their ids and read with everything a response needs, without counting what matches. */
-private suspend fun listedRows(filter: SuggestionFilter, paging: PageRequest): List<ListedSuggestion> {
-    val ids = SqlText("SELECT sg.id FROM $ASSET_WITH_PARENTS $SUGGESTION_JOINS WHERE ").add(filter.where())
+private suspend fun listedRows(filter: SuggestionFilter, paging: PageRequest, reach: Reach): List<ListedSuggestion> {
+    val ids = SqlText("SELECT sg.id FROM $ASSET_WITH_PARENTS $SUGGESTION_JOINS WHERE ").add(filter.where(reach))
         .sql(" ORDER BY ${orderBy(paging.sort)}").page(paging).rows { it.id("id") }
     return listed(ids)
 }
@@ -221,20 +225,21 @@ private suspend fun listedRows(filter: SuggestionFilter, paging: PageRequest): L
 /**
  * What a key may know of the pending suggestions about one asset or a link from or to it: how many of its OWN and of OTHER keys'
  * wait (two counts in one statement, judged as the list judges them), and its own newest [limit]. Of the others' only the count is
- * ever read out of the table. The counts are the whole of the pending ones, not of what [own] holds.
+ * ever read out of the table. The counts are the whole of the pending ones the key's [Reach] sees, not of what [own] holds.
  */
 internal class PendingAbout(val own: List<ListedSuggestion>, val ownTotal: Long, val ofOthers: Long)
 
-internal suspend fun pendingAbout(clientId: UInt, assetId: UInt, limit: Int): PendingAbout {
+internal suspend fun pendingAbout(clientId: UInt, assetId: UInt, limit: Int, reach: Reach): PendingAbout {
     noticeDamagedSuggestions()
     val filter = SuggestionFilter(assetId = assetId)
     val counts = SqlText("SELECT count(*) FILTER (WHERE sg.client_id = ").bind(clientId)
         .sql(") AS own, count(*) FILTER (WHERE sg.client_id <> ").bind(clientId)
-        .sql(") AS others FROM assets a $SUGGESTION_JOINS WHERE ").add(filter.where()).rows { it.long("own") to it.long("others") }.single()
+        .sql(") AS others FROM assets a $SUGGESTION_JOINS WHERE ").add(filter.where(reach))
+        .rows { it.long("own") to it.long("others") }.single()
     val (own, others) = counts
     if (own == 0L) return PendingAbout(emptyList(), 0L, others)
     val newestFirst = PageRequest(1, limit, listOf(SortField("id", descending = true)))
-    return PendingAbout(listedRows(filter.copy(clientId = clientId), newestFirst), own, others)
+    return PendingAbout(listedRows(filter.copy(clientId = clientId), newestFirst, reach), own, others)
 }
 
 /** A suggestion as the list answers, with its stored `subject` (which `SuggestionResponse` does not carry) beside it. */

@@ -141,11 +141,11 @@ internal class KeyCatalog private constructor(
         services.suggestionService.suggest(principal.clientId, principal.accountId(), facts, reach)
 
     suspend fun mySuggestions(filter: SuggestionFilter, paging: PageRequest) =
-        services.suggestionService.listOwn(principal.clientId, filter, paging)
+        services.suggestionService.listOwn(principal.clientId, filter, paging, reach)
 
     /** This key's waiting ones about the asset and its links, at most [limit], and the number only of other keys'. */
     suspend fun mySuggestionsAbout(assetId: UInt, limit: Int) =
-        services.suggestionService.aboutAsset(principal.clientId, assetId, limit)
+        services.suggestionService.aboutAsset(principal.clientId, assetId, limit, reach)
 
-    suspend fun withdrawSuggestions(ids: List<UInt>) = services.suggestionService.withdraw(principal.clientId, ids)
+    suspend fun withdrawSuggestions(ids: List<UInt>) = services.suggestionService.withdraw(principal.clientId, ids, reach)
 }

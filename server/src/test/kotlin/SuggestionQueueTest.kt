@@ -5,6 +5,8 @@ import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.DatabaseResponse
+import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
@@ -16,6 +18,7 @@ import ch.nokillswit.suggestions.SuggestOutcome
 import ch.nokillswit.suggestions.SuggestedClassification
 import ch.nokillswit.suggestions.SuggestedDescription
 import ch.nokillswit.suggestions.SuggestedFact
+import ch.nokillswit.suggestions.SuggestedLink
 import ch.nokillswit.suggestions.SuggestedOrigin
 import ch.nokillswit.suggestions.SuggestedOriginNote
 import ch.nokillswit.suggestions.SuggestionAction
@@ -707,7 +710,9 @@ class SuggestionQueueTest {
                 val holder = holdLocks("SELECT pg_advisory_xact_lock(hashtext('hypatia.suggestions'), ${key.clientId})")
                 try {
                     coroutineScope {
-                        val withdrawal = async(Dispatchers.IO) { TestSuggestions.service.withdraw(key.clientId, listOf(id)) }
+                        val withdrawal = async(Dispatchers.IO) {
+                            TestSuggestions.service.withdraw(key.clientId, listOf(id), Reach.EVERYTHING)
+                        }
                         try {
                             awaitBlockedBy(holder.pid)
                             // A decision takes no advisory lock, so it does not wait.
@@ -741,7 +746,9 @@ class SuggestionQueueTest {
                 val holder = holdLocks("SELECT id FROM suggestions WHERE id = $id FOR UPDATE")
                 try {
                     coroutineScope {
-                        val withdrawal = async(Dispatchers.IO) { TestSuggestions.service.withdraw(key.clientId, listOf(id)) }
+                        val withdrawal = async(Dispatchers.IO) {
+                            TestSuggestions.service.withdraw(key.clientId, listOf(id), Reach.EVERYTHING)
+                        }
                         try {
                             awaitBlockedBy(holder.pid)
                             withContext(Dispatchers.IO) {
@@ -780,7 +787,9 @@ class SuggestionQueueTest {
                 val holder = holdLocks("SELECT id FROM databases WHERE id = ${shop.database.id} FOR UPDATE")
                 try {
                     coroutineScope {
-                        val withdrawal = async(Dispatchers.IO) { TestSuggestions.service.withdraw(key.clientId, listOf(id)) }
+                        val withdrawal = async(Dispatchers.IO) {
+                            TestSuggestions.service.withdraw(key.clientId, listOf(id), Reach.EVERYTHING)
+                        }
                         try {
                             awaitBlockedBy(holder.pid)
                         } finally {
@@ -803,13 +812,49 @@ class SuggestionQueueTest {
                 val email = shop.column("customers.email")
                 TestSuggestions.service.suggest(key, SuggestedDescription(email, "Closed meanwhile"))
                 val id = rows(key).single().id
-                val done = whileDeleting(shop) { TestSuggestions.service.withdraw(key.clientId, listOf(id)) }
+                val done = whileDeleting(shop) { TestSuggestions.service.withdraw(key.clientId, listOf(id), Reach.EVERYTHING) }
                 assertEquals(0, done.withdrawn)
                 assertEquals(listOf(id), done.notWaiting)
                 assertEquals("OBSOLETE", rows(key).single().status)
             }
         }
     }
+
+    @Test
+    fun `a withdrawal by a key with a reach takes no lock of a suggestion it does not see, nor of the database it names`() =
+        testApplication {
+            shop { shop ->
+                key { key ->
+                    val hidden = shop.admin.shopDatabase()
+                    val email = shop.column("customers.email")
+                    val outside = shop.admin.assetAt(hidden.id, "${hidden.name}.public.customers.email").id
+                    TestSuggestions.service.suggest(
+                        key,
+                        SuggestedDescription(email, "Taken back"),
+                        SuggestedLink(LinkRequest(LinkKind.DERIVED_FROM, email, outside)),
+                    )
+                    val (seenRow, hiddenRow) = rows(key).partition { it.kind == SuggestionKind.DESCRIPTION }
+                    val seenId = seenRow.single().id
+                    val hiddenId = hiddenRow.single().id
+                    val reach = Reach.of(seesAll = false, changesAll = true, listed = mapOf(shop.database.id to false))
+                    val holder = holdLocks(
+                        "SELECT id FROM databases WHERE id = ${hidden.id} FOR UPDATE",
+                        "SELECT id FROM suggestions WHERE id = $hiddenId FOR UPDATE",
+                    )
+                    try {
+                        val done = withTimeout(15_000) {
+                            TestSuggestions.service.withdraw(key.clientId, listOf(hiddenId, seenId), reach)
+                        }
+                        assertEquals(listOf(seenId), done.deleted)
+                        assertEquals(listOf(hiddenId), done.notWaiting)
+                        assertEquals(1, done.pending)
+                    } finally {
+                        holder.release()
+                    }
+                    assertEquals(listOf(hiddenId to "PENDING"), rows(key).map { it.id to it.status })
+                }
+            }
+        }
 
     /**
      * Runs [call] while the real delete of the shop's database is in the middle of its work, so that the call reads what was

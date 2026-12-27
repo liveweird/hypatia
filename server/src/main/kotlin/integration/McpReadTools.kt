@@ -338,13 +338,15 @@ private const val SUGGESTION_CONDITIONS =
 
 /** What `get_asset` says of a key's own suggestions: apart from the confirmed fields, and only a count of the others'. */
 private const val SUGGESTIONS_ABOUT_HELP = "suggestions: your own waiting ones about it or its links (at most $MAX_LISTED_SUGGESTIONS; " +
-    "list_suggestions has all), not part of the confirmed fields. suggestionsOfOthers: how many other keys' wait. Absent means none."
+    "list_suggestions has all), not part of the confirmed fields. suggestionsOfOthers: how many other keys' wait. " +
+    "Absent means none this key can see."
 
 private fun Server.addListSuggestions(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "list_suggestions",
     description = "List YOUR OWN suggestions, the ones you made with annotate_assets, add_links and remove_link: waiting (PENDING, the " +
-        "default) or decided by a person (APPROVED, REJECTED), newest first. You never see another key's. Only a write key has " +
-        "suggestions: a read key suggests nothing, and what a trusted key enters applies at once, so for those the list is empty. " +
+        "default) or decided by a person (APPROVED, REJECTED), newest first. You never see another key's. Only a write key makes " +
+        "suggestions: a read key makes none, and what a trusted key enters applies at once; a key that was a write key before " +
+        "still lists what it made then. Nothing is listed that names a database this key does not see. " +
         "These are suggestions, not facts of the catalog, and not part of the confirmed fields get_asset and search_assets show. " +
         "Each item has id, status, path (where the asset is now), fact (as in refused: description, origin, originNote, " +
         "classification:<key>, owner, link:<KIND>:<path of the other end> or unlink:<link id>), action (SET, CLEAR, ADD or REMOVE) " +

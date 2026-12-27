@@ -2,6 +2,7 @@ package ch.nokillswit.suggestions
 
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.TypedConflictException
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.inSoundDatabase
 import ch.nokillswit.catalog.shareDatabasesOf
 import ch.nokillswit.infra.db.SqlText
@@ -19,18 +20,31 @@ data class Withdrawal(val deleted: List<UInt>, val notWaiting: List<UInt>, val p
 /**
  * Deletes those of [ids] that are suggestions of the key [clientId] still waiting, and nothing else: another key's, a decided one, a
  * closed, replaced or unknown id is left and told alike in [Withdrawal.notWaiting], so nothing can be probed. A rejected row is never
- * reached, so what a person said no to stays refused. Locks, in the order of `storeSuggestions`: the databases of every asset the
- * key's rows name (both ends of a link) `FOR SHARE`, the key's advisory lock, then the rows `FOR UPDATE` in id order. A row is
- * locked only by a transaction that shares every database it names, so only the ids of the first read are locked, never the caller's.
- * A call that names no waiting row of the key takes no lock.
+ * reached, so what a person said no to stays refused. A row that names an asset [reach] does not see is, for the key, an unknown
+ * id: it is told as one and stays waiting; [Withdrawal.pending] counts it like every row of the key. What may be changed plays no
+ * part. Locks, in the order of `storeSuggestions`: the databases of every asset the key's rows name (both ends of a link)
+ * `FOR SHARE`, the key's advisory lock, then the rows `FOR UPDATE` in id order. A row is locked only by a transaction that shares
+ * every database it names, so only the ids of the first read are locked, never the caller's. A call that names no waiting row of
+ * the key takes no lock.
  */
-internal suspend fun withdrawSuggestions(clientId: UInt, ids: List<UInt>, maxPending: Int): Withdrawal {
+internal suspend fun withdrawSuggestions(clientId: UInt, ids: List<UInt>, reach: Reach, maxPending: Int): Withdrawal {
     val wanted = ids.distinct()
     // What a row names never changes, so the read that says which databases to lock needs no lock of its own.
-    val named = SqlText("SELECT id, asset_id, target_id FROM suggestions WHERE status = 'PENDING' AND client_id = ").bind(clientId)
-        .sql(" AND id = ").bindAnyId(wanted).rows { Triple(it.id("id"), it.id("asset_id"), it.idOrNull("target_id")) }
+    val named = waitingNamed(clientId, wanted, reach).rows { Triple(it.id("id"), it.id("asset_id"), it.idOrNull("target_id")) }
     val deleted = if (named.isEmpty()) emptySet() else deleteWaiting(clientId, named)
     return Withdrawal(deleted.toList(), wanted.filterNot { it in deleted }, pendingCount(clientId), maxPending)
+}
+
+/**
+ * The statement of the first read: which of [ids] are waiting rows of the key, with the assets each names, of those only that
+ * [reach] sees all the assets of.
+ */
+internal fun waitingNamed(clientId: UInt, ids: List<UInt>, reach: Reach): SqlText {
+    val statement = SqlText("SELECT id, asset_id, target_id FROM suggestions WHERE status = 'PENDING' AND client_id = ").bind(clientId)
+        .sql(" AND id = ").bindAnyId(ids)
+    reach.seenAsset("suggestions.asset_id")?.let { statement.sql(" AND ").add(it) }
+    reach.seenAsset("suggestions.target_id")?.let { statement.sql(" AND (suggestions.kind <> 'LINK' OR ").add(it).sql(")") }
+    return statement
 }
 
 /** Locks and deletes the rows of [named] (id, asset, the other end of a link) that are still waiting, and says which went. */

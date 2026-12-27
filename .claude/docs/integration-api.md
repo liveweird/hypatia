@@ -94,6 +94,14 @@ application reaches everything.
   other databases did not exist: a group with one seen column is none, and a link to a column that is not seen, or a way through one,
   makes no seen column linked.
 - `describe_query_language` says nothing of any database: it is one text for every key.
+- **The key's own suggestions** (`list_suggestions`; `suggestions`, `suggestionsTruncated` and `suggestionsOfOthers` of `get_asset`;
+  `withdraw_suggestions`): a suggestion exists for a key only when the key sees every asset it names, its asset and, for a link to add
+  or to remove, the other end too. Any other is in no item, `total` or count, in any status, the count of other keys' included, and
+  `withdraw_suggestions` lists its id in `notWaiting` as it lists one that was never there, leaving it waiting (what the key may change
+  plays no part). People see and decide it as ever, and nothing is deleted or closed because a reach changed, so it is back when the
+  key sees the database again. A decided link into a database that has left the catalog is gone too for a key with a chosen list,
+  with the path it remembered; a key that sees everything still reads it. `pending`, wherever it is told, counts every waiting row of
+  the key against the 2,000, hidden ones too, so it can be above the `total` of `list_suggestions`.
 
 **What keeps to what a key changes** (`Reach.requireChange`, asked by the tool and again by the write under its lock on the database):
 - `annotate_assets`: a `trusted` key's edit and a `write` key's suggestion alike. One asset that is seen and not changeable refuses the
@@ -104,8 +112,7 @@ application reaches everything.
 **What time may still tell**: how long `search_assets` or `list_duplicate_candidates` takes may vary with what a database the key
 does not see holds, for their words (`q`) may be matched against every name before the reach filters what was found.
 
-**What does not keep to it yet**, so a key with chosen databases still learns of the others there: `run_query`; a key's own
-suggestions (`list_suggestions`, `suggestions` and `suggestionsOfOthers` of `get_asset`, `withdraw_suggestions`); `remove_link`,
+**What does not keep to it yet**, so a key with chosen databases still learns of the others there: `run_query`; `remove_link`,
 which takes a link id; and `import_schema`, which finds no database it does not see but does not add one it creates to the key's
 lists. What a key may **change** is not judged yet by `add_links`, `remove_link` and `import_schema`: through them it writes to
 whatever it sees.
@@ -129,7 +136,7 @@ Paths name an asset from its database down (`shop.sales.customers.email`; a name
 | `run_query` | read | a read-only graph query over the metadata, paged; it may ask for the references to Toadie in effect (`toadieSameAs`, `toadieUsedBy`), which no tool shows or writes |
 | `describe_query_language` | read | the labels, properties, relationships, syntax and examples `run_query` accepts (the classification keys are in it, the keys of the owners are not: `list_owners` has them) |
 | `list_duplicate_candidates` | read | groups of same-named, same-typed columns, as long as one of them is not linked to another |
-| `list_suggestions` | read | the key's OWN suggestions, waiting (default), approved or rejected, newest first, paged; `within` narrows by place. Empty for a `read` or `trusted` key |
+| `list_suggestions` | read | the key's OWN suggestions, waiting (default), approved or rejected, newest first, paged; `within` narrows by place. A `read` or `trusted` key makes none, so it lists only what it made while it was a `write` key |
 | `annotate_assets` | write | set description, origin, classifications and (of a database, schema or table) the owner of up to 100 assets; all or none. A `write` key suggests, a `trusted` key applies |
 | `add_links` | write | record up to 100 links between tables or columns; all or none. Suggests or applies as `annotate_assets` |
 | `remove_link` | write | remove a link a person or agent added; a link the database declares is `CONFLICT`. Suggests the removal or applies it |
@@ -156,8 +163,8 @@ retry: unconfirmed is not failed. Both answers carry `mode`.
   its revisions changes, and nothing waiting is visible to `get_asset` or any other read tool.
 - **`withdraw_suggestions(ids)`** (`ids`: 1 to 100 suggestion ids) answers `{withdrawn, notWaiting, pending, limit, message}`, with no
   `mode`: `withdrawn` counts the rows deleted, `notWaiting` lists, once each and in the order sent, the ids left as they were (not a waiting
-  suggestion of this key; which way is not said), `pending` is what the key has waiting afterwards. A `trusted` key has no suggestions, so it
-  gets `withdrawn: 0`. The audit event is `suggestion.withdrawn`, only when a row went.
+  suggestion of this key; which way is not said), `pending` is what the key has waiting afterwards. A `trusted` key makes no suggestions, so
+  it can take back only what it made while it was a `write` key. The audit event is `suggestion.withdrawn`, only when a row went.
 - **`import_schema` brings less for a `write` key** (`ImportContent.STRUCTURE`, see "Scopes"). Beside the usual answer it has
   `leftOut: {comments, derivedFrom}` (zeros for a `trusted` key) and, when either is above 0, a `message` that says the structure was
   imported (not in a preview, which changes nothing), that what is left out needs a person's approval, and where to suggest it
@@ -206,9 +213,9 @@ waits and what a person decided (`suggestions/SuggestionModel.kt` `OwnSuggestion
 - **`list_suggestions(status, within, page, pageSize)`**, for every scope. `status` is `PENDING` (default), `APPROVED` or `REJECTED`
   (`OBSOLETE`, a suggestion closed because its database was deleted, is never listed, nor is any suggestion of a deleted database);
   there are no withdrawn rows: a withdrawal (`withdraw_suggestions`, or the catalog coming to say the same) deletes the row. A rejected suggestion that a person reopened is `PENDING` again under its id, with no `reason` or `decidedAt`. `within` is a database, schema, table or column (a link counts where it
-  starts, also for a column: one that ends there is not found). Newest first by id, which is stable. Only a `write` key has any: a `read` key
-  suggests nothing and a `trusted` key's entries apply at once, so theirs is empty, and a key does not see what an earlier key
-  suggested (a rotation starts empty).
+  starts, also for a column: one that ends there is not found). Newest first by id, which is stable. Only a `write` key makes any: a `read`
+  key makes none and a `trusted` key's entries apply at once. A key whose scope was changed keeps what it made while it was a `write`
+  key (a `read` key lists it and cannot withdraw it), and no key sees what an earlier key suggested (a rotation starts empty).
 - **An item** has `id`, `status`, `path` (where the asset is now), `fact` (the stored subject in the agent's words, `factName`: `description`,
   `origin`, `originNote`, `owner`, `classification:<key>`, `link:<KIND>:<path of the other end>`, `unlink:<link id>`; the same strings as `refused`),
   `action` (`SET`, `CLEAR`, `ADD`, `REMOVE`), the value it suggested (`text`, `origin`, `owner` (its key), `transformation`; what is null is left out), and

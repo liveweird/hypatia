@@ -4,9 +4,13 @@ import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DataOrigin
+import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.LinkResponse
 import ch.nokillswit.catalog.Reach
+import ch.nokillswit.integration.AccessOutcome
 import ch.nokillswit.integration.IntegrationScope
+import ch.nokillswit.integration.KeyAccess
 import ch.nokillswit.suggestions.SuggestedClassification
 import ch.nokillswit.suggestions.SuggestionCondition
 import ch.nokillswit.suggestions.SuggestionApproveOneRequest
@@ -581,6 +585,266 @@ class McpSuggestionReadTest {
                     assertFalse(words in seen.data.toString())
                 }
             }
+        }
+    }
+
+    // --- What a key reaches ----------------------------------------------------------------------------------------------------
+
+    /** What [seeing] leaves a `write` key: those databases, and nothing it may change, which no suggestion read asks about. */
+    private fun only(vararg seeing: DatabaseResponse) =
+        KeyAccess(IntegrationScope.WRITE, seesAll = false, seeing.map { it.id }, changesAll = false, emptyList())
+
+    /** A change made by an administrator; the key has it at its next request. */
+    private suspend fun McpAgent.reaches(access: KeyAccess, revision: Long) =
+        assertEquals(AccessOutcome.CHANGED, TestIntegrationClients.service.setAccess(clientId, access, revision).outcome)
+
+    private suspend fun McpAgent.withdraw(ids: List<UInt>): McpOutcome =
+        call("withdraw_suggestions", args("ids" to ids.map { it.toInt() })).also { assertFalse(it.isError, it.message) }
+
+    private suspend fun McpAgent.remove(link: LinkResponse) =
+        call("remove_link", args("linkId" to link.id.toInt())).also { assertFalse(it.isError, it.message) }
+
+    private fun McpOutcome.facts(): List<String> = items.map { it.str("fact")!! }.sorted()
+
+    private fun McpOutcome.suggested(): List<String> =
+        data["suggestions"]?.jsonArray?.map { it.jsonObject.str("fact")!! }.orEmpty().sorted()
+
+    private fun McpOutcome.ofOthers(): Int? = data["suggestionsOfOthers"]?.jsonPrimitive?.content?.toInt()
+
+    private fun McpOutcome.notWaiting(): List<Long> = data["notWaiting"]!!.jsonArray.map { it.jsonPrimitive.long }
+
+    @Test
+    fun `what names a database the key does not see is in no item, total or count, and is back when the key sees it again`() =
+        testApplication {
+            enabled()
+            val admin = catalogAdmin()
+            val seen = admin.shopDatabase()
+            val hidden = admin.shopDatabase()
+            suspend fun of(db: DatabaseResponse, path: String) = admin.assetAt(db.id, "${db.name}.public.$path")
+            val total = of(seen, "orders.total")
+            val view = of(seen, "order_totals.total")
+            val email = of(seen, "customers.email")
+            val hiddenTotal = of(hidden, "orders.total")
+            val hiddenView = of(hidden, "order_totals.total")
+            val hiddenEmail = of(hidden, "customers.email")
+            val outwards = admin.addLink(LinkKind.DERIVED_FROM, total.id, hiddenEmail.id)
+            val inwards = admin.addLink(LinkKind.DERIVED_FROM, of(hidden, "customers.id").id, total.id)
+            writer { agent ->
+                writer { other ->
+                    agent.describe(total, "Mine, seen")
+                    agent.link("DERIVED_FROM", view.path, total.path)
+                    agent.link("DERIVED_FROM", total.path, hiddenTotal.path)
+                    agent.link("DERIVED_FROM", hiddenView.path, total.path)
+                    agent.remove(outwards)
+                    agent.remove(inwards)
+                    agent.describe(hiddenTotal, "Mine, hidden")
+                    agent.describe(email, "Rejected, seen")
+                    agent.link("DERIVED_FROM", email.path, hiddenEmail.path)
+                    agent.describe(hiddenEmail, "Approved, hidden")
+                    val rows = admin.suggestionsOf(agent.clientId)
+                    val refused = rows.filter { it.text == "Rejected, seen" || it.asset.id == email.id && it.kind == SuggestionKind.LINK }
+                    assertEquals(2, refused.size)
+                    admin.reject(refused.map { it.id }, "A reason")
+                    admin.approve(rows.filter { it.text == "Approved, hidden" }.map { it.id })
+                    other.describe(total, "Theirs, seen")
+                    other.link("DERIVED_FROM", total.path, hiddenTotal.path)
+                    other.link("DERIVED_FROM", hiddenView.path, total.path)
+                    other.describe(hiddenTotal, "Theirs, hidden")
+
+                    val link = "link:DERIVED_FROM:${total.path}"
+                    val seenFacts = listOf("description", link).sorted()
+                    val everyFact = (
+                        seenFacts + "description" + "link:DERIVED_FROM:${hiddenTotal.path}" + link +
+                            "unlink:${outwards.id}" + "unlink:${inwards.id}"
+                        ).sorted()
+                    suspend fun totals() = allStatuses.map { agent.listed("status" to it).int("total") }
+                    assertEquals(listOf(7, 1, 2), totals())
+                    val whole = agent.asset(total.path)
+                    assertEquals(6, whole.suggested().size)
+                    assertEquals(3, whole.ofOthers())
+                    val persons = admin.suggestionsOf(agent.clientId)
+
+                    agent.reaches(only(seen), revision = 0)
+
+                    assertEquals(listOf(2, 0, 1), totals(), "waiting, approved, rejected")
+                    assertEquals(seenFacts, agent.listed().facts())
+                    assertEquals("description", agent.listed("status" to "REJECTED").items.single().str("fact"))
+                    val second = agent.listed("pageSize" to 1, "page" to 2)
+                    assertEquals(listOf(2, 1), listOf(second.int("total"), second.items.size))
+                    assertEquals(0, agent.listed("pageSize" to 1, "page" to 3).items.size)
+                    assertEquals(2, agent.listed("within" to seen.name).int("total"))
+                    agent.call("list_suggestions", args("within" to hidden.name)).assertFailed("NOT_FOUND", "No asset at ${hidden.name}")
+                    val limited = agent.asset(total.path)
+                    assertEquals(seenFacts, limited.suggested())
+                    assertEquals(1, limited.ofOthers(), "only the one that names nothing hidden is counted")
+                    assertNull(limited.data["suggestionsTruncated"])
+                    assertEquals(emptyList(), agent.asset(email.path).suggested(), "a rejected link into it waits no more")
+                    for (answer in allStatuses.map { agent.listed("status" to it) } + limited + agent.asset(email.path)) {
+                        assertFalse(hidden.name in answer.data.toString(), answer.data.toString())
+                    }
+                    assertEquals(persons, admin.suggestionsOf(agent.clientId), "people see them all as before: nothing was closed")
+
+                    agent.reaches(only(), revision = 1)
+                    assertEquals(listOf(0, 0, 0), totals(), "a list that was emptied is none, never all")
+
+                    agent.reaches(KeyAccess.toEverything(IntegrationScope.WRITE), revision = 2)
+                    assertEquals(listOf(7, 1, 2), totals(), "nothing was deleted: it is all back")
+                    assertEquals(everyFact, agent.listed().facts())
+                    assertEquals(whole.suggested(), agent.asset(total.path).suggested())
+                    assertEquals(3, agent.asset(total.path).ofOthers())
+                }
+            }
+        }
+
+    @Test
+    fun `a decided link into a database that left the catalog is gone for a key with a chosen list, with the path it remembered`() =
+        testApplication {
+            enabled()
+            val admin = catalogAdmin()
+            val seen = admin.shopDatabase()
+            val hidden = admin.shopDatabase()
+            suspend fun of(db: DatabaseResponse, path: String) = admin.assetAt(db.id, "${db.name}.public.$path")
+            val total = of(seen, "orders.total")
+            val email = of(seen, "customers.email")
+            val outsideTotal = of(hidden, "orders.total")
+            val outsideEmail = of(hidden, "customers.email")
+            writer { agent ->
+                agent.link("DERIVED_FROM", total.path, outsideTotal.path)
+                agent.link("DERIVED_FROM", email.path, outsideEmail.path)
+                val rows = admin.suggestionsOf(agent.clientId).associateBy { it.asset.id }
+                agent.reaches(only(seen), revision = 0)
+                admin.approve(listOf(rows.getValue(total.id).id))
+                admin.reject(listOf(rows.getValue(email.id).id), "A reason")
+                assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/databases/${hidden.id}").status)
+
+                // The positive control: people still have both, each with where its other end was.
+                suspend fun remembered(status: SuggestionStatus) =
+                    admin.suggestionsOf(agent.clientId, status).map { it.suggestedTargetPath }
+                assertEquals(listOf(outsideTotal.path), remembered(SuggestionStatus.APPROVED))
+                assertEquals(listOf(outsideEmail.path), remembered(SuggestionStatus.REJECTED))
+
+                for (status in allStatuses) {
+                    val listed = agent.listed("status" to status)
+                    assertEquals(0, listed.int("total"), status)
+                    assertFalse(hidden.name in listed.data.toString(), "$status: ${listed.data}")
+                }
+                for (asset in listOf(total, email)) {
+                    val answer = agent.asset(asset.path)
+                    assertEquals(emptyList(), answer.suggested())
+                    assertNull(answer.ofOthers())
+                    assertFalse(hidden.name in answer.data.toString(), answer.data.toString())
+                }
+
+                // It is the chosen list that hides them: a key that sees everything reads both, by the paths they remembered.
+                agent.reaches(KeyAccess.toEverything(IntegrationScope.WRITE), revision = 1)
+                assertEquals(listOf("link:DERIVED_FROM:${outsideTotal.path}"), agent.listed("status" to "APPROVED").facts())
+                assertEquals(listOf("link:DERIVED_FROM:${outsideEmail.path}"), agent.listed("status" to "REJECTED").facts())
+            }
+        }
+
+    @Test
+    fun `the cut of a key's own waiting suggestions about an asset is made among those it sees`() = testApplication {
+        enabled()
+        val admin = catalogAdmin()
+        val seen = admin.shopDatabase()
+        val hidden = admin.shopDatabase()
+        val total = admin.assetAt(seen.id, "${seen.name}.public.orders.total")
+        val outside = admin.assetAt(hidden.id, "${hidden.name}.public.orders.total")
+        writer { agent ->
+            withFillers(20) { classifications ->
+                val facts = classifications.map { SuggestedClassification(total.id, it, add = true) }
+                TestSuggestions.service.suggest(agent.clientId, agent.serviceUserId, facts, Reach.EVERYTHING)
+                agent.link("DERIVED_FROM", total.path, outside.path)
+                val whole = agent.asset(total.path)
+                assertEquals(20, whole.suggested().size)
+                assertEquals("true", whole.text("suggestionsTruncated"))
+
+                agent.reaches(only(seen), revision = 0)
+
+                val limited = agent.asset(total.path)
+                assertEquals(20, limited.suggested().size)
+                assertTrue(limited.suggested().all { it.startsWith("classification:") })
+                assertNull(limited.data["suggestionsTruncated"], "20 is not more than 20, and the hidden one is not counted")
+            }
+        }
+    }
+
+    @Test
+    fun `withdrawing an id about a database the key does not see is answered as an id that never was, and the row stays waiting`() =
+        testApplication {
+            enabled()
+            val admin = catalogAdmin()
+            val seen = admin.shopDatabase()
+            val hidden = admin.shopDatabase()
+            suspend fun of(db: DatabaseResponse, path: String) = admin.assetAt(db.id, "${db.name}.public.$path")
+            val total = of(seen, "orders.total")
+            val email = of(seen, "customers.email")
+            val outside = of(hidden, "orders.total")
+            val outwards = admin.addLink(LinkKind.DERIVED_FROM, total.id, of(hidden, "customers.email").id)
+            val inwards = admin.addLink(LinkKind.DERIVED_FROM, of(hidden, "customers.id").id, total.id)
+            writer { agent ->
+                agent.describe(total, "Seen")
+                agent.describe(outside, "Hidden")
+                agent.link("DERIVED_FROM", total.path, outside.path)
+                agent.link("DERIVED_FROM", of(hidden, "order_totals.total").path, total.path)
+                agent.remove(outwards)
+                agent.remove(inwards)
+                val rows = admin.suggestionsOf(agent.clientId)
+                assertEquals(6, rows.size)
+                val seenId = rows.single { it.text == "Seen" }.id
+                val hiddenIds = rows.map { it.id } - seenId
+                val never = 2_000_000_000u
+                // It may see the seen database and change nothing: a withdrawal asks only what it sees.
+                agent.reaches(only(seen), revision = 0)
+
+                withAuditCapture { capture ->
+                    fun withdrawals() = capture.events.filter {
+                        it.message == "suggestion.withdrawn" && it.hasKeyValue("clientId", agent.clientId.toLong())
+                    }
+                    val unknown = agent.withdraw(listOf(never))
+                    assertEquals(listOf(never.toLong()), unknown.notWaiting())
+                    assertEquals(6, unknown.int("pending"), "the hidden ones still count against the key's cap")
+                    for (id in hiddenIds) {
+                        val answer = agent.withdraw(listOf(id))
+                        assertEquals(listOf(id.toLong()), answer.notWaiting())
+                        assertEquals(unknown.data - "notWaiting", answer.data - "notWaiting", "told as one that never was")
+                    }
+                    assertEquals(emptyList(), withdrawals())
+                    assertEquals(rows, admin.suggestionsOf(agent.clientId), "all of them still wait")
+
+                    val mixed = agent.withdraw(hiddenIds + seenId + never)
+                    assertEquals(1, mixed.int("withdrawn"))
+                    assertEquals((hiddenIds + never).map { it.toLong() }, mixed.notWaiting())
+                    assertEquals(5, mixed.int("pending"))
+                    assertTrue(withdrawals().single().hasKeyValue("suggestionIds", seenId.toString()))
+                    assertEquals(hiddenIds.toSet(), admin.suggestionsOf(agent.clientId).map { it.id }.toSet())
+                    assertEquals(0, agent.listed().int("total"))
+                }
+                // What a write tool tells counts every row too.
+                agent.reaches(KeyAccess(IntegrationScope.WRITE, seesAll = false, listOf(seen.id), changesAll = true, emptyList()), 1)
+                assertEquals(6, agent.describe(email, "One more").int("pending"))
+            }
+        }
+
+    @Test
+    fun `a key that is a write key no longer still lists what it made, and a trusted one can take it back`() = testApplication {
+        enabled()
+        val admin = catalogAdmin()
+        val db = admin.shopDatabase()
+        val email = admin.assetAt(db.id, "${db.name}.public.customers.email")
+        writer { agent ->
+            agent.describe(email, "Made as a write key")
+            val id = admin.suggestionsOf(agent.clientId).single().id
+
+            agent.reaches(KeyAccess.toEverything(IntegrationScope.READ), revision = 0)
+            assertEquals(1, agent.listed().int("total"))
+            assertEquals(listOf("description"), agent.asset(email.path).suggested())
+            agent.call("withdraw_suggestions", args("ids" to listOf(id.toInt()))).assertFailed("FORBIDDEN", "read scope")
+
+            agent.reaches(KeyAccess.toEverything(IntegrationScope.TRUSTED), revision = 1)
+            assertEquals(1, agent.listed().int("total"))
+            assertEquals(1, agent.withdraw(listOf(id)).int("withdrawn"))
+            assertEquals(0, agent.listed().int("total"))
         }
     }
 

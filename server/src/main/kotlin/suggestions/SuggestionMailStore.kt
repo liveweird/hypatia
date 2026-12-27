@@ -1,5 +1,6 @@
 package ch.nokillswit.suggestions
 
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.joined
@@ -66,7 +67,7 @@ internal open class SuggestionMailStore(private val database: R2dbcDatabase) {
         val unannounced = SqlText("sg.created_at > CASE WHEN u.suggestion_mail_told_until > ").bind(now + CLOCK_TOLERANCE_MILLIS)
             .sql(" THEN ").bind(now - 2 * MAIL_SETTLE_MILLIS).sql(" ELSE u.suggestion_mail_told_until END")
         val settled = SqlText("sg.created_at <= ").bind(now - MAIL_SETTLE_MILLIS)
-        val news = (listOf(unannounced, settled) + SuggestionFilter().conditions()).joined(" AND ")
+        val news = (listOf(unannounced, settled) + SuggestionFilter().conditions(Reach.EVERYTHING)).joined(" AND ")
         SqlText(
             """WITH due AS (
                  SELECT u.id, u.suggestion_mail_next_at AS previous_next_at, u.suggestion_mail_told_until AS previous_told_until
@@ -104,16 +105,16 @@ internal open class SuggestionMailStore(private val database: R2dbcDatabase) {
     }
 
     /**
-     * What waits now: the very number the list of suggestions shows (`SuggestionFilter().conditions()`, the list's own predicate), in
-     * total and in the [limit] databases with the most ([MAIL_DATABASES] in a mail; a test asks for more). Every pending suggestion
-     * counts, not only the news.
+     * What waits now: the very number the list of suggestions shows (`SuggestionFilter().conditions(Reach.EVERYTHING)`, the list's
+     * own predicate), in total and in the [limit] databases with the most ([MAIL_DATABASES] in a mail; a test asks for more).
+     * Every pending suggestion counts, not only the news.
      */
     open suspend fun waitingNow(limit: Int = MAIL_DATABASES): WaitingNow = suspendTransaction(database, readOnly = true) {
         noticeDamagedSuggestions()
         val rows = SqlText(
             """SELECT d.name AS name, count(*) AS waiting, CAST(sum(count(*)) OVER () AS bigint) AS total, count(*) OVER () AS databases
                  FROM assets a $SUGGESTION_JOINS JOIN databases d ON d.id = a.database_id WHERE """,
-        ).add(SuggestionFilter().conditions().joined(" AND "))
+        ).add(SuggestionFilter().conditions(Reach.EVERYTHING).joined(" AND "))
             .sql(" GROUP BY d.id, d.name ORDER BY waiting DESC, d.name, d.id LIMIT $limit")
             .rows { Triple(WaitingInDatabase(it.text("name"), it.long("waiting")), it.long("total"), it.long("databases")) }
         if (rows.isEmpty()) return@suspendTransaction WaitingNow(0, emptyList(), 0)
