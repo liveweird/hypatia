@@ -91,7 +91,7 @@ export default function ResultsBulkBar({
   const stale = markFailure !== null && refusedAsStale(markFailure.error);
   const markError = markFailure && {
     title: t("lineage.checks.bulk.markFailedTitle"),
-    message: `${markCause(markFailure, t)} ${t(stale ? "lineage.checks.bulk.readAgain" : "lineage.checks.bulk.stillSelected")}`,
+    message: `${markCause(markFailure, t)} ${t("lineage.checks.bulk.stillSelected")}`,
   };
   const stoppedMessage =
     stopped && `${decisionCause(stopped, t)} ${t("lineage.checks.bulk.stopped", { done: stopped.done, count: stopped.count })}`;

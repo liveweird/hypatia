@@ -308,8 +308,7 @@
       "decided": "Usunięte z wyników do sprawdzenia: {{count}}",
       "skipped": "Pozostawione bez zmian: {{count}}. Nie były już do sprawdzenia albo ktoś już o nich zdecydował.",
       "stopped": "Przerwano po {{done}} z {{count}}. Pozostałe wiersze są nadal zaznaczone.",
-      "readAgain": "Lista została wczytana ponownie, a pozostałe wiersze są nadal zaznaczone.",
-      "noAnswer": "Nie przyszła odpowiedź, więc nie wiadomo, czy ostatnia zmiana została zapisana. Lista została wczytana ponownie.",
+      "noAnswer": "Nie przyszła odpowiedź, więc nie wiadomo, czy ostatnia zmiana została zapisana.",
       "awayTitle": "Rozpoczęte wcześniej działanie nie powiodło się w całości",
       "awayStopped": "Przerwano po {{done}} z {{count}}.",
       "awayList": "Lista pokazuje, co jeszcze jest do sprawdzenia."

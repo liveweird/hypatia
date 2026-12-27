@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useIsMutating, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { bulkUpdateAssetMetadata } from "../api/assets";
-import { ApiError } from "../api/http";
+import { ApiError, ownsCurrentSession, sessionBoundary } from "../api/http";
 import { createLineageExemption } from "../api/lineageChecks";
 import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
 import { showSuccessToast } from "../utils/toast";
@@ -87,11 +87,12 @@ const noLongerSo = (error: unknown) => error instanceof ApiError && (error.statu
  * `added` counts the classifications put on a column: the answer counts the assets that changed, and does not say which, so the
  * columns that got one of two classifications cannot be told from those that got both.
  */
-async function markRows(rows: ReadonlyArray<PickedResult>) {
+async function markRows(rows: ReadonlyArray<PickedResult>, ours: () => boolean) {
   let added = 0;
   const marked: PickedResult[] = [];
   let failure: MarkFailure | null = null;
   for (const group of byClassification(rows)) {
+    if (!ours()) break;
     try {
       const answer = await bulkUpdateAssetMetadata({
         assetIds: [...new Set(group.map((row) => row.toId))],
@@ -111,11 +112,12 @@ async function markRows(rows: ReadonlyArray<PickedResult>) {
  * Says of every row that its result does not need the classification, with one reason: a request for each, in the order of the list,
  * each standing by itself. A row with nothing left to decide is counted and passed over; any other refusal or failure ends it.
  */
-async function decideRows(rows: ReadonlyArray<PickedResult>, note: string | null, onProgress: (done: number) => void) {
+async function decideRows(rows: ReadonlyArray<PickedResult>, note: string | null, ours: () => boolean, onProgress: (done: number) => void) {
   const handled = new Set<string>();
   let skipped = 0;
   let failure: DecisionStop | null = null;
   for (const { key, fromId, toId, classificationId } of rows) {
+    if (!ours()) break;
     try {
       await createLineageExemption({ fromId, toId, classificationId, note });
     } catch (error) {
@@ -134,8 +136,9 @@ async function decideRows(rows: ReadonlyArray<PickedResult>, note: string | null
 /**
  * Settling several rows at once, with the dialogs that ask first. One run at a time and one request after another; what is shown is
  * read again once, at the end of the run, as only a few reads of the list are answered at a time. A run is a mutation: it goes on
- * when the page is left, a page opened again waits for it, and what ended it with nobody there is kept for that page (`away`). A
- * dialog's target is how many rows it was opened for.
+ * when the page is left, a page opened again waits for it, and what ended it with nobody there is kept for that page (`away`). It
+ * does not go on when the person who confirmed it has signed out: the rest would be sent, and told, in the name of whoever signed in
+ * next. A dialog's target is how many rows it was opened for.
  */
 export function useResultsBulk() {
   const { t } = useTranslation();
@@ -156,8 +159,11 @@ export function useResultsBulk() {
     // Without a network it fails as any request does, rather than wait for one with the dialog open.
     networkMode: "always",
     mutationFn: async (asked: Run): Promise<RunReport> => {
+      const owner = sessionBoundary();
+      const ours = () => ownsCurrentSession(owner);
       if (asked.kind === "mark") {
-        const { added, settled, failure } = await markRows(asked.rows);
+        const { added, settled, failure } = await markRows(asked.rows, ours);
+        if (!ours()) return { kind: "mark", settled, skipped: 0, failure: null };
         await invalidateAfterAssetChange(queryClient);
         // A result that was marked already is a success too.
         if (added > 0 || failure === null) showSuccessToast(t("lineage.checks.bulk.added", { count: added }));
@@ -165,7 +171,8 @@ export function useResultsBulk() {
       }
       const count = asked.rows.length;
       setProgress({ done: 0, count });
-      const { decided, ...report } = await decideRows(asked.rows, asked.note, (done) => setProgress({ done, count }));
+      const { decided, ...report } = await decideRows(asked.rows, asked.note, ours, (done) => setProgress({ done, count }));
+      if (!ours()) return { kind: "decide", settled: report.settled, skipped: 0, failure: null };
       await invalidateAfterAssetChange(queryClient);
       if (decided > 0) showSuccessToast(t("lineage.checks.bulk.decided", { count: decided }));
       return { kind: "decide", ...report };

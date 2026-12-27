@@ -5,6 +5,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 import ResultsToCheck from "./ResultsToCheck";
 import type { LineageCheck } from "../api/lineageChecks";
+import { clearSession } from "../api/session";
 import { page, ref } from "../test/assetFixtures";
 import { classificationRef, database } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
@@ -1216,7 +1217,7 @@ describe("Results to check, several rows at once", () => {
     [
       "request without an answer",
       () => Promise.reject(new TypeError("Failed to fetch")),
-      "No answer came, so it is not known whether the last change was saved. The list was read again. The rows that were not marked",
+      "No answer came, so it is not known whether the last change was saved. The rows that were not marked",
     ],
   ])("after a %s it can be tried again, and only what is still selected is sent", async (_name, failed, said) => {
     const user = userEvent.setup();
@@ -1406,7 +1407,7 @@ describe("Results to check, several results that do not need it", () => {
     const dialog = await askWhy(user);
     await user.click(save(dialog));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "No answer came, so it is not known whether the last change was saved. The list was read again. Stopped after 0 of 2.",
+      "No answer came, so it is not known whether the last change was saved. Stopped after 0 of 2.",
     );
     expect(listCalls(fetchMock)).toHaveLength(reads + 1);
     // What the list shows no longer is not selected any more.
@@ -1470,6 +1471,44 @@ describe("Results to check, several results that do not need it", () => {
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(rows()).toHaveLength(1));
     expect(bar()).toHaveTextContent("1 selected");
+  });
+
+  test("it does so also where reading the list again fails, so that the row is not marked with the others", async () => {
+    const user = userEvent.setup();
+    const backend = server();
+    let saved = false;
+    const exemptIt = (url: string, init?: RequestInit) => {
+      saved = true;
+      return backend.exemptIt(url, init);
+    };
+    setup(backend, [
+      { match: "/api/v1/lineage/checks", respond: (url: string) => (saved ? jsonResponse(500, {}) : backend.list(url)) },
+      { method: "POST", match: "/api/v1/lineage/exemptions", respond: exemptIt },
+    ]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(tickPage());
+    await user.click(lacksButton(TO_A, FROM_A));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bar()).toHaveTextContent("1 selected"));
+    expect(rows()).toHaveLength(2);
+  });
+
+  test("a run stops when the person who confirmed it has signed out, and says nothing to the next one", async () => {
+    const user = userEvent.setup();
+    const answer = held();
+    const fetchMock = setup(server(), [{ method: "POST", match: "/api/v1/lineage/exemptions", respond: () => answer.promise }]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(tickPage());
+    const dialog = await askWhy(user);
+    await user.click(save(dialog));
+    await waitFor(() => expect(decisions(fetchMock)).toHaveLength(1));
+    clearSession();
+    await act(async () => answer.release(201));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(decisions(fetchMock)).toHaveLength(1);
+    expect(showSuccessToast).not.toHaveBeenCalled();
   });
 });
 

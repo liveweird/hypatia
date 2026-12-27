@@ -306,8 +306,7 @@
       "decided": "Taken off the results to check: {{count}}",
       "skipped": "Left as they are: {{count}}. They were no longer to check, or somebody had decided already.",
       "stopped": "Stopped after {{done}} of {{count}}. The rest is still selected.",
-      "readAgain": "The list was read again and the rest is still selected.",
-      "noAnswer": "No answer came, so it is not known whether the last change was saved. The list was read again.",
+      "noAnswer": "No answer came, so it is not known whether the last change was saved.",
       "awayTitle": "The run you left did not go through in full",
       "awayStopped": "Stopped after {{done}} of {{count}}.",
       "awayList": "The list shows what is still to check."

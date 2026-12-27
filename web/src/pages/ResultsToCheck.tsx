@@ -319,7 +319,12 @@ export default function ResultsToCheck() {
   const rows = useRowFocus(list);
 
   const save = useCreateLineageExemption(
-    (asked) => settle(rowKey(`${asked.fromId}:${asked.toId}`, asked.classificationId)),
+    (asked) => {
+      const saved = rowKey(`${asked.fromId}:${asked.toId}`, asked.classificationId);
+      settle(saved);
+      // At once, and not only when the list no longer has it: reading it again may fail, and the row would be marked with the others.
+      selection.untick((key) => key === saved);
+    },
     (failed) => {
       if (dialog.target) report(dialog.target.check, "exempt", failed);
     },
