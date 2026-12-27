@@ -24,6 +24,7 @@ import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.toPage
+import ch.nokillswit.integration.removeKeyReachOfDatabase
 import ch.nokillswit.suggestions.closeSuggestionsOfDatabase
 import ch.nokillswit.sync.SyncRunResponse
 import ch.nokillswit.sync.latestRuns
@@ -348,6 +349,7 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         removeLinksOfDatabase(id, actingUserId)
         removeToadieReferencesOfDatabase(id)
         removeLineageExemptionsOfDatabase(id)
+        removeKeyReachOfDatabase(id)
         // After removeLinksOfDatabase: its advisory lock is what serialises two deletes that name one cross-database suggestion row.
         closeSuggestionsOfDatabase(id, actingUserId)
         SqlText("UPDATE assets SET state = 'DELETED', state_changed_at = ").bind(System.currentTimeMillis())

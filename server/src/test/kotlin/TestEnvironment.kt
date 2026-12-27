@@ -284,6 +284,13 @@ private val sharedTestDatabase: R2dbcDatabase by lazy {
 /** The shared container database, for fixtures outside this file. */
 internal fun sharedDatabaseForTests(): R2dbcDatabase = sharedTestDatabase
 
+/** A key that reaches everything, for the tests that are not about what a key reaches. */
+internal suspend fun ch.nokillswit.integration.IntegrationClientService.create(
+    name: String,
+    createdBy: UInt,
+    scope: ch.nokillswit.integration.IntegrationScope = ch.nokillswit.integration.IntegrationScope.READ,
+) = create(name, createdBy, ch.nokillswit.integration.KeyAccess.toEverything(scope))
+
 object TestIntegrationClients {
     val service: ch.nokillswit.integration.IntegrationClientService by lazy {
         ch.nokillswit.integration.IntegrationClientService(sharedTestDatabase)

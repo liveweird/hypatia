@@ -1,0 +1,106 @@
+package ch.nokillswit.integration
+
+import ch.nokillswit.authz.ConflictException
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.insertRows
+import ch.nokillswit.integration.IntegrationClientService.IntegrationClientDatabases
+import ch.nokillswit.integration.IntegrationClientService.IntegrationClients
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.singleOrNull
+import kotlinx.coroutines.flow.toList
+import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.vendors.ForUpdateOption.PostgreSQL
+import org.jetbrains.exposed.v1.r2dbc.deleteWhere
+import org.jetbrains.exposed.v1.r2dbc.insert
+import org.jetbrains.exposed.v1.r2dbc.selectAll
+import org.jetbrains.exposed.v1.r2dbc.update
+
+/*
+ * The rows of `integration_client_databases` (V25), which only mean something beside the two modes of their client. Every function
+ * here runs in the CALLER's transaction. The lock order is databases, then the client's row, then its list rows
+ * (`.claude/docs/persistence.md` "Locks and cooperating writers").
+ */
+
+/**
+ * A client's row, locked against every other change of the client and against the sign-in of its key. `FOR NO KEY UPDATE`, since no
+ * key column ever changes: a suggestion of the key, whose foreign key holds the row `FOR KEY SHARE`, neither waits nor is waited for.
+ */
+internal suspend fun lockKeyClient(clientId: UInt): ResultRow? = IntegrationClients.selectAll()
+    .where { IntegrationClients.id eq clientId }
+    .forUpdate(PostgreSQL.ForNoKeyUpdate())
+    .singleOrNull()
+
+/** The databases listed for a client, each with whether it may be changed. */
+internal suspend fun keyReachRows(clientId: UInt): Map<UInt, Boolean> = IntegrationClientDatabases.selectAll()
+    .where { IntegrationClientDatabases.clientId eq clientId }
+    .map { it[IntegrationClientDatabases.databaseId].value to it[IntegrationClientDatabases.mayChange] }
+    .toList()
+    .toMap()
+
+/**
+ * Stores the lists of [access] for a client that has no rows; the modes are the caller's to store. "May change" is stored only
+ * under a chosen list of changes, and under "sees all" only what may be changed has a row at all.
+ */
+internal suspend fun insertKeyReachRows(clientId: UInt, access: KeyAccess) {
+    val changeable = access.changesDatabaseIds.toSet()
+    val listed = if (access.seesAll) access.changesDatabaseIds else access.seesDatabaseIds
+    IntegrationClientDatabases.insertRows(listed) { databaseId ->
+        this[IntegrationClientDatabases.clientId] = clientId
+        this[IntegrationClientDatabases.databaseId] = databaseId
+        this[IntegrationClientDatabases.mayChange] = !access.changesAll && databaseId in changeable
+    }
+}
+
+/** Takes every row of a client's lists away. */
+internal suspend fun deleteKeyReachRows(clientId: UInt) {
+    IntegrationClientDatabases.deleteWhere { IntegrationClientDatabases.clientId eq clientId }
+}
+
+/**
+ * Those of [databaseIds] that are in the catalog, their rows shared FOR SHARE in id order: none of them can leave it before the
+ * transaction ends.
+ */
+internal suspend fun shareCatalogedDatabases(databaseIds: Collection<UInt>): Set<UInt> =
+    SqlText("SELECT id FROM databases WHERE NOT marked_as_deleted AND id = ").bindAnyId(databaseIds).sql(" ORDER BY id FOR SHARE")
+        .rows { it.id("id") }.toSet()
+
+/**
+ * Takes a database that leaves the catalog off every key's list, under the lock of the database. No client row is taken and no
+ * mode changes: a chosen list that loses its last database stays chosen and reaches nothing.
+ */
+internal suspend fun removeKeyReachOfDatabase(databaseId: UInt) {
+    IntegrationClientDatabases.deleteWhere { IntegrationClientDatabases.databaseId eq databaseId }
+}
+
+/** Which of a key's chosen lists a database was added to. */
+data class JoinedLists(val sees: Boolean, val changes: Boolean)
+
+/**
+ * Adds a database that a key has just made to the lists of the key that are chosen ones, in the transaction that made the
+ * database, so that a key never makes one it cannot see. The modes are read under the client's row lock, never taken from what
+ * the request authenticated with: an administrator may have changed them since. A list that is already full is a `409`, which
+ * takes the whole transaction, the database included, back.
+ */
+internal suspend fun joinNewDatabaseToKey(clientId: UInt, databaseId: UInt): JoinedLists {
+    val client = checkNotNull(lockKeyClient(clientId)) { "integration client $clientId must exist" }
+    val joined = JoinedLists(sees = !client[IntegrationClients.seesAll], changes = !client[IntegrationClients.changesAll])
+    if (!joined.sees && !joined.changes) return joined
+    val listed = keyReachRows(clientId)
+    val seenFull = joined.sees && listed.size >= MAX_KEY_DATABASES
+    val changedFull = joined.changes && listed.values.count { it } >= MAX_KEY_DATABASES
+    if (seenFull || changedFull) {
+        throw ConflictException("The key's list of databases is full: it names at most $MAX_KEY_DATABASES")
+    }
+    IntegrationClientDatabases.insert {
+        it[IntegrationClientDatabases.clientId] = clientId
+        it[IntegrationClientDatabases.databaseId] = databaseId
+        it[mayChange] = joined.changes
+    }
+    // An administrator's form that was read before this would take the database off again: it is told to read anew.
+    IntegrationClients.update({ IntegrationClients.id eq clientId }) {
+        it[accessRevision] = client[accessRevision] + 1
+    }
+    return joined
+}

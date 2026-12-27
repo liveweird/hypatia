@@ -54,7 +54,7 @@ fun Application.configureIntegrationClientRoutes() {
                 val request = call.receive<IntegrationClientRequest>()
                     .let { it.copy(name = sanitizeSingleLine(it.name, "Client name")) }
                 validateIntegrationClientName(request.name)
-                val created = clientService.create(request.name, caller.userId, request.scope)
+                val created = clientService.create(request.name, caller.userId, KeyAccess.toEverything(request.scope))
                 val client = checkNotNull(clientService.read(created.id)) { "just-created client ${created.id} must exist" }
                 audit(
                     "integration_client.created",

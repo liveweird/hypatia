@@ -2,6 +2,7 @@ package ch.nokillswit.integration
 
 import ch.nokillswit.catalog.Databases
 import ch.nokillswit.catalog.Reach
+import ch.nokillswit.infra.db.lockingTransaction
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.applyPaging
 import ch.nokillswit.infra.paging.toPage
@@ -10,6 +11,7 @@ import ch.nokillswit.users.SERVICE_ACCOUNT_EMAIL_DOMAIN
 import ch.nokillswit.users.UserService
 import ch.nokillswit.users.discardedServiceAccountPasswordHash
 import ch.nokillswit.users.insertServiceAccountInTransaction
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.util.AttributeKey
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -57,6 +59,20 @@ enum class RevokeOutcome { REVOKED, NOT_FOUND, ALREADY_REVOKED }
  *  second read. */
 data class RevokeResult(val outcome: RevokeOutcome, val serviceUserId: UInt?)
 
+enum class AccessOutcome { CHANGED, UNCHANGED, NOT_FOUND, REVOKED, STALE_REVISION, UNKNOWN_DATABASE }
+
+/**
+ * [IntegrationClientService.setAccess]'s result. [before] and [after] are there when it is [AccessOutcome.CHANGED] or
+ * [AccessOutcome.UNCHANGED], so the route can audit the change without a second read; [unknownDatabaseIds] names the databases of
+ * [AccessOutcome.UNKNOWN_DATABASE].
+ */
+data class AccessChange(
+    val outcome: AccessOutcome,
+    val before: KeyAccess? = null,
+    val after: KeyAccess? = null,
+    val unknownDatabaseIds: List<UInt> = emptyList(),
+)
+
 /** SHA-256 hex digest — the at-rest form of every API key. No bcrypt work factor needed:
  *  keys contain 256 bits of server-generated randomness, not human-chosen secrets. */
 internal fun apiKeyHash(rawKey: String): String =
@@ -67,8 +83,8 @@ internal fun apiKeyHash(rawKey: String): String =
 /**
  * Admin-managed technical identities for the MCP endpoint.
  * A client holds exactly one immutable key: create → shown once, revoke → terminal
- * (`revoked_at` is the removal — no update/delete). The paginated
- * registry retains revoked rows for administrators to inspect.
+ * (`revoked_at` is the removal — no delete). What the key may do, its scope and lists, can be changed ([setAccess]); its name and
+ * secret cannot. The paginated registry retains revoked rows for administrators to inspect.
  */
 class IntegrationClientService(val database: R2dbcDatabase) {
     object IntegrationClients : UIntIdTable("integration_clients") {
@@ -82,6 +98,7 @@ class IntegrationClientService(val database: R2dbcDatabase) {
         val serviceUserId = reference("service_user_id", UserService.Users).nullable()
         val seesAll = bool("sees_all").default(true)
         val changesAll = bool("changes_all").default(true)
+        val accessRevision = long("access_revision").default(0L)
     }
 
     /** The list of a key that does not reach everything; what a row means is told by the two modes of its client (V25). */
@@ -103,15 +120,18 @@ class IntegrationClientService(val database: R2dbcDatabase) {
      * `service_user_id` together, so neither `write` nor `trusted` ever exists without its service user (every client has one).
      * The discarded password is hashed BEFORE the transaction opens ([discardedServiceAccountPasswordHash]'s own contract),
      * so the CPU-bound hash never runs while this create holds a pooled connection.
+     *
+     * The databases [access] names are shared before the client's row is made, so none leaves the catalog between the check that
+     * it is there (a `400` otherwise) and its row in the list.
      */
-    suspend fun create(
-        name: String,
-        createdBy: UInt,
-        scope: IntegrationScope = IntegrationScope.READ,
-    ): IntegrationClientCreated {
+    suspend fun create(name: String, createdBy: UInt, access: KeyAccess): IntegrationClientCreated {
         validateIntegrationClientName(name)
+        val wanted = access.normalized()
+        wanted.requireValid()
         val serviceAccountPasswordHash = discardedServiceAccountPasswordHash()
         return suspendTransaction(database) {
+            val unknown = wanted.databaseIds() - shareCatalogedDatabases(wanted.databaseIds())
+            if (unknown.isNotEmpty()) throw BadRequestException("Unknown database: ${unknown.sorted().joinToString()}")
             val rawKey = generateApiKey()
             val record = IntegrationClients.insert {
                 it[IntegrationClients.name] = name
@@ -127,9 +147,12 @@ class IntegrationClientService(val database: R2dbcDatabase) {
                 passwordHash = serviceAccountPasswordHash,
             )
             IntegrationClients.update({ IntegrationClients.id eq clientId }) {
-                it[IntegrationClients.scope] = scope.name.lowercase()
+                it[IntegrationClients.scope] = wanted.scope.name.lowercase()
                 it[IntegrationClients.serviceUserId] = serviceUserId
+                it[seesAll] = wanted.seesAll
+                it[changesAll] = wanted.changesAll
             }
+            insertKeyReachRows(clientId, wanted)
             IntegrationClientCreated(id = clientId, apiKey = rawKey, serviceUserId = serviceUserId)
         }
     }
@@ -173,12 +196,58 @@ class IntegrationClientService(val database: R2dbcDatabase) {
         RevokeResult(RevokeOutcome.REVOKED, serviceUserId)
     }
 
-    /** The databases listed for a client, each with whether it may be changed. Runs in the caller's transaction. */
-    private suspend fun listOfClient(clientId: UInt): Map<UInt, Boolean> = IntegrationClientDatabases.selectAll()
-        .where { IntegrationClientDatabases.clientId eq clientId }
-        .map { it[IntegrationClientDatabases.databaseId].value to it[IntegrationClientDatabases.mayChange] }
-        .toList()
-        .toMap()
+    /**
+     * Replaces what a live key may do, its scope and both lists, if nobody changed them since [revision] was read. The key stays
+     * the same, and the change reaches it at its next request. An unchanged access writes nothing ([AccessOutcome.UNCHANGED]).
+     *
+     * The databases of the lists as they are AND as they will be are shared first, in id order, and only then is the client's row
+     * taken: so the row, and with it the key's sign-in, is never held while this waits for the delete of a database. The list is
+     * read for that without a lock. It can only have grown by the time the row is held if the revision moved too, and can only
+     * have shrunk by a database that left the catalog.
+     *
+     * The lists are judged (a `400`) after the client: a missing, revoked or stale one is told first.
+     */
+    suspend fun setAccess(id: UInt, access: KeyAccess, revision: Long): AccessChange {
+        val after = access.normalized()
+        return lockingTransaction(database) {
+            val cataloged = shareCatalogedDatabases(keyReachRows(id).keys + after.databaseIds())
+            val row = lockKeyClient(id)
+                ?: return@lockingTransaction AccessChange(AccessOutcome.NOT_FOUND)
+            if (row[IntegrationClients.revokedAt] != null) return@lockingTransaction AccessChange(AccessOutcome.REVOKED)
+            if (row[IntegrationClients.accessRevision] != revision) {
+                return@lockingTransaction AccessChange(AccessOutcome.STALE_REVISION)
+            }
+            after.requireValid()
+            val unknown = after.databaseIds() - cataloged
+            if (unknown.isNotEmpty()) {
+                return@lockingTransaction AccessChange(AccessOutcome.UNKNOWN_DATABASE, unknownDatabaseIds = unknown.sorted())
+            }
+            val before = storedAccess(row, keyReachRows(id))
+            if (before == after) return@lockingTransaction AccessChange(AccessOutcome.UNCHANGED, before, after)
+            deleteKeyReachRows(id)
+            insertKeyReachRows(id, after)
+            IntegrationClients.update({ IntegrationClients.id eq id }) {
+                it[scope] = after.scope.name.lowercase()
+                it[seesAll] = after.seesAll
+                it[changesAll] = after.changesAll
+                it[accessRevision] = revision + 1
+            }
+            AccessChange(AccessOutcome.CHANGED, before, after)
+        }
+    }
+
+    /** A client's row and its list rows as the access they give, [normalized]. */
+    private fun storedAccess(row: ResultRow, listed: Map<UInt, Boolean>): KeyAccess {
+        val seesAll = row[IntegrationClients.seesAll]
+        val changesAll = row[IntegrationClients.changesAll]
+        return KeyAccess(
+            scope = IntegrationScope.valueOf(row[IntegrationClients.scope].uppercase()),
+            seesAll = seesAll,
+            seesDatabaseIds = if (seesAll) emptyList() else listed.keys.toList(),
+            changesAll = changesAll,
+            changesDatabaseIds = if (changesAll) emptyList() else listed.filterValues { it }.keys.toList(),
+        ).normalized()
+    }
 
     /**
      * The bearer-provider lookup: non-revoked hash match → principal (stamping `last_used_at`), else null. The update comes FIRST:
@@ -203,7 +272,7 @@ class IntegrationClientService(val database: R2dbcDatabase) {
             scope = IntegrationScope.valueOf(row[IntegrationClients.scope].uppercase()),
             serviceUserId = row[IntegrationClients.serviceUserId]?.value,
             // Most keys reach everything, and then the list says nothing: no statement for it.
-            reach = if (seesAll && changesAll) Reach.EVERYTHING else Reach.of(seesAll, changesAll, listOfClient(clientId)),
+            reach = if (seesAll && changesAll) Reach.EVERYTHING else Reach.of(seesAll, changesAll, keyReachRows(clientId)),
         )
     }
 
