@@ -47,7 +47,7 @@ private fun approvedAfter(rejected: String): String =
 /**
  * The condition on [rejected] (an alias of `suggestions`) that makes it a rejection of the content of [about] that still stands: a
  * rejected row of the same content, by any key, that no later approval of that content outweighs. What a person said no to stays
- * refused, whoever asks again, until a person says yes to it.
+ * refused, whoever asks again, until a person says yes to it or reopens the rejected suggestion.
  */
 internal fun standingRejection(rejected: String, about: String): String =
     "$rejected.status = 'REJECTED' AND ${sameContent(about, rejected)} AND NOT ${approvedAfter(rejected)}"

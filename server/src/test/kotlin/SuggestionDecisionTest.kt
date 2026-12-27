@@ -726,7 +726,8 @@ class SuggestionDecisionTest {
                 key.suggest(SuggestedDescription(email, "The address"))
                 val id = key.ids().single()
                 val before = shop.shown(id)
-                catalogUser().rejected(listOf(id), "Not like this")
+                val rejecter = reviewer()
+                rejecter.client.rejected(listOf(id), "Not like this")
                 assertEquals(0, shop.admin.waiting(email))
                 val revision = shop.admin.assetDetail(email).asset.revision
                 val events = shop.admin.assetEvents(email).size
@@ -738,7 +739,7 @@ class SuggestionDecisionTest {
                     assertTrue(event.hasKeyValue("byUserId", person.id.toLong()))
                     assertTrue(event.hasKeyValue("suggestionId", id.toLong()))
                     assertTrue(event.hasKeyValue("clientId", key.clientId.toLong()))
-                    assertTrue(event.keyValuePairs.orEmpty().any { it.key == "rejectedBy" && it.value != person.id.toLong() })
+                    assertTrue(event.hasKeyValue("rejectedBy", rejecter.id.toLong()))
                 }
 
                 val row = stored(key).single()

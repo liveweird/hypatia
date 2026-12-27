@@ -593,6 +593,7 @@ class McpSuggestionToolsTest {
                     assertNotNull(capture.awaitEvent(::ours))
                     val event = capture.events.single(::ours)
                     assertTrue(event.hasKeyValue("withdrawn", 2) && event.hasKeyValue("byUserId", agent.serviceUserId.toLong()))
+                    assertTrue(event.hasKeyValue("suggestionIds", gone.sorted().joinToString(",")))
                 }
 
                 assertEquals(listOf(kept), admin.suggestionsOf(agent, db).map { it.id })

@@ -273,8 +273,9 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   `suggestion-fact-waiting` (the same key has another suggestion waiting about the same fact: decide that one first). Its condition is
   then judged like any waiting row's: `CHANGED_SINCE` when the catalog changed since it was made, `ASSET_REMOVED`, `ALREADY_SO`,
   `CLASSIFICATION_GONE` and `OWNER_GONE` for what left (none of these stops the reopening; such a row can be rejected again), and
-  `REJECTED_BEFORE` while another rejection of the same content stands. It is no news for the mail (its first date is old), and it is
-  not held against the key's cap when it is reopened (the key's next call that adds is). For its key it is a waiting row like any other:
+  `REJECTED_BEFORE` while another rejection of the same content stands. The mail goes by the first date, which a reopen keeps,
+  so the row is news only to a person who has had no mail since it was first made (or has turned the mail off and on again). It is not
+  held against the key's cap when it is reopened (the key's next call that adds is). For its key it is a waiting row like any other:
   the key may correct it or take it back. An APPROVED one is not reopened: undoing it is an ordinary edit with its own history line,
   a waiting row would read `ALREADY_SO`, and flipping it would bring back older rejections that the approval outweighs. An OBSOLETE one
   never is.
@@ -435,8 +436,8 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   check of a repeat gets the answer by the place of the fact in its list. Nothing is stored for it (no column, no migration). The same
   rule makes the pending rows of ANY key that have the content a person rejected `REJECTED_BEFORE`: bulk approval skips them, a list
   shows them with `earlierRejection`, and approving one needs `force` (problem type `rejected-before`) until a person approves that
-  content, after which the others are judged on their own again. **The newest decision wins**: a rejection no longer counts once a
-  person APPROVED the same content (same asset, subject, action, value) after it, so an agent that asks again is not refused; an
+  content or reopens the rejected suggestion, after which the others are judged on their own again. **The newest decision wins**: a
+  rejection no longer counts once a person APPROVED the same content (same asset, subject, action, value) after it, so an agent that asks again is not refused; an
   approval a person edited first (`edited = true`) does not count, because they did not approve that content. A rejection after the
   approval counts again. (Ordered by when decided, by id within one millisecond.) The same content is not stored and comes back in
   `SuggestOutcome.refused` with the newest reason (null when the person gave none) and when it was rejected; other content of that fact is a new suggestion. Order, per fact: what the

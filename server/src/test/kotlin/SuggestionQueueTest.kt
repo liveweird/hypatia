@@ -796,6 +796,47 @@ class SuggestionQueueTest {
         }
     }
 
+    @Test
+    fun `a withdrawal that waited for the delete of the database is told not waiting, and the row is closed`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val email = shop.column("customers.email")
+                TestSuggestions.service.suggest(key, SuggestedDescription(email, "Closed meanwhile"))
+                val id = rows(key).single().id
+                val done = whileDeleting(shop) { TestSuggestions.service.withdraw(key.clientId, listOf(id)) }
+                assertEquals(0, done.withdrawn)
+                assertEquals(listOf(id), done.notWaiting)
+                assertEquals("OBSOLETE", rows(key).single().status)
+            }
+        }
+    }
+
+    /**
+     * Runs [call] while the real delete of the shop's database is in the middle of its work, so that the call reads what was
+     * there before and waits for the delete to commit. The delete holds the database's row and is stopped at the lock on the
+     * links between databases, which it takes next.
+     */
+    private suspend fun <T> whileDeleting(shop: Shop, call: suspend () -> T): T {
+        val holder = holdLocks("SELECT pg_advisory_xact_lock(hashtext('hypatia.asset_links'))")
+        try {
+            return coroutineScope {
+                val deleting = async(Dispatchers.IO) { shop.admin.delete("/api/v1/databases/${shop.database.id}") }
+                var waiting: Deferred<T>? = null
+                try {
+                    awaitBlockedBy(holder.pid)
+                    waiting = async(Dispatchers.IO) { call() }
+                    awaitBlockedBehindWaiterOf(holder.pid)
+                } finally {
+                    holder.release()
+                }
+                assertEquals(HttpStatusCode.NoContent, deleting.await().status)
+                assertNotNull(waiting).await()
+            }
+        } finally {
+            holder.release()
+        }
+    }
+
     // --- reopening a rejected suggestion: the same locks, the order of the waiters made certain ------------------------------
 
     /** Makes [facts] the key's suggestion and has a person reject it; answers its id. */
@@ -816,6 +857,7 @@ class SuggestionQueueTest {
         shop { shop ->
             key { key ->
                 val id = shop.rejectedSuggestion(key, SuggestedDescription(shop.column("customers.email"), "Twice"))
+                val other = catalogAdmin()
                 val holder = holdLocks(keyLock(key))
                 try {
                     coroutineScope {
@@ -823,7 +865,7 @@ class SuggestionQueueTest {
                         var second: Deferred<HttpResponse>? = null
                         try {
                             awaitBlockedBy(holder.pid)
-                            second = async(Dispatchers.IO) { shop.admin.reopen(id) }
+                            second = async(Dispatchers.IO) { other.reopen(id) }
                             awaitBlockedBehindWaiterOf(holder.pid)
                         } finally {
                             holder.release()
@@ -925,6 +967,18 @@ class SuggestionQueueTest {
                 } finally {
                     holder.release()
                 }
+            }
+        }
+    }
+
+    @Test
+    fun `a reopen that waited for the delete of the database is told not found, and the row stays rejected`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val id = shop.rejectedSuggestion(key, SuggestedDescription(shop.column("customers.email"), "Gone meanwhile"))
+                val late = whileDeleting(shop) { shop.admin.reopen(id) }
+                assertEquals(HttpStatusCode.NotFound, late.status, late.bodyAsText())
+                assertEquals("REJECTED", rows(key).single().status)
             }
         }
     }

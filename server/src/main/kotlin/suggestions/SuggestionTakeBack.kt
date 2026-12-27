@@ -10,8 +10,10 @@ import ch.nokillswit.infra.db.idOrNull
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
 
-/** What a key's withdrawal did: how many rows went, the ids that were left, and what the key has waiting now. */
-data class Withdrawal(val withdrawn: Int, val notWaiting: List<UInt>, val pending: Int, val limit: Int)
+/** What a key's withdrawal did: the ids that were deleted (in id order) and that were left, and what the key has waiting now. */
+data class Withdrawal(val deleted: List<UInt>, val notWaiting: List<UInt>, val pending: Int, val limit: Int) {
+    val withdrawn: Int get() = deleted.size
+}
 
 /**
  * Deletes those of [ids] that are suggestions of the key [clientId] still waiting, and nothing else: another key's, a decided one, a
@@ -27,7 +29,7 @@ internal suspend fun withdrawSuggestions(clientId: UInt, ids: List<UInt>, maxPen
     val named = SqlText("SELECT id, asset_id, target_id FROM suggestions WHERE status = 'PENDING' AND client_id = ").bind(clientId)
         .sql(" AND id = ").bindAnyId(wanted).rows { Triple(it.id("id"), it.id("asset_id"), it.idOrNull("target_id")) }
     val deleted = if (named.isEmpty()) emptySet() else deleteWaiting(clientId, named)
-    return Withdrawal(deleted.size, wanted.filterNot { it in deleted }, pendingCount(clientId), maxPending)
+    return Withdrawal(deleted.toList(), wanted.filterNot { it in deleted }, pendingCount(clientId), maxPending)
 }
 
 /** Locks and deletes the rows of [named] (id, asset, the other end of a link) that are still waiting, and says which went. */
