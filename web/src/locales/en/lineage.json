@@ -291,10 +291,9 @@
       "mark": "Mark the results too",
       "markTitle": "Mark the selected results",
       "markBody": "The result of each selected row gets the classification of that row (rows: {{count}}). A result that has it already stays as it is.",
-      "tooMany": "At most {{limit}} rows can be settled at once. Clear part of the selection.",
-      "marked": "Results marked: {{count}}",
+      "added": "Classifications added to results: {{count}}",
       "markFailedTitle": "Not all results were marked",
-      "markFailed": "Nothing was marked as {{name}}: a result is no longer in the catalog, the classification is gone, or a result already has {{max}} classifications. The list was read again and the rest is still selected. If it fails again, clear the selection and choose the rows again.",
+      "markFailed": "Nothing was marked as {{name}}: a result is no longer in the catalog, the classification is gone, or a result already has {{max}} classifications.",
       "stillSelected": "The rows that were not marked are still selected.",
       "lack": "They do not need it…",
       "lackTitle": "The selected results do not need the classification",
@@ -302,7 +301,12 @@
       "progress": "{{done}} of {{count}}",
       "decided": "Taken off the results to check: {{count}}",
       "skipped": "Left as they are: {{count}}. They were no longer to check, or somebody had decided already.",
-      "stopped": "Stopped after {{done}} of {{count}}. The rest is still selected."
+      "stopped": "Stopped after {{done}} of {{count}}. The rest is still selected.",
+      "readAgain": "The list was read again and the rest is still selected.",
+      "noAnswer": "No answer came, so it is not known whether the last change was saved. The list was read again.",
+      "awayTitle": "The run you left did not go through in full",
+      "awayStopped": "Stopped after {{done}} of {{count}}.",
+      "awayList": "The list shows what is still to check."
     }
   },
   "exemption": {

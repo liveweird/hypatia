@@ -2,7 +2,6 @@ import { useRef, useState } from "react";
 import { Alert, Button, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { useFocusAfterFailure } from "../hooks/useFocusAfterRemoval";
-import { decisionRefusal } from "../utils/decisionRefusal";
 import { EXEMPTION_NOTE_MAX } from "../utils/limits";
 
 type FormProps = {
@@ -11,8 +10,8 @@ type FormProps = {
   running: boolean;
   /** How far the run is. */
   progress: { done: number; count: number } | null;
-  /** What ended the run early, and after how many rows. */
-  stopped: { error: unknown; done: number; count: number } | null;
+  /** What ended the run early, in words. */
+  stopped: string | null;
   onClose: () => void;
   onSubmit: (note: string | null) => void;
 };
@@ -21,7 +20,8 @@ function DecisionForm({ count, running, progress, stopped, onClose, onSubmit }: 
   const { t } = useTranslation();
   const [note, setNote] = useState("");
   const submit = useRef<HTMLButtonElement>(null);
-  useFocusAfterFailure(stopped !== null, () => submit.current);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useFocusAfterFailure(stopped !== null, () => (count === 0 ? cancel.current : submit.current));
 
   return (
     <form
@@ -49,14 +49,15 @@ function DecisionForm({ count, running, progress, stopped, onClose, onSubmit }: 
         </Text>
         {stopped && (
           <Alert color="red" variant="light">
-            {decisionRefusal(stopped.error, t, "exempt")} {t("lineage.checks.bulk.stopped", { done: stopped.done, count: stopped.count })}
+            {stopped}
           </Alert>
         )}
         <Group justify="flex-end" gap="sm">
-          <Button variant="default" onClick={onClose} disabled={running}>
+          <Button ref={cancel} variant="default" onClick={onClose} disabled={running}>
             {t("common.action.cancel")}
           </Button>
-          <Button ref={submit} type="submit" loading={running}>
+          {/* Every row it was opened for may have left the list meanwhile. */}
+          <Button ref={submit} type="submit" loading={running} disabled={count === 0}>
             {t("common.action.save")}
           </Button>
         </Group>

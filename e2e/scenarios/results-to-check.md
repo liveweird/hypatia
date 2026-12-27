@@ -43,7 +43,7 @@ Classifications of its own are set on `orders.id` and `orders.customer_id` of th
 2. They press **Mark the results too**.
    - *Expected*: a dialog that says it is about two rows.
 3. They confirm with **Mark the results too**.
-   - *Expected*: one request for each classification, each with its own result only; "Results marked: 2"; the list says "No
+   - *Expected*: one request for each classification, each with its own result only; "Classifications added to results: 2"; the list says "No
      result to check matches these filters." and has the keyboard, and the bar is gone. Each column of `order_totals` carries the
      classification of its source and not the other.
 

@@ -177,7 +177,7 @@ test("several results are marked at once from the list", async ({ page, request 
     await expect(dialog).toContainText("(rows: 2)");
     await dialog.getByRole("button", { name: "Mark the results too", exact: true }).click();
 
-    await expect(page.getByText("Results marked: 2")).toBeVisible();
+    await expect(page.getByText("Classifications added to results: 2")).toBeVisible();
     await expect(dialog).toBeHidden();
     await expect(page.getByText("No result to check matches these filters.")).toBeVisible();
     await expect(bar).toBeHidden();

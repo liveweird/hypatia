@@ -8,7 +8,7 @@ import type { LineageCheck } from "../api/lineageChecks";
 import { page, ref } from "../test/assetFixtures";
 import { classificationRef, database } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
-import { renderWithProviders } from "../test/render";
+import { renderWithProviders, renderWithRouter } from "../test/render";
 import { showSuccessToast } from "../utils/toast";
 
 vi.mock("../utils/toast", () => ({ showSuccessToast: vi.fn() }));
@@ -940,43 +940,165 @@ describe("Results to check, several rows at once", () => {
     await waitFor(() => expect(list()).toHaveFocus());
   });
 
-  test("a change of page keeps the selection, and another filter has none of it", async () => {
+  test("another page, page size, filter or list empties the selection, and going back does not bring it back", async () => {
     const user = userEvent.setup();
     setup(server(many(21), [decided]));
     renderPage();
     await table();
-    await user.click(tick("shop.public.b.r0", "shop.public.a.s0"));
+    const pickFirst = async () => {
+      await user.click(tick("shop.public.b.r0", "shop.public.a.s0"));
+      expect(bar()).toHaveTextContent("1 selected");
+    };
+    const onFirstPage = async () => {
+      await waitFor(() => expect(tick("shop.public.b.r0", "shop.public.a.s0")).toBeEnabled());
+      expect(tick("shop.public.b.r0", "shop.public.a.s0")).not.toBeChecked();
+      expect(bar()).not.toBeInTheDocument();
+    };
+
+    await pickFirst();
     await user.click(screen.getByRole("button", { name: "Next page" }));
     await waitFor(() => expect(rows()).toHaveLength(1));
-    expect(bar()).toHaveTextContent("1 selected");
-    expect(tickPage()).not.toBeChecked();
-    await user.click(tickPage());
-    expect(bar()).toHaveTextContent("2 selected");
+    expect(bar()).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Previous page" }));
+    await onFirstPage();
+
+    await pickFirst();
+    await user.click(screen.getByRole("combobox", { name: "Rows per page" }));
+    await user.click(await screen.findByRole("option", { name: /^40/ }));
+    await waitFor(() => expect(rows()).toHaveLength(21));
+    expect(bar()).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Rows per page" }));
+    await user.click(await screen.findByRole("option", { name: /^20/ }));
+    await waitFor(() => expect(rows()).toHaveLength(20));
+    await onFirstPage();
+
+    await pickFirst();
     await user.click(screen.getByRole("radio", { name: "Decided" }));
     expect(await screen.findByRole("button", { name: /^Take it back/ })).toBeInTheDocument();
     expect(bar()).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "To check" }));
+    await onFirstPage();
+
+    await pickFirst();
+    await user.click(screen.getByRole("button", { name: /^Filters/ }));
+    await user.click(screen.getByRole("combobox", { name: "Classification" }));
+    await user.click(await screen.findByRole("option", { name: "PCI" }));
+    await waitFor(() => expect(bar()).not.toBeInTheDocument());
+    await user.click(screen.getByRole("combobox", { name: "Classification" }));
+    await user.click(await screen.findByRole("option", { name: "GDPR" }));
+    await onFirstPage();
   });
 
-  test("more than a hundred rows are not settled at once", async () => {
-    localStorage.setItem("hypatia.viewSettings.resultsToCheck.paging", JSON.stringify({ pageSize: 60 }));
-    setup(server(many(101)));
-    renderPage();
+  test("a ticked row that an answer no longer has is unticked, and the run does not send it", async () => {
+    const user = userEvent.setup();
+    const backend = server();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const fetchMock = setup(backend);
+    renderPage("/results-to-check", { portals: true, queryClient });
     await table();
-    // Found by label and by text: a search by role through 60 rows takes most of a test's time.
-    const all = () => screen.getByLabelText("Select all rows on this page");
-    const button = (words: string) => screen.getByText(words).closest("button")!;
-    const actions = () => [button("Mark the results too"), button("They do not need it…")];
-    fireEvent.click(all());
-    for (const action of actions()) expect(action).toBeEnabled();
-    fireEvent.click(screen.getByLabelText("Next page"));
-    const last = await screen.findByLabelText("Select shop.public.b.r100, made from shop.public.a.s100, for GDPR");
-    fireEvent.click(all());
-    expect(screen.getByText("101 selected")).toBeInTheDocument();
-    for (const action of actions()) expect(action).toBeDisabled();
-    expect(screen.getByText("At most 100 rows can be settled at once. Clear part of the selection.")).toBeInTheDocument();
-    fireEvent.click(last);
-    for (const action of actions()) expect(action).toBeEnabled();
+    await user.click(tickPage());
+    // Somebody else has decided about the second meanwhile.
+    backend.state.toCheck = [first];
+    await act(() => queryClient.invalidateQueries({ queryKey: ["graph"] }));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(bar()).toHaveTextContent("1 selected");
+    const dialog = await askToMark(user);
+    await user.click(within(dialog).getByRole("button", { name: "Mark the results too" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(sent(fetchMock, "POST")).toEqual([["/api/v1/assets/metadata", { assetIds: [31], addClassificationIds: [1] }]]);
+  });
+
+  test("a row that left the list and came back is not ticked again", async () => {
+    const user = userEvent.setup();
+    const backend = server();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    setup(backend);
+    renderPage("/results-to-check", { queryClient });
+    await table();
+    await user.click(tickPage());
+    const readAgain = async (listed: LineageCheck[]) => {
+      backend.state.toCheck = listed;
+      await act(() => queryClient.invalidateQueries({ queryKey: ["graph"] }));
+      await waitFor(() => expect(rows()).toHaveLength(listed.length));
+    };
+    await readAgain([first]);
+    // A decision taken back, or a classification that returned to the source.
+    await readAgain([first, third]);
+    expect(tick(TO_C, FROM_C)).not.toBeChecked();
+    expect(tick(TO_A, FROM_A)).toBeChecked();
+    expect(bar()).toHaveTextContent("1 selected");
+  });
+
+  test.each([
+    ["marked", "They do not need it…", "The selected results do not need the classification", "Save"],
+    ["decided", "Mark the results too", "Mark the selected results", "Mark the results too"],
+  ])("rows that leave under an open dialog (%s) cannot be confirmed, and closing it keeps the keyboard", async (_how, opener, title, confirm) => {
+    const user = userEvent.setup();
+    const backend = server([first, third]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const fetchMock = setup(backend);
+    renderPage("/results-to-check", { portals: true, queryClient });
+    await table();
+    // Ticked from the header: no row has had the keyboard, so nothing but the closing can say where it goes.
+    await user.click(tickPage());
+    await user.click(screen.getByRole("button", { name: opener }));
+    const dialog = await screen.findByRole("dialog", { name: title });
+    backend.state.toCheck = [fourth];
+    await act(() => queryClient.invalidateQueries({ queryKey: ["graph"] }));
+    await waitFor(() => expect(dialog).toHaveTextContent("(rows: 0)"));
+    expect(within(dialog).getByRole("button", { name: confirm })).toBeDisabled();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(resultLink(0)).toHaveFocus());
+    expect(sent(fetchMock, "POST")).toEqual([]);
+  });
+
+  test("a bar that goes from under the keyboard leaves it on the list", async () => {
+    const user = userEvent.setup();
+    const backend = server();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    setup(backend);
+    renderPage("/results-to-check", { queryClient });
+    await table();
+    // Ticked from the header: no row has had the keyboard, so only the bar says that it had it.
+    await user.click(tickPage());
+    act(() => screen.getByRole("button", { name: "Clear selection" }).focus());
+    backend.state.toCheck = [fourth];
+    await act(() => queryClient.invalidateQueries({ queryKey: ["graph"] }));
+    await waitFor(() => expect(bar()).not.toBeInTheDocument());
+    await waitFor(() => expect(list()).toHaveFocus());
+  });
+
+  test.each([
+    ["by its own button", 404],
+    ["through its dialog", 409],
+  ])("a single decision refused %s unticks the row that leaves with it", async (how, status) => {
+    const user = userEvent.setup();
+    const backend = server();
+    const gone = () => {
+      backend.state.toCheck = [third];
+      return jsonResponse(status, { title: "no" });
+    };
+    setup(backend, [
+      { method: "POST", match: "/api/v1/assets/metadata", respond: gone },
+      { method: "POST", match: "/api/v1/lineage/exemptions", respond: gone },
+    ]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(tickPage());
+    expect(bar()).toHaveTextContent("2 selected");
+    if (how === "by its own button") {
+      await user.click(markButton(TO_A, FROM_A));
+    } else {
+      await user.click(lacksButton(TO_A, FROM_A));
+      const dialog = await screen.findByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+      await within(dialog).findByRole("alert");
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    }
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(bar()).toHaveTextContent("1 selected");
   });
 
   test("marking sends one request for each classification with each result once, then reads the list once", async () => {
@@ -1019,7 +1141,8 @@ describe("Results to check, several rows at once", () => {
       ["/api/v1/assets/metadata", { assetIds: [31], addClassificationIds: [2] }],
     ]);
     expect(listCalls(fetchMock)).toHaveLength(reads + 1);
-    expect(showSuccessToast).toHaveBeenCalledExactlyOnceWith("Results marked: 3");
+    // Three classifications put on two columns: the answers count, and do not say which columns changed.
+    expect(showSuccessToast).toHaveBeenCalledExactlyOnceWith("Classifications added to results: 3");
     expect(rows()).toHaveLength(1);
     expect(bar()).not.toBeInTheDocument();
     await waitFor(() => expect(resultLink(0)).toHaveFocus());
@@ -1079,7 +1202,7 @@ describe("Results to check, several rows at once", () => {
     expect(within(dialog).getByRole("button", { name: "Mark the results too" })).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
     expect(listCalls(fetchMock)).toHaveLength(reads + 1);
-    expect(showSuccessToast).toHaveBeenCalledExactlyOnceWith("Results marked: 2");
+    expect(showSuccessToast).toHaveBeenCalledExactlyOnceWith("Classifications added to results: 2");
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(bar()).toHaveTextContent("1 selected");
@@ -1087,7 +1210,15 @@ describe("Results to check, several rows at once", () => {
     await waitFor(() => expect(markAll()).toHaveFocus());
   });
 
-  test("a failure without an answer can be tried again, and only what is still selected is sent", async () => {
+  test.each([
+    ["500", () => jsonResponse(500, { title: "no" }), "Save failed (500) The rows that were not marked are still selected."],
+    ["429", () => jsonResponse(429, { title: "no" }), "Save failed (429) The rows that were not marked are still selected."],
+    [
+      "request without an answer",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      "No answer came, so it is not known whether the last change was saved. The list was read again. The rows that were not marked",
+    ],
+  ])("after a %s it can be tried again, and only what is still selected is sent", async (_name, failed, said) => {
     const user = userEvent.setup();
     const backend = server([first, third, firstAsPci]);
     let failing = true;
@@ -1095,19 +1226,19 @@ describe("Results to check, several rows at once", () => {
       {
         method: "POST",
         match: "/api/v1/assets/metadata",
-        respond: (url, init) =>
-          failing && String(init?.body).includes("[2]") ? jsonResponse(500, { title: "no" }) : backend.mark(url, init),
+        respond: (url, init) => (failing && String(init?.body).includes("[2]") ? failed() : backend.mark(url, init)),
       },
     ]);
     renderPage("/results-to-check", { portals: true });
     await table();
     await user.click(tickPage());
+    const reads = listCalls(fetchMock).length;
     const dialog = await askToMark(user);
     const confirm = within(dialog).getByRole("button", { name: "Mark the results too" });
     await user.click(confirm);
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "Save failed (500) The rows that were not marked are still selected.",
-    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(said);
+    expect(within(dialog).getByRole("alert")).not.toHaveTextContent("Check your connection");
+    expect(listCalls(fetchMock)).toHaveLength(reads + 1);
     expect(dialog).toHaveTextContent("(rows: 1)");
     failing = false;
     await user.click(confirm);
@@ -1254,6 +1385,52 @@ describe("Results to check, several results that do not need it", () => {
     await waitFor(() => expect(list()).toHaveFocus());
   });
 
+  test("a request without an answer claims nothing about what it saved", async () => {
+    const user = userEvent.setup();
+    const backend = server([first, third]);
+    const fetchMock = setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/lineage/exemptions",
+        // Saved, and the answer lost on the way.
+        respond: (url, init) => {
+          backend.exemptIt(url, init);
+          return Promise.reject(new TypeError("Failed to fetch"));
+        },
+      },
+    ]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(tickPage());
+    const reads = listCalls(fetchMock).length;
+    const dialog = await askWhy(user);
+    await user.click(save(dialog));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "No answer came, so it is not known whether the last change was saved. The list was read again. Stopped after 0 of 2.",
+    );
+    expect(listCalls(fetchMock)).toHaveLength(reads + 1);
+    // What the list shows no longer is not selected any more.
+    expect(dialog).toHaveTextContent("(rows: 1)");
+  });
+
+  test("where every row left with the failure, the keyboard goes to what can still be pressed", async () => {
+    const user = userEvent.setup();
+    const backend = server();
+    const answer = held();
+    setup(backend, [{ method: "POST", match: "/api/v1/lineage/exemptions", respond: () => answer.promise }]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(screen.getByRole("checkbox", { name: `Select ${TO_A}, made from ${FROM_A}, for GDPR` }));
+    const dialog = await askWhy(user);
+    await user.click(save(dialog));
+    await loseTheKeyboard();
+    backend.state.toCheck = [third];
+    await act(async () => answer.release(500));
+    await waitFor(() => expect(dialog).toHaveTextContent("(rows: 0)"));
+    expect(save(dialog)).toBeDisabled();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus());
+  });
+
   test("a reason that cannot be saved stays in the dialog, and closing it keeps the selection", async () => {
     const user = userEvent.setup();
     const answer = held();
@@ -1293,5 +1470,130 @@ describe("Results to check, several results that do not need it", () => {
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(rows()).toHaveLength(1));
     expect(bar()).toHaveTextContent("1 selected");
+  });
+});
+
+describe("Results to check, a run that the page is left during", () => {
+  const tickPage = () => screen.getByRole("checkbox", { name: "Select all rows on this page" });
+  const awayTitle = "The run you left did not go through in full";
+
+  function renderRoutes() {
+    const { router } = renderWithRouter(
+      [
+        { path: "/results-to-check", element: <ResultsToCheck /> },
+        { path: "/elsewhere", element: <p>Elsewhere</p> },
+      ],
+      { entries: ["/results-to-check"] },
+    );
+    return {
+      leave: () => act(() => router.navigate("/elsewhere")),
+      back: () => act(() => router.navigate("/results-to-check")),
+    };
+  }
+
+  /** Ticks all and confirms a mark whose answer is [answer]'s; the page is left while it is awaited. */
+  async function markAndLeave(user: ReturnType<typeof userEvent.setup>) {
+    const page = renderRoutes();
+    await table();
+    await user.click(tickPage());
+    await user.click(screen.getByRole("button", { name: "Mark the results too" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Mark the results too" }));
+    await page.leave();
+    return page;
+  }
+
+  test("the page opened again waits for it, and then says inline how it ended, once", async () => {
+    const user = userEvent.setup();
+    const answer = held();
+    const fetchMock = setup(server(), [{ method: "POST", match: "/api/v1/assets/metadata", respond: () => answer.promise }]);
+    const { leave, back } = await markAndLeave(user);
+    await back();
+    await table();
+    expect(tickPage()).toBeDisabled();
+    expect(markButton(TO_A, FROM_A)).toBeDisabled();
+    expect(lacksButton(TO_C, FROM_C)).toBeDisabled();
+    expect(screen.queryByText(awayTitle)).not.toBeInTheDocument();
+    await act(async () => answer.release(500));
+    const said = await screen.findByRole("alert");
+    expect(said).toHaveTextContent(awayTitle);
+    expect(said).toHaveTextContent("Save failed (500) The list shows what is still to check.");
+    expect(tickPage()).toBeEnabled();
+    expect(sent(fetchMock, "POST")).toHaveLength(1);
+    // Errors stay inline: nothing is said of this by a toast.
+    expect(showSuccessToast).not.toHaveBeenCalled();
+    // It stays for the next opening until it has been dismissed.
+    await leave();
+    await back();
+    await user.click(within(await screen.findByRole("alert")).getByRole("button", { name: "Dismiss this note" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => expect(list()).toHaveFocus());
+    await leave();
+    await back();
+    await table();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("decisions that stopped with nobody there say how far they got and what they passed over", async () => {
+    const user = userEvent.setup();
+    const answer = held();
+    const backend = server([first, third, fourth]);
+    setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/lineage/exemptions",
+        respond: (url, init) => {
+          const body = String(init?.body);
+          if (body.includes('"toId":31')) return jsonResponse(409, { title: "no" });
+          return body.includes('"toId":33') ? answer.promise : backend.exemptIt(url, init);
+        },
+      },
+    ]);
+    const { leave, back } = renderRoutes();
+    await table();
+    await user.click(tickPage());
+    await user.click(screen.getByRole("button", { name: "They do not need it…" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }));
+    await leave();
+    await act(async () => answer.release(500));
+    await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Taken off the results to check: 1"));
+    await back();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Save failed (500) Stopped after 2 of 3. The list shows what is still to check. Left as they are: 1.",
+    );
+  });
+
+  test("a run that went through with nobody there leaves nothing to say", async () => {
+    const user = userEvent.setup();
+    const answer = held();
+    const backend = server();
+    setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/assets/metadata",
+        respond: (url, init) => answer.promise.then(() => backend.mark(url, init)),
+      },
+    ]);
+    const { back } = await markAndLeave(user);
+    await act(async () => answer.release(200));
+    await waitFor(() => expect(showSuccessToast).toHaveBeenCalledWith("Classifications added to results: 2"));
+    await back();
+    expect(await screen.findByText("Nothing to check")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("what the dialog has said is not said again", async () => {
+    const user = userEvent.setup();
+    setup(server(), [{ method: "POST", match: "/api/v1/assets/metadata", respond: () => jsonResponse(500, { title: "no" }) }]);
+    const { leave, back } = renderRoutes();
+    await table();
+    await user.click(tickPage());
+    await user.click(screen.getByRole("button", { name: "Mark the results too" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Mark the results too" }));
+    await within(dialog).findByRole("alert");
+    await leave();
+    await back();
+    await table();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

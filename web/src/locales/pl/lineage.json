@@ -293,10 +293,9 @@
       "mark": "Nadaj klasyfikację wynikom",
       "markTitle": "Nadaj klasyfikację zaznaczonym wynikom",
       "markBody": "Wynik z każdego zaznaczonego wiersza dostanie klasyfikację z tego wiersza (wierszy: {{count}}). Wynik, który już ją ma, zostaje bez zmian.",
-      "tooMany": "Jednorazowo można rozstrzygnąć najwyżej {{limit}} wierszy. Odznacz część wierszy.",
-      "marked": "Oznaczone wyniki: {{count}}",
+      "added": "Klasyfikacje nadane wynikom: {{count}}",
       "markFailedTitle": "Nie wszystkie wyniki zostały oznaczone",
-      "markFailed": "Nie nadano klasyfikacji {{name}}: któregoś wyniku nie ma już w katalogu, tej klasyfikacji już nie ma albo któryś wynik ma już {{max}} klasyfikacji. Lista została wczytana ponownie, a pozostałe wiersze są nadal zaznaczone. Jeśli znów się nie uda, wyczyść zaznaczenie i wybierz wiersze ponownie.",
+      "markFailed": "Nie nadano klasyfikacji {{name}}: któregoś wyniku nie ma już w katalogu, tej klasyfikacji już nie ma albo któryś wynik ma już {{max}} klasyfikacji.",
       "stillSelected": "Nieoznaczone wiersze są nadal zaznaczone.",
       "lack": "Nie potrzebują jej…",
       "lackTitle": "Zaznaczone wyniki nie potrzebują klasyfikacji",
@@ -304,7 +303,12 @@
       "progress": "{{done}} z {{count}}",
       "decided": "Usunięte z wyników do sprawdzenia: {{count}}",
       "skipped": "Pozostawione bez zmian: {{count}}. Nie były już do sprawdzenia albo ktoś już o nich zdecydował.",
-      "stopped": "Przerwano po {{done}} z {{count}}. Pozostałe wiersze są nadal zaznaczone."
+      "stopped": "Przerwano po {{done}} z {{count}}. Pozostałe wiersze są nadal zaznaczone.",
+      "readAgain": "Lista została wczytana ponownie, a pozostałe wiersze są nadal zaznaczone.",
+      "noAnswer": "Nie przyszła odpowiedź, więc nie wiadomo, czy ostatnia zmiana została zapisana. Lista została wczytana ponownie.",
+      "awayTitle": "Rozpoczęte wcześniej działanie nie powiodło się w całości",
+      "awayStopped": "Przerwano po {{done}} z {{count}}.",
+      "awayList": "Lista pokazuje, co jeszcze jest do sprawdzenia."
     }
   },
   "exemption": {

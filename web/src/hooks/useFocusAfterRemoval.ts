@@ -5,14 +5,15 @@ export const focusIsLost = () => document.activeElement === document.body || !do
 
 /**
  * A button that takes itself off the page (by clearing what it was there for) would leave the keyboard on the body. `keep` is
- * called as it is pressed; once it has gone, the focus goes to [anchor].
+ * called as it is pressed; once it has gone, the focus goes to [anchor]. Not while [dialogOpen]: what goes then goes from behind a
+ * dialog, which has the keyboard, and whoever closes it says where that goes.
  */
-export function useFocusAfterRemoval(anchor: RefObject<HTMLElement | null>) {
+export function useFocusAfterRemoval(anchor: RefObject<HTMLElement | null>, dialogOpen = false) {
   const pressed = useRef<Element | null>(null);
   useLayoutEffect(() => {
     if (!pressed.current || pressed.current.isConnected) return;
     pressed.current = null;
-    if (focusIsLost()) anchor.current?.focus();
+    if (!dialogOpen && focusIsLost()) anchor.current?.focus();
   });
   return () => {
     if (!focusIsLost()) pressed.current = document.activeElement;
