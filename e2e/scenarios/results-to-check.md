@@ -1,12 +1,13 @@
 # Results to check: what lacks a classification across the whole catalog, marked or decided from one list
 
 - **Spec**: [tests/results-to-check.spec.ts](../tests/results-to-check.spec.ts)
-- **Actors**: a throwaway user who is no administrator; the seed administrator creates and removes them
-- **Owns** (exclusive server-side state): one throwaway database (`e2e-checks-…`) with a source schema of its own, a
-  classification of its own and a user of its own, all removed in `finally`. The list is narrowed to that classification and
-  that database, so that nothing of another journey is on it.
+- **Actors**: a throwaway user who is no administrator (the first journey), whom the seed administrator creates and removes; the
+  seed administrator (the others)
+- **Owns** (exclusive server-side state), for each journey: one throwaway database (`e2e-checks-…`) with a source schema of its
+  own and classifications of its own, and for the first a user of its own, all removed in `finally`. The list is narrowed to
+  that database (the first journey's to its classification too), so that nothing of another journey is on it.
 
-A classification of its own is set on `orders.id` and `orders.customer_id` of the sample shop, so that two columns of
+Classifications of its own are set on `orders.id` and `orders.customer_id` of the sample shop, so that two columns of
 `order_totals` are to check.
 
 ## Scenario: the results to check of the whole catalog are marked or decided from their list by a person who is no administrator
@@ -32,3 +33,16 @@ A classification of its own is set on `orders.id` and `orders.customer_id` of th
 8. They choose **To check** and follow **Show in the picture**.
    - *Expected*: the row is back; the picture is around `order_totals`, coloured by the classification, and reads "Results to
      check (1)".
+
+## Scenario: several results are marked at once from the list
+
+`orders.id` and `orders.customer_id` carry a classification each, two different ones.
+
+1. The administrator opens **Results to check** narrowed to the seeded database and ticks **Select all rows on this page**.
+   - *Expected*: two rows; the bar says "2 selected" and each row is ticked.
+2. They press **Mark the results too**.
+   - *Expected*: a dialog that says it is about two rows.
+3. They confirm with **Mark the results too**.
+   - *Expected*: one request for each classification, each with its own result only; "Results marked: 2"; the list says "No
+     result to check matches these filters." and has the keyboard, and the bar is gone. Each column of `order_totals` carries the
+     classification of its source and not the other.

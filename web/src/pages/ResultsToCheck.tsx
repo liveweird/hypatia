@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Alert, Box, Button, Group, SegmentedControl, Select, Stack, Table } from "@mantine/core";
+import { Alert, Box, Button, Checkbox, Group, SegmentedControl, Select, Stack, Table } from "@mantine/core";
 import { IconChecks } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
@@ -17,12 +17,14 @@ import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
 import ResultCheckRow from "../components/ResultCheckRow";
+import ResultsBulkBar from "../components/ResultsBulkBar";
 import { useAskedWithFilter } from "../hooks/useAskedWithFilter";
 import { useRowFailures, type RowFailure } from "../hooks/useDecisionFailure";
 import { focusIsLost, useFocusAfterRemoval } from "../hooks/useFocusAfterRemoval";
 import { useCreateLineageExemption, useTakeBackLineageExemption } from "../hooks/useLineageExemptions";
 import { useModalTarget } from "../hooks/useModalTarget";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
+import { rowsOfMarked, useResultsBulk, useResultsSelection, type PickedResult } from "../hooks/useResultsBulk";
 import { useSettledData } from "../hooks/useSettledData";
 import { useViewFilters, type ViewFilters } from "../hooks/useViewFilters";
 import { decisionRefusal, type Decided } from "../utils/decisionRefusal";
@@ -61,9 +63,9 @@ function useRowFocus(list: RefObject<HTMLElement | null>) {
       const key = event.target.closest<HTMLElement>("[data-row]")?.dataset.row;
       held.current = key === undefined ? null : { element: event.target, key, was: order() };
     },
-    /** To the row [key], or from where it was in the order [was] if it is not there. [leaving] is about to go. */
-    focusFrom: (was: ReadonlyArray<string>, key: string, leaving?: string) => {
-      const there = new Map(rowsOf(list).filter((row) => row.dataset.row !== leaving).map((row) => [row.dataset.row!, row]));
+    /** To the row [key], or from where it was in the order [was] if it is not there. The rows of [leaving] are about to go. */
+    focusFrom: (was: ReadonlyArray<string>, key: string, leaving: ReadonlyArray<string> = []) => {
+      const there = new Map(rowsOf(list).filter((row) => !leaving.includes(row.dataset.row!)).map((row) => [row.dataset.row!, row]));
       const at = was.indexOf(key);
       const near = [...was.slice(at), ...was.slice(0, at).reverse()].find((other) => there.has(other));
       const row = near === undefined ? undefined : there.get(near);
@@ -218,21 +220,38 @@ function NoRows({ exempt, filtered }: { exempt: boolean; filtered: boolean }) {
   );
 }
 
+/** The tick of all the rows on the page. */
+type SelectPage = { checked: boolean; indeterminate: boolean; disabled: boolean; onToggle: (on: boolean) => void };
+
 function ChecksTable({
   items,
+  selectPage,
   children,
 }: {
   items: ReadonlyArray<LineageCheck>;
-  children: (check: LineageCheck) => ReactNode;
+  /** Null where rows are not settled together: among the decided ones. */
+  selectPage: SelectPage | null;
+  children: (check: LineageCheck, index: number) => ReactNode;
 }) {
   const { t } = useTranslation();
   // By the rows and not by the choice above: the rows of before may still be on screen.
   const decided = items.some((check) => check.exemptionId !== null);
   return (
-    <Table.ScrollContainer minWidth={decided ? 1100 : 880}>
+    <Table.ScrollContainer minWidth={decided ? 1100 : 930}>
       <DataTable label={t("lineage.results.title")}>
         <Table.Thead>
           <Table.Tr>
+            {selectPage && (
+              <Table.Th style={{ width: 1 }}>
+                <Checkbox
+                  aria-label={t("assets.select.page")}
+                  checked={selectPage.checked}
+                  indeterminate={selectPage.indeterminate}
+                  disabled={selectPage.disabled}
+                  onChange={(event) => selectPage.onToggle(event.currentTarget.checked)}
+                />
+              </Table.Th>
+            )}
             <Table.Th>{t("lineage.results.classification")}</Table.Th>
             <Table.Th>{t("lineage.results.result")}</Table.Th>
             <Table.Th>{t("lineage.results.source")}</Table.Th>
@@ -240,7 +259,7 @@ function ChecksTable({
             <Table.Th>{t("common.table.operations")}</Table.Th>
           </Table.Tr>
         </Table.Thead>
-        <Table.Tbody>{items.map((check) => children(check))}</Table.Tbody>
+        <Table.Tbody>{items.map((check, index) => children(check, index))}</Table.Tbody>
       </DataTable>
     </Table.ScrollContainer>
   );
@@ -250,7 +269,7 @@ function ChecksTable({
  * The results to check across the catalog, and those a person has decided about (`.claude/docs/catalog-model.md` "Results to
  * check"). The server says which; each row is answered here as from the picture of the lineage, by anybody who is signed in.
  * What failed stays said until the same decision goes through or the person has read it, in its row or, when the row is not on
- * screen, above the list.
+ * screen, above the list. Several rows to check can also be ticked and settled in one run (`ResultsBulkBar`).
  */
 export default function ResultsToCheck() {
   const { t } = useTranslation();
@@ -283,9 +302,13 @@ export default function ResultsToCheck() {
     });
   const settle = (key: string, only?: Decided) =>
     rowFailures.clear((f) => failureKey(f) === key && (only === undefined || f.decision === only));
-  // The result is marked: every mark and decision of it for this classification that failed is moot.
-  const settleMarked = (check: LineageCheck) =>
-    rowFailures.clear((f) => f.decision !== "takeBack" && f.pairId.endsWith(`:${check.to.id}`) && f.classificationId === check.classification.id);
+  const selection = useResultsSelection(JSON.stringify(applied));
+  // Rows that are settled, whichever way: what failed at marking or deciding them is moot, and they are not selected any more.
+  const settled = (gone: (key: string) => boolean) => {
+    rowFailures.clear((f) => f.decision !== "takeBack" && gone(failureKey(f)));
+    selection.drop(gone);
+  };
+  const bulk = useResultsBulk();
 
   const list = useRef<HTMLDivElement>(null);
   const dialog = useModalTarget<Asked>();
@@ -294,7 +317,11 @@ export default function ResultsToCheck() {
   const keepFocus = useFocusAfterRemoval(list);
 
   const save = useCreateLineageExemption(
-    (asked) => settle(rowKey(`${asked.fromId}:${asked.toId}`, asked.classificationId)),
+    (asked) => {
+      const key = rowKey(`${asked.fromId}:${asked.toId}`, asked.classificationId);
+      settle(key);
+      selection.drop((other) => other === key);
+    },
     (failed) => {
       if (dialog.target) report(dialog.target.check, "exempt", failed);
     },
@@ -303,13 +330,13 @@ export default function ResultsToCheck() {
     () => {
       if (!taking) return;
       settle(keyOf(taking.check));
-      rows.focusFrom(taking.was, keyOf(taking.check), keyOf(taking.check));
+      rows.focusFrom(taking.was, keyOf(taking.check), [keyOf(taking.check)]);
     },
     (failed) => {
       if (taking) report(taking.check, "takeBack", failed);
     },
   );
-  useFocusAfterRowLeft(rows, dialog.opened || takeBack.opened);
+  useFocusAfterRowLeft(rows, dialog.opened || takeBack.opened || bulk.marking.opened);
 
   // A dialog closed without its answer: what it said has been read there, and a row that left meanwhile took its button along.
   const closed = (asked: Asked | null, failed: boolean, decision: Decided) => {
@@ -337,13 +364,49 @@ export default function ResultsToCheck() {
   const inRow = new Map(unsaid.map((f) => [failureKey(f), f]));
   const title = t("lineage.results.title");
 
+  const pageRows: PickedResult[] = items.map((check, index) => ({
+    key: keyOf(check),
+    fromId: check.from.id,
+    toId: check.to.id,
+    classificationId: check.classification.id,
+    name: check.classification.name,
+    at: (page - 1) * pageSize + index,
+  }));
+  const tickedHere = pageRows.filter((row) => selection.rows.has(row.key)).length;
+  // By the rows and not by the choice above, as the column of the decisions is.
+  const selectable = items.every((check) => check.exemptionId === null);
+  // The rows of before may be those of another filter: what is ticked there would be settled under this one.
+  const unpickable = isPlaceholderData || bulk.running;
+  /** As a run starts: what it gives back is told what the run settled, and finds the rows as they were. */
+  const startRun = () => {
+    const was = rows.order();
+    const ticked = selection.picked;
+    return (gone: (key: string) => boolean) => {
+      settled(gone);
+      // With nothing left selected the bar goes, and the button that was pressed with it.
+      if (ticked.every((row) => gone(row.key))) rows.focusFrom(was, was.find(gone) ?? was[0] ?? "", was.filter(gone));
+    };
+  };
+
   let body = null;
   // A page past the end has rows elsewhere: it is on its way to them, and says nothing of there being none.
   if ((isLoading && !data) || (items.length === 0 && (data?.total ?? 0) > 0)) body = <LoadingBlock />;
   else if (items.length > 0) {
     body = (
-      <ChecksTable items={items}>
-        {(check) => {
+      <ChecksTable
+        items={items}
+        selectPage={
+          selectable
+            ? {
+                checked: tickedHere === pageRows.length,
+                indeterminate: tickedHere > 0 && tickedHere < pageRows.length,
+                disabled: unpickable,
+                onToggle: (on) => selection.tick(pageRows, on),
+              }
+            : null
+        }
+      >
+        {(check, index) => {
           const key = keyOf(check);
           const failed = inRow.get(key);
           return (
@@ -351,13 +414,19 @@ export default function ResultsToCheck() {
               key={key}
               rowKey={key}
               check={check}
+              selection={
+                selectable
+                  ? { selected: selection.rows.has(key), disabled: unpickable, onToggle: (on) => selection.tick([pageRows[index]], on) }
+                  : null
+              }
+              running={bulk.running}
               saving={save.isPending && dialog.target !== null && keyOf(dialog.target.check) === key}
               failure={failed ?? null}
               onDismiss={() => {
                 rows.focusFrom(rows.order(), key);
                 settle(key, failed?.decision);
               }}
-              onMarked={() => settleMarked(check)}
+              onMarked={() => settled(rowsOfMarked([pageRows[index]]))}
               onMarkFailed={(failed) => report(check, "mark", failed)}
               onLacks={(opener) => {
                 save.reset();
@@ -396,6 +465,15 @@ export default function ResultsToCheck() {
           }}
         />
       )}
+      <ResultsBulkBar
+        picked={selection.picked}
+        bulk={bulk}
+        onClear={() => {
+          keepFocus();
+          selection.clear();
+        }}
+        onRun={startRun}
+      />
       <Box ref={list} tabIndex={-1} role="group" aria-label={title} aria-busy={isPlaceholderData || undefined} onFocus={rows.onFocus}>
         {body}
       </Box>
@@ -413,7 +491,7 @@ export default function ResultsToCheck() {
         onClose={closeDialog}
         onDone={() => {
           dialog.close();
-          if (dialog.target) rows.focusFrom(dialog.target.was, keyOf(dialog.target.check), keyOf(dialog.target.check));
+          if (dialog.target) rows.focusFrom(dialog.target.was, keyOf(dialog.target.check), [keyOf(dialog.target.check)]);
         }}
       />
       <ConfirmActionModal

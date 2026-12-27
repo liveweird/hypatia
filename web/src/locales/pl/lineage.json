@@ -287,7 +287,18 @@
     "exemptInvalid": "Albo tej klasyfikacji już nie ma, albo powód zawiera znaki, których nie można zapisać.",
     "takeBackGone": "Tak już nie jest: tej decyzji już nie ma.",
     "failureTitle": "Nie zapisano dla {{to}}",
-    "wholeCatalog": "Wszystkie wyniki w katalogu do sprawdzenia dla klasyfikacji {{name}}"
+    "wholeCatalog": "Wszystkie wyniki w katalogu do sprawdzenia dla klasyfikacji {{name}}",
+    "bulk": {
+      "selectRow": "Zaznacz: {{to}}, z {{from}}, klasyfikacja {{name}}",
+      "mark": "Nadaj klasyfikację wynikom",
+      "markTitle": "Nadaj klasyfikację zaznaczonym wynikom",
+      "markBody": "Wynik z każdego zaznaczonego wiersza dostanie klasyfikację z tego wiersza (wierszy: {{count}}). Wynik, który już ją ma, zostaje bez zmian.",
+      "tooMany": "Jednorazowo można rozstrzygnąć najwyżej {{limit}} wierszy. Odznacz część wierszy.",
+      "marked": "Oznaczone wyniki: {{count}}",
+      "markFailedTitle": "Nie wszystkie wyniki zostały oznaczone",
+      "markFailed": "Nie nadano klasyfikacji {{name}}: któregoś wyniku nie ma już w katalogu, tej klasyfikacji już nie ma albo któryś wynik ma już {{max}} klasyfikacji. Lista została wczytana ponownie, a pozostałe wiersze są nadal zaznaczone.",
+      "stillSelected": "Nieoznaczone wiersze są nadal zaznaczone."
+    }
   },
   "exemption": {
     "title": "Kolumna {{to}} nie potrzebuje klasyfikacji {{name}}",

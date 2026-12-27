@@ -55,9 +55,9 @@ function server(toCheck: LineageCheck[] = [first, third], exempt: LineageCheck[]
     return jsonResponse(200, { items: rows.slice((at - 1) * size, at * size), page: at, pageSize: size, total: rows.length });
   };
   const mark = (_url: string, init?: RequestInit) => {
-    const { assetIds } = JSON.parse(String(init?.body)) as { assetIds: number[] };
-    state.toCheck = state.toCheck.filter((row) => !assetIds.includes(row.to.id));
-    return jsonResponse(200, { changed: 1, unchanged: 0 });
+    const { assetIds, addClassificationIds } = JSON.parse(String(init?.body)) as { assetIds: number[]; addClassificationIds: number[] };
+    state.toCheck = state.toCheck.filter((row) => !(assetIds.includes(row.to.id) && addClassificationIds.includes(row.classification.id)));
+    return jsonResponse(200, { changed: assetIds.length, unchanged: 0 });
   };
   const exemptIt = (_url: string, init?: RequestInit) => {
     const { fromId, toId } = JSON.parse(String(init?.body)) as { fromId: number; toId: number };
@@ -898,5 +898,236 @@ describe("Results to check, with a dialog that fades out", () => {
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Take it back" }));
     await dialogGone();
     await waitFor(() => expect(list()).toHaveFocus());
+  });
+});
+
+describe("Results to check, several rows at once", () => {
+  const pci = classificationRef({ id: 2, key: "pci", name: "PCI" });
+  /** The result of `first` again, for another classification. */
+  const firstAsPci = check(11, FROM_A, 31, TO_A, { classification: pci });
+  const many = (count: number) => Array.from({ length: count }, (_, i) => check(1000 + i, `shop.public.a.s${i}`, 3000 + i, `shop.public.b.r${i}`));
+
+  const tick = (to: string, from: string, name = "GDPR") =>
+    screen.getByRole("checkbox", { name: `Select ${to}, made from ${from}, for ${name}` });
+  const tickPage = () => screen.getByRole("checkbox", { name: "Select all rows on this page" });
+  const bar = () => screen.queryByRole("region", { name: "Bulk actions" });
+  const markAll = () => screen.getByRole("button", { name: "Mark the results too" });
+  /** The dialog that asks before all of them are marked. */
+  const askToMark = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(markAll());
+    return screen.findByRole("dialog", { name: "Mark the selected results" });
+  };
+
+  test("a row or a whole page is ticked, and the bar says how many until none is", async () => {
+    const user = userEvent.setup();
+    setup();
+    renderPage();
+    await table();
+    expect(bar()).not.toBeInTheDocument();
+    await user.click(tick(TO_A, FROM_A));
+    expect(bar()).toHaveTextContent("1 selected");
+    expect(tickPage()).toBePartiallyChecked();
+    await user.click(tickPage());
+    expect(bar()).toHaveTextContent("2 selected");
+    expect(tickPage()).toBeChecked();
+    expect(tick(TO_C, FROM_C)).toBeChecked();
+    await user.click(tickPage());
+    expect(bar()).not.toBeInTheDocument();
+    expect(tick(TO_C, FROM_C)).not.toBeChecked();
+    await user.click(tick(TO_C, FROM_C));
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(bar()).not.toBeInTheDocument();
+    await waitFor(() => expect(list()).toHaveFocus());
+  });
+
+  test("a change of page keeps the selection, and another filter has none of it", async () => {
+    const user = userEvent.setup();
+    setup(server(many(21), [decided]));
+    renderPage();
+    await table();
+    await user.click(tick("shop.public.b.r0", "shop.public.a.s0"));
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(bar()).toHaveTextContent("1 selected");
+    expect(tickPage()).not.toBeChecked();
+    await user.click(tickPage());
+    expect(bar()).toHaveTextContent("2 selected");
+    await user.click(screen.getByRole("radio", { name: "Decided" }));
+    expect(await screen.findByRole("button", { name: /^Take it back/ })).toBeInTheDocument();
+    expect(bar()).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
+  test("more than a hundred rows are not settled at once", async () => {
+    localStorage.setItem("hypatia.viewSettings.resultsToCheck.paging", JSON.stringify({ pageSize: 60 }));
+    setup(server(many(101)));
+    renderPage();
+    await table();
+    // Found by label and by text: a search by role through 60 rows takes most of a test's time.
+    const all = () => screen.getByLabelText("Select all rows on this page");
+    const mark = () => screen.getByText("Mark the results too").closest("button");
+    fireEvent.click(all());
+    expect(mark()).toBeEnabled();
+    fireEvent.click(screen.getByLabelText("Next page"));
+    const last = await screen.findByLabelText("Select shop.public.b.r100, made from shop.public.a.s100, for GDPR");
+    fireEvent.click(all());
+    expect(screen.getByText("101 selected")).toBeInTheDocument();
+    expect(mark()).toBeDisabled();
+    expect(screen.getByText("At most 100 rows can be settled at once. Clear part of the selection.")).toBeInTheDocument();
+    fireEvent.click(last);
+    expect(mark()).toBeEnabled();
+  });
+
+  test("marking sends one request for each classification with each result once, then reads the list once", async () => {
+    const user = userEvent.setup();
+    const answer = held();
+    const backend = server([first, second, third, firstAsPci, fourth]);
+    const fetchMock = setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/assets/metadata",
+        respond: (url, init) =>
+          String(init?.body).includes("[2]") ? answer.promise.then(() => backend.mark(url, init)) : backend.mark(url, init),
+      },
+    ]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(tick(TO_A, FROM_A));
+    await user.click(tick(TO_A, FROM_B));
+    await user.click(tick(TO_C, FROM_C));
+    await user.click(tick(TO_A, FROM_A, "PCI"));
+    const reads = listCalls(fetchMock).length;
+    const dialog = await askToMark(user);
+    expect(dialog).toHaveTextContent("(rows: 4)");
+    expect(sent(fetchMock, "POST")).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: "Mark the results too" }));
+    await waitFor(() => expect(sent(fetchMock, "POST")).toHaveLength(2));
+    // Nothing is read, and no row is answered on its own, while the run is going.
+    expect(listCalls(fetchMock)).toHaveLength(reads);
+    for (const button of screen.getAllByRole("button", { name: /^(Mark it too|Does not need it…):/, hidden: true })) {
+      expect(button).toBeDisabled();
+    }
+    for (const box of screen.getAllByRole("checkbox", { hidden: true })) expect(box).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await act(async () => answer.release(200));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(sent(fetchMock, "POST")).toEqual([
+      ["/api/v1/assets/metadata", { assetIds: [31, 32], addClassificationIds: [1] }],
+      ["/api/v1/assets/metadata", { assetIds: [31], addClassificationIds: [2] }],
+    ]);
+    expect(listCalls(fetchMock)).toHaveLength(reads + 1);
+    expect(showSuccessToast).toHaveBeenCalledExactlyOnceWith("Results marked: 3");
+    expect(rows()).toHaveLength(1);
+    expect(bar()).not.toBeInTheDocument();
+    await waitFor(() => expect(resultLink(0)).toHaveFocus());
+    expect(resultLink(0)).toHaveTextContent(TO_D);
+  });
+
+  test("a row marked by its own button takes the other rows of its result out of the selection", async () => {
+    const user = userEvent.setup();
+    setup(server([first, second, third]));
+    renderPage();
+    await table();
+    await user.click(tickPage());
+    expect(bar()).toHaveTextContent("3 selected");
+    await user.click(markButton(TO_A, FROM_B));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(bar()).toHaveTextContent("1 selected");
+    expect(tickPage()).toBeChecked();
+  });
+
+  test("while a row is answered on its own, several are not", async () => {
+    const user = userEvent.setup();
+    const answer = held();
+    setup(server(), [{ method: "POST", match: "/api/v1/assets/metadata", respond: () => answer.promise }]);
+    renderPage();
+    await table();
+    await user.click(tick(TO_C, FROM_C));
+    await user.click(markButton(TO_A, FROM_A));
+    expect(markAll()).toBeDisabled();
+    await act(async () => answer.release(500));
+    await waitFor(() => expect(markAll()).toBeEnabled());
+  });
+
+  test.each([404, 400])("a %i keeps what was not marked selected, says why once and does not offer to ask again", async (status) => {
+    const user = userEvent.setup();
+    const backend = server([first, third, firstAsPci]);
+    const answer = held();
+    const fetchMock = setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/assets/metadata",
+        respond: (url, init) => (String(init?.body).includes("[2]") ? answer.promise : backend.mark(url, init)),
+      },
+    ]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(tickPage());
+    const reads = listCalls(fetchMock).length;
+    const dialog = await askToMark(user);
+    await user.click(within(dialog).getByRole("button", { name: "Mark the results too" }));
+    await waitFor(() => expect(sent(fetchMock, "POST")).toHaveLength(2));
+    await loseTheKeyboard();
+    await act(async () => answer.release(status));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Nothing was marked as PCI: a result is no longer in the catalog, the classification is gone, or a result already has 50",
+    );
+    expect(screen.getAllByRole("alert", { hidden: true })).toHaveLength(1);
+    expect(within(dialog).getByRole("button", { name: "Mark the results too" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(listCalls(fetchMock)).toHaveLength(reads + 1);
+    expect(showSuccessToast).toHaveBeenCalledExactlyOnceWith("Results marked: 2");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(bar()).toHaveTextContent("1 selected");
+    expect(tick(TO_A, FROM_A, "PCI")).toBeChecked();
+    await waitFor(() => expect(markAll()).toHaveFocus());
+  });
+
+  test("a failure without an answer can be tried again, and only what is still selected is sent", async () => {
+    const user = userEvent.setup();
+    const backend = server([first, third, firstAsPci]);
+    let failing = true;
+    const fetchMock = setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/assets/metadata",
+        respond: (url, init) =>
+          failing && String(init?.body).includes("[2]") ? jsonResponse(500, { title: "no" }) : backend.mark(url, init),
+      },
+    ]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(tickPage());
+    const dialog = await askToMark(user);
+    const confirm = within(dialog).getByRole("button", { name: "Mark the results too" });
+    await user.click(confirm);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Save failed (500) The rows that were not marked are still selected.",
+    );
+    expect(dialog).toHaveTextContent("(rows: 1)");
+    failing = false;
+    await user.click(confirm);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(sent(fetchMock, "POST").at(-1)).toEqual(["/api/v1/assets/metadata", { assetIds: [31], addClassificationIds: [2] }]);
+    expect(sent(fetchMock, "POST")).toHaveLength(3);
+    expect(await screen.findByText("Nothing to check")).toBeInTheDocument();
+    await waitFor(() => expect(list()).toHaveFocus());
+  });
+
+  test("cancelling before anything is sent keeps the selection and gives the keyboard back", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup();
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(tickPage());
+    const dialog = await askToMark(user);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(bar()).toHaveTextContent("2 selected");
+    await waitFor(() => expect(markAll()).toHaveFocus());
+    expect(sent(fetchMock, "POST")).toEqual([]);
   });
 });

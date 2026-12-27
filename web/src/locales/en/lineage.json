@@ -285,7 +285,18 @@
     "exemptInvalid": "Either the classification no longer exists, or the reason holds characters that cannot be saved.",
     "takeBackGone": "It is no longer so: the decision is not there any more.",
     "failureTitle": "Not saved for {{to}}",
-    "wholeCatalog": "All results to check for {{name}} in the catalog"
+    "wholeCatalog": "All results to check for {{name}} in the catalog",
+    "bulk": {
+      "selectRow": "Select {{to}}, made from {{from}}, for {{name}}",
+      "mark": "Mark the results too",
+      "markTitle": "Mark the selected results",
+      "markBody": "The result of each selected row gets the classification of that row (rows: {{count}}). A result that has it already stays as it is.",
+      "tooMany": "At most {{limit}} rows can be settled at once. Clear part of the selection.",
+      "marked": "Results marked: {{count}}",
+      "markFailedTitle": "Not all results were marked",
+      "markFailed": "Nothing was marked as {{name}}: a result is no longer in the catalog, the classification is gone, or a result already has {{max}} classifications. The list was read again and the rest is still selected.",
+      "stillSelected": "The rows that were not marked are still selected."
+    }
   },
   "exemption": {
     "title": "{{to}} does not need {{name}}",

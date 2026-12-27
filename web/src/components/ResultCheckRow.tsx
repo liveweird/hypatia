@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { Alert, Anchor, Badge, Button, Group, Stack, Table, Text } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Checkbox, Group, Stack, Table, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import type { LineageCheck } from "../api/lineageChecks";
@@ -39,12 +39,15 @@ function Decision({ check }: { check: LineageCheck }) {
 
 /**
  * One row of the list: a pair of columns and a classification. A result to check is marked with one press or, through the dialog
- * the page opens, said not to need it; neither can be given while the other is under way. A decided one says why and by whom and
- * can be taken back. `data-row` is how the page finds the row to give the keyboard to.
+ * the page opens, said not to need it; neither can be given while the other, or a run over several rows, is under way. It can also
+ * be ticked for such a run. A decided one says why and by whom and can be taken back. `data-row` is how the page finds the row to
+ * give the keyboard to.
  */
 export default function ResultCheckRow({
   check,
   rowKey,
+  selection,
+  running,
   saving,
   failure,
   onDismiss,
@@ -55,6 +58,10 @@ export default function ResultCheckRow({
 }: {
   check: LineageCheck;
   rowKey: string;
+  /** The row's tick, where rows can be settled together. `disabled`: the rows on screen are not to be ticked now. */
+  selection: { selected: boolean; disabled: boolean; onToggle: (on: boolean) => void } | null;
+  /** Several rows are being settled. */
+  running: boolean;
   /** That the result does not need it is being saved. */
   saving: boolean;
   /** What went wrong with the last decision of this row. */
@@ -73,7 +80,17 @@ export default function ResultCheckRow({
   const { classification, from, to } = check;
   const named = { to: to.path, from: from.path, name: classification.name };
   return (
-    <Table.Tr data-row={rowKey}>
+    <Table.Tr data-row={rowKey} bg={selection?.selected ? "var(--mantine-color-default-hover)" : undefined}>
+      {selection && (
+        <Table.Td>
+          <Checkbox
+            aria-label={t("lineage.checks.bulk.selectRow", named)}
+            checked={selection.selected}
+            disabled={selection.disabled}
+            onChange={(event) => selection.onToggle(event.currentTarget.checked)}
+          />
+        </Table.Td>
+      )}
       <Table.Td style={WRAP}>
         <Badge color={classification.color} size="sm" tt="none">
           {classification.name}
@@ -103,7 +120,7 @@ export default function ResultCheckRow({
                   ref={button}
                   size="compact-xs"
                   loading={mark.isPending}
-                  disabled={saving}
+                  disabled={saving || running}
                   styles={WRAPPING_BUTTON}
                   aria-label={t("lineage.results.markAria", named)}
                   onClick={() => mark.mutate({ resultId: to.id, classificationId: classification.id })}
@@ -113,7 +130,7 @@ export default function ResultCheckRow({
                 <Button
                   size="compact-xs"
                   variant="default"
-                  disabled={mark.isPending}
+                  disabled={mark.isPending || running}
                   styles={WRAPPING_BUTTON}
                   aria-label={t("lineage.results.lacksAria", named)}
                   onClick={(event) => onLacks(event.currentTarget)}

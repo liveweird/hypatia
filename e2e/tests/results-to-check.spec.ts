@@ -12,8 +12,9 @@ import {
   waitForApi,
 } from "./helpers";
 
-// Owns: one throwaway database (e2e-checks-…) with its own source schema, a classification and a throwaway user of its own. The
-// list is narrowed to that classification and that database, so that nothing of another journey is on it.
+// Owns, for each journey: one throwaway database (e2e-checks-…) with its own source schema and classifications of its own; the
+// first also a throwaway user. The list is narrowed to that database (the first journey's to its classification too), so that
+// nothing of another journey is on it.
 
 test("the results to check of the whole catalog are marked or decided from their list by a person who is no administrator", async ({
   page,
@@ -129,6 +130,72 @@ test("the results to check of the whole catalog are marked or decided from their
     // Only once nothing carries it any more.
     await withOwnApi(async (api, token) => {
       if (classificationId !== undefined) await api.delete(`/api/v1/classifications/${classificationId}`, { headers: bearer(token) });
+    });
+  }
+});
+
+test("several results are marked at once from the list", async ({ page, request }) => {
+  const shop = await seedShop(request, "checks-bulk");
+  const stamp = Date.now().toString(36);
+  const classifications: { id: number; name: string }[] = [];
+  try {
+    const orderId = await columnOf(request, shop, "orders", "id");
+    const customer = await columnOf(request, shop, "orders", "customer_id");
+    const totalsOrder = await columnOf(request, shop, "order_totals", "order_id");
+    const totalsCustomer = await columnOf(request, shop, "order_totals", "customer_id");
+    // A classification of its own on each source: neither result may get the other's.
+    for (const [suffix, color, source] of [
+      ["a", "grape", orderId],
+      ["b", "cyan", customer],
+    ] as const) {
+      const name = `E2E Bulk ${suffix.toUpperCase()} ${stamp}`;
+      const made = await createClassification(request, shop.token, { key: `e2e-bulk-${suffix}-${stamp}`, name, color });
+      classifications.push({ id: made.id, name });
+      await annotate(request, shop.token, source, { classificationIds: [made.id] });
+    }
+    const [first, second] = classifications;
+
+    await login(page);
+    await page.goto(`/results-to-check?databaseId=${shop.databaseId}`);
+    const list = page.getByRole("group", { name: "Results to check", exact: true });
+    const rows = page.getByRole("table", { name: "Results to check", exact: true }).locator("tbody tr");
+    await expect(rows).toHaveCount(2);
+
+    const bar = page.getByRole("region", { name: "Bulk actions", exact: true });
+    await page.getByRole("checkbox", { name: "Select all rows on this page", exact: true }).check();
+    await expect(bar).toContainText("2 selected");
+    await expect(
+      page.getByRole("checkbox", { name: `Select ${totalsOrder.path}, made from ${orderId.path}, for ${first.name}`, exact: true }),
+    ).toBeChecked();
+
+    const marked: unknown[] = [];
+    page.on("request", (sent) => {
+      if (sent.method() === "POST" && new URL(sent.url()).pathname === "/api/v1/assets/metadata") marked.push(sent.postDataJSON());
+    });
+    await bar.getByRole("button", { name: "Mark the results too", exact: true }).click();
+    const dialog = await readyDialog(page, "Mark the selected results");
+    await expect(dialog).toContainText("(rows: 2)");
+    await dialog.getByRole("button", { name: "Mark the results too", exact: true }).click();
+
+    await expect(page.getByText("Results marked: 2")).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("No result to check matches these filters.")).toBeVisible();
+    await expect(bar).toBeHidden();
+    await expect(list).toBeFocused();
+    expect(marked).toHaveLength(2);
+    expect(marked).toEqual(
+      expect.arrayContaining([
+        { assetIds: [totalsOrder.id], addClassificationIds: [first.id] },
+        { assetIds: [totalsCustomer.id], addClassificationIds: [second.id] },
+      ]),
+    );
+    const carried = async (name: string) => (await columnOf(request, shop, "order_totals", name)).classifications.map((c) => c.id);
+    expect(await carried("order_id")).toEqual([first.id]);
+    expect(await carried("customer_id")).toEqual([second.id]);
+  } finally {
+    await shop.cleanup();
+    await withOwnApi(async (api, token) => {
+      for (const { id } of classifications) await api.delete(`/api/v1/classifications/${id}`, { headers: bearer(token) });
     });
   }
 });
