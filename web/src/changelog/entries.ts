@@ -17,6 +17,34 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.23.0",
+    date: "2026-12-27",
+    en: `- **What to check, on the column itself.** The page of a column shows which classifications of its sources are still to check and what somebody has already decided. Give the column the classification, say that it does not need it, or take a decision back, right there.
+- **Decisions that no longer apply.** The page "Results to check" has a third list, "No longer applies". It shows each decision that changes nothing any more and says why, for example because the column has the classification now or is no longer made from that source. Clear a decision you do not need. If you keep it and things change back, it applies again.
+- **Only the paths worth a look.** On the list of paths, the switch "Only with something to check" leaves only those. It looks at the paths on the list and says how many there are.
+- **Reopen a rejected suggestion.** Rejected one by mistake? Press "Reopen" and it waits for a decision again.
+- **Agents can take back their own suggestions.** An agent that notices its mistake can withdraw what it suggested while that still waits. It cannot withdraw what a person has already approved or rejected, nor what another key suggested.
+
+**Good to know**
+- Reopening a suggestion removes the reason for its rejection, and clearing a decision removes the reason written for it.
+- A suggestion that an agent took back leaves the list. If the agent suggests the same again, it counts as a new one.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.`,
+    pl: `- **Co sprawdzić, na stronie samej kolumny.** Strona kolumny pokazuje, które klasyfikacje jej źródeł są jeszcze do sprawdzenia i o czym ktoś już zdecydował. Od razu tam nadaj kolumnie klasyfikację, wskaż, że jej nie potrzebuje, albo cofnij decyzję.
+- **Nieaktualne decyzje.** Strona „Wyniki do sprawdzenia” ma trzeci widok, „Decyzja nieaktualna”. Pokazuje każdą decyzję, która nic już nie zmienia, i mówi dlaczego, na przykład dlatego, że kolumna ma już tę klasyfikację albo nie powstaje już z tego źródła. Usuń decyzję, której nie potrzebujesz. Jeśli ją zostawisz, a sytuacja się odwróci, decyzja znów zacznie działać.
+- **Tylko ścieżki, do których warto zajrzeć.** Na liście ścieżek przełącznik „Tylko z czymś do sprawdzenia” zostawia tylko takie. Obejmuje ścieżki z listy i mówi, ile ich jest.
+- **Otwórz ponownie odrzuconą propozycję.** Ktoś odrzucił ją przez pomyłkę? Naciśnij „Otwórz ponownie”, a znów będzie czekać na decyzję.
+- **Agenci mogą wycofać własne propozycje.** Agent, który zauważy swój błąd, może wycofać swoją propozycję, dopóki czeka ona na decyzję. Nie może wycofać tego, co ktoś już zatwierdził lub odrzucił, ani tego, co zgłoszono innym kluczem.
+
+**Warto wiedzieć**
+- Ponowne otwarcie propozycji usuwa powód jej odrzucenia, a usunięcie decyzji usuwa zapisane przy niej uzasadnienie.
+- Propozycja wycofana przez agenta znika z listy. Jeśli agent zgłosi to samo ponownie, liczy się to jako nowa propozycja.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.`,
+  },
+  {
     version: "0.22.0",
     date: "2026-12-27",
     en: `- **Settle several results at once.** On the page "Results to check", tick the rows you see and mark them all, or say that they do not need the classification, with one reason for all of them if you like. Only rows on the screen can be ticked: a row that has gone from your screen is no longer ticked.
