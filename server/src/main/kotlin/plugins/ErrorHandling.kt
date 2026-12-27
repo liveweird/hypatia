@@ -100,6 +100,12 @@ private const val PG_UNTRANSLATABLE_CHARACTER = "22P05"
 private const val PG_QUERY_CANCELED = "57014"
 private const val PG_INVALID_REGULAR_EXPRESSION = "2201B"
 
+// configuration_limit_exceeded: a statement wrote more temporary files than `temp_file_limit` lets one process have.
+private const val PG_CONFIGURATION_LIMIT_EXCEEDED = "53400"
+
+// disk_full: the same without such a limit, or with one that the disk has no room for.
+private const val PG_DISK_FULL = "53100"
+
 /** One cause-chain walk for every predicate below (self included). */
 private inline fun Throwable.anyInChain(predicate: (Throwable) -> Boolean): Boolean {
     var cur: Throwable? = this
@@ -164,6 +170,10 @@ internal fun Throwable.isCharacterNotInRepertoire(): Boolean =
     hasSqlState(PG_CHARACTER_NOT_IN_REPERTOIRE) || hasSqlState(PG_UNTRANSLATABLE_CHARACTER)
 
 internal fun Throwable.isQueryCanceled(): Boolean = hasSqlState(PG_QUERY_CANCELED)
+
+/** Whether a READ found no more room for its temporary files. A write can fill the disk with what it stores: do not ask it there. */
+internal fun Throwable.isOutOfTemporarySpace(): Boolean =
+    hasSqlState(PG_CONFIGURATION_LIMIT_EXCEEDED) || hasSqlState(PG_DISK_FULL)
 
 internal fun Throwable.isInvalidRegex(): Boolean = hasSqlState(PG_INVALID_REGULAR_EXPRESSION)
 

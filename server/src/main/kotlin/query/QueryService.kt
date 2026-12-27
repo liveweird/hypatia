@@ -14,10 +14,13 @@ import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.toPage
 import ch.nokillswit.plugins.isInvalidRegex
+import ch.nokillswit.plugins.isOutOfTemporarySpace
 import ch.nokillswit.plugins.isQueryCanceled
+import ch.nokillswit.plugins.safeForLog
 import io.ktor.util.AttributeKey
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import org.slf4j.LoggerFactory
 
 val QueryServiceKey = AttributeKey<QueryService>("QueryService")
 
@@ -27,6 +30,9 @@ private const val MAX_CONCURRENT_QUERIES = 4
 /** One to run and one for the editor, which checks while somebody types. */
 private const val MAX_QUERIES_PER_ACCOUNT = 2
 private const val QUERY_TIMEOUT_SECONDS = 5
+private const val NARROW_IT = "narrow it down, or start it from something specific"
+
+private val logger = LoggerFactory.getLogger(QueryService::class.java)
 
 /** Checks and runs catalog queries. */
 class QueryService(private val database: R2dbcDatabase) {
@@ -64,7 +70,8 @@ class QueryService(private val database: R2dbcDatabase) {
 
     /**
      * Runs [block] over the bound query [text] in a read-only transaction under the query budget. A refused query is an
-     * [InvalidQueryException], one that runs out of time included; a `429` says that too many run already, in all or for [userId].
+     * [InvalidQueryException], one that runs out of time or of temporary space included; a `429` says that too many run already, in
+     * all or for [userId].
      */
     internal suspend fun <T> evaluate(text: String, userId: UInt, block: suspend (BoundQuery) -> T): T {
         val query = bind(text)
@@ -74,17 +81,24 @@ class QueryService(private val database: R2dbcDatabase) {
         }
     }
 
-    private suspend fun <T> budgeted(block: suspend () -> T): T = translatingFailures({ if (it.isQueryCanceled()) tooSlow() else null }) {
+    private suspend fun <T> budgeted(block: suspend () -> T): T = translatingFailures(::overBudget) {
         suspendTransaction(database, readOnly = true) {
             queryTimeout = QUERY_TIMEOUT_SECONDS
             block()
         }
     }
 
-    private fun tooSlow(): InvalidQueryException {
-        val message = "The query took longer than $QUERY_TIMEOUT_SECONDS seconds: narrow it down, or start it from something specific"
-        return InvalidQueryException(listOf(QueryCode.TIMEOUT.at(null, message)))
+    private fun overBudget(failure: Exception): InvalidQueryException? = when {
+        failure.isQueryCanceled() -> refused(QueryCode.TIMEOUT, "The query took longer than $QUERY_TIMEOUT_SECONDS seconds: $NARROW_IT")
+        failure.isOutOfTemporarySpace() -> {
+            // The disk may be full for another reason than this query, which only an operator can tell.
+            logger.warn("A query ran out of temporary space", failure.safeForLog())
+            refused(QueryCode.TOO_MUCH_SPACE, "The query needs more temporary disk space than a query may use: $NARROW_IT")
+        }
+        else -> null
     }
+
+    private fun refused(code: QueryCode, message: String) = InvalidQueryException(listOf(code.at(null, message)))
 
     private suspend fun bind(text: String): BoundQuery {
         val query = try {

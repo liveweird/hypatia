@@ -323,7 +323,7 @@ Requirements for the tests of the catalog, the sync and the query language (the 
 - **Query language.** The parser, binder and SQL builder are pure: test each diagnostic code (`QueryCode`) with its position, every
   cap (`MAX_QUERY_LENGTH`, `MAX_QUERY_NODE_PATTERNS`, `MAX_QUERY_VARIABLES`, `MAX_QUERY_HOPS`, `MAX_QUERY_LIMIT`), and that a refused
   query is refused whole. Execution tests use the database: a query runs in a read-only transaction under the 5 s budget (a slow one is
-  the `TIMEOUT` diagnostic, not a `500`), at most four run at once (the fifth is `429`), and an invalid regular expression is refused
+  the `TIMEOUT` diagnostic, one without room for its temporary files `TOO_MUCH_SPACE`, neither a `500`), at most four run at once (the fifth is `429`), and an invalid regular expression is refused
   before it runs. A query can never write: pin that no construct reaches a data-changing statement.
 - **Authorization.** Each route of the domain ships the guard-order test described in [authorization.md](authorization.md): `401`
   without a token, `403` before `400` for a non-admin on an admin route, `404` after the guard, and the saved-query hybrid

@@ -37,11 +37,13 @@ import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -639,6 +641,23 @@ class LineageCheckListTest {
         service.list(LineageCheckFilter(null, 999_999_999u, LineageCheckState.TO_CHECK), PageRequest(1, 20, emptyList()))
 
         assertEquals(listOf("5s", "off", "off"), settings)
+    }
+
+    @Test
+    fun `a read that needs more temporary space than the database gives it is told how to narrow it`() = testApplication {
+        usePostgresTestcontainer()
+        startApplication()
+        val service = LineageCheckService(sharedDatabaseForTests()) {
+            SqlText("SET LOCAL temp_file_limit = 0").execute()
+            SqlText("SELECT count(*) FROM (SELECT g FROM generate_series(1, 500000) g ORDER BY g DESC OFFSET 1) s").long()
+        }
+
+        val refused = assertFailsWith<BadRequestException> {
+            service.list(LineageCheckFilter(null, 999_999_999u, LineageCheckState.TO_CHECK), PageRequest(1, 20, emptyList()))
+        }
+
+        assertContains(refused.message.orEmpty(), "more temporary disk space")
+        assertContains(refused.message.orEmpty(), "a classification or a database with fewer results may be listed")
     }
 
     /** Waits until [count] backends wait for a lock that [holderPid] holds. */

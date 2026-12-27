@@ -867,7 +867,7 @@ describe("Results to check", () => {
     setup(backend, [{ match: "/api/v1/lineage/checks", respond: (url) => (slow ? jsonResponse(400, { title: "slow" }) : backend.list(url)) }]);
     renderPage(`/results-to-check${query}`);
     const said = await screen.findByRole("alert");
-    expect(said).toHaveTextContent("The list took too long to read");
+    expect(said).toHaveTextContent("Reading the list takes too much time or disk space");
     expect(said).toHaveTextContent(advice);
     expect(screen.queryByText("Nothing to check")).not.toBeInTheDocument();
     slow = false;

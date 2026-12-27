@@ -815,8 +815,8 @@ export interface paths {
          *     exactly one of the two. A decision one of whose columns has left the catalog with its database is in neither. Ordered
          *     by classification in the order of the registry, then by the path of the result, then by the source; there is no `sort`.
          *     Two reads run at once; another is `429`. Each database query of a read has 5 seconds, so a read can take longer than
-         *     that in all; a query that takes longer stops the read with `400`, and a classification or a database with fewer results
-         *     may then be listed. No integration key reaches this.
+         *     that in all; a query that takes longer, or needs more temporary disk space than the database gives it, stops the read
+         *     with `400`, and a classification or a database with fewer results may then be listed. No integration key reaches this.
          */
         get: operations["listLineageChecks"];
         put?: never;
@@ -900,7 +900,8 @@ export interface paths {
          * @description Evaluates a read-only query over the catalog's metadata (an openCypher subset: `MATCH`, `WHERE`, `RETURN`,
          *     `LIMIT`) and answers a page of the assets it returns, by path.
          *     `MATCH (t:Table)-[:HAS]->(c:Column) WHERE c.name =~ '.*_id' AND c.byteLength < 16 RETURN t`.
-         *     A query over its five-second budget is a `400` with the diagnostic `TIMEOUT`.
+         *     A query over its five-second budget is a `400` with the diagnostic `TIMEOUT`, one that needs more temporary disk
+         *     space than the database gives it a `400` with `TOO_MUCH_SPACE`.
          */
         post: operations["runQuery"];
         delete?: never;

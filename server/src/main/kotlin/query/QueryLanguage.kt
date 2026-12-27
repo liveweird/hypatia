@@ -63,6 +63,9 @@ enum class QueryCode {
 
     /** It ran out of its time budget. */
     TIMEOUT,
+
+    /** It needed more temporary disk space than the database gives a query. */
+    TOO_MUCH_SPACE,
     ;
 
     fun at(span: Span?, message: String): QueryDiagnostic =

@@ -21,6 +21,10 @@ WAL, index creation, and vacuum. A practical allocation is the larger of 10 GiB 
 the live database size, then rounded up to the storage provider's next tier. Recalculate from at
 least four weeks of observed growth and provision enough for the chosen planning horizon.
 
+Heavy queries write temporary files to the same volume. `temp_file_limit` (512 MB for each PostgreSQL process) bounds them to about
+9 GiB in the worst case, four queries and two lists of results to check at once, and they are gone when the queries end. Without that
+much room free a burst can still fill the volume, so count it in, or set a lower limit in `postgres-deployment.yaml`.
+
 The committed PVC size applies automatically only to a new claim. For an existing deployment,
 first confirm that its StorageClass has `allowVolumeExpansion: true`, increase the live claim,
 and wait for both PVC capacity and the filesystem size to report the new value. Never delete and
@@ -118,7 +122,8 @@ For a real recovery rehearsal, use a separately named namespace or cluster and a
 Keep the production and development namespaces out of the active kubectl context. Restore with a
 PostgreSQL image at the captured major version, run `pg_restore --exit-on-error --no-owner
 --no-acl` into an empty `hypatia` database, then start the matching Hypatia release so Flyway can
-apply only migrations newer than the backup. Verify sign-in, a catalogued database's connection test
+apply only migrations newer than the backup. If building an index stops with `temporary file size exceeds "temp_file_limit"`, restore as a superuser with
+`PGOPTIONS='-c temp_file_limit=-1'`. Verify sign-in, a catalogued database's connection test
 (proves the key), assets, history, and row counts before measuring the achieved restore time. Destroy only the
 rehearsal namespace after recording the result.
 

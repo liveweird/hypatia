@@ -237,6 +237,32 @@ class QuerySafetyTest {
     }
 
     @Test
+    fun `a query that needs more temporary space than the database gives it is told so, and the connection is fine afterwards`() {
+        val name = uniqueDatabaseName("roomy")
+        val query = "MATCH (c:Column) WHERE c.typeName = '$name' RETURN c"
+        // An application without the limit fills the catalog: an import sorts too.
+        testApplication {
+            usePostgresTestcontainer()
+            val client = seededClient("safety-space", UserRole.ADMIN)
+            val columns = (1..200).map { col("column_${it}_${"x".repeat(200)}", name) }.toTypedArray()
+            client.importSchemas(client.addDatabase(name).id, schema("s", *(1..5).map { tbl("wide_$it", *columns) }.toTypedArray()))
+        }
+        testApplication {
+            // For the connections of this application alone: no room for a temporary file, and memory for a few hundred names at most.
+            configureApp("postgres.r2dbcUrl" to "${PostgresTestSupport.r2dbcUrl}?options=temp_file_limit%3D0%3Bwork_mem%3D64kB")
+            val client = seededClient("safety-space", UserRole.USER)
+
+            val problem = client.refusedQuery(query)
+
+            assertEquals(listOf(QueryCode.TOO_MUCH_SPACE.name), problem.diagnostics.map { it.code })
+            assertEquals(null, problem.diagnostics.single().line)
+            val narrower = "MATCH (c:Column) WHERE c.typeName = '$name' AND c.position = 1 RETURN c"
+            repeat(3) { assertEquals(5, client.queryPage(narrower).items.size) }
+            assertTrue(client.checkQuery(query).valid, "a query that needs much space is still a valid one")
+        }
+    }
+
+    @Test
     fun `more queries at once than the server allows get a 429, and the ones it took on still end in a timeout`() = testApplication {
         usePostgresTestcontainer()
         val client = seededClient("safety-many", UserRole.ADMIN)

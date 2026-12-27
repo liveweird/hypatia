@@ -156,7 +156,7 @@ function CheckFilters({ state }: { state: ViewFilters<typeof CHECK_FIELDS> }) {
   );
 }
 
-/** What a list that was chosen by these filters is told when it takes too long: only what is not chosen yet is advised. */
+/** What a list that was chosen by these filters is told when it takes too much time or disk space: only what is not chosen yet is advised. */
 function tooSlow(t: TFunction, { classification, databaseId }: Narrowed) {
   if (classification !== null && databaseId !== null) return t("lineage.results.tooSlowNarrowed");
   if (classification !== null) return t("lineage.results.tooSlowAddDatabase");

@@ -70,7 +70,7 @@ A relationship of variable length is a bounded recursive walk. Over columns each
 it has reached (one lookup per asset and direction, in a `LATERAL`); over tables, which stand for the links of all their columns, it
 joins the links once per round, because a few rounds already reach a large part of the catalog (`QuerySql.kt`, `source`).
 
-Limits: 2,000 characters, 32 node patterns, 32 variables, conditions nested 64 deep, 5 seconds, 4 queries at a time and 2 of them for one person or agent (`QuerySlots`; more is a `429`).
+Limits: 2,000 characters, 32 node patterns, 32 variables, conditions nested 64 deep, 5 seconds (`TIMEOUT`), the temporary disk space the database gives a query (`TOO_MUCH_SPACE`; [persistence.md](persistence.md) "Temporary files"), 4 queries at a time and 2 of them for one person or agent (`QuerySlots`; more is a `429`).
 
 Two patterns must be connected, by a shared variable or by an equality between their properties in `WHERE`. Otherwise every match of one
 would pair with every match of the other.

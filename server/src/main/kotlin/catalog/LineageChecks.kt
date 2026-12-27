@@ -12,7 +12,9 @@ import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.infra.paging.toPage
 import ch.nokillswit.infra.translatingFailures
+import ch.nokillswit.plugins.isOutOfTemporarySpace
 import ch.nokillswit.plugins.isQueryCanceled
+import ch.nokillswit.plugins.safeForLog
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.util.AttributeKey
 import io.r2dbc.spi.Row
@@ -20,6 +22,7 @@ import java.util.concurrent.Semaphore
 import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import org.slf4j.LoggerFactory
 
 /*
  * The results to check: which result of a flow between two columns lacks a classification that its source carries. The rule is in
@@ -40,6 +43,10 @@ const val MAX_ASSET_LINEAGE_CHECKS = 200
 private const val TOO_MANY_CHECK_READS = "Too many lists of results to check are being read: try again in a moment"
 private const val CHECKS_TOO_SLOW = "A database query of the list of results to check took longer than $CHECK_STATEMENT_SECONDS " +
     "seconds: a classification or a database with fewer results may be listed"
+private const val CHECKS_TOO_LARGE = "The list of results to check needs more temporary disk space than a read may use: " +
+    "a classification or a database with fewer results may be listed"
+
+private val logger = LoggerFactory.getLogger(LineageCheckService::class.java)
 
 /**
  * What the list sets for its own transaction before it reads; `LOCAL` ends with the transaction. PostgreSQL can expect a few hundred
@@ -303,9 +310,9 @@ private class Decision(val note: String?, val at: Long, val byName: String)
  * The list of the results to check across the catalog. It reads by the one rule, so it names the pairs that the lineage read names;
  * the silent decisions are those that the rule does not find. The read of one column ([ofResult]) is by the same rule, capped at
  * [maxOfColumn] rows.
- * At most [MAX_LINEAGE_CHECK_READS] are read at once (`429`), and each statement has [CHECK_STATEMENT_SECONDS] seconds: past that
- * the answer is a `400` that says a narrower list may be read. [beforeReading] runs in the read's transaction once that is set up,
- * where a test looks at what it was set up with.
+ * At most [MAX_LINEAGE_CHECK_READS] are read at once (`429`), and each statement has [CHECK_STATEMENT_SECONDS] seconds: past that,
+ * or past the temporary space it may have, the answer is a `400` that says a narrower list may be read. [beforeReading] runs in the
+ * read's transaction once that is set up, where a test looks at what it was set up with.
  */
 class LineageCheckService(
     private val database: R2dbcDatabase,
@@ -317,7 +324,7 @@ class LineageCheckService(
     suspend fun list(filter: LineageCheckFilter, paging: PageRequest): LineageCheckPage {
         if (!running.tryAcquire()) throw TooManyRequestsException(TOO_MANY_CHECK_READS)
         try {
-            return translatingFailures({ if (it.isQueryCanceled()) BadRequestException(CHECKS_TOO_SLOW) else null }) {
+            return translatingFailures(::overBudget) {
                 suspendTransaction(database, readOnly = true) {
                     queryTimeout = CHECK_STATEMENT_SECONDS
                     CHECK_PLAN_SETTINGS.forEach { exec(it) }
@@ -328,6 +335,15 @@ class LineageCheckService(
         } finally {
             running.release()
         }
+    }
+
+    private fun overBudget(failure: Exception): BadRequestException? = when {
+        failure.isQueryCanceled() -> BadRequestException(CHECKS_TOO_SLOW)
+        failure.isOutOfTemporarySpace() -> {
+            logger.warn("A list of results to check ran out of temporary space", failure.safeForLog())
+            BadRequestException(CHECKS_TOO_LARGE)
+        }
+        else -> null
     }
 
     /**

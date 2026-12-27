@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 
 /**
  * What a query that cannot run is told, as the editor and the API see it: the check endpoint and the run endpoint agree, every
- * [QueryCode] but `TIMEOUT` (see `QuerySafetyTest`) is provoked, and each finding is placed on the text it is about.
+ * [QueryCode] but `TIMEOUT` and `TOO_MUCH_SPACE` (see `QuerySafetyTest`) is provoked, and each finding is placed on the text it is about.
  */
 class QueryDiagnosticsTest {
 
@@ -88,11 +88,11 @@ class QueryDiagnosticsTest {
     }
 
     @Test
-    fun `every code but the timeout is provoked, and check and run say the same of it`() = testApplication {
+    fun `every code but those of a query that ran is provoked, and check and run say the same of it`() = testApplication {
         usePostgresTestcontainer()
         val client = seededClient("diagnostics", UserRole.USER)
         val provoked = cases.map { it.code }.toSet()
-        assertEquals((QueryCode.entries - QueryCode.TIMEOUT).toSet(), provoked)
+        assertEquals(QueryCode.entries.toSet() - setOf(QueryCode.TIMEOUT, QueryCode.TOO_MUCH_SPACE), provoked)
         cases.forEach { client.assertRefused(it) }
     }
 

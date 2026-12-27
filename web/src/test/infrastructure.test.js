@@ -99,6 +99,15 @@ describe("deployment and verification safety defaults", () => {
     expect(applicationYamlSource).toContain("jdbc:postgresql://localhost:5442/hypatia");
   });
 
+  it("limits the temporary files of PostgreSQL alike in compose and in k8s", () => {
+    const limit = (words) => words.find((word) => word.startsWith("temp_file_limit="));
+    const inCompose = limit(parse(composeSource).services.postgres.command);
+    const inK8s = limit(parse(postgresDeploymentSource).spec.template.spec.containers[0].args);
+
+    expect(inCompose).toMatch(/^temp_file_limit=\d+MB$/);
+    expect(inK8s).toBe(inCompose);
+  });
+
   it("names every compose and k8s resource hypatia*", () => {
     const { services, volumes } = parse(composeSource);
     for (const service of Object.values(services)) expect(service.container_name).toMatch(/^hypatia-/);

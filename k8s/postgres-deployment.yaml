@@ -52,6 +52,9 @@ spec:
           # Tag AND multi-arch digest (Dependabot's docker ecosystem covers /k8s); the tag stays equal to
           # docker-compose.yaml's.
           image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+          # What ONE process may write to temporary files, which are on the data volume: four heavy queries at once, each with two
+          # parallel workers, write at most about 6 GiB (persistence.md, "Temporary files"). Equal to docker-compose.yaml's.
+          args: ["-c", "temp_file_limit=512MB"]
           # Keep the probe command as a proper argv list (a single-string argv can't exec).
           # The readinessProbe gates the Service endpoint (the compose
           # `depends_on: service_healthy` equivalent).
@@ -95,8 +98,8 @@ spec:
             - mountPath: /var/lib/postgresql
               name: postgres-data
             # Writable scratch under readOnlyRootFilesystem: the server's unix socket and lock file
-            # live in /var/run/postgresql, and /tmp holds temporary files. Everything else it writes
-            # is under the data volume.
+            # live in /var/run/postgresql, and /tmp is scratch. Everything else it writes, the temporary
+            # files of queries included, is under the data volume.
             - mountPath: /var/run/postgresql
               name: run
             - mountPath: /tmp

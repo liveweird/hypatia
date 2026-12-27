@@ -114,7 +114,8 @@ Every setting is an environment variable with its default and reason in
 [application.yaml](server/src/main/resources/application.yaml). A production deployment (`KTOR_DEVELOPMENT=false`) must set `POSTGRES_PASSWORD`,
 `JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `ADMIN_INITIAL_PASSWORD` and a mail transport, and refuses to start on a blank or demo value. Keep
 `DATA_ENCRYPTION_KEY` with your backups: it encrypts the passwords of the catalogued databases, each sealed with the settings of its
-connection (on a local stack see "Keys" below). Kubernetes manifests are in `k8s/`, single
+connection (on a local stack see "Keys" below). On a PostgreSQL of your own set a `temp_file_limit`, so that a heavy query cannot fill
+its disk ([persistence.md](.claude/docs/persistence.md) "Temporary files"). Kubernetes manifests are in `k8s/`, single
 sign-on over OpenID Connect is described in [security.md](.claude/docs/security.md).
 
 `TOADIE_BROWSER_URL` is optional: the address of [Toadie](https://github.com/liveweird/toadie) that people's browsers reach, such as
