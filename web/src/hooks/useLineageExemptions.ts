@@ -8,8 +8,8 @@ import { useDeleteConfirm } from "./useDeleteConfirm";
 
 type NewExemption = components["schemas"]["LineageExemptionRequest"];
 
-/** A decision to take back: its id, and the classification it is about. */
-type Taken = { id: number; classificationId: number };
+/** A decision to take back: its id, and the classification it is about. `silent`: it says nothing now, so taking it back clears it. */
+type Taken = { id: number; classificationId: number; silent?: boolean };
 
 /**
  * Says that a result does not need a classification of its source. Pending until what it changed has been read again, also after a
@@ -54,7 +54,10 @@ export function useTakeBackLineageExemption(onDone: (taken: Taken) => void, onFa
       }
       await invalidateAfterAssetChange(queryClient);
     },
-    onSuccess: onDone,
-    successMessage: t("lineage.checks.takenBack"),
+    // Said here and not by the confirmation's hook: a decision that is cleared brings nothing back among the results.
+    onSuccess: (taken) => {
+      showSuccessToast(t(taken.silent ? "lineage.checks.cleared" : "lineage.checks.takenBack"));
+      onDone(taken);
+    },
   });
 }

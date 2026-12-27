@@ -8,8 +8,8 @@ type Schemas = components["schemas"];
 export type LineageCheck = Schemas["LineageCheck"];
 type LineageCheckState = Schemas["LineageCheckState"];
 
-/** What is to check (the default), or what a person has decided about. */
-export const LINEAGE_CHECK_STATES = ["TO_CHECK", "EXEMPT"] as const satisfies readonly LineageCheckState[];
+/** What is to check (the default), what a person has decided about, or the decisions that say nothing now. */
+export const LINEAGE_CHECK_STATES = ["TO_CHECK", "EXEMPT", "SILENT"] as const satisfies readonly LineageCheckState[];
 
 export type LineageCheckParams = {
   page?: number;

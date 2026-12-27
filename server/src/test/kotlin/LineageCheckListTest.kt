@@ -1,5 +1,6 @@
 package ch.nokillswit
 
+import ch.nokillswit.catalog.AssetEventType
 import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.ClassificationResponse
@@ -13,9 +14,11 @@ import ch.nokillswit.catalog.LineageExemptionRequest
 import ch.nokillswit.catalog.LineageExemptionResponse
 import ch.nokillswit.catalog.LineagePair
 import ch.nokillswit.catalog.LineageResponse
+import ch.nokillswit.catalog.LineageSilence
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkTransformation.AGGREGATED
 import ch.nokillswit.catalog.LinkTransformation.COPY
+import ch.nokillswit.catalog.LinkUpdateRequest
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.infra.db.DamagedRows
@@ -28,6 +31,7 @@ import ch.nokillswit.plugins.ProblemDetail
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
@@ -181,7 +185,7 @@ class LineageCheckListTest {
         assertEquals(shop.source.asset("s.b.id").path, row.from.path)
         assertEquals(shop.first.asset("s.r1.y").path, row.to.path)
         assertEquals(
-            LineageCheck(row.classification, row.from, row.to, null, null, null, null),
+            LineageCheck(row.classification, row.from, row.to, null, null, null, null, null),
             row,
             "what is to check has no decision",
         )
@@ -245,6 +249,194 @@ class LineageCheckListTest {
         admin.mark(shop.first.asset("s.r1.y"), shop.root)
         person.assertLists("classification=${shop.root.key}&state=EXEMPT", decidedRows.takeLast(1))
         person.assertLists("classification=${shop.root.key}", shop.ofRoot.subList(2, 5))
+    }
+
+    @Test
+    fun `a decision whose result is marked afterwards is listed as silent, with why, and in neither other list`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val shop = admin.shop()
+        val person = person()
+        val result = shop.first.id("s.r1.y")
+        val decided = person.exempt(shop.a, result, shop.root, "They are hashed.")
+        admin.mark(shop.first.asset("s.r1.y"), shop.root)
+
+        val row = person.checks("classification=${shop.root.key}&state=SILENT").items.single()
+
+        assertEquals(Row(shop.root.id, shop.a, result), Row(row.classification.id, row.from.id, row.to.id))
+        assertEquals(decided.id, row.exemptionId)
+        assertEquals("They are hashed.", row.note)
+        assertEquals(decided.createdAt, row.exemptedAt)
+        assertEquals("Test", row.exemptedByName)
+        assertEquals(LineageSilence.RESULT_MARKED, row.silentBecause)
+        person.assertLists("classification=${shop.root.key}&state=EXEMPT", emptyList())
+        assertTrue(person.checks("classification=${shop.root.key}&pageSize=100").items.none { it.to.id == result })
+    }
+
+    /** Why each silent decision of [classification] says nothing, by its id; the decisions that apply are those of `EXEMPT`. */
+    private suspend fun HttpClient.silent(classification: ClassificationResponse): Map<UInt?, LineageSilence?> {
+        val page = checks("classification=${classification.key}&state=SILENT&pageSize=100")
+        assertEquals(page.items.size.toLong(), page.total)
+        return page.items.associate { it.exemptionId to it.silentBecause }
+    }
+
+    private suspend fun HttpClient.applying(classification: ClassificationResponse): Set<UInt?> =
+        checks("classification=${classification.key}&state=EXEMPT&pageSize=100").items.map {
+            assertNull(it.silentBecause)
+            it.exemptionId
+        }.toSet()
+
+    @Test
+    fun `each decision is in exactly one of the two lists, and a silent one says the first reason that holds`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val person = person()
+        val columns = listOf("applies", "unlinked", "aggregated", "marked", "gone", "unmarked", "both", "lost")
+        val sources = arrayOf("a", "removed", "u")
+        val whole = schema("s", table("src", *sources), table("res", *columns.toTypedArray()))
+        val f = admin.fixture("lsr", whole)
+        val (a, removed, u) = sources.map { f.id("s.src.$it") }
+        val classification = admin.addClassification()
+        for (source in sources) admin.mark(f.asset("s.src.$source"), classification)
+        // Each result has one source: `lost` the column that an import takes away, `unmarked` the one that loses its mark.
+        val from = columns.associateWith { a } + ("lost" to removed) + ("unmarked" to u)
+        val links = columns.associateWith { admin.link(LinkKind.DERIVED_FROM, f.id("s.res.$it"), from.getValue(it), COPY) }
+        val decided = columns.associateWith {
+            person.exempt(from.getValue(it), f.id("s.res.$it"), classification).id
+        }
+        val all = decided.values.toSet<UInt?>()
+        assertEquals(all, person.applying(classification))
+        assertEquals(emptyMap(), person.silent(classification))
+
+        for (unlinked in listOf("unlinked", "both")) {
+            assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/links/${links.getValue(unlinked)}").status)
+        }
+        val change = admin.putJson("/api/v1/links/${links.getValue("aggregated")}", LinkUpdateRequest(AGGREGATED, null))
+        assertEquals(HttpStatusCode.NoContent, change.status, change.bodyAsText())
+        for (result in listOf("marked", "both")) admin.mark(f.asset("s.res.$result"), classification)
+        admin.annotateAsset(admin.assetDetail(u).asset, classificationIds = emptyList())
+        admin.importSchemas(
+            f.database.id,
+            schema(
+                "s",
+                table("src", "a", "u"),
+                table("res", *(columns - "gone").toTypedArray()),
+            ),
+        )
+
+        val silent = person.silent(classification)
+        val expected = mapOf(
+            "unlinked" to LineageSilence.NO_FLOW,
+            "aggregated" to LineageSilence.NO_FLOW,
+            "marked" to LineageSilence.RESULT_MARKED,
+            "gone" to LineageSilence.COLUMN_REMOVED,
+            "unmarked" to LineageSilence.SOURCE_UNMARKED,
+            "both" to LineageSilence.NO_FLOW,
+            "lost" to LineageSilence.COLUMN_REMOVED,
+        )
+        assertEquals(expected.mapKeys { decided.getValue(it.key) }, silent.mapKeys { checkNotNull(it.key) })
+        val applying = person.applying(classification)
+        assertEquals(setOf<UInt?>(decided.getValue("applies")), applying)
+        assertEquals(emptySet(), applying.intersect(silent.keys))
+        assertEquals(all, applying + silent.keys)
+
+        // The mark goes, and the decision speaks again.
+        admin.annotateAsset(admin.assetDetail(f.id("s.res.marked")).asset, classificationIds = emptyList())
+        assertEquals(setOf<UInt?>(decided.getValue("applies"), decided.getValue("marked")), person.applying(classification))
+        assertEquals(expected.size - 1, person.silent(classification).size)
+    }
+
+    @Test
+    fun `the silent decisions are filtered, ordered and paged as the results to check are`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val shop = admin.shop()
+        val person = person()
+        for (classification in listOf(shop.root, shop.one)) {
+            for ((_, fromId, toId) in if (classification == shop.root) shop.ofRoot else shop.ofOne) {
+                person.exempt(fromId, toId, classification)
+            }
+        }
+        // Marked from above, so that every one of the decisions says nothing.
+        admin.mark(shop.first.asset(""), shop.root, shop.one)
+        admin.mark(shop.second.asset(""), shop.root)
+        val (first, second) = shop.first.database.id to shop.second.database.id
+
+        person.assertLists("classification=${shop.root.key}&state=SILENT", shop.ofRoot)
+        person.assertLists("classification=${shop.one.key}&state=SILENT", shop.ofOne)
+        person.assertLists("databaseId=$first&state=SILENT", shop.ofFirst)
+        person.assertLists("classification=${shop.root.key}&databaseId=$second&state=SILENT", shop.ofRoot.takeLast(1))
+        person.assertLists("classification=${shop.one.key}&databaseId=$second&state=SILENT", emptyList())
+        person.assertLists("classification=no-such-key&state=SILENT", emptyList())
+        person.assertLists("databaseId=${shop.source.database.id}&state=SILENT", emptyList())
+        person.assertLists("databaseId=$first&state=EXEMPT", emptyList())
+
+        val query = "databaseId=$first&state=SILENT"
+        for (size in listOf(1, 4)) {
+            val pages = (1..(shop.ofFirst.size + size - 1) / size).map { person.checks("$query&pageSize=$size&page=$it") }
+            assertEquals(shop.ofFirst, pages.flatMap { it.rows() }, "pages of $size")
+            assertTrue(pages.all { it.total == shop.ofFirst.size.toLong() && it.pageSize == size }, "pages of $size")
+        }
+        val past = person.checks("$query&pageSize=100&page=2")
+        assertEquals(emptyList(), past.items)
+        assertEquals(shop.ofFirst.size.toLong(), past.total)
+    }
+
+    @Test
+    fun `a silent decision is not listed when an end of it is in a damaged database or left with its database`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val shop = admin.shop()
+        val person = person()
+        val result = shop.first.id("s.r1.y")
+        val decided = person.exempt(shop.a, result, shop.root)
+        admin.mark(shop.first.asset("s.r1.y"), shop.root)
+        val query = "classification=${shop.root.key}&state=SILENT"
+        val row = listOf(Row(shop.root.id, shop.a, result))
+        person.assertLists(query, row)
+
+        for (database in listOf(shop.first.database.id, shop.source.database.id)) {
+            DamagedRows.forget()
+            try {
+                damage("databases", "engine = 'NOT_OURS'", database)
+                person.assertLists(query, emptyList())
+            } finally {
+                damage("databases", "engine = 'POSTGRESQL'", database)
+                DamagedRows.forget()
+            }
+        }
+        person.assertLists(query, row)
+
+        // The decision stays on its row, and no list shows it: the backlog has this.
+        assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/databases/${shop.source.database.id}").status)
+        person.assertLists(query, emptyList())
+        person.assertLists("classification=${shop.root.key}&state=EXEMPT", emptyList())
+        assertEquals(HttpStatusCode.NoContent, person.delete("/api/v1/lineage/exemptions/${decided.id}").status)
+    }
+
+    @Test
+    fun `a silent decision is cleared by taking it back, with its history line and its audit event`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val shop = admin.shop()
+        val person = person()
+        val result = shop.first.id("s.r1.y")
+        val decided = person.exempt(shop.a, result, shop.root)
+        admin.mark(shop.first.asset("s.r1.y"), shop.root)
+
+        withAuditCapture { capture ->
+            assertEquals(HttpStatusCode.NoContent, person.delete("/api/v1/lineage/exemptions/${decided.id}").status)
+
+            assertNotNull(
+                capture.awaitEvent {
+                    it.message == "lineage_exemption.deleted" && it.hasKeyValue("exemptionId", decided.id.toLong())
+                },
+            )
+        }
+
+        person.assertLists("classification=${shop.root.key}&state=SILENT", emptyList())
+        person.assertLists("classification=${shop.root.key}&state=EXEMPT", emptyList())
+        assertContains(admin.assetEvents(result).map { it.type }, AssetEventType.EXEMPTION_REMOVED)
     }
 
     @Test

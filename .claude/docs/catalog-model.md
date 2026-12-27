@@ -136,10 +136,10 @@ as the data flows) joined by `DERIVED_FROM` links in force is **to check** when 
 Only links between two columns are judged, also where both columns are in one table; a link between two tables says nothing of columns.
 It is one step at a time: a result that is not marked passes nothing on. Only confirmed marks count, on either side: one that waits as
 a suggestion neither settles a result nor asks for one. Whether a pair is to check is not stored: marking the result settles it, and so
-does a person's decision that it rightly lacks the classification.
+does a person's decision that the result does not need the classification.
 
-**Rightly lacks** (`catalog/LineageExemptions.kt`, table `lineage_exemptions`, V24; `POST`, `GET` and `DELETE
-/api/v1/lineage/exemptions`). Any signed-in person may say, of one pair to check and one classification, that the result rightly lacks
+**Does not need** (`catalog/LineageExemptions.kt`, table `lineage_exemptions`, V24; `POST`, `GET` and `DELETE
+/api/v1/lineage/exemptions`). Any signed-in person may say, of one pair to check and one classification, that the result does not need
 it, with a reason if they like (`note`, at most 2,000 characters), and any signed-in person may take that back. No integration key can:
 it silences a warning, which is a person's judgement. It is metadata of the result: written under its database's share lock, with
 `EXEMPTION_ADDED` or `EXEMPTION_REMOVED` (the classification by key, the source column) in the result's history, and without touching
@@ -152,17 +152,23 @@ A decision is keyed on the **source column, the result column and the classifica
 |---|---|
 | Another source of the result, or a source marked later with another classification | is another pair, which is to check |
 | The link's transformation changes, or the link is removed and added again | stays |
-| No link in force is left, or all that are left are `AGGREGATED` | says nothing until that changes |
-| The result is marked, on the column or above it | stays and says nothing; it speaks again if the mark goes |
-| A column is REMOVED by an import | says nothing (its links are inactive); it speaks again when the column is back |
+| No link in force is left, or all that are left are `AGGREGATED` | says nothing until that changes (`NO_FLOW`) |
+| The result is marked, on the column or above it | stays and says nothing (`RESULT_MARKED`); it speaks again if the mark goes |
+| The source no longer carries the classification | says nothing (`SOURCE_UNMARKED`); it speaks again if the mark is back |
+| A column is REMOVED by an import | says nothing (`COLUMN_REMOVED`; its links are inactive); it speaks again when the column is back |
 | A column is renamed, or taken over by an import | follows it: the id is the same |
 | The result's database is deleted | is deleted with it |
 | The source's database is deleted | stays and says nothing, and no read shows it: by id it is `404`, so only somebody who already has the id can still take it back |
 | The classification is deleted | is deleted with it, without a history line: nothing carries it, so it says nothing |
 
 **The list** (`GET /api/v1/lineage/checks`) is the same rule over the whole catalog, for any signed-in person and no key: with `state`
-`TO_CHECK` the pairs to check, with `EXEMPT` those decided about, each with its note, who decided and when. A decision that says nothing
-just now is in neither, and nor is anything in a damaged database or of a damaged classification. It is paged, narrowed by
+`TO_CHECK` the pairs to check, with `EXEMPT` those decided about, with `SILENT` the decisions that say nothing now, each decision with
+its note, who decided and when. **Every decision that can be told is in exactly one of `EXEMPT` and `SILENT`**: the silent ones are the
+decisions that the rule does not find as decided (`catalog/LineageSilentDecisions.kt`), so the rule is still said once. A silent row says
+why in `silentBecause`, the first of `COLUMN_REMOVED`, `NO_FLOW`, `RESULT_MARKED` and `SOURCE_UNMARKED` that holds, worked out for the
+rows of a page alone; it explains and decides nothing, and a change of the rule has to be followed there. Clearing a silent decision is
+taking it back: the same request, history line and audit event. Neither list holds a decision about anything in a damaged database or of
+a damaged classification, or whose source left the catalog with its database. The list is paged, narrowed by
 `classification` and by the result's `databaseId`, and ordered by classification (the registry's order), result path and source. At most
 two reads run at once (`429`) and each statement has 5 s: past that the answer is a `400` that asks for a narrower question, which a
 catalog of millions of column links can reach (`persistence.md` has the figures).

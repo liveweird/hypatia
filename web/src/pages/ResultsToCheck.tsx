@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { CLASSIFICATIONS_KEY, listClassifications } from "../api/classifications";
 import { listDatabases } from "../api/databases";
 import { ApiError } from "../api/http";
-import { listLineageChecks, type LineageCheck, type LineageCheckParams } from "../api/lineageChecks";
+import { LINEAGE_CHECK_STATES, listLineageChecks, type LineageCheck, type LineageCheckParams } from "../api/lineageChecks";
 import ConfirmActionModal from "../components/ConfirmActionModal";
 import DataTable from "../components/DataTable";
 import EmptyState from "../components/EmptyState";
@@ -103,7 +103,7 @@ function useDropGone(gone: boolean, drop: () => void) {
   }, [gone]);
 }
 
-/** Which of the two lists, and what narrows it. */
+/** Which of the three lists, and what narrows it. */
 function CheckFilters({ state }: { state: ViewFilters<typeof CHECK_FIELDS> }) {
   const { t } = useTranslation();
   const { values, applied, set, drop } = state;
@@ -128,10 +128,11 @@ function CheckFilters({ state }: { state: ViewFilters<typeof CHECK_FIELDS> }) {
           size="xs"
           aria-label={t("lineage.results.which")}
           value={values.state}
-          onChange={(value) => set({ state: value === "EXEMPT" ? "EXEMPT" : "TO_CHECK" })}
+          onChange={(value) => set({ state: LINEAGE_CHECK_STATES.find((s) => s === value) ?? "TO_CHECK" })}
           data={[
             { value: "TO_CHECK", label: t("lineage.results.toCheck") },
             { value: "EXEMPT", label: t("lineage.results.decided") },
+            { value: "SILENT", label: t("lineage.results.silent") },
           ]}
         />
       </Group>
@@ -207,17 +208,22 @@ function FailuresElsewhere({ failures, onDismiss }: { failures: ReadonlyArray<Ro
 }
 
 /** What a list without a row says, by which list it is and whether it was asked with a filter. */
-function NoRows({ exempt, filtered }: { exempt: boolean; filtered: boolean }) {
+function NoRows({ state, filtered }: { state: (typeof LINEAGE_CHECK_STATES)[number]; filtered: boolean }) {
   const { t } = useTranslation();
-  const matching = exempt ? t("lineage.results.noDecisionMatches") : t("lineage.results.noMatches");
-  const none = exempt ? t("lineage.results.noDecisions") : t("lineage.results.empty");
-  return (
-    <EmptyState
-      icon={IconChecks}
-      label={filtered ? matching : none}
-      hint={exempt ? t("lineage.results.noDecisionsHint") : t("lineage.results.emptyHint")}
-    />
-  );
+  const said = {
+    TO_CHECK: { none: t("lineage.results.empty"), matching: t("lineage.results.noMatches"), hint: t("lineage.results.emptyHint") },
+    EXEMPT: {
+      none: t("lineage.results.noDecisions"),
+      matching: t("lineage.results.noDecisionMatches"),
+      hint: t("lineage.results.noDecisionsHint"),
+    },
+    SILENT: {
+      none: t("lineage.results.noSilent"),
+      matching: t("lineage.results.noSilentMatches"),
+      hint: t("lineage.results.noSilentHint"),
+    },
+  }[state];
+  return <EmptyState icon={IconChecks} label={filtered ? said.matching : said.none} hint={said.hint} />;
 }
 
 /** The tick of all the rows on the page. */
@@ -266,8 +272,9 @@ function ChecksTable({
 }
 
 /**
- * The results to check across the catalog, and those a person has decided about (`.claude/docs/catalog-model.md` "Results to
- * check"). The server says which; each row is answered here as from the picture of the lineage, by anybody who is signed in.
+ * The results to check across the catalog, those a person has decided about, and the decisions that say nothing now
+ * (`.claude/docs/catalog-model.md` "Results to check"). The server says which; each row is answered here as from the picture of the
+ * lineage, by anybody who is signed in.
  * What failed stays said until the same decision goes through or the person has read it, in its row or, when the row is not on
  * screen, above the list. Several rows to check that are on screen can also be ticked and settled in one run (`ResultsBulkBar`).
  */
@@ -283,7 +290,7 @@ export default function ResultsToCheck() {
   const { data, isLoading, isError, error, isPlaceholderData, refetch } = useQuery({
     queryKey: ["graph", "lineageChecks", params, page, pageSize],
     queryFn: ({ signal }) => listLineageChecks({ ...params, page, pageSize }, signal),
-    // The rows of before stay while the next ones come, but never those of the other list under this one's name.
+    // The rows of before stay while the next ones come, but never those of another list under this one's name.
     placeholderData: (previous, query) => ((query?.queryKey[2] as LineageCheckParams | undefined)?.state === params.state ? previous : undefined),
   });
   useLastPageFallback(data, { page, pageSize, setPage });
@@ -367,6 +374,9 @@ export default function ResultsToCheck() {
   // In the order they came, so that a row says the latest of its own.
   const inRow = new Map(unsaid.map((f) => [failureKey(f), f]));
   const title = t("lineage.results.title");
+  // Taking back a decision that says nothing brings nothing back among the results: it has its own words.
+  const clearing = taking !== null && taking.check.silentBecause !== null;
+  const takenBack = { to: taking?.check.to.path ?? "", name: taking?.check.classification.name ?? "" };
 
   const pageRows: PickedResult[] = items.map((check) => ({
     key: keyOf(check),
@@ -440,14 +450,18 @@ export default function ResultsToCheck() {
               onTakeBack={(opener) => {
                 if (check.exemptionId === null) return;
                 setTaking({ check, was: rows.order(), opener });
-                takeBack.requestDelete({ id: check.exemptionId, classificationId: check.classification.id });
+                takeBack.requestDelete({
+                  id: check.exemptionId,
+                  classificationId: check.classification.id,
+                  silent: check.silentBecause !== null,
+                });
               }}
             />
           );
         }}
       </ChecksTable>
     );
-  } else if (!isError) body = <NoRows exempt={applied.state === "EXEMPT"} filtered={askedWithFilter} />;
+  } else if (!isError) body = <NoRows state={applied.state} filtered={askedWithFilter} />;
 
   return (
     <Stack gap="md">
@@ -501,17 +515,20 @@ export default function ResultsToCheck() {
       <ConfirmActionModal
         opened={takeBack.opened}
         onClose={closeTakeBack}
-        title={t("lineage.checks.takeBackTitle")}
-        message={t("lineage.checks.takeBackBody", { to: taking?.check.to.path ?? "", name: taking?.check.classification.name ?? "" })}
+        title={t(clearing ? "lineage.checks.clearTitle" : "lineage.checks.takeBackTitle")}
+        message={t(clearing ? "lineage.checks.clearBody" : "lineage.checks.takeBackBody", takenBack)}
         cancelLabel={t("common.action.cancel")}
-        confirmLabel={t("lineage.checks.takeBack")}
+        confirmLabel={t(clearing ? "lineage.checks.clear" : "lineage.checks.takeBack")}
         onConfirm={takeBack.confirmDelete}
         loading={takeBack.mutation.isPending}
         // A decision that is gone cannot be taken back a second time either.
         confirmDisabled={takeBack.mutation.error instanceof ApiError && takeBack.mutation.error.status === 404}
         error={
           takeBack.mutation.isError
-            ? { title: t("lineage.checks.takeBackFailed"), message: decisionRefusal(takeBack.mutation.error, t, "takeBack") }
+            ? {
+                title: t(clearing ? "lineage.checks.clearFailed" : "lineage.checks.takeBackFailed"),
+                message: decisionRefusal(takeBack.mutation.error, t, "takeBack"),
+              }
             : null
         }
       />

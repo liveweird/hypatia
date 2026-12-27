@@ -59,3 +59,23 @@ Classifications of its own are set on `orders.id` and `orders.customer_id` of th
      result to check matches these filters." and has the keyboard, and the bar is gone.
 3. They choose **Decided**.
    - *Expected*: the two rows, each with the reason, and nothing to tick.
+
+## Scenario: a decision that no longer applies is listed with why and cleared
+
+`orders.customer_id` carries a classification of the journey's own. Through the API the administrator says, with a reason, that
+`order_totals.customer_id` does not need it, and then marks that column with it after all.
+
+1. The administrator opens **Results to check** narrowed to that classification and the seeded database, and chooses
+   **Decided**.
+   - *Expected*: "No result to check matches these filters." under **To check** and "No decision matches these filters." under
+     **Decided**.
+2. They choose **No longer applies**.
+   - *Expected*: the address holds `state=SILENT`; one row, with the reason and "No longer applies: the result has the
+     classification now."
+3. They press **Clear the decision**.
+   - *Expected*: a dialog "Clear the decision?".
+4. They confirm with **Clear the decision**.
+   - *Expected*: one request removes the decision; "Decision cleared"; the list says "No decision that no longer applies
+     matches these filters." and has the keyboard.
+5. They open the page of `order_totals.customer_id`.
+   - *Expected*: its history says that the decision was taken back.

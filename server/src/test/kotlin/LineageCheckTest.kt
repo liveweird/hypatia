@@ -22,6 +22,7 @@ import ch.nokillswit.catalog.LinkTransformation.COPY
 import ch.nokillswit.catalog.LinkTransformation.TRANSFORMED
 import ch.nokillswit.catalog.checkCountStatement
 import ch.nokillswit.catalog.checksOfLinksStatement
+import ch.nokillswit.catalog.silentCountStatement
 import ch.nokillswit.catalog.stepChecksStatement
 import ch.nokillswit.connectors.ColumnSource
 import ch.nokillswit.connectors.SchemaSnapshot
@@ -610,6 +611,22 @@ class LineageCheckTest {
             assertFalse("Seq Scan on asset_links" in plan, plan)
             assertFalse("Merge Join" in plan || "Merge Anti Join" in plan, plan)
             assertEquals(8, plan.split("Anti Join").size - 1, "for the result's four levels and the four decisions:\n$plan")
+        }
+    }
+
+    /** The silent list reads what the rule finds as decided once more, so its plan is held as the list's is. */
+    @Test
+    fun `the count of the silent decisions reads the links by an index and merges nothing`() = testApplication {
+        usePostgresTestcontainer()
+        startApplication()
+        val plans = plansOverALargeCatalog(CHECK_PLAN_SETTINGS) { databaseId ->
+            val marked = SqlText("SELECT id FROM classifications WHERE key = 'lineage-check-plan'").rows { it.id("id") }.single()
+            listOf(null, databaseId).map { silentCountStatement(marked, it) }
+        }
+
+        for (plan in plans) {
+            assertFalse("Seq Scan on asset_links" in plan, plan)
+            assertFalse("Merge Join" in plan || "Merge Anti Join" in plan, plan)
         }
     }
 }

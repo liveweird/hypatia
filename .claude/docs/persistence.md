@@ -186,6 +186,8 @@ A closed vocabulary without a CHECK can be overwritten past the application, wit
   So in a catalog of millions of column links, a classification that reaches millions of results cannot be listed, and a database
   filter that keeps them all does not help. No index was found to be missing: the time is in the rows themselves, all of which are
   judged, counted and sorted by the path of their result.
+  The silent decisions (`state=SILENT`, `catalog/LineageSilentDecisions.kt`) read the rule over the decided pairs once more and then
+  the decisions, with the same settings, the same 5 s and the same two permits; no figure is claimed for it until it is measured.
 - **The paths read** (`GET /api/v1/lineage/paths`, `catalog/LineagePaths.kt`) takes pairs from SQL and searches them in Kotlin, never in a
   recursive statement: one with a path array multiplies by ten per step on the dense shape (every path from one table: 6 steps 1,192,887
   rows in 4.0 s, 10 steps cancelled by the 30 s statement timeout), PostgreSQL 13 has no `CYCLE`, and SQL cannot say what it left out. The

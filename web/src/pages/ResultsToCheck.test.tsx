@@ -24,6 +24,7 @@ const check = (fromId: number, from: string, toId: number, to: string, extra: Pa
   note: null,
   exemptedAt: null,
   exemptedByName: null,
+  silentBecause: null,
   ...extra,
 });
 
@@ -44,13 +45,16 @@ const decided = check(12, FROM_C, 32, TO_C, {
   exemptedAt: 1_700_000_000_000,
   exemptedByName: "Alice",
 });
+/** A decision that says nothing now. */
+const silent = check(12, FROM_C, 32, TO_C, { ...decided, silentBecause: "RESULT_MARKED" });
 
 /** The server: what it lists, and the three decisions, which change that. */
-function server(toCheck: LineageCheck[] = [first, third], exempt: LineageCheck[] = []) {
-  const state = { toCheck: [...toCheck], exempt: [...exempt] };
+function server(toCheck: LineageCheck[] = [first, third], exempt: LineageCheck[] = [], silentOnes: LineageCheck[] = []) {
+  const state = { toCheck: [...toCheck], exempt: [...exempt], silent: [...silentOnes] };
   const list = (url: string) => {
     const asked = new URL(url, "http://x").searchParams;
-    const rows = asked.get("state") === "EXEMPT" ? state.exempt : state.toCheck;
+    const lists: Record<string, LineageCheck[]> = { TO_CHECK: state.toCheck, EXEMPT: state.exempt, SILENT: state.silent };
+    const rows = lists[asked.get("state")!];
     const size = Number(asked.get("pageSize"));
     const at = Number(asked.get("page"));
     return jsonResponse(200, { items: rows.slice((at - 1) * size, at * size), page: at, pageSize: size, total: rows.length });
@@ -70,6 +74,7 @@ function server(toCheck: LineageCheck[] = [first, third], exempt: LineageCheck[]
   const takeBack = () => {
     state.toCheck.push(...state.exempt.map((row) => ({ ...row, exemptionId: null, note: null, exemptedAt: null, exemptedByName: null })));
     state.exempt = [];
+    state.silent = [];
     return new Response(null, { status: 204 });
   };
   return { state, list, mark, exemptIt, takeBack };
@@ -724,18 +729,92 @@ describe("Results to check", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  test("the decisions that no longer apply are the third choice, kept in the address", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup(server([first], [], [silent]));
+    renderPage();
+    await table();
+    await user.click(screen.getByRole("radio", { name: "No longer applies" }));
+    await waitFor(() => expect(screen.getByRole("columnheader", { name: "Decision" })).toBeInTheDocument());
+    expect(screen.getByRole("radio", { name: "No longer applies" })).toBeChecked();
+    expect(screen.getByTestId("location")).toHaveTextContent("state=SILENT");
+    expect(Object.fromEntries(asked(fetchMock))).toEqual({ page: "1", pageSize: "20", state: "SILENT" });
+  });
+
+  test.each([
+    ["COLUMN_REMOVED", "No longer applies: one of the two columns is no longer in its database."],
+    ["NO_FLOW", "No longer applies: the result is no longer made from this source, or only as an aggregate."],
+    ["RESULT_MARKED", "No longer applies: the result has the classification now."],
+    ["SOURCE_UNMARKED", "No longer applies: the source no longer has the classification."],
+  ] as const)("a decision that says nothing because of %s says so, with its reason and who, and offers only to be cleared", async (silentBecause, why) => {
+    setup(server([], [], [{ ...silent, silentBecause }]));
+    renderPage("/results-to-check?state=SILENT");
+    await table();
+    expect(rows()[0]).toHaveTextContent(why);
+    expect(rows()[0]).toHaveTextContent("Reason: Only **yes** or no.");
+    expect(rows()[0]).toHaveTextContent("Who decided: Alice, ");
+    const clear = within(rows()[0]).getByRole("button", { name: `Clear the decision: ${named(TO_C, FROM_C)}` });
+    expect(clear).toHaveTextContent("Clear the decision");
+    // Nothing to mark, to tick or to show: the picture draws nothing of it.
+    expect(within(rows()[0]).getAllByRole("button")).toEqual([clear]);
+    expect(screen.queryByRole("link", { name: /^Show in the picture/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
+  test("a decision that no longer applies is cleared after a confirmation of its own", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup(server([], [], [silent]));
+    renderPage("/results-to-check?state=SILENT", { portals: true });
+    await table();
+    await user.click(screen.getByRole("button", { name: `Clear the decision: ${named(TO_C, FROM_C)}` }));
+    const dialog = await screen.findByRole("dialog", { name: "Clear the decision?" });
+    expect(dialog).toHaveTextContent(
+      `The decision that ${TO_C} does not need GDPR no longer applies, so the results to check stay as they are. Any reason written for it goes with it.`,
+    );
+    expect(dialog).not.toHaveTextContent("will be listed again");
+    await user.click(within(dialog).getByRole("button", { name: "Clear the decision" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByText("Every decision still applies")).toBeInTheDocument();
+    await waitFor(() => expect(list()).toHaveFocus());
+    expect(sent(fetchMock, "DELETE")).toEqual([["/api/v1/lineage/exemptions/7", null]]);
+    expect(showSuccessToast).toHaveBeenCalledExactlyOnceWith("Decision cleared");
+  });
+
+  test.each([
+    [500, "Save failed (500)"],
+    [404, "the decision is not there any more"],
+  ])("a decision whose clearing is refused with %i says so under its own title", async (status, message) => {
+    const user = userEvent.setup();
+    setup(server([], [], [silent]), [
+      { method: "DELETE", match: "/api/v1/lineage/exemptions/7", respond: () => jsonResponse(status, { title: "no" }) },
+    ]);
+    renderPage("/results-to-check?state=SILENT", { portals: true });
+    await table();
+    await user.click(screen.getByRole("button", { name: `Clear the decision: ${named(TO_C, FROM_C)}` }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Clear the decision" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent("The decision could not be cleared");
+    expect(alert).toHaveTextContent(message);
+    expect(showSuccessToast).not.toHaveBeenCalled();
+  });
+
   test.each([
     ["", "Nothing to check"],
     ["?classification=gdpr", "No result to check matches these filters."],
     ["?state=EXEMPT", "No decisions yet"],
     ["?state=EXEMPT&databaseId=1", "No decision matches these filters."],
+    ["?state=SILENT", "Every decision still applies"],
+    ["?state=SILENT&databaseId=1", "No decision that no longer applies matches these filters."],
   ])("an empty list opened with %j says %j and why aggregated results are not listed", async (query, text) => {
     setup(server([], []));
     renderPage(`/results-to-check${query}`);
     expect(await screen.findByText(text)).toBeInTheDocument();
     expect(screen.getAllByText(/aggregate/).length).toBeGreaterThan(0);
     // Where nothing is left to check, it may be because everything was decided: it says where those are.
-    if (!query.includes("EXEMPT")) expect(screen.getByText(/are under “Decided”/)).toBeInTheDocument();
+    if (!query.includes("state=")) expect(screen.getByText(/are under “Decided”/)).toBeInTheDocument();
+    // Among the decisions that apply, it says where the others are.
+    if (query.includes("EXEMPT")) expect(screen.getByText(/is under “No longer applies”/)).toBeInTheDocument();
   });
 
   test.each([

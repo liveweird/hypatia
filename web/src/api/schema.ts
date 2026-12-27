@@ -778,12 +778,15 @@ export interface paths {
          * @description Any authenticated user. Each row is a pair of columns and one classification: the source `from` carries it, the result
          *     `to` does not, and at least one `DERIVED_FROM` link in force between them is not an aggregation (the rule of the
          *     `toCheck` of `GET /api/v1/lineage`, over every link of the catalog rather than those of one answer; only confirmed
-         *     marks count). `state=EXEMPT` lists instead the pairs that a person has said rightly lack the classification
-         *     (`exempt` there), with that decision. A decision about a pair that would not be to check now (the result is marked,
-         *     the link is gone) is in neither list. Ordered by classification in the order of the registry, then by the path of the
-         *     result, then by the source; there is no `sort`. Two reads run at once; another is `429`. Each database query of a read
-         *     has 5 seconds, so a read can take longer than that in all; a query that takes longer stops the read with `400`, and a
-         *     classification or a database with fewer results may then be listed. No integration key reaches this.
+         *     marks count). `state=EXEMPT` lists instead the pairs that a person has said do not need the classification (`exempt`
+         *     there), with that decision. `state=SILENT` lists the decisions that say nothing now, because their pair would not be to
+         *     check (a column is no longer in its database, no link in force is left or only aggregations are, the result is marked,
+         *     the source no longer carries the classification), each with `silentBecause`. Every decision that can be told is in
+         *     exactly one of the two. A decision one of whose columns has left the catalog with its database is in neither. Ordered
+         *     by classification in the order of the registry, then by the path of the result, then by the source; there is no `sort`.
+         *     Two reads run at once; another is `429`. Each database query of a read has 5 seconds, so a read can take longer than
+         *     that in all; a query that takes longer stops the read with `400`, and a classification or a database with fewer results
+         *     may then be listed. No integration key reaches this.
          */
         get: operations["listLineageChecks"];
         put?: never;
@@ -2908,9 +2911,17 @@ export interface components {
              */
             toId: number;
         };
-        /** @enum {string} */
-        LineageCheckState: "TO_CHECK" | "EXEMPT";
-        /** @description A result that lacks a classification of its source, to check or, with the decision, rightly so. */
+        /**
+         * @description TO_CHECK: the results to check. EXEMPT: those a person has said do not need the classification. SILENT: such decisions that say nothing now.
+         * @enum {string}
+         */
+        LineageCheckState: "TO_CHECK" | "EXEMPT" | "SILENT";
+        /**
+         * @description Why a decision says nothing now, the first that holds: COLUMN_REMOVED (one of its two columns is no longer in its database), NO_FLOW (no `DERIVED_FROM` link in force between the two is left that is not an aggregation), RESULT_MARKED (the result carries the classification, itself or from above), SOURCE_UNMARKED (the source no longer carries it).
+         * @enum {string|null}
+         */
+        LineageSilenceOrNull: "COLUMN_REMOVED" | "NO_FLOW" | "RESULT_MARKED" | "SOURCE_UNMARKED" | null;
+        /** @description A source, its result and one classification. A result to check lacks it; a decision, applying or not, says that the result does not need it. */
         LineageCheck: {
             classification: components["schemas"]["ClassificationRef"];
             /** @description The source column. */
@@ -2919,7 +2930,7 @@ export interface components {
             to: components["schemas"]["AssetRef"];
             /**
              * Format: int32
-             * @description The decision that the result rightly lacks it (`GET /api/v1/lineage/exemptions/{id}`); null in the list of what is to check, as the three fields below are.
+             * @description The decision that the result does not need it (`GET /api/v1/lineage/exemptions/{id}`); null in the list of what is to check, as the three fields below are.
              */
             exemptionId: number | null;
             /** @description Why, in plain text; null when the person gave no reason. */
@@ -2931,6 +2942,8 @@ export interface components {
             exemptedAt: number | null;
             /** @description Who decided, by name, also once that account is deleted; null in the list of what is to check. */
             exemptedByName: string | null;
+            /** @description Why the decision says nothing now; null for a result to check and for a decision that applies. */
+            silentBecause: components["schemas"]["LineageSilenceOrNull"];
         };
         LineageCheckPage: {
             items: components["schemas"]["LineageCheck"][];
@@ -5457,7 +5470,7 @@ export interface operations {
                 classification?: string;
                 /** @description The database of the result; the source may be in another. An unknown id is an empty page. */
                 databaseId?: number;
-                /** @description The results to check (the default) or those decided about. */
+                /** @description The results to check (the default), those decided about, or the decisions that say nothing now. */
                 state?: components["schemas"]["LineageCheckState"];
             };
             header?: never;

@@ -47,15 +47,22 @@ private const val CHECKS_TOO_SLOW = "A database query of the list of results to 
  */
 internal val CHECK_PLAN_SETTINGS = listOf("SET LOCAL enable_mergejoin = off", "SET LOCAL jit = off")
 
-/** Which results the list holds: those to check, or those a person has decided rightly lack the classification. */
-enum class LineageCheckState { TO_CHECK, EXEMPT }
+/**
+ * What the list holds: the results to check, the decisions that a result does not need the classification, or those of the
+ * decisions that say nothing now (`LineageSilentDecisions.kt`).
+ */
+enum class LineageCheckState { TO_CHECK, EXEMPT, SILENT }
+
+/** Why a decision says nothing now; of several that hold, the first here is told. */
+enum class LineageSilence { COLUMN_REMOVED, NO_FLOW, RESULT_MARKED, SOURCE_UNMARKED }
 
 /** [classification] is a key; [databaseId] is the database of the result. */
 data class LineageCheckFilter(val classification: String?, val databaseId: UInt?, val state: LineageCheckState)
 
 /**
- * One result of the list: the column [to] lacks [classification], which its source [from] carries. The last four fields are the
- * decision that it rightly does, and are null in the list of what is to check.
+ * One row of the list: a source [from], its result [to] and one [classification]. In the list of what is to check, the result lacks
+ * what the source carries. The four fields from [exemptionId] are the decision that the result does not need it, null in that list;
+ * [silentBecause] says why a decision says nothing now, and is null for a result to check and for a decision that applies.
  */
 @Serializable
 data class LineageCheck(
@@ -66,6 +73,7 @@ data class LineageCheck(
     val note: String?,
     val exemptedAt: Long?,
     val exemptedByName: String?,
+    val silentBecause: LineageSilence?,
 )
 
 typealias LineageCheckPage = PageResponse<LineageCheck>
@@ -213,25 +221,28 @@ private const val DECIDED = "EXISTS (SELECT 1 FROM lineage_exemptions d " +
  * into the rule's `LEFT JOIN`, expects next to no row to pass it and joins the pages to the assets row by row (measured: seconds
  * for a page that takes tenths). So every row of the list to check has no `exemption_id`, and every row of the other has one.
  */
-private fun checksOfCatalog(classificationId: UInt?, databaseId: UInt?, state: LineageCheckState): SqlText = lineageCheckRule(
-    narrow = {
-        val decided = SqlText(if (state == LineageCheckState.EXEMPT) DECIDED else "NOT $DECIDED")
-        if (databaseId == null) {
-            decided
-        } else {
-            decided.sql(" AND l.source_table_id IN (SELECT x.id FROM assets x WHERE x.database_id = ").bind(databaseId)
-                .sql(" AND x.kind = 'TABLE')")
-        }
-    },
-    marks = {
-        if (classificationId == null) {
-            SqlText("m.classification_id NOT IN (SELECT x.id FROM classifications x WHERE x.marked_as_deleted OR NOT ")
-                .sql("${known<ClassificationCategory>("x.category")})")
-        } else {
-            SqlText("m.classification_id = ").bind(classificationId)
-        }
-    },
-)
+internal fun checksOfCatalog(classificationId: UInt?, databaseId: UInt?, state: LineageCheckState): SqlText {
+    check(state != LineageCheckState.SILENT) { "The silent decisions are not rows of the rule" }
+    return lineageCheckRule(
+        narrow = {
+            val decided = SqlText(if (state == LineageCheckState.EXEMPT) DECIDED else "NOT $DECIDED")
+            if (databaseId == null) {
+                decided
+            } else {
+                decided.sql(" AND l.source_table_id IN (SELECT x.id FROM assets x WHERE x.database_id = ").bind(databaseId)
+                    .sql(" AND x.kind = 'TABLE')")
+            }
+        },
+        marks = {
+            if (classificationId == null) {
+                SqlText("m.classification_id NOT IN (SELECT x.id FROM classifications x WHERE x.marked_as_deleted OR NOT ")
+                    .sql("${known<ClassificationCategory>("x.category")})")
+            } else {
+                SqlText("m.classification_id = ").bind(classificationId)
+            }
+        },
+    )
+}
 
 /** How many rows [checkPageStatement] pages through. */
 internal fun checkCountStatement(classificationId: UInt?, databaseId: UInt?, state: LineageCheckState): SqlText =
@@ -258,12 +269,18 @@ private fun decisionsStatement(ids: Collection<UInt>): SqlText = SqlText(
 ).bindAnyId(ids)
 
 /** A row of the page before its two columns and its decision are read. */
-private class ListedCheck(val classification: ClassificationRef, val fromId: UInt, val toId: UInt, val exemptionId: UInt?)
+private class ListedCheck(val classification: ClassificationRef, val fromId: UInt, val toId: UInt, val exemptionId: UInt?) {
+    val flow get() = DecidedFlow(classification.id, fromId, toId)
+}
+
+private fun Row.toListedCheck(): ListedCheck? =
+    toClassificationRef()?.let { ListedCheck(it, id("from_id"), id("to_id"), idOrNull("exemption_id")) }
 
 private class Decision(val note: String?, val at: Long, val byName: String)
 
 /**
- * The list of the results to check across the catalog. It reads by the one rule, so it names the pairs that the lineage read names.
+ * The list of the results to check across the catalog. It reads by the one rule, so it names the pairs that the lineage read names;
+ * the silent decisions are those that the rule does not find.
  * At most [MAX_LINEAGE_CHECK_READS] are read at once (`429`), and each statement has [CHECK_STATEMENT_SECONDS] seconds: past that
  * the answer is a `400` that says a narrower list may be read. [beforeReading] runs in the read's transaction once that is set up,
  * where a test looks at what it was set up with.
@@ -291,21 +308,33 @@ class LineageCheckService(private val database: R2dbcDatabase, private val befor
         noticeDamagedDatabases()
         // A key that names no classification finds nothing, as in the lists of assets.
         val classificationId = filter.classification?.let { classificationId(it) ?: return paging.toPage(emptyList(), 0) }
+        if (filter.state == LineageCheckState.SILENT) return readSilent(classificationId, filter.databaseId, paging)
         val total = checkCountStatement(classificationId, filter.databaseId, filter.state).long()
         if (total == 0L) return paging.toPage(emptyList(), 0)
-        val rows = checkPageStatement(classificationId, filter.databaseId, filter.state, paging).rows { row ->
-            row.toClassificationRef()?.let { ListedCheck(it, row.id("from_id"), row.id("to_id"), row.idOrNull("exemption_id")) }
-        }
+        val rows = checkPageStatement(classificationId, filter.databaseId, filter.state, paging).rows { it.toListedCheck() }
+        return paging.toPage(answered(rows, silent = false), total)
+    }
+
+    private suspend fun readSilent(classificationId: UInt?, databaseId: UInt?, paging: PageRequest): LineageCheckPage {
+        val total = silentCountStatement(classificationId, databaseId).long()
+        if (total == 0L) return paging.toPage(emptyList(), 0)
+        val rows = silentPageStatement(classificationId, databaseId, paging).rows { it.toListedCheck() }
+        return paging.toPage(answered(rows, silent = true), total)
+    }
+
+    /** The rows of a page with their columns and decisions, and with [silent] why each decision says nothing. */
+    private suspend fun answered(rows: List<ListedCheck>, silent: Boolean): List<LineageCheck> {
         val ends = assetRefs(rows.flatMapTo(HashSet()) { listOf(it.fromId, it.toId) })
         val decisions = decisions(rows.mapNotNull { it.exemptionId })
-        // Every statement has its own snapshot: a row whose column or decision is gone by now is left out.
-        val items = rows.mapNotNull { row ->
+        val reasons = if (silent) silences(rows.map { it.flow }, ends) else null
+        // Every statement has its own snapshot: a row whose column, decision or reason is gone by now is left out.
+        return rows.mapNotNull { row ->
             val from = ends[row.fromId] ?: return@mapNotNull null
             val to = ends[row.toId] ?: return@mapNotNull null
             val decision = row.exemptionId?.let { decisions[it] ?: return@mapNotNull null }
-            LineageCheck(row.classification, from, to, row.exemptionId, decision?.note, decision?.at, decision?.byName)
+            val reason = reasons?.let { it[row.flow] ?: return@mapNotNull null }
+            LineageCheck(row.classification, from, to, row.exemptionId, decision?.note, decision?.at, decision?.byName, reason)
         }
-        return paging.toPage(items, total)
     }
 
     private suspend fun decisions(ids: List<UInt>): Map<UInt, Decision> {
