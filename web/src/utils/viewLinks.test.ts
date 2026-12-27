@@ -59,7 +59,7 @@ describe("the links the application itself offers", () => {
     );
   });
 
-  test("the picture around one end of a path says both numbers of steps, at three too", () => {
+  test("the picture around one end of a path says both numbers of steps, at three too, and nothing of the colouring", () => {
     const table = (id: number) => ({ table: { id }, column: null });
     const path = [table(1), table(2), table(3), table(4)];
     expect(lineagePictureLink(path, false)).toBe("/lineage?focusId=1&upstream=0&downstream=3&filters=none");

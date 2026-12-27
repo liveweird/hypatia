@@ -501,6 +501,21 @@ test("the picture is coloured by what happens to the data, by owner and by one c
     await expectNext();
     await page.reload();
     await expectNext();
+
+    // The colouring chosen last is remembered: an address that says none shows it, and then says it.
+    const chosen = (url: URL) =>
+      url.searchParams.get("colorBy") === "classification" && url.searchParams.get("colorClassification") === key;
+    const noColouring = `/lineage?databaseId=${shop.databaseId}`;
+    await page.goto(noColouring);
+    await expect(page).toHaveURL(chosen);
+    await expect(row(page, "order_totals", "customer_id")).toHaveAttribute("data-mark", "carries");
+    // A link that says another one shows that one, and changes nothing of the reader's own.
+    await page.goto(`${noColouring}&colorBy=owner`);
+    await expect(box(page, "orders")).toHaveAttribute("data-owner", `e2e-colour-${stamp}`);
+    await expect(page).toHaveURL((url) => url.searchParams.get("colorBy") === "owner" && !url.searchParams.has("colorClassification"));
+    await page.goto(noColouring);
+    await expect(page).toHaveURL(chosen);
+    await expect(row(page, "order_totals", "customer_id")).toHaveAttribute("data-mark", "carries");
   } finally {
     await shop.cleanup();
     // Only once nothing carries them any more.

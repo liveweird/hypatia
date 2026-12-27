@@ -2457,7 +2457,7 @@ describe("the two views of the Lineage screen", () => {
     renderPage("/lineage?view=paths");
     await screen.findByRole("table", { name: "Paths" });
     await user.click(screen.getByRole("button", { name: "Copy link" }));
-    expect(write).toHaveBeenCalledWith(`${window.location.origin}/lineage?upstream=3&downstream=3&view=paths&filters=none`);
+    expect(write).toHaveBeenCalledWith(`${window.location.origin}/lineage?upstream=3&downstream=3&view=paths&colorBy=none&filters=none`);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
   });
 

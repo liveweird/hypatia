@@ -272,11 +272,30 @@ describe("the key of the view's own state", () => {
     expect(read(`?${search}`)).toEqual({ carries: false, values: {}, invalid: ["classification"] });
   });
 
-  test("is written when there is one, and never remembered or asked for", () => {
+  test("is written when there is one, remembered only where it is given a place, and never asked for", () => {
     expect(buildSearch(new URLSearchParams(), KEYED, { classification: "gdpr" }, false)).toBe("?colorClassification=gdpr");
     expect(buildSearch(new URLSearchParams(), KEYED, { classification: null }, false, true)).toBe("");
     expect(KEYED.classification.stored).toBeNull();
+    expect(keyField("colorClassification", "colorClassification").stored).toBe("colorClassification");
     expect(paramsOf(KEYED, { classification: "gdpr" })).toEqual({});
+  });
+});
+
+describe("a list of keys as `full`", () => {
+  const STEPPED = {
+    upstream: numberChoiceField("upstream", null, [0, 1, 2, 3], 3),
+    colorBy: viewChoiceField("colorBy", null, ["none", "owner"], "none"),
+  };
+  const start = { upstream: 3, colorBy: "none" as const };
+
+  test("says the listed fields at their default, and no other", () => {
+    expect(buildSearch(new URLSearchParams(), STEPPED, start, false, true)).toBe("?upstream=3&colorBy=none");
+    expect(buildSearch(new URLSearchParams(), STEPPED, start, false, ["upstream"])).toBe("?upstream=3");
+    expect(buildSearch(new URLSearchParams(), STEPPED, start, false, [])).toBe("");
+  });
+
+  test("still writes what differs from the default in a field it does not list", () => {
+    expect(buildSearch(new URLSearchParams(), STEPPED, { upstream: 1, colorBy: "owner" }, false, ["upstream"])).toBe("?upstream=1&colorBy=owner");
   });
 });
 

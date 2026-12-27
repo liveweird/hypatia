@@ -58,7 +58,8 @@ export const pathsFromLink = (asset: { id: number; kind: AssetKind }) =>
 /**
  * The picture around one end of a path, deep enough to hold it: the first table with that many steps towards the results, or (where
  * only the end of the data was asked for, `onlyTo`) the last with that many towards the sources. A column at that end has its own
- * path lit. Both numbers of steps are said even at their default, or the reader's remembered ones would cut the path.
+ * path lit. Both numbers of steps are said even at their default, or the reader's remembered ones would cut the path. Nothing is
+ * said of the colouring, so the picture is coloured as the reader remembers it.
  */
 export function lineagePictureLink(nodes: ReadonlyArray<{ table: { id: number }; column: { id: number } | null }>, onlyTo: boolean): string {
   const end = onlyTo ? nodes[nodes.length - 1] : nodes[0];
@@ -67,7 +68,7 @@ export function lineagePictureLink(nodes: ReadonlyArray<{ table: { id: number };
     "/lineage",
     LINEAGE_FIELDS,
     { focusId: end.table.id, columnId: end.column?.id ?? null, upstream: onlyTo ? steps : 0, downstream: onlyTo ? 0 : steps },
-    true,
+    ["upstream", "downstream"],
   );
 }
 

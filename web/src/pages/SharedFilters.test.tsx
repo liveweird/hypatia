@@ -451,14 +451,14 @@ describe("filters in the address", () => {
       expect(calls(fetchMock, "/api/v1/lineage").at(-1)?.has("databaseId")).toBe(false);
       await waitFor(() => expect(router.state.location.search).toBe("?databaseId=1&focusId=3&columnId=33&upstream=5&downstream=0"));
       await user.click(screen.getByRole("button", { name: "Copy link" }));
-      expect(write).toHaveBeenCalledWith(`${window.location.origin}/lineage?databaseId=1&focusId=3&columnId=33&upstream=5&downstream=0`);
+      expect(write).toHaveBeenCalledWith(`${window.location.origin}/lineage?databaseId=1&focusId=3&columnId=33&upstream=5&downstream=0&colorBy=none`);
       // A link that names a database shows it and leaves the remembered one alone.
       await act(() => router.navigate("/lineage?databaseId=2"));
       expect(stored("lineage.filter.databaseId")).toBe("1");
       expect(stored("lineage.upstream")).toBe("5");
     });
 
-    test("a copied lineage link says the steps and both lists of opened tables, which are remembered nowhere", async () => {
+    test("a copied lineage link says the steps, both lists of opened tables, which are remembered nowhere, and the colouring", async () => {
       const write = vi.fn(async () => undefined);
       const user = userEvent.setup();
       clipboard(write);
@@ -471,7 +471,7 @@ describe("filters in the address", () => {
       expect(router.state.location.search).toBe("?focusId=3&upstreamOfId=1&downstreamOfId=4&downstreamOfId=3");
       await user.click(screen.getByRole("button", { name: "Copy link" }));
       expect(write).toHaveBeenCalledWith(
-        `${window.location.origin}/lineage?focusId=3&upstream=3&downstream=3&upstreamOfId=1&downstreamOfId=4&downstreamOfId=3&filters=none`,
+        `${window.location.origin}/lineage?focusId=3&upstream=3&downstream=3&upstreamOfId=1&downstreamOfId=4&downstreamOfId=3&colorBy=none&filters=none`,
       );
       expect(Object.keys(localStorage).filter((key) => key.startsWith(`${KEY}.lineage.`) && !key.endsWith(".filtersOpen"))).toEqual([]);
     });
@@ -495,7 +495,7 @@ describe("filters in the address", () => {
       expect(stored("lineage.upstream")).toBe("5");
     });
 
-    test("the colouring of the lineage picture is said by the address and remembered nowhere", async () => {
+    test("a colouring chosen in the select is remembered and never sent to the server", async () => {
       const user = userEvent.setup();
       const fetchMock = serve();
       const { router } = renderWithRouter(ROUTES, { entries: ["/lineage"] });
@@ -503,8 +503,65 @@ describe("filters in the address", () => {
       await user.click(screen.getByRole("combobox", { name: "Colouring" }));
       await user.click(await screen.findByRole("option", { name: "Owner" }));
       await waitFor(() => expect(router.state.location.search).toBe("?colorBy=owner"));
-      expect(Object.keys(localStorage).filter((key) => key.startsWith("hypatia.viewSettings.lineage.") && key.includes("color"))).toEqual([]);
-      expect(calls(fetchMock, "/api/v1/lineage").every((params) => !params.has("colorBy"))).toBe(true);
+      expect(stored("lineage.colorBy")).toBe('"owner"');
+      expect(stored("lineage.colorClassification")).toBe("null");
+      expect(calls(fetchMock, "/api/v1/lineage").every((params) => !params.has("colorBy") && !params.has("colorClassification"))).toBe(true);
+    });
+
+    test("the lineage screen opened with no colouring in its address shows the remembered one and then says it", async () => {
+      remember("lineage.colorBy", "classification");
+      remember("lineage.colorClassification", "gdpr");
+      const fetchMock = serve();
+      const { router } = renderWithRouter(ROUTES, { entries: ["/lineage"] });
+      await screen.findByRole("heading", { level: 2, name: "Lineage" });
+      await waitFor(() => expect(router.state.location.search).toBe("?colorBy=classification&colorClassification=gdpr"));
+      await waitFor(() => expect(calls(fetchMock, "/api/v1/lineage").length).toBeGreaterThan(0));
+      expect(calls(fetchMock, "/api/v1/lineage").every((params) => !params.has("colorBy") && !params.has("colorClassification"))).toBe(true);
+      expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    });
+
+    test("a link with another colouring shows it and leaves the remembered one alone, also after a filter change there", async () => {
+      remember("lineage.colorBy", "classification");
+      remember("lineage.colorClassification", "gdpr");
+      const user = userEvent.setup();
+      serve();
+      const { router } = renderWithRouter(ROUTES, { entries: ["/lineage?colorBy=transformation&filters=none"] });
+      await screen.findByRole("heading", { level: 2, name: "Lineage" });
+      expect(screen.getByRole("combobox", { name: "Colouring" })).toHaveValue("What happens to the data");
+      await user.click(screen.getByRole("button", { name: /Filters/ }));
+      await user.click(screen.getByRole("combobox", { name: "Database" }));
+      await user.click(await screen.findByRole("option", { name: database().name }));
+      await waitFor(() => expect(stored("lineage.filter.databaseId")).toBe("1"));
+      expect(stored("lineage.colorBy")).toBe('"classification"');
+      expect(stored("lineage.colorClassification")).toBe('"gdpr"');
+      await waitFor(() => expect(router.state.location.search).toBe("?databaseId=1&colorBy=transformation"));
+      expect(screen.getByRole("combobox", { name: "Colouring" })).toHaveValue("What happens to the data");
+    });
+
+    test("a copied link of an uncoloured lineage picture stays uncoloured for somebody who remembers a colouring", async () => {
+      remember("lineage.colorBy", "owner");
+      const fetchMock = serve();
+      const { router } = renderWithRouter(ROUTES, { entries: ["/lineage?colorBy=none&filters=none"] });
+      await screen.findByRole("heading", { level: 2, name: "Lineage" });
+      await waitFor(() => expect(calls(fetchMock, "/api/v1/lineage").length).toBeGreaterThan(0));
+      expect(screen.getByRole("combobox", { name: "Colouring" })).toHaveValue("No colouring");
+      expect(router.state.location.search).toBe("?colorBy=none");
+      expect(stored("lineage.colorBy")).toBe('"owner"');
+    });
+
+    test("a link that says another colouring does not get the remembered classification, and one that says a key with it drops it", async () => {
+      remember("lineage.colorBy", "classification");
+      remember("lineage.colorClassification", "gdpr");
+      serve();
+      const { router } = renderWithRouter(ROUTES, { entries: ["/lineage?colorBy=owner"] });
+      await screen.findByRole("heading", { level: 2, name: "Lineage" });
+      expect(router.state.location.search).toBe("?colorBy=owner");
+      expect(screen.queryByRole("note")).not.toBeInTheDocument();
+      await act(() => router.navigate("/lineage?colorBy=owner&colorClassification=gdpr"));
+      await waitFor(() => expect(router.state.location.search).toBe("?colorBy=owner"));
+      expect(screen.getByRole("note")).toHaveTextContent("Part of the link you opened no longer applies");
+      expect(stored("lineage.colorBy")).toBe('"classification"');
+      expect(stored("lineage.colorClassification")).toBe('"gdpr"');
     });
 
     test("the view, the level and the ends of the lineage screen's list of paths are remembered nowhere", async () => {

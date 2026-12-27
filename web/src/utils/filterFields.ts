@@ -194,16 +194,17 @@ export const LINEAGE_FIELDS = {
   // Tables of a focused picture whose own sources (results) go one step further. Never remembered: opening one is not stepping.
   upstreamOfId: idListField("upstreamOfId", LINEAGE_MAX_OPENED),
   downstreamOfId: idListField("downstreamOfId", LINEAGE_MAX_OPENED),
-  // None of what follows is remembered, so the screen opens with the picture and a link says exactly what it shows. Not `explicit`:
-  // with nothing remembered, a default left out is the default for every reader.
+  // The view, the level and the ends are not remembered, so the screen opens with the picture and a link says exactly what it
+  // shows. Not `explicit`: with nothing remembered, a default left out is the default for every reader.
   view: { ...viewChoiceField("view", null, ["picture", "paths"], "picture"), explicit: false },
   level: { ...viewChoiceField("level", null, ["TABLE", "COLUMN"], "TABLE"), explicit: false },
   fromId: idField("fromId", null, { filter: false }),
   toId: idField("toId", null, { filter: false }),
-  // What colours the picture. The browser's own: never a parameter of the request.
-  colorBy: { ...viewChoiceField("colorBy", null, COLOURINGS, "none"), explicit: false },
+  // What colours the picture. The browser's own: never a parameter of the request. Remembered when the person chooses it, not when
+  // a filter change takes over a link; a copied link says it, also when there is no colouring.
+  colorBy: { ...viewChoiceField("colorBy", "colorBy", COLOURINGS, "none"), ownChangeOnly: true },
   // The classification it follows. Not `classification`, which is the list filter of other pages.
-  colorClassification: keyField("colorClassification"),
+  colorClassification: { ...keyField("colorClassification", "colorClassification"), ownChangeOnly: true },
 };
 
 /** The list of results to check: one classification, the database of the result, and which of its two lists. */
@@ -247,17 +248,32 @@ export function withoutOrphanSchema<V extends { databaseId: number | null; schem
   return values.databaseId === null && values.schemaId !== null ? { ...values, schemaId: null } : values;
 }
 
-/** Tables are opened around a focus: without one there are none. */
-export function normalizeLineage<V extends { focusId: number | null; upstreamOfId: number[]; downstreamOfId: number[] }>(values: V): V {
-  if (values.focusId !== null || values.upstreamOfId.length + values.downstreamOfId.length === 0) return values;
-  return { ...values, upstreamOfId: [], downstreamOfId: [] };
+/**
+ * Tables are opened around a focus: without one there are none. A classification is followed by the colouring by classification
+ * only, so a link that says another colouring does not get the reader's remembered key into its address.
+ */
+export function normalizeLineage<
+  V extends {
+    focusId: number | null;
+    upstreamOfId: number[];
+    downstreamOfId: number[];
+    colorBy: string;
+    colorClassification: string | null;
+  },
+>(values: V): V {
+  let next = values;
+  if (next.focusId === null && next.upstreamOfId.length + next.downstreamOfId.length > 0) {
+    next = { ...next, upstreamOfId: [], downstreamOfId: [] };
+  }
+  if (next.colorBy !== "classification" && next.colorClassification !== null) next = { ...next, colorClassification: null };
+  return next;
 }
 
 /**
  * A link to a page that opens with exactly these filters (the others at their defaults), whatever the person remembers there.
- * `full` says the view's own state too, also at its default, as a copied link does.
+ * `full` says the view's own state too, also at its default, as a copied link does; a list of keys says only those fields so.
  */
-export function viewLink<F extends FieldSet>(path: string, fields: F, filters: Partial<Values<F>> = {}, full = false): string {
+export function viewLink<F extends FieldSet>(path: string, fields: F, filters: Partial<Values<F>> = {}, full: boolean | string[] = false): string {
   const values = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.initial])) as Values<F>;
   Object.assign(values, filters);
   return `${path}${buildSearch(new URLSearchParams(), fields, values, isRemembered(fields), full)}`;

@@ -110,6 +110,12 @@ An owner of its own is set on `orders`, and a classification of its own on `orde
 5. They follow the link, add the classification on the column's page and save, go back, and reload.
    - *Expected*: both times `order_totals.customer_id` is marked, and `customer_totals.customer_id` is now the one result to
      check.
+6. They open **Lineage** narrowed to the seeded database, with no colouring in the address.
+   - *Expected*: the picture is coloured by the classification chosen last, and the address now says so.
+7. They open a link that says `colorBy=owner`.
+   - *Expected*: the picture is coloured by owner, and the address holds no `colorClassification`.
+8. They open the screen again with no colouring in the address.
+   - *Expected*: it is coloured by their own classification again; the link changed nothing.
 
 ## Scenario: a person who is no administrator marks a result from the picture with one press and the picture stays where it was
 

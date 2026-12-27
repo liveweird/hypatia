@@ -423,15 +423,22 @@ export function resolveValues<F extends FieldSet>(fields: F, read: AddressRead<F
   return out;
 }
 
+/** What an address says of the view's own state at its default: nothing, all of it, the listed fields, or what the remembered values need. */
+type Full<F extends FieldSet> = boolean | string[] | Values<F>;
+
 /** The parameters that make an address of the values, only those different from the default (and with `full`, the view's own state too). */
-function encodeAll<F extends FieldSet>(fields: F, values: Values<F>, full: boolean | Values<F> = false) {
+function encodeAll<F extends FieldSet>(fields: F, values: Values<F>, full: Full<F> = false) {
   const out: Array<[string, string]> = [];
   let filtered = false;
   for (const key of keysOf(fields)) {
     const field = fields[key];
-    // `full`: a copied link says the view's own state always; the live address only where leaving it out would show another one,
-    // which is where what the person remembers is not the default.
-    const say = field.explicit && (full === true || (full !== false && !sameOf(field, full[key], field.initial)));
+    // `full`: a copied link says the view's own state always; a link of the application the fields it lists, and no other; the live
+    // address only where leaving it out would show another one, which is where what the person remembers is not the default.
+    let say = false;
+    if (field.explicit) {
+      if (Array.isArray(full)) say = full.includes(key);
+      else say = full === true || (full !== false && !sameOf(field, full[key], field.initial));
+    }
     if (!say && sameValue(values[key], field.initial)) continue;
     const encoded = field.encode(values[key], say);
     out.push(...encoded);
@@ -453,15 +460,15 @@ export function isRemembered(fields: FieldSet): boolean {
 /**
  * The search part of an address for the values. What `base` has that is not a parameter of the fields stays (a page's other
  * parameters); `marker` adds "no filters" when the values hold none; `full` is a link to copy, which says the view's own state even
- * where it is the default; given the remembered values instead, the address says it where they differ from the default (an address
- * that says nothing of the sort shows the remembered one).
+ * where it is the default (a list of keys says only those fields so); given the remembered values instead, the address says it where
+ * they differ from the default (an address that says nothing of the sort shows the remembered one).
  */
 export function buildSearch<F extends FieldSet>(
   base: URLSearchParams,
   fields: F,
   values: Values<F>,
   marker: boolean,
-  full: boolean | Values<F> = false,
+  full: Full<F> = false,
 ): string {
   const address = new URLSearchParams(base);
   address.delete(NO_FILTERS_PARAM);
