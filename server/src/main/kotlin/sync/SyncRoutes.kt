@@ -7,6 +7,7 @@ import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.authz.requireAdmin
 import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.catalog.DatabasesResource
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.auditedWhenUnreadable
 import ch.nokillswit.infra.paging.SortField
 import ch.nokillswit.infra.paging.parsePaging
@@ -59,7 +60,7 @@ fun Application.configureSyncRoutes() {
                 // An administrator is a person: nothing waits for approval from them.
                 // It may also be for a database that has a connection (the contract does not refuse it): only an agent's is refused there.
                 val imported = sync.importDocument(
-                    route.parent.id, call.receive(), caller.userId, ImportContent.EVERYTHING, refuseConnection = false,
+                    route.parent.id, call.receive(), caller.userId, ImportContent.EVERYTHING, Reach.EVERYTHING, refuseConnection = false,
                 ).orNotFound("Database")
                 auditImport(caller.userId, imported.detail.run)
                 call.respond(imported.detail)

@@ -39,6 +39,19 @@ class Reach private constructor(
         assets.firstOrNull { !changes(it.databaseId) }?.let { throw OutOfReachException(it.path, it.databaseId) }
     }
 
+    /** As [requireChange], for the database an import is to write to; [named] is what the one who asked is told it was. */
+    fun requireChangeOf(databaseId: UInt, named: String) {
+        if (!sees(databaseId)) throw OutOfSightException("Database not found", databaseId)
+        if (!changes(databaseId)) throw OutOfReachException(named, databaseId)
+    }
+
+    /**
+     * This reach with a database the key has just made. Whatever its modes are by then, the key may see and change it: a mode that
+     * is "all" covers it, and a chosen list took it in the transaction that made it.
+     */
+    fun joined(databaseId: UInt): Reach =
+        if (changesEverything) this else Reach(seenIds?.plus(databaseId), changeableIds?.plus(databaseId))
+
     /**
      * An [OutOfSightException] for the first of [assets] that is not seen, worded as for one that is not there: [missing] when the
      * call did not ask for the asset itself, as with a link it named by its id.

@@ -191,7 +191,8 @@ object PostgresServiceHeapHarness {
                         DatabaseConnectionRequest("127.0.0.1", port, name, "u", "pw", TlsMode.DISABLED, passwordToUnverifiedServer = true),
                     ),
                     admin,
-                )
+                    forKey = null,
+                ).id
 
                 suspend fun finished(databaseId: UInt, runId: UInt): SyncStatus = withTimeout(WAIT_SECONDS * 1000) {
                     var run = checkNotNull(service.detail(databaseId, runId)).run

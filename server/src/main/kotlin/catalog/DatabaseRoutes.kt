@@ -68,7 +68,7 @@ fun Application.configureDatabaseRoutes() {
                 val caller = call.caller()
                 requireAdmin(caller)
                 val request = call.receive<DatabaseRequest>().sanitized()
-                val id = databases.create(request, caller.userId)
+                val id = databases.create(request, caller.userId, forKey = null).id
                 audit(
                     "database.created",
                     "byUserId" to caller.userId.toLong(),

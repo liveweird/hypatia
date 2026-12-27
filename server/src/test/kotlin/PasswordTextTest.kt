@@ -57,8 +57,8 @@ class PasswordTextTest {
         val postgres = DatabaseConnectionRequest("db.example.test", 5432, "x", "u", "pw", TlsMode.DISABLED)
         val redis = DatabaseConnectionRequest("cache.example.test", 6379, "0", "default", null, TlsMode.DISABLED, noPassword = true)
         val ids = listOf(
-            databases.create(DatabaseRequest("$named-pg", DatabaseEngine.POSTGRESQL, postgres), user),
-            databases.create(DatabaseRequest("$named-redis", DatabaseEngine.REDIS, redis), user),
+            databases.create(DatabaseRequest("$named-pg", DatabaseEngine.POSTGRESQL, postgres), user, forKey = null).id,
+            databases.create(DatabaseRequest("$named-redis", DatabaseEngine.REDIS, redis), user, forKey = null).id,
         )
         try {
             val created = cipher.texts.get()

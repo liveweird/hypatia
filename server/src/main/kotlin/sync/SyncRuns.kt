@@ -5,6 +5,7 @@ import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.catalog.AssetCounts
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.Databases
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.TrustedCertificate
 import ch.nokillswit.catalog.soundDatabase
 import ch.nokillswit.connectors.ConnectionProblem
@@ -240,6 +241,17 @@ internal suspend fun requireNoConnection(databaseId: UInt) {
         .sql(" FOR NO KEY UPDATE").rows { it.text("name") to (it.textOrNull("host") != null) }.singleOrNull()
         ?: throw NotFoundException("Database not found")
     if (connected) throw importedOverConnection(name)
+}
+
+/**
+ * Takes the database's row as [requireNoConnection] does, for the reason it gives, and judges under it that [reach] may change the
+ * database an agent's document is for: `403` naming it, `404` as for one that left the catalog when it is not seen.
+ */
+internal suspend fun requireReachOfImport(databaseId: UInt, reach: Reach) {
+    val name = SqlText("SELECT name FROM databases WHERE NOT marked_as_deleted AND id = ").bind(databaseId)
+        .sql(" FOR NO KEY UPDATE").rows { it.text("name") }.singleOrNull()
+        ?: throw NotFoundException("Database not found")
+    reach.requireChangeOf(databaseId, name)
 }
 
 /** What a key is told of a database that is imported over its connection, whether it is found before or at the claim. */

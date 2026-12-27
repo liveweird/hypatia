@@ -80,6 +80,21 @@ class ReachTest {
     }
 
     @Test
+    fun `a database the key has just made is seen and changed, whatever its modes, and no other with it`() {
+        for (seesAll in listOf(true, false)) {
+            for (changesAll in listOf(true, false)) {
+                val before = Reach.of(seesAll, changesAll, listed = mapOf(1u to false))
+                val after = before.joined(9u)
+                assertTrue(after.sees(9u) && after.changes(9u), "sees all $seesAll, changes all $changesAll")
+                for (other in listOf(1u, 2u)) {
+                    assertEquals(before.sees(other) to before.changes(other), after.sees(other) to after.changes(other))
+                }
+            }
+        }
+        assertSame(Reach.EVERYTHING, Reach.EVERYTHING.joined(9u))
+    }
+
+    @Test
     fun `without a chosen list to see, the statements are word for word those without a reach`() {
         val sound = inSoundDatabase("a")
         val ends = linkEndsSound("l")

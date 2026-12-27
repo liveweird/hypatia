@@ -117,16 +117,24 @@ application reaches everything.
   then comes `FORBIDDEN`, naming where the link starts, and only then `CONFLICT`. Judged before any lock is taken, so a key never
   waits for a database it does not see. A link id that exists takes one lookup more than one that does not, which tells at most
   that it exists.
+- `import_schema`: a database the key does not see is not found, so without `engine` and in a `preview` the answer is the one for a
+  name that no database has, and nothing of it is told; only creating it answers `CONFLICT` "The name '…' is taken", the one place a
+  key learns that a hidden name is used. Every call that names a hidden database is on record (`integration.limit_denied`,
+  [observability.md](observability.md)). A database that is seen and may not be changed is `FORBIDDEN` naming it, before its engine
+  and its connection are judged, for a `preview` too, and the import asks again under the database's row, leaving no run.
+  **A database the key creates** joins its chosen lists in the transaction that creates it, as the lists are then and not as they
+  were when the request signed in (audited `integration_client.database_granted`); a list already at 1,000 is `CONFLICT` and creates
+  nothing. The later calls of the same request reach it. When the import that follows the creation fails, the database stays, empty,
+  listed and reached. A document names schemas, tables and columns and never a database, so no import points into another one, and
+  the changes and numbers an import answers with are those of its own database.
 
 **What time may still tell**: how long `search_assets` or `list_duplicate_candidates` takes may vary with what a database the key
 does not see holds, for their words (`q`) may be matched against every name before the reach filters what was found; what the time of
-`run_query` may tell: [query-language.md](query-language.md) "A key that does not see a database".
+`run_query` may tell: [query-language.md](query-language.md) "A key that does not see a database". `import_schema` answers `BUSY` while
+other imports or connection tests hold every turn, those of a hidden database too; it does not say whose they are.
 
-**What does not keep to it yet**: `import_schema`. It finds no database the key does not see, but does not add one it creates to the
-key's lists, and it writes to whatever the key sees, whether or not the key may change it.
-
-`McpReachTest` calls every limited tool with a key that does not see a database whose texts all carry a marker, and no answer may hold
-it; its `NOT_YET_LIMITED` names the tools still open, and with its cases it must name every tool of `tools/list`.
+`McpReachTest` calls every tool with a key that does not see a database whose texts all carry a marker, and no answer may hold it; its
+cases must name every tool of `tools/list`.
 
 ## Tools
 

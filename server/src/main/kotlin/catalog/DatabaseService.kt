@@ -24,6 +24,8 @@ import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.toPage
+import ch.nokillswit.integration.JoinedLists
+import ch.nokillswit.integration.joinNewDatabaseToKey
 import ch.nokillswit.integration.removeKeyReachOfDatabase
 import ch.nokillswit.suggestions.closeSuggestionsOfDatabase
 import ch.nokillswit.sync.SyncRunResponse
@@ -72,6 +74,9 @@ internal fun databaseNamed(name: String, reach: Reach): SqlText {
 val DATABASE_SORT_FIELDS: Set<String> = setOf("id", "name", "engine")
 private val SORT_EXPRESSIONS = mapOf("id" to "d.id", "name" to "LOWER(d.name)", "engine" to "d.engine")
 
+/** A database just made: its id and, when it was made for a key, which of the key's chosen lists it joined; null for a person. */
+class CreatedDatabase(val id: UInt, val joined: JoinedLists?)
+
 /**
  * The catalogued databases and how to reach them. Each has a root asset of the same name, kept equal here and nowhere else. The
  * connection password is encrypted by [cipher] in this class and decrypted only into a [ConnectionTarget].
@@ -109,9 +114,18 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         load(SqlText("SELECT d.id FROM databases d WHERE ${soundDatabase("d")} AND d.id = ").bind(id).rows { it.id("id") })
     }.responses(asAdministrator).singleOrNull()
 
-    /** The active database named [name], ignoring case, if [reach] sees it. */
+    /**
+     * The active database named [name], ignoring case, if [reach] sees it; null when no database has the name. One that has it and
+     * is not seen is an [OutOfSightException], for the audit trail only: whoever asked is answered as for null. As for a path
+     * (`AssetService.resolve`), a hidden name and an unused one take the same two lookups.
+     */
     suspend fun findByName(name: String, reach: Reach): DatabaseResponse? = suspendTransaction(database) {
-        load(databaseNamed(name, reach).rows { it.id("id") })
+        val seen = databaseNamed(name, reach).rows { it.id("id") }
+        if (seen.isEmpty() && !reach.seesEverything) {
+            databaseNamed(name, Reach.EVERYTHING).rows { it.id("id") }.firstOrNull()
+                ?.let { throw OutOfSightException("Database not found", it) }
+        }
+        load(seen)
     }.responses(asAdministrator = false).singleOrNull()
 
     /**
@@ -187,7 +201,12 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         else SqlText("SELECT id, name FROM users WHERE role = 'ADMIN' AND NOT marked_as_deleted AND id = ").bindAnyId(users)
             .rows { it.id("id") to it.text("name") }.toMap()
 
-    suspend fun create(request: DatabaseRequest, createdBy: UInt): UInt {
+    /**
+     * Creates the database and its root asset. [forKey] is the integration client it is made for, null for a person: a key's chosen
+     * lists take the new database in the same transaction ([joinNewDatabaseToKey]), so a key never makes one it cannot see, and a
+     * full list makes none.
+     */
+    suspend fun create(request: DatabaseRequest, createdBy: UInt, forKey: UInt?): CreatedDatabase {
         validateDatabase(request)
         // A Redis without a password says so (`noPassword`); a password that was only left out is a forgotten field, and a `400`.
         if (request.connection != null && request.connection.password == null && !request.connection.noPassword) {
@@ -213,7 +232,8 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
                 it[stateChangedAt] = now
                 it[createdAt] = now
             }
-            id
+            // The LAST statement: it holds the key's row, and with it the key's sign-in, until the commit.
+            CreatedDatabase(id, forKey?.let { joinNewDatabaseToKey(it, id) })
         }
     }
 

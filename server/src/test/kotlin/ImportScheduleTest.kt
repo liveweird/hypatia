@@ -154,7 +154,8 @@ class ImportScheduleTest {
         usePostgresTestcontainer()
         val email = uniqueEmail("schedule")
         val user = TestUsers.seed(email, "pw")
-        val id = databases.create(request(ImportScheduleRequest(hours, mail), certificates = certificates), user)
+        val asked = request(ImportScheduleRequest(hours, mail), certificates = certificates)
+        val id = databases.create(asked, user, forKey = null).id
         try {
             block(id, user, email)
         } finally {
@@ -281,7 +282,7 @@ class ImportScheduleTest {
     fun `a schedule waits for people who import and skips a database somebody is importing`() = scheduled(6) { id, user, _ ->
         val release = CountDownLatch(1)
         source.schema = { SchemaSnapshot("public").also { check(release.await(30, TimeUnit.SECONDS)) } }
-        val others = List(2) { databases.create(request(null), user) }
+        val others = List(2) { databases.create(request(null), user, forKey = null).id }
         val due = checkNotNull(next(id))
         try {
             sync.start(id, preview = true, startedBy = user)
@@ -539,7 +540,8 @@ class ImportScheduleTest {
         val change = generateSequence(warsaw.rules.nextTransition(Instant.now())) { warsaw.rules.nextTransition(it.instant) }
             .first { eve(it).toEpochMilli() > System.currentTimeMillis() + HOUR }
         val start = eve(change).toEpochMilli()
-        val id = databases.create(request(ImportScheduleRequest(24, nextAt = start, timeZone = "Europe/Warsaw")), user)
+        val asked = request(ImportScheduleRequest(24, nextAt = start, timeZone = "Europe/Warsaw"))
+        val id = databases.create(asked, user, forKey = null).id
         try {
             assertEquals(start, next(id))
             assertEquals(id, databases.takeDueImport(start, retryAt = start + 15 * MINUTE)?.databaseId)
@@ -563,8 +565,8 @@ class ImportScheduleTest {
             "next_import_at = 1, import_every_hours = 0",
             "next_import_at = 1, import_every_hours = -1",
         )
-        val damaged = damages.map { databases.create(request(ImportScheduleRequest(6)), user) }
-        val sound = databases.create(request(ImportScheduleRequest(6)), user)
+        val damaged = damages.map { databases.create(request(ImportScheduleRequest(6)), user, forKey = null).id }
+        val sound = databases.create(request(ImportScheduleRequest(6)), user, forKey = null).id
         try {
             val now = System.currentTimeMillis()
             suspendTransaction(database) {
@@ -584,8 +586,8 @@ class ImportScheduleTest {
     fun `a stored zone that is not known stops no other schedule`() = testApplication {
         usePostgresTestcontainer()
         val user = TestUsers.seed(uniqueEmail("zone"), "pw")
-        val gone = databases.create(request(ImportScheduleRequest(6)), user)
-        val other = databases.create(request(ImportScheduleRequest(6)), user)
+        val gone = databases.create(request(ImportScheduleRequest(6)), user, forKey = null).id
+        val other = databases.create(request(ImportScheduleRequest(6)), user, forKey = null).id
         try {
             val now = System.currentTimeMillis() + 30 * 24 * HOUR
             suspendTransaction(database) {

@@ -6,6 +6,7 @@ import ch.nokillswit.catalog.AssetMetadata
 import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
+import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.KeyKind
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkRequest
@@ -13,6 +14,7 @@ import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.MAX_DESCRIPTION_LENGTH
 import ch.nokillswit.catalog.MAX_NOTE_LENGTH
 import ch.nokillswit.catalog.MetadataEdit
+import ch.nokillswit.catalog.OutOfSightException
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.catalog.optionalAgentText
 import ch.nokillswit.catalog.sanitized
@@ -39,6 +41,8 @@ import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -384,6 +388,8 @@ private fun Server.addImportSchema(context: McpToolContext, catalog: KeyCatalog)
     description = "Import the structure of a database that has no connection in Hypatia: an engine it cannot connect to, " +
         "or a schema you read from migrations or code (for Redis, key patterns). Creates the database when it is new. " +
         "Structure only: never send rows, values or samples. " +
+        "A key limited to some databases imports only into those it may change, and a database it creates is added to its lists: " +
+        "wait for the answer that created it before you send another call about it. " +
         "Set preview to see what would change. A database that is imported over its connection is refused. $IMPORT_HELP",
     inputSchema = objectSchema(
         mapOf(
@@ -453,7 +459,9 @@ private suspend fun McpToolContext.databaseFor(
     document: SchemaDocumentRequest,
     brings: ImportContent,
 ): UInt {
-    catalog.databaseNamed(name)?.let { found ->
+    seenDatabase(catalog, name)?.let { found ->
+        // Before anything is said of the database: its engine and its connection are not for a key that may not change it.
+        catalog.requireChangeOf(found, name)
         if (engine != null && engine != found.engine) throw BadRequestException("The engine of ${found.name} is ${found.engine}")
         if (found.hasConnection) throw importedOverConnection(found.name)
         return found.id
@@ -461,10 +469,36 @@ private suspend fun McpToolContext.databaseFor(
     engine ?: throw BadRequestException("There is no database '$name': give its engine to create it")
     catalog.requireImportable(document, name, engine, brings)
     if (document.preview) throw BadRequestException("There is no database '$name' yet, so the whole document would be new")
-    val id = catalog.createDatabase(DatabaseRequest(name, engine).sanitized())
-    auditWrite("database.created", "databaseId" to id.toLong())
-    return id
+    val request = DatabaseRequest(name, engine).sanitized()
+    // Whole, even when the call's time ends meanwhile: a key never widens its own lists without an event that says so.
+    return withContext(NonCancellable) {
+        val created = catalog.createDatabase(request)
+        auditWrite("database.created", "databaseId" to created.id.toLong())
+        created.joined?.takeIf { it.sees || it.changes }?.let { auditGranted(created.id, it) }
+        created.id
+    }
 }
+
+/**
+ * [KeyCatalog.databaseNamed] for `import_schema`, which answers a name that a hidden database has as a name no database has: only
+ * the audit trail is told.
+ */
+private suspend fun McpToolContext.seenDatabase(catalog: KeyCatalog, name: String): DatabaseResponse? = try {
+    catalog.databaseNamed(name)
+} catch (e: OutOfSightException) {
+    auditLimitDenied("import_schema", limit = "sees", databaseId = e.databaseId)
+    null
+}
+
+/** A key widened its own lists. Spelled with `audit(`, as `AuditCatalogTest` reads that literal. */
+private fun McpToolContext.auditGranted(databaseId: UInt, joined: JoinedLists) = audit(
+    "integration_client.database_granted",
+    "byUserId" to principal.accountId().toLong(),
+    "clientId" to principal.clientId.toLong(),
+    "databaseId" to databaseId.toLong(),
+    "sees" to joined.sees,
+    "changes" to joined.changes,
+)
 
 /** What `import_schema` brings, by key. The sentences are also in the docs and in the key dialog (`scopeWriteHint`). */
 private const val IMPORT_HELP = "An import applies at once, not as a suggestion. With a trusted key it applies whole: comments " +

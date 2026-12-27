@@ -10,6 +10,7 @@ import ch.nokillswit.catalog.CertificatesUnreadable
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseService
 import ch.nokillswit.catalog.PasswordUnreadable
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.TrustedCertificate
 import ch.nokillswit.catalog.toTrustedCertificate
 import ch.nokillswit.connectors.ConnectionProblem
@@ -268,7 +269,8 @@ class SyncService(
         var launched = false
         var run: Run? = null
         try {
-            val recorded = Run(insertRun(databaseId, SyncSource.CONNECTION, preview, startedBy), databaseId, preview, startedBy)
+            val id = insertRun(databaseId, SyncSource.CONNECTION, preview, startedBy, Reach.EVERYTHING)
+            val recorded = Run(id, databaseId, preview, startedBy)
             run = recorded
             val started = checkNotNull(detail(databaseId, recorded.id)) { "run ${recorded.id} must exist" }.run
             scope.launch {
@@ -295,7 +297,7 @@ class SyncService(
     internal suspend fun importOnSchedule(databaseId: UInt, startedBy: UInt): ScheduledImport {
         acquirePermit()
         try {
-            val id = insertRun(databaseId, SyncSource.CONNECTION, preview = false, startedBy, scheduled = true)
+            val id = insertRun(databaseId, SyncSource.CONNECTION, preview = false, startedBy, Reach.EVERYTHING, scheduled = true)
             auditImportStarted(startedBy, databaseId, id, SyncSource.CONNECTION, preview = false, scheduled = true)
             importOver(Run(id, databaseId, preview = false, startedBy, scheduled = true))
             return suspendTransaction(database) {
@@ -352,10 +354,11 @@ class SyncService(
         request: SchemaDocumentRequest,
         startedBy: UInt,
         brings: ImportContent,
+        reach: Reach,
         refuseConnection: Boolean,
     ): ImportedDocument? {
         databases.read(databaseId) ?: return null
-        return importDocument(request, startedBy, brings, refuseConnection) { databaseId }
+        return importDocument(request, startedBy, brings, { reach }, refuseConnection) { databaseId }
     }
 
     /**
@@ -363,12 +366,14 @@ class SyncService(
      * caller says what the import may bring: the one that brings everything is for those who may enter it unreviewed. With
      * [refuseConnection] the run is claimed under the database's row and a database that has a connection is `409` (`requireNoConnection`).
      * [target] names the database, or creates it. It runs with the turn, so a caller that is turned away has created nothing; `404` when
-     * the database it names is gone.
+     * the database it names is gone. [reach] is whom it is imported for, asked once [target] has answered, since a key that makes a
+     * database reaches it from then on: under the database's row, one that may not be changed is refused and no run is left.
      */
     suspend fun importDocument(
         request: SchemaDocumentRequest,
         startedBy: UInt,
         brings: ImportContent,
+        reach: () -> Reach,
         refuseConnection: Boolean,
         target: suspend () -> UInt,
     ): ImportedDocument {
@@ -379,7 +384,9 @@ class SyncService(
                 val databaseId = target()
                 // Read with the turn: while it was waited for, the database may have left the catalog.
                 val engine = databases.read(databaseId)?.engine ?: throw NotFoundException("Database not found")
-                val id = insertRun(databaseId, SyncSource.DOCUMENT, request.preview, startedBy, refuseConnection = refuseConnection)
+                val id = insertRun(
+                    databaseId, SyncSource.DOCUMENT, request.preview, startedBy, reach(), refuseConnection = refuseConnection,
+                )
                 val run = Run(id, databaseId, request.preview, startedBy)
                 var leftOut = LeftOut()
                 val problem = finishing(run) {
@@ -433,6 +440,7 @@ class SyncService(
         source: SyncSource,
         preview: Boolean,
         startedBy: UInt,
+        reach: Reach,
         scheduled: Boolean = false,
         refuseConnection: Boolean = false,
     ) = withContext(NonCancellable) {
@@ -449,6 +457,8 @@ class SyncService(
         }
         translatingFailures({ if (it.isUniqueViolation()) ConflictException(SYNC_RUNNING) else null }) {
             suspendTransaction(database) {
+                // Before the connection is judged: what may not be changed is told nothing more.
+                if (!reach.changesEverything) requireReachOfImport(databaseId, reach)
                 if (refuseConnection) requireNoConnection(databaseId)
                 SyncRuns.insert {
                     it[SyncRuns.databaseId] = databaseId

@@ -52,7 +52,7 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /**
  * What a key that does not see a database is told of it: nothing. Every text of the hidden database holds a canary, and no answer of
- * a tool that is limited may. A new tool gets a case here; [NOT_YET_LIMITED] names those that still answer from the whole catalog.
+ * a tool may. A new tool gets a case here.
  */
 class McpReachTest {
 
@@ -288,6 +288,13 @@ class McpReachTest {
         "search_assets" to { agent, b -> searches(b).map { agent.answer("search_assets", it) } },
         "get_asset" to { agent, b -> b.seenAssets.keys.map { agent.answer("get_asset", mcpArgs("path" to it)) } },
         "describe_query_language" to { agent, _ -> listOf(agent.answer("describe_query_language")) },
+        // It names the seen database: a hidden name would be echoed by its own refusal, which `McpImportReachTest` holds.
+        "import_schema" to { agent, b ->
+            val document = arrayOf("preview" to true, "complete" to true, "schemas" to listOf(mapOf("name" to "fresh")))
+            val answer = agent.answer("import_schema", mcpArgs("database" to b.seen.name, *document))
+            assertTrue("\"status\":\"SUCCEEDED\"" in answer, answer)
+            listOf(answer)
+        },
         // It names only what the key sees: a hidden path would be echoed by its own refusal, which the test of the paths below holds.
         "annotate_assets" to { agent, b ->
             val answer = agent.answer("annotate_assets", mcpArgs("items" to b.seenAssets.keys.map(::annotation)))
@@ -352,11 +359,10 @@ class McpReachTest {
     }
 
     @Test
-    fun `every tool has a case here or is named as not yet limited`() = testApplication {
+    fun `every tool has a case here`() = testApplication {
         enabled()
         withMcpAgent(IntegrationScope.READ) { agent ->
-            assertEquals(emptySet(), cases.keys.intersect(NOT_YET_LIMITED), "a limited tool leaves the list")
-            assertEquals(agent.toolNames(), cases.keys + NOT_YET_LIMITED)
+            assertEquals(agent.toolNames(), cases.keys)
         }
     }
 
@@ -714,10 +720,6 @@ class McpReachTest {
             "withdraw_suggestions",
             "add_links",
             "remove_link",
-        )
-
-        /** These still answer from, or write to, the whole catalog; each step that limits one takes it from here. */
-        val NOT_YET_LIMITED = setOf(
             "import_schema",
         )
     }

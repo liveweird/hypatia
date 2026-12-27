@@ -39,8 +39,17 @@ internal class McpToolContext(
     val principal: IntegrationClientPrincipal,
     val limits: IntegrationLimits = IntegrationLimits(),
 ) {
-    /** What the key of this request reaches: what it reached when it authenticated. */
-    val reach: Reach = principal.reach
+    /**
+     * What the key of this request reaches: what it reached when it authenticated, and the databases it has made since in this
+     * request. Read and widened only by a call that holds the request's lock ([withRequestLock]).
+     */
+    var reach: Reach = principal.reach
+        private set
+
+    /** The key has just made [databaseId]: the calls that follow in this request reach it ([Reach.joined]). */
+    fun reachCreated(databaseId: UInt) {
+        reach = reach.joined(databaseId)
+    }
 
     private val requestLock = Mutex()
     private val callCount = AtomicInteger(0)
@@ -142,7 +151,7 @@ private fun McpToolContext.notFound(tool: String, e: NotFoundException): CallToo
     return toolError("NOT_FOUND", e.message ?: "Not found")
 }
 
-private fun McpToolContext.auditLimitDenied(tool: String, limit: String, databaseId: UInt) {
+internal fun McpToolContext.auditLimitDenied(tool: String, limit: String, databaseId: UInt) {
     audit(
         "integration.limit_denied",
         "clientId" to principal.clientId.toLong(),

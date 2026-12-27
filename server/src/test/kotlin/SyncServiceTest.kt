@@ -8,6 +8,7 @@ import ch.nokillswit.catalog.DatabaseConnectionRequest
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DatabaseService
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.connectors.ColumnSnapshot
 import ch.nokillswit.connectors.ConnectionProblem
@@ -143,7 +144,8 @@ class SyncServiceTest {
             ) else null,
         ),
         userId,
-    )
+        forKey = null,
+    ).id
 
     private suspend fun SyncService.finished(databaseId: UInt, runId: UInt): SyncRunDetail = withTimeout(30_000) {
         var detail = checkNotNull(detail(databaseId, runId))
@@ -347,7 +349,8 @@ class SyncServiceTest {
         val tooMany = assertFailsWith<TooManyRequestsException> { service.start(third, false, user) }
         val documentRefused = assertFailsWith<TooManyRequestsException> {
             service.importDocument(
-                third, SchemaDocumentRequest(schemas = emptyList()), user, ImportContent.STRUCTURE, refuseConnection = false,
+                third, SchemaDocumentRequest(schemas = emptyList()), user, ImportContent.STRUCTURE, Reach.EVERYTHING,
+                refuseConnection = false,
             )
         }
 
@@ -797,7 +800,7 @@ class SyncServiceTest {
     private fun oneSchema() = SchemaDocumentRequest(schemas = listOf(SchemaSnapshot("public")))
 
     private suspend fun SyncService.document(databaseId: UInt, userId: UInt) =
-        importDocument(databaseId, oneSchema(), userId, ImportContent.STRUCTURE, refuseConnection = false)
+        importDocument(databaseId, oneSchema(), userId, ImportContent.STRUCTURE, Reach.EVERYTHING, refuseConnection = false)
 
     private suspend fun SyncService.runs(databaseId: UInt) =
         checkNotNull(list(databaseId, PageRequest(1, 10, listOf(SortField("id", descending = false))))).items

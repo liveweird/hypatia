@@ -1,5 +1,6 @@
 package ch.nokillswit.integration
 
+import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.catalog.AssetDetailResponse
 import ch.nokillswit.catalog.AssetFilter
@@ -8,6 +9,7 @@ import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.AssetServiceKey
 import ch.nokillswit.catalog.ClassificationServiceKey
+import ch.nokillswit.catalog.CreatedDatabase
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabasePage
 import ch.nokillswit.catalog.DatabaseRequest
@@ -21,6 +23,8 @@ import ch.nokillswit.catalog.LinkServiceKey
 import ch.nokillswit.catalog.MetadataEdit
 import ch.nokillswit.catalog.OwnerServiceKey
 import ch.nokillswit.infra.paging.PageRequest
+import ch.nokillswit.infra.translatingFailures
+import ch.nokillswit.plugins.isUniqueViolation
 import ch.nokillswit.query.QueryServiceKey
 import ch.nokillswit.suggestions.SuggestedFact
 import ch.nokillswit.suggestions.SuggestionFilter
@@ -33,8 +37,8 @@ import io.ktor.server.application.Application
 /**
  * What a tool may ask of the catalog, for one request: one method per need, in the words of the tools. It is a tool's only way to
  * the domain services, which are the same ones behind the REST API, so both obey the same rules. A tool that needs something new
- * adds a method here, so that what its key reaches ([McpToolContext.reach]) has one place to be judged: which tool keeps to it
- * how is in `integration-api.md` "What a key reaches".
+ * adds a method here, so that what its key reaches ([McpToolContext.reach]) has one place to be judged: how each tool keeps to it
+ * is in `integration-api.md` "What a key reaches".
  * Whose key asks, and under which account it writes, comes from the request, never from a tool's arguments.
  */
 internal class KeyCatalog private constructor(
@@ -68,16 +72,34 @@ internal class KeyCatalog private constructor(
 
     suspend fun databases(paging: PageRequest): DatabasePage = services.databases.list(null, null, paging, reach)
 
+    /** The database called [name] that the key sees; an `OutOfSightException` when one that it does not see has the name. */
     suspend fun databaseNamed(name: String): DatabaseResponse? = services.databases.findByName(name, reach)
 
-    suspend fun createDatabase(request: DatabaseRequest): UInt = services.databases.create(request, principal.accountId())
+    /** `403` naming [database] as the call did when the key may not change it; the import asks again under the database's lock. */
+    fun requireChangeOf(database: DatabaseResponse, named: String) = reach.requireChangeOf(database.id, named)
+
+    /**
+     * Makes a database for this key: its chosen lists take it, and so does what this request reaches. A name that another database
+     * has, seen or not, is a `409` here and nowhere earlier: the one place a key learns that a hidden name is taken.
+     */
+    suspend fun createDatabase(request: DatabaseRequest): CreatedDatabase {
+        val created = translatingFailures({ if (it.isUniqueViolation()) nameTaken(request.name) else null }) {
+            services.databases.create(request, principal.accountId(), principal.clientId)
+        }
+        context.reachCreated(created.id)
+        return created
+    }
+
+    private fun nameTaken(name: String) =
+        ConflictException("The name '$name' is taken. If another call of yours has just created it, call again")
 
     fun requireImportable(document: SchemaDocumentRequest, name: String, engine: DatabaseEngine, brings: ImportContent) =
         services.sync.requireImportable(document, name, engine, brings)
 
     /** [target] names the database, or creates it. A tool never imports over a connection, so a database that has one is refused. */
     suspend fun importDocument(document: SchemaDocumentRequest, brings: ImportContent, target: suspend () -> UInt) =
-        services.sync.importDocument(document, principal.accountId(), brings, refuseConnection = true, target = target)
+        // The reach is asked for after [target], which widens it when it makes the database.
+        services.sync.importDocument(document, principal.accountId(), brings, { reach }, refuseConnection = true, target = target)
 
     // --- Assets ----------------------------------------------------------------------------------------------------------------
 
