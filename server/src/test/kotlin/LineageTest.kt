@@ -153,6 +153,25 @@ class LineageTest {
         assertEquals(HttpStatusCode.TooManyRequests, client.lineageResponse("focusId" to 999_999_999).status)
     }
 
+    @Test
+    fun `the route counts the slots for each account`() = testApplication {
+        val slots = LineageSlots(total = 2, perAccount = 1, patience = Duration.ZERO)
+        configureApp()
+        application { attributes.put(LineageSlotsKey, slots) }
+        startApplication()
+        val email = uniqueEmail("lineage")
+        val id = TestUsers.seed(email = email, password = "pw", role = UserRole.USER)
+        val holder = authedClient(email, "pw")
+        val other = seededClient("lineage")
+        slots.withSlot(id) {
+            val refused = holder.lineageResponse("databaseId" to 999_999_999)
+            assertEquals(HttpStatusCode.TooManyRequests, refused.status, refused.bodyAsText())
+            assertTrue("Your other pictures of the lineage" in refused.bodyAsText(), refused.bodyAsText())
+            val answered = other.lineageResponse("databaseId" to 999_999_999)
+            assertEquals(HttpStatusCode.OK, answered.status, answered.bodyAsText())
+        }
+    }
+
     // --- The overview ----------------------------------------------------------------------------------------------------------
 
     @Test

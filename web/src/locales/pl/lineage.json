@@ -192,7 +192,7 @@
     "clearFrom": "Wyczyść Skąd",
     "clearTo": "Wyczyść Dokąd",
     "swap": "Zamień Skąd z Dokąd",
-    "pickHint": "Oba pola szukają wśród tabel całego katalogu, które biorą udział w pochodzeniu. Wpisz co najmniej dwie litery nazwy samej kolumny, aby znaleźć także kolumny; wybranie kolumny przełącza listę na kolumny.",
+    "pickHint": "Oba pola szukają wśród tabel całego katalogu, które biorą udział w pochodzeniu. Wpisz co najmniej dwie litery nazwy samej kolumny, aby znaleźć także kolumny; wybranie kolumny przełącza listę na kolumny. Do kolumny, której nie ma wśród podpowiedzi, dojdziesz z jej strony przyciskiem „Dokąd trafiają dane” albo z otwartego wiersza na liście kolumn.",
     "columnAsTable": "Ścieżki tabel: zamiast {{name}} liczy się tu jej tabela. Przełącz na kolumny, aby iść za samą kolumną.",
     "tableAsColumns": "Ścieżki kolumn: zamiast {{name}} liczą się tu wszystkie jej kolumny.",
     "onlyFrom": "Tylko ścieżki z {{name}}",
