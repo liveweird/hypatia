@@ -265,7 +265,7 @@
     "noDecisions": "No decisions yet",
     "noDecisionsHint": "A result that somebody says does not need a classification is listed here with the reason, for as long as it would otherwise be to check. The decision can be taken back. A decision that no longer applies is under “No longer applies”.",
     "noDecisionMatches": "No decision matches these filters.",
-    "noSilent": "Every decision still applies",
+    "noSilent": "No decision that no longer applies",
     "noSilentHint": "A decision is listed here when it changes nothing any more: the result has the classification now, the result is no longer made from that source or only as an aggregate, a column is no longer in its database, or the source no longer has the classification. If that changes back, the decision applies again. Clear it when it is no longer needed.",
     "noSilentMatches": "No decision that no longer applies matches these filters.",
     "loadFailed": "The results could not be loaded",

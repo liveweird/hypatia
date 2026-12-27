@@ -209,7 +209,7 @@ export const LINEAGE_FIELDS = {
   colorClassification: { ...keyField("colorClassification", "colorClassification"), ownChangeOnly: true },
 };
 
-/** The list of results to check: one classification, the database of the result, and which of its two lists. */
+/** The list of results to check: one classification, the database of the result, and which of its lists. */
 export const CHECK_FIELDS = {
   // One key, as the API takes one. A filter of this list, unlike the same kind of value on the picture, which colours it.
   classification: {

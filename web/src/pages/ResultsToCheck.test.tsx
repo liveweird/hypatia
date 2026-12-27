@@ -774,7 +774,7 @@ describe("Results to check", () => {
     expect(dialog).not.toHaveTextContent("will be listed again");
     await user.click(within(dialog).getByRole("button", { name: "Clear the decision" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(await screen.findByText("Every decision still applies")).toBeInTheDocument();
+    expect(await screen.findByText("No decision that no longer applies")).toBeInTheDocument();
     await waitFor(() => expect(list()).toHaveFocus());
     expect(sent(fetchMock, "DELETE")).toEqual([["/api/v1/lineage/exemptions/7", null]]);
     expect(showSuccessToast).toHaveBeenCalledExactlyOnceWith("Decision cleared");
@@ -804,7 +804,7 @@ describe("Results to check", () => {
     ["?classification=gdpr", "No result to check matches these filters."],
     ["?state=EXEMPT", "No decisions yet"],
     ["?state=EXEMPT&databaseId=1", "No decision matches these filters."],
-    ["?state=SILENT", "Every decision still applies"],
+    ["?state=SILENT", "No decision that no longer applies"],
     ["?state=SILENT&databaseId=1", "No decision that no longer applies matches these filters."],
   ])("an empty list opened with %j says %j and why aggregated results are not listed", async (query, text) => {
     setup(server([], []));

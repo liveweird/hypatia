@@ -267,7 +267,7 @@
     "noDecisions": "Nie ma jeszcze żadnych decyzji",
     "noDecisionsHint": "Wynik, o którym ktoś zdecyduje, że nie potrzebuje klasyfikacji, trafia tutaj razem z powodem, dopóki bez tej decyzji byłby do sprawdzenia. Decyzję można cofnąć. Nieaktualne decyzje są w widoku „Decyzja nieaktualna”.",
     "noDecisionMatches": "Żadna decyzja nie pasuje do filtrów.",
-    "noSilent": "Wszystkie decyzje są aktualne",
+    "noSilent": "Brak nieaktualnych decyzji",
     "noSilentHint": "Decyzja trafia tutaj, gdy nic już nie zmienia: wynik ma już tę klasyfikację, wynik nie powstaje już z tego źródła albo powstaje z niego tylko jako agregacja, którejś z kolumn nie ma już w bazie danych albo źródło nie ma już tej klasyfikacji. Gdy to się zmieni, decyzja znów zacznie działać. Usuń ją, jeśli nie jest już potrzebna.",
     "noSilentMatches": "Żadna nieaktualna decyzja nie pasuje do filtrów.",
     "loadFailed": "Nie udało się wczytać wyników",
