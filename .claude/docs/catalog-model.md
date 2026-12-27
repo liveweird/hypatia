@@ -173,7 +173,8 @@ check when any pair of columns from the one table to the other is (a step that o
 pair decided about is not to check, and the paths do not say that it was decided. Only the steps of the listed paths are judged, over
 every link between their ends, after the paths are found and in a transaction of its own: with more than 20,000 findings (one for each
 classification and step, `MAX_LINEAGE_CHECKS`), or when the read fails or a statement takes more than 5 s, the paths are answered as
-they are, no step says anything and `checksLeftOut` says so. That is not "nothing to check".
+they are, no step says anything and `checksLeftOut` says so. That is not "nothing to check". The screen can narrow the listed paths
+to those with something to check (`web/CLAUDE.md`, "Paths"); the search knows nothing of that.
 
 The rule is said once, on the server, in SQL (`lineageCheckRule`, `catalog/LineageChecks.kt`); the screen draws the pairs that a read
 lists and decides nothing. The lineage read judges the links its answer holds, so a pair whose other links were cut by the bound of 5,000

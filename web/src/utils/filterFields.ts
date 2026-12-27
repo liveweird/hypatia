@@ -200,6 +200,8 @@ export const LINEAGE_FIELDS = {
   level: { ...viewChoiceField("level", null, ["TABLE", "COLUMN"], "TABLE"), explicit: false },
   fromId: idField("fromId", null, { filter: false }),
   toId: idField("toId", null, { filter: false }),
+  // The paths' own: only the listed paths with something to check. The browser's, never a parameter of the request; not remembered.
+  toCheckOnly: { ...viewFlagField("toCheckOnly", null), explicit: false },
   // What colours the picture. The browser's own: never a parameter of the request. Remembered when the person chooses it, not when
   // a filter change takes over a link; a copied link says it, also when there is no colouring.
   colorBy: { ...viewChoiceField("colorBy", "colorBy", COLOURINGS, "none"), ownChangeOnly: true },

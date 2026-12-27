@@ -7,7 +7,7 @@ import { Link as RouterLink } from "react-router-dom";
 import type { LineagePathLevel, LineagePaths } from "../api/lineage";
 import { LINEAGE_MAX_DEPTH } from "../utils/limits";
 import { placeOf } from "../utils/lineageGraph";
-import { endName, endPath, toPathRows, type PathEnd, type PathRow, type PathStepRow } from "../utils/lineagePaths";
+import { endName, endPath, toPathRows, withSomethingToCheck, type PathEnd, type PathRow, type PathStepRow } from "../utils/lineagePaths";
 import { lineagePictureLink, resultsToCheckLink } from "../utils/viewLinks";
 import DataTable from "./DataTable";
 import HintedBadge from "./HintedBadge";
@@ -250,9 +250,18 @@ const NONE_OPEN: ReadonlySet<string> = new Set<string>();
 
 /**
  * The paths of an answer, one row each; a row opens on its steps. Which rows are open goes with the answer: derived while
- * rendering, so that a button of an opened row is gone in the same render that brings the next answer.
+ * rendering, so that a button of an opened row is gone in the same render that brings the next answer. With `only`, the rows
+ * with something to check alone, under a line that says of how many, since what is left out must not read as all there is.
  */
-export default function LineagePathsTable({ answer, onNarrow }: { answer: LineagePaths; onNarrow: (ends: Ends) => void }) {
+export default function LineagePathsTable({
+  answer,
+  only,
+  onNarrow,
+}: {
+  answer: LineagePaths;
+  only: boolean;
+  onNarrow: (ends: Ends) => void;
+}) {
   const { t } = useTranslation();
   const rows = useMemo(() => toPathRows(answer), [answer]);
   const [opened, setOpened] = useState<{ answer: LineagePaths; keys: ReadonlySet<string> }>({ answer, keys: NONE_OPEN });
@@ -264,7 +273,18 @@ export default function LineagePathsTable({ answer, onNarrow }: { answer: Lineag
   };
   // With both ends chosen every way is a row of its own, told by what it goes through.
   const showWays = answer.fromId === null || answer.toId === null;
-  return (
+  const shown = only ? withSomethingToCheck(rows) : rows;
+  const listed = rows.length;
+  const narrowedTo = only && (
+    <Text size="sm" role="status">
+      {shown.length === 0
+        ? t("lineage.paths.onlyToCheckNone", { listed })
+        : t("lineage.paths.onlyToCheckCount", { shown: shown.length, listed })}
+      {answer.truncated && ` ${t("lineage.paths.onlyToCheckUnlisted")}`}
+    </Text>
+  );
+  if (only && shown.length === 0) return narrowedTo;
+  const table = (
     <Table.ScrollContainer minWidth={980}>
       <DataTable label={t("lineage.view.paths")}>
         <Table.Thead>
@@ -282,7 +302,7 @@ export default function LineagePathsTable({ answer, onNarrow }: { answer: Lineag
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {rows.map((row) => (
+          {shown.map((row) => (
             <Row
               key={row.key}
               row={row}
@@ -296,5 +316,11 @@ export default function LineagePathsTable({ answer, onNarrow }: { answer: Lineag
         </Table.Tbody>
       </DataTable>
     </Table.ScrollContainer>
+  );
+  return (
+    <>
+      {narrowedTo}
+      {table}
+    </>
   );
 }

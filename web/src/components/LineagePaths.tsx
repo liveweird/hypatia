@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { Alert, Box, Button, Group, SegmentedControl, Stack, Text } from "@mantine/core";
+import { Alert, Box, Button, Group, SegmentedControl, Stack, Switch, Text } from "@mantine/core";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconArrowsSplit2 } from "@tabler/icons-react";
 import type { ParseKeys } from "i18next";
@@ -203,11 +203,13 @@ function NoPaths({ answer, narrowed, onToTables }: { answer: Answer; narrowed: b
 function PathsAnswer({
   answer,
   narrowed,
+  toCheckOnly,
   onToTables,
   onNarrow,
 }: {
   answer: Answer;
   narrowed: boolean;
+  toCheckOnly: boolean;
   onToTables: () => void;
   onNarrow: (ends: { fromId?: number; toId?: number }) => void;
 }) {
@@ -237,10 +239,11 @@ function PathsAnswer({
           {t("lineage.paths.checksLeftOut")}
         </Alert>
       )}
+      {answer.checksLeftOut && toCheckOnly && <Text size="sm">{t("lineage.paths.onlyToCheckUnknown")}</Text>}
       <Text size="sm" style={WRAP}>
         {t(ABOUT[question], namesOf(answer))} {t(answer.level === "TABLE" ? "lineage.paths.about.tables" : "lineage.paths.about.columns")}
       </Text>
-      <LineagePathsTable answer={answer} onNarrow={onNarrow} />
+      <LineagePathsTable answer={answer} only={toCheckOnly && !answer.checksLeftOut} onNarrow={onNarrow} />
     </Stack>
   );
 }
@@ -254,6 +257,7 @@ export default function LineagePaths({
   level,
   fromId,
   toId,
+  toCheckOnly,
   controls,
   onChange,
 }: {
@@ -261,9 +265,11 @@ export default function LineagePaths({
   level: LineagePathLevel;
   fromId: number | null;
   toId: number | null;
+  /** Only the listed paths with something to check; the request is the same either way. */
+  toCheckOnly: boolean;
   /** The page's own: what stands above the view it shows, where the keyboard goes when what had it has left the page. */
   controls: RefObject<HTMLDivElement | null>;
-  onChange: (patch: { level?: LineagePathLevel; fromId?: number | null; toId?: number | null }) => void;
+  onChange: (patch: { level?: LineagePathLevel; fromId?: number | null; toId?: number | null; toCheckOnly?: boolean }) => void;
 }) {
   const { t } = useTranslation();
   const asked = fromId !== null || toId !== null;
@@ -324,7 +330,7 @@ export default function LineagePaths({
     content = (
       // The previous answer stays up while the next one loads: it is dimmed and announced as busy.
       <Box aria-busy={stale} style={{ opacity: stale ? 0.5 : 1 }}>
-        <PathsAnswer answer={paths.data} narrowed={narrowed} onToTables={() => changeAndKeep({ level: "TABLE" })} onNarrow={changeAndKeep} />
+        <PathsAnswer answer={paths.data} narrowed={narrowed} toCheckOnly={toCheckOnly} onToTables={() => changeAndKeep({ level: "TABLE" })} onNarrow={changeAndKeep} />
       </Box>
     );
   }
@@ -353,6 +359,12 @@ export default function LineagePaths({
           value={level}
           onChange={(value) => onChange({ level: LEVELS.find((l) => l === value) ?? "TABLE" })}
           data={LEVELS.map((l) => ({ value: l, label: t(LEVEL_LABEL[l]) }))}
+        />
+        <Switch
+          size="sm"
+          label={t("lineage.paths.onlyToCheck")}
+          checked={toCheckOnly}
+          onChange={(event) => onChange({ toCheckOnly: event.currentTarget.checked })}
         />
       </Group>
       {content}

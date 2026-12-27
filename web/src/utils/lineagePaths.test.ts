@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { link, ref } from "../test/assetFixtures";
 import { classificationRef } from "../test/databaseFixtures";
 import { lineageColumn, lineagePath, lineagePaths, lineagePathStep, lineageTable, shopLineagePaths } from "../test/lineageFixtures";
-import { endName, endOf, endPath, stepNotes, toPathRows } from "./lineagePaths";
+import { endName, endOf, endPath, stepNotes, toPathRows, withSomethingToCheck } from "./lineagePaths";
 
 const orders = lineageTable({ id: 1, name: "orders", columns: [lineageColumn({ id: 11, name: "total" })] });
 const report = lineageTable({ id: 2, name: "report", databaseId: 2, databaseName: "warehouse", schemaName: null, columns: [lineageColumn({ id: 21, name: "spent" })] });
@@ -102,6 +102,17 @@ describe("the rows of the list of paths", () => {
     expect(second.toCheck).toEqual([gdpr, pci]);
     expect(second.steps.map((step) => step.toCheck)).toEqual([[], [gdpr, pci]]);
     expect(toPathRows(shopLineagePaths())[0].toCheck).toEqual([]);
+  });
+
+  test("can be narrowed to those with something to check, in the order they were in", () => {
+    const shop = shopLineagePaths();
+    const rows = toPathRows({
+      ...shop,
+      classifications: [classificationRef()],
+      steps: shop.steps.map((step) => (step.fromId === 2 ? { ...step, toCheck: [1] } : step)),
+    });
+    expect(withSomethingToCheck(rows).map((row) => row.key)).toEqual(["2>3>4"]);
+    expect(withSomethingToCheck(toPathRows(shop))).toEqual([]);
   });
 
   test("leave out a path of which a node or a step is not in the answer", () => {

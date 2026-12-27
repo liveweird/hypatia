@@ -82,13 +82,16 @@ A classification of the journey's own is on `orders.customer_id`, which `order_t
 
 1. The administrator opens **Lineage** as **Paths**, narrowed to the seeded database.
    - *Expected*: a column "To check"; the path from `orders` names the classification, the one from `order_items` says nothing.
-2. They open the path from `orders`.
+2. They switch **Only with something to check** on, and off again.
+   - *Expected*: with it on, the address holds `toCheckOnly=true`, only the path from `orders` is listed, and a line says how many
+     of the listed paths have something to check; off, both paths are listed again.
+3. They open the path from `orders`.
    - *Expected*: the step `orders` to `order_totals` says "To check" with the classification; the other step does not.
-3. They press **All results to check for … in the catalog**.
+4. They press **All results to check for … in the catalog**.
    - *Expected*: the list of results to check narrowed to the classification, one row, `order_totals.customer_id`.
-4. They press **Mark it too** on the row and go back in the browser, without reloading.
+5. They press **Mark it too** on the row and go back in the browser, without reloading.
    - *Expected*: both paths name the classification: the column passes it on, and both go through the next step.
-5. They open the path from `orders` again.
+6. They open the path from `orders` again.
    - *Expected*: the second step is now the one to check, the first is not.
 
 ## Scenario: the picture is coloured by what happens to the data, by owner and by one classification, and names the results that lack it

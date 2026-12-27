@@ -210,7 +210,12 @@
       "COLUMN": "The second column is made from the first, which is marked {{name}}, and is not marked itself. Check whether it should be."
     },
     "checksLeftOutTitle": "Results to check are not shown",
-    "checksLeftOut": "There was too much to read, or reading it failed or took too long, so no path says what is to check. This does not mean that there is nothing. A shorter list, with a From or a To chosen, may be able to say it, and the page \"Results to check\" lists the results of the whole catalog."
+    "checksLeftOut": "There was too much to read, or reading it failed or took too long, so no path says what is to check. This does not mean that there is nothing. A shorter list, with a From or a To chosen, may be able to say it, and the page \"Results to check\" lists the results of the whole catalog.",
+    "onlyToCheck": "Only with something to check",
+    "onlyToCheckCount": "Paths with something to check: {{shown}} of the {{listed}} listed.",
+    "onlyToCheckUnlisted": "Paths that are not listed were not looked at. The page “Results to check” has every result.",
+    "onlyToCheckNone": "No listed path has anything to check (paths listed: {{listed}}).",
+    "onlyToCheckUnknown": "The list is not narrowed: it is not known what is to check."
   },
   "color": {
     "label": "Colouring",

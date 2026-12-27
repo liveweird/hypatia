@@ -89,6 +89,9 @@ function sharedNames(answer: LineagePaths, ends: ReadonlyMap<number, PathEnd>): 
 /** The classifications of these ids as the answer names them, in its order, which is the registry's. */
 const namedIn = (answer: LineagePaths, ids: ReadonlySet<number>) => answer.classifications.filter((entry) => ids.has(entry.id));
 
+/** Only the rows that have something to check. Of the rows given: what an answer does not list was not judged. */
+export const withSomethingToCheck = (rows: readonly PathRow[]): PathRow[] => rows.filter((row) => row.toCheck.length > 0);
+
 export function toPathRows(answer: LineagePaths): PathRow[] {
   const ends = endsOf(answer);
   const facts = new Map(answer.steps.map((step) => [`${step.fromId}>${step.toId}`, step]));
