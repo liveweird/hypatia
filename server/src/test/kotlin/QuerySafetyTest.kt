@@ -206,40 +206,43 @@ class QuerySafetyTest {
 
     // --- Time and numbers --------------------------------------------------------------------------------------------------------
 
-    /** Six columns of one type, each paired with every other: with hundreds of integer columns no plan can answer this in time. */
-    private val everythingWithEverything =
-        "MATCH (a:Column), (b:Column), (c:Column), (d:Column), (e:Column), (f:Column) " +
-            "WHERE a.typeName = b.typeName AND b.typeName = c.typeName AND c.typeName = d.typeName AND d.typeName = e.typeName " +
-            "AND e.typeName = f.typeName RETURN a, f"
-
-    private suspend fun ApplicationTestBuilder.populate(client: HttpClient) {
-        val created = client.addDatabase(uniqueDatabaseName("busy"))
-        val columns = (1..120).map { col("column_$it", "integer") }.toTypedArray()
+    /**
+     * Stores 360 columns of a type of their own and answers with a query that pairs six of them, each with every other: no plan can
+     * answer it in time. The type keeps the columns of other tests out: with a hundred thousand of them PostgreSQL joins in parallel
+     * and runs out of room (`53100`) on a small machine before it runs out of time.
+     */
+    private suspend fun ApplicationTestBuilder.everythingWithEverything(client: HttpClient): String {
+        val name = uniqueDatabaseName("busy")
+        val created = client.addDatabase(name)
+        val columns = (1..120).map { col("column_$it", name) }.toTypedArray()
         client.importSchemas(created.id, schema("s", *(1..3).map { tbl("wide_$it", *columns) }.toTypedArray()))
+        val nodes = listOf("a", "b", "c", "d", "e", "f")
+        val conditions = nodes.map { "$it.typeName = '$name'" } + nodes.zipWithNext { one, next -> "$one.typeName = $next.typeName" }
+        return "MATCH ${nodes.joinToString { "($it:Column)" }} WHERE ${conditions.joinToString(" AND ")} RETURN a, f"
     }
 
     @Test
     fun `a query that takes too long is stopped and answers a timeout, and the connection is fine afterwards`() = testApplication {
         usePostgresTestcontainer()
         val client = seededClient("safety-time", UserRole.ADMIN)
-        populate(client)
+        val query = everythingWithEverything(client)
         val started = System.nanoTime()
-        val problem = client.refusedQuery(everythingWithEverything)
+        val problem = client.refusedQuery(query)
         val seconds = (System.nanoTime() - started) / NANOS_PER_SECOND
         assertEquals(listOf(QueryCode.TIMEOUT.name), problem.diagnostics.map { it.code })
         assertEquals(null, problem.diagnostics.single().line)
         assertTrue(seconds in 4..30, "the budget is five seconds, it took $seconds")
         repeat(3) { assertTrue(client.queryPage("MATCH (c:Column) RETURN c LIMIT 1").items.size == 1) }
-        assertTrue(client.checkQuery(everythingWithEverything).valid, "a slow query is still a valid one")
+        assertTrue(client.checkQuery(query).valid, "a slow query is still a valid one")
     }
 
     @Test
     fun `more queries at once than the server allows get a 429, and the ones it took on still end in a timeout`() = testApplication {
         usePostgresTestcontainer()
         val client = seededClient("safety-many", UserRole.ADMIN)
-        populate(client)
+        val query = everythingWithEverything(client)
         val statuses = coroutineScope {
-            (1..8).map { async { client.runQuery(everythingWithEverything).status } }.awaitAll()
+            (1..8).map { async { client.runQuery(query).status } }.awaitAll()
         }
         assertTrue(statuses.any { it == HttpStatusCode.TooManyRequests }, "some are turned away: $statuses")
         assertTrue(statuses.any { it == HttpStatusCode.BadRequest }, "some run into their budget: $statuses")

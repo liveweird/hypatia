@@ -53,6 +53,10 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Operations
 
+- [new] **A heavy query can fill the disk of the database.** The five seconds are the only limit of a query. In a catalog of some hundred
+  thousand columns two extreme ones wrote 13 GB of temporary files in that time, and where there is less room the answer is a general
+  error (`53100`). Recommend a `temp_file_limit` for the role of Hypatia in compose and Kubernetes, and answer such a query like one that
+  took too long.
 - [new] **The list of results to check with millions of them.** One classification that reaches 2 million results takes 8 to 12 s to a page and is
   answered `400`.
 - [new] **A web test that fails now and then on a busy machine.** `SuggestionsAddress.test.tsx`, "an asset that the API does not know is left
