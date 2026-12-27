@@ -17,6 +17,22 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.25.1",
+    date: "2026-12-28",
+    en: `- **A very heavy query can no longer take all the disk space it wants.** In a large catalog, one extreme query could write several gigabytes of temporary files to the database's disk. Hypatia's database now stops such a query early.
+- **You are told what to do about it.** Instead of a general error, the Query page says that the query needs too much disk space and asks you to narrow it down. "Results to check" does the same. Ordinary queries work as before.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.
+- The limit comes with the Docker Compose and Kubernetes files of this version and works once the database has been restarted with them. If you run PostgreSQL yourself, set the limit there: the README says how.`,
+    pl: `- **Bardzo ciężkie zapytanie nie zajmie już dowolnie dużo miejsca na dysku.** W dużym katalogu jedno skrajne zapytanie mogło zapisać na dysku bazy danych kilka gigabajtów plików tymczasowych. Teraz baza danych Hypatii wcześnie przerywa takie zapytanie.
+- **Wiadomo, co z tym zrobić.** Zamiast ogólnego błędu strona „Zapytania” informuje, że zapytanie wymaga zbyt wiele miejsca na dysku, i prosi o jego zawężenie. Podobnie działa strona „Wyniki do sprawdzenia”. Zwykłe zapytania działają jak dotąd.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.
+- Limit jest zapisany w plikach Docker Compose i Kubernetes tej wersji i działa po ponownym uruchomieniu bazy danych z tymi plikami. Jeśli używasz własnego serwera PostgreSQL, ustaw limit na nim: README podaje, jak to zrobić.`,
+  },
+  {
     version: "0.25.0",
     date: "2026-12-27",
     en: `- **Choose which databases an API key sees.** Give an agent all databases or only the ones you pick. It is told nothing of the others: they are missing from its lists, searches, queries and counts. Of links that lead into them it only learns how many there are.

@@ -190,6 +190,12 @@ else echo "no old key found in the history: nothing started" >&2; fi; unset old
 (For a `./gradlew :server:run` that used the default key, the old key is in the history of `application.yaml` in git, before this change.)
 Everybody is signed out once, because the signing secret is new.
 
+### Upgrading to 0.25.1
+
+- PostgreSQL gets a `temp_file_limit` from `docker-compose.yaml` and `k8s/postgres-deployment.yaml`, so its container has to be recreated
+  from the new files (`docker compose up -d --build` does; the data stays in its volume). On a PostgreSQL of your own, set it once as a
+  superuser: `ALTER ROLE <role> SET temp_file_limit = '512MB'`. Without it everything works as before, unprotected.
+
 ### Upgrading to 0.25.0
 
 - **Take a backup first** (database and `DATA_ENCRYPTION_KEY`; [BACKUP-RESTORE.md](k8s/BACKUP-RESTORE.md)).
