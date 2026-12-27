@@ -50,12 +50,15 @@ shop as it is, one step, so that a result has no next one. The last adds a secon
 
 ## Scenario: the paths list says where data ends up, for a database and for one column, and shows a path in the picture
 
+A person has linked `orders.status` to `order_totals.items_total` with a note, beside the links that the database declares.
+
 1. The administrator opens **Lineage** narrowed to the seeded database and chooses **Paths**.
    - *Expected*: the address holds `view=paths`; two rows, from `order_items` and from `orders`, both to `customer_totals`
      in 2 steps, both staying in the seeded database.
 2. They open the row from `orders`.
    - *Expected*: two steps, `orders` to `order_totals` and `order_totals` to `customer_totals`, each saying what happens
-     and "From the database".
+     and "From the database". The first also says "Entered by a person" and shows the note under "Note (status to
+     items_total)", as text with its asterisks and tags; the second says nothing about notes.
 3. They press **Show in the picture**.
    - *Expected*: the picture with `orders` in focus; `order_totals` and `customer_totals` are drawn.
 4. They open the page of `order_items.quantity` and press **Where the data ends up**.

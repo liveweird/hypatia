@@ -4,7 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { useLocation } from "react-router-dom";
 import Lineage from "../pages/Lineage";
 import type { LineagePaths } from "../api/lineage";
-import { asset, column, page } from "../test/assetFixtures";
+import { asset, column, link, page, ref } from "../test/assetFixtures";
 import { classificationRef, database } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { lineageColumn, lineagePath, lineagePaths, lineagePathStep, lineageTable, shopLineage, shopLineagePaths } from "../test/lineageFixtures";
@@ -38,6 +38,7 @@ function setup(answer: LineagePaths = shopLineagePaths(), extra: MockRoute[] = [
     { match: "/api/v1/lineage/paths", respond: answering(answer) },
     { match: "/api/v1/lineage", respond: () => jsonResponse(200, shopLineage()) },
     { match: "/api/v1/databases", respond: () => jsonResponse(200, page([database({ id: 1, name: "shop" })])) },
+    { match: /\/api\/v1\/assets\/\d+\/links$/, respond: () => jsonResponse(200, { items: [], truncated: false }) },
     { match: /\/api\/v1\/assets\?.*kind=SCHEMA/, respond: () => jsonResponse(200, page([])) },
     { match: /\/api\/v1\/assets\?.*kind=COLUMN/, respond: () => jsonResponse(200, page(END_COLUMNS)) },
     { match: "/api/v1/assets", respond: () => jsonResponse(200, page(ENDS)) },
@@ -824,5 +825,140 @@ describe("the list of paths", () => {
       expect(screen.queryByRole("button", { name: "Only paths into shop.public.customer_totals" })).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Every way between these two" })).toBeInTheDocument();
     });
+  });
+});
+
+describe("the notes of an opened row of the list of paths", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  // orders (1) to order_totals (3) was linked by a person; order_totals to customer_totals (4) is declared by the database.
+  const linked = (overrides: Partial<LineagePaths> = {}) =>
+    shopLineagePaths({
+      steps: [lineagePathStep(1, 3, { provenances: ["DATABASE", "USER"] }), lineagePathStep(3, 4)],
+      paths: [lineagePath([1, 3, 4])],
+      ...overrides,
+    });
+  /** A link from column `from` of orders to column `to` of order_totals, stored as the server stores it: the result is its source. */
+  const derived = (id: number, from: string, to: string, note: string | null) =>
+    link({
+      id,
+      kind: "DERIVED_FROM",
+      source: ref({ id: 300 + id, name: to, tableId: 3 }),
+      target: ref({ id: 100 + id, name: from, tableId: 1 }),
+      note,
+    });
+  const linksOf = (id: number, respond: () => Response): MockRoute => ({ match: `/api/v1/assets/${id}/links`, respond });
+  const answered = (items: ReturnType<typeof link>[], truncated = false) => linksOf(3, () => jsonResponse(200, { items, truncated }));
+  /** The links that were asked for: those of an asset, or one link alone. */
+  const linkCalls = (fetchMock: Setup) =>
+    fetchMock.mock.calls.map(([url]) => new URL(String(url), "http://x").pathname).filter((path) => /\/links(\/|$)/.test(path));
+  const openRow = async (user: ReturnType<typeof userEvent.setup>) => {
+    await table();
+    await user.click(opener("orders", "customer_totals"));
+    return screen.getAllByRole("listitem");
+  };
+
+  test("are under the step that a person linked, as they were typed", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup(linked(), [answered([derived(1, "total", "items_total", "**x** <b>bold</b>")])]);
+    renderPage();
+    const steps = await openRow(user);
+    expect(await within(steps[0]).findByText("**x** <b>bold</b>")).toBeInTheDocument();
+    expect(within(steps[0]).getByText("Note (total to items_total)")).toBeInTheDocument();
+    expect(steps[0].querySelector("b, strong")).toBeNull();
+    // A note is no step of its own, and a step of the database says nothing about notes.
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(within(steps[1]).queryByText(/note/i)).not.toBeInTheDocument();
+    expect(linkCalls(fetchMock)).toEqual(["/api/v1/assets/3/links"]);
+  });
+
+  test("are asked for by the open row only, once, and not for a step of the database alone", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup(linked(), [answered([derived(1, "total", "items_total", "why")])]);
+    renderPage();
+    await table();
+    expect(linkCalls(fetchMock)).toEqual([]);
+    await openRow(user);
+    await screen.findByText("why");
+    await user.click(opener("orders", "customer_totals"));
+    await user.click(opener("orders", "customer_totals"));
+    expect(screen.getByText("why")).toBeInTheDocument();
+    expect(linkCalls(fetchMock)).toEqual(["/api/v1/assets/3/links"]);
+  });
+
+  test("of a path that only the database declares ask nothing", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup();
+    renderPage();
+    await openRow(user);
+    expect(linkCalls(fetchMock)).toEqual([]);
+    expect(screen.queryByText("No note.")).not.toBeInTheDocument();
+  });
+
+  test("say that there is none", async () => {
+    const user = userEvent.setup();
+    setup(linked(), [answered([derived(1, "total", "items_total", null)])]);
+    renderPage();
+    const steps = await openRow(user);
+    expect(await within(steps[0]).findByText("No note.")).toBeInTheDocument();
+  });
+
+  test("are five at most, and say how many more the picture has", async () => {
+    const user = userEvent.setup();
+    setup(linked(), [answered([1, 2, 3, 4, 5, 6, 7].map((n) => derived(n, `from_${n}`, `to_${n}`, `note ${n}`)))]);
+    renderPage();
+    const steps = await openRow(user);
+    expect(await within(steps[0]).findByText("note 5")).toBeInTheDocument();
+    expect(within(steps[0]).queryByText("note 6")).not.toBeInTheDocument();
+    expect(within(steps[0]).getByText("More notes, in the picture: 2")).toBeInTheDocument();
+  });
+
+  test("say that one may be missing where not every link was read, and not that there is none", async () => {
+    const user = userEvent.setup();
+    setup(linked(), [answered([], true)]);
+    renderPage();
+    const steps = await openRow(user);
+    expect(
+      await within(steps[0]).findByText(
+        "shop.public.order_totals has more links than are read at once, so a note may be missing here.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(steps[0]).queryByText("No note.")).not.toBeInTheDocument();
+  });
+
+  test("that cannot be read are said to be so, and the row keeps the rest", async () => {
+    const user = userEvent.setup();
+    setup(linked(), [linksOf(3, () => jsonResponse(500, {}))]);
+    renderPage();
+    const steps = await openRow(user);
+    expect(await within(steps[0]).findByText("The notes of this step could not be read.")).toBeInTheDocument();
+    expect(steps[0]).toHaveTextContent("shop.public.orders to shop.public.order_totals");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Show in the picture" })).toBeInTheDocument();
+  });
+
+  test("at the level of columns are those of the two columns, read from the result", async () => {
+    const user = userEvent.setup();
+    const answer = lineagePaths({
+      level: "COLUMN",
+      tables: [
+        lineageTable({ id: 1, name: "orders", columns: [lineageColumn({ id: 101, name: "total" })] }),
+        lineageTable({ id: 3, name: "order_totals", columns: [lineageColumn({ id: 301, name: "items_total" })] }),
+      ],
+      steps: [lineagePathStep(101, 301, { tableLinks: 0, columnLinks: 1, provenances: ["AGENT"] })],
+      paths: [lineagePath([101, 301])],
+    });
+    const fetchMock = setup(answer, [linksOf(301, () => jsonResponse(200, { items: [derived(1, "total", "items_total", "summed")], truncated: false }))]);
+    renderPage("/lineage?view=paths&level=COLUMN");
+    await table();
+    await user.click(opener("orders.total", "order_totals.items_total"));
+    expect(await screen.findByText("summed")).toBeInTheDocument();
+    expect(linkCalls(fetchMock)).toEqual(["/api/v1/assets/301/links"]);
   });
 });

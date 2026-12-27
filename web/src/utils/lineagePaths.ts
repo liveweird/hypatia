@@ -1,7 +1,7 @@
 // The rows of the list of paths, from an answer of `GET /api/v1/lineage/paths`: what every id of a path names, the facts of its
 // steps and what they add up to. Pure.
 
-import type { ClassificationRef, LinkTransformation } from "../api/assets";
+import type { ClassificationRef, Link, LinkTransformation } from "../api/assets";
 import type { LineageColumn, LineagePath, LineagePaths, LineagePathStep, LineageTable } from "../api/lineage";
 import { placeOf } from "./lineageGraph";
 
@@ -53,6 +53,24 @@ export const endOf = (answer: LineagePaths, id: number): PathEnd | undefined => 
 
 /** Every table and column of an answer, by its id, as sentences name it. */
 export const endPaths = (answer: LineagePaths): Array<[number, string]> => [...endsOf(answer).values()].map((end) => [end.id, endPath(end)]);
+
+/**
+ * The links with a note among [links] that are behind [step]: what is derived from what, both ends still there, between the two
+ * nodes of the step (at the level of tables, between any of their columns or the tables themselves). A link is stored against the
+ * flow: its `source` is the result and its `target` is where the data comes from.
+ */
+export function stepNotes(links: readonly Link[], step: { from: { id: number }; to: { id: number } }, tables: boolean): Array<Link & { note: string }> {
+  const node = (end: Link["source"]) => (tables ? (end.tableId ?? end.id) : end.id);
+  return links.filter(
+    (link): link is Link & { note: string } =>
+      link.kind === "DERIVED_FROM" &&
+      link.source.state === "ACTIVE" &&
+      link.target.state === "ACTIVE" &&
+      node(link.source) === step.to.id &&
+      node(link.target) === step.from.id &&
+      !!link.note?.trim(),
+  );
+}
 
 /** The names that more than one node of the answer's paths goes by (a table of one name in two schemas or databases). */
 function sharedNames(answer: LineagePaths, ends: ReadonlyMap<number, PathEnd>): ReadonlySet<string> {

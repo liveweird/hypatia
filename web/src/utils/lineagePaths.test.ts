@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
+import { link, ref } from "../test/assetFixtures";
 import { classificationRef } from "../test/databaseFixtures";
 import { lineageColumn, lineagePath, lineagePaths, lineagePathStep, lineageTable, shopLineagePaths } from "../test/lineageFixtures";
-import { endName, endOf, endPath, toPathRows } from "./lineagePaths";
+import { endName, endOf, endPath, stepNotes, toPathRows } from "./lineagePaths";
 
 const orders = lineageTable({ id: 1, name: "orders", columns: [lineageColumn({ id: 11, name: "total" })] });
 const report = lineageTable({ id: 2, name: "report", databaseId: 2, databaseName: "warehouse", schemaName: null, columns: [lineageColumn({ id: 21, name: "spent" })] });
@@ -107,5 +108,48 @@ describe("the rows of the list of paths", () => {
     const whole = shopLineagePaths();
     expect(toPathRows({ ...whole, steps: whole.steps.slice(1) }).map((row) => row.key)).toEqual(["2>3>4"]);
     expect(toPathRows({ ...whole, tables: whole.tables.filter((table) => table.id !== 2) }).map((row) => row.key)).toEqual(["1>3>4"]);
+  });
+});
+
+describe("the notes of a step", () => {
+  // Data flows from orders.total (11 of table 1) to report.spent (21 of table 2); the link is stored from the result.
+  const spent = ref({ id: 21, name: "spent", tableId: 2 });
+  const total = ref({ id: 11, name: "total", tableId: 1 });
+  const derived = (id: number, overrides: Parameters<typeof link>[0] = {}) =>
+    link({ id, kind: "DERIVED_FROM", source: spent, target: total, note: "why", ...overrides });
+  const columns = { from: { id: 11 }, to: { id: 21 } };
+  const tables = { from: { id: 1 }, to: { id: 2 } };
+  const ids = (links: ReturnType<typeof link>[], step: typeof columns, atTables: boolean) =>
+    stepNotes(links, step, atTables).map((entry) => entry.id);
+
+  test("are read against the direction the link is stored in", () => {
+    const backwards = derived(2, { source: total, target: spent });
+    expect(ids([derived(1), backwards], columns, false)).toEqual([1]);
+    expect(ids([derived(1), backwards], tables, true)).toEqual([1]);
+  });
+
+  test("at the level of tables are those of any columns of the two, and of the tables themselves", () => {
+    const whole = derived(2, {
+      source: ref({ id: 2, kind: "TABLE", name: "report", tableId: null }),
+      target: ref({ id: 1, kind: "TABLE", name: "orders", tableId: null }),
+    });
+    const other = derived(3, { source: ref({ id: 22, name: "other", tableId: 2 }), target: ref({ id: 12, name: "more", tableId: 1 }) });
+    expect(ids([derived(1), whole, other], tables, true)).toEqual([1, 2, 3]);
+    expect(ids([derived(1), whole, other], columns, false)).toEqual([1]);
+  });
+
+  test("leave out another kind, an end that is gone, a blank note and another pair", () => {
+    const left = [
+      derived(1, { kind: "REFERENCES" }),
+      derived(2, { source: { ...spent, state: "REMOVED" } }),
+      derived(3, { target: { ...total, state: "REMOVED" } }),
+      derived(4, { note: null }),
+      derived(5, { note: "  \n " }),
+      derived(6, { target: ref({ id: 31, name: "amount", tableId: 3 }) }),
+      derived(7, { source: ref({ id: 41, name: "sum", tableId: 4 }) }),
+    ];
+    expect(ids(left, columns, false)).toEqual([]);
+    expect(ids(left, tables, true)).toEqual([]);
+    expect(ids([...left, derived(8)], tables, true)).toEqual([8]);
   });
 });

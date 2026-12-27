@@ -155,6 +155,10 @@
     "stepFacts": "{{what}}. Kto tak twierdzi: {{who}}.",
     "stepLinks": "Powiązania kolumn: {{columns}}, samych tabel: {{tables}}.",
     "noColumns": "Żadne powiązanie nie mówi, o które kolumny chodzi.",
+    "note": "Notatka ({{from}} do {{to}})",
+    "notesMore": "Więcej notatek, na rysunku: {{count}}",
+    "notesPartial": "{{name}} ma więcej powiązań, niż wczytujemy naraz, więc może tu brakować notatki.",
+    "notesFailed": "Nie udało się wczytać notatek tego kroku.",
     "showInPicture": "Pokaż na rysunku",
     "about": {
       "everything": "Każdy punkt początkowy z każdym punktem końcowym, do którego docierają jego dane.",

@@ -12,6 +12,7 @@ import { lineagePictureLink, resultsToCheckLink } from "../utils/viewLinks";
 import DataTable from "./DataTable";
 import HintedBadge from "./HintedBadge";
 import MarkedName from "./MarkedName";
+import PathStepNotes from "./PathStepNotes";
 
 /** A header that says what its column means: a tooltip for the pointer and the keyboard, and its accessible description. */
 function HintedHeader({ label, hint }: { label: string; hint: string }) {
@@ -97,6 +98,7 @@ function Step({ step, level }: { step: PathStepRow; level: LineagePathLevel }) {
         </Text>
       )}
       {tables && step.facts.columnLinks === 0 && <Text size="xs">{t("lineage.paths.noColumns")}</Text>}
+      <PathStepNotes step={step} level={level} />
     </li>
   );
 }

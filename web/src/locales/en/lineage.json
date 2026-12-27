@@ -153,6 +153,10 @@
     "stepFacts": "{{what}}. Who says so: {{who}}.",
     "stepLinks": "Links between columns: {{columns}}, between the tables themselves: {{tables}}.",
     "noColumns": "No link says which columns.",
+    "note": "Note ({{from}} to {{to}})",
+    "notesMore": "More notes, in the picture: {{count}}",
+    "notesPartial": "{{name}} has more links than are read at once, so a note may be missing here.",
+    "notesFailed": "The notes of this step could not be read.",
     "showInPicture": "Show in the picture",
     "about": {
       "everything": "Every starting point with every end point its data reaches.",

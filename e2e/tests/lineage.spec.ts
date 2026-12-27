@@ -214,6 +214,15 @@ test("the paths list says where data ends up, for a database and for one column,
     const orders = await tableOf(request, shop, "orders");
     const last = await tableOf(request, shop, "customer_totals");
     const quantity = await columnOf(request, shop, "order_items", "quantity");
+    // A person's link with a note, beside those that the database declares: a link is stored from the result to its source.
+    const status = await columnOf(request, shop, "orders", "status");
+    const total = await columnOf(request, shop, "order_totals", "items_total");
+    const note = "Only **paid** orders are <b>summed</b>.";
+    const linked = await request.post("/api/v1/links", {
+      headers: bearer(shop.token),
+      data: { kind: "DERIVED_FROM", sourceId: total.id, targetId: status.id, note },
+    });
+    expect(linked.status(), "a person links the two columns").toBe(201);
     // The catalog is shared, so the list is only read narrowed to this database or with an end of it chosen.
     const place = `${shop.name}.${shop.schema}`;
     const list = page.getByRole("table", { name: "Paths" });
@@ -248,6 +257,11 @@ test("the paths list says where data ends up, for a database and for one column,
     await expect(steps.nth(1)).toContainText(`${place}.order_totals to ${place}.customer_totals`);
     await expect(steps.nth(1)).toContainText("Aggregated");
     await expect(steps.nth(1)).toContainText("From the database");
+    // The note is under the step it was written on, as typed; the step that only the database declares has nothing about notes.
+    await expect(steps.nth(0)).toContainText("Entered by a person");
+    await expect(steps.nth(0).getByText("Note (status to items_total)", { exact: true })).toBeVisible();
+    await expect(steps.nth(0).getByText(note, { exact: true })).toBeVisible();
+    await expect(steps.nth(1)).not.toContainText(/note/i);
 
     await page.getByRole("link", { name: "Show in the picture" }).click();
     await expect(page).toHaveURL((url) => url.searchParams.get("focusId") === String(orders.id) && !url.searchParams.has("view"));
