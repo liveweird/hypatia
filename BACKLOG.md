@@ -26,8 +26,7 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   that was pasted and is the one presented could do without the check of the name.
 - [new] **A CA bundle for the deployment**, ported from Flow's `CaBundle.kt`, for an authority that many connections share. Today it is the
   trust store of the JVM, or the certificate pasted into each connection.
-- [todo] **Who may approve.** Anybody who is signed in can; a right of its own would narrow it.
-- [todo] **Limits for keys**: which databases a key may see and change, and another scope without a new key.
+- [next] **Limits for keys**: which databases a key may see and change, and another scope without a new key.
 - [new] **Remove old decided suggestions** after a time. They all stay, because a rejected one must not come back.
 
 ## Finding things
