@@ -29,16 +29,16 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **A connection test beside the largest import.** A test of a server that floods it, while the largest database `SchemaLimits`
   allows is imported, takes the heap to 232 to 240 MiB, above the 216 MiB line, though the server survives (`security.md` "Heap
   layout"). Choose: a test takes its turn too, as imports do, or smaller limits.
-- [new] **Taking a decision back**: an agent withdraws its suggestion, a person reopens one that was rejected.
+- [next] **Taking a decision back**: an agent withdraws its suggestion, a person reopens one that was rejected.
 - [new] **Who may approve.** Anybody who is signed in can; a right of its own would narrow it.
 - [new] **Limits for keys**: which databases a key may see and change, and another scope without a new key.
 - [new] **Remove old decided suggestions** after a time. They all stay, because a rejected one must not come back.
 
 ## Finding things
 
-- [new] **Decisions that no longer apply** (the result is marked now, or the flow is gone): show them and clear them. They are in no list today.
-- [new] **Results to check, and decisions, on the page of a column.**
-- [new] **Only the paths with something to check**, as a filter of the Paths view.
+- [next] **Decisions that no longer apply** (the result is marked now, or the flow is gone): show them and clear them. They are in no list today.
+- [next] **Results to check, and decisions, on the page of a column.**
+- [next] **Only the paths with something to check**, as a filter of the Paths view.
 - [new] **Classifications on flows that name no columns.** They are not checked today, because nothing says which column went.
 - [new] **A path alone in the picture**: "Show in the picture" opens the tables of the path one by one, and not every table within its steps.
 - [new] **The notes of a path on a table with more than 1,000 links**: one may be missing there, and the screen says so. It needs a read of its own.
