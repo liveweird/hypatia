@@ -63,7 +63,7 @@ private const val HELD_MILLIS = 15_000L
 private val EXEMPTION_EVENTS = setOf(AssetEventType.EXEMPTION_ADDED, AssetEventType.EXEMPTION_REMOVED)
 
 /**
- * A person's decision that a result rightly lacks a classification of its source (`.claude/docs/catalog-model.md` "Results to check"):
+ * A person's decision that a result does not need a classification of its source (`.claude/docs/catalog-model.md` "Results to check"):
  * who may make it, what it is keyed on, what happens to it when the catalog changes, what it leaves in the history and the audit
  * trail, and the locks. Every lineage answer read here is also judged by the oracle of `LineageCheckTest`.
  */

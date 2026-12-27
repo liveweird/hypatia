@@ -85,7 +85,7 @@ data class LineageOwnership(val owner: OwnerRef, val tableIds: List<UInt>)
 @Serializable
 data class LineagePair(val fromId: UInt, val toId: UInt)
 
-/** A pair of columns whose result lacks a classification of its source and, as the decision [id] says, rightly so. */
+/** A pair of columns whose result lacks a classification of its source and, as the decision [id] says, does not need it. */
 @Serializable
 data class LineageExemptPair(val id: UInt, val fromId: UInt, val toId: UInt)
 

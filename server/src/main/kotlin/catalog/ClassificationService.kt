@@ -52,7 +52,7 @@ class ClassificationService(private val database: R2dbcDatabase) {
 
     /**
      * Deletes an unused classification. `409` while an asset carries it: deleting it would silently strip what people recorded. The
-     * decisions that a result rightly lacks it go with it, without a history line: no source carries it, so none of them says anything.
+     * decisions that a result does not need it go with it, without a history line: no source carries it, so none of them says anything.
      */
     suspend fun delete(id: UInt): Int = suspendTransaction(database) {
         SqlText("SELECT id FROM classifications WHERE id = ").bind(id).sql(" AND NOT marked_as_deleted FOR UPDATE")

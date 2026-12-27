@@ -16,7 +16,7 @@ import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /*
- * A person's decision that one result of a flow rightly lacks a classification that its source carries. It takes the pair of columns
+ * A person's decision that one result of a flow does not need a classification that its source carries. It takes the pair of columns
  * off the results to check for that classification and changes nothing else (`.claude/docs/catalog-model.md` "Results to check").
  */
 
@@ -26,7 +26,7 @@ val LineageExemptionServiceKey = AttributeKey<LineageExemptionService>("LineageE
 const val DECISION_APPLIES_PROBLEM_TYPE = "urn:hypatia:lineage-decision-applies"
 
 private const val DECISION_APPLIES = "This decision applies again"
-internal const val DUPLICATE_LINEAGE_EXEMPTION = "This result is already said to rightly lack this classification"
+internal const val DUPLICATE_LINEAGE_EXEMPTION = "This result is already said not to need this classification"
 internal const val NOTHING_TO_CHECK = "There is nothing to check here: this result is not to check for this classification"
 private const val NOT_TWO_COLUMNS = "The source and the result must be two different columns"
 private const val EXEMPTION_NOT_FOUND = "Exemption not found"
@@ -47,7 +47,7 @@ data class LineageExemptionResponse(
 )
 
 /**
- * The decisions that a result rightly lacks a classification. A decision is metadata of the result: it is written under the shared
+ * The decisions that a result does not need a classification. A decision is metadata of the result: it is written under the shared
  * lock on the result's database like every other write to an asset (`.claude/docs/persistence.md` "Locks and cooperating writers"),
  * in one transaction with the result's history line. It does not change the asset's revision, and an import never touches it. The
  * note stays on the row: no history line, audit event or log holds it.

@@ -87,7 +87,7 @@ data class AssetLineageChecks(val items: List<LineageCheck>, val truncated: Bool
 
 /**
  * One pair of columns that the rule finds for one classification, as the data flows from the source to the result: to check, or, when
- * [exemptionId] names a decision that the result rightly lacks it, settled by that.
+ * [exemptionId] names a decision that the result does not need it, settled by that.
  */
 internal data class CheckRow(val classificationId: UInt, val fromId: UInt, val toId: UInt, val exemptionId: UInt?)
 

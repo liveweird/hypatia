@@ -32,7 +32,7 @@ outer whitespace is written in double quotes (`catalog/AssetPath.kt`).
 | keys and indexes (`table_keys`) | links with provenance USER or AGENT |
 | links with provenance DATABASE | owner of a database, schema or table (people; an agent only suggests one, and a `trusted` key's `annotate_assets` sets it at once) |
 | references to entities of Toadie on a database, schema or table (people only: no agent tool sets or shows one; an agent's `run_query` may ask for them, read only) |
-| | that a result rightly lacks a classification of its source (people only: no agent tool sets or shows it; "Results to check") |
+| | that a result does not need a classification of its source (people only: no agent tool sets or shows it; "Results to check") |
 
 The database's comment (`db_comment`) and the description are separate on purpose: the first follows the database, the second survives it.
 

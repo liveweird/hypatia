@@ -366,7 +366,7 @@ class SuggestionSeparationTest {
                 )
                 assertEquals(3, annotated.int("suggested"))
                 assertEquals(listOf(a.id to b.id), toCheck(), "what waits on `a`, `b` and `c` takes nothing away, settles and asks nothing")
-                // And a person's decision that a result rightly lacks it is judged by the confirmed marks alone.
+                // And a person's decision that a result does not need it is judged by the confirmed marks alone.
                 suspend fun decide(from: UInt, to: UInt) =
                     admin.postJson("/api/v1/lineage/exemptions", LineageExemptionRequest(from, to, classification.id))
                 assertEquals(HttpStatusCode.Conflict, decide(c.id, d.id).status, "the mark that waits on `c` asks nothing")

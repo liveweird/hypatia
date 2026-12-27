@@ -58,7 +58,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   with 1,250 ids over 400,000 rows. The paths read avoids it; `LineageService.among` and others may pay the same.
 - [new] **The list of results to check with millions of them.** One classification that reaches 2 million results takes 8 to 12 s to a page and is
   answered `400`.
-- [next] **"Rightly lacks" in the server's words.** The contract, the docs and two server messages still say it; the screen says "does not need".
 - [new] **A web test that fails now and then on a busy machine.** `SuggestionsAddress.test.tsx`, "an asset that the API does not know is left
   out": failed in two of three full runs on 2026-12-27 (the chip was still there after a second), never alone.
 - [new] **Pin the memory of four lineage reads at the cap** in the heap tests: the figures behind the limit come from a temporary test.

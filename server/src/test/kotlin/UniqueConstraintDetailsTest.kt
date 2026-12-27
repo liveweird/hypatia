@@ -44,7 +44,7 @@ class UniqueConstraintDetailsTest {
 
     @Test
     fun `a second decision about one flow names the clash`() =
-        assertEquals("This result is already said to rightly lack this classification", detailFor("uq_lineage_exemptions_flow"))
+        assertEquals("This result is already said not to need this classification", detailFor("uq_lineage_exemptions_flow"))
 
     @Test
     fun `an existing mapping keeps its wording and an unmapped index falls back to the generic detail`() {

@@ -98,7 +98,7 @@ export interface paths {
         /**
          * Remove a database from the catalog
          * @description ADMIN only. Everything catalogued under it leaves the catalog with it, as do the links into it and the
-         *     decisions that one of its columns rightly lacks a classification. The database itself is not touched.
+         *     decisions that one of its columns does not need a classification. The database itself is not touched.
          *     `409` while an import of it is running.
          */
         delete: operations["deleteDatabase"];
@@ -632,7 +632,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a classification
-         * @description ADMIN only. `409` while any asset carries it. The decisions that a result rightly lacks it are deleted with it.
+         * @description ADMIN only. `409` while any asset carries it. The decisions that a result does not need it are deleted with it.
          */
         delete: operations["deleteClassification"];
         options?: never;
@@ -738,7 +738,7 @@ export interface paths {
          *     the most flows), at most 2000 flows between them and at most 5000 links with their facts (`linksTruncated`).
          *     Also who answers for each table (`owners`) and which classifications the tables and their listed columns
          *     carry (`classifications`), both as confirmed, each with the pairs of columns whose result lacks it:
-         *     those to check (`toCheck`) and those a person has said rightly lack it (`exempt`,
+         *     those to check (`toCheck`) and those a person has said do not need it (`exempt`,
          *     `POST /api/v1/lineage/exemptions`); at most 20,000 marks and 20,000 such pairs (`classificationsTruncated`).
          *     A note is not here: `GET /api/v1/links/{id}`.
          *     At most 4 of these answers are read at once, and 2 for one account; a request beyond that waits up to 5
@@ -834,7 +834,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Say that a result rightly lacks a classification of its source
+         * Say that a result does not need a classification of its source
          * @description Any authenticated user. For one flow between two columns and one classification: the pair leaves the results to check
          *     (`toCheck` of `GET /api/v1/lineage`) and is listed as `exempt` instead. Nothing else changes, and the classification is
          *     not put on anything. The decision is about this source, this result and this classification: another source of the same
@@ -862,7 +862,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get one decision that a result rightly lacks a classification
+         * Get one decision that a result does not need a classification
          * @description Any authenticated user. `404` also when one of its two columns has left the catalog with its database. A decision is
          *     readable while its flow says nothing (the result is marked, or the link or a column is gone).
          */
@@ -3029,7 +3029,7 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
-        /** @description A pair of columns whose result lacks a classification of its source and, as a person decided, rightly so. */
+        /** @description A pair of columns whose result lacks a classification of its source and, as a person decided, does not need it. */
         LineageExemptPair: {
             /**
              * Format: int32
@@ -3060,7 +3060,7 @@ export interface components {
             toId: number;
             /**
              * Format: int32
-             * @description The classification that the result rightly lacks.
+             * @description The classification that the result does not need.
              */
             classificationId: number;
             /** @description Why, in plain text. It describes the columns and never holds their data. Trimmed; blank is none. */
@@ -3087,7 +3087,7 @@ export interface components {
             columnIds: number[];
             /** @description The results to check: the pairs of columns among `links` whose source carries it and whose result does not, by `fromId` then `toId`, each once; without those in `exempt`. The rule is in `.claude/docs/catalog-model.md` "Results to check". */
             toCheck: components["schemas"]["LineagePair"][];
-            /** @description The pairs that would be in `toCheck` but for a decision that the result rightly lacks the classification, by `fromId` then `toId`, each once. */
+            /** @description The pairs that would be in `toCheck` but for a decision that the result does not need the classification, by `fromId` then `toId`, each once. */
             exempt: components["schemas"]["LineageExemptPair"][];
         };
         LineageResponse: {
@@ -3137,7 +3137,7 @@ export interface components {
             unstated: boolean;
             /** @description Where the links behind the step come from, each once, in the order of the enumeration. */
             provenances: components["schemas"]["LinkProvenance"][];
-            /** @description The classifications this step is to check for, each among `classifications` and in their order: a source column under it carries one and the result column does not, and no decision says it rightly lacks it. At `TABLE` level any pair of columns of the two tables is enough. Empty also when `checksLeftOut`. The rule is in `.claude/docs/catalog-model.md` "Results to check". */
+            /** @description The classifications this step is to check for, each among `classifications` and in their order: a source column under it carries one and the result column does not, and no decision says it does not need it. At `TABLE` level any pair of columns of the two tables is enough. Empty also when `checksLeftOut`. The rule is in `.claude/docs/catalog-model.md` "Results to check". */
             toCheck: number[];
         };
         LineagePath: {
