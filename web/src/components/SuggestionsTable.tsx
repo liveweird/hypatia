@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ActionIcon, Anchor, Checkbox, Group, Table, Text, Tooltip } from "@mantine/core";
+import { ActionIcon, Anchor, Button, Checkbox, Group, Table, Text, Tooltip } from "@mantine/core";
 import { IconChecklist, IconFilter } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import classes from "../theme.module.css";
@@ -78,7 +78,8 @@ export type SuggestionRowCommand = RowCommand | "force";
 /**
  * The list of suggestions. Sorted by place, the rows of one table sit in a group of their own under a header naming it; sorted by
  * time, every row says where it is, because neighbours have nothing to do with each other. What waits can be ticked (a row, a table,
- * the page) and decided on (buttons in the first cell, and keys while a row has the focus); what was decided is only shown.
+ * the page) and decided on (buttons in the first cell, and keys while a row has the focus); what was decided is only shown, except
+ * that a rejected one has a button to reopen it (`onReopen`).
  * `onOnlyTable` and `onOnlyKey` narrow the list from a row.
  */
 export default function SuggestionsTable({
@@ -96,6 +97,7 @@ export default function SuggestionsTable({
   stale,
   disclosure,
   onCommand,
+  onReopen,
   onOnlyTable,
   onOnlyKey,
 }: {
@@ -119,6 +121,8 @@ export default function SuggestionsTable({
   /** Whether the cut text of a row is open, and opening it. */
   disclosure: { isOpen: (row: Suggestion) => boolean; setOpen: (row: Suggestion, open: boolean) => void };
   onCommand: (command: SuggestionRowCommand, row: Suggestion, via: "key" | "button") => void;
+  /** Asks to make a rejected suggestion wait again; without it the rejected rows have no button. */
+  onReopen?: (row: Suggestion) => void;
   onOnlyTable: (table: AssetRef) => void;
   onOnlyKey: (key: { id: number; name: string }) => void;
 }) {
@@ -204,6 +208,20 @@ export default function SuggestionsTable({
             </Text>
           )}
           {waiting && <SuggestionRowActions suggestion={row} busy={busy} onCommand={(command) => onCommand(command, row, "button")} />}
+          {status === "REJECTED" && onReopen && (
+            <Group mt={6}>
+              <Button
+                size="compact-xs"
+                variant="default"
+                disabled={busy || stale}
+                data-reopen
+                aria-label={t("suggestions.row.reopen", { what: `${what}, ${qualifiedName(row)}` })}
+                onClick={() => onReopen(row)}
+              >
+                {t("suggestions.row.reopenShort")}
+              </Button>
+            </Group>
+          )}
         </Table.Th>
         <Table.Td role="cell" style={TOP}>
           <SuggestionChange suggestion={row} disclosure={disclose} />

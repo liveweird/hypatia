@@ -19,7 +19,7 @@
   },
   "statusHint": {
     "APPROVED": "A person approved this suggestion.",
-    "REJECTED": "A person rejected this suggestion. The agent is told why when it suggests the same again.",
+    "REJECTED": "A person rejected this suggestion. The agent is told why when it suggests the same again. A rejected suggestion can be reopened.",
     "OBSOLETE": "Closed without a decision, because its database was removed from the catalog."
   },
   "kind": {
@@ -47,7 +47,7 @@
     "OWNER_GONE": "This owner has been deleted, so the suggestion cannot be approved. Reject it.",
     "ALREADY_SO": "The catalog already says this. Approving only closes the suggestion and changes nothing.",
     "CHANGED_SINCE": "Somebody changed this after the agent made its suggestion, so the agent suggested it against something else. Look at what is there now.",
-    "REJECTED_BEFORE": "A person rejected this same suggestion before, from this key or another. It stays refused until a person approves it.",
+    "REJECTED_BEFORE": "A person rejected this same suggestion before, from this key or another. It stays refused until a person approves it or reopens the rejected one.",
     "RIVAL": "Another key suggests something different for the same thing. Whichever you approve, the other is judged on its own afterwards."
   },
   "change": {
@@ -151,7 +151,9 @@
     "edit": "Edit and approve…",
     "approveShort": "Approve",
     "forceShort": "Approve anyway…",
-    "rejectShort": "Reject"
+    "rejectShort": "Reject",
+    "reopenShort": "Reopen",
+    "reopen": "Reopen: {{what}}"
   },
   "bulk": {
     "region": "Decide on the selected suggestions",
@@ -303,6 +305,18 @@
       "gone": "This suggestion no longer exists."
     },
     "gone": "This suggestion no longer waits: somebody decided, replaced or closed it. Nothing was changed."
+  },
+  "reopen": {
+    "title": "Reopen this suggestion?",
+    "body": "It will wait for a decision again, as the agent made it. The rejection and its reason are not kept.",
+    "confirm": "Reopen",
+    "done": "Suggestion reopened",
+    "failedTitle": "The suggestion could not be reopened",
+    "error": {
+      "notRejected": "Somebody has reopened this suggestion already.",
+      "endGone": "The other end of this link is no longer in the catalog, so the suggestion cannot wait again.",
+      "factWaiting": "The same key has another suggestion waiting about the same thing. Decide that one first."
+    }
   },
   "keys": {
     "title": "Keyboard shortcuts",
