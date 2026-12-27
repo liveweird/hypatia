@@ -2978,6 +2978,11 @@ export interface components {
         LineageCheckState: "TO_CHECK" | "EXEMPT" | "SILENT";
         /**
          * @description Why a decision says nothing now, the first that holds: COLUMN_REMOVED (one of its two columns is no longer in its database), NO_FLOW (no `DERIVED_FROM` link in force between the two is left that is not an aggregation), RESULT_MARKED (the result carries the classification, itself or from above), SOURCE_UNMARKED (the source no longer carries it).
+         * @enum {string}
+         */
+        LineageSilence: "COLUMN_REMOVED" | "NO_FLOW" | "RESULT_MARKED" | "SOURCE_UNMARKED";
+        /**
+         * @description `LineageSilence`, or null.
          * @enum {string|null}
          */
         LineageSilenceOrNull: "COLUMN_REMOVED" | "NO_FLOW" | "RESULT_MARKED" | "SOURCE_UNMARKED" | null;

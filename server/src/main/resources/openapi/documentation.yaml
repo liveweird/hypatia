@@ -3951,10 +3951,14 @@ components:
       type: string
       description: 'TO_CHECK: the results to check. EXEMPT: those a person has said do not need the classification. SILENT: such decisions that say nothing now.'
       enum: [TO_CHECK, EXEMPT, SILENT]
+    LineageSilence:
+      type: string
+      description: 'Why a decision says nothing now, the first that holds: COLUMN_REMOVED (one of its two columns is no longer in its database), NO_FLOW (no `DERIVED_FROM` link in force between the two is left that is not an aggregation), RESULT_MARKED (the result carries the classification, itself or from above), SOURCE_UNMARKED (the source no longer carries it).'
+      enum: [COLUMN_REMOVED, NO_FLOW, RESULT_MARKED, SOURCE_UNMARKED]
     LineageSilenceOrNull:
       type: string
       nullable: true
-      description: 'Why a decision says nothing now, the first that holds: COLUMN_REMOVED (one of its two columns is no longer in its database), NO_FLOW (no `DERIVED_FROM` link in force between the two is left that is not an aggregation), RESULT_MARKED (the result carries the classification, itself or from above), SOURCE_UNMARKED (the source no longer carries it).'
+      description: '`LineageSilence`, or null.'
       enum: [COLUMN_REMOVED, NO_FLOW, RESULT_MARKED, SOURCE_UNMARKED, null]
     LineageCheck:
       type: object
