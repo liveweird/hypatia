@@ -17,6 +17,18 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.24.1",
+    date: "2026-12-27",
+    en: `- **Lineage and Graph open faster in large catalogs.** With hundreds of tables on the screen and very many links between them, opening them could take several seconds. It now takes about half that time or less. In a small catalog you will not notice a difference.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.`,
+    pl: `- **Pochodzenie i Graf otwierają się szybciej w dużych katalogach.** Gdy na ekranie były setki tabel i bardzo dużo powiązań między nimi, otwarcie mogło trwać kilka sekund. Teraz trwa mniej więcej połowę tego czasu albo krócej. W małym katalogu różnicy nie widać.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.`,
+  },
+  {
     version: "0.24.0",
     date: "2026-12-27",
     en: `- **You undo only the decision you saw.** While you had a rejected suggestion open, a colleague may have reopened it and rejected it again for another reason. "Reopen" no longer undoes that newer rejection: Hypatia tells you about it, so that you can look at it first.
