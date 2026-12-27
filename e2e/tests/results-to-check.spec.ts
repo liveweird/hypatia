@@ -310,7 +310,7 @@ test("a decision that no longer applies is listed with why and cleared", async (
     await expect(list).toBeFocused();
 
     await page.goto(`/assets/${totalsCustomer.id}`);
-    await expect(cardOf(page, "History")).toContainText(`Taken back: that it does not need ${className}`);
+    await expect(cardOf(page, "History")).toContainText(`Taken back: that it does not need ${key}`);
   } finally {
     await shop.cleanup();
     await withOwnApi(async (api, token) => {
