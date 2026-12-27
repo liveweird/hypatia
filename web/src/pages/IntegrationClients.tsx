@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import type { ParseKeys } from "i18next";
 import { Link as RouterLink, Navigate } from "react-router-dom";
 import {
   Alert,
@@ -7,14 +6,13 @@ import {
   Button,
   Group,
   Paper,
-  Select,
   Stack,
   Table,
   Text,
   TextInput,
 } from "@mantine/core";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { IconChecklist, IconKey, IconKeyOff, IconPlus } from "@tabler/icons-react";
+import { IconChecklist, IconKey, IconKeyOff, IconPencil, IconPlus } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import DataTable from "../components/DataTable";
 import {
@@ -28,16 +26,22 @@ import {
 import { ApiError, ownsCurrentSession, sessionBoundary } from "../api/http";
 import { isAdmin } from "../api/session";
 import { subscribeAuthLifecycle } from "../auth";
+import { useModalTarget } from "../hooks/useModalTarget";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
 import { suggestionsOfKeyLink } from "../utils/viewLinks";
 import ConfirmActionModal from "../components/ConfirmActionModal";
 import EmptyState from "../components/EmptyState";
+import KeyAccessFields from "../components/KeyAccessFields";
+import KeyAccessModal from "../components/KeyAccessModal";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
 import RevealablePassword from "../components/RevealablePassword";
 import TableLoadingRow from "../components/TableLoadingRow";
 import { charCountDescription } from "../utils/charCount";
+import { accessBody, accessSummary, NEW_KEY_ACCESS, SCOPE_BADGES } from "../utils/keyAccess";
+import { dropDeletedDatabases } from "../utils/keyAccessErrors";
 import { keyboardScroll } from "../utils/keyboardScroll";
+import { FORM_MAX_WIDTH } from "../utils/layout";
 import { INTEGRATION_CLIENT_NAME_MAX } from "../utils/limits";
 import { formatDateTime } from "../utils/relativeTime";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
@@ -45,19 +49,7 @@ import { showSuccessToast } from "../utils/toast";
 
 const SETTINGS_KEY = "integrationClients";
 
-/**
- * One label, hint and colour per stored scope, in the order of what they may do — literal keys (`unusedKeys.test.ts`), and a record
- * over the whole scope union so a further scope cannot compile without its own entry (a key of an unlisted scope must never read
- * as "Read"). Orange marks the key whose entries need no approval: a soft finding, as the colour vocabulary has it; the two that
- * change nothing or wait for a person are neutral gray (the label tells them apart).
- */
-const SCOPE_BADGES: Record<IntegrationScope, { label: ParseKeys; hint: ParseKeys; color: string }> = {
-  read: { label: "integration.scopeRead", hint: "integration.scopeReadHint", color: "gray" },
-  write: { label: "integration.scopeWrite", hint: "integration.scopeWriteHint", color: "gray" },
-  trusted: { label: "integration.scopeTrusted", hint: "integration.scopeTrustedHint", color: "orange" },
-};
-const SCOPES = Object.keys(SCOPE_BADGES) as IntegrationScope[];
-const COLUMN_COUNT = 6;
+const COLUMN_COUNT = 7;
 
 export default function IntegrationClients() {
   const { t, i18n } = useTranslation();
@@ -66,13 +58,15 @@ export default function IntegrationClients() {
   // is used for the page, the remembered page size and the reset of the page.
   const { page, setPage, pageSize, setPageSize } = usePagedSort<"id">("id", [], { key: SETTINGS_KEY, sortFields: ["id"] });
   const [name, setName] = useState("");
-  const [scope, setScope] = useState<IntegrationScope>("read");
+  const [access, setAccess] = useState(NEW_KEY_ACCESS);
   const [created, setCreated] = useState<IntegrationClientCreated | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<IntegrationClient | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
   const [revoking, setRevoking] = useState(false);
+  const editing = useModalTarget<IntegrationClient>();
+  const closeEditing = editing.close;
   const admin = isAdmin();
 
   useEffect(() => subscribeAuthLifecycle(() => {
@@ -80,14 +74,15 @@ export default function IntegrationClients() {
     // them. The shell may stay mounted across a cross-tab admin-to-admin replacement.
     setPage(1);
     setName("");
-    setScope("read");
+    setAccess(NEW_KEY_ACCESS);
     setCreated(null);
     setCreateError(null);
     setCreating(false);
     setRevokeTarget(null);
     setRevokeError(null);
     setRevoking(false);
-  }), [setPage]);
+    closeEditing();
+  }), [setPage, closeEditing]);
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ["integrationClients", page, pageSize],
@@ -108,22 +103,33 @@ export default function IntegrationClients() {
     setCreating(true);
     setCreateError(null);
     try {
-      const response = await createIntegrationClient(trimmedName, scope);
+      const response = await createIntegrationClient(trimmedName, accessBody(access));
       if (!ownsCurrentSession(owner)) return;
       // Show the only copy immediately. A slow or failed list refresh must never hide it.
       setCreated(response);
       setName("");
-      setScope("read");
+      setAccess(NEW_KEY_ACCESS);
       setCreating(false);
       // Ownership was checked immediately before this call. A response arriving after a
       // replacement session never invalidates that session's cache.
       void queryClient.invalidateQueries({ queryKey: ["integrationClients"] });
     } catch (err) {
       if (!ownsCurrentSession(owner)) return;
+      // A database chosen in the form may have been deleted meanwhile: it is taken off, and nothing is created by itself.
+      if (err instanceof ApiError && err.status === 400) {
+        const left = await dropDeletedDatabases(queryClient, access);
+        if (!ownsCurrentSession(owner)) return;
+        if (left !== access) {
+          setAccess(left);
+          setCreateError(t("integration.error.databaseDeleted"));
+          return;
+        }
+      }
       setCreateError(
         saveErrorMessage(err, t, {
           forbidden: "integration.error.permission",
-          invalid: "integration.error.invalidName",
+          // With databases chosen the refusal may be about them too, also where they could not be read again.
+          invalid: access.seesAll && access.changesAll ? "integration.error.invalidName" : "integration.error.invalidNameOrChoice",
           failedStatus: "integration.error.createFailedStatus",
           failed: "integration.error.createFailed",
         }),
@@ -184,7 +190,7 @@ export default function IntegrationClients() {
               if (nameValid && !creating) void addClient();
             }}
           >
-            <Group align="flex-end" gap="md" wrap="wrap">
+            <Stack gap="md" maw={FORM_MAX_WIDTH}>
               <TextInput
                 label={t("integration.name")}
                 value={name}
@@ -196,19 +202,20 @@ export default function IntegrationClients() {
                 description={charCountDescription(name.length, INTEGRATION_CLIENT_NAME_MAX)}
                 w={280}
               />
-              <Select
-                label={t("integration.scope")}
-                description={t(SCOPE_BADGES[scope].hint)}
-                data={SCOPES.map((value) => ({ value, label: t(SCOPE_BADGES[value].label) }))}
-                value={scope}
-                onChange={(value) => setScope((value as IntegrationScope | null) ?? "read")}
-                allowDeselect={false}
-                w={280}
+              <KeyAccessFields
+                value={access}
+                onChange={(value) => {
+                  setAccess(value);
+                  setCreateError(null);
+                }}
+                disabled={creating}
               />
-              <Button type="submit" leftSection={<IconPlus size={16} />} loading={creating} disabled={!nameValid}>
-                {t("integration.addClient")}
-              </Button>
-            </Group>
+              <Group>
+                <Button type="submit" leftSection={<IconPlus size={16} />} loading={creating} disabled={!nameValid}>
+                  {t("integration.addClient")}
+                </Button>
+              </Group>
+            </Stack>
           </form>
           {createError && <Alert color="red" variant="light">{createError}</Alert>}
         </Stack>
@@ -238,13 +245,15 @@ export default function IntegrationClients() {
         </Alert>
       )}
 
-      <Table.ScrollContainer minWidth={760} scrollAreaProps={keyboardScroll(t("integration.title"))}>
-        <DataTable label={t("integration.title")}>
+      <Table.ScrollContainer minWidth={960} scrollAreaProps={keyboardScroll(t("integration.title"))}>
+        {/* Seven columns and three buttons a row: narrower cells than elsewhere keep the Polish table inside a 1280 px window. */}
+        <DataTable label={t("integration.title")} horizontalSpacing={8}>
           <Table.Thead>
             <Table.Tr>
               <Table.Th>{t("integration.name")}</Table.Th>
               <Table.Th>{t("integration.column.status")}</Table.Th>
               <Table.Th>{t("integration.column.scope")}</Table.Th>
+              <Table.Th>{t("integration.column.databases")}</Table.Th>
               <Table.Th>{t("integration.column.createdBy")}</Table.Th>
               <Table.Th>{t("integration.column.lastUsed")}</Table.Th>
               <Table.Th aria-label={t("common.table.operations")} style={{ width: 1 }} />
@@ -264,6 +273,9 @@ export default function IntegrationClients() {
                   </Table.Td>
                   <Table.Td>
                     <ScopeBadge scope={client.scope} />
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="sm">{accessSummary(client, t)}</Text>
                   </Table.Td>
                   <Table.Td>
                     <Text size="sm">{client.createdByName}</Text>
@@ -289,6 +301,17 @@ export default function IntegrationClients() {
                       >
                         {t("integration.suggestions")}
                       </Button>
+                      {!client.revoked && (
+                        <Button
+                          size="compact-xs"
+                          variant="light"
+                          leftSection={<IconPencil size={14} />}
+                          aria-label={t("integration.editAria", { name: client.name })}
+                          onClick={() => editing.open(client)}
+                        >
+                          {t("common.action.edit")}
+                        </Button>
+                      )}
                       {!client.revoked && (
                         <Button
                           size="compact-xs"
@@ -325,6 +348,14 @@ export default function IntegrationClients() {
         pageSize={pageSize}
         onPageChange={setPage}
         onPageSizeChange={setPageSize}
+      />
+
+      <KeyAccessModal
+        opened={editing.opened}
+        opening={editing.opening}
+        client={editing.target}
+        onClose={editing.close}
+        onDead={(id) => setCreated((current) => (current?.client.id === id ? null : current))}
       />
 
       <ConfirmActionModal

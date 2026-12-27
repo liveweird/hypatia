@@ -47,6 +47,22 @@ export function listDatabases(params: {
   return jsonRequest(`/api/v1/databases?${buildQuery(params)}`);
 }
 
+export const ALL_DATABASES_KEY = ["databases", "all"] as const;
+const ALL_DATABASES_PAGE = 100;
+
+/**
+ * Every database, by name: for a picker that has to name each chosen one, however many there are. Reads all the pages; a database
+ * that moved between two of them meanwhile is listed once.
+ */
+export async function listAllDatabases(): Promise<Database[]> {
+  const all = new Map<number, Database>();
+  for (let page = 1; ; page += 1) {
+    const result = await listDatabases({ page, pageSize: ALL_DATABASES_PAGE, sort: "name" });
+    for (const database of result.items) all.set(database.id, database);
+    if (result.items.length === 0 || page * ALL_DATABASES_PAGE >= result.total) return [...all.values()];
+  }
+}
+
 export function getDatabase(id: number): Promise<Database> {
   return jsonRequest(`/api/v1/databases/${id}`);
 }

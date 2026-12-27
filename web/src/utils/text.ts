@@ -27,15 +27,18 @@ const matches = (item: ComboboxItem, query: string) => foldDiacritics(item.label
 // Drop-in replacement for Mantine's defaultOptionsFilter — the same label-contains-search
 // contract (grouped options included), but diacritics-insensitive on both sides so typing
 // "zolw" finds "Żółw". Wired app-wide as the Select/MultiSelect/TagsInput default in theme.ts.
-export const foldedOptionsFilter: OptionsFilter = ({ options, search }) => {
+// Like Mantine's it gives at most `limit` options, counted over all groups (no limit is Infinity).
+export const foldedOptionsFilter: OptionsFilter = ({ options, search, limit }) => {
   const query = foldDiacritics(search.trim());
-  return options
-    .map((option) =>
-      "group" in option
-        ? { ...option, items: option.items.filter((item) => matches(item, query)) }
-        : option,
-    )
-    .filter((option) =>
-      "group" in option ? option.items.length > 0 : matches(option as ComboboxItem, query),
-    );
+  let room = limit;
+  const take = (items: ComboboxItem[]) => {
+    const found = items.filter((item) => matches(item, query)).slice(0, room);
+    room -= found.length;
+    return found;
+  };
+  return options.flatMap<ReturnType<OptionsFilter>[number]>((option) => {
+    if (!("group" in option)) return take([option]);
+    const items = take(option.items);
+    return items.length > 0 ? [{ ...option, items }] : [];
+  });
 };

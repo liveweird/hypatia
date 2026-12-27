@@ -14,6 +14,10 @@ export type IntegrationClientCreated =
 type IntegrationClientCreateBody =
   paths["/api/v1/integration-clients"]["post"]["requestBody"]["content"]["application/json"];
 export type IntegrationScope = NonNullable<IntegrationClientCreateBody["scope"]>;
+type IntegrationClientAccessBody =
+  paths["/api/v1/integration-clients/{id}/access"]["put"]["requestBody"]["content"]["application/json"];
+/** What a key may do and reach: its scope, and the databases it sees and changes. */
+export type IntegrationClientAccess = Omit<IntegrationClientAccessBody, "revision">;
 
 export async function listIntegrationClients(page: number, pageSize: number): Promise<IntegrationClientPage> {
   const query = buildQuery({ page, pageSize });
@@ -25,13 +29,21 @@ export async function getIntegrationClient(id: number): Promise<IntegrationClien
   return jsonRequest<IntegrationClient>(`/api/v1/integration-clients/${id}`);
 }
 
-export async function createIntegrationClient(name: string, scope: IntegrationScope): Promise<IntegrationClientCreated> {
-  // The access fields are left to the server's defaults: a new key sees and changes everything.
-  const body: Pick<IntegrationClientCreateBody, "name" | "scope"> = { name, scope };
+export async function createIntegrationClient(name: string, access: IntegrationClientAccess): Promise<IntegrationClientCreated> {
+  const body: IntegrationClientCreateBody = { name, ...access };
   return jsonRequest<IntegrationClientCreated>("/api/v1/integration-clients", {
     method: "POST",
     body: JSON.stringify(body),
   });
+}
+
+/**
+ * Replaces the whole access of a live key; the key itself stays. `revision` is the `accessRevision` that was read: a stale one is a
+ * `409` of type `urn:hypatia:access-changed` and changes nothing.
+ */
+export async function setIntegrationClientAccess(id: number, access: IntegrationClientAccess, revision: number): Promise<void> {
+  const body: IntegrationClientAccessBody = { ...access, revision };
+  await voidRequest(`/api/v1/integration-clients/${id}/access`, { method: "PUT", body: JSON.stringify(body) });
 }
 
 export async function revokeIntegrationClient(id: number): Promise<void> {

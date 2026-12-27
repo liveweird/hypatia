@@ -34,6 +34,12 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+/** A key that reaches everything, as every key made without a choice does. */
+const EVERYTHING = { seesAll: true, seesDatabaseIds: [], changesAll: true, changesDatabaseIds: [], accessRevision: 0 };
+
+/** What the create form sends beside the name and the scope while nothing is chosen. */
+const ALL_DATABASES = { seesAll: true, seesDatabaseIds: [], changesAll: true, changesDatabaseIds: [] };
+
 const CLIENTS = [
   {
     id: 1,
@@ -43,6 +49,7 @@ const CLIENTS = [
     lastUsedAt: 1_700_000_100_000,
     revoked: false,
     scope: "read" as const,
+    ...EVERYTHING,
   },
   {
     id: 2,
@@ -53,6 +60,7 @@ const CLIENTS = [
     revoked: true,
     revokedAt: null,
     scope: "write" as const,
+    ...EVERYTHING,
   },
 ];
 
@@ -64,6 +72,7 @@ const CREATED = {
     createdByName: "Ada Admin",
     revoked: false,
     scope: "read" as const,
+    ...EVERYTHING,
   },
   apiKey: "hypatia_int_abcdefghij0123456789abcdefghij0123456789abc",
 };
@@ -223,7 +232,7 @@ describe("IntegrationClients page", () => {
     await user.click(screen.getByRole("button", { name: "Show password" }));
     expect(screen.getByText(CREATED.apiKey)).toBeInTheDocument();
     const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "POST");
-    expect(JSON.parse((post?.[1] as RequestInit).body as string)).toEqual({ name: "bi-export", scope: "read" });
+    expect(JSON.parse((post?.[1] as RequestInit).body as string)).toEqual({ name: "bi-export", scope: "read", ...ALL_DATABASES });
   });
 
   test("Enter in the name creates one client with the scope Read, and does nothing while the name is empty", async () => {
@@ -240,7 +249,7 @@ describe("IntegrationClients page", () => {
 
     expect(await screen.findByText("API key for “bi-export” — shown only once")).toBeInTheDocument();
     expect(posts()).toHaveLength(1);
-    expect(JSON.parse((posts()[0][1] as RequestInit).body as string)).toEqual({ name: "bi-export", scope: "read" });
+    expect(JSON.parse((posts()[0][1] as RequestInit).body as string)).toEqual({ name: "bi-export", scope: "read", ...ALL_DATABASES });
   });
 
   test.each([
@@ -259,7 +268,7 @@ describe("IntegrationClients page", () => {
 
     await screen.findByText("API key for “bi-export” — shown only once");
     const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "POST");
-    expect(JSON.parse((post?.[1] as RequestInit).body as string)).toEqual({ name: "bi-export", scope });
+    expect(JSON.parse((post?.[1] as RequestInit).body as string)).toEqual({ name: "bi-export", scope, ...ALL_DATABASES });
   });
 
   test("every stored scope has its own badge", async () => {

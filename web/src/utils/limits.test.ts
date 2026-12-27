@@ -22,6 +22,7 @@ import {
   SCAN_MAX_KEYS,
   SCAN_MAX_SECONDS,
   INTEGRATION_CLIENT_NAME_MAX,
+  KEY_DATABASES_MAX,
   LINEAGE_MAX_DEPTH,
   LINEAGE_MAX_OPENED,
   LINEAGE_MAX_PATHS,
@@ -109,6 +110,14 @@ const LIMITS: ReadonlyArray<readonly [name: string, web: number, contractPaths: 
   ["SCAN_MAX_KEYS", SCAN_MAX_KEYS, [field("DatabaseConnectionRequest", "scanMaxKeys", "maximum")]],
   ["SCAN_MAX_SECONDS", SCAN_MAX_SECONDS, [field("DatabaseConnectionRequest", "scanMaxSeconds", "maximum")]],
   ["INTEGRATION_CLIENT_NAME_MAX", INTEGRATION_CLIENT_NAME_MAX, [field("IntegrationClientRequest", "name")]],
+  [
+    "KEY_DATABASES_MAX",
+    KEY_DATABASES_MAX,
+    ["IntegrationClientRequest", "IntegrationClientAccessRequest"].flatMap((schema) => [
+      field(schema, "seesDatabaseIds", "maxItems"),
+      field(schema, "changesDatabaseIds", "maxItems"),
+    ]),
+  ],
   [
     "LINEAGE_MAX_DEPTH",
     LINEAGE_MAX_DEPTH,

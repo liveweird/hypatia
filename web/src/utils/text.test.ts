@@ -43,4 +43,15 @@ describe("foldedOptionsFilter", () => {
       { group: "Turtles", items: [options[0], options[1]] },
     ]);
   });
+
+  test("gives at most `limit` of what matches, counted over the groups, and all of it without a limit", () => {
+    const grouped = [
+      { group: "Turtles", items: [options[0], options[1]] },
+      { group: "Builders", items: [options[2]] },
+    ];
+    expect(foldedOptionsFilter({ options, search: "", limit: 2 })).toEqual([options[0], options[1]]);
+    expect(foldedOptionsFilter({ options: grouped, search: "", limit: 1 })).toEqual([{ group: "Turtles", items: [options[0]] }]);
+    expect(foldedOptionsFilter({ options: grouped, search: "", limit: 3 })).toEqual(grouped);
+    expect(foldedOptionsFilter({ options: grouped, search: "", limit: Infinity })).toEqual(grouped);
+  });
 });
