@@ -779,8 +779,9 @@ export interface paths {
          *     marks count). `state=EXEMPT` lists instead the pairs that a person has said rightly lack the classification
          *     (`exempt` there), with that decision. A decision about a pair that would not be to check now (the result is marked,
          *     the link is gone) is in neither list. Ordered by classification in the order of the registry, then by the path of the
-         *     result, then by the source; there is no `sort`. Two reads run at once; another is `429`. A read that takes more than
-         *     5 seconds is stopped with `400`: choose a classification or a database. No integration key reaches this.
+         *     result, then by the source; there is no `sort`. Two reads run at once; another is `429`. Each database query of a read
+         *     has 5 seconds, so a read can take longer than that in all; a query that takes longer stops the read with `400`, and a
+         *     classification or a database with fewer results may then be listed. No integration key reaches this.
          */
         get: operations["listLineageChecks"];
         put?: never;
@@ -2926,7 +2927,7 @@ export interface components {
              * @description Epoch milliseconds
              */
             exemptedAt: number | null;
-            /** @description Also null when the account is gone. */
+            /** @description Who decided, by name, also once that account is deleted; null in the list of what is to check. */
             exemptedByName: string | null;
         };
         LineageCheckPage: {
