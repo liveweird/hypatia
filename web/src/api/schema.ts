@@ -383,6 +383,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assets/{id}/lineage-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What this column is to check for, and what was decided about it
+         * @description Any authenticated user; no integration key reaches this. The column as a result: for each classification and source
+         *     column, whether it is to check (`exemptionId` null), a person has said that it does not need the classification
+         *     (`exemptionId`, with the decision), or such a decision says nothing now (`silentBecause`). The rule is that of
+         *     `GET /api/v1/lineage/checks`. Ordered by classification in the order of the registry, then by the path of the source.
+         *     At most 200 rows; `truncated` says that there are more. Empty for anything but a column. It is not one of the two
+         *     reads of the list that run at once.
+         */
+        get: operations["listAssetLineageChecks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/duplicate-candidates": {
         parameters: {
             query?: never;
@@ -2945,6 +2972,11 @@ export interface components {
             /** @description Why the decision says nothing now; null for a result to check and for a decision that applies. */
             silentBecause: components["schemas"]["LineageSilenceOrNull"];
         };
+        AssetLineageChecks: {
+            items: components["schemas"]["LineageCheck"][];
+            /** @description There are more rows than are listed. */
+            truncated: boolean;
+        };
         LineageCheckPage: {
             items: components["schemas"]["LineageCheck"][];
             page: number;
@@ -4719,6 +4751,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssetList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listAssetLineageChecks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rows */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetLineageChecks"];
                 };
             };
             400: components["responses"]["BadRequest"];

@@ -20,15 +20,20 @@ import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.LinkTransformation.AGGREGATED
 import ch.nokillswit.catalog.LinkTransformation.COPY
 import ch.nokillswit.catalog.LinkTransformation.TRANSFORMED
+import ch.nokillswit.catalog.MAX_ASSET_LINEAGE_CHECKS
 import ch.nokillswit.catalog.checkCountStatement
 import ch.nokillswit.catalog.checksOfLinksStatement
+import ch.nokillswit.catalog.checksOfResultStatement
 import ch.nokillswit.catalog.silentCountStatement
+import ch.nokillswit.catalog.silentPageStatement
 import ch.nokillswit.catalog.stepChecksStatement
 import ch.nokillswit.connectors.ColumnSource
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -476,9 +481,12 @@ class LineageCheckTest {
      * The plans of what [statements] makes of the catalog's database id, with sequential scans off and after [settings]. A catalog of
      * 20,000 links between columns is inserted, analyzed and ROLLED BACK in the same transaction, as `LineageTest` does for the walk.
      * The classification `lineage-check-plan` is on five columns and on one table, the first of the registry on many columns.
+     * [manyDecisions] also puts it on every second table and decides every flow from there: about 10,000 decisions of it, nearly
+     * all of which apply.
      */
     private suspend fun plansOverALargeCatalog(
         settings: List<String> = emptyList(),
+        manyDecisions: Boolean = false,
         statements: suspend (UInt) -> List<SqlText>,
     ): List<String> {
         val database = sharedDatabaseForTests()
@@ -486,6 +494,15 @@ class LineageCheckTest {
         // The columns of the tables `t1` to `t2001`, ten each, by the table's number and their own.
         val columns = "(SELECT c.id, c.table_id, c.position AS k, CAST(substr(t.name, 2) AS integer) AS n FROM assets c " +
             "JOIN assets t ON t.id = c.table_id WHERE c.kind = 'COLUMN' AND c.database_id = $databaseId)"
+        val planned = "(SELECT id FROM classifications WHERE key = 'lineage-check-plan')"
+        val decisions = listOf(
+            "INSERT INTO asset_classifications (asset_id, classification_id, added_by, added_at) " +
+                "SELECT t.id, $planned, (SELECT min(id) FROM users), 0 FROM assets t WHERE t.database_id = $databaseId " +
+                "AND t.kind = 'TABLE' AND CAST(substr(t.name, 2) AS integer) % 2 = 1 AND t.name <> 't7'",
+            "INSERT INTO lineage_exemptions (to_id, from_id, classification_id, created_by, created_at) " +
+                "SELECT l.source_id, l.target_id, $planned, (SELECT min(id) FROM users), 0 FROM asset_links l " +
+                "JOIN asset_classifications m ON m.asset_id = l.target_table_id AND m.classification_id = $planned",
+        )
         val catalog = listOf(
             "INSERT INTO databases (name, engine, schemas, created_by, created_at) " +
                 "SELECT 'lineage-check-plan-test', 'POSTGRESQL', '[]', min(id), 0 FROM users",
@@ -520,6 +537,7 @@ class LineageCheckTest {
                 "FROM assets a WHERE a.database_id = $databaseId AND ((a.kind = 'TABLE' AND a.name = 't7') OR " +
                 "(a.kind = 'COLUMN' AND a.position = 2 AND a.table_id IN (SELECT t.id FROM assets t WHERE t.database_id = " +
                 "$databaseId AND t.kind = 'TABLE' AND t.name IN ('t11', 't12', 't13', 't14', 't15'))))",
+        ) + (if (manyDecisions) decisions else emptyList()) + listOf(
             "ANALYZE asset_links",
             "ANALYZE asset_classifications",
             "ANALYZE lineage_exemptions",
@@ -563,6 +581,24 @@ class LineageCheckTest {
         assertFalse("Seq Scan on asset_classifications" in plan, plan)
         assertFalse("Seq Scan on lineage_exemptions" in plan, plan)
         assertEquals(4, plan.split("Anti Join").size - 1, "the four places a result may have it from are joined:\n$plan")
+    }
+
+    /** The page of a column reads this outside the permits of the list, so it has to start from the links of the column. */
+    @Test
+    fun `the rule over one column as a result reads its links by an index`() = testApplication {
+        usePostgresTestcontainer()
+        startApplication()
+
+        val plan = plansOverALargeCatalog { databaseId ->
+            val column = SqlText("SELECT l.source_id AS id FROM asset_links l JOIN assets a ON a.id = l.source_id ")
+                .sql("WHERE a.database_id = $databaseId ORDER BY l.id DESC LIMIT 1").rows { it.id("id") }.single()
+            listOf(checksOfResultStatement(column, MAX_ASSET_LINEAGE_CHECKS))
+        }.single()
+
+        assertContains(plan, "uq_asset_links_edge")
+        assertFalse("Seq Scan on asset_links" in plan, plan)
+        assertFalse("Seq Scan on asset_classifications" in plan, plan)
+        assertFalse("Seq Scan on lineage_exemptions" in plan, plan)
     }
 
     /**
@@ -614,19 +650,38 @@ class LineageCheckTest {
         }
     }
 
-    /** The silent list reads what the rule finds as decided once more, so its plan is held as the list's is. */
+    /**
+     * The silent list reads what the rule finds as decided once more, so its plans are held as the list's is; and with thousands
+     * of decisions that apply, each decision is looked up in a hashed set of that answer and never joined with it row by row.
+     */
     @Test
-    fun `the count of the silent decisions reads the links by an index and merges nothing`() = testApplication {
+    fun `the silent decisions are counted and paged by an index and a hashed set of the rule`() = testApplication {
         usePostgresTestcontainer()
         startApplication()
-        val plans = plansOverALargeCatalog(CHECK_PLAN_SETTINGS) { databaseId ->
+        val plans = plansOverALargeCatalog(CHECK_PLAN_SETTINGS, manyDecisions = true) { databaseId ->
             val marked = SqlText("SELECT id FROM classifications WHERE key = 'lineage-check-plan'").rows { it.id("id") }.single()
-            listOf(null, databaseId).map { silentCountStatement(marked, it) }
+            val decisions = SqlText("SELECT count(*) FROM lineage_exemptions WHERE classification_id = ").bind(marked).long()
+            assertTrue(decisions > 9_000, "$decisions decisions")
+            val silent = silentCountStatement(marked, null).long()
+            assertTrue(silent < decisions / 100, "nearly all apply: $silent of $decisions say nothing")
+            listOf(null, databaseId).flatMap {
+                listOf(silentCountStatement(marked, it), silentPageStatement(marked, it, PageRequest(1, 20, emptyList())))
+            }
         }
 
         for (plan in plans) {
             assertFalse("Seq Scan on asset_links" in plan, plan)
             assertFalse("Merge Join" in plan || "Merge Anti Join" in plan, plan)
+            assertHashed(plan, "CTE Scan on speaking")
         }
+    }
+
+    /** The node [node] of a text plan is all that a sub-plan reads, and that sub-plan is hashed: read once, not for every row. */
+    private fun assertHashed(plan: String, node: String) {
+        val lines = plan.lines()
+        val at = lines.indexOfFirst { node in it }
+        val above = lines.getOrNull(at - 1).orEmpty().trim()
+        assertTrue(above.startsWith("SubPlan "), "'$node' is under '$above':\n$plan")
+        assertContains(plan, "hashed SubPlan ${above.removePrefix("SubPlan ")})", message = "not hashed:\n$plan")
     }
 }

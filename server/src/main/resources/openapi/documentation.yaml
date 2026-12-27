@@ -550,6 +550,31 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/assets/{id}/lineage-checks:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [assets]
+      operationId: listAssetLineageChecks
+      summary: What this column is to check for, and what was decided about it
+      description: |
+        Any authenticated user; no integration key reaches this. The column as a result: for each classification and source
+        column, whether it is to check (`exemptionId` null), a person has said that it does not need the classification
+        (`exemptionId`, with the decision), or such a decision says nothing now (`silentBecause`). The rule is that of
+        `GET /api/v1/lineage/checks`. Ordered by classification in the order of the registry, then by the path of the source.
+        At most 200 rows; `truncated` says that there are more. Empty for anything but a column. It is not one of the two
+        reads of the list that run at once.
+      responses:
+        '200':
+          description: The rows
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssetLineageChecks' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/duplicate-candidates:
     get:
       tags: [assets]
@@ -3907,6 +3932,12 @@ components:
         exemptedAt: { type: integer, format: int64, nullable: true, description: Epoch milliseconds }
         exemptedByName: { type: string, nullable: true, description: 'Who decided, by name, also once that account is deleted; null in the list of what is to check.' }
         silentBecause: { allOf: [{ $ref: '#/components/schemas/LineageSilenceOrNull' }], description: 'Why the decision says nothing now; null for a result to check and for a decision that applies.' }
+    AssetLineageChecks:
+      type: object
+      required: [items, truncated]
+      properties:
+        items: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/LineageCheck' } }
+        truncated: { type: boolean, description: There are more rows than are listed. }
     LineageCheckPage:
       type: object
       required: [items, page, pageSize, total]

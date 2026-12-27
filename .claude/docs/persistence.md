@@ -187,7 +187,12 @@ A closed vocabulary without a CHECK can be overwritten past the application, wit
   filter that keeps them all does not help. No index was found to be missing: the time is in the rows themselves, all of which are
   judged, counted and sorted by the path of their result.
   The silent decisions (`state=SILENT`, `catalog/LineageSilentDecisions.kt`) read the rule over the decided pairs once more and then
-  the decisions, with the same settings, the same 5 s and the same two permits; no figure is claimed for it until it is measured.
+  the decisions, with the same settings, the same 5 s and the same two permits. Each decision is asked against a hashed set of what
+  the rule found, never joined with it: PostgreSQL expects one row of the rule, and by a nested loop a page of 19,990 decisions took
+  22 s. With the set, at 19,990 decisions over 30,000 column links, nearly all applying or all of them silent, the count and a page
+  took 65 to 113 ms, with a database filter and without. The set is hashed while PostgreSQL expects no more rows of it than fit in
+  `work_mem` times `hash_mem_multiplier` (262,144 at the defaults, which no deployment here changes), however many there are; were it
+  to expect more, it would read them again for every decision. No figure is claimed for millions of column links.
 - **The paths read** (`GET /api/v1/lineage/paths`, `catalog/LineagePaths.kt`) takes pairs from SQL and searches them in Kotlin, never in a
   recursive statement: one with a path array multiplies by ten per step on the dense shape (every path from one table: 6 steps 1,192,887
   rows in 4.0 s, 10 steps cancelled by the 30 s statement timeout), PostgreSQL 13 has no `CYCLE`, and SQL cannot say what it left out. The

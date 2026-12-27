@@ -299,6 +299,12 @@
     "candidatesTitle": "Możliwe duplikaty",
     "candidatesHint": "Kolumny gdzie indziej o tej samej nazwie i tym samym typie."
   },
+  "checks": {
+    "title": "Wynik do sprawdzenia",
+    "titleDecided": "Decyzje o tym wyniku",
+    "hint": "Klasyfikacje kolumn, z których powstaje ta kolumna: co jest do sprawdzenia i o czym ktoś już zdecydował.",
+    "truncated": "Widać tylko pierwsze {{max}}. Wszystkie są na stronie „Wyniki do sprawdzenia”."
+  },
   "history": {
     "title": "Historia",
     "empty": "Nic jeszcze nie zapisano.",

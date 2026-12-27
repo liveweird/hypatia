@@ -45,7 +45,7 @@ answers a uniform `401` without a bearer.
 | `POST`, `PUT`, `DELETE /api/v1/classifications[/{id}]` | ADMIN, guard before body and before id lookup |
 | `GET /api/v1/owners[/{id}]` | any user |
 | `POST`, `PUT`, `DELETE /api/v1/owners[/{id}]` | ADMIN, guard before body and before id lookup |
-| `GET /api/v1/assets`, `…/{id}`, `…/{id}/links`, `…/{id}/events`, `…/{id}/duplicate-candidates`, `GET /api/v1/duplicate-candidates` | any user |
+| `GET /api/v1/assets`, `…/{id}`, `…/{id}/links`, `…/{id}/events`, `…/{id}/duplicate-candidates`, `…/{id}/lineage-checks`, `GET /api/v1/duplicate-candidates` | any user |
 | `PUT …/assets/{id}/metadata`, `POST …/assets/metadata` (bulk) | any user: the descriptions, classifications and owner of an asset belong to everyone (the list of owners is the administrators'); each edit is a history event |
 | `GET`/`POST …/assets/{id}/toadie-references`, `GET`/`DELETE /api/v1/toadie-references/{id}`, `GET /api/v1/toadie`, `GET /api/v1/toadie-references?blueprint=&identifier=` (what is linked to one entity, for the page Toadie opens) | any user, as links: what people say about an asset and an entity of Toadie belongs to everyone, and deleting one is deleting what anybody may enter. There is no update. A reference on a column is `400`; nothing here calls Toadie |
 | `POST /api/v1/links`, `GET`/`PUT`/`DELETE …/links/{id}` | any user. A link imported from a database (`DATABASE` provenance) is `409` on change or delete: change it in the database and import again |

@@ -39,6 +39,7 @@ function setup({ subject = asset(), suggestions = [], links = [], events = [], e
     { match: `/api/v1/assets/${id}/links`, respond: () => jsonResponse(200, { items: links, truncated: false }) },
     { match: `/api/v1/assets/${id}/events`, respond: () => jsonResponse(200, page(events)) },
     { match: `/api/v1/assets/${id}/duplicate-candidates`, respond: { status: 200, body: { items: [] } } },
+    { match: `/api/v1/assets/${id}/lineage-checks`, respond: { status: 200, body: { items: [], truncated: false } } },
     { match: "/api/v1/assets", respond: () => jsonResponse(200, page([column({ name: "id", dataType: "bigint", inPrimaryKey: true })])) },
     { match: "/api/v1/classifications", respond: { status: 200, body: { items: [classification(), classification({ id: 2, key: "pci", name: "PCI DSS" })] } } },
     { match: "/api/v1/owners", respond: { status: 200, body: { items: OWNERS } } },
@@ -811,5 +812,26 @@ describe("Asset page", () => {
     expect(screen.getByRole("link", { name: "billing.public.customers" })).toHaveAttribute("href", "/assets/11");
     expect(screen.getByText(/Alice Admin via an agent/)).toBeInTheDocument();
     expect(screen.getByText("Gone from the database", { selector: ".mantine-Timeline-itemTitle" })).toBeInTheDocument();
+  });
+});
+
+describe("Asset page: the results to check of a column", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("what a column is to check for is read for a column, and not for a table", async () => {
+    const reads = (fetchMock: ReturnType<typeof setup>) => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/lineage-checks"));
+    const onTable = setup();
+    const first = renderPage();
+    expect(await screen.findByRole("table", { name: "Columns" })).toBeInTheDocument();
+    expect(reads(onTable)).toHaveLength(0);
+    first.unmount();
+    const onColumn = setup({ subject: column() });
+    renderPage(20);
+    await waitFor(() => expect(reads(onColumn)).toHaveLength(1));
   });
 });

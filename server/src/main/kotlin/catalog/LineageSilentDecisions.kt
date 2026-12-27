@@ -16,6 +16,10 @@ import ch.nokillswit.infra.paging.PageRequest
  * one of the lists `EXEMPT` and `SILENT`. A decision with an end that no read tells (it left the catalog with its database, or its
  * database or classification is damaged) is in neither. [select] is what is read of each: `e` is the decision, `c` its
  * classification and `a` its result, with `d`, `s` and `t` above it.
+ *
+ * What the rule found is asked for as a filter over a hashed set, `(e.id IN (...)) IS NOT TRUE`, as in [stepChecksStatement], never
+ * as a `NOT EXISTS`: PostgreSQL expects the rule to find one row, and made of the `NOT EXISTS` a nested loop that read all it found
+ * again for every decision (measured: 22 s for a page of 19,990 decisions, past the statement's 5 s).
  */
 private fun silentStatement(select: String, classificationId: UInt?, databaseId: UInt?): SqlText {
     val query = SqlText("WITH speaking AS MATERIALIZED (SELECT f.exemption_id FROM (")
@@ -25,7 +29,7 @@ private fun silentStatement(select: String, classificationId: UInt?, databaseId:
                 "JOIN assets src ON src.id = e.from_id JOIN classifications c ON c.id = e.classification_id " +
                 "WHERE a.state <> 'DELETED' AND src.state <> 'DELETED' AND ${inSoundDatabase("src")} " +
                 "AND NOT c.marked_as_deleted AND ${known<ClassificationCategory>("c.category")} " +
-                "AND NOT EXISTS (SELECT 1 FROM speaking k WHERE k.exemption_id = e.id)",
+                "AND (e.id IN (SELECT k.exemption_id FROM speaking k)) IS NOT TRUE",
         )
     classificationId?.let { query.sql(" AND e.classification_id = ").bind(it) }
     databaseId?.let { query.sql(" AND a.database_id = ").bind(it) }
@@ -41,6 +45,19 @@ internal fun silentPageStatement(classificationId: UInt?, databaseId: UInt?, pag
     silentStatement("e.from_id, e.to_id, e.id AS exemption_id, c.id, c.key, c.name, c.category, c.color", classificationId, databaseId)
         .sql(" ORDER BY c.position, LOWER(c.name), c.id, $BY_PATH, e.from_id")
         .page(paging)
+
+/**
+ * The decisions about the column [columnId] as a result that can be told, whether they apply or not, at most one past [limit]. Each
+ * is read with the columns of a row of the rule, so it names itself in `exemption_id`.
+ */
+internal fun decisionsOfResultStatement(columnId: UInt, limit: Int): SqlText =
+    SqlText(
+        "SELECT e.id AS exemption_id, e.from_id, e.to_id, e.classification_id FROM lineage_exemptions e " +
+            "JOIN assets src ON src.id = e.from_id JOIN classifications c ON c.id = e.classification_id WHERE e.to_id = ",
+    ).bind(columnId)
+        .sql(" AND src.state <> 'DELETED' AND ${inSoundDatabase("src")} ")
+        .sql("AND NOT c.marked_as_deleted AND ${known<ClassificationCategory>("c.category")} LIMIT ")
+        .bind(limit + 1L)
 
 /** What a decision covers: the data flows from the column [fromId] to the column [toId]. */
 internal data class DecidedFlow(val classificationId: UInt, val fromId: UInt, val toId: UInt)

@@ -56,3 +56,5 @@ export const LINEAGE_MAX_DEPTH = 10;
 export const LINEAGE_MAX_OPENED = 10;
 /** The most paths one answer of `GET /api/v1/lineage/paths` lists: `LineagePathsResponse.paths`. */
 export const LINEAGE_MAX_PATHS = 500;
+/** The most rows the card of a column is answered with of what it is to check for. */
+export const ASSET_LINEAGE_CHECKS_MAX = 200;

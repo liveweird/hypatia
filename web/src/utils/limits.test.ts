@@ -7,6 +7,7 @@ import { FILTER_TEXT_MAX_LENGTH } from "../hooks/useStoredState";
 import { PAGE_SIZE_OPTIONS } from "../hooks/usePagedSort";
 import {
   ASSET_CLASSIFICATIONS_MAX,
+  ASSET_LINEAGE_CHECKS_MAX,
   ASSET_DESCRIPTION_MAX,
   BULK_ASSET_LIMIT,
   CLASSIFICATION_DESCRIPTION_MAX,
@@ -119,6 +120,7 @@ const LIMITS: ReadonlyArray<readonly [name: string, web: number, contractPaths: 
     ["paths./api/v1/lineage.get.parameters.name=upstreamOfId.schema.maxItems", "paths./api/v1/lineage.get.parameters.name=downstreamOfId.schema.maxItems"],
   ],
   ["LINEAGE_MAX_PATHS", LINEAGE_MAX_PATHS, [field("LineagePathsResponse", "paths", "maxItems")]],
+  ["ASSET_LINEAGE_CHECKS_MAX", ASSET_LINEAGE_CHECKS_MAX, [field("AssetLineageChecks", "items", "maxItems")]],
   // A path of the most steps has one node more than it has steps.
   ["LINEAGE_MAX_DEPTH + 1", LINEAGE_MAX_DEPTH + 1, [field("LineagePath", "nodeIds", "maxItems")]],
 ];

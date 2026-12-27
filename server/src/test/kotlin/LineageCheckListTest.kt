@@ -468,6 +468,12 @@ class LineageCheckListTest {
             person.assertLists(first, shop.ofFirst.drop(1))
         }
         person.assertLists(first, shop.ofFirst)
+
+        // The rule finds no decision of a damaged classification, so only the silent list's own condition keeps it out of the total.
+        person.exempt(shop.b, shop.first.id("s.r1.y"), shop.one)
+        whileDamaged("classifications", "category", shop.one.id, "OTHER") {
+            person.assertLists("$first&state=SILENT", emptyList())
+        }
     }
 
     @Test
@@ -525,6 +531,32 @@ class LineageCheckListTest {
             }
         } finally {
             again.release()
+        }
+    }
+
+    @Test
+    fun `the read of one column is not one of the two, and runs beside them`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val person = person()
+        val column = admin.fixture("lcp", schema("s", table("a", "id"))).id("s.a.id")
+        val query = "classification=${admin.addClassification().key}"
+        val held = holdLocks("LOCK TABLE lineage_exemptions IN ACCESS EXCLUSIVE MODE")
+        try {
+            coroutineScope {
+                val reads = List(2) { async(Dispatchers.IO) { person.get("$CHECKS?$query") } }
+                awaitBlockedCount(held.pid, 2)
+                // Both places are taken. A read that is refused never waits at the lock: this one is admitted.
+                val ofColumn = async(Dispatchers.IO) { person.get("/api/v1/assets/$column/lineage-checks") }
+                awaitBlockedCount(held.pid, 3)
+
+                assertEquals(HttpStatusCode.TooManyRequests, person.get("$CHECKS?$query").status)
+
+                held.release()
+                for (read in reads.awaitAll() + ofColumn.await()) assertEquals(HttpStatusCode.OK, read.status, read.bodyAsText())
+            }
+        } finally {
+            held.release()
         }
     }
 

@@ -173,6 +173,15 @@ a damaged classification, or whose source left the catalog with its database. Th
 two reads run at once (`429`) and each statement has 5 s: past that the answer is a `400` that asks for a narrower question, which a
 catalog of millions of column links can reach (`persistence.md` has the figures).
 
+**On the page of a column** (`GET /api/v1/assets/{id}/lineage-checks`, any signed-in person and no key): the same rule for one column
+as a **result**, never for what it is a source of. A row is to check, decided (with its note, who and when) or a decision that says
+nothing now (`silentBecause`, as on the list); what the list leaves out is left out here too. Ordered by classification (the registry's
+order), then by the source's path; empty for anything but a column. At most 200 rows (`MAX_ASSET_LINEAGE_CHECKS`), the rule's kept
+before the silent ones, and `truncated` says that there are more; past the cap, which of them are kept is in no promised order. It takes
+neither of the list's two places and sets nothing for its transaction: it starts from the links and the decisions of one column, so a
+column's page is never refused for what others read (`LineageCheckTest` pins that the rule reads no table of the links, the marks or the
+decisions whole).
+
 **The paths** (`GET /api/v1/lineage/paths`) say it of their steps: `toCheck` of a step holds the classifications for which it is to
 check, and `classifications` of the answer names them, in the registry's order. A step of columns is a pair; a step of tables is to
 check when any pair of columns from the one table to the other is (a step that only a link between the tables is behind never is). A
