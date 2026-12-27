@@ -155,7 +155,7 @@ service account cannot have it (CHECK `ck_users_suggestion_mail_human`).
 
 Integration keys authenticate only `/integration/*`; a login JWT cannot, and a key cannot call `/api/v1`. A key has an immutable
 `read`, `write` or `trusted` scope, ranked in that order. A key whose scope ranks below what a tool needs gets the tool result `FORBIDDEN`
-(audited `integration.scope_denied`, with the tool and the scope it `needs`; all four write tools need `write`). A `write` key's entries through
+(audited `integration.scope_denied`, with the tool and the scope it `needs`; all five write tools need `write`). A `write` key's entries through
 `annotate_assets`, `add_links` and `remove_link` are suggestions that a person approves, a `trusted` key's apply at once; an agent never
 approves. A `write` key's `import_schema` applies at once and unreviewed but brings the structure and foreign keys only (comments and `derivedFrom` lineage are left out); a `trusted` key's brings those too, as an administrator's document over REST and an import over a connection do.
 Writes made through a key are attributed to the client's service account. Key management is ADMIN-only and works while the

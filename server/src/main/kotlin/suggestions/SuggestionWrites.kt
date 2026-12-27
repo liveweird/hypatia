@@ -237,7 +237,7 @@ private suspend fun requireKnownClassifications(wanted: List<Proposal>) {
 }
 
 /** One lock per key to the end of the transaction, so the cap is exact however many requests a key makes at once. */
-private suspend fun lockKey(clientId: UInt) {
+internal suspend fun lockKey(clientId: UInt) {
     SqlText("SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext('hypatia.suggestions'), CAST(").bind(clientId.toInt().toLong())
         .sql(" AS integer))").rows { it.int("locked") }
 }
@@ -305,7 +305,7 @@ private suspend fun readRejections(wanted: List<Proposal>): Map<Int, Rejection> 
         .sql("ORDER BY f.ord, s.decided_at DESC, s.id DESC")
         .rows { row -> row.int("ord") to Rejection(row.textOrNull("reason"), row.long("decided_at")) }.toMap()
 
-private suspend fun pendingCount(clientId: UInt): Int =
+internal suspend fun pendingCount(clientId: UInt): Int =
     SqlText("SELECT count(*) FROM suggestions WHERE status = 'PENDING' AND client_id = ").bind(clientId).long().toInt()
 
 private suspend fun readConfirmed(assetIds: Set<UInt>): Map<UInt, Confirmed> {

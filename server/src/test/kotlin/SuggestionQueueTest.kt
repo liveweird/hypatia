@@ -18,11 +18,13 @@ import ch.nokillswit.suggestions.SuggestedFact
 import ch.nokillswit.suggestions.SuggestedOrigin
 import ch.nokillswit.suggestions.SuggestedOriginNote
 import ch.nokillswit.suggestions.SuggestionAction
+import ch.nokillswit.suggestions.SuggestionApproveRequest
 import ch.nokillswit.suggestions.SuggestionKind
 import ch.nokillswit.suggestions.SuggestionService
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.client.request.delete
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.testing.ApplicationTestBuilder
@@ -679,6 +681,107 @@ class SuggestionQueueTest {
                             holder.release()
                         }
                         assertTrue(attempt.await().exceptionOrNull() is NotFoundException)
+                    }
+                    assertTrue(rows(key).isEmpty())
+                } finally {
+                    holder.release()
+                }
+            }
+        }
+    }
+
+    // --- taking a suggestion back: the locks, each held by the test and the withdrawal seen waiting behind it ------------
+
+    @Test
+    fun `a withdrawal waits for the key's lock, and leaves a row a person approved meanwhile`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val email = shop.column("customers.email")
+                TestSuggestions.service.suggest(key, SuggestedDescription(email, "Approved first"))
+                val id = rows(key).single().id
+                val holder = holdLocks("SELECT pg_advisory_xact_lock(hashtext('hypatia.suggestions'), ${key.clientId})")
+                try {
+                    coroutineScope {
+                        val withdrawal = async(Dispatchers.IO) { TestSuggestions.service.withdraw(key.clientId, listOf(id)) }
+                        try {
+                            awaitBlockedBy(holder.pid)
+                            // A decision takes no advisory lock, so it does not wait.
+                            val approval = withTimeout(15_000) {
+                                shop.admin.postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(listOf(id)))
+                            }
+                            assertEquals(HttpStatusCode.OK, approval.status, approval.bodyAsText())
+                        } finally {
+                            holder.release()
+                        }
+                        val done = withdrawal.await()
+                        assertEquals(0, done.withdrawn)
+                        assertEquals(listOf(id), done.notWaiting)
+                    }
+                    assertEquals("APPROVED", rows(key).single().status)
+                } finally {
+                    holder.release()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a withdrawal waits for the row, and leaves one that was rejected meanwhile, which stays refused`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val email = shop.column("customers.email")
+                TestSuggestions.service.suggest(key, SuggestedDescription(email, "Rejected first"))
+                val id = rows(key).single().id
+                val decider = TestUsers.seed(uniqueEmail("queue-decider"), "pw", role = UserRole.ADMIN)
+                val holder = holdLocks("SELECT id FROM suggestions WHERE id = $id FOR UPDATE")
+                try {
+                    coroutineScope {
+                        val withdrawal = async(Dispatchers.IO) { TestSuggestions.service.withdraw(key.clientId, listOf(id)) }
+                        try {
+                            awaitBlockedBy(holder.pid)
+                            withContext(Dispatchers.IO) {
+                                holder.connection.createStatement().use {
+                                    it.executeUpdate(
+                                        "UPDATE suggestions SET status = 'REJECTED', decided_at = 1, decided_by = $decider WHERE id = $id",
+                                    )
+                                }
+                                holder.connection.commit()
+                            }
+                        } finally {
+                            holder.release()
+                        }
+                        val done = withdrawal.await()
+                        assertEquals(0, done.withdrawn)
+                        assertEquals(listOf(id), done.notWaiting)
+                    }
+                    assertEquals("REJECTED", rows(key).single().status)
+                    val again = TestSuggestions.service.suggest(key, SuggestedDescription(email, "Rejected first"))
+                    assertEquals(0, again.suggested)
+                    assertEquals(1, again.refused.size)
+                } finally {
+                    holder.release()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a withdrawal waits for a database that is being imported or deleted`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val email = shop.column("customers.email")
+                TestSuggestions.service.suggest(key, SuggestedDescription(email, "Taken back later"))
+                val id = rows(key).single().id
+                val holder = holdLocks("SELECT id FROM databases WHERE id = ${shop.database.id} FOR UPDATE")
+                try {
+                    coroutineScope {
+                        val withdrawal = async(Dispatchers.IO) { TestSuggestions.service.withdraw(key.clientId, listOf(id)) }
+                        try {
+                            awaitBlockedBy(holder.pid)
+                        } finally {
+                            holder.release()
+                        }
+                        assertEquals(1, withdrawal.await().withdrawn)
                     }
                     assertTrue(rows(key).isEmpty())
                 } finally {
