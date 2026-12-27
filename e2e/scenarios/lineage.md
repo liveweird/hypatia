@@ -70,6 +70,22 @@ shop as it is, one step, so that a result has no next one. The last adds a secon
 8. They clear **From**.
    - *Expected*: two rows into `customer_totals`, from `orders` and from `order_items`.
 
+## Scenario: the paths say which of them lead to a result to check
+
+A classification of the journey's own is on `orders.customer_id`, which `order_totals.customer_id` is made from, which
+`customer_totals.customer_id` is made from in turn.
+
+1. The administrator opens **Lineage** as **Paths**, narrowed to the seeded database.
+   - *Expected*: a column "To check"; the path from `orders` names the classification, the one from `order_items` says nothing.
+2. They open the path from `orders`.
+   - *Expected*: the step `orders` to `order_totals` says "To check" with the classification; the other step does not.
+3. They press **All results to check for … in the catalog**.
+   - *Expected*: the list of results to check narrowed to the classification, one row, `order_totals.customer_id`.
+4. They press **Mark it too** on the row and go back in the browser, without reloading.
+   - *Expected*: both paths name the classification: the column passes it on, and both go through the next step.
+5. They open the path from `orders` again.
+   - *Expected*: the second step is now the one to check, the first is not.
+
 ## Scenario: the picture is coloured by what happens to the data, by owner and by one classification, and names the results that lack it
 
 An owner of its own is set on `orders`, and a classification of its own on `orders.customer_id` and `order_items.quantity`.

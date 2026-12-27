@@ -750,6 +750,10 @@ export interface paths {
          *     without `fromId` and `toId` lists nothing, and one with either stops after fewer steps; both are
          *     `truncated`. Not paged: the paths come out of a search, which has no total.
          *     At most two searches run at once; another is `429`.
+         *     Each step also says the classifications it is to check for (`toCheck`): those for which a pair of columns
+         *     under it is one that `GET /api/v1/lineage/checks` lists as `TO_CHECK`. Above 20,000 such findings (one for
+         *     each classification and step, at `COLUMN` level a step being a pair of columns), or when reading them fails
+         *     or takes too long, the paths are answered all the same, no step says anything and `checksLeftOut` is true.
          */
         get: operations["listLineagePaths"];
         put?: never;
@@ -3040,6 +3044,8 @@ export interface components {
             unstated: boolean;
             /** @description Where the links behind the step come from, each once, in the order of the enumeration. */
             provenances: components["schemas"]["LinkProvenance"][];
+            /** @description The classifications this step is to check for, each among `classifications` and in their order: a source column under it carries one and the result column does not, and no decision says it rightly lacks it. At `TABLE` level any pair of columns of the two tables is enough. Empty also when `checksLeftOut`. The rule is in `.claude/docs/catalog-model.md` "Results to check". */
+            toCheck: number[];
         };
         LineagePath: {
             /** @description From the source of the data to the result: tables at `TABLE` level, columns at `COLUMN` level, none twice. Each neighbouring pair is one of `steps`. */
@@ -3073,6 +3079,10 @@ export interface components {
             paths: components["schemas"]["LineagePath"][];
             /** @description Not every path is listed: more than 500 were found, or the search reached what it may read or do before it had them all. */
             truncated: boolean;
+            /** @description The classifications that some step is to check for, each once, in the order of the registry. */
+            classifications: components["schemas"]["ClassificationRef"][];
+            /** @description What is to check could not be told: there was more of it than is read, or reading it failed or took too long. No step says anything then, which does not say that there is nothing to check. */
+            checksLeftOut: boolean;
         };
         QueryRequest: {
             query: string;

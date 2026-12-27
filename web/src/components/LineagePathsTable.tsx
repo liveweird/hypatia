@@ -1,13 +1,14 @@
 import { useId, useMemo, useState } from "react";
 import { ActionIcon, Anchor, Badge, Button, Group, Stack, Table, Text, Tooltip } from "@mantine/core";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
+import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
-import type { LineagePaths } from "../api/lineage";
+import type { LineagePathLevel, LineagePaths } from "../api/lineage";
 import { LINEAGE_MAX_DEPTH } from "../utils/limits";
 import { placeOf } from "../utils/lineageGraph";
 import { endName, endPath, toPathRows, type PathEnd, type PathRow, type PathStepRow } from "../utils/lineagePaths";
-import { lineagePictureLink } from "../utils/viewLinks";
+import { lineagePictureLink, resultsToCheckLink } from "../utils/viewLinks";
 import DataTable from "./DataTable";
 import HintedBadge from "./HintedBadge";
 import MarkedName from "./MarkedName";
@@ -56,9 +57,16 @@ function EndCell({ end, more }: { end: PathEnd; more: "moreUp" | "moreDown" | nu
   );
 }
 
-/** One step: from what to what, what happens to the data, who says so, and at the level of tables which links are behind it. */
-function Step({ step, tables }: { step: PathStepRow; tables: boolean }) {
+/** What a step to check means, by what its two ends are. */
+const STEP_CHECK_HINT: Record<LineagePathLevel, ParseKeys> = {
+  TABLE: "lineage.paths.stepCheckHint.TABLE",
+  COLUMN: "lineage.paths.stepCheckHint.COLUMN",
+};
+
+/** One step: from what to what, what happens to the data, who says so, what is to check there, and at the level of tables which links are behind it. */
+function Step({ step, level }: { step: PathStepRow; level: LineagePathLevel }) {
   const { t } = useTranslation();
+  const tables = level === "TABLE";
   const what = [
     ...step.facts.transformations.map((value) => t(`catalog.transformation.${value}`)),
     ...(step.facts.unstated ? [t("assets.links.transformationNone")] : []),
@@ -70,6 +78,19 @@ function Step({ step, tables }: { step: PathStepRow; tables: boolean }) {
         {t("lineage.line.pair", { from: endPath(step.from), to: endPath(step.to) })}
       </Text>
       <Text size="xs">{t("lineage.paths.stepFacts", { what, who })}</Text>
+      {step.toCheck.length > 0 && (
+        <Group gap={4}>
+          {step.toCheck.map((entry) => (
+            <HintedBadge
+              key={entry.id}
+              tabStop={false}
+              color="orange"
+              label={t("lineage.paths.stepCheck", { name: entry.name })}
+              hint={t(STEP_CHECK_HINT[level], { name: entry.name })}
+            />
+          ))}
+        </Group>
+      )}
       {tables && (
         <Text size="xs" c="dimmed">
           {t("lineage.paths.stepLinks", { columns: step.facts.columnLinks, tables: step.facts.tableLinks })}
@@ -153,16 +174,47 @@ function Row({
           </Text>
         </Table.Td>
         {showWays && <Table.Td>{row.path.waysCut ? t("lineage.paths.waysAtLeast", { count: row.path.ways }) : row.path.ways}</Table.Td>}
+        <Table.Td>
+          {answer.checksLeftOut ? (
+            // In words: an empty cell means that nothing was found.
+            <Text size="sm" c="dimmed">
+              {t("lineage.paths.checkUnknown")}
+            </Text>
+          ) : (
+            <Group gap={4}>
+              {row.toCheck.map((entry) => (
+                <HintedBadge
+                  key={entry.id}
+                  tabStop={false}
+                  color="orange"
+                  label={entry.name}
+                  hint={t("lineage.paths.checkBadgeHint", { name: entry.name })}
+                />
+              ))}
+            </Group>
+          )}
+        </Table.Td>
       </Table.Tr>
       {open && (
         <Table.Tr id={detailsId}>
-          <Table.Td colSpan={7}>
+          <Table.Td colSpan={8}>
             <Stack gap="sm" align="flex-start">
               <Stack gap={6} component="ol" m={0} pl="lg">
                 {row.steps.map((step) => (
-                  <Step key={`${step.from.id}>${step.to.id}`} step={step} tables={answer.level === "TABLE"} />
+                  <Step key={`${step.from.id}>${step.to.id}`} step={step} level={answer.level} />
                 ))}
               </Stack>
+              {row.toCheck.map((entry) => (
+                <Anchor
+                  key={entry.id}
+                  component={RouterLink}
+                  to={resultsToCheckLink(entry.key)}
+                  size="xs"
+                  style={{ overflowWrap: "anywhere" }}
+                >
+                  {t("lineage.checks.wholeCatalog", { name: entry.name })}
+                </Anchor>
+              ))}
               <Group gap="xs">
                 <Button size="xs" variant="default" component={RouterLink} to={lineagePictureLink(row.nodes, onlyTo)}>
                   {t("lineage.paths.showInPicture")}
@@ -211,7 +263,7 @@ export default function LineagePathsTable({ answer, onNarrow }: { answer: Lineag
   // With both ends chosen every way is a row of its own, told by what it goes through.
   const showWays = answer.fromId === null || answer.toId === null;
   return (
-    <Table.ScrollContainer minWidth={900}>
+    <Table.ScrollContainer minWidth={1040}>
       <DataTable label={t("lineage.view.paths")}>
         <Table.Thead>
           <Table.Tr>
@@ -224,6 +276,7 @@ export default function LineagePathsTable({ answer, onNarrow }: { answer: Lineag
             <Table.Th>{t("assets.links.transformation")}</Table.Th>
             <Table.Th>{t("lineage.paths.databases")}</Table.Th>
             {showWays && <HintedHeader label={t("lineage.paths.ways")} hint={t("lineage.paths.waysHint", { max: LINEAGE_MAX_DEPTH })} />}
+            <HintedHeader label={t("lineage.paths.check")} hint={t("lineage.paths.checkHint")} />
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>

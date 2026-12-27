@@ -5,7 +5,7 @@ import { useLocation } from "react-router-dom";
 import Lineage from "../pages/Lineage";
 import type { LineagePaths } from "../api/lineage";
 import { asset, page } from "../test/assetFixtures";
-import { database } from "../test/databaseFixtures";
+import { classificationRef, database } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { lineageColumn, lineagePath, lineagePaths, lineagePathStep, lineageTable, shopLineage, shopLineagePaths } from "../test/lineageFixtures";
 import { renderWithProviders } from "../test/render";
@@ -116,7 +116,7 @@ describe("the list of paths", () => {
     renderPage();
     const list = await table();
     const headers = within(list).getAllByRole("columnheader").map((header) => header.firstChild?.textContent);
-    expect(headers).toEqual(["From", "To", "Steps", "What happens to the data", "Databases", "Ways"]);
+    expect(headers).toEqual(["From", "To", "Steps", "What happens to the data", "Databases", "Ways", "To check"]);
     const cells = within(row("orders", "customer_totals")).getAllByRole("cell");
     expect(within(cells[1]).getByRole("link", { name: "orders" })).toHaveAttribute("href", "/assets/1");
     expect(cells[1]).toHaveTextContent("shop.public");
@@ -153,6 +153,97 @@ describe("the list of paths", () => {
     expect(found).toHaveTextContent("(This is not where the data starts.");
     expect(within(found).getByText("goes on")).toBeInTheDocument();
     expect(found).toHaveTextContent("more than 10 steps away");
+  });
+
+  const gdpr = classificationRef();
+  const pci = classificationRef({ id: 2, key: "pci", name: "PCI DSS" });
+  /** The step from `order_items` to check for one, and the one both paths end with for two. */
+  const flagged = () => {
+    const shop = shopLineagePaths();
+    return shopLineagePaths({
+      classifications: [gdpr, pci],
+      steps: shop.steps.map((step) => {
+        if (step.fromId === 2) return { ...step, toCheck: [2] };
+        return step.fromId === 3 ? { ...step, toCheck: [1] } : step;
+      }),
+    });
+  };
+  const checkCell = (start: string) => within(row(start, "customer_totals")).getAllByRole("cell").at(-1)!;
+
+  test("a path says in words what it is to check for, from any of its steps, in the order of the registry", async () => {
+    setup(flagged());
+    renderPage();
+    await table();
+    expect(screen.getByText("To check")).toHaveAccessibleDescription(
+      /^A classification here means that at one of the steps of the path a column is made from a column marked with it/,
+    );
+    expect(screen.getByText("To check")).toHaveAttribute("tabindex", "0");
+    const both = checkCell("order_items");
+    expect(within(both).getAllByText(/^(GDPR|PCI DSS)$/).map((badge) => badge.textContent)).toEqual(["GDPR", "PCI DSS"]);
+    // The badge repeats by row, so it is no tab stop, and what it means is text after it.
+    expect(both).toHaveTextContent("(To check: a column on this path is made from one marked GDPR and is not marked itself.");
+    expect(both.querySelector("[tabindex]")).toBeNull();
+    const one = checkCell("orders");
+    expect(within(one).getByText("GDPR")).toBeInTheDocument();
+    expect(within(one).queryByText("PCI DSS")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("the opened row says which step is to check, and leads to the list of each classification", async () => {
+    const user = userEvent.setup();
+    setup(flagged());
+    renderPage();
+    await table();
+    await user.click(opener("orders", "customer_totals"));
+    const [first, second] = screen.getAllByRole("listitem");
+    expect(first).not.toHaveTextContent("To check");
+    expect(within(second).getByText("To check: GDPR")).toBeInTheDocument();
+    expect(second).toHaveTextContent("A column of the second table is made from a column of the first that is marked GDPR");
+    expect(screen.getByRole("link", { name: "All results to check for GDPR in the catalog" })).toHaveAttribute(
+      "href",
+      "/results-to-check?classification=gdpr",
+    );
+    expect(screen.queryByRole("link", { name: /results to check for PCI DSS/ })).not.toBeInTheDocument();
+  });
+
+  test("at the level of columns a step to check speaks of its two columns", async () => {
+    const user = userEvent.setup();
+    setup(
+      lineagePaths({
+        tables: [
+          lineageTable({ id: 1, name: "orders", columns: [lineageColumn({ id: 11, name: "email" })] }),
+          lineageTable({ id: 3, name: "report", columns: [lineageColumn({ id: 31, name: "city" })] }),
+        ],
+        classifications: [gdpr],
+        steps: [lineagePathStep(11, 31, { tableLinks: 0, columnLinks: 1, toCheck: [1] })],
+        paths: [lineagePath([11, 31])],
+      }),
+    );
+    renderPage("/lineage?view=paths&level=COLUMN");
+    await table();
+    await user.click(opener("orders.email", "report.city"));
+    expect(screen.getByRole("listitem")).toHaveTextContent("The second column is made from the first, which is marked GDPR");
+  });
+
+  test("a path with nothing found says nothing, and offers no list", async () => {
+    const user = userEvent.setup();
+    setup();
+    renderPage();
+    await table();
+    expect(checkCell("orders")).toHaveTextContent(/^$/);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await user.click(opener("orders", "customer_totals"));
+    expect(screen.queryByRole("link", { name: /results to check/ })).not.toBeInTheDocument();
+  });
+
+  test("an answer that could not tell what is to check says so, and no path reads as having nothing", async () => {
+    setup(shopLineagePaths({ checksLeftOut: true }));
+    renderPage();
+    await table();
+    expect(screen.getByRole("alert")).toHaveTextContent("Results to check are not shown");
+    expect(screen.getByRole("alert")).toHaveTextContent("This does not mean that there is nothing.");
+    expect(checkCell("orders")).toHaveTextContent("Not known");
+    expect(checkCell("order_items")).toHaveTextContent("Not known");
   });
 
   test("the column of ways says what it counts, to the keyboard too", async () => {

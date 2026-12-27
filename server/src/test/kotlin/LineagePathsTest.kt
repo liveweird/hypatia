@@ -129,7 +129,10 @@ class LineagePathsTest {
         assertTrue(toEmails.unstated)
 
         val nothing = client.paths("databaseId" to 999_999_999)
-        assertEquals(LineagePathsResponse(LineagePathLevel.TABLE, null, null, emptyList(), emptyList(), emptyList(), false), nothing)
+        val empty = LineagePathsResponse(
+            LineagePathLevel.TABLE, null, null, emptyList(), emptyList(), emptyList(), false, emptyList(), checksLeftOut = false,
+        )
+        assertEquals(empty, nothing)
     }
 
     @Test
@@ -362,8 +365,8 @@ class LineagePathsTest {
     fun `a search reads and lists up to its stated bounds, two at once`() {
         val limits = LineagePathLimits()
         assertEquals(
-            listOf(500, 10, 50_000, 2_000_000, 200_000, 2),
-            listOf(limits.paths, limits.steps, limits.pairs, limits.work, limits.waysWork, limits.searches),
+            listOf(500, 10, 50_000, 2_000_000, 200_000, 2, 20_000),
+            listOf(limits.paths, limits.steps, limits.pairs, limits.work, limits.waysWork, limits.searches, limits.checks),
         )
     }
 

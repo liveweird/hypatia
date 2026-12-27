@@ -2,18 +2,21 @@ package ch.nokillswit.catalog
 
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.infra.catchingFailures
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.idOrNull
 import ch.nokillswit.infra.db.int
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.text
+import ch.nokillswit.plugins.safeForLog
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.util.AttributeKey
 import java.util.concurrent.Semaphore
 import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import org.slf4j.LoggerFactory
 
 /*
  * The paths data takes, as a list: from a source to a result over one `DERIVED_FROM` link after another. This file reads the pairs
@@ -40,7 +43,7 @@ const val MAX_LINEAGE_WAYS_WORK = 200_000
 /** Searches at once: the bound is on the heap, so it is for the process and not for an account. */
 const val MAX_LINEAGE_PATH_SEARCHES = 2
 
-/** For one statement; a search has one a step at most, and a few to name what it lists. */
+/** For one statement; a search has one a step at most, a few to name what it lists and two for what is to check. */
 private const val PATH_STATEMENT_SECONDS = 5
 
 /** How much one search reads, does and answers; a parameter of the service so that each cap is tested with small numbers. */
@@ -51,6 +54,7 @@ internal class LineagePathLimits(
     val work: Int = MAX_LINEAGE_PATH_WORK,
     val waysWork: Int = MAX_LINEAGE_WAYS_WORK,
     val searches: Int = MAX_LINEAGE_PATH_SEARCHES,
+    val checks: Int = MAX_LINEAGE_CHECKS,
 )
 
 /** What a node of a path is: a table, or a column. */
@@ -65,6 +69,7 @@ data class LineagePathStep(
     val transformations: List<LinkTransformation>,
     val unstated: Boolean,
     val provenances: List<LinkProvenance>,
+    val toCheck: List<UInt>,
 )
 
 @Serializable
@@ -85,6 +90,8 @@ data class LineagePathsResponse(
     val steps: List<LineagePathStep>,
     val paths: List<LineagePath>,
     val truncated: Boolean,
+    val classifications: List<ClassificationRef>,
+    val checksLeftOut: Boolean,
 )
 
 /** The columns of `asset_links` that hold the two nodes of a link at a level, and which links are steps there. */
@@ -130,6 +137,8 @@ class LineagePathService internal constructor(
     private val lineage: LineageService,
     private val limits: LineagePathLimits = LineagePathLimits(),
 ) {
+    private val logger = LoggerFactory.getLogger(javaClass)
+
     /** Nobody waits for one: a waiting search would only hold its request. */
     private val running = Semaphore(limits.searches)
 
@@ -165,7 +174,36 @@ class LineagePathService internal constructor(
         // No transaction, and so no connection, while the search runs.
         val graph = PathGraph(asked.pairs.from, asked.pairs.to)
         val found = findPaths(graph, question(asked.from, asked.to), limits)
-        return reading { answer(level, asked, graph, found) }
+        val listed = reading { answer(level, asked, graph, found) }
+        return withChecks(listed)
+    }
+
+    /**
+     * [listed], each step with the classifications it is to check for. It is read in a transaction of its own, so that nothing that
+     * goes wrong with it (its time-out is one such) costs the paths: then, and with more rows than [LineagePathLimits.checks], no
+     * step says anything and `checksLeftOut` does.
+     */
+    private suspend fun withChecks(listed: LineagePathsResponse): LineagePathsResponse {
+        // A step that no link between columns is behind has nothing to check.
+        val judged = listed.steps.filter { it.columnLinks > 0 }
+        if (judged.isEmpty()) return listed
+        return catchingFailures({ reading { checked(listed, judged) } }) { failure ->
+            logger.warn("The results to check of a list of paths were left out", failure.safeForLog())
+            listed.copy(checksLeftOut = true)
+        }
+    }
+
+    private suspend fun checked(listed: LineagePathsResponse, judged: List<LineagePathStep>): LineagePathsResponse {
+        val rows = checksOfSteps(listed.level, judged.map { it.fromId to it.toId }, limits.checks)
+        if (rows.size > limits.checks) return listed.copy(checksLeftOut = true)
+        if (rows.isEmpty()) return listed
+        val classifications = classificationsInOrder(rows.mapTo(HashSet()) { it.classificationId })
+        val byStep = rows.groupBy({ it.fromId to it.toId }, { it.classificationId })
+        val steps = listed.steps.map { step ->
+            val found = byStep[step.fromId to step.toId]?.toHashSet() ?: return@map step
+            step.copy(toCheck = classifications.map { it.id }.filter { it in found })
+        }
+        return listed.copy(steps = steps, classifications = classifications)
     }
 
     private suspend fun <T> reading(block: suspend () -> T): T = suspendTransaction(database, readOnly = true) {
@@ -306,6 +344,8 @@ class LineagePathService internal constructor(
             steps = steps(asked.pairs, readable),
             paths = paths,
             truncated = asked.truncated || found.truncated,
+            classifications = emptyList(),
+            checksLeftOut = false,
         )
     }
 
@@ -345,5 +385,6 @@ class LineagePathService internal constructor(
         transformations = LinkTransformation.entries.filter { facts.transformations and (1 shl it.ordinal) != 0 },
         unstated = facts.transformations and (1 shl LinkTransformation.entries.size) != 0,
         provenances = LinkProvenance.entries.filter { facts.provenances and (1 shl it.ordinal) != 0 },
+        toCheck = emptyList(),
     )
 }

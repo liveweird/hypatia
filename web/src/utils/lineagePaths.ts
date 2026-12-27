@@ -1,14 +1,20 @@
 // The rows of the list of paths, from an answer of `GET /api/v1/lineage/paths`: what every id of a path names, the facts of its
 // steps and what they add up to. Pure.
 
-import type { LinkTransformation } from "../api/assets";
+import type { ClassificationRef, LinkTransformation } from "../api/assets";
 import type { LineageColumn, LineagePath, LineagePaths, LineagePathStep, LineageTable } from "../api/lineage";
 import { placeOf } from "./lineageGraph";
 
 /** What one id of a path names: a table, or a column with its table. */
 export type PathEnd = { id: number; table: LineageTable; column: LineageColumn | null };
 
-export type PathStepRow = { from: PathEnd; to: PathEnd; facts: LineagePathStep };
+export type PathStepRow = {
+  from: PathEnd;
+  to: PathEnd;
+  facts: LineagePathStep;
+  /** The classifications this step is to check for, in the order of the registry. */
+  toCheck: ClassificationRef[];
+};
 
 export type PathRow = {
   key: string;
@@ -23,6 +29,8 @@ export type PathRow = {
   databases: string[];
   /** What lies between the ends: each by its name, or by its whole path where another node of the answer has that name too. */
   through: string[];
+  /** The classifications some step of the path is to check for, in the order of the registry. */
+  toCheck: ClassificationRef[];
 };
 
 /** `table`, or `table.column`. */
@@ -60,6 +68,9 @@ function sharedNames(answer: LineagePaths, ends: ReadonlyMap<number, PathEnd>): 
   return shared;
 }
 
+/** The classifications of these ids as the answer names them, in its order, which is the registry's. */
+const namedIn = (answer: LineagePaths, ids: ReadonlySet<number>) => answer.classifications.filter((entry) => ids.has(entry.id));
+
 export function toPathRows(answer: LineagePaths): PathRow[] {
   const ends = endsOf(answer);
   const facts = new Map(answer.steps.map((step) => [`${step.fromId}>${step.toId}`, step]));
@@ -69,7 +80,7 @@ export function toPathRows(answer: LineagePaths): PathRow[] {
     const steps = nodes.slice(1).flatMap((to, index) => {
       const from = nodes[index];
       const step = facts.get(`${from.id}>${to.id}`);
-      return step ? [{ from, to, facts: step }] : [];
+      return step ? [{ from, to, facts: step, toCheck: namedIn(answer, new Set(step.toCheck)) }] : [];
     });
     // The contract names every node and every step of a path; one that is not all there is not shown as if it were.
     if (nodes.length !== path.nodeIds.length || steps.length !== nodes.length - 1) return [];
@@ -84,6 +95,7 @@ export function toPathRows(answer: LineagePaths): PathRow[] {
         unstated: steps.some((step) => step.facts.unstated),
         databases: databases.map((node) => node.table.databaseName),
         through: nodes.slice(1, -1).map((node) => (shared.has(endName(node)) ? endPath(node) : endName(node))),
+        toCheck: namedIn(answer, new Set(steps.flatMap((step) => step.facts.toCheck))),
       },
     ];
   });

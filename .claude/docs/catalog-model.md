@@ -95,7 +95,7 @@ for each classification and pair of columns (`MAX_LINEAGE_CHECKS`); above either
 `classificationsTruncated` says so, because part of them would show a marked column as unmarked or leave a result to check unsaid. The
 second number is its own because a few classifications on one database reach every link of a picture. The marks and the results to
 check are two statements, each with its own snapshot: the second asks about the classifications that the first listed and no other.
-The paths read says none of this.
+The paths read says of its steps only what is to check ("Results to check").
 
 **Paths** (`GET /api/v1/lineage/paths`, `catalog/LineagePaths.kt`, the search in `LineagePathSearch.kt`): the same links as a list, each path
 from a source of the data to a result. Two levels that never mix inside one path: at `TABLE` a node is a table and a step is a flow between
@@ -111,7 +111,7 @@ where the path does (the catalog-wide counts are above those of what was read, o
 was asked for), `waysCut` that the count stopped early, `truncated` that not every path is listed. Bounded by `LineagePathLimits`: 500
 rows, 50,000 pairs read by one search, half from each end when both are chosen (more and an overview lists nothing, as half a graph would show wrong starts; a walk from an end
 stops a level early), 2,000,000 links followed for the rows and as many again for their ways (200,000 for the rows of one start), two
-searches at once (`429`). A walk reads no links out of its tenth step, so a circle that closes only there is seen as going on. The loader reads pairs with their facts and lets the search run outside any transaction. A step says what
+searches at once (`429`). What is to check under its steps is read afterwards ("Results to check"). A walk reads no links out of its tenth step, so a circle that closes only there is seen as going on. The loader reads pairs with their facts and lets the search run outside any transaction. A step says what
 happens (`transformations`, `unstated`) and who says so (`provenances`), never a note or an author.
 
 ## Classifications
@@ -165,6 +165,14 @@ just now is in neither, and nor is anything in a damaged database or of a damage
 `classification` and by the result's `databaseId`, and ordered by classification (the registry's order), result path and source. At most
 two reads run at once (`429`) and each statement has 5 s: past that the answer is a `400` that asks for a narrower question, which a
 catalog of millions of column links can reach (`persistence.md` has the figures).
+
+**The paths** (`GET /api/v1/lineage/paths`) say it of their steps: `toCheck` of a step holds the classifications for which it is to
+check, and `classifications` of the answer names them, in the registry's order. A step of columns is a pair; a step of tables is to
+check when any pair of columns from the one table to the other is (a step that only a link between the tables is behind never is). A
+pair decided about is not to check, and the paths do not say that it was decided. Only the steps of the listed paths are judged, over
+every link between their ends, after the paths are found and in a transaction of its own: with more than 20,000 findings (one for each
+classification and step, `MAX_LINEAGE_CHECKS`), or when the read fails or a statement takes more than 5 s, the paths are answered as
+they are, no step says anything and `checksLeftOut` says so. That is not "nothing to check".
 
 The rule is said once, on the server, in SQL (`lineageCheckRule`, `catalog/LineageChecks.kt`); the screen draws the pairs that a read
 lists and decides nothing. The lineage read judges the links its answer holds, so a pair whose other links were cut by the bound of 5,000

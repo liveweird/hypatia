@@ -194,7 +194,18 @@
     "tableAsColumns": "Paths of columns: {{name}} stands for all of its columns.",
     "onlyFrom": "Only paths from {{name}}",
     "onlyTo": "Only paths into {{name}}",
-    "everyWay": "Every way between these two"
+    "everyWay": "Every way between these two",
+    "check": "To check",
+    "checkHint": "A classification here means that at one of the steps of the path a column is made from a column marked with it and is not marked itself, so somebody should check whether it should be. Open the row to see at which step. Not counted: results that are only aggregated, flows that name no columns, and columns that somebody said do not need it. An empty cell means that none was found.",
+    "checkBadgeHint": "To check: a column on this path is made from one marked {{name}} and is not marked itself. Open the row to see at which step.",
+    "checkUnknown": "Not known",
+    "stepCheck": "To check: {{name}}",
+    "stepCheckHint": {
+      "TABLE": "A column of the second table is made from a column of the first that is marked {{name}}, and is not marked itself. Check whether it should be.",
+      "COLUMN": "The second column is made from the first, which is marked {{name}}, and is not marked itself. Check whether it should be."
+    },
+    "checksLeftOutTitle": "Results to check are not shown",
+    "checksLeftOut": "There was too much to read, or reading it failed or took too long, so no path says what is to check. This does not mean that there is nothing. A shorter list, with a From or a To chosen, may be able to say it, and the page \"Results to check\" lists the results of the whole catalog."
   },
   "color": {
     "label": "Colouring",

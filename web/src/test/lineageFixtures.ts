@@ -126,7 +126,7 @@ export function lineageLinkDetail(overrides: Partial<Link> = {}): Link {
 }
 
 export function lineagePathStep(fromId: number, toId: number, overrides: Partial<LineagePathStep> = {}): LineagePathStep {
-  return { fromId, toId, tableLinks: 1, columnLinks: 2, transformations: [], unstated: true, provenances: ["DATABASE"], ...overrides };
+  return { fromId, toId, tableLinks: 1, columnLinks: 2, transformations: [], unstated: true, provenances: ["DATABASE"], toCheck: [], ...overrides };
 }
 
 export function lineagePath(nodeIds: number[], overrides: Partial<LineagePath> = {}): LineagePath {
@@ -134,7 +134,18 @@ export function lineagePath(nodeIds: number[], overrides: Partial<LineagePath> =
 }
 
 export function lineagePaths(overrides: Partial<LineagePaths> = {}): LineagePaths {
-  return { level: "TABLE", fromId: null, toId: null, tables: [], steps: [], paths: [], truncated: false, ...overrides };
+  return {
+    level: "TABLE",
+    fromId: null,
+    toId: null,
+    tables: [],
+    steps: [],
+    paths: [],
+    truncated: false,
+    classifications: [],
+    checksLeftOut: false,
+    ...overrides,
+  };
 }
 
 /** The paths of tables of the small shop of `shopLineage`, nothing chosen: from `order_items` and from `orders` to `customer_totals`. */

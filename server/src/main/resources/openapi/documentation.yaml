@@ -1124,6 +1124,10 @@ paths:
         without `fromId` and `toId` lists nothing, and one with either stops after fewer steps; both are
         `truncated`. Not paged: the paths come out of a search, which has no total.
         At most two searches run at once; another is `429`.
+        Each step also says the classifications it is to check for (`toCheck`): those for which a pair of columns
+        under it is one that `GET /api/v1/lineage/checks` lists as `TO_CHECK`. Above 20,000 such findings (one for
+        each classification and step, at `COLUMN` level a step being a pair of columns), or when reading them fails
+        or takes too long, the paths are answered all the same, no step says anything and `checksLeftOut` is true.
       parameters:
         - name: level
           in: query
@@ -3951,7 +3955,7 @@ components:
       enum: [TABLE, COLUMN]
     LineagePathStep:
       type: object
-      required: [fromId, toId, tableLinks, columnLinks, transformations, unstated, provenances]
+      required: [fromId, toId, tableLinks, columnLinks, transformations, unstated, provenances, toCheck]
       properties:
         fromId: { type: integer, format: int32, description: 'Where the data comes from: a table at `TABLE` level, a column at `COLUMN` level.' }
         toId: { type: integer, format: int32, description: Where it goes. }
@@ -3960,6 +3964,7 @@ components:
         transformations: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/LinkTransformation' }, description: 'What the links behind the step say happens to the data, each once, in the order of the enumeration.' }
         unstated: { type: boolean, description: A link behind the step does not say what happens. }
         provenances: { type: array, minItems: 1, maxItems: 3, items: { $ref: '#/components/schemas/LinkProvenance' }, description: 'Where the links behind the step come from, each once, in the order of the enumeration.' }
+        toCheck: { type: array, maxItems: 100, items: { type: integer, format: int32 }, description: 'The classifications this step is to check for, each among `classifications` and in their order: a source column under it carries one and the result column does not, and no decision says it rightly lacks it. At `TABLE` level any pair of columns of the two tables is enough. Empty also when `checksLeftOut`. The rule is in `.claude/docs/catalog-model.md` "Results to check".' }
     LineagePath:
       type: object
       required: [nodeIds, ways, waysCut, moreUpstream, moreDownstream]
@@ -3971,7 +3976,7 @@ components:
         moreDownstream: { type: boolean, description: 'The last node is not where the data ends, likewise. False when `toId` was given.' }
     LineagePathsResponse:
       type: object
-      required: [level, fromId, toId, tables, steps, paths, truncated]
+      required: [level, fromId, toId, tables, steps, paths, truncated, classifications, checksLeftOut]
       properties:
         level: { $ref: '#/components/schemas/LineagePathLevel' }
         fromId: { type: integer, format: int32, nullable: true, description: 'The starting end as the level reads it: at `TABLE` level the table (of a column that was asked for); at `COLUMN` level the column, or the table whose columns stand for it. Null when none was asked for.' }
@@ -3980,6 +3985,8 @@ components:
         steps: { type: array, maxItems: 5000, items: { $ref: '#/components/schemas/LineagePathStep' }, description: 'One per pair of neighbours on `paths`, by `fromId` and `toId`.' }
         paths: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/LineagePath' }, description: 'By the names of the first node (database, schema, table, column), then of the last, then the fewest steps; with `fromId` and `toId` the fewest steps come first.' }
         truncated: { type: boolean, description: 'Not every path is listed: more than 500 were found, or the search reached what it may read or do before it had them all.' }
+        classifications: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/ClassificationRef' }, description: 'The classifications that some step is to check for, each once, in the order of the registry.' }
+        checksLeftOut: { type: boolean, description: 'What is to check could not be told: there was more of it than is read, or reading it failed or took too long. No step says anything then, which does not say that there is nothing to check.' }
     QueryRequest:
       type: object
       required: [query]

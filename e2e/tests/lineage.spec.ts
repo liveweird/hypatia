@@ -23,9 +23,9 @@ import {
 } from "./helpers";
 
 // Owns: one throwaway database per journey (e2e-lineage-…, e2e-lineagepath-…, e2e-lineagepaths-…, e2e-lineagecolour-…,
-// e2e-lineagemore-…, e2e-lineagemark-…, e2e-lineageexempt-…) with its own source schema, an owner and a classification of its own
-// for the colouring, and a classification and a throwaway user of its own for the mark from the picture and for the decision that
-// a result does not need it.
+// e2e-lineagemore-…, e2e-lineagemark-…, e2e-lineageexempt-…, e2e-lineagetocheck-…) with its own source schema, an owner and a
+// classification of its own for the colouring, a classification of its own for the paths that lead to a result to check, and a
+// classification and a throwaway user of its own for the mark from the picture and for the decision that a result does not need it.
 // The steps of a focus live in this browser context's localStorage; everything else lives in the address.
 
 // The copied address is read back from the clipboard.
@@ -302,6 +302,67 @@ test("the paths list says where data ends up, for a database and for one column,
     await expect(path("order_items", "customer_totals")).toBeVisible();
   } finally {
     await shop.cleanup();
+  }
+});
+
+test("the paths say which of them lead to a result to check", async ({ page, request }) => {
+  const shop = await seedShop(request, "lineagetocheck", SECOND_STEP);
+  const stamp = Date.now().toString(36);
+  const className = `E2E Tracked ${stamp}`;
+  const key = `e2e-tracked-${stamp}`;
+  let classificationId: number | undefined;
+  try {
+    const customer = await columnOf(request, shop, "orders", "customer_id");
+    classificationId = (await createClassification(request, shop.token, { key, name: className, color: "grape" })).id;
+    await annotate(request, shop.token, customer, { classificationIds: [classificationId] });
+
+    const place = `${shop.name}.${shop.schema}`;
+    const list = page.getByRole("table", { name: "Paths" });
+    const opener = (from: string) =>
+      page.getByRole("button", { name: `Steps from ${place}.${from} to ${place}.customer_totals`, exact: true });
+    /** The last cell of a path's row: "To check". */
+    const toCheck = (from: string) => list.getByRole("row").filter({ has: opener(from) }).getByRole("cell").last();
+    const steps = list.getByRole("listitem");
+
+    await login(page);
+    await page.goto(`/lineage?view=paths&databaseId=${shop.databaseId}`);
+    await expect(list.getByRole("columnheader", { name: "To check", exact: true })).toBeVisible();
+    await expect(toCheck("orders").getByText(className, { exact: true })).toBeVisible();
+    await expect(toCheck("order_items")).toHaveText("");
+
+    // The first step is where it is: the customer of an order is not marked in the totals made from it.
+    await opener("orders").click();
+    await expect(steps.nth(0)).toContainText(`To check: ${className}`);
+    await expect(steps.nth(1)).not.toContainText("To check");
+    await page.getByRole("link", { name: `All results to check for ${className} in the catalog`, exact: true }).click();
+    await expect(page).toHaveURL(
+      (url) => url.pathname === "/results-to-check" && url.searchParams.get("classification") === key,
+    );
+    const results = page.getByRole("table", { name: "Results to check" });
+    await expect(results.getByRole("row")).toHaveCount(2);
+    await results
+      .getByRole("button", {
+        name: `Mark it too: ${place}.order_totals.customer_id as ${className}, made from ${place}.orders.customer_id`,
+        exact: true,
+      })
+      .click();
+    await expect(page.getByText("Result marked")).toBeVisible();
+
+    // Back without a reload, the paths are read again. Marked, the column passes it on: the step after is now the one to check,
+    // and the other path goes through that step too.
+    await page.goBack();
+    await expect(page).toHaveURL((url) => url.pathname === "/lineage" && url.searchParams.get("view") === "paths");
+    await expect(toCheck("order_items").getByText(className, { exact: true })).toBeVisible();
+    await expect(toCheck("orders").getByText(className, { exact: true })).toBeVisible();
+    await opener("orders").click();
+    await expect(steps.nth(1)).toContainText(`To check: ${className}`);
+    await expect(steps.nth(0)).not.toContainText("To check");
+  } finally {
+    await shop.cleanup();
+    // Only once nothing carries it any more.
+    await withOwnApi(async (api, token) => {
+      if (classificationId !== undefined) await api.delete(`/api/v1/classifications/${classificationId}`, { headers: bearer(token) });
+    });
   }
 });
 

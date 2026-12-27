@@ -8,6 +8,10 @@ import ch.nokillswit.catalog.LineageCheckState
 import ch.nokillswit.catalog.LineageExemptionRequest
 import ch.nokillswit.catalog.LineageLimits
 import ch.nokillswit.catalog.LineagePair
+import ch.nokillswit.catalog.LineagePathLevel
+import ch.nokillswit.catalog.LineagePathLimits
+import ch.nokillswit.catalog.LineagePathService
+import ch.nokillswit.catalog.LineagePathsResponse
 import ch.nokillswit.catalog.LineageResponse
 import ch.nokillswit.catalog.LineageSelection
 import ch.nokillswit.catalog.LineageService
@@ -18,6 +22,7 @@ import ch.nokillswit.catalog.LinkTransformation.COPY
 import ch.nokillswit.catalog.LinkTransformation.TRANSFORMED
 import ch.nokillswit.catalog.checkCountStatement
 import ch.nokillswit.catalog.checksOfLinksStatement
+import ch.nokillswit.catalog.stepChecksStatement
 import ch.nokillswit.connectors.ColumnSource
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
@@ -63,8 +68,29 @@ internal fun LineageResponse.assertChecksAsTheBrowserJudged() {
 }
 
 /**
+ * The oracle of the paths: a step is to check for a classification exactly when the lineage read of the same flows lists a pair to
+ * check under it, and the classifications of the answer are those, in the order of the registry.
+ */
+private fun LineagePathsResponse.assertChecksAsTheLineage(lineage: LineageResponse) {
+    val tableOfColumn = lineage.tables.flatMap { table -> table.columns.map { it.id to table.id } }.toMap()
+    fun node(columnId: UInt) = if (level == LineagePathLevel.TABLE) tableOfColumn.getValue(columnId) else columnId
+    val expected = steps.associate { step ->
+        val under = lineage.classifications.filter { entry ->
+            entry.toCheck.any { node(it.fromId) == step.fromId && node(it.toId) == step.toId }
+        }
+        (step.fromId to step.toId) to under.map { it.classification.id }
+    }
+    assertEquals(expected, steps.associate { (it.fromId to it.toId) to it.toCheck }, "each step, at $level")
+    val told = expected.values.flatten().toSet()
+    val inOrder = lineage.classifications.map { it.classification.id }.filter { it in told }
+    assertEquals(inOrder, classifications.map { it.id }, "the classifications of the steps, in the order of the registry")
+    assertFalse(checksLeftOut)
+}
+
+/**
  * The results to check (`.claude/docs/catalog-model.md` "Results to check"): which pairs of columns the lineage read lists under each
- * classification, and the plan of the statement that says it. The answers of `LineageTest` are judged by the same oracle.
+ * classification, what the steps of the paths say of them, and the plans of the statements that say it. The answers of `LineageTest`
+ * are judged by the same oracle.
  */
 class LineageCheckTest {
 
@@ -276,11 +302,126 @@ class LineageCheckTest {
                 val answer = client.lineageOf(f)
                 assertEquals(listOf(kept.id), answer.classifications.map { it.classification.id })
                 assertEquals(pairs(a to r), answer.toCheck(kept))
+                val paths = client.paths("databaseId" to f.databaseId)
+                assertEquals(listOf(kept.id), paths.classifications.map { it.id })
+                assertEquals(listOf(listOf(kept.id)), paths.steps.map { it.toCheck })
+                assertFalse(paths.checksLeftOut)
             } finally {
                 damage("asset_links", "transformation = 'AGGREGATED'", link)
                 damage("classifications", "category = 'OTHER'", damaged.id)
             }
         }
+
+    // --- The paths -------------------------------------------------------------------------------------------------------------
+
+    private suspend fun HttpClient.paths(vararg parameters: Pair<String, Any>): LineagePathsResponse {
+        val response = get("/api/v1/lineage/paths") { parameters.forEach { (name, value) -> parameter(name, value) } }
+        assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+        return response.body()
+    }
+
+    private fun LineagePathsResponse.step(from: UInt, to: UInt) = steps.single { it.fromId == from && it.toId == to }.toCheck
+
+    private suspend fun HttpClient.exempt(from: UInt, to: UInt, classification: ClassificationResponse) {
+        val answer = postJson("/api/v1/lineage/exemptions", LineageExemptionRequest(from, to, classification.id))
+        assertEquals(HttpStatusCode.Created, answer.status, answer.bodyAsText())
+    }
+
+    @Test
+    fun `a step of a path says what any pair of columns under it is to check for, in the order of the registry`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        val columns = arrayOf("id", "email", "n")
+        val tables = listOf("a", "b", "c", "d", "e").map { table(it, *columns) }
+        val f = client.fixture(schema("s", *tables.toTypedArray()))
+        fun id(path: String) = f.id("s.$path")
+        columns.forEach { client.derive(id("b.$it"), id("a.$it"), if (it == "n") AGGREGATED else COPY) }
+        // A result that is not marked passes nothing on, a flow that is decided about asks nothing, and a link between tables
+        // says nothing of columns.
+        client.derive(id("c.id"), id("b.id"), COPY)
+        client.derive(id("d.id"), id("a.id"), COPY)
+        client.derive(id("e"), id("a"))
+        // The registry's order is not the order they were made in.
+        val second = client.addClassification(position = 2)
+        val first = client.addClassification(position = 1)
+        val third = client.addClassification(position = 3)
+        client.mark(f.asset("s.a.id"), second)
+        client.mark(f.asset("s.a.email"), first, second)
+        client.mark(f.asset("s.a.n"), third)
+        client.exempt(id("a.id"), id("d.id"), second)
+
+        suspend fun read(level: LineagePathLevel) = client.paths("databaseId" to f.databaseId, "level" to level.name)
+            .also { it.assertChecksAsTheLineage(client.lineageOf(f)) }
+
+        val byTable = read(LineagePathLevel.TABLE)
+        assertEquals(listOf(first.id, second.id), byTable.step(id("a"), id("b")), "two pairs under one step, each once")
+        assertEquals(emptyList(), byTable.step(id("b"), id("c")))
+        assertEquals(emptyList(), byTable.step(id("a"), id("d")), "decided about")
+        assertEquals(emptyList(), byTable.step(id("a"), id("e")), "a link between the two tables")
+        assertEquals(listOf(first, second).map { it.id to it.name }, byTable.classifications.map { it.id to it.name })
+
+        val byColumn = read(LineagePathLevel.COLUMN)
+        assertEquals(listOf(second.id), byColumn.step(id("a.id"), id("b.id")))
+        assertEquals(listOf(first.id, second.id), byColumn.step(id("a.email"), id("b.email")))
+        assertEquals(emptyList(), byColumn.step(id("a.n"), id("b.n")), "an aggregation")
+
+        // Deciding about one of the two pairs under a step leaves the other to say it.
+        client.exempt(id("a.id"), id("b.id"), second)
+        assertEquals(listOf(first.id, second.id), read(LineagePathLevel.TABLE).step(id("a"), id("b")))
+        client.exempt(id("a.email"), id("b.email"), second)
+        assertEquals(listOf(first.id), read(LineagePathLevel.TABLE).step(id("a"), id("b")))
+        read(LineagePathLevel.COLUMN)
+
+        // Between two ends every way is a path of its own, and its steps say the same.
+        val between = client.paths("fromId" to id("a"), "toId" to id("b"))
+        assertEquals(listOf(first.id), between.step(id("a"), id("b")))
+        assertEquals(listOf(first.id), between.classifications.map { it.id })
+    }
+
+    @Test
+    fun `past the cap of rows, or when their read takes too long, the paths are listed with no step judged`() = testApplication {
+        usePostgresTestcontainer()
+        val client = admin()
+        val f = client.fixture(schema("s", table("a", "id", "x"), table("r1", "id", "x"), table("r2", "id")))
+        fun id(path: String) = f.id("s.$path")
+        listOf("r1.id" to "a.id", "r1.x" to "a.x", "r2.id" to "a.id").forEach { (to, from) -> client.derive(id(to), id(from)) }
+        val classification = client.addClassification()
+        listOf("s.a.id", "s.a.x").forEach { client.mark(f.asset(it), classification) }
+
+        suspend fun answer(level: LineagePathLevel, checks: Int) = LineagePathService(
+            sharedDatabaseForTests(),
+            LineageService(sharedDatabaseForTests()),
+            LineagePathLimits(checks = checks),
+        ).paths(level, null, null, f.databaseId)
+
+        fun LineagePathsResponse.assertLeftOut(whole: LineagePathsResponse) {
+            assertTrue(checksLeftOut)
+            assertEquals(emptyList(), classifications)
+            assertEquals(whole.steps.map { it.copy(toCheck = emptyList()) }, steps)
+            assertEquals(whole.paths, paths)
+            assertEquals(whole.tables, tables)
+            assertEquals(whole.truncated, truncated)
+        }
+
+        // At TABLE a step is one row for a classification, at COLUMN each pair is one.
+        for ((level, rows) in listOf(LineagePathLevel.TABLE to 2, LineagePathLevel.COLUMN to 3)) {
+            val whole = answer(level, rows)
+            assertFalse(whole.checksLeftOut, "$level")
+            assertEquals(rows, whole.steps.sumOf { it.toCheck.size }, "$level")
+            assertEquals(listOf(classification.id), whole.classifications.map { it.id })
+            answer(level, rows - 1).assertLeftOut(whole)
+        }
+
+        // The paths themselves read no decision: only what is to check waits for this lock, until its statement is cancelled.
+        val whole = client.paths("databaseId" to f.databaseId)
+        val held = holdLocks("LOCK TABLE lineage_exemptions IN ACCESS EXCLUSIVE MODE")
+        try {
+            client.paths("databaseId" to f.databaseId).assertLeftOut(whole)
+        } finally {
+            held.release()
+        }
+        assertEquals(whole, client.paths("databaseId" to f.databaseId))
+    }
 
     @Test
     fun `past the cap of results to check no classification is listed, and the owners still are`() = testApplication {
@@ -421,6 +562,34 @@ class LineageCheckTest {
         assertFalse("Seq Scan on asset_classifications" in plan, plan)
         assertFalse("Seq Scan on lineage_exemptions" in plan, plan)
         assertEquals(4, plan.split("Anti Join").size - 1, "the four places a result may have it from are joined:\n$plan")
+    }
+
+    /**
+     * The arrays of the ids are read from their text once, in a sub-plan of their own, and never in a condition on a row: the pairs of
+     * the steps are a hashed set.
+     */
+    @Test
+    fun `the rule over the steps of the paths reads their links by an index and each array of ids once`() = testApplication {
+        usePostgresTestcontainer()
+        startApplication()
+
+        val plans = plansOverALargeCatalog { databaseId ->
+            val found = "SELECT l.target_table_id AS f, l.source_table_id AS t, l.target_id AS cf, l.source_id AS ct " +
+                "FROM asset_links l JOIN assets a ON a.id = l.source_id WHERE a.database_id = $databaseId ORDER BY l.id DESC LIMIT 50"
+            val links = SqlText(found).rows { (it.id("f") to it.id("t")) to (it.id("cf") to it.id("ct")) }
+            assertEquals(50, links.size)
+            listOf(
+                stepChecksStatement(LineagePathLevel.TABLE, links.map { it.first }.distinct(), LineagePathLimits().checks),
+                stepChecksStatement(LineagePathLevel.COLUMN, links.map { it.second }, LineagePathLimits().checks),
+            )
+        }
+
+        for (plan in plans) {
+            assertFalse("Seq Scan on asset_links" in plan, plan)
+            assertFalse("Seq Scan on asset_classifications" in plan, plan)
+            assertFalse("cstring" in plan, "no array is parsed on a row:\n$plan")
+            assertContains(plan, "hashed SubPlan")
+        }
     }
 
     /**

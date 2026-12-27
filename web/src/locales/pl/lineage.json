@@ -196,7 +196,18 @@
     "tableAsColumns": "Ścieżki kolumn: zamiast {{name}} liczą się tu wszystkie jej kolumny.",
     "onlyFrom": "Tylko ścieżki z {{name}}",
     "onlyTo": "Tylko ścieżki do {{name}}",
-    "everyWay": "Każda droga między tymi dwoma"
+    "everyWay": "Każda droga między tymi dwoma",
+    "check": "Do sprawdzenia",
+    "checkHint": "Klasyfikacja w tym miejscu oznacza, że na którymś kroku ścieżki kolumna powstaje z kolumny z tą klasyfikacją, a sama jej nie ma, więc trzeba sprawdzić, czy też powinna ją mieć. Otwórz wiersz, aby zobaczyć, na którym kroku. Nie liczymy wyników, które są tylko agregacją, przepływów bez wskazanych kolumn ani kolumn, o których ktoś zdecydował, że jej nie potrzebują. Puste pole oznacza, że nic nie znaleziono.",
+    "checkBadgeHint": "Do sprawdzenia: na tej ścieżce jest kolumna, która powstaje z kolumny z klasyfikacją {{name}}, a sama jej nie ma. Otwórz wiersz, aby zobaczyć, na którym kroku.",
+    "checkUnknown": "Nie wiadomo",
+    "stepCheck": "Do sprawdzenia: {{name}}",
+    "stepCheckHint": {
+      "TABLE": "Kolumna drugiej tabeli powstaje z kolumny pierwszej, która ma klasyfikację {{name}}, a sama jej nie ma. Sprawdź, czy też powinna ją mieć.",
+      "COLUMN": "Druga kolumna powstaje z pierwszej, która ma klasyfikację {{name}}, a sama jej nie ma. Sprawdź, czy też powinna ją mieć."
+    },
+    "checksLeftOutTitle": "Nie pokazujemy, co jest do sprawdzenia",
+    "checksLeftOut": "Było tego zbyt dużo do odczytania albo odczyt się nie udał lub trwał za długo, dlatego żadna ścieżka nie mówi, co jest do sprawdzenia. To nie znaczy, że nic takiego nie ma. Krótsza lista, z wybranym Skąd albo Dokąd, może to pokazać, a strona „Wyniki do sprawdzenia” wymienia wyniki z całego katalogu."
   },
   "color": {
     "label": "Kolorowanie",

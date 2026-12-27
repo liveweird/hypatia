@@ -190,7 +190,30 @@ A closed vocabulary without a CHECK can be overwritten past the application, wit
   50,001st pair); through r2dbc-postgresql 19,999 pairs 47 ms and 94,817 pairs 135 to 150 ms; one level of a walk from 1 table 0.5 to
   2.5 ms, from 1,000 tables 11 ms; the hashed soundness predicate 52 ms where the probed one took 246 ms (10,000 tables), so these
   statements use the hashed one; the search itself some tens of milliseconds at the cap; names and counts of 5,375 tables 297 ms. Each
-  statement has 5 s (`queryTimeout`); one over it is a `500`.
+  statement has 5 s (`queryTimeout`); one over it is a `500`, except the two below.
+- **The results to check of the paths read** (`stepChecksStatement`, `catalog/LineageChecks.kt`): after the paths are found, one
+  statement of the same rule over the pairs of their steps (at most 5,000), and one for the names of the classifications found, in a
+  transaction of their own: a failure of either, or 5 s, leaves them out (`checksLeftOut`) and costs no path. It hands over at most one
+  row past `MAX_LINEAGE_CHECKS` (20,000), a row being a classification and a step; a step of tables is one row however many of its
+  column pairs are to check. **The ids are arrays read from their text once**: in a condition that filters rows, the cast that
+  `bindAnyId` writes is evaluated for every row (1,250 ids over 400,000 rows: 14.6 s, read once 0.7 s; this statement, narrowed that way
+  with 1,253 and 1,250 tables, took 1 to 7 s where it takes under 1 s). The source ends are a `= ANY` that an index serves, and the pairs of
+  the steps a hashed set. It sets no plan settings: with `enable_mergejoin` and `jit` on or off the times were about the same and no
+  plan compiled, and with them off the generic plans on the dense shape below ran past 60 s where the default took 0.8 and 4 s
+  (`LineageCheckTest` pins that the arrays are read once and the links by an index). Measured on PostgreSQL 18 with the statement alone
+  (`psql`, a prepared statement, custom and generic plan), warm, best of three, on a developer's machine with a load of 16 to 90 on 18
+  cores, with the classification on a schema or a database root:
+
+  | Steps of tables (column links under them) | 221,000 assets, 401,000 column links | 1.1 million assets, 2.5 million column links | 202,000 assets, 500,000 column links, 100 to a step |
+  |---|---|---|---|
+  | 200 to 250 | 20 to 40 ms | 35 to 40 ms | not measured |
+  | 1,000 | not measured | 0.1 s | 0.8 s; six classifications 1.6 to 2.8 s |
+  | 5,000 | 0.8 to 0.9 s | 0.5 s | 4 to 4.5 s; **six classifications 10 to 15 s: left out** |
+
+  Steps of columns (up to 5,000 measured) were under 0.7 s on all three. Six classifications on 5,000 steps of tables of the second
+  shape are over the cap (20,001 rows, 1.4 to 2.6 s) and are left out. **Heap, not measured**: at the cap an estimated 8 MiB of rows
+  passing through (the driver's cost a row measured for the paths read) and under 2 MiB of arrays sent; what stays with the answer is
+  the ids on its steps, under 1 MiB, and some 100 KB of JSON.
 - **A write** to a damaged database is refused with `409` (`DatabaseService.replace`); deleting it works. An import rewrites the
   structure it owns, and so mends a table type or a key kind it can read. A write that names an asset by id (metadata, bulk edits,
   references, a link by its id, a forced approval) finds none in a damaged database: `404`, as by its path, and a bulk edit that names

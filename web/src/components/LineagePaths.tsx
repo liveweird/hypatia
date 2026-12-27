@@ -217,6 +217,11 @@ function PathsAnswer({
   return (
     <Stack gap="sm">
       {truncated}
+      {answer.checksLeftOut && (
+        <Alert color="gray" variant="light" title={t("lineage.paths.checksLeftOutTitle")}>
+          {t("lineage.paths.checksLeftOut")}
+        </Alert>
+      )}
       <Text size="sm" style={WRAP}>
         {t(ABOUT[question], namesOf(answer))} {t(answer.level === "TABLE" ? "lineage.paths.about.tables" : "lineage.paths.about.columns")}
       </Text>

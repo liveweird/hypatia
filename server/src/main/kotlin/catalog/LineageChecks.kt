@@ -154,6 +154,53 @@ internal suspend fun checkOfFlow(fromId: UInt, toId: UInt, classificationId: UIn
 
 private fun Row.toCheckRow() = CheckRow(id("classification_id"), id("from_id"), id("to_id"), idOrNull("exemption_id"))
 
+/** One step of a listed path that is to check for one classification: two tables or two columns, as the level of the paths reads them. */
+internal data class StepCheck(val classificationId: UInt, val fromId: UInt, val toId: UInt)
+
+/**
+ * The ids as one array that is read from its text once. In a condition that filters rows, the cast that `bindAnyId` writes is
+ * evaluated again for every row (measured: 14.6 s for 1,250 ids over 400,000 rows, 0.7 s read once).
+ */
+private fun SqlText.bindArray(ids: List<UInt>): SqlText = sql("CAST(").bind(ids.joinToString(",", "{", "}")).sql(" AS bigint[])")
+
+/**
+ * The pairs to check under the [steps] of listed paths (each from a source to a result: tables or columns, as [level] says), for
+ * every classification, at most one row past [limit]. At `COLUMN` a row is the rule's own; at `TABLE` a step is one row for a
+ * classification, whatever number of the column pairs under it is to check. A flow that a person has decided about is not one,
+ * which is said inside the rule's narrowing for the reason [checksOfCatalog] gives.
+ *
+ * The narrowing names the source ends twice: as an array that an index can be asked for, and, with the result ends, as the pairs
+ * themselves, so that only the flows of the steps are judged and counted. `IS TRUE` keeps the second a filter over a hashed set,
+ * whatever PostgreSQL expects of it. The settings of the list ([CHECK_PLAN_SETTINGS]) are not needed here (`persistence.md`).
+ */
+internal fun stepChecksStatement(level: LineagePathLevel, steps: List<Pair<UInt, UInt>>, limit: Int): SqlText {
+    val tables = level == LineagePathLevel.TABLE
+    val from = if (tables) "l.target_table_id" else "l.target_id"
+    val to = if (tables) "l.source_table_id" else "l.source_id"
+    val rule = lineageCheckRule(
+        narrow = {
+            SqlText("$from = ANY(CAST((SELECT ").bindArray(steps.map { it.first }.distinct()).sql(") AS bigint[]))")
+                .sql(" AND (($from, $to) IN (SELECT * FROM unnest(").bindArray(steps.map { it.first }).sql(", ")
+                .bindArray(steps.map { it.second }).sql("))) IS TRUE AND NOT $DECIDED")
+        },
+    )
+    val select = if (tables) {
+        "SELECT DISTINCT f.classification_id, f.from_table_id AS from_node, f.to_table_id AS to_node"
+    } else {
+        "SELECT f.classification_id, f.from_id AS from_node, f.to_id AS to_node"
+    }
+    return SqlText("$select FROM (").add(rule).sql(") f LIMIT ").bind(limit + 1L)
+}
+
+/** The rows of [stepChecksStatement], in the caller's transaction and in no particular order. */
+internal suspend fun checksOfSteps(level: LineagePathLevel, steps: List<Pair<UInt, UInt>>, limit: Int): List<StepCheck> =
+    stepChecksStatement(level, steps, limit).rows { StepCheck(it.id("classification_id"), it.id("from_node"), it.id("to_node")) }
+
+/** The classifications [ids] in the order of the registry; one that is deleted or damaged is left out. */
+internal suspend fun classificationsInOrder(ids: Collection<UInt>): List<ClassificationRef> =
+    SqlText("SELECT c.id, c.key, c.name, c.category, c.color FROM classifications c WHERE NOT c.marked_as_deleted AND c.id = ")
+        .bindAnyId(ids).sql(" ORDER BY c.position, LOWER(c.name), c.id").rows { it.toClassificationRef() }
+
 /** A decision about the flow of the link `l` for the mark `m`: the data goes from the link's target to its source. */
 private const val DECIDED = "EXISTS (SELECT 1 FROM lineage_exemptions d " +
     "WHERE d.to_id = l.source_id AND d.from_id = l.target_id AND d.classification_id = m.classification_id)"

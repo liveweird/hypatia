@@ -8,6 +8,7 @@ import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.LineageCheckPage
+import ch.nokillswit.catalog.LineagePathsResponse
 import ch.nokillswit.catalog.LineageResponse
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.OverviewResponse
@@ -516,6 +517,34 @@ class SuggestionSeparationTest {
                 }
             }
         }
+
+    @Test
+    fun `a waiting classification neither settles a step of a path nor asks for one`() = testApplication {
+        configureApp("integration.enabled" to "true")
+        startApplication()
+        val admin = catalogAdmin()
+        val db = admin.shopDatabase()
+        val name = admin.assetAt(db.id, "${db.name}.public.customers.name")
+        val total = admin.assetAt(db.id, "${db.name}.public.orders.total")
+        val next = admin.assetAt(db.id, "${db.name}.public.orders.customer_id")
+        // Stored from the result to its source.
+        admin.link(LinkKind.DERIVED_FROM, total.id, name.id)
+        admin.link(LinkKind.DERIVED_FROM, next.id, total.id)
+        val classification = admin.addClassification()
+        admin.annotateAsset(name, classificationIds = listOf(classification.id))
+        val path = "/api/v1/lineage/paths?level=COLUMN&fromId=${name.id}"
+        suspend fun body() = admin.get(path).also { assertEquals(HttpStatusCode.OK, it.status, it.bodyAsText()) }.bodyAsText()
+        val before = body()
+        withMcpAgent(IntegrationScope.WRITE) { agent ->
+            // It would settle the first step, and make the second one to check.
+            val item = mapOf("path" to total.path, "addClassifications" to listOf(classification.key))
+            assertEquals(1, agent.call("annotate_assets", mcpArgs("items" to listOf(item))).int("suggested"))
+            assertEquals(before, body())
+        }
+        val steps = admin.get(path).body<LineagePathsResponse>().steps.associate { (it.fromId to it.toId) to it.toCheck }
+        assertEquals(listOf(classification.id), steps[name.id to total.id])
+        assertEquals(emptyList(), steps[total.id to next.id])
+    }
 
     @Test
     fun `the graph answers the same whether or not link suggestions wait or their lines were asked for, and no key has them`() =

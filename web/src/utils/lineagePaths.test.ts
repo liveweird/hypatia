@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { classificationRef } from "../test/databaseFixtures";
 import { lineageColumn, lineagePath, lineagePaths, lineagePathStep, lineageTable, shopLineagePaths } from "../test/lineageFixtures";
 import { endName, endOf, endPath, toPathRows } from "./lineagePaths";
 
@@ -78,6 +79,28 @@ describe("the rows of the list of paths", () => {
       }),
     );
     expect(columns.through).toEqual(["warehouse.report.spent", "shop.public.report.spent"]);
+  });
+
+  test("are to check for what any of their steps is, each once and in the order of the answer", () => {
+    const gdpr = classificationRef({ id: 7 });
+    const pci = classificationRef({ id: 2, key: "pci", name: "PCI" });
+    const other = classificationRef({ id: 3, key: "other", name: "Other" });
+    const [first, second] = toPathRows(
+      shopLineagePaths({
+        // The order of the registry, which is not that of the ids, and not that in which the steps meet them.
+        classifications: [gdpr, pci, other],
+        steps: [
+          lineagePathStep(1, 3),
+          lineagePathStep(2, 3, { toCheck: [2] }),
+          lineagePathStep(3, 4, { toCheck: [7, 2] }),
+        ],
+      }),
+    );
+    expect(first.toCheck).toEqual([gdpr, pci]);
+    expect(first.steps.map((step) => step.toCheck)).toEqual([[pci], [gdpr, pci]]);
+    expect(second.toCheck).toEqual([gdpr, pci]);
+    expect(second.steps.map((step) => step.toCheck)).toEqual([[], [gdpr, pci]]);
+    expect(toPathRows(shopLineagePaths())[0].toCheck).toEqual([]);
   });
 
   test("leave out a path of which a node or a step is not in the answer", () => {
