@@ -17,6 +17,30 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.22.0",
+    date: "2026-12-27",
+    en: `- **Settle several results at once.** On the page "Results to check", tick the rows you see and mark them all, or say with one reason that they do not need the classification. Only rows on the screen can be ticked: a row that leaves the list meanwhile is not touched.
+- **Find a column as the start or the end of a path.** From and To on the Lineage screen now find columns as well as tables. Type two letters or more of the column's own name.
+- **Notes in an opened path.** Open a row of the paths and each step shows the notes that people and agents wrote on its links.
+- **The colouring is remembered.** The Lineage picture opens with the colouring you chose last. A link that somebody sends you shows its own and leaves yours alone.
+
+**Good to know**
+- Hypatia now reads at most four pictures of the lineage at the same time, two for one person. Another waits a few seconds. This keeps very large pictures from using up the server's memory, and in everyday work you will not notice it.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.`,
+    pl: `- **Rozstrzygnij kilka wyników naraz.** Na stronie „Wyniki do sprawdzenia” zaznacz widoczne wiersze i nadaj wszystkim klasyfikację albo wskaż, z jednym uzasadnieniem, że jej nie potrzebują. Zaznaczyć można tylko wiersze widoczne na ekranie: wiersz, który w międzyczasie zniknie z listy, zostaje bez zmian.
+- **Znajdź kolumnę jako początek albo koniec ścieżki.** Pola „Skąd” i „Dokąd” na ekranie pochodzenia znajdują teraz także kolumny, a nie tylko tabele. Wpisz co najmniej dwie litery nazwy samej kolumny.
+- **Notatki w otwartej ścieżce.** Otwórz wiersz na liście ścieżek, a każdy krok pokaże notatki, które ludzie i agenci dodali do jego powiązań.
+- **Hypatia pamięta kolorowanie.** Rysunek pochodzenia otwiera się z kolorowaniem wybranym ostatnio. Link, który ktoś Ci wyśle, pokazuje własne i nie zmienia Twojego.
+
+**Warto wiedzieć**
+- Hypatia odczytuje teraz naraz najwyżej cztery rysunki pochodzenia, z czego dwa dla jednej osoby. Kolejny czeka kilka sekund. Dzięki temu bardzo duże rysunki nie zużyją całej pamięci serwera, a na co dzień tego nie zauważysz.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.`,
+  },
+  {
     version: "0.21.0",
     date: "2026-12-27",
     en: `- **Results to check, for the whole catalog.** A new page in the menu lists the columns that are made from data with a classification and do not have it themselves, for example a report column made from an e-mail address marked GDPR. Narrow the list by classification or by database, and go from each row to its place in the picture.

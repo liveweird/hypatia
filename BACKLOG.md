@@ -39,11 +39,9 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Decisions that no longer apply** (the result is marked now, or the flow is gone): show them and clear them. They are in no list today.
 - [new] **Results to check, and decisions, on the page of a column.**
 - [new] **Only the paths with something to check**, as a filter of the Paths view.
-- [new] **Remember the colouring of the Lineage screen.** Today it is only in the address.
 - [new] **Classifications on flows that name no columns.** They are not checked today, because nothing says which column went.
 - [new] **A path alone in the picture**: "Show in the picture" opens the tables of the path one by one, and not every table within its steps.
-- [new] **A column as From or To, found by search.** Today a column is reached from its page, the picture or a row of the paths.
-- [new] **The note of each link in an opened path.** Today it is one click away, in the picture.
+- [new] **The notes of a path on a table with more than 1,000 links**: one may be missing there, and the screen says so. It needs a read of its own.
 - [new] **One picker for the link form and the Toadie dialog**: both carry a copy of what `SearchPicker` does.
 - [new] **Lineage that an application makes.** A database only declares that of its views. An agent reads the application's code and suggests
   the rest over MCP, starting with Lettuce.
@@ -54,12 +52,11 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Operations
 
-- [new] **Slots for the lineage read**, as the query language has them (`QuerySlots`). In a catalog of millions of links one read takes 11 to
-  22 s, and about 20 at once would hold every connection to the database.
 - [new] **Long lists of ids in statements.** `bindAnyId` casts the list for every row it filters: 14.6 s against 0.7 s, measured on one statement
   with 1,250 ids over 400,000 rows. The paths read avoids it; `LineageService.among` and others may pay the same.
 - [new] **The list of results to check with millions of them.** One classification that reaches 2 million results takes 8 to 12 s to a page and is
   answered `400`.
+- [new] **Pin the memory of four lineage reads at the cap** in the heap tests: the figures behind the limit come from a temporary test.
 - [new] **OpenTelemetry 1.69 with its Ktor instrumentation.** Waits for opentelemetry-java-instrumentation 2.35.0 on Maven Central; then bump the
   SDK, `opentelemetry-ktor` and semconv together and regenerate the locks and checksums. The SDK alone breaks startup (Dependabot #7, closed; #16, open).
 - [new] **Remove deleted databases for good** after a time. Their rows stay, and a catalog that lost many large ones gets slower.
