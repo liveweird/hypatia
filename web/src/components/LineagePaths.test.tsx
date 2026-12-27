@@ -1033,7 +1033,7 @@ describe("the list of paths narrowed to what there is to check", () => {
   ])("with nothing to check on any path of a %s list, a sentence stands in place of the table", async (_, truncated) => {
     setup(shopLineagePaths({ truncated }));
     renderPage(narrowedRoute);
-    const none = await screen.findByText(/^None of the 2 listed paths has anything to check\./);
+    const none = await screen.findByText(/^No listed path has anything to check/);
     expect(none).toHaveAttribute("role", "status");
     expect(none.textContent).toBe(`No listed path has anything to check (paths listed: 2).${truncated ? ` ${UNLISTED}` : ""}`);
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
@@ -1050,6 +1050,6 @@ describe("the list of paths narrowed to what there is to check", () => {
     expect(onlySwitch()).toBeChecked();
     expect(onlySwitch()).toBeEnabled();
     expect(screen.getByText("The list is not narrowed: it is not known what is to check.")).toBeInTheDocument();
-    expect(screen.queryByText(/^Paths with something to check|^None of the/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Paths with something to check|^No listed path/)).not.toBeInTheDocument();
   });
 });
