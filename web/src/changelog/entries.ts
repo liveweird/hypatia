@@ -21,7 +21,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
     date: "2026-12-27",
     en: `- **Results to check, for the whole catalog.** A new page in the menu lists the columns that are made from data with a classification and do not have it themselves, for example a report column made from an e-mail address marked GDPR. Narrow the list by classification or by database, and go from each row to its place in the picture.
 - **Mark a result with one press.** On the list and on the Lineage picture, a button gives the result the classification of its source. The picture stays where you were.
-- **Say that a result does not need it.** A column that holds only yes or no made from an e-mail address is not personal data. Say so, with a reason if you like, and it leaves the list. Your decision covers that one source: when the column is later made from another marked one, it is listed again. Anybody can take a decision back, and the history of the column shows both.
+- **Say that a result does not need it.** A column made from marked data may hold nothing that calls for the classification. Whether that is so is for you to judge: say it, with a reason if you like, and the column leaves the list. Your decision covers that one source: when the column is later made from another marked one, it is listed again. Anybody can take a decision back, and the history of the column shows both.
 - **Paths say where to look.** The list of paths on the Lineage screen has a column "To check", and an opened row shows at which step.
 
 **Good to know**
@@ -33,13 +33,13 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
 - Take a backup of the database first, as always. This update adds one table to the database and changes nothing that is there.`,
     pl: `- **Wyniki do sprawdzenia w całym katalogu.** Nowa strona w menu pokazuje kolumny, które powstają z danych z klasyfikacją, a same jej nie mają, na przykład kolumnę raportu wyliczoną z adresu e-mail z klasyfikacją RODO. Zawęź listę do klasyfikacji albo bazy danych i przejdź z wiersza do miejsca na rysunku.
 - **Oznacz wynik jednym naciśnięciem.** Na liście i na rysunku pochodzenia przycisk nadaje wynikowi klasyfikację jego źródła. Rysunek zostaje tam, gdzie patrzysz.
-- **Powiedz, że wynik jej nie potrzebuje.** Kolumna, w której jest tylko „tak” lub „nie” wyliczone z adresu e-mail, nie zawiera danych osobowych. Wskaż to, z powodem lub bez, a zniknie z listy. Decyzja dotyczy tylko tego jednego źródła: gdy kolumna zacznie powstawać także z innej oznaczonej kolumny, znów trafi na listę. Każdy może cofnąć decyzję, a historia kolumny pokazuje jedno i drugie.
+- **Powiedz, że wynik jej nie potrzebuje.** Kolumna, która powstaje z oznaczonych danych, może nie zawierać niczego, co wymagałoby klasyfikacji. Ocena należy do Ciebie: wskaż to, z uzasadnieniem lub bez, a kolumna zniknie z listy. Decyzja dotyczy tylko tego jednego źródła: gdy kolumna zacznie powstawać także z innej oznaczonej kolumny, znów trafi na listę. Każdy może cofnąć decyzję, a historia kolumny pokazuje jedno i drugie.
 - **Ścieżki mówią, gdzie zajrzeć.** Lista ścieżek na ekranie pochodzenia ma kolumnę „Do sprawdzenia”, a otwarty wiersz pokazuje, na którym kroku.
 
 **Warto wiedzieć**
 - Na listę nie trafia wynik, który jest tylko agregacją, na przykład liczbą albo sumą, ani przepływ bez wskazanych kolumn.
 - Oznaczać, decydować i cofać decyzje może każda zalogowana osoba. Agenci nie widzą tych decyzji i nie mogą ich podejmować.
-- Nie wpisuj danych w powodzie. Widać go przy decyzji i nie trafia do historii ani do logów.
+- Nie wpisuj danych w uzasadnieniu. Widać je przy decyzji i nie trafia do historii ani do logów.
 
 **Przed aktualizacją**
 - Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja dodaje do bazy jedną tabelę i nie zmienia niczego, co już w niej jest.`,

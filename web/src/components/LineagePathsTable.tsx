@@ -263,7 +263,7 @@ export default function LineagePathsTable({ answer, onNarrow }: { answer: Lineag
   // With both ends chosen every way is a row of its own, told by what it goes through.
   const showWays = answer.fromId === null || answer.toId === null;
   return (
-    <Table.ScrollContainer minWidth={1040}>
+    <Table.ScrollContainer minWidth={980}>
       <DataTable label={t("lineage.view.paths")}>
         <Table.Thead>
           <Table.Tr>

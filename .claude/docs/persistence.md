@@ -193,7 +193,8 @@ A closed vocabulary without a CHECK can be overwritten past the application, wit
   statement has 5 s (`queryTimeout`); one over it is a `500`, except the two below.
 - **The results to check of the paths read** (`stepChecksStatement`, `catalog/LineageChecks.kt`): after the paths are found, one
   statement of the same rule over the pairs of their steps (at most 5,000), and one for the names of the classifications found, in a
-  transaction of their own: a failure of either, or 5 s, leaves them out (`checksLeftOut`) and costs no path. It hands over at most one
+  transaction of their own: a failure of either, or 5 s, leaves them out (`checksLeftOut`) and costs no path. The request keeps its place among the path searches
+  meanwhile, so a shape that is left out holds it about 5 s longer. It hands over at most one
   row past `MAX_LINEAGE_CHECKS` (20,000), a row being a classification and a step; a step of tables is one row however many of its
   column pairs are to check. **The ids are arrays read from their text once**: in a condition that filters rows, the cast that
   `bindAnyId` writes is evaluated for every row (1,250 ids over 400,000 rows: 14.6 s, read once 0.7 s; this statement, narrowed that way

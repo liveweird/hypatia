@@ -196,7 +196,7 @@
     "onlyTo": "Only paths into {{name}}",
     "everyWay": "Every way between these two",
     "check": "To check",
-    "checkHint": "A classification here means that at one of the steps of the path a column is made from a column marked with it and is not marked itself, so somebody should check whether it should be. Open the row to see at which step. Not counted: results that are only aggregated, flows that name no columns, and columns that somebody said do not need it. An empty cell means that none was found.",
+    "checkHint": "A classification here means that at one of the steps of the path a column is made from a column marked with it and is not marked itself, so somebody should check whether it should be. Open the row to see at which step. Not counted: results that are only aggregated, flows that name no columns, and steps where somebody said that the result does not need the classification of that source. An empty cell means that none was found.",
     "checkBadgeHint": "To check: a column on this path is made from one marked {{name}} and is not marked itself. Open the row to see at which step.",
     "checkUnknown": "Not known",
     "stepCheck": "To check: {{name}}",
