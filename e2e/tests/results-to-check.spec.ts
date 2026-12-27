@@ -297,7 +297,10 @@ test("a decision that no longer applies is listed with why and cleared", async (
     await expect(rows).toContainText(`Reason: ${reason}`);
 
     const named = `${totalsCustomer.path}, ${className}, made from ${customer.path}`;
-    await page.getByRole("button", { name: `Clear the decision: ${named}`, exact: true }).click();
+    const clear = page.getByRole("button", { name: `Clear the decision: ${named}`, exact: true });
+    // Whole, without scrolling the table sideways.
+    await expect(clear).toBeInViewport({ ratio: 1 });
+    await clear.click();
     const confirm = await readyDialog(page, "Clear the decision?");
     const [cleared] = await Promise.all([
       waitForApi(page, { method: "DELETE", path: `/api/v1/lineage/exemptions/${decisionId}` }),

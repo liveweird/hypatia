@@ -220,7 +220,7 @@ function ChecksTable({
   // By the rows and not by the choice above: the rows of before may still be on screen.
   const decided = items.some((check) => check.exemptionId !== null);
   return (
-    <Table.ScrollContainer minWidth={decided ? 1100 : 930}>
+    <Table.ScrollContainer minWidth={decided ? 1000 : 930}>
       <DataTable label={t("lineage.results.title")}>
         <Table.Thead>
           <Table.Tr>
@@ -239,7 +239,8 @@ function ChecksTable({
             <Table.Th>{t("lineage.results.result")}</Table.Th>
             <Table.Th>{t("lineage.results.source")}</Table.Th>
             {decided && <Table.Th>{t("lineage.results.decision")}</Table.Th>}
-            <Table.Th>{t("common.table.operations")}</Table.Th>
+            {/* Wide enough for its button beside the four columns of text that a decision has. */}
+            <Table.Th w={decided ? 160 : undefined}>{t("common.table.operations")}</Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>{items.map((check, index) => children(check, index))}</Table.Tbody>
