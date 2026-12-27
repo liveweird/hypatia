@@ -35,7 +35,7 @@ fun Application.configureOwnerRoutes() {
     routing {
         authenticate {
             get<OwnersResource> {
-                call.respond(OwnerList(owners.list()))
+                call.respond(OwnerList(owners.list(Reach.EVERYTHING)))
             }
             post<OwnersResource> {
                 val caller = call.caller()

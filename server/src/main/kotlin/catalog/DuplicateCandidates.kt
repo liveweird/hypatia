@@ -52,12 +52,24 @@ private fun notAKey(a: String) =
     "NOT $a.in_primary_key AND NOT $a.in_foreign_key AND octet_length($a.name) <= $MAX_INDEXED_BYTES " +
         "AND COALESCE(octet_length($a.data_type), 0) <= $MAX_INDEXED_BYTES"
 
-/** The columns with a link of any kind to another one of their own group: how the two relate is known. */
-private val LINKED = """
+/**
+ * The columns with a link of any kind to another one of their own group: how the two relate is known. Only a link with both ends
+ * in databases [reach] sees says so: one to or through a column that is not seen tells nothing, so two seen columns that relate
+ * only through a hidden one count as not linked.
+ */
+private fun linkedColumns(reach: Reach): SqlText {
+    val statement = SqlText(
+        """
     WITH pairs AS (
         SELECT s.id AS one, t.id AS other FROM asset_links l JOIN assets s ON s.id = l.source_id JOIN assets t ON t.id = l.target_id
-         WHERE l.active AND ${linkEndsSound("l")} AND s.data_type = t.data_type AND ${foldedName("s")} = ${foldedName("t")})
-    SELECT one FROM pairs UNION ALL SELECT other FROM pairs"""
+         WHERE l.active AND ${linkEndsSound("l")} AND s.data_type = t.data_type AND ${foldedName("s")} = ${foldedName("t")}""",
+    )
+    for (end in listOf("s", "t")) reach.seen("$end.database_id")?.let { statement.sql(" AND ").add(it) }
+    return statement.sql(
+        """)
+    SELECT one FROM pairs UNION ALL SELECT other FROM pairs""",
+    )
+}
 
 /**
  * Columns that look like the same data kept twice: same folded name, same type. It is a hint computed from names and types alone
@@ -66,34 +78,41 @@ private val LINKED = """
 class DuplicateCandidateService(private val database: R2dbcDatabase) {
     /**
      * The groups, largest first. One is listed until each of its columns is linked to another of them, and then always whole: to see
-     * which column is still missing, one has to see the others.
+     * which column is still missing, one has to see the others. What [reach] does not see is not there: groups, their counts and
+     * what is linked are judged among the seen columns only.
      */
-    suspend fun list(search: String?, databaseId: UInt?, paging: PageRequest): PageResponse<DuplicateCandidate> =
+    suspend fun list(search: String?, databaseId: UInt?, paging: PageRequest, reach: Reach): PageResponse<DuplicateCandidate> =
         suspendTransaction(database) {
-            val total = SqlText("SELECT count(*) FROM (").add(groups(search, databaseId)).sql(") g").long()
-            val groups = groups(search, databaseId)
+            val total = SqlText("SELECT count(*) FROM (").add(groups(search, databaseId, reach)).sql(") g").long()
+            val groups = groups(search, databaseId, reach)
                 .sql(" ORDER BY members DESC, folded, a.data_type").page(paging)
                 .rows { Triple(it.text("folded"), it.text("data_type"), it.int("members")) }
-            paging.toPage(describe(groups, search, databaseId), total)
+            paging.toPage(describe(groups, search, databaseId, reach), total)
         }
 
-    private fun candidates(search: String?, databaseId: UInt?): SqlText {
+    private fun candidates(search: String?, databaseId: UInt?, reach: Reach): SqlText {
         val where = SqlText("a.kind = 'COLUMN' AND a.state = 'ACTIVE' AND ${inSoundDatabase("a")} AND ${notAKey("a")}")
         databaseId?.let { where.sql(" AND a.database_id = ").bind(it) }
         search?.let { where.sql(" AND ").containsAssetText("a.name", it) }
+        reach.seen("a.database_id")?.let { where.sql(" AND ").add(it) }
         return where
     }
 
-    internal fun groups(search: String?, databaseId: UInt?): SqlText =
+    internal fun groups(search: String?, databaseId: UInt?, reach: Reach): SqlText =
         SqlText("SELECT ${foldedName("a")} AS folded, a.data_type, count(*) AS members FROM assets a WHERE ")
-            .add(candidates(search, databaseId))
+            .add(candidates(search, databaseId, reach))
             .sql(" GROUP BY folded, a.data_type HAVING count(DISTINCT a.table_id) > 1")
-            .sql(" AND count(*) FILTER (WHERE a.id NOT IN ($LINKED)) > 0")
+            .sql(" AND count(*) FILTER (WHERE a.id NOT IN (").add(linkedColumns(reach)).sql(")) > 0")
 
     /** The groups of one page with their first columns: two statements whatever the number of groups, not two for each. */
-    private suspend fun describe(groups: List<Triple<String, String, Int>>, search: String?, databaseId: UInt?): List<DuplicateCandidate> {
+    private suspend fun describe(
+        groups: List<Triple<String, String, Int>>,
+        search: String?,
+        databaseId: UInt?,
+        reach: Reach,
+    ): List<DuplicateCandidate> {
         if (groups.isEmpty()) return emptyList()
-        val listed = listed(groups, search, databaseId)
+        val listed = listed(groups, search, databaseId, reach)
         val refs = assetRefs(listed.values.flatMap { members -> members.map { it.first } })
         return groups.mapIndexed { place, (folded, dataType, members) ->
             val own = listed[place].orEmpty()
@@ -112,6 +131,7 @@ class DuplicateCandidateService(private val database: R2dbcDatabase) {
         groups: List<Triple<String, String, Int>>,
         search: String?,
         databaseId: UInt?,
+        reach: Reach,
     ): Map<Int, List<Pair<UInt, Boolean>>> {
         val page = JsonArray(
             groups.mapIndexed { place, (folded, dataType, _) ->
@@ -122,20 +142,27 @@ class DuplicateCandidateService(private val database: R2dbcDatabase) {
                 }
             },
         )
-        val members = SqlText(
-            """SELECT x.place, x.id, x.linked FROM (
-                 SELECT m.place, m.id, m.linked, row_number() OVER (PARTITION BY m.place ORDER BY m.linked, $BY_PATH) AS nth
-                   FROM (SELECT g.place, a.id, a.id IN ($LINKED) AS linked
-                           FROM jsonb_to_recordset(CAST(""",
-        ).bind(page.toString()).sql(
-            """ AS jsonb)) AS g(place bigint, folded text, data_type text)
-                           JOIN assets a ON ${foldedName("a")} = g.folded AND a.data_type = g.data_type AND """,
-        ).add(candidates(search, databaseId)).sql(
-            """) m, $ASSET_WITH_PARENTS WHERE a.id = m.id) x
-               WHERE x.nth <= $MAX_LISTED_PER_GROUP ORDER BY x.place, x.nth""",
-        ).rows { Triple(it.int("place"), it.id("id"), it.bool("linked")) }
+        val members = membersStatement(page.toString(), search, databaseId, reach)
+            .rows { Triple(it.int("place"), it.id("id"), it.bool("linked")) }
         return members.groupBy({ it.first }, { it.second to it.third })
     }
+
+    /** The statement of [listed]; [page] is its groups as JSON. */
+    internal fun membersStatement(page: String, search: String?, databaseId: UInt?, reach: Reach): SqlText =
+        SqlText(
+            """SELECT x.place, x.id, x.linked FROM (
+                 SELECT m.place, m.id, m.linked, row_number() OVER (PARTITION BY m.place ORDER BY m.linked, $BY_PATH) AS nth
+                   FROM (SELECT g.place, a.id, a.id IN (""",
+        ).add(linkedColumns(reach)).sql(
+            """) AS linked
+                           FROM jsonb_to_recordset(CAST(""",
+        ).bind(page).sql(
+            """ AS jsonb)) AS g(place bigint, folded text, data_type text)
+                           JOIN assets a ON ${foldedName("a")} = g.folded AND a.data_type = g.data_type AND """,
+        ).add(candidates(search, databaseId, reach)).sql(
+            """) m, $ASSET_WITH_PARENTS WHERE a.id = m.id) x
+               WHERE x.nth <= $MAX_LISTED_PER_GROUP ORDER BY x.place, x.nth""",
+        )
 
     /** Columns of other tables that may hold the same data as the column [id]; null when there is no such asset. */
     suspend fun listFor(id: UInt): AssetList? = suspendTransaction(database) {

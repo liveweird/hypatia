@@ -3,7 +3,9 @@ package ch.nokillswit
 import ch.nokillswit.catalog.ASSET_WITH_PARENTS
 import ch.nokillswit.catalog.AssetFilter
 import ch.nokillswit.catalog.AssetKind
+import ch.nokillswit.catalog.BY_PATH
 import ch.nokillswit.catalog.DatabaseEngine
+import ch.nokillswit.catalog.DuplicateCandidateService
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.conditions
@@ -13,8 +15,10 @@ import ch.nokillswit.catalog.inSoundDatabase
 import ch.nokillswit.catalog.linkCountsStatement
 import ch.nokillswit.catalog.linkEndsSound
 import ch.nokillswit.catalog.linksOutside
+import ch.nokillswit.catalog.listedClassifications
 import ch.nokillswit.catalog.listedDatabases
 import ch.nokillswit.catalog.listedLinks
+import ch.nokillswit.catalog.listedOwners
 import ch.nokillswit.catalog.soundDatabase
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.joined
@@ -119,6 +123,50 @@ class ReachTest {
                 linkCountsStatement(1u, AssetKind.TABLE, reach).toString(),
             )
             assertNull(linksOutside(1u, AssetKind.TABLE, reach), "there is nothing outside to count")
+        }
+    }
+
+    @Test
+    fun `without a chosen list to see, the registries and the duplicates are read with the statements of before`() {
+        val sound = inSoundDatabase("a")
+        val folded = "REPLACE(LOWER(a.name), '_', '')"
+        val candidate = "a.kind = 'COLUMN' AND a.state = 'ACTIVE' AND $sound AND NOT a.in_primary_key AND NOT a.in_foreign_key " +
+            "AND octet_length(a.name) <= 600 AND COALESCE(octet_length(a.data_type), 0) <= 600"
+        val linked = """
+    WITH pairs AS (
+        SELECT s.id AS one, t.id AS other FROM asset_links l JOIN assets s ON s.id = l.source_id JOIN assets t ON t.id = l.target_id
+         WHERE l.active AND ${linkEndsSound("l")} AND s.data_type = t.data_type AND REPLACE(LOWER(s.name), '_', '') = """ +
+            """REPLACE(LOWER(t.name), '_', ''))
+    SELECT one FROM pairs UNION ALL SELECT other FROM pairs"""
+        val duplicates = DuplicateCandidateService(sharedDatabaseForTests())
+        for (reach in listOf(Reach.EVERYTHING, Reach.of(seesAll = true, changesAll = false, listed = mapOf(1u to true)))) {
+            assertEquals(
+                "SELECT c.*, (SELECT count(*) FROM asset_classifications ac JOIN assets a ON a.id = ac.asset_id " +
+                    "WHERE a.state <> 'DELETED' AND $sound AND ac.classification_id = c.id) AS asset_count " +
+                    "FROM classifications c WHERE NOT c.marked_as_deleted ORDER BY c.position, LOWER(c.name)",
+                listedClassifications(reach).toString(),
+            )
+            assertEquals(
+                "SELECT o.*, (SELECT count(*) FROM assets a WHERE a.state <> 'DELETED' AND $sound AND a.owner_id = o.id) " +
+                    "AS asset_count FROM owners o WHERE NOT o.marked_as_deleted ORDER BY LOWER(o.name), o.id",
+                listedOwners(reach).toString(),
+            )
+            assertEquals(
+                "SELECT $folded AS folded, a.data_type, count(*) AS members FROM assets a WHERE $candidate " +
+                    "GROUP BY folded, a.data_type HAVING count(DISTINCT a.table_id) > 1 " +
+                    "AND count(*) FILTER (WHERE a.id NOT IN ($linked)) > 0",
+                duplicates.groups(null, null, reach).toString(),
+            )
+            assertEquals(
+                """SELECT x.place, x.id, x.linked FROM (
+                 SELECT m.place, m.id, m.linked, row_number() OVER (PARTITION BY m.place ORDER BY m.linked, $BY_PATH) AS nth
+                   FROM (SELECT g.place, a.id, a.id IN ($linked) AS linked
+                           FROM jsonb_to_recordset(CAST(? AS jsonb)) AS g(place bigint, folded text, data_type text)
+                           JOIN assets a ON $folded = g.folded AND a.data_type = g.data_type AND $candidate) m, $ASSET_WITH_PARENTS""" +
+                    """ WHERE a.id = m.id) x
+               WHERE x.nth <= 20 ORDER BY x.place, x.nth""",
+                duplicates.membersStatement("[]", null, null, reach).toString(),
+            )
         }
     }
 

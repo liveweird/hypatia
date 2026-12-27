@@ -13,6 +13,7 @@ import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkResponse
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.LinkUpdateRequest
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.infra.db.DatabaseKey
@@ -465,7 +466,7 @@ class LinkCatalogTest {
         suspend fun statements(pageSize: Int) = suspendTransaction(database) {
             val transaction = TransactionManager.current()
             val before = transaction.statementCount
-            val groups = service.list(null, db.id, PageRequest(1, pageSize, emptyList())).items.size
+            val groups = service.list(null, db.id, PageRequest(1, pageSize, emptyList()), Reach.EVERYTHING).items.size
             groups to transaction.statementCount - before
         }
         val (one, forOne) = statements(1)

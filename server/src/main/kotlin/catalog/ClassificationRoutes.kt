@@ -35,7 +35,7 @@ fun Application.configureClassificationRoutes() {
     routing {
         authenticate {
             get<ClassificationsResource> {
-                call.respond(ClassificationList(classifications.list()))
+                call.respond(ClassificationList(classifications.list(Reach.EVERYTHING)))
             }
             post<ClassificationsResource> {
                 val caller = call.caller()

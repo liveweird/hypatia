@@ -122,7 +122,8 @@ class McpReachTest {
             ),
             TableSnapshot(
                 name = "$canary-child",
-                columns = listOf(columnOf("$canary-parent", "integer")),
+                // With the column of the same name above, a group of possible duplicates that is all hidden.
+                columns = listOf(columnOf("$canary-parent", "integer"), columnOf("$canary-other", "integer")),
                 references = listOf(fkOf("$canary-fk", "$canary-parent", "$canary-table", "$canary-id")),
             ),
         ),
@@ -191,6 +192,12 @@ class McpReachTest {
             assertTrue("\"mode\":\"suggested\"" in answer, answer)
             listOf(answer)
         },
+        "list_classifications" to { agent, _ -> listOf(agent.answer("list_classifications")) },
+        "list_owners" to { agent, _ -> listOf(agent.answer("list_owners", mcpArgs("pageSize" to 100))) },
+        "list_duplicate_candidates" to { agent, b ->
+            val calls = listOf(mcpArgs("pageSize" to 100), mcpArgs("q" to b.canary))
+            calls.map { agent.answer("list_duplicate_candidates", it) }
+        },
     )
 
     private fun searches(b: Boundary): List<JsonObject> = listOf(AssetKind.SCHEMA, AssetKind.TABLE, AssetKind.COLUMN).flatMap { kind ->
@@ -245,6 +252,7 @@ class McpReachTest {
             assertEquals(1, total("kind" to "COLUMN", "classification" to b.classification))
             assertEquals(1, total("kind" to "TABLE", "owner" to b.owner))
             assertEquals(3, total("kind" to "COLUMN", "owner" to b.owner), "the columns of the one seen table it owns")
+            assertEquals(0, agent.call("list_duplicate_candidates").int("total"))
         }
     }
 
@@ -382,6 +390,9 @@ class McpReachTest {
             assertEquals(HttpStatusCode.NoContent, b.admin.delete("/api/v1/databases/${gone.id}").status)
             assertNoCanary(b, "list_databases", cases.getValue("list_databases")(agent, b))
             assertEquals(0, agent.call("list_databases").int("total"))
+            assertEquals(0, agent.call("list_duplicate_candidates").int("total"))
+            assertEquals(0, agent.assetsCarrying("list_classifications", b.classification))
+            assertEquals(0, agent.assetsCarrying("list_owners", b.owner))
             for (kind in AssetKind.entries) {
                 assertEquals(0, agent.call("search_assets", mcpArgs("kind" to kind.name)).int("total"), kind.name)
             }
@@ -389,6 +400,120 @@ class McpReachTest {
                 agent.call("get_asset", mcpArgs("path" to path)).assertFailed("NOT_FOUND", "No asset at $path")
             }
             agent.call("search_assets", mcpArgs("within" to b.seen.name)).assertFailed("NOT_FOUND")
+        }
+    }
+
+    // --- Registries, vocabulary and duplicates ---------------------------------------------------------------------------------
+
+    /** Every entry of a registry tool, from all its pages. `list_classifications` has none and no total: one answer holds it all. */
+    private suspend fun McpAgent.entries(tool: String): List<JsonObject> {
+        val first = call(tool, mcpArgs("pageSize" to 100))
+        val total = first.data["total"]?.jsonPrimitive?.content?.toInt() ?: return first.items
+        val all = first.items + (2..(total + 99) / 100).flatMap { call(tool, mcpArgs("page" to it, "pageSize" to 100)).items }
+        assertEquals(total, all.size, "$tool: the pages hold what the total says")
+        return all
+    }
+
+    /** The `assets` count of the entry [key] of a registry tool. */
+    private suspend fun McpAgent.assetsCarrying(tool: String, key: String): Int =
+        entries(tool).single { it["key"]!!.jsonPrimitive.content == key }["assets"]!!.jsonPrimitive.content.toInt()
+
+    private suspend fun McpAgent.keys(tool: String): List<String> = entries(tool).map { it["key"]!!.jsonPrimitive.content }
+
+    @Test
+    fun `the registries are whole for a limited key, and count only what it sees`() = testApplication {
+        enabled()
+        val b = boundary()
+        val onlyHidden = b.admin.createOwner()
+        b.admin.setOwner(b.asset(b.schema).id, onlyHidden.id)
+        val listed = linkedMapOf<String, List<String>>()
+        var vocabulary = ""
+        withMcpAgent(IntegrationScope.READ) { agent ->
+            // Carried by the hidden schema, table and column and by one seen column; owned: the hidden table and one seen table.
+            assertEquals(4, agent.assetsCarrying("list_classifications", b.classification))
+            assertEquals(2, agent.assetsCarrying("list_owners", b.owner))
+            assertEquals(1, agent.assetsCarrying("list_owners", onlyHidden.key))
+            for (tool in listOf("list_classifications", "list_owners")) listed[tool] = agent.keys(tool)
+            vocabulary = agent.answer("describe_query_language")
+        }
+        withMcpAgent(b.seesOnly(IntegrationScope.READ)) { agent ->
+            assertEquals(1, agent.assetsCarrying("list_classifications", b.classification))
+            assertEquals(1, agent.assetsCarrying("list_owners", b.owner))
+            assertEquals(0, agent.assetsCarrying("list_owners", onlyHidden.key))
+            for ((tool, keys) in listed) assertEquals(keys, agent.keys(tool), "$tool leaves no entry out")
+            // The vocabulary has nothing of any database in it, so it is one text for every key.
+            val own = agent.answer("describe_query_language")
+            assertEquals(vocabulary, own)
+            for (name in listOf(b.seen.name, b.hidden.name, b.canary)) assertFalse(own.contains(name, ignoreCase = true), name)
+        }
+    }
+
+    @Test
+    fun `duplicates are judged among the columns a key sees, as if the hidden database did not exist`() = testApplication {
+        enabled()
+        val (admin, _) = catalogAdminAndId()
+        val tag = "dup" + UUID.randomUUID().toString().take(8)
+        val seen = admin.addDatabase()
+        val hidden = admin.addDatabase()
+        fun table(name: String, vararg columns: String) = TableSnapshot(name, columns = columns.map { columnOf("${it}_$tag", "text") })
+        admin.importSchemas(
+            seen.id,
+            SchemaSnapshot(
+                "public",
+                tables = listOf(
+                    table("a", "alone", "pair", "through", "partly", "settled", "one_t", "onet"),
+                    table("b", "pair", "through", "partly", "settled"),
+                    table("c", "partly"),
+                ),
+            ),
+        )
+        admin.importSchemas(
+            hidden.id,
+            SchemaSnapshot("public", tables = listOf(table("h", "alone", "pair", "through", "partly", "settled", "onet"))),
+        )
+        val assets = admin.assetsByPath(seen.id) + admin.assetsByPath(hidden.id)
+        fun path(database: DatabaseResponse, table: String, column: String) = "${database.name}.public.$table.${column}_$tag"
+        fun id(database: DatabaseResponse, table: String, column: String) = checkNotNull(assets[path(database, table, column)]).id
+        // Two seen columns that relate only through the hidden one, by two kinds of link.
+        admin.addLink(LinkKind.DERIVED_FROM, id(seen, "a", "through"), id(hidden, "h", "through"))
+        admin.addLink(LinkKind.DUPLICATES, id(hidden, "h", "through"), id(seen, "b", "through"))
+        // One seen column linked to the hidden one only, the two others to each other.
+        admin.addLink(LinkKind.DUPLICATES, id(seen, "a", "partly"), id(hidden, "h", "partly"))
+        admin.addLink(LinkKind.DUPLICATES, id(seen, "b", "partly"), id(seen, "c", "partly"))
+        // The two seen ones linked to each other, the hidden one to none.
+        admin.addLink(LinkKind.DUPLICATES, id(seen, "a", "settled"), id(seen, "b", "settled"))
+
+        /** A group as its number of columns, the columns listed and those of them that are unlinked. */
+        data class Group(val count: Int, val columns: List<String>, val unlinked: List<String>)
+        fun JsonObject.paths(name: String) = get(name)!!.jsonArray.map { it.jsonPrimitive.content }
+        suspend fun McpAgent.groups(): Map<String, Group> {
+            val answer = call("list_duplicate_candidates", mcpArgs("q" to tag, "pageSize" to 100))
+            val groups = answer.items.associate { item ->
+                val name = item["name"]!!.jsonPrimitive.content.removeSuffix("_$tag").replace("_", "")
+                name to Group(item["count"]!!.jsonPrimitive.content.toInt(), item.paths("columns"), item.paths("unlinked"))
+            }
+            assertEquals(groups.size, answer.int("total"))
+            assertEquals(groups.size, call("list_duplicate_candidates", mcpArgs("q" to tag, "pageSize" to 1)).int("total"))
+            return groups
+        }
+
+        withMcpAgent(IntegrationScope.READ) { agent ->
+            val groups = agent.groups()
+            // Through and partly are linked in all their columns, so they are no candidates for who sees the hidden column.
+            assertEquals(setOf("alone", "pair", "settled", "onet"), groups.keys)
+            assertEquals(listOf(2, 3, 3, 3), listOf("alone", "pair", "settled", "onet").map { groups.getValue(it).count })
+            assertEquals(listOf(path(hidden, "h", "settled")), groups.getValue("settled").unlinked)
+        }
+        val access = KeyAccess(IntegrationScope.READ, seesAll = false, listOf(seen.id), changesAll = true, emptyList())
+        withMcpAgent(access) { agent ->
+            val groups = agent.groups()
+            // Alone has one column left and onet two of one table: no group. Settled is linked in both of those left.
+            assertEquals(setOf("pair", "through", "partly"), groups.keys)
+            fun both(column: String) = listOf(path(seen, "a", column), path(seen, "b", column))
+            assertEquals(Group(2, both("pair"), both("pair")), groups.getValue("pair"))
+            assertEquals(Group(2, both("through"), both("through")), groups.getValue("through"))
+            val partly = listOf("a", "b", "c").map { path(seen, it, "partly") }
+            assertEquals(Group(3, partly, partly.take(1)), groups.getValue("partly"))
         }
     }
 
@@ -436,18 +561,15 @@ class McpReachTest {
     }
 
     private companion object {
-        /** The cases whose answers hold nothing of the hidden database for any key: no vocabulary of its own, only counts. */
-        val TELL_NOTHING = setOf("describe_query_language", "annotate_assets")
+        /** The cases whose answers hold nothing of the hidden database for any key: no vocabulary of its own, only counts (each has a test of its numbers). */
+        val TELL_NOTHING = setOf("describe_query_language", "annotate_assets", "list_classifications", "list_owners")
 
         /**
          * These still answer from, or write to, the whole catalog; each step that limits one takes it from here. `get_asset` is not
          * among them, but the suggestions it shows are not limited yet either.
          */
         val NOT_YET_LIMITED = setOf(
-            "list_classifications",
-            "list_owners",
             "run_query",
-            "list_duplicate_candidates",
             "list_suggestions",
             "add_links",
             "remove_link",

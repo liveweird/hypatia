@@ -71,7 +71,7 @@ class SearchIndexTest {
     }
 
     /** The plans of [statements] over [CATALOG], each with sequential scans off, so that what is left is what an index can do. */
-    private fun plansOf(inGroupOrder: Boolean = false, statements: (Long) -> List<SqlText>): List<String> = runBlocking {
+    private fun plansOf(inGroupOrder: Boolean = false, statements: suspend (Long) -> List<SqlText>): List<String> = runBlocking {
         suspendTransaction(database) {
             CATALOG.forEach { exec(it) }
             exec("SET LOCAL enable_seqscan = off")
@@ -144,7 +144,23 @@ class SearchIndexTest {
     @Test
     fun `the duplicate groups are counted by an index-only scan, for every database and for one`() {
         val service = DuplicateCandidateService(database)
-        val plans = plansOf(inGroupOrder = true) { listOf(service.groups(null, null), service.groups(null, 1u)) }
+        val plans = plansOf(inGroupOrder = true) { listOf(null, 1u).map { service.groups(null, it, Reach.EVERYTHING) } }
+        plans.forEach {
+            assertTrue("Index Only Scan using idx_assets_duplicate_group" in it, "the groups are not read from the index alone:\n$it")
+        }
+    }
+
+    @Test
+    fun `the duplicate groups of a key's chosen databases are still counted by an index-only scan`() {
+        val service = DuplicateCandidateService(database)
+        val plans = plansOf(inGroupOrder = true) { column ->
+            val own = SqlText("SELECT database_id AS id FROM assets WHERE id = ").bind(column).rows { it.long("id").toUInt() }.single()
+            // A list of one, and one of two hundred: the database of the columns and others.
+            listOf(listOf(own), (1u..199u).toList() + own).map { ids ->
+                val reach = Reach.of(seesAll = false, changesAll = true, listed = ids.associateWith { false })
+                service.groups(null, null, reach)
+            }
+        }
         plans.forEach {
             assertTrue("Index Only Scan using idx_assets_duplicate_group" in it, "the groups are not read from the index alone:\n$it")
         }
@@ -153,7 +169,9 @@ class SearchIndexTest {
     @Test
     fun `the columns of a group are found in the duplicate index, and a search of the groups in the trigram index`() {
         val service = DuplicateCandidateService(database)
-        val (sameGroup, searched) = plansOf { column -> listOf(service.sameGroupAs(column.toUInt()), service.groups("customer", null)) }
+        val (sameGroup, searched) = plansOf { column ->
+            listOf(service.sameGroupAs(column.toUInt()), service.groups("customer", null, Reach.EVERYTHING))
+        }
         assertTrue("idx_assets_duplicate_group" in sameGroup, "the group of a column does not use its index:\n$sameGroup")
         assertTrue("idx_assets_name_trgm" in searched, "a search of the groups does not use the trigram index:\n$searched")
     }
@@ -213,7 +231,7 @@ class SearchIndexTest {
                     "data_type = (SELECT string_agg(chr(19968 + (random() * 20000)::int), '') FROM generate_series(1, 500)) " +
                     "WHERE id = (SELECT min(id) FROM assets WHERE name = 'Field_1')",
             )
-            val groups = DuplicateCandidateService(database).groups(null, null).rows { it.text("folded") }
+            val groups = DuplicateCandidateService(database).groups(null, null, Reach.EVERYTHING).rows { it.text("folded") }
             val longest = SqlText("SELECT max(octet_length(name)) AS n FROM assets WHERE kind = 'COLUMN'").rows { it.long("n") }.single()
             rollback()
             groups.size to longest

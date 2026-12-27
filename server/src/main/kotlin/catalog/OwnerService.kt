@@ -20,13 +20,38 @@ import org.jetbrains.exposed.v1.r2dbc.update
 
 val OwnerServiceKey = AttributeKey<OwnerService>("OwnerService")
 
+private const val HELD = "FROM assets a WHERE a.state <> 'DELETED'"
+
+/** Every asset that has one, also in a database that is left out: deleting it would strip what people recorded there. */
+private const val HOLDERS = "SELECT count(*) $HELD"
+
+/**
+ * The owners that are not deleted, all of them whatever [reach]: the list is shared vocabulary. The count shown is the one of the
+ * assets a list shows, so a database that is left out (`DamagedRows`) is not counted, nor one that [reach] does not see.
+ */
+private fun countedOwners(reach: Reach): SqlText {
+    val seen = reach.seen("a.database_id") ?: return SqlText(
+        "SELECT o.*, ($HOLDERS AND ${inSoundDatabase("a")} AND a.owner_id = o.id) AS asset_count " +
+            "FROM owners o WHERE NOT o.marked_as_deleted",
+    )
+    // Counted once for all of them. Counted per entry, a database imported since the last ANALYZE is expected to hold one row
+    // and is read whole for every entry.
+    return SqlText("WITH held AS MATERIALIZED (SELECT a.owner_id AS id, count(*) AS assets $HELD")
+        .sql(" AND a.owner_id IS NOT NULL AND ${inSoundDatabase("a")} AND ").add(seen).sql(" GROUP BY a.owner_id) ")
+        .sql("SELECT o.*, COALESCE(h.assets, 0) AS asset_count FROM owners o LEFT JOIN held h ON h.id = o.id ")
+        .sql("WHERE NOT o.marked_as_deleted")
+}
+
+/** The statement of [OwnerService.list]. */
+internal fun listedOwners(reach: Reach): SqlText = countedOwners(reach).sql(" ORDER BY LOWER(o.name), o.id")
+
 class OwnerService(private val database: R2dbcDatabase) {
-    suspend fun list(): List<OwnerResponse> = suspendTransaction(database) {
-        SqlText("$SELECT ORDER BY LOWER(o.name), o.id").rows { it.toOwner() }
+    suspend fun list(reach: Reach): List<OwnerResponse> = suspendTransaction(database) {
+        listedOwners(reach).rows { it.toOwner() }
     }
 
     suspend fun read(id: UInt): OwnerResponse? = suspendTransaction(database) {
-        SqlText("$SELECT AND o.id = ").bind(id).rows { it.toOwner() }.singleOrNull()
+        countedOwners(Reach.EVERYTHING).sql(" AND o.id = ").bind(id).rows { it.toOwner() }.singleOrNull()
     }
 
     /** The ids of [keys] among the owners that are not deleted; an unknown key maps to nothing. */
@@ -61,15 +86,6 @@ class OwnerService(private val database: R2dbcDatabase) {
         this[Owners.name] = request.name
         this[Owners.contact] = request.contact
         this[Owners.description] = request.description
-    }
-
-    private companion object {
-        /** Every asset that has one, also in a database that is left out: deleting it would strip what people recorded there. */
-        const val HOLDERS = "SELECT count(*) FROM assets a WHERE a.state <> 'DELETED'"
-
-        /** The count shown is the one of the assets a list shows, so a database that is left out (`DamagedRows`) is not counted. */
-        val SELECT = "SELECT o.*, ($HOLDERS AND ${inSoundDatabase("a")} AND a.owner_id = o.id) AS asset_count " +
-            "FROM owners o WHERE NOT o.marked_as_deleted"
     }
 }
 

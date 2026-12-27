@@ -23,13 +23,38 @@ import org.jetbrains.exposed.v1.r2dbc.update
 
 val ClassificationServiceKey = AttributeKey<ClassificationService>("ClassificationService")
 
+private const val CARRIED = "FROM asset_classifications ac JOIN assets a ON a.id = ac.asset_id WHERE a.state <> 'DELETED'"
+
+/** Every asset that carries one, also in a database that is left out: deleting it would strip what people recorded there. */
+private const val CARRIERS = "SELECT count(*) $CARRIED"
+
+/**
+ * The classifications that are not deleted, all of them whatever [reach]: the registry is shared vocabulary. The count shown is the
+ * one of the assets a list shows, so a database that is left out (`DamagedRows`) is not counted, nor one that [reach] does not see.
+ */
+private fun countedClassifications(reach: Reach): SqlText {
+    val seen = reach.seen("a.database_id") ?: return SqlText(
+        "SELECT c.*, ($CARRIERS AND ${inSoundDatabase("a")} AND ac.classification_id = c.id) AS asset_count " +
+            "FROM classifications c WHERE NOT c.marked_as_deleted",
+    )
+    // Counted once for all of them. Counted per entry, a database imported since the last ANALYZE is expected to hold one row
+    // and is read whole for every entry.
+    return SqlText("WITH carried AS MATERIALIZED (SELECT ac.classification_id AS id, count(*) AS assets $CARRIED")
+        .sql(" AND ${inSoundDatabase("a")} AND ").add(seen).sql(" GROUP BY ac.classification_id) ")
+        .sql("SELECT c.*, COALESCE(n.assets, 0) AS asset_count FROM classifications c LEFT JOIN carried n ON n.id = c.id ")
+        .sql("WHERE NOT c.marked_as_deleted")
+}
+
+/** The statement of [ClassificationService.list]. */
+internal fun listedClassifications(reach: Reach): SqlText = countedClassifications(reach).sql(" ORDER BY c.position, LOWER(c.name)")
+
 class ClassificationService(private val database: R2dbcDatabase) {
-    suspend fun list(): List<ClassificationResponse> = suspendTransaction(database) {
-        SqlText("$SELECT ORDER BY c.position, LOWER(c.name)").rows { it.toClassification() }
+    suspend fun list(reach: Reach): List<ClassificationResponse> = suspendTransaction(database) {
+        listedClassifications(reach).rows { it.toClassification() }
     }
 
     suspend fun read(id: UInt): ClassificationResponse? = suspendTransaction(database) {
-        SqlText("$SELECT AND c.id = ").bind(id).rows { it.toClassification() }.singleOrNull()
+        countedClassifications(Reach.EVERYTHING).sql(" AND c.id = ").bind(id).rows { it.toClassification() }.singleOrNull()
     }
 
     /** The ids of [keys]; an unknown key maps to nothing. */
@@ -70,16 +95,6 @@ class ClassificationService(private val database: R2dbcDatabase) {
         this[Classifications.description] = request.description
         this[Classifications.color] = request.color
         this[Classifications.position] = request.position
-    }
-
-    private companion object {
-        /** Every asset that carries one, also in a database that is left out: deleting it would strip what people recorded there. */
-        const val CARRIERS =
-            "SELECT count(*) FROM asset_classifications ac JOIN assets a ON a.id = ac.asset_id WHERE a.state <> 'DELETED'"
-
-        /** The count shown is the one of the assets a list shows, so a database that is left out (`DamagedRows`) is not counted. */
-        val SELECT = "SELECT c.*, ($CARRIERS AND ${inSoundDatabase("a")} AND ac.classification_id = c.id) AS asset_count " +
-            "FROM classifications c WHERE NOT c.marked_as_deleted"
     }
 }
 

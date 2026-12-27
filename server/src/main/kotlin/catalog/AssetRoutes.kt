@@ -111,7 +111,7 @@ fun Application.configureAssetRoutes() {
             get<DuplicateCandidatesResource> {
                 val parameters = call.request.queryParameters
                 val paging = call.parsePaging(emptySet())
-                call.respond(duplicates.list(parameters.searchText("q"), parameters.optionalId("databaseId"), paging))
+                call.respond(duplicates.list(parameters.searchText("q"), parameters.optionalId("databaseId"), paging, Reach.EVERYTHING))
             }
         }
     }

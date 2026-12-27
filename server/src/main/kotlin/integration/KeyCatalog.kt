@@ -119,15 +119,15 @@ internal class KeyCatalog private constructor(
 
     // --- Registries, duplicates and queries ------------------------------------------------------------------------------------
 
-    suspend fun classifications() = services.classifications.list()
+    suspend fun classifications() = services.classifications.list(reach)
 
     suspend fun classificationIds(keys: Collection<String>): Map<String, UInt> = services.classifications.idsByKey(keys)
 
-    suspend fun owners() = services.owners.list()
+    suspend fun owners() = services.owners.list(reach)
 
     suspend fun ownerIds(keys: Collection<String>): Map<String, UInt> = services.owners.idsByKey(keys)
 
-    suspend fun duplicateCandidates(search: String?, paging: PageRequest) = services.duplicates.list(search, null, paging)
+    suspend fun duplicateCandidates(search: String?, paging: PageRequest) = services.duplicates.list(search, null, paging, reach)
 
     suspend fun runQuery(text: String, paging: PageRequest): AssetPage = services.queries.run(text, paging, principal.accountId())
 
