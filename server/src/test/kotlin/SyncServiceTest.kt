@@ -466,101 +466,161 @@ class SyncServiceTest {
         assertFailsWith<ConflictException> { ok.start(newDatabase(user, connected = false), false, user) }
     }
 
-    /** Two imports that hold both permits: one has entered the connector's reader, the other waits for its turn. */
-    private suspend fun SyncService.twoImportsHeldAt(release: CountDownLatch, entered: AtomicInteger, user: UInt): List<Pair<UInt, UInt>> {
-        val runs = (1..2).map {
-            val databaseId = newDatabase(user)
-            databaseId to checkNotNull(start(databaseId, false, user)).id
-        }
-        withTimeout(30_000) { while (entered.get() < 1) delay(10) }
-        assertEquals(2, pressure().running)
-        assertTrue(release.count == 1L)
-        return runs
-    }
-
     @Test
-    fun `a connection test takes a permit as an import does, and is turned away when imports keep both`() = catalogTest {
-        val release = CountDownLatch(1)
-        val entered = AtomicInteger()
-        val connector = FakeConnector(DatabaseEngine.POSTGRESQL, reading = { target ->
-            entered.incrementAndGet()
-            latched(release)(target)
-        })
-        val service = service(connector, patience = 200.milliseconds)
+    fun `a connection test is turned away while one import runs, but not what needs no waiting`() = catalogTest {
+        val reads = HeldReads()
+        val service = service(FakeConnector(DatabaseEngine.POSTGRESQL, reading = reads.read), patience = 200.milliseconds)
         val user = adminId()
         val id = newDatabase(user)
-        val imports = service.twoImportsHeldAt(release, entered, user)
+        val run = checkNotNull(service.start(id, false, user))
+        reads.awaitEntered(1)
 
         val refused = assertFailsWith<TooManyRequestsException> { service.testConnection(id) }
 
         assertEquals("Other schema imports or connection tests are running: try again when they finish", refused.message)
+        assertEquals(1, service.pressure().running, "a test that is turned away took no permit")
+        assertNull(service.testConnection(999_999_999u))
+        assertFailsWith<ConflictException> { service.testConnection(newDatabase(user, connected = false)) }
         assertEquals(1L, service.pressure().refusals)
-        release.countDown()
-        imports.forEach { (databaseId, runId) -> assertEquals(SyncStatus.SUCCEEDED, service.finished(databaseId, runId).run.status) }
-        assertEquals(true, checkNotNull(service.testConnection(id)).ok, "and answered again once an import has ended")
+        reads.letGo()
+        assertEquals(SyncStatus.SUCCEEDED, service.finished(id, run.id).run.status)
+        assertEquals(true, checkNotNull(service.testConnection(id)).ok, "and answered once the import has ended")
     }
 
     @Test
-    fun `a connection test that waits for a permit gets one when an import ends, and does not read before`() = catalogTest {
-        val release = CountDownLatch(1)
-        val entered = AtomicInteger()
+    fun `a connection test that finds the turn free and no permit gives the turn back`() = catalogTest {
+        val service = service(patience = 200.milliseconds)
+        val user = adminId()
+        val importing = listOf(newDatabase(user), newDatabase(user))
+        val id = newDatabase(user)
+        // Recording a run waits for the row of its database: so two imports have the permits and neither has the turn yet.
+        val holder = holdLocks("SELECT id FROM databases WHERE id IN (${importing.joinToString()}) FOR UPDATE")
+
+        coroutineScope {
+            val starting = importing.map { async(Dispatchers.Default) { checkNotNull(service.start(it, false, user)) } }
+            try {
+                withTimeout(30_000) { while (service.pressure().running < 2) delay(10) }
+                assertFailsWith<TooManyRequestsException> { service.testConnection(id) }
+                assertTrue(starting.none { it.isCompleted }, "no import had got as far as the turn")
+            } finally {
+                holder.release()
+            }
+            starting.awaitAll().forEach { assertEquals(SyncStatus.SUCCEEDED, service.finished(it.databaseId, it.id).run.status) }
+        }
+        assertEquals(true, checkNotNull(service.testConnection(id)).ok)
+        assertEquals(1L, service.pressure().refusals)
+    }
+
+    @Test
+    fun `a connection test that waits gets the turn when the import ends, and does not read before`() = catalogTest {
+        val reads = HeldReads()
+        val user = adminId()
+        val id = newDatabase(user)
+        var runId = 0u
+        val tests = AtomicInteger()
+        val importAtTest = AtomicReference<SyncStatus>()
+        var probe: SyncService? = null
+        val service = service(
+            FakeConnector(DatabaseEngine.POSTGRESQL, reading = reads.read, testing = {
+                tests.incrementAndGet()
+                importAtTest.set(runBlocking { probe?.detail(id, runId)?.run?.status })
+                ServerFacts("1", emptyList())
+            }),
+            patience = 30.seconds,
+        )
+        probe = service
+        runId = checkNotNull(service.start(id, false, user)).id
+        reads.awaitEntered(1)
+
+        coroutineScope {
+            val waiting = async(Dispatchers.Default) { service.testConnection(id) }
+            delay(500)
+            assertEquals(0, tests.get())
+            reads.letGo()
+            assertEquals(true, checkNotNull(withTimeout(30_000) { waiting.await() }).ok)
+        }
+        assertEquals(SyncStatus.SUCCEEDED, importAtTest.get(), "the import had planned and written")
+        assertEquals(0L, service.pressure().refusals)
+    }
+
+    @Test
+    fun `connection tests never read at once, and an import that starts during one waits for it`() = catalogTest {
+        val inside = AtomicInteger()
+        val most = AtomicInteger()
+        val tests = AtomicInteger()
+        val go = java.util.concurrent.Semaphore(0)
+        val testsAtRead = AtomicInteger(-1)
         val connector = FakeConnector(
             DatabaseEngine.POSTGRESQL,
-            reading = { target ->
-                entered.incrementAndGet()
-                latched(release)(target)
+            reading = {
+                testsAtRead.set(inside.get())
+                listOf(SchemaSnapshot("public"))
             },
             testing = {
-                check(release.count == 0L) { "the test read while both imports were held" }
-                ServerFacts("1", emptyList())
+                tests.incrementAndGet()
+                most.accumulateAndGet(inside.incrementAndGet(), ::maxOf)
+                try {
+                    check(go.tryAcquire(30, TimeUnit.SECONDS)) { "the test never let it go" }
+                    ServerFacts("1", emptyList())
+                } finally {
+                    inside.decrementAndGet()
+                }
             },
         )
         val service = service(connector, patience = 30.seconds)
         val user = adminId()
         val id = newDatabase(user)
-        val imports = service.twoImportsHeldAt(release, entered, user)
 
         coroutineScope {
-            val waiting = async(Dispatchers.Default) { service.testConnection(id) }
-            release.countDown()
-            assertEquals(true, checkNotNull(withTimeout(30_000) { waiting.await() }).ok)
+            val answers = (1..2).map { async(Dispatchers.Default) { service.testConnection(id) } }
+            withTimeout(30_000) { while (tests.get() < 1) delay(10) }
+            delay(500) // Long enough for the other to have reached its server, if nothing held it back.
+            assertEquals(1, tests.get())
+            assertEquals(1, service.pressure().running, "the one that waits holds no permit")
+            val run = checkNotNull(service.start(id, false, user))
+            delay(500)
+            assertEquals(0, connector.reads.get())
+            assertEquals(SyncStatus.RUNNING, checkNotNull(service.detail(id, run.id)).run.status)
+            go.release()
+            assertEquals(SyncStatus.SUCCEEDED, service.finished(id, run.id).run.status)
+            go.release()
+            assertTrue(answers.awaitAll().all { checkNotNull(it).ok })
         }
-        imports.forEach { (databaseId, runId) -> assertEquals(SyncStatus.SUCCEEDED, service.finished(databaseId, runId).run.status) }
+        assertEquals(1, most.get())
+        assertEquals(0, testsAtRead.get())
+        assertEquals(0, service.pressure().running)
         assertEquals(0L, service.pressure().refusals)
     }
 
     @Test
-    fun `two connection tests hold both permits, so an import is turned away until one of them ends`() = catalogTest {
+    fun `a document is turned away while a connection test has the turn, and leaves no run`() = catalogTest {
         val release = CountDownLatch(1)
-        val entered = AtomicInteger()
+        val tests = AtomicInteger()
         val service = service(
-            FakeConnector(
-                DatabaseEngine.POSTGRESQL,
-                testing = {
-                    entered.incrementAndGet()
-                    check(release.await(30, TimeUnit.SECONDS))
-                    ServerFacts("1", emptyList())
-                },
-            ),
+            FakeConnector(DatabaseEngine.POSTGRESQL, testing = {
+                tests.incrementAndGet()
+                check(release.await(30, TimeUnit.SECONDS))
+                ServerFacts("1", emptyList())
+            }),
+            patience = 200.milliseconds,
         )
         val user = adminId()
         val id = newDatabase(user)
+        val documented = newDatabase(user, connected = false)
 
         coroutineScope {
-            val tests = (1..2).map { async(Dispatchers.Default) { service.testConnection(id) } }
-            withTimeout(30_000) { while (entered.get() < 2) delay(10) }
-            assertEquals(2, service.pressure().running, "a test is a permit")
-            assertFailsWith<TooManyRequestsException> { service.start(id, false, user) }
+            val test = async(Dispatchers.Default) { service.testConnection(id) }
+            withTimeout(30_000) { while (tests.get() < 1) delay(10) }
+            assertFailsWith<TooManyRequestsException> { service.document(documented, user) }
+            assertEquals(emptyList(), service.runs(documented))
             release.countDown()
-            assertTrue(tests.awaitAll().all { checkNotNull(it).ok })
+            assertEquals(true, checkNotNull(test.await()).ok)
         }
-        assertEquals(0, service.pressure().running, "both permits are given back")
-        val run = checkNotNull(service.start(id, false, user))
-        assertEquals(SyncStatus.SUCCEEDED, service.finished(id, run.id).run.status)
+        assertEquals(SyncStatus.SUCCEEDED, checkNotNull(service.document(documented, user)).detail.run.status)
     }
 
     @Test
-    fun `a connection test gives its permit back whatever the connector does, and when there is no database`() = catalogTest {
+    fun `a connection test gives the turn and its permit back whatever the connector does`() = catalogTest {
         val failing = AtomicInteger()
         val service = service(
             FakeConnector(
@@ -576,14 +636,58 @@ class SyncServiceTest {
         )
         val user = adminId()
         val id = newDatabase(user)
+        suspend fun importSucceeds() {
+            val run = checkNotNull(service.start(id, false, user))
+            assertEquals(SyncStatus.SUCCEEDED, service.finished(id, run.id).run.status)
+        }
 
-        assertEquals(false, checkNotNull(service.testConnection(id)).ok)
-        assertEquals(false, checkNotNull(service.testConnection(id)).ok)
-        assertEquals(0, service.pressure().running)
-        assertEquals(true, checkNotNull(service.testConnection(id)).ok)
-        assertNull(service.testConnection(999_999_999u), "no database is no permit")
+        for (ok in listOf(false, false, true)) {
+            assertEquals(ok, checkNotNull(service.testConnection(id)).ok)
+            assertEquals(0, service.pressure().running)
+            importSucceeds()
+        }
+        assertNull(service.testConnection(999_999_999u), "no database is no turn and no permit")
         assertFailsWith<ConflictException> { service.testConnection(newDatabase(user, connected = false)) }
         assertEquals(0, service.pressure().running)
+        importSucceeds()
+    }
+
+    @Test
+    fun `a caller that leaves its connection test, waiting or connected, leaves neither the turn nor a permit behind`() = catalogTest {
+        val reads = HeldReads()
+        val release = CountDownLatch(1)
+        val tests = AtomicInteger()
+        val service = service(
+            FakeConnector(DatabaseEngine.POSTGRESQL, reading = reads.read, testing = {
+                tests.incrementAndGet()
+                check(release.await(30, TimeUnit.SECONDS))
+                ServerFacts("1", emptyList())
+            }),
+            patience = 30.seconds,
+        )
+        val user = adminId()
+        val id = newDatabase(user)
+        val first = checkNotNull(service.start(id, false, user))
+        reads.awaitEntered(1)
+
+        coroutineScope {
+            val waiting = launch(Dispatchers.Default) { service.testConnection(id) }
+            delay(500)
+            waiting.cancelAndJoin()
+            assertEquals(1, service.pressure().running, "the import's alone")
+            reads.letGo()
+            assertEquals(SyncStatus.SUCCEEDED, service.finished(id, first.id).run.status)
+            assertEquals(0, tests.get())
+
+            val connected = launch(Dispatchers.Default) { service.testConnection(id) }
+            withTimeout(30_000) { while (tests.get() < 1) delay(10) }
+            connected.cancelAndJoin()
+            assertEquals(0, service.pressure().running)
+        }
+        val next = checkNotNull(service.start(id, false, user))
+        reads.letGo()
+        assertEquals(SyncStatus.SUCCEEDED, service.finished(id, next.id).run.status)
+        assertEquals(0L, service.pressure().refusals)
     }
 
     @Test
@@ -749,36 +853,41 @@ class SyncServiceTest {
     }
 
     @Test
-    fun `a connection test runs beside the import that has the turn, and never holds back the one that waits`() = catalogTest {
+    fun `a connection test that waits holds no permit, and the import that queues for the turn goes first`() = catalogTest {
         val reads = HeldReads()
-        val release = CountDownLatch(1)
-        val testing = AtomicInteger()
+        val user = adminId()
+        val one = newDatabase(user)
+        val two = newDatabase(user)
+        var secondRun = 0u
+        val tests = AtomicInteger()
+        val secondAtTest = AtomicReference<SyncStatus>()
+        var probe: SyncService? = null
         val service = service(
             FakeConnector(DatabaseEngine.POSTGRESQL, reading = reads.read, testing = {
-                testing.incrementAndGet()
-                check(release.await(30, TimeUnit.SECONDS))
+                tests.incrementAndGet()
+                secondAtTest.set(runBlocking { probe?.detail(two, secondRun)?.run?.status })
                 ServerFacts("1", emptyList())
             }),
             patience = 30.seconds,
         )
-        val user = adminId()
-        val one = newDatabase(user)
-        val two = newDatabase(user)
+        probe = service
         val first = checkNotNull(service.start(one, false, user))
         reads.awaitEntered(1)
-        val second = checkNotNull(service.start(two, false, user))
 
         coroutineScope {
-            // Both permits are taken: the test waits for one, and takes nothing from the import that waits for the turn.
             val test = async(Dispatchers.Default) { service.testConnection(one) }
+            delay(500) // The test is polling by now.
+            secondRun = checkNotNull(service.start(two, false, user)).id
+            delay(500) // And the second import is queued for the turn.
             reads.letGo()
-            withTimeout(30_000) { while (testing.get() < 1) delay(10) }
+            reads.awaitEntered(2)
+            assertEquals(0, tests.get())
             reads.letGo()
-            assertEquals(SyncStatus.SUCCEEDED, service.finished(two, second.id).run.status, "while the test is still open")
-            release.countDown()
-            assertEquals(true, checkNotNull(test.await()).ok)
+            assertEquals(true, checkNotNull(withTimeout(30_000) { test.await() }).ok)
         }
+        assertEquals(SyncStatus.SUCCEEDED, secondAtTest.get())
         assertEquals(SyncStatus.SUCCEEDED, service.finished(one, first.id).run.status)
+        assertEquals(0L, service.pressure().refusals)
     }
 
     @Test

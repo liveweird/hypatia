@@ -67,10 +67,10 @@ val SyncServiceKey = AttributeKey<SyncService>("SyncService")
 val SYNC_RUN_SORT_FIELDS: Set<String> = setOf("id")
 
 /**
- * Imports and connection tests at once in the whole process, which bounds the connections open to catalogued servers at once. Of two
- * imports one runs (`turn`: only it reads its server and holds what it read, the stored catalog and the plan) and the other waits
- * holding none of that. A connection test does not take the turn: it may run beside that import, and what a server floods it with adds
- * to what the import holds (`.claude/docs/security.md` "Heap layout", `PostgresServiceHeapTest`).
+ * Imports and connection tests admitted at once in the whole process. An import holds a permit from its start to its end, a connection
+ * test while it reads. Only who has the turn (`turn`) connects, imports and tests alike, so at most one connection to a catalogued
+ * server is open at a time: of two imports one runs and the other waits holding nothing that was read, and what a server floods a test
+ * with is never added to what an import holds (`.claude/docs/security.md` "Heap layout", `PostgresServiceHeapTest`).
  */
 private const val MAX_CONCURRENT_IMPORTS = 2
 
@@ -80,8 +80,8 @@ internal val IMPORT_TIMEOUT = 10.minutes
 private val TEST_TIMEOUT = 1.minutes
 
 /**
- * How long a caller with a request open waits before it answers that the server is busy: a connection test for a permit, a document
- * import for the turn.
+ * How long a caller with a request open waits before it answers that the server is busy: a connection test for the turn and a permit,
+ * a document import for the turn.
  */
 internal val TEST_PATIENCE = 5.seconds
 
@@ -127,8 +127,9 @@ class SyncService(
     private val permits = Semaphore(MAX_CONCURRENT_IMPORTS)
     private val refused = AtomicLong()
 
-    // One import at a time reads its server, plans and writes, in one hold: the heap has room for one large set of what was read, the
-    // stored catalog and the plan. Held from before the read, so that nothing that was read waits for another import to plan.
+    // One at a time connects to a catalogued server. An import holds it while it reads, plans and writes: the heap has room for one large
+    // set of what was read, the stored catalog and the plan, and held from before the read, nothing that was read waits for another
+    // import to plan. A connection test holds it while it is connected, so tests do not run beside each other either.
     private val turn = Mutex()
 
     // A connector blocks its thread. It gets its own few, so a database that does not answer can never starve the rest. They are
@@ -165,18 +166,28 @@ class SyncService(
     }
 
     /**
-     * Tries the stored connection; null when there is no such database, `409` when it has no connection. A test is a connection to a
-     * server that may be hostile, as an import is, so it takes a permit as an import does: `429` when none is free within
-     * [testPatience].
+     * Tries the stored connection; null when there is no such database, `409` when it has no connection, both before any waiting. A test
+     * is a connection to a server that may be hostile, as an import's read is, so it takes the turn and a permit, both or neither: `429`
+     * when it cannot have them within [testPatience]. While it waits it holds nothing, so no import is turned away for it, and one that
+     * queues for the turn goes first. While it is connected, an import over a connection that starts queues for it ([TEST_TIMEOUT] at
+     * most) and a document import is `429` after [testPatience].
      */
     suspend fun testConnection(databaseId: UInt): ConnectionTestResponse? {
         val (engine, target) = databases.connectionTarget(databaseId) ?: return null
-        awaitWithin(testPatience) { permits.tryAcquire() }
+        awaitWithin(testPatience) { tryTurnAndPermit() }
         try {
             return tested(databaseId, engine, target)
         } finally {
             permits.release()
+            turn.unlock()
         }
+    }
+
+    private fun tryTurnAndPermit(): Boolean {
+        if (!turn.tryLock()) return false
+        val admitted = permits.tryAcquire()
+        if (!admitted) turn.unlock()
+        return admitted
     }
 
     private suspend fun tested(databaseId: UInt, engine: DatabaseEngine, target: ConnectionTarget): ConnectionTestResponse {

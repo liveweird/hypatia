@@ -42,16 +42,17 @@ import kotlinx.coroutines.withTimeout
 /**
  * The real service in a JVM of its own that has the flags of the server (`PostgresServiceHeapTest` starts it): `SyncService` over a
  * real PostgreSQL, the whole application started (what it holds is part of what is live), imports of a large database ([LargeSchema])
- * that a stub reads, and hostile PostgreSQL servers (`FakePostgresServer`) that each hold a connection test with two fetches of the
- * most a fetch may be, until the imports are done.
+ * that a stub reads, and connection tests of hostile PostgreSQL servers (`FakePostgresServer`), which hold whoever connects with two
+ * fetches of the most a fetch may be. A test takes its turn: beside an import none of them connects and each is refused, with no import
+ * one of them connects and is held so, and the others are refused.
  *
  * Arguments: the shape (`LargeSchema.Shape`), then scenarios `imports/tests/change`: how many imports run (the first of them imports
- * the database that was stored first, the others new databases), how many connection tests are flooded while they do, and what the
- * first import changes of what is stored: `same` (nothing) or `all` (every comment). The import that has the turn reads once the floods
- * are open, so that it plans while the connections hold their most; another import waits for its turn. Each scenario prints one line:
- * `live` is the most the heap holds, after a full collection, over all of it: the application at rest, the imports and the floods.
- * `reads at once` is the most imports that were inside their read at one time: more than one fails the run, as a flood that did not
- * open does.
+ * the database that was stored first, the others new databases), how many connection tests of flooding servers are asked for while they
+ * do, and what the first import changes of what is stored: `same` (nothing) or `all` (every comment). The tests are asked for once an
+ * import is inside its read, with the turn, and it reads on when each test is connected or refused; another import waits for its turn.
+ * Each scenario prints one line: `live` is the most the heap holds, after a full collection, over all of it: the application at rest,
+ * the imports and the floods. `reads at once` is the most imports that were inside their read at one time: more than one fails the run,
+ * as do a flood that is open beside an import or not open without one, and a test that fails instead of being refused.
  */
 object PostgresServiceHeapHarness {
     private const val ROW_OVERHEAD = 21
@@ -120,6 +121,9 @@ object PostgresServiceHeapHarness {
                 inside.decrementAndGet()
             }
         }
+
+        /** Until an import is inside its read, and so has the turn. */
+        suspend fun awaitOne() = withTimeout(ARRIVAL_SECONDS * 1000) { while (most.get() == 0) delay(SAMPLE_MILLIS) }
     }
 
     /** What an import of a large database reads, once [gate] is open: new every time, or the same as was stored first. */
@@ -134,7 +138,7 @@ object PostgresServiceHeapHarness {
         override fun test(target: ConnectionTarget) = ServerFacts("1", emptyList())
 
         override fun read(target: ConnectionTarget): List<SchemaSnapshot> = readers.counted {
-            check(gate().await(WAIT_SECONDS, TimeUnit.SECONDS)) { "the floods never opened" }
+            check(gate().await(WAIT_SECONDS, TimeUnit.SECONDS)) { "the connection tests were never answered" }
             val same = unchanged() && target.databaseName == STORED
             LargeSchema.snapshot(shape, if (same) 1 else variants.incrementAndGet())
         }
@@ -144,6 +148,15 @@ object PostgresServiceHeapHarness {
 
     private class Scenario(val imports: Int, val tests: Int, val changesAll: Boolean) {
         override fun toString() = "$imports/$tests/${if (changesAll) "all" else "same"}"
+
+        /**
+         * Every import succeeded; beside an import no test connected, with none one did; and each of the others was refused, none failed.
+         */
+        fun cameOut(imported: List<SyncStatus>, open: Int, answers: List<String>): Boolean {
+            val connects = if (imports > 0) 0 else minOf(tests, 1)
+            return imported.all { it == SyncStatus.SUCCEEDED } && open == connects &&
+                answers.count { it == "refused" } == tests - connects && "failed" !in answers
+        }
 
         companion object {
             fun parse(text: String) = text.split('/').let { Scenario(it[0].toInt(), it[1].toInt(), it[2] == "all") }
@@ -213,11 +226,12 @@ object PostgresServiceHeapHarness {
                     val others = (1 until scenario.imports).map { create(engines[it], "new") }
                     val resting = live(collections = 3, pauseMillis = SETTLE_MILLIS)
 
-                    // The import that has the turn waits at the gate, with its permit, so that it reads and plans when the floods are open.
+                    // The import that has the turn waits at the gate, so that the tests find the turn taken and it reads and plans after.
                     readers.most.set(0)
                     gate = CountDownLatch(1)
                     val running = (if (scenario.imports > 0) listOf(stored) else emptyList()) + others
                     val runs = running.map { it to checkNotNull(service.start(it, false, admin)).id }
+                    if (running.isNotEmpty()) readers.awaitOne()
                     val refused = AtomicInteger()
                     val floods = hostile.map { server ->
                         val id = create(DatabaseEngine.POSTGRESQL, "hostile", server.target(TlsMode.DISABLED).port)
@@ -258,7 +272,7 @@ object PostgresServiceHeapHarness {
                         "scenario $scenario: resting=${resting shr MEBI_SHIFT} MiB, live=${peak shr MEBI_SHIFT} MiB, " +
                             "floods open=$open of ${hostile.size}, imports=$statuses, tests=$answers, reads at once=${readers.most}",
                     )
-                    succeeded = succeeded && statuses.all { it == SyncStatus.SUCCEEDED } && open == hostile.size && readers.most.get() <= 1
+                    succeeded = succeeded && scenario.cameOut(statuses, open, answers) && readers.most.get() <= 1
                 }
                 service.close()
             }

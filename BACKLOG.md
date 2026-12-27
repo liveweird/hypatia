@@ -26,9 +26,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   that was pasted and is the one presented could do without the check of the name.
 - [new] **A CA bundle for the deployment**, ported from Flow's `CaBundle.kt`, for an authority that many connections share. Today it is the
   trust store of the JVM, or the certificate pasted into each connection.
-- [next] **A connection test beside the largest import.** A test of a server that floods it, while the largest database `SchemaLimits`
-  allows is imported, takes the heap to 232 to 240 MiB, above the 216 MiB line, though the server survives (`security.md` "Heap
-  layout"). Choose: a test takes its turn too, as imports do, or smaller limits.
 - [todo] **Who may approve.** Anybody who is signed in can; a right of its own would narrow it.
 - [todo] **Limits for keys**: which databases a key may see and change, and another scope without a new key.
 - [new] **Remove old decided suggestions** after a time. They all stay, because a rejected one must not come back.

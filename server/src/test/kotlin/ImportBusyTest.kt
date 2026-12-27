@@ -40,8 +40,8 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
  * routes that can be turned away (`POST /sync-runs`, `POST /connection-test`, `POST /schema-document`). The service's own limits are
  * `SyncServiceTest`'s; here the whole application answers. An import is held at the stub's reader, which a latch lets go of, and the
  * test goes on only when the stub says that it is there; a second one waits for its turn. The one wait is that of a connection test
- * for a permit, or of a document for the turn, which is the service's few seconds (`TEST_PATIENCE`), which the tests shorten through
- * `SyncTestPatienceKey`, or lengthen where a document has to still be waiting.
+ * for the turn and a permit, or of a document for the turn, which is the service's few seconds (`TEST_PATIENCE`), which the tests
+ * shorten through `SyncTestPatienceKey`, or lengthen where a document has to still be waiting.
  */
 class ImportBusyTest {
     private fun clickHouseTo(port: Int) =
@@ -60,7 +60,7 @@ class ImportBusyTest {
     @Test
     fun `every import route answers 429 as a problem while the imports in the process and the readers are all taken`() = testApplication {
         configureApp()
-        // The wait of a connection test for a permit is the service's few seconds; this test has no use for more than a moment of it.
+        // The wait of a connection test for the turn is the service's few seconds; this test has no use for more than a moment of it.
         application { attributes.put(SyncTestPatienceKey, 200.milliseconds) }
         startApplication()
         val admin = catalogAdmin()
@@ -95,7 +95,7 @@ class ImportBusyTest {
                     "schema-document",
                 )
 
-                // Both permits are taken: a connection test waits for one (its patience, here a moment), then is turned away.
+                // An import has the turn: a connection test waits for it (its patience, here a moment), then is turned away.
                 admin.assertBusy(admin.post("/api/v1/databases/${third.id}/connection-test"), "connection-test")
                 release.countDown()
                 for ((databaseId, runId) in runs) {
@@ -112,7 +112,7 @@ class ImportBusyTest {
     }
 
     @Test
-    fun `beside one import that runs, a document is turned away, a connection test answers and another import waits`() = testApplication {
+    fun `beside one import that runs, a document and a connection test are turned away and another import waits`() = testApplication {
         configureApp()
         application { attributes.put(SyncTestPatienceKey, 200.milliseconds) }
         startApplication()
@@ -138,8 +138,8 @@ class ImportBusyTest {
                     admin.assertBusy(admin.postJson("/api/v1/databases/${document.id}/schema-document", schemas), "schema-document")
                     val runs = admin.get("/api/v1/databases/${document.id}/sync-runs").body<SyncRunPage>()
                     assertEquals(0, runs.total, "a call that is turned away leaves no run")
-                    // A test takes a permit and no turn: it is answered beside the import.
-                    assertEquals(HttpStatusCode.OK, admin.post("/api/v1/databases/${other.id}/connection-test").status)
+                    // A test takes the turn too: it connects to nothing beside the import.
+                    admin.assertBusy(admin.post("/api/v1/databases/${other.id}/connection-test"), "connection-test")
                     val second = start(other.id)
                     release.countDown()
 
@@ -147,7 +147,7 @@ class ImportBusyTest {
                     assertEquals(SyncStatus.SUCCEEDED, admin.awaitRun(other.id, second).run.status)
                     val again = admin.postJson("/api/v1/databases/${document.id}/schema-document", schemas)
                     assertEquals(HttpStatusCode.OK, again.status, again.bodyAsText())
-                    assertEquals(1L, application.attributes[SyncServiceKey].pressure().refusals)
+                    assertEquals(2L, application.attributes[SyncServiceKey].pressure().refusals)
                 } finally {
                     release.countDown()
                 }

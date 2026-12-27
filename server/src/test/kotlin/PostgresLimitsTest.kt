@@ -33,8 +33,9 @@ class PostgresLimitsTest {
 
     /**
      * What one connection holds at the most: the fetch the driver has and the one it is reading (it lets go of the first only when the
-     * second is complete), and the value it decodes at that moment, six times its bytes. Two connections of a server share 256 MiB with the
-     * imports that are running: this is to stay under half of it. `PostgresHeapTest` measures it in a JVM of that size.
+     * second is complete), and the value it decodes at that moment, six times its bytes. The service opens one connection at a time
+     * (`SyncService.turn`); two of them staying under half of the 256 MiB is room to spare. `PostgresHeapTest` measures two in a JVM of
+     * that size.
      */
     @Test
     fun `two connections at the most the guard lets by hold less than half of the heap of the server`() {

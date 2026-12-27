@@ -13,22 +13,22 @@ interface HeapBudget
 
 /**
  * `security.md` "Heap layout": what the heap of the server holds when an import PLANS (it holds the stored catalog of its
- * database, what it read and the plan) while a second import waits or a hostile server floods a connection test. `SyncService` has two
- * permits, taken by an import from its start to its end and by a connection test while it reads, and one turn, which an import holds
- * over its read, plan and write: so beside an import that plans another holds nothing that was read, there is at most one connection,
- * and with no import there are two (`SyncServiceTest` pins the permits and the turn). This runs the real service on a real PostgreSQL in a
+ * database, what it read and the plan) while a second import waits or a connection test of a hostile server is asked for. `SyncService`
+ * has two permits, taken by an import from its start to its end and by a connection test while it reads, and one turn, which an import
+ * holds over its read, plan and write and a test while it is connected: so beside an import that plans another holds nothing that was
+ * read, and no test is connected (`SyncServiceTest` pins the permits and the turn). This runs the real service on a real PostgreSQL in a
  * child JVM with the flags of the server (`applicationDefaultJvmArgs`), which dies of the first `OutOfMemoryError` as the server
  * does, and measures what is live after a full collection at the most, over all of it: the application at rest too (some 50 MiB).
  *
  * The import is the `REFERENCE` shape ([LargeSchema]): 96,000 columns with 7.5 million characters of names and comments, which a re-import
  * compares with everything stored. It is run unchanged, which is what nearly every re-import is, and with every comment changed, which
- * writes the most history there is. The `MAXIMUM` shape, the most `SchemaLimits` allows, is pinned beside a second import; beside a
- * flooded connection test it is above the ceiling, which is written down and measured by hand (`security.md`), and not pinned here.
+ * writes the most history there is. The `MAXIMUM` shape, the most `SchemaLimits` allows, is pinned beside a second import and beside
+ * a connection test, unchanged and changed.
  *
- * Here the tests take about half a minute, a minute and three quarters and a minute and a half (each a PostgreSQL container, the
- * application, one stored import and its runs of the sampler), more than the rest of the suite's tests do. They are three tests so that
- * each has a JVM and a report of its own. What a peak is made of is found by running the harness by hand with
- * `-Dheap.histogram=<file>`, which writes the class histogram taken at the highest peak.
+ * Here, in three runs on a machine that was busy with other work, the tests took 1 to 3, 4 to 6 and 4.5 to 12 minutes, in the
+ * order below (each a PostgreSQL container, the application, one stored import and its runs of the sampler), more than the rest of
+ * the suite's tests do. They are three tests so that each has a JVM and a report of its own. What a peak is made of is found by
+ * running the harness by hand with `-Dheap.histogram=<file>`, which writes the class histogram taken at the highest peak.
  *
  * In the category [HeapBudget]: `:server:test` leaves it out and `:server:heapTest` runs it, as a job of its own in CI.
  */
@@ -76,34 +76,38 @@ class PostgresServiceHeapTest {
     }
 
     /**
-     * The three cases the permits leave, each under a fixed ceiling over everything the heap holds: an import that plans beside one
-     * connection that is flooded (the case that was over 350 MiB when a test took no permit and two were flooded), two imports one of
-     * which waits for its turn, and two flooded connections. They measured 176 to 184, 144 to 153 and 112 to 120 MiB.
+     * What can be asked for at once, each under a fixed ceiling over everything the heap holds: an import that plans beside a
+     * connection test of a flooding server, which is refused (when a test took no permit and no turn, two flooded ones beside two
+     * imports were over 350 MiB), two imports one of which waits for its turn, and two such tests, of which one is connected. They
+     * measured 152, 144 to 153 and 78 MiB (the first and the last in three runs).
      */
     @Test
-    fun `an import that plans beside a flooded connection, two imports, and two flooded connections all stay under the ceiling`() {
+    fun `an import that plans beside a connection test, two imports, and two tests of flooding servers all stay under the ceiling`() {
         stayUnderTheCeiling("REFERENCE", "1/1/same", "2/0/same", "0/2/same")
     }
 
     /**
      * The same with every comment of the database changed, which is the most history an import writes: it is planned as events that
-     * keep the texts the structures hold, and written a statement at a time (`SyncWrites.kt`). They measured 157 to 160, 160 to 162 and
-     * 186 to 196 MiB; planned and written whole they measured 291, 325 and 339, when a second import held what it read.
+     * keep the texts the structures hold, and written a statement at a time (`SyncWrites.kt`). They measured 155 to 160, 154 to 162
+     * and 154 MiB (the last in three runs); planned and written whole, the first two measured 291 and 325, when a second import held
+     * what it read.
      */
     @Test
-    fun `a re-import that changes every comment stays under the ceiling alone, beside another import and beside a flooded connection`() {
+    fun `a re-import that changes every comment stays under the ceiling alone, beside another import and beside a connection test`() {
         // The stored database is the first variant of the schema: whatever changes it comes after what must find it as it was.
         stayUnderTheCeiling("REFERENCE", "1/0/all", "2/0/all", "1/1/all")
     }
 
     /**
-     * The most `SchemaLimits` lets one database hold, beside a second import, which waits for its turn and holds nothing. They measured
-     * 191 to 206 MiB unchanged and 201 to 208 with every comment changed; when the second import held what it read while it waited, the
-     * server ran out of memory.
+     * The most `SchemaLimits` lets one database hold, beside a second import, which waits for its turn and holds nothing, and beside a
+     * connection test of a flooding server, which is refused. They measured 191 to 206 MiB unchanged and 198 to 208 with every
+     * comment changed (beside the test in three runs); when the second import held what it read while it waited, the server ran out of
+     * memory, and when a test took no turn, a connected one beside this import held 232 to 240.
      */
     @Test
-    fun `the largest database that SchemaLimits allows stays under the ceiling beside a second import`() {
-        stayUnderTheCeiling("MAXIMUM", "2/0/same", "2/0/all")
+    fun `the largest database that SchemaLimits allows stays under the ceiling beside a second import and beside a connection test`() {
+        // As above, what finds the stored database as it was comes first.
+        stayUnderTheCeiling("MAXIMUM", "2/0/same", "1/1/same", "2/0/all", "1/1/all")
     }
 
     private fun stayUnderTheCeiling(shape: String, vararg scenarios: String) {
@@ -116,8 +120,11 @@ class PostgresServiceHeapTest {
     }
 
     private companion object {
-        /** Ends a child that hangs, and says nothing of speed: the longest takes about eight on GitHub's machines. */
-        const val MINUTES = 15L
+        /**
+         * Ends a child that hangs, and says nothing of speed: two scenarios of the `MAXIMUM` shape took seven on GitHub's machines,
+         * and its child runs four.
+         */
+        const val MINUTES = 25L
 
         /**
          * Fixed, and not derived from the limits: a limit that is raised is a bound that must be raised here too, knowingly. It is 85% of

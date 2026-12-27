@@ -20,9 +20,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The most a hostile PostgreSQL server may make two connections hold, in a JVM that has what the server has (`-Xmx256m`, and `security.md`
- * "Heap layout" asks for a size limit measured there) and dies of the first `OutOfMemoryError`, as the server does. The child reads from
- * two fake servers at once, each of which sends what `ServerMessageGuard` lets by at its most:
+ * The most a hostile PostgreSQL server may make two connections hold (one more than the service opens at a time), in a JVM that has what
+ * the server has (`-Xmx256m`, and `security.md` "Heap layout" asks for a size limit measured there) and dies of the first
+ * `OutOfMemoryError`, as the server does. The child reads from two fake servers at once, each of which sends what
+ * `ServerMessageGuard` lets by at its most:
  *
  * - **fetches**: a fetch of exactly [MAX_FETCH_BYTES] (rows of the most a value may be, which is text that is not Latin-1, the form that
  *   takes the driver's decoder the most), twice in a row on each connection. The driver holds the first until the second is whole, so a

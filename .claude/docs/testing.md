@@ -306,7 +306,7 @@ Requirements for the tests of the catalog, the sync and the query language (the 
   agents) is never in the plan. A preview run computes the same plan and writes nothing.
 - **Sync writes and runs.** An import writes in one transaction that also closes its run, so a run that says `SUCCEEDED` is exactly
   what is stored; a failing import leaves a `FAILED` run with a problem code and no partial structure; the history it writes is what the plan says, however many statements it takes (`SyncHistoryChunksTest`: thousands of events through several statements, compared with the plan's own). Test the one-running-import
-  index (second start is `409`), the process-wide permits (`429`; a connection test takes one while it reads and waits a few seconds for one), the turn (imports are read and written one at a time, held reads in `SyncServiceTest`; a document that does not get it in time is `429` and leaves no run), the boot sweep that fails interrupted runs, and that
+  index (second start is `409`), the process-wide permits (`429`), the turn (imports are read and written one at a time, held reads in `SyncServiceTest`; a connection test takes it and a permit, both or neither, so nothing connects beside it; a test or a document that does not get it in time is `429`, and the document leaves no run), the boot sweep that fails interrupted runs, and that
   document-import limits answer `400` with a bounded detail.
 - **Lock protocol.** An import holds the `databases` row `FOR UPDATE`; every metadata and link write holds it `FOR SHARE`, taken first
   and in id order (`catalog/MetadataWrites.kt`). Tests hold real locks and observe the blocked contender: a metadata edit waits for an

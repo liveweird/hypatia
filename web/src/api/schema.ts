@@ -133,8 +133,9 @@ export interface paths {
          *     be entered again.
          *     The answer carries the certificate chain the server presented (`serverCertificates`), a refused one included, so that
          *     it can be compared and, with one click, added to the connection's `trustedCertificates`.
-         *     A test is a connection to a server, as an import is, and takes one of the two permits the process has for both: when
-         *     imports or other tests hold them for the five seconds it waits, the answer is `429`.
+         *     A test is a connection to a server, as an import is, and in a process one at a time connects, imports and tests
+         *     alike. A test waits up to five seconds for its turn and for one of the two permits the process has for both, then
+         *     answers `429`. While a test runs (a minute at most), an import over a connection waits for it.
          */
         post: operations["testDatabaseConnection"];
         delete?: never;
@@ -168,9 +169,10 @@ export interface paths {
          *     audited as `database.connection_unreadable`; a run that only finds that out later ends as `PASSWORD_UNREADABLE`), its
          *     stored `trustedCertificates` can no longer be read (problem type `urn:hypatia:trusted-certificates-unreadable`, with
          *     `tls` `VERIFIED`; a run that only finds that out later ends as `TLS_FAILED`), or an import of it is already running.
-         *     Imports are read and written one at a time in a process: a run that waits for its turn is `RUNNING`, and its ten
-         *     minutes start with its turn. `429` when the two permits the process has for imports and connection tests are taken,
-         *     for one when an import runs and another already waits.
+         *     Imports are read and written one at a time in a process, and no connection test runs meanwhile: a run that waits for
+         *     its turn, behind an import or a test, is `RUNNING`, and its ten minutes start with its turn. `429` when the two
+         *     permits the process has for imports and connection tests are taken, for one when an import or a test runs and
+         *     another import already waits.
          */
         post: operations["startSync"];
         delete?: never;
@@ -215,9 +217,10 @@ export interface paths {
          * @description ADMIN only. The same import as over a connection, for any engine: the caller describes schemas, tables and
          *     columns as JSON. Schemas absent from the document are left alone unless `complete` is true. Runs to the
          *     end before it answers. The document is structure only; it has no place for data.
-         *     It waits up to five seconds for an import that has the turn (one at a time reads and writes in a process), then
-         *     answers `429`, as it does at once when both permits are taken. A call that is turned away leaves no run. While another
-         *     import runs, the `429` comes before the `409` of the same database and before a `400` about the document.
+         *     It waits up to five seconds for its turn, which an import or a connection test may have (one at a time in a
+         *     process), then answers `429`, as it does at once when both permits are taken. A call that is turned away leaves no
+         *     run. While an import or a test runs, the `429` comes before the `409` of the same database and before a `400` about
+         *     the document.
          */
         post: operations["importSchemaDocument"];
         delete?: never;
