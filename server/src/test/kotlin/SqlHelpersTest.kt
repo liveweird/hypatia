@@ -2,6 +2,7 @@ package ch.nokillswit
 
 import ch.nokillswit.catalog.AssetFilter
 import ch.nokillswit.catalog.AssetKind
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.conditions
 import ch.nokillswit.infra.db.SearchIndexes
 import ch.nokillswit.infra.db.SqlText
@@ -45,7 +46,7 @@ class SqlHelpersTest {
             SearchIndexes.trigram = true
         }
         val filter = AssetFilter(kind = AssetKind.COLUMN, search = "customer", dataType = "varchar")
-        val (search, dataType) = filter.conditions("a").map { it.toString() }.filter { "LIKE" in it }
+        val (search, dataType) = filter.conditions("a", Reach.EVERYTHING).map { it.toString() }.filter { "LIKE" in it }
         assertEquals(3, Regex("public\\.fold_text\\(").findAll(search).count())
         assertFalse("fold_text" in dataType, dataType)
     }

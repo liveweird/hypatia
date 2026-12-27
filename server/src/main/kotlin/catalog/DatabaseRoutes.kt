@@ -61,7 +61,7 @@ fun Application.configureDatabaseRoutes() {
                 val parameters = call.request.queryParameters
                 val paging = call.parsePaging(DATABASE_SORT_FIELDS, listOf(SortField("name", descending = false)))
                 val engine = parameters.optionalEnum<DatabaseEngine>("engine")
-                val page = databases.list(parameters.searchText("q"), engine, paging, asAdministrator = caller.isAdmin())
+                val page = databases.list(parameters.searchText("q"), engine, paging, Reach.EVERYTHING, asAdministrator = caller.isAdmin())
                 call.respond(if (caller.isAdmin()) page else page.copy(items = page.items.map { it.withoutConnection() }))
             }
             post<DatabasesResource> {

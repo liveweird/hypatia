@@ -3,6 +3,7 @@ package ch.nokillswit
 import ch.nokillswit.catalog.AssetFilter
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.DuplicateCandidateService
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.conditions
 import ch.nokillswit.infra.db.SearchIndexes
 import ch.nokillswit.infra.db.SqlText
@@ -92,7 +93,7 @@ class SearchIndexTest {
 
     private fun nameSearch(search: String): SqlText =
         SqlText("SELECT count(*) FROM assets a WHERE ")
-            .add(AssetFilter(kind = AssetKind.COLUMN, search = search).conditions("a").joined(" AND "))
+            .add(AssetFilter(kind = AssetKind.COLUMN, search = search).conditions("a", Reach.EVERYTHING).joined(" AND "))
 
     @Test
     fun `the three trigram indexes and the duplicate index exist`() = runBlocking {

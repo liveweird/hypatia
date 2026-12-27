@@ -1,5 +1,6 @@
 package ch.nokillswit.catalog
 
+import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.infra.db.SqlText
 
 /**
@@ -16,6 +17,9 @@ class Reach private constructor(
     /** The databases that may be changed, as far as they are seen; null for every one that is seen. */
     private val changeableIds: Set<UInt>?,
 ) {
+    /** Whether no database is hidden, whatever may be changed: there is then nothing to ask about what is read. */
+    val seesEverything: Boolean get() = seenIds == null
+
     fun sees(databaseId: UInt): Boolean = seenIds?.contains(databaseId) ?: true
 
     fun changes(databaseId: UInt): Boolean = sees(databaseId) && (changeableIds?.contains(databaseId) ?: true)
@@ -29,6 +33,9 @@ class Reach private constructor(
     /** As [seen], for the asset whose id the SQL [assetId] yields, such as an end of a link. [assetId] may not use the alias `v`. */
     fun seenAsset(assetId: String): SqlText? =
         seenIds?.let { SqlText("(SELECT v.database_id FROM assets v WHERE v.id = $assetId) = ").bindAnyId(it) }
+
+    /** As [seenAsset], for both ends of the link aliased [l]: a link into a database that is not seen is not one that is seen. */
+    fun seenLink(l: String): SqlText? = seenAsset("$l.source_id")?.sql(" AND ")?.add(checkNotNull(seenAsset("$l.target_id")))
 
     companion object {
         val EVERYTHING = Reach(seenIds = null, changeableIds = null)
@@ -46,3 +53,9 @@ class Reach private constructor(
         }
     }
 }
+
+/**
+ * What a path leads to is in a database the reach does not see. Whoever asked is answered exactly as for a path that leads nowhere
+ * (the message is the same, built from what was asked); the subclass only lets the server say in its audit trail which database it was.
+ */
+class OutOfSightException(message: String, val databaseId: UInt) : NotFoundException(message)

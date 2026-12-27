@@ -31,7 +31,8 @@ import io.ktor.server.application.Application
 /**
  * What a tool may ask of the catalog, for one request: one method per need, in the words of the tools. It is a tool's only way to
  * the domain services, which are the same ones behind the REST API, so both obey the same rules. A tool that needs something new
- * adds a method here, so that what its key reaches ([McpToolContext.reach]) has one place to be judged; nothing here applies it yet.
+ * adds a method here, so that what its key reaches ([McpToolContext.reach]) has one place to be judged. The lists of databases and
+ * assets, the paths and the links of one asset keep to it; what else does is in `integration-api.md` "What a key reaches".
  * Whose key asks, and under which account it writes, comes from the request, never from a tool's arguments.
  */
 internal class KeyCatalog private constructor(
@@ -59,11 +60,13 @@ internal class KeyCatalog private constructor(
 
     private val principal get() = context.principal
 
+    private val reach get() = context.reach
+
     // --- Databases -------------------------------------------------------------------------------------------------------------
 
-    suspend fun databases(paging: PageRequest): DatabasePage = services.databases.list(null, null, paging)
+    suspend fun databases(paging: PageRequest): DatabasePage = services.databases.list(null, null, paging, reach)
 
-    suspend fun databaseNamed(name: String): DatabaseResponse? = services.databases.findByName(name)
+    suspend fun databaseNamed(name: String): DatabaseResponse? = services.databases.findByName(name, reach)
 
     suspend fun createDatabase(request: DatabaseRequest): UInt = services.databases.create(request, principal.accountId())
 
@@ -76,18 +79,18 @@ internal class KeyCatalog private constructor(
 
     // --- Assets ----------------------------------------------------------------------------------------------------------------
 
-    /** The id of the asset at [path]; `404` when there is none. */
+    /** The id of the asset at [path]; `404` when there is none the key sees. */
     suspend fun assetId(path: String): UInt = assetIds(listOf(path)).single()
 
-    /** The ids of the assets at [paths], in order; `404` names the first that does not exist. */
-    suspend fun assetIds(paths: List<String>): List<UInt> = services.assets.resolve(paths)
+    /** The ids of the assets at [paths], in order; `404` names the first that does not exist for the key. */
+    suspend fun assetIds(paths: List<String>): List<UInt> = services.assets.resolve(paths, reach)
 
     /** The asset at [path]; `404` when the path leads nowhere, null when the asset left the catalog right after that. */
     suspend fun assetAt(path: String): AssetResponse? = asset(assetId(path))?.asset
 
-    suspend fun asset(id: UInt): AssetDetailResponse? = services.assets.read(id)
+    suspend fun asset(id: UInt): AssetDetailResponse? = services.assets.read(id, reach)
 
-    suspend fun assets(filter: AssetFilter, paging: PageRequest): AssetPage = services.assets.list(filter, paging)
+    suspend fun assets(filter: AssetFilter, paging: PageRequest): AssetPage = services.assets.list(filter, paging, reach)
 
     suspend fun assetKinds(ids: List<UInt>): Map<UInt, AssetKind> = services.assets.kindsOf(ids)
 
@@ -95,7 +98,7 @@ internal class KeyCatalog private constructor(
 
     // --- Links -----------------------------------------------------------------------------------------------------------------
 
-    suspend fun linksOf(assetId: UInt) = services.links.listFor(assetId)
+    suspend fun linksOf(assetId: UInt) = services.links.listFor(assetId, reach)
 
     suspend fun link(id: UInt) = services.links.read(id)
 

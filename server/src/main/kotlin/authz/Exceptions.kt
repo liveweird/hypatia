@@ -7,9 +7,10 @@ class ForbiddenException(message: String = "Forbidden") : RuntimeException(messa
 /**
  * Addressed resource does not exist (or is soft-deleted / lives under a different parent path)
  * → 404 with the given detail. Routes throw it from read preambles and zero-row mutation
- * results instead of hand-rolling a respondProblem + return.
+ * results instead of hand-rolling a respondProblem + return. `open` for `OutOfSightException`, which a client must not tell
+ * from it.
  */
-class NotFoundException(message: String = "Resource not found") : RuntimeException(message)
+open class NotFoundException(message: String = "Resource not found") : RuntimeException(message)
 
 /** The route 404 convention as a helper: a null read → `"<resource> not found"`. */
 fun <T : Any> T?.orNotFound(resource: String): T = this ?: throw NotFoundException("$resource not found")

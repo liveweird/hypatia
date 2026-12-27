@@ -79,11 +79,11 @@ class GraphService(private val database: R2dbcDatabase, private val queries: Que
             }
             is GraphSelection.Matching -> if (selection.query == null) {
                 suspendTransaction(database, readOnly = true) {
-                    respond(level, links, matching(links, selection.filter.conditions("a"), linkedOnly))
+                    respond(level, links, matching(links, selection.filter.conditions("a", Reach.EVERYTHING), linkedOnly))
                 }
             } else {
                 queries.evaluate(selection.query, userId) { query ->
-                    val conditions = selection.filter.conditions("a") + standsFor(level, idsOf(query))
+                    val conditions = selection.filter.conditions("a", Reach.EVERYTHING) + standsFor(level, idsOf(query))
                     respond(level, links, matching(links, conditions, linkedOnly))
                 }
             }

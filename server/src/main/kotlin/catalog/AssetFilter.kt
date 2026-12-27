@@ -94,9 +94,10 @@ fun Parameters.searchText(name: String): String? = optionalString(name)?.trim()?
     if (it.length > MAX_SEARCH_LENGTH) throw BadRequestException("$name must be at most $MAX_SEARCH_LENGTH characters")
 }
 
-/** The filter as conditions over `assets` aliased [a]. */
-fun AssetFilter.conditions(a: String): List<SqlText> = buildList {
+/** The filter as conditions over `assets` aliased [a], for who sees what [reach] does. */
+fun AssetFilter.conditions(a: String, reach: Reach): List<SqlText> = buildList {
     add(SqlText(inSoundDatabase(a)))
+    reach.seen("$a.database_id")?.let { add(it) }
     add(SqlText("$a.kind = ").bind(kind.name))
     add(SqlText("$a.state = ").bind(state.name))
     parentId?.let { add(SqlText("$a.parent_id = ").bind(it)) }
@@ -114,7 +115,7 @@ fun AssetFilter.conditions(a: String): List<SqlText> = buildList {
     if (unowned) add(unowned(a))
     origin?.let { add(originCondition(a, it)) }
     described?.let { add(SqlText(if (it) "${description(a)} IS NOT NULL" else "${description(a)} IS NULL")) }
-    linked?.let { add(linkedCondition(a, kind, it)) }
+    linked?.let { add(linkedCondition(a, kind, it, reach)) }
     toadieReference?.let { add(toadieCondition(a, it)) }
     hasWaitingSuggestions?.let { add(waitingSuggestions(a, kind, it)) }
 }
@@ -181,9 +182,12 @@ private fun originCondition(a: String, origin: DataOrigin): SqlText =
         .sql(" OR $a.id IN (SELECT k.table_id FROM assets k WHERE k.table_id IS NOT NULL AND k.state = 'ACTIVE' AND k.origin = ")
         .bind(origin.name).sql(")")
 
-private fun linkedCondition(a: String, kind: AssetKind, link: LinkKind): SqlText {
-    fun end(column: String) =
-        SqlText("SELECT l.$column FROM asset_links l WHERE l.active AND ${linkEndsSound("l")} AND l.kind = ").bind(link.name)
+private fun linkedCondition(a: String, kind: AssetKind, link: LinkKind, reach: Reach): SqlText {
+    fun end(column: String): SqlText {
+        val ends = SqlText("SELECT l.$column FROM asset_links l WHERE l.active AND ${linkEndsSound("l")} AND l.kind = ").bind(link.name)
+        reach.seenLink("l")?.let { ends.sql(" AND ").add(it) }
+        return ends
+    }
     return when (kind) {
         AssetKind.COLUMN -> SqlText("$a.id IN (").add(end("source_id")).sql(") OR $a.id IN (").add(end("target_id")).sql(")")
         AssetKind.TABLE ->

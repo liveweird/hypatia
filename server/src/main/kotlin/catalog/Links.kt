@@ -2,6 +2,7 @@ package ch.nokillswit.catalog
 
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 @Serializable
 data class LinkRequest(
@@ -29,8 +30,12 @@ data class LinkResponse(
     val createdByName: String?,
 )
 
+/**
+ * The links of one asset. [outside] is how many more lead to a database the reach of who asked does not see; it is 0 for a person,
+ * who sees them all, and no part of the REST answer (`get_asset` says it as `linksOutside`).
+ */
 @Serializable
-data class LinkList(val items: List<LinkResponse>, val truncated: Boolean)
+data class LinkList(val items: List<LinkResponse>, val truncated: Boolean, @Transient val outside: Int = 0)
 
 /** The request with its note cleaned up and a symmetric link in its one stored direction; `400` when it cannot be a link. */
 fun LinkRequest.normalized(): LinkRequest {

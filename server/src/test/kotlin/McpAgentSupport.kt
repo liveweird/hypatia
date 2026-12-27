@@ -1,6 +1,7 @@
 package ch.nokillswit
 
 import ch.nokillswit.integration.IntegrationScope
+import ch.nokillswit.integration.KeyAccess
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -46,6 +47,20 @@ internal class McpOutcome(val isError: Boolean, val data: JsonObject) {
 
 internal class McpAgent(val http: HttpClient, val key: String, val clientId: UInt, val name: String, val serviceUserId: UInt) {
     suspend fun call(tool: String, arguments: JsonObject = buildJsonObject {}): McpOutcome {
+        val body = answer(tool, arguments)
+        val result = Json.parseToJsonElement(body).jsonObject["result"]!!.jsonObject
+        val isError = result["isError"]?.jsonPrimitive?.boolean == true
+        return McpOutcome(isError, result["structuredContent"]?.jsonObject ?: buildJsonObject {})
+    }
+
+    /** The whole answer to a call, as it went over the wire. */
+    suspend fun answer(tool: String, arguments: JsonObject = buildJsonObject {}): String =
+        rpc("tools/call", buildJsonObject { put("name", tool); put("arguments", arguments) })
+
+    suspend fun toolNames(): Set<String> = Json.parseToJsonElement(rpc("tools/list", buildJsonObject {}))
+        .jsonObject["result"]!!.jsonObject["tools"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet()
+
+    private suspend fun rpc(method: String, params: JsonObject): String {
         val response = http.post("/integration/mcp") {
             contentType(ContentType.Application.Json)
             header(HttpHeaders.Accept, "application/json, text/event-stream")
@@ -54,23 +69,25 @@ internal class McpAgent(val http: HttpClient, val key: String, val clientId: UIn
                 buildJsonObject {
                     put("jsonrpc", "2.0")
                     put("id", 1)
-                    put("method", "tools/call")
-                    put("params", buildJsonObject { put("name", tool); put("arguments", arguments) })
+                    put("method", method)
+                    put("params", params)
                 }.toString(),
             )
         }
         check(response.status == HttpStatusCode.OK) { "MCP answered ${response.status}: ${response.bodyAsText()}" }
-        val result = Json.parseToJsonElement(response.bodyAsText()).jsonObject["result"]!!.jsonObject
-        val isError = result["isError"]?.jsonPrimitive?.boolean == true
-        return McpOutcome(isError, result["structuredContent"]?.jsonObject ?: buildJsonObject {})
+        return response.bodyAsText()
     }
 }
 
 /** Runs [block] with a fresh key of [scope] on a started application (`configureApp("integration.enabled" to "true")` first). */
-internal suspend fun ApplicationTestBuilder.withMcpAgent(scope: IntegrationScope, block: suspend (McpAgent) -> Unit) {
+internal suspend fun ApplicationTestBuilder.withMcpAgent(scope: IntegrationScope, block: suspend (McpAgent) -> Unit) =
+    withMcpAgent(KeyAccess.toEverything(scope), block)
+
+/** As [withMcpAgent], for a key that reaches what [access] says. */
+internal suspend fun ApplicationTestBuilder.withMcpAgent(access: KeyAccess, block: suspend (McpAgent) -> Unit) {
     val owner = TestUsers.seed(uniqueEmail("mcp-catalog"), "pw")
     val name = "agent-${UUID.randomUUID().toString().take(8)}"
-    val created = TestIntegrationClients.service.create(name, owner, scope)
+    val created = TestIntegrationClients.service.create(name, owner, access)
     try {
         block(McpAgent(jsonClient(), created.apiKey, created.id, name, created.serviceUserId))
     } finally {

@@ -8,6 +8,7 @@ import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.catalog.PasswordUnreadable
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.catalog.shownCertificates
 import ch.nokillswit.catalog.trustedCertificatesToKeep
@@ -550,9 +551,9 @@ class TrustedCertificatesTest {
         assertEquals(fingerprints, shown.map { it.sha256 })
         assertEquals(emptyList(), checkNotNull(checkNotNull(service.read(db.id)).connection).trustedCertificates)
         val listed = { page: DatabasePage -> page.items.single { it.id == db.id }.connection?.trustedCertificates?.map { it.sha256 } }
-        assertEquals(fingerprints, listed(service.list(db.name, null, byName, asAdministrator = true)))
-        assertEquals(emptyList(), listed(service.list(db.name, null, byName)))
-        assertEquals(emptyList(), checkNotNull(checkNotNull(service.findByName(db.name)).connection).trustedCertificates)
+        assertEquals(fingerprints, listed(service.list(db.name, null, byName, Reach.EVERYTHING, asAdministrator = true)))
+        assertEquals(emptyList(), listed(service.list(db.name, null, byName, Reach.EVERYTHING)))
+        assertEquals(emptyList(), checkNotNull(checkNotNull(service.findByName(db.name, Reach.EVERYTHING)).connection).trustedCertificates)
     }
 
     /** Eight certificates under the limit as they are pasted, and over it as Hypatia would write them (it breaks lines). */

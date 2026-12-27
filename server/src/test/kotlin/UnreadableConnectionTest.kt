@@ -8,6 +8,7 @@ import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.catalog.PasswordUnreadable
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.connectors.ConnectionProblem
 import ch.nokillswit.infra.db.SqlText
@@ -217,8 +218,8 @@ class UnreadableConnectionTest {
 
             val inside = listOfNotNull(
                 service.read(db.id),
-                service.findByName(db.name),
-                service.list(db.name, null, byName).items.single { it.id == db.id },
+                service.findByName(db.name, Reach.EVERYTHING),
+                service.list(db.name, null, byName, Reach.EVERYTHING).items.single { it.id == db.id },
             )
             assertEquals(3, inside.size)
             for (seen in inside) {

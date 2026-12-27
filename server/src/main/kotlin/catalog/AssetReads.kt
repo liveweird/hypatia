@@ -73,10 +73,10 @@ private fun orderBy(sort: List<SortField>): String {
     return (keys + "a.id").joinToString(", ")
 }
 
-/** One page of the assets matching [filter], and how many match. */
-internal suspend fun assetPage(filter: AssetFilter, paging: PageRequest): Pair<List<AssetResponse>, Long> {
+/** One page of the assets matching [filter] that [reach] sees, and how many match. */
+internal suspend fun assetPage(filter: AssetFilter, paging: PageRequest, reach: Reach): Pair<List<AssetResponse>, Long> {
     noticeDamagedDatabases()
-    val where = { filter.conditions("a").joined(" AND ") }
+    val where = { filter.conditions("a", reach).joined(" AND ") }
     val total = SqlText("SELECT count(*) FROM assets a WHERE ").add(where()).long()
     if (total == 0L) return emptyList<AssetResponse>() to 0L
     val ids = SqlText("SELECT a.id FROM $ASSET_WITH_PARENTS WHERE ").add(where())
@@ -289,9 +289,20 @@ internal fun Row.toAssetRef() = AssetRef(
     tableId = idOrNull("table_id"),
 )
 
-/** The active asset at [names] (a path from the database down), exact first and ignoring case otherwise; null when there is none. */
-internal suspend fun assetIdAt(names: List<String>): UInt? {
-    val query = SqlText("SELECT a.id, (d.name = ").bind(names[0])
+/**
+ * The active asset at [names] (a path from the database down), exact first and ignoring case otherwise; null when there is none that
+ * [reach] sees.
+ */
+internal suspend fun assetIdAt(names: List<String>, reach: Reach): UInt? =
+    assetAtStatement("a.id", names, reach).rows { it.id("id") }.firstOrNull()
+
+/** The database of the active asset at [names], seen or not: for the audit trail, never for an answer. */
+internal suspend fun databaseIdAt(names: List<String>): UInt? =
+    assetAtStatement("a.database_id", names, Reach.EVERYTHING).rows { it.id("database_id") }.firstOrNull()
+
+/** The statement of both: [column] of the asset at [names]. */
+internal fun assetAtStatement(column: String, names: List<String>, reach: Reach): SqlText {
+    val query = SqlText("SELECT $column, (d.name = ").bind(names[0])
     names.getOrNull(1)?.let { query.sql(" AND COALESCE(s.name, a.name) = ").bind(it) }
     names.getOrNull(2)?.let { query.sql(" AND COALESCE(t.name, a.name) = ").bind(it) }
     query.sql(" AND a.name = ").bind(names.last())
@@ -303,7 +314,8 @@ internal suspend fun assetIdAt(names: List<String>): UInt? {
         val alias = if (index == names.size - 2) "a" else parents[index]
         query.sql(" AND LOWER($alias.name) = LOWER(").bind(name).sql(")")
     }
-    return query.sql(" ORDER BY exact DESC, a.id LIMIT 1").rows { it.id("id") }.firstOrNull()
+    reach.seen("a.database_id")?.let { query.sql(" AND ").add(it) }
+    return query.sql(" ORDER BY exact DESC, a.id LIMIT 1")
 }
 
 /** The keys of the table; one whose kind was damaged outside the app is left out (`DamagedRows`). */
@@ -318,12 +330,19 @@ internal suspend fun tableKeys(tableId: UInt): List<TableKey> =
             )
         }
 
-internal suspend fun linkCounts(asset: AssetResponse): LinkCounts {
-    val end = if (asset.kind == AssetKind.TABLE) "_table_id" else "_id"
-    val rows = SqlText("SELECT kind, count(*) FILTER (WHERE source$end = ").bind(asset.id)
-        .sql(") AS outgoing, count(*) FILTER (WHERE target$end = ").bind(asset.id)
-        .sql(") AS incoming, count(*) AS links FROM asset_links WHERE (source$end = ").bind(asset.id)
-        .sql(" OR target$end = ").bind(asset.id).sql(") AND ${linkEndsSound("asset_links")} GROUP BY kind")
+/** The statement of [linkCounts]: per kind, the links of the asset [id] whose two ends [reach] sees. */
+internal fun linkCountsStatement(id: UInt, kind: AssetKind, reach: Reach): SqlText {
+    val end = if (kind == AssetKind.TABLE) "_table_id" else "_id"
+    val statement = SqlText("SELECT kind, count(*) FILTER (WHERE source$end = ").bind(id)
+        .sql(") AS outgoing, count(*) FILTER (WHERE target$end = ").bind(id)
+        .sql(") AS incoming, count(*) AS links FROM asset_links WHERE (source$end = ").bind(id)
+        .sql(" OR target$end = ").bind(id).sql(") AND ${linkEndsSound("asset_links")}")
+    reach.seenLink("asset_links")?.let { statement.sql(" AND ").add(it) }
+    return statement.sql(" GROUP BY kind")
+}
+
+internal suspend fun linkCounts(asset: AssetResponse, reach: Reach): LinkCounts {
+    val rows = linkCountsStatement(asset.id, asset.kind, reach)
         .rows { LinkKind.valueOf(it.text("kind")) to Triple(it.int("outgoing"), it.int("incoming"), it.int("links")) }
         .toMap()
     val none = Triple(0, 0, 0)

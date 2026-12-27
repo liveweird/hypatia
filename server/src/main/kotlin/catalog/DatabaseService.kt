@@ -53,6 +53,22 @@ import org.slf4j.LoggerFactory
 
 val DatabaseServiceKey = AttributeKey<DatabaseService>("DatabaseService")
 
+/** The condition of [DatabaseService.list] over `databases d`. */
+internal fun listedDatabases(search: String?, engine: DatabaseEngine?, reach: Reach): SqlText = listOfNotNull(
+    SqlText("NOT d.marked_as_deleted AND ${soundDatabase("d")}"),
+    search?.let { SqlText().containsNormalized("d.name", it) },
+    engine?.let { SqlText("d.engine = ").bind(it.name) },
+    reach.seen("d.id"),
+).joined(" AND ")
+
+/** The statement of [DatabaseService.findByName]. */
+internal fun databaseNamed(name: String, reach: Reach): SqlText {
+    val statement = SqlText("SELECT d.id FROM databases d WHERE NOT d.marked_as_deleted AND ${soundDatabase("d")}")
+        .sql(" AND LOWER(d.name) = LOWER(").bind(name).sql(")")
+    reach.seen("d.id")?.let { statement.sql(" AND ").add(it) }
+    return statement
+}
+
 val DATABASE_SORT_FIELDS: Set<String> = setOf("id", "name", "engine")
 private val SORT_EXPRESSIONS = mapOf("id" to "d.id", "name" to "LOWER(d.name)", "engine" to "d.engine")
 
@@ -65,17 +81,20 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
     private val events = EventLog(database, AssetEvents)
 
     /**
-     * [asAdministrator]: what an administrator is shown of each connection beyond what it is: whom it trusts, and whether what is
-     * stored with it can still be used. Everybody else, and everything inside the server, has none of it built.
+     * The databases [reach] sees. [asAdministrator]: what an administrator is shown of each connection beyond what it is: whom it
+     * trusts, and whether what is stored with it can still be used. Everybody else, and everything inside the server, has none of it
+     * built.
      */
-    suspend fun list(search: String?, engine: DatabaseEngine?, paging: PageRequest, asAdministrator: Boolean = false): DatabasePage {
+    suspend fun list(
+        search: String?,
+        engine: DatabaseEngine?,
+        paging: PageRequest,
+        reach: Reach,
+        asAdministrator: Boolean = false,
+    ): DatabasePage {
         val (loaded, total) = suspendTransaction(database) {
             noticeDamagedDatabases()
-            fun where() = listOfNotNull(
-                SqlText("NOT d.marked_as_deleted AND ${soundDatabase("d")}"),
-                search?.let { SqlText().containsNormalized("d.name", it) },
-                engine?.let { SqlText("d.engine = ").bind(it.name) },
-            ).joined(" AND ")
+            fun where() = listedDatabases(search, engine, reach)
             val total = SqlText("SELECT count(*) FROM databases d WHERE ").add(where()).long()
             val order = paging.sort.joinToString(", ") { SORT_EXPRESSIONS.getValue(it.name) + if (it.descending) " DESC" else " ASC" }
             val ids = SqlText("SELECT d.id FROM databases d WHERE ").add(where()).sql(" ORDER BY $order").page(paging).rows { it.id("id") }
@@ -90,11 +109,9 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         load(SqlText("SELECT d.id FROM databases d WHERE ${soundDatabase("d")} AND d.id = ").bind(id).rows { it.id("id") })
     }.responses(asAdministrator).singleOrNull()
 
-    /** The active database named [name], ignoring case. */
-    suspend fun findByName(name: String): DatabaseResponse? = suspendTransaction(database) {
-        val ids = SqlText("SELECT d.id FROM databases d WHERE NOT d.marked_as_deleted AND ${soundDatabase("d")} AND LOWER(d.name) = LOWER(")
-            .bind(name).sql(")")
-        load(ids.rows { it.id("id") })
+    /** The active database named [name], ignoring case, if [reach] sees it. */
+    suspend fun findByName(name: String, reach: Reach): DatabaseResponse? = suspendTransaction(database) {
+        load(databaseNamed(name, reach).rows { it.id("id") })
     }.responses(asAdministrator = false).singleOrNull()
 
     /**

@@ -42,14 +42,15 @@ internal class StoredLink(
 class LinkService(private val database: R2dbcDatabase) {
     private val events = EventLog(database, AssetEvents)
 
-    /** Every link touching the asset, for a table also those of its columns; null when there is no such asset. */
-    suspend fun listFor(assetId: UInt): LinkList? = suspendTransaction(database) {
-        val asset = assetRefs(listOf(assetId))[assetId] ?: return@suspendTransaction null
-        val end = if (asset.kind == AssetKind.TABLE) "_table_id" else "_id"
-        val links = SqlText("$SELECT_LINK WHERE (l.source$end = ").bind(assetId).sql(" OR l.target$end = ").bind(assetId)
-            .sql(") AND ${linkEndsSound("l")} ORDER BY l.kind, l.constraint_name, l.position, l.id LIMIT ${MAX_LISTED_LINKS + 1}")
-            .rows { it.toLink() }
-        LinkList(links.take(MAX_LISTED_LINKS).toResponses(), truncated = links.size > MAX_LISTED_LINKS)
+    /**
+     * Every link touching the asset, for a table also those of its columns; null when there is no such asset that [reach] sees. Only
+     * links with both ends seen are listed and count towards [MAX_LISTED_LINKS]; the others are only counted ([LinkList.outside]).
+     */
+    suspend fun listFor(assetId: UInt, reach: Reach): LinkList? = suspendTransaction(database) {
+        val asset = assetRefs(listOf(assetId))[assetId]?.takeIf { reach.sees(it.databaseId) } ?: return@suspendTransaction null
+        val links = listedLinks(assetId, asset.kind, reach).rows { it.toLink() }
+        val outside = linksOutside(assetId, asset.kind, reach)?.long()?.toInt() ?: 0
+        LinkList(links.take(MAX_LISTED_LINKS).toResponses(), truncated = links.size > MAX_LISTED_LINKS, outside = outside)
     }
 
     suspend fun read(id: UInt): LinkResponse? = suspendTransaction(database) {
@@ -130,6 +131,24 @@ class LinkService(private val database: R2dbcDatabase) {
 }
 
 private const val SELECT_LINK = "SELECT l.*, u.name AS created_by_name FROM asset_links l LEFT JOIN users u ON u.id = l.created_by"
+
+/** The condition on `asset_links l` for the links that touch the asset [assetId], or for a table also one of its columns. */
+private fun linksTouching(assetId: UInt, kind: AssetKind): SqlText {
+    val end = if (kind == AssetKind.TABLE) "_table_id" else "_id"
+    return SqlText("(l.source$end = ").bind(assetId).sql(" OR l.target$end = ").bind(assetId).sql(") AND ${linkEndsSound("l")}")
+}
+
+/** The statement of [LinkService.listFor]: one more than is listed, to tell whether there are more. */
+internal fun listedLinks(assetId: UInt, kind: AssetKind, reach: Reach): SqlText {
+    val statement = SqlText("$SELECT_LINK WHERE ").add(linksTouching(assetId, kind))
+    reach.seenLink("l")?.let { statement.sql(" AND ").add(it) }
+    return statement.sql(" ORDER BY l.kind, l.constraint_name, l.position, l.id LIMIT ${MAX_LISTED_LINKS + 1}")
+}
+
+/** How many links of the asset lead to a database [reach] does not see; null when it sees them all and there is nothing to ask. */
+internal fun linksOutside(assetId: UInt, kind: AssetKind, reach: Reach): SqlText? = reach.seenLink("l")?.let { seen ->
+    SqlText("SELECT count(*) FROM asset_links l WHERE ").add(linksTouching(assetId, kind)).sql(" AND NOT (").add(seen).sql(")")
+}
 
 internal suspend fun storedLink(id: UInt, lock: Boolean = false): StoredLink? =
     SqlText("$SELECT_LINK WHERE l.id = ").bind(id).sql(if (lock) " FOR UPDATE OF l" else "").rows { it.toLink() }.singleOrNull()

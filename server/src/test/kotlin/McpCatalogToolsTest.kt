@@ -14,6 +14,7 @@ import ch.nokillswit.catalog.LinkList
 import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkResponse
 import ch.nokillswit.catalog.LinkTransformation
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.infra.db.SqlText
@@ -1058,13 +1059,13 @@ class McpCatalogToolsTest {
                         }
 
                         agent.call("import_schema", document).assertFailed("BUSY", "imports")
-                        assertNull(databases.findByName(name))
+                        assertNull(databases.findByName(name, Reach.EVERYTHING))
                         assertFalse(created())
 
                         release.countDown()
                         admin.awaitRun(running.id, started.body<SyncRunResponse>().id)
                         assertFalse(agent.call("import_schema", document).isError)
-                        assertNotNull(databases.findByName(name), "the same call creates it once there is room")
+                        assertNotNull(databases.findByName(name, Reach.EVERYTHING), "the same call creates it once there is room")
                         assertTrue(created())
                     }
                 } finally {

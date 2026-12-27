@@ -69,7 +69,7 @@ fun Application.configureAssetRoutes() {
         authenticate {
             get<AssetsResource> {
                 val paging = call.parsePaging(ASSET_SORT_FIELDS, ASSET_DEFAULT_SORT)
-                call.respond(assets.list(call.request.queryParameters.assetListFilter(), paging))
+                call.respond(assets.list(call.request.queryParameters.assetListFilter(), paging, Reach.EVERYTHING))
             }
             post<AssetsResource.Metadata> {
                 val caller = call.caller()
@@ -84,7 +84,7 @@ fun Application.configureAssetRoutes() {
                 call.respond(response)
             }
             get<AssetsResource.Id> { route ->
-                call.respond(assets.read(route.id).orNotFound("Asset"))
+                call.respond(assets.read(route.id, Reach.EVERYTHING).orNotFound("Asset"))
             }
             put<AssetsResource.Id.Metadata> { route ->
                 val caller = call.caller()
@@ -96,7 +96,7 @@ fun Application.configureAssetRoutes() {
                 call.respond(HttpStatusCode.NoContent)
             }
             get<AssetsResource.Id.Links> { route ->
-                call.respond(links.listFor(route.parent.id).orNotFound("Asset"))
+                call.respond(links.listFor(route.parent.id, Reach.EVERYTHING).orNotFound("Asset"))
             }
             get<AssetsResource.Id.Events> { route ->
                 val paging = call.parsePaging(EVENT_LOG_SORT_FIELDS, EVENT_LOG_DEFAULT_SORT)

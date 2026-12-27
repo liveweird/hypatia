@@ -60,7 +60,8 @@ grants what the ones before it do (`McpToolContext.guarded(tool, needs)` compare
   `SERVICE_ACCOUNT_EMAIL_DOMAIN`), created in the same transaction. Its id is `principal.accountId()`: it is the `created_by` and
   the acting user of everything the key writes, and shows up as the agent in asset history. Revoking the client soft-deletes the
   account in the same transaction. See [authorization.md](authorization.md) "Service accounts".
-- A key reads and writes the shared workspace like any signed-in user. It has no account, role or REST access.
+- A key reads and writes the shared workspace like any signed-in user, as far as it reaches ("What a key reaches"). It has no account,
+  role or REST access.
 - A `write` or `trusted` key does two things REST keeps for an ADMIN: it creates databases without a connection and imports schema documents into
   them (`import_schema`), at once. That is the point of it: an agent reads the code or the documentation of a system Hypatia cannot connect to.
   What the document leaves out under a schema it NAMES (tables, columns, …) is marked REMOVED with or without `complete`; `complete`
@@ -70,6 +71,32 @@ grants what the ones before it do (`McpToolContext.guarded(tool, needs)` compare
   The names an import brings, and every other text that is structure (type texts, default expressions, allowed values, key and index
   definitions, constraint names), reach every other agent and person unreviewed, whatever the importing key's scope, and so do the
   comments of a `trusted` key's. `get_asset` says so in its description.
+
+## What a key reaches
+
+A key **sees** every database, new ones too, or the chosen ones, and **changes** everything it sees or chosen ones among those
+(`catalog/Reach.kt`; the code and these documents say "reach", because "limits" are the rate limits below). The unit is the whole
+database. Each request has the reach the key had when it authenticated. No REST route sets it yet, so every key made through the
+application reaches everything.
+
+**What keeps to what a key sees**:
+- `list_databases`: only those databases, in `items` and `total`.
+- `search_assets`: only their assets, in `items` and `total`.
+- **Every path a tool is given** (`get_asset`, `within` of `search_assets` and `list_suggestions`, `annotate_assets`, `add_links`): a
+  path into a database the key does not see is `NOT_FOUND` with the very message of a path that leads nowhere, however it is spelled, so
+  the answer does not tell the two apart, and both cost the same two lookups, so its time tells next to nothing. The audit trail does: `integration.limit_denied` ([observability.md](observability.md)).
+- `get_asset`: `links` lists only those with both ends seen, and the cut at 1,000 with `linksTruncated` is made among them;
+  `linksOutside` is how many more lead to a database the key does not see, all kinds together, absent when there is none. The number
+  is all that is told of them: no path, note or constraint name.
+
+**What does not keep to it yet**, so a key with chosen databases still learns of the others there: the `assets` counts of
+`list_classifications` and `list_owners`; `run_query`; `list_duplicate_candidates`; a key's own suggestions (`list_suggestions`,
+`suggestions` and `suggestionsOfOthers` of `get_asset`, `withdraw_suggestions`); `remove_link`, which takes a link id; and
+`import_schema`, which finds no database it does not see but does not add one it creates to the key's lists. Nothing judges yet what a
+key may **change**: it writes to whatever it sees.
+
+`McpReachTest` calls every limited tool with a key that does not see a database whose texts all carry a marker, and no answer may hold
+it; its `NOT_YET_LIMITED` names the tools still open, and with its cases it must name every tool of `tools/list`.
 
 ## Tools
 
@@ -83,7 +110,7 @@ Paths name an asset from its database down (`shop.sales.customers.email`; a name
 | `list_classifications` | read | the classification registry; other tools take its keys |
 | `list_owners` | read | the teams that answer for assets, with their contact, paged; other tools take their keys |
 | `search_assets` | read | schemas, tables or columns by words and by what is known about them (the asset list's filters, `owner` and `unowned` among them) |
-| `get_asset` | read | one asset with its keys, links, classifications, children (at most 500 listed), and apart from them the key's own waiting suggestions about it (`suggestions`, at most 20, `suggestionsTruncated`) and how many of other keys' (`suggestionsOfOthers`) |
+| `get_asset` | read | one asset with its keys, links, classifications, children (at most 500 listed), `linksOutside` ("What a key reaches"), and apart from them the key's own waiting suggestions about it (`suggestions`, at most 20, `suggestionsTruncated`) and how many of other keys' (`suggestionsOfOthers`) |
 | `run_query` | read | a read-only graph query over the metadata, paged; it may ask for the references to Toadie in effect (`toadieSameAs`, `toadieUsedBy`), which no tool shows or writes |
 | `describe_query_language` | read | the labels, properties, relationships, syntax and examples `run_query` accepts (the classification keys are in it, the keys of the owners are not: `list_owners` has them) |
 | `list_duplicate_candidates` | read | groups of same-named, same-typed columns, as long as one of them is not linked to another |
@@ -206,6 +233,8 @@ Rules for tools:
   bounds, audit through `guarded`, and extend the test for the catalogue and the scope matrix. It goes through the facade: what it
   asks of the catalog is a method of `KeyCatalog` (`KeyCatalog.kt`, made for each request, which takes the key and its service account
   from the request), a new one when none fits. The domain services are private to it, so no tool file names one (`McpDoorTest`).
+  The method passes the request's reach to the service, and the tool gets its case in `McpReachTest` ("What a key reaches"). A tool
+  that reads the history of an asset must filter it too: a line about a link holds the path of the other end, in whatever database.
 
 ## Limits
 
@@ -235,6 +264,7 @@ The per-IP bucket sits above the per-key one, so several keys behind one NAT can
 
 `IntegrationMcpTest` (the protocol, body caps, the shared catalogue), `McpToolsTest` (argument decoding, the `guarded` mapper, the ranking of scopes and the refusal, the per-call allowance), `McpSuggestionToolsTest` (what a `write` key's entries do and say), `McpSuggestionReadTest` (what a key reads back, and never of another key), `McpCatalogToolsTest` (a `trusted` key's), `McpBodyScanTest`, `McpSdkSmokeTest`,
 `McpDoorTest` (source pins: the tools name no service, and nothing of `integration/` takes `Reach.EVERYTHING`),
+`McpReachTest` and `ReachTest` (what a key reaches, and that without a chosen list the statements are word for word the same),
 `IntegrationLimitsTest`, `ClientBudgetTest`, `IntegrationClientTest` (key management), `IntegrationClientSecurityTest` (reverse credentials, key
 handling). A test of a domain tool pins its scope, its all-or-none writes and its audit event; one that applies an entry uses a `trusted` key, because a `write` key suggests. The admission-permit count has one test seam, `integration.admissionPermits`, honoured in development mode only; zero
 permits prove that admission runs after authentication.

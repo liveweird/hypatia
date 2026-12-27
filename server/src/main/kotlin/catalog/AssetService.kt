@@ -20,22 +20,33 @@ class MetadataEdit(val assetId: UInt, val change: (AssetMetadata) -> AssetMetada
 class AssetService(private val database: R2dbcDatabase) {
     private val events = EventLog(database, AssetEvents)
 
-    suspend fun list(filter: AssetFilter, paging: PageRequest): AssetPage = suspendTransaction(database) {
-        val (items, total) = assetPage(filter, paging)
+    suspend fun list(filter: AssetFilter, paging: PageRequest, reach: Reach): AssetPage = suspendTransaction(database) {
+        val (items, total) = assetPage(filter, paging, reach)
         paging.toPage(items, total)
     }
 
-    suspend fun read(id: UInt): AssetDetailResponse? = suspendTransaction(database) {
-        val asset = assets(listOf(id)).singleOrNull() ?: return@suspendTransaction null
+    /** The asset [id] with its keys and how many links it has; null when there is none that [reach] sees. */
+    suspend fun read(id: UInt, reach: Reach): AssetDetailResponse? = suspendTransaction(database) {
+        val asset = assets(listOf(id)).singleOrNull()?.takeIf { reach.sees(it.databaseId) } ?: return@suspendTransaction null
         val keys = if (asset.kind == AssetKind.TABLE) tableKeys(id) else emptyList()
-        AssetDetailResponse(asset, keys, linkCounts(asset))
+        AssetDetailResponse(asset, keys, linkCounts(asset, reach))
     }
 
-    /** The ids of the active assets at [paths] (`AssetPath`), in order; `404` names the first that does not exist. */
-    suspend fun resolve(paths: List<String>): List<UInt> {
+    /**
+     * The ids of the active assets at [paths] (`AssetPath`), in order; `404` names the first that does not exist. One in a database
+     * [reach] does not see does not exist: the same `404` with the same message, as an [OutOfSightException] for the audit trail. It
+     * takes the same statements too, two lookups for a hidden path and for a missing one, so that the time tells no more than the text.
+     */
+    suspend fun resolve(paths: List<String>, reach: Reach): List<UInt> {
         val names = paths.map(AssetPath::parse)
         return suspendTransaction(database) {
-            names.map { assetIdAt(it) ?: throw NotFoundException("No asset at ${AssetPath.format(it)}") }
+            names.map { path ->
+                val missing = "No asset at ${AssetPath.format(path)}"
+                assetIdAt(path, reach) ?: run {
+                    val hidden = if (reach.seesEverything) null else databaseIdAt(path)
+                    throw if (hidden == null) NotFoundException(missing) else OutOfSightException(missing, hidden)
+                }
+            }
         }
     }
 

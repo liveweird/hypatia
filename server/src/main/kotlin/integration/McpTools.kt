@@ -4,6 +4,7 @@ import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.catalog.OutOfSightException
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.paging.DEFAULT_PAGE_SIZE
 import ch.nokillswit.infra.paging.MAX_PAGE_SIZE
@@ -64,7 +65,8 @@ internal suspend fun <T> readBounded(block: suspend () -> T): T = withTimeout(MC
  * charges [McpToolContext.limits] for every call AFTER the first, answering `RATE_LIMITED` once the per-client bucket is
  * exhausted; refuses a tool for a key whose scope ranks below [needs] with `FORBIDDEN` (naming both), audited
  * `integration.scope_denied` with the tool and the scope it needs; maps a domain exception to a structured [CallToolResult] (never a
- * JSON-RPC protocol error — a rejected write is a normal MCP tool failure, not a broken call); enforces the result size limit; and
+ * JSON-RPC protocol error — a rejected write is a normal MCP tool failure, not a broken call), an [OutOfSightException] to the same
+ * `NOT_FOUND` as anything missing, audited `integration.limit_denied`; enforces the result size limit; and
  * audits exactly once as `integration.mcp_call`. [CancellationException] (other than a per-tool [TimeoutCancellationException])
  * always propagates unswallowed, but the call is still audited, `ok=false`, on its way out.
  */
@@ -110,6 +112,10 @@ internal suspend fun McpToolContext.guarded(
             toolError("BAD_REQUEST", e.message ?: "Bad request")
         } catch (e: ConflictException) {
             toolError("CONFLICT", e.message ?: "Conflict")
+        } catch (e: OutOfSightException) {
+            // The answer is the one of the next branch, to the byte: only the audit trail tells a hidden asset from a missing one.
+            auditLimitDenied(tool, limit = "sees", databaseId = e.databaseId)
+            toolError("NOT_FOUND", e.message ?: "Not found")
         } catch (e: NotFoundException) {
             toolError("NOT_FOUND", e.message ?: "Not found")
         } catch (e: TooManyRequestsException) {
@@ -128,6 +134,17 @@ internal suspend fun McpToolContext.guarded(
     }
     auditMcpCall(tool, ok = result.isError != true)
     result
+}
+
+private fun McpToolContext.auditLimitDenied(tool: String, limit: String, databaseId: UInt) {
+    audit(
+        "integration.limit_denied",
+        "clientId" to principal.clientId.toLong(),
+        "clientName" to principal.name,
+        "tool" to tool,
+        "limit" to limit,
+        "databaseId" to databaseId.toLong(),
+    )
 }
 
 private fun McpToolContext.auditMcpCall(tool: String, ok: Boolean) {

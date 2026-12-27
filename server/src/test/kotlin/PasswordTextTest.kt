@@ -4,6 +4,7 @@ import ch.nokillswit.catalog.DatabaseConnectionRequest
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DatabaseService
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.infra.crypto.FieldCipher
 import ch.nokillswit.infra.paging.PageRequest
@@ -62,7 +63,7 @@ class PasswordTextTest {
         try {
             val created = cipher.texts.get()
             val paging = PageRequest(1, 50, listOf(SortField("name", descending = false)))
-            val page = databases.list(named, null, paging, asAdministrator = true)
+            val page = databases.list(named, null, paging, Reach.EVERYTHING, asAdministrator = true)
             assertEquals(2, page.items.size)
             val connections = page.items.associate { it.engine to checkNotNull(it.connection) }
             assertTrue(checkNotNull(connections[DatabaseEngine.POSTGRESQL]).hasPassword)
