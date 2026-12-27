@@ -1,0 +1,16 @@
+# Changelog & app versioning
+
+Part of the frontend guide, `web/CLAUDE.md`, which has the rules for every screen.
+
+The user-facing changelog is a **build-time artifact** — no DB, no API, changes only with a deploy. `src/changelog/entries.ts` holds `ChangelogEntry` rows (`version`, `date` `YYYY-MM-DD`, `en`/`pl` **markdown** bodies), newest first; the app's only human-readable version is `APP_VERSION` in **`src/changelog/version.ts`** — its own tiny module so the shell's eager imports (VersionStamp, the what's-new dot) never pull the bilingual entries into the main bundle (the entries ride the lazy Changelog chunk only). **A release = the new entry at the top of entries.ts + the bump of that one literal** (the Gradle `1.0.0-SNAPSHOT` is unrelated); `entries.test.ts` pins `CHANGELOG[0].version === APP_VERSION`, so forgetting either half fails the suite. Release convention:
+
+- Write both language bodies by hand (or LLM) — never derive them from commit messages. Bodies are *content*, so they live in the data file, not `locales/`; the PL body follows the Polish voice conventions (inclusive slash forms, active voice).
+- Keep dates descending (same-day releases are fine — newest stays on top), versions unique, and both bodies non-empty — pinned by `src/changelog/entries.test.ts`.
+- Keep phrases that tests assert on in plain text runs: markdown formatting splits text nodes, and testing-library's `getByText` matches direct text nodes only.
+
+Rendering & UI wiring:
+
+- `pages/Changelog.tsx` (`/changelog`, authenticated, lazy) renders the entries as a Mantine `Timeline` with `MarkdownView` bodies in the viewer's language, and calls `markChangelogSeen()` on mount. **Bodies are authored EN+PL only, by policy** — a new shipped UI language does NOT add changelog fields; non-authored languages read the English body (`AUTHORED_LANGUAGES` in the page).
+- `components/VersionStamp.tsx` shows `v<APP_VERSION> · <sha> · <time>`; its optional `to` prop renders it as a router link — the navbar footer instance links to `/changelog`, the Login/AuthCard instance deliberately stays plain (the route is behind auth). The "Changelog" entry is an `ACCOUNT_NAV` leaf rendered by the `UserMenu` and the command palette, not a sidebar item.
+- The **"what's new" dot** is a red Mantine `Indicator` around the header `UserMenu` trigger (it carries the `title="What's new"` e2e locates; the Changelog menu item shows a text badge instead of a second title, which would trip strict-mode locators while the menu is open), shown while localStorage `hypatia.changelog` (`{seenVersion}`) differs from `APP_VERSION`. It's driven by `hooks/useChangelogSeen.ts` via `useSyncExternalStore` over a module-level listener set — do **not** replace that with a plain localStorage read in state: the shell renders before the page's mark-seen effect, so the dot would only clear on the next navigation. The seen-state is device-level (survives logout, like `hypatia.lang`) and hand-rolls its guarded read/write, not `useStoredState` (that hook owns the `hypatia.viewSettings.*` namespace).
+- Tests: `pages/Changelog.test.tsx`, `changelog/entries.test.ts`, the dot/nav cases in `App.test.tsx`, the link/prefix cases in `components/VersionStamp.test.tsx`.

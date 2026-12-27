@@ -1,6 +1,6 @@
 // The filters and the sort order of a list page, as the page's address says them: the pure half (what a parameter is, how it is read
 // from an address and written to one). `hooks/useViewFilters.ts` is the page's side. The parameter names are the API's own where it
-// has one and are a PUBLIC, STABLE contract (web/CLAUDE.md "Filters in the address"): a link somebody sent or bookmarked must keep
+// has one and are a PUBLIC, STABLE contract (.claude/docs/web/filters-in-the-address.md): a link somebody sent or bookmarked must keep
 // opening what it opened.
 //
 // An address is written by somebody else, so every value is judged by the same `valid` as a remembered one (types, lists of

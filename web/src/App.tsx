@@ -246,8 +246,8 @@ export const appRoutes = createRoutesFromElements(
         <Route path="classifications" element={<Classifications />} />
         <Route path="owners" element={<Owners />} />
         {/* A PUBLIC, STABLE ADDRESS: Toadie shows `<hypatia>/toadie/<blueprint>/<identifier>` on its own entity pages (a calculated
-            property), so renaming this path breaks every one of them. Guarded by e2e/tests/toadie-entity.spec.ts; web/CLAUDE.md
-            "The page Toadie opens". The page decodes the two parts itself, once (toadieEntityOfPath). */}
+            property), so renaming this path breaks every one of them. Guarded by e2e/tests/toadie-entity.spec.ts;
+            .claude/docs/web/toadie.md "The page Toadie opens". The page decodes the two parts itself, once (toadieEntityOfPath). */}
         <Route path="toadie/:blueprint/:identifier" element={<ToadieEntity />} />
         <Route path="users" element={<Users />} />
         <Route path="users/new" element={<CreateUser />} />

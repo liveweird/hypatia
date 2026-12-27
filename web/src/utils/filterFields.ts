@@ -1,7 +1,7 @@
 // The filters of every list page, each ONE field: its address parameter, where it is remembered, what it may be and what it asks the
 // API. To give a view a filter, add its field here and its control to the page; the address, the remembered value, the count of
 // active filters, "Clear all" and the request follow from the field. The parameter names are a public, stable contract
-// (web/CLAUDE.md "Filters in the address").
+// (.claude/docs/web/filters-in-the-address.md).
 
 import { DATA_ORIGINS, LINK_KINDS, TABLE_TYPES, type DataOrigin, type LinkKind, type TableType } from "../api/assets";
 import { GRAPH_DEPTHS, GRAPH_LEVELS } from "../api/graph";

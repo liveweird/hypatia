@@ -1,5 +1,5 @@
 // What colours the Lineage picture: the colouring a person chose, and what a line and a box wear in it. Pure, and without words
-// (web/CLAUDE.md "Colouring"). Nothing here changes a size: the layout never sees a colouring, so choosing one moves no box.
+// (.claude/docs/web/lineage.md "Colouring"). Nothing here changes a size: the layout never sees a colouring, so choosing one moves no box.
 
 import type { LineageLink, LineageTable } from "../api/lineage";
 import type { components } from "../api/schema";

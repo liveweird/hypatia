@@ -189,7 +189,7 @@ pair decided about is not to check, and the paths do not say that it was decided
 every link between their ends, after the paths are found and in a transaction of its own: with more than 20,000 findings (one for each
 classification and step, `MAX_LINEAGE_CHECKS`), or when the read fails or a statement takes more than 5 s, the paths are answered as
 they are, no step says anything and `checksLeftOut` says so. That is not "nothing to check". The screen can narrow the listed paths
-to those with something to check (`web/CLAUDE.md`, "Paths"); the search knows nothing of that.
+to those with something to check (`.claude/docs/web/lineage.md` "Paths"); the search knows nothing of that.
 
 The rule is said once, on the server, in SQL (`lineageCheckRule`, `catalog/LineageChecks.kt`); the screen draws the pairs that a read
 lists and decides nothing. The lineage read judges the links its answer holds, so a pair whose other links were cut by the bound of 5,000
@@ -638,12 +638,12 @@ always two separate values, never one `blueprint/identifier` string.
   an empty page, never `404`; the keys are two values and never `blueprint/identifier` (`.claude/docs/list-endpoints.md`). The SPA page is
   `/toadie/:blueprint/:identifier`, **a public, stable address**: Toadie shows it on its own entity pages as a calculated property
   (`<hypatia>/toadie/<blueprint>/` and the identifier percent-encoded as one path segment, `| @uri` in its blueprint), so renaming it breaks
-  every one of them. (An entity called `.` or `..` has no such address: a browser folds the path before anybody sees it.) It is pinned on the route in `web/src/App.tsx`, described in `web/CLAUDE.md` "The page Toadie opens" and guarded by
+  every one of them. (An entity called `.` or `..` has no such address: a browser folds the path before anybody sees it.) It is pinned on the route in `web/src/App.tsx`, described in `.claude/docs/web/toadie.md` "The page Toadie opens" and guarded by
   `e2e/tests/toadie-entity.spec.ts`.
 - **Code:** `catalog/ToadieReferences.kt` (the contract's shapes and validation), `ToadieReferenceService.kt`, `ToadieReferenceRoutes.kt`.
 - **In effect, and finding by them.** What the card shows is what a reference to Toadie is **in effect** for an asset: its own and those of its
   table, schema and database (they add up; nothing below counts, and a column has none of its own). The list and the graph filter by it with
-  `toadieReference` (`ANY`, `SAME`, `USED_BY`, or `NONE`: nothing in effect, own or above; in the SPA the "Linked to Toadie" select of the filter panel, drawn where Toadie has an address and wherever the filter is in force, `web/CLAUDE.md` "Filters are in the address"), and the query language reads it as the two lists
+  `toadieReference` (`ANY`, `SAME`, `USED_BY`, or `NONE`: nothing in effect, own or above; in the SPA the "Linked to Toadie" select of the filter panel, drawn where Toadie has an address and wherever the filter is in force, `.claude/docs/web/filters-in-the-address.md`), and the query language reads it as the two lists
   `toadieSameAs` and `toadieUsedBy` of a database, schema, table and column (each item `blueprint`, one space, `identifier`: neither can
   hold a space, and an identifier can hold a slash, so a text joined by anything else would be ambiguous; both compare without case, as
   everything else about a reference does). One definition in SQL, `toadieReferenced` (`catalog/ToadieReferenceConditions.kt`), in the

@@ -28,8 +28,8 @@ const PAGE_SIZES = [25, 50, 100] as const;
 /**
  * `/toadie/:blueprint/:identifier`: the way in from Toadie. Toadie shows this address on its own entity page, as a calculated
  * property made of its own identifier (`<hypatia>/toadie/<blueprint>/` + the identifier as one percent-encoded path segment), so that
- * it stores and syncs nothing. **The address is a public, stable contract between the two apps** (`web/CLAUDE.md` "The page Toadie
- * opens"); renaming it breaks every entity page over there. It is pinned on the route in `App.tsx` and guarded by
+ * it stores and syncs nothing. **The address is a public, stable contract between the two apps** (`.claude/docs/web/toadie.md`
+ * "The page Toadie opens"); renaming it breaks every entity page over there. It is pinned on the route in `App.tsx` and guarded by
  * `e2e/tests/toadie-entity.spec.ts`.
  *
  * It shows what is linked to the entity, in two groups, and never redirects, not even for one match: the relation (the same as, or

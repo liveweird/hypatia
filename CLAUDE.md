@@ -33,7 +33,7 @@ red-figure amphora (`web/public/logo-*.svg`, `favicon.svg`).
 | Sign-in, secrets, connections to other systems | `.claude/docs/security.md` |
 | Audit events, logs, metrics | `.claude/docs/observability.md` |
 | Any test | `.claude/docs/testing.md` |
-| The SPA | `web/CLAUDE.md` |
+| The SPA | `web/CLAUDE.md`, whose table names the document of each topic (`.claude/docs/web/`) |
 | End-to-end tests | `e2e/README.md`, `e2e/scenarios/README.md` |
 | Dependencies | `.claude/docs/dependency-reproducibility.md` |
 

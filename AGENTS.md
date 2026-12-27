@@ -7,7 +7,7 @@ here: do not copy rules, commands or feature summaries into this file.
 
 1. `CLAUDE.md`: the product, commands, architecture, invariants, and a table of which document to read for which task. Read the document
    for the area you touch in full before editing it.
-2. `web/CLAUDE.md` for anything under `web/`.
+2. `web/CLAUDE.md` for anything under `web/`, then the document its table names for your topic.
 3. `api-guidelines/API-GUIDELINES.md` for API work; cite its rule ids.
 4. `e2e/README.md` and `e2e/scenarios/README.md` for end-to-end tests.
 

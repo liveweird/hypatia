@@ -61,8 +61,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **The list of results to check with millions of them.** One classification that reaches 2 million results takes 8 to 12 s to a page and is
   answered `400`.
 - [next] **"Rightly lacks" in the server's words.** The contract, the docs and two server messages still say it; the screen says "does not need".
-- [next] **`web/CLAUDE.md` split by topic.** It is 119 KB, and an agent that needs one paragraph reads all of it. A short guide that links to a document
-  for each topic, as `.claude/docs` does for the server.
 - [new] **Pin the memory of four lineage reads at the cap** in the heap tests: the figures behind the limit come from a temporary test.
 - [blocked] **OpenTelemetry 1.69 with its Ktor instrumentation.** Waits for opentelemetry-java-instrumentation 2.35.0 on Maven Central; then bump the
   SDK, `opentelemetry-ktor` and semconv together and regenerate the locks and checksums. The SDK alone breaks startup (Dependabot #7, closed; #16, open).
