@@ -35,8 +35,41 @@ class Reach private constructor(
      * the write asks again with what it read itself under its lock on the database.
      */
     fun requireChange(assets: Collection<AssetRef>) {
-        assets.firstOrNull { !sees(it.databaseId) }?.let { throw OutOfSightException("Asset ${it.id} not found", it.databaseId) }
+        requireSeen(assets)
         assets.firstOrNull { !changes(it.databaseId) }?.let { throw OutOfReachException(it.path, it.databaseId) }
+    }
+
+    /**
+     * An [OutOfSightException] for the first of [assets] that is not seen, worded as for one that is not there: [missing] when the
+     * call did not ask for the asset itself, as with a link it named by its id.
+     */
+    fun requireSeen(assets: Collection<AssetRef>, missing: String? = null) {
+        assets.firstOrNull { !sees(it.databaseId) }
+            ?.let { throw OutOfSightException(missing ?: "Asset ${it.id} not found", it.databaseId) }
+    }
+
+    /**
+     * Judges a link a call is about to add or remove, or to suggest so: an [OutOfSightException] unless both ends are seen, then
+     * an [OutOfReachException] unless the end that counts may be changed. The one home of that rule.
+     *
+     * For REFERENCES and DERIVED_FROM the end that counts is [source], where the link starts (`asset_links.source_id`): the
+     * referring column of a REFERENCES, the copy or result of a DERIVED_FROM. [target] only has to be seen, so that lineage from
+     * one's own database into another one can be said. A DUPLICATES has no direction (it is stored smaller id first), so either
+     * end is enough; refused, the exception names [source].
+     */
+    fun requireLinkChange(kind: LinkKind, source: AssetRef, target: AssetRef) {
+        requireSeen(listOf(source, target))
+        if (changes(source.databaseId) || (kind == LinkKind.DUPLICATES && changes(target.databaseId))) return
+        throw OutOfReachException(source.path, source.databaseId)
+    }
+
+    /**
+     * [requireLinkChange] for each of [links] in order, after every end was found to be seen. A link with an end [refs] does not
+     * hold is left to what judges it next.
+     */
+    fun requireLinkChanges(links: List<LinkRequest>, refs: Map<UInt, AssetRef>) {
+        requireSeen(links.flatMap { listOf(it.sourceId, it.targetId) }.mapNotNull(refs::get))
+        for (link in links) requireLinkChange(link.kind, refs[link.sourceId] ?: continue, refs[link.targetId] ?: continue)
     }
 
     /**

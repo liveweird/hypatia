@@ -1,5 +1,6 @@
 package ch.nokillswit.integration
 
+import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.catalog.AssetDetailResponse
 import ch.nokillswit.catalog.AssetFilter
 import ch.nokillswit.catalog.AssetKind
@@ -15,6 +16,7 @@ import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.catalog.DuplicateCandidateServiceKey
 import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkRequest
+import ch.nokillswit.catalog.LinkResponse
 import ch.nokillswit.catalog.LinkServiceKey
 import ch.nokillswit.catalog.MetadataEdit
 import ch.nokillswit.catalog.OwnerServiceKey
@@ -107,14 +109,25 @@ internal class KeyCatalog private constructor(
 
     suspend fun linksOf(assetId: UInt) = services.links.listFor(assetId, reach)
 
-    suspend fun link(id: UInt) = services.links.read(id)
+    /**
+     * The link [id], for a call that removes it: `404` when there is none or the key does not see an end of it, then `403` when
+     * the key may not change it. That the database declares it is left to the write (`409`), which judges all of this again.
+     */
+    suspend fun linkToRemove(id: UInt): LinkResponse {
+        val link = services.links.read(id, reach) ?: throw NotFoundException("Link not found")
+        reach.requireLinkChange(link.kind, link.source, link.target)
+        return link
+    }
+
+    /** `403` for the first of [links] the key may not add; [paths] spelled their ends, source then target of each. */
+    suspend fun requireLinkChanges(links: List<LinkRequest>, paths: List<String>) = services.links.requireChange(links, paths, reach)
 
     /** Adds [links] as an agent's; one that is already there is left as it is. Returns the ids of those added. */
     suspend fun addLinks(links: List<LinkRequest>): List<UInt> =
-        services.links.create(links, LinkProvenance.AGENT, principal.accountId(), skipExisting = true)
+        services.links.create(links, LinkProvenance.AGENT, principal.accountId(), reach, skipExisting = true)
 
     suspend fun removeLink(id: UInt) {
-        services.links.delete(id, principal.accountId())
+        services.links.delete(id, principal.accountId(), reach)
     }
 
     // --- Registries, duplicates and queries ------------------------------------------------------------------------------------

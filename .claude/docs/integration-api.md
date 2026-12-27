@@ -110,14 +110,20 @@ application reaches everything.
   whole call with `FORBIDDEN`, naming the path as it was given, in words a refused scope does not use; nothing is stored, and
   `integration.limit_denied` records it. Order of answers: a call that cannot be read (`BAD_REQUEST`), a path that leads nowhere or is
   hidden (`NOT_FOUND`), one that may not be changed (`FORBIDDEN`), the values (`BAD_REQUEST`), the state (`CONFLICT`).
+- `add_links` and `remove_link` (`Reach.requireLinkChange`), applied and suggested alike: both ends must be seen; where the link
+  **starts** must be changeable for `REFERENCES` (the referring side) and `DERIVED_FROM` (the copy or result), the other end only
+  seen; `DUPLICATES` has no direction, so either end is enough. One link of a call that fails this refuses the whole call. A `linkId`
+  of a link with a hidden end is answered exactly as an id that does not exist (`NOT_FOUND`, also for a link the database declares),
+  then comes `FORBIDDEN`, naming where the link starts, and only then `CONFLICT`. Judged before any lock is taken, so a key never
+  waits for a database it does not see. A link id that exists takes one lookup more than one that does not, which tells at most
+  that it exists.
 
 **What time may still tell**: how long `search_assets` or `list_duplicate_candidates` takes may vary with what a database the key
 does not see holds, for their words (`q`) may be matched against every name before the reach filters what was found; what the time of
 `run_query` may tell: [query-language.md](query-language.md) "A key that does not see a database".
 
-**What does not keep to it yet**, so a key with chosen databases still learns of the others there: `remove_link`, which takes a link
-id; and `import_schema`, which finds no database it does not see but does not add one it creates to the key's lists. What a key may
-**change** is not judged yet by `add_links`, `remove_link` and `import_schema`: through them it writes to whatever it sees.
+**What does not keep to it yet**: `import_schema`. It finds no database the key does not see, but does not add one it creates to the
+key's lists, and it writes to whatever the key sees, whether or not the key may change it.
 
 `McpReachTest` calls every limited tool with a key that does not see a database whose texts all carry a marker, and no answer may hold
 it; its `NOT_YET_LIMITED` names the tools still open, and with its cases it must name every tool of `tools/list`.

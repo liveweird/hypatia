@@ -7,9 +7,11 @@ import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.LINK_FROM_DATABASE
 import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkRequest
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.StoredLink
 import ch.nokillswit.catalog.existingLinkProvenance
 import ch.nokillswit.catalog.linkProblem
+import ch.nokillswit.catalog.requireLinkInReach
 import ch.nokillswit.catalog.storedLink
 import io.ktor.server.plugins.BadRequestException
 
@@ -18,15 +20,22 @@ import io.ktor.server.plugins.BadRequestException
  * own header gives). A link is judged as when entered by hand: what may be joined (`400`), what can be removed (`404` for no such
  * link, `400` naming an end that left its database, `409` for a database's). A link to add that is there already, whoever entered or
  * declared it, is a fact the catalog already says, so nothing is stored for it, as for a classification the asset has (and the call
- * is not refused for it: the others in it still count). The note of a link is text and is never in a message.
+ * is not refused for it: the others in it still count). The note of a link is text and is never in a message. What a key's reach
+ * does not allow comes before all of that (`Reach.requireLinkChange`): a link with a hidden end is not there for the key.
  */
 
 /**
  * The links [removals] name, read without a lock: only which databases to share is wanted from this read, and a link never changes
- * its ends. `404` for a link that is not there, `409` for one a database declares.
+ * its ends. `404` for a link that is not there or that [reach] does not see, `403` for one it may not change
+ * ([requireLinkInReach]), then `409` for one a database declares. Before any lock, so a key never waits for a database it does
+ * not see.
  */
-internal suspend fun removableLinks(removals: List<SuggestedLinkRemoval>): List<StoredLink> =
-    removals.map { requireRemovable(storedLink(it.linkId)) }
+internal suspend fun removableLinks(removals: List<SuggestedLinkRemoval>, reach: Reach): List<StoredLink> =
+    removals.map { removal ->
+        val link = storedLink(removal.linkId)
+        if (link != null && !reach.changesEverything) requireLinkInReach(link, reach)
+        requireRemovable(link)
+    }
 
 /** [links] read again once their databases are shared: one deleted in between is a `404` as well. */
 internal suspend fun stillThere(links: List<StoredLink>): List<StoredLink> = links.map { requireRemovable(storedLink(it.id)) }

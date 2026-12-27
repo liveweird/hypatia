@@ -3,6 +3,7 @@ package ch.nokillswit.suggestions
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkRequest
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.assetRefs
 import ch.nokillswit.catalog.insertLinkIfNew
 import ch.nokillswit.catalog.removeEditableLink
@@ -50,7 +51,7 @@ internal suspend fun applyLinks(events: EventLog, ready: List<Ready>, actingUser
     val additions = ready.filter { it.action == SuggestionAction.ADD }
         .groupBy { Edge(checkNotNull(it.linkKind), it.assetId, checkNotNull(it.targetId)) }
         .entries.sortedWith(compareBy(EDGE_ORDER) { it.key })
-    for ((linkId, rows) in removals) removeEditableLink(events, linkId, actingUserId, suggestionEventParams(rows, edited))
+    for ((linkId, rows) in removals) removeEditableLink(events, linkId, actingUserId, Reach.EVERYTHING, suggestionEventParams(rows, edited))
     val made = additions.mapNotNull { (edge, rows) ->
         val first = rows.first()
         val link = LinkRequest(edge.kind, edge.source, edge.target, first.transformation, first.text)

@@ -19,6 +19,7 @@ import ch.nokillswit.connectors.KeySnapshot
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.integration.KeyAccess
@@ -310,6 +311,12 @@ class McpReachTest {
             listOf(agent.answer("withdraw_suggestions", mcpArgs("ids" to b.waitingOf(agent).map { it.id.toInt() })))
         },
         "run_query" to { agent, b -> queries(b).map { agent.answer("run_query", mcpArgs("query" to it, "pageSize" to 100)) } },
+        "add_links" to { agent, b ->
+            val link = duplicate("${b.seen.name}.public.customers.name", "${b.seen.name}.public.orders.total")
+            listOf(agent.answer("add_links", mcpArgs("links" to listOf(link))))
+        },
+        // Every link of the two databases by its id, those across the boundary and the hidden one's own too.
+        "remove_link" to { agent, b -> linkIds(b).map { agent.answer("remove_link", mcpArgs("linkId" to it)) } },
     )
 
     private fun queries(b: Boundary): List<String> = listOf(
@@ -323,6 +330,11 @@ class McpReachTest {
         "MATCH (t:Table) WHERE t.owner = '${b.owner}' RETURN t",
         "MATCH (c:Column) WHERE c.database CONTAINS '${b.canary}' RETURN c",
     )
+
+    private suspend fun linkIds(b: Boundary): List<Long> = suspendTransaction(sharedDatabaseForTests()) {
+        SqlText("SELECT l.id FROM asset_links l JOIN assets s ON s.id = l.source_id JOIN assets t ON t.id = l.target_id WHERE ")
+            .sql("s.database_id IN (").bind(b.seen.id).sql(", ").bind(b.hidden.id).sql(") ORDER BY l.id").rows { it.long(0) }
+    }
 
     private fun searches(b: Boundary): List<JsonObject> = listOf(AssetKind.SCHEMA, AssetKind.TABLE, AssetKind.COLUMN).flatMap { kind ->
         listOf(
@@ -694,13 +706,18 @@ class McpReachTest {
 
     private companion object {
         /** The cases whose answers hold nothing of the hidden database for any key: only counts and ids, tested elsewhere, or no name. */
-        val TELL_NOTHING =
-            setOf("describe_query_language", "annotate_assets", "list_classifications", "list_owners", "withdraw_suggestions")
+        val TELL_NOTHING = setOf(
+            "describe_query_language",
+            "annotate_assets",
+            "list_classifications",
+            "list_owners",
+            "withdraw_suggestions",
+            "add_links",
+            "remove_link",
+        )
 
         /** These still answer from, or write to, the whole catalog; each step that limits one takes it from here. */
         val NOT_YET_LIMITED = setOf(
-            "add_links",
-            "remove_link",
             "import_schema",
         )
     }

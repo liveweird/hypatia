@@ -53,8 +53,35 @@ class LinkService(private val database: R2dbcDatabase) {
         LinkList(links.take(MAX_LISTED_LINKS).toResponses(), truncated = links.size > MAX_LISTED_LINKS, outside = outside)
     }
 
-    suspend fun read(id: UInt): LinkResponse? = suspendTransaction(database) {
-        listOfNotNull(storedLink(id)).toResponses().singleOrNull()
+    /**
+     * The link [id]; null when there is none. One with an end [reach] does not see is none for who asks either: the same `404`,
+     * thrown here as an [OutOfSightException] for the audit trail.
+     */
+    suspend fun read(id: UInt, reach: Reach): LinkResponse? = suspendTransaction(database) {
+        val link = storedLink(id)
+        if (link != null && !reach.seesEverything) {
+            reach.requireSeen(assetRefs(listOf(link.sourceId, link.targetId)).values, missing = "Link not found")
+        }
+        listOfNotNull(link).toResponses().singleOrNull()
+    }
+
+    /**
+     * [Reach.requireLinkChange] for each of [links], whose ends [paths] spelled to `AssetService.resolve`, source then target of
+     * each: a `403` names the end as it was spelled. An end that left the catalog since is left to the write, which does not find it.
+     */
+    suspend fun requireChange(links: List<LinkRequest>, paths: List<String>, reach: Reach) {
+        if (reach.changesEverything) return
+        suspendTransaction(database) {
+            val ids = links.flatMap { listOf(it.sourceId, it.targetId) }
+            val refs = assetRefs(ids)
+            reach.requireSeen(ids.mapNotNull(refs::get))
+            links.zip(paths.chunked(2)).forEach { (link, spelled) ->
+                val (source, target) = listOf(link.sourceId, link.targetId).zip(spelled) { id, path ->
+                    refs[id]?.copy(path = AssetPath.format(AssetPath.parse(path)))
+                }
+                if (source != null && target != null) reach.requireLinkChange(link.kind, source, target)
+            }
+        }
     }
 
     /**
@@ -62,12 +89,14 @@ class LinkService(private val database: R2dbcDatabase) {
      * or earlier in the same call) is a `409`, or left as it is and out of the result with [skipExisting]. Every link is judged
      * in the order of the requests, so the first that cannot be made is the one that is named; they are then inserted in the order
      * of their edges (kind, source, target), as an approval of suggested links does (`applyLinks`), so that two writers of
-     * overlapping edges meet in one order and never wait for each other in a circle (`.claude/docs/persistence.md`).
+     * overlapping edges meet in one order and never wait for each other in a circle (`.claude/docs/persistence.md`). None when
+     * [reach] may not add one of them ([Reach.requireLinkChange]), judged before any of them is looked for in the catalog.
      */
     suspend fun create(
         requests: List<LinkRequest>,
         provenance: LinkProvenance,
         actingUserId: UInt,
+        reach: Reach,
         skipExisting: Boolean = false,
     ): List<UInt> {
         val links = requests.map { it.normalized() }
@@ -75,6 +104,7 @@ class LinkService(private val database: R2dbcDatabase) {
             val ids = links.flatMapTo(LinkedHashSet()) { listOf(it.sourceId, it.targetId) }
             shareDatabasesOf(ids)
             val ends = assetRefs(ids)
+            reach.requireLinkChanges(links, ends)
             val seen = HashSet<Triple<LinkKind, UInt, UInt>>()
             val wanted = links.withIndex().filter { (_, link) ->
                 linkProblem(link, ends)?.let { throw BadRequestException(it) }
@@ -93,7 +123,7 @@ class LinkService(private val database: R2dbcDatabase) {
     suspend fun update(id: UInt, request: LinkUpdateRequest, actingUserId: UInt): Boolean {
         val note = optionalText(request.note, "note", MAX_NOTE_LENGTH)
         return suspendTransaction(database) {
-            val (link, source, target) = editableLink(id)
+            val (link, source, target) = editableLink(id, Reach.EVERYTHING)
             requireTransformationFits(link.kind, request.transformation)
             if (link.note == note && link.transformation == request.transformation) return@suspendTransaction false
             AssetLinks.update({ AssetLinks.id eq id }) {
@@ -105,8 +135,8 @@ class LinkService(private val database: R2dbcDatabase) {
         }
     }
 
-    suspend fun delete(id: UInt, actingUserId: UInt) = suspendTransaction(database) {
-        removeEditableLink(events, id, actingUserId)
+    suspend fun delete(id: UInt, actingUserId: UInt, reach: Reach) = suspendTransaction(database) {
+        removeEditableLink(events, id, actingUserId, reach)
     }
 
     private suspend fun List<StoredLink>.toResponses(): List<LinkResponse> {

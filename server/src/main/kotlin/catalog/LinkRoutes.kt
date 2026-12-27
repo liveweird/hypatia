@@ -34,13 +34,13 @@ fun Application.configureLinkRoutes() {
         authenticate {
             post<LinksResource> {
                 val caller = call.caller()
-                val id = links.create(listOf(call.receive<LinkRequest>()), LinkProvenance.USER, caller.userId).single()
+                val id = links.create(listOf(call.receive<LinkRequest>()), LinkProvenance.USER, caller.userId, Reach.EVERYTHING).single()
                 audit("link.created", "byUserId" to caller.userId.toLong(), "linkId" to id.toLong())
                 call.response.header(HttpHeaders.Location, call.application.href(LinksResource.Id(id = id)))
-                call.respond(HttpStatusCode.Created, links.read(id).orNotFound("Link"))
+                call.respond(HttpStatusCode.Created, links.read(id, Reach.EVERYTHING).orNotFound("Link"))
             }
             get<LinksResource.Id> { route ->
-                call.respond(links.read(route.id).orNotFound("Link"))
+                call.respond(links.read(route.id, Reach.EVERYTHING).orNotFound("Link"))
             }
             put<LinksResource.Id> { route ->
                 val caller = call.caller()
@@ -51,7 +51,7 @@ fun Application.configureLinkRoutes() {
             }
             delete<LinksResource.Id> { route ->
                 val caller = call.caller()
-                links.delete(route.id, caller.userId)
+                links.delete(route.id, caller.userId, Reach.EVERYTHING)
                 audit("link.deleted", "byUserId" to caller.userId.toLong(), "linkId" to route.id.toLong())
                 call.respond(HttpStatusCode.NoContent)
             }

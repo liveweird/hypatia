@@ -1,7 +1,6 @@
 package ch.nokillswit.integration
 
 import ch.nokillswit.audit.audit
-import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetMetadata
 import ch.nokillswit.catalog.DataOrigin
@@ -237,7 +236,9 @@ private fun Server.addAddLinks(context: McpToolContext, catalog: KeyCatalog) = a
         "REFERENCES is a relationship the database does not declare itself. A link that is already there, also one the database " +
         "declares, is left as it is; the same link twice in one call is stored once, the first as you wrote it. $SUGGESTING_HELP " +
         "The answer then has mode \"suggested\" and the counts annotate_assets gives. $REFUSED_HELP With a trusted key the links " +
-        "are added at once: mode \"applied\", with added and alreadyThere.",
+        "are added at once: mode \"applied\", with added and alreadyThere. A key may be allowed to change only some of the " +
+        "databases it sees: where a link starts (the source of DERIVED_FROM and REFERENCES, either end of DUPLICATES) must then " +
+        "be one it may change, or the whole call is FORBIDDEN.",
     inputSchema = objectSchema(
         mapOf(
             "links" to arrayProp(
@@ -267,6 +268,7 @@ private fun Server.addAddLinks(context: McpToolContext, catalog: KeyCatalog) = a
         val requests = links.zip(resolved.chunked(2)) { link, (source, target) ->
             LinkRequest(link.kind, source, target, link.transformation, link.note)
         }
+        catalog.requireLinkChanges(requests, paths)
         if (context.principal.appliesAtOnce()) {
             // A suggesting key's text is judged the same way when it is stored; here nothing stands between an agent and the catalog.
             links.forEach { requireNoInvisibleCharacters(it.note, "note") }
@@ -289,7 +291,9 @@ private fun Server.addRemoveLink(context: McpToolContext, catalog: KeyCatalog) =
     name = "remove_link",
     description = "Remove a link a person or an agent added. Links the database declares itself cannot be removed. $SUGGESTING_HELP " +
         "The answer then has mode \"suggested\" and the counts annotate_assets gives, and the link stays until a person approves. " +
-        "$REFUSED_HELP With a trusted key the link is removed at once: mode \"applied\" and removed true.",
+        "$REFUSED_HELP With a trusted key the link is removed at once: mode \"applied\" and removed true. A key may be allowed to " +
+        "change only some of the databases it sees: a link that starts outside them (for DUPLICATES: with neither end in them) " +
+        "is then FORBIDDEN.",
     inputSchema = objectSchema(mapOf("linkId" to intProp("linkId from get_asset", 1, Int.MAX_VALUE)), required = listOf("linkId")),
     toolAnnotations = ToolAnnotations(readOnlyHint = false, destructiveHint = true, idempotentHint = false),
 ) { request ->
@@ -306,7 +310,7 @@ private fun Server.addRemoveLink(context: McpToolContext, catalog: KeyCatalog) =
                 },
             )
         } else {
-            val link = catalog.link(id.toUInt()) ?: throw NotFoundException("Link not found")
+            val link = catalog.linkToRemove(id.toUInt())
             context.suggest(
                 catalog,
                 listOf(SuggestedLinkRemoval(id.toUInt())),

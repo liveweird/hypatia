@@ -125,10 +125,16 @@ private suspend fun recordLink(
 
 /**
  * Deletes a link people or agents entered and writes its history for both ends (with [eventParams] added, as [insertLink]); `404` when
- * there is none, `409` for a database's.
+ * there is none, `409` for a database's, and what [reach] does not allow as [editableLink] says.
  */
-internal suspend fun removeEditableLink(events: EventLog, id: UInt, actingUserId: UInt, eventParams: Map<String, String> = emptyMap()) {
-    val (link, source, target) = editableLink(id)
+internal suspend fun removeEditableLink(
+    events: EventLog,
+    id: UInt,
+    actingUserId: UInt,
+    reach: Reach,
+    eventParams: Map<String, String> = emptyMap(),
+) {
+    val (link, source, target) = editableLink(id, reach)
     AssetLinks.deleteWhere { AssetLinks.id eq id }
     recordLink(events, AssetEventType.LINK_REMOVED, link.kind, source, target, link.transformation, actingUserId, eventParams)
 }
@@ -143,11 +149,29 @@ internal suspend fun lockLinkRows(ids: Collection<UInt>): Set<UInt> {
     return SqlText("SELECT id FROM asset_links WHERE id = ").bindAnyId(ids).sql(" ORDER BY id FOR UPDATE").rows { it.id("id") }.toSet()
 }
 
-/** The link and its ends, locked; `404` when there is none, `409` when the database owns it. */
-internal suspend fun editableLink(id: UInt): Triple<StoredLink, AssetRef, AssetRef> {
+/**
+ * The stored [link] judged for a key that wants it gone: `404`, as for no such link, when [reach] does not see an end of it (or an
+ * end cannot be told), then `403` when [reach] may not change it ([Reach.requireLinkChange]).
+ */
+internal suspend fun requireLinkInReach(link: StoredLink, reach: Reach) {
+    val ends = assetRefs(listOf(link.sourceId, link.targetId))
+    reach.requireSeen(ends.values, missing = "Link not found")
+    val source = ends[link.sourceId] ?: throw NotFoundException("Link not found")
+    val target = ends[link.targetId] ?: throw NotFoundException("Link not found")
+    reach.requireLinkChange(link.kind, source, target)
+}
+
+/**
+ * The link and its ends, locked; `404` when there is none, then what [reach] does not allow ([requireLinkInReach]), then `409`
+ * when the database owns it.
+ */
+internal suspend fun editableLink(id: UInt, reach: Reach): Triple<StoredLink, AssetRef, AssetRef> {
     val found = storedLink(id) ?: throw NotFoundException("Link not found")
+    // Before any lock too: a key must not wait for a database it does not see, which would tell it that something happens there.
+    if (!reach.changesEverything) requireLinkInReach(found, reach)
     shareDatabasesOf(listOf(found.sourceId, found.targetId))
     val link = storedLink(id, lock = true) ?: throw NotFoundException("Link not found")
+    if (!reach.changesEverything) requireLinkInReach(link, reach)
     if (link.provenance == LinkProvenance.DATABASE) {
         throw ConflictException(LINK_FROM_DATABASE)
     }

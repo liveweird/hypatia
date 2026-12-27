@@ -6,6 +6,7 @@ import ch.nokillswit.catalog.LinkList
 import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkService
+import ch.nokillswit.catalog.Reach
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
@@ -34,7 +35,7 @@ class LinkCreateOrderTest {
         // The later edge first in the request, as an agent may write it.
         val later = LinkRequest(LinkKind.REFERENCES, columns[2], columns[3])
         val earlier = LinkRequest(LinkKind.REFERENCES, columns[0], columns[1])
-        val ids = service.create(listOf(later, earlier), LinkProvenance.AGENT, actor)
+        val ids = service.create(listOf(later, earlier), LinkProvenance.AGENT, actor, Reach.EVERYTHING)
 
         assertEquals(2, ids.size)
         assertTrue(ids[0] > ids[1], "answered in the order of the request, and the earlier edge was inserted first: $ids")
@@ -54,11 +55,13 @@ class LinkCreateOrderTest {
         val service = LinkService(sharedDatabaseForTests())
         val link = LinkRequest(LinkKind.REFERENCES, email, total)
 
-        val refused = assertFailsWith<ConflictException> { service.create(listOf(link, link), LinkProvenance.AGENT, actor) }
+        val refused = assertFailsWith<ConflictException> {
+            service.create(listOf(link, link), LinkProvenance.AGENT, actor, Reach.EVERYTHING)
+        }
         assertEquals("This link already exists", refused.message)
         assertEquals(emptyList(), admin.linkIdsFrom(email), "all or none")
 
-        val ids = service.create(listOf(link, link), LinkProvenance.AGENT, actor, skipExisting = true)
+        val ids = service.create(listOf(link, link), LinkProvenance.AGENT, actor, Reach.EVERYTHING, skipExisting = true)
         assertEquals(1, ids.size)
         assertEquals(ids, admin.linkIdsFrom(email))
     }
