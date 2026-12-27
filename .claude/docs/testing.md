@@ -330,5 +330,8 @@ Requirements for the tests of the catalog, the sync and the query language (the 
   (private row of another user is `404`, public row is `403`).
 - **MCP tools.** Each tool test pins its scope (a `read` key is `FORBIDDEN` on a write tool; a test that applies an entry mints a `trusted` key, a `write` key suggests), that a write is attributed to the
   service account, its all-or-none behaviour and its audit events ([integration-api.md](integration-api.md)).
+  What a key reaches: a new tool gets a case in `McpReachTest` (which fails without one), where no answer may hold a text of a database
+  the key does not see, and one that writes gets its refusals in the way of `McpChangeReachTest`: `NOT_FOUND` for hidden, in the same
+  words as for missing, then `FORBIDDEN` for what the key may not change. `McpDoorTest` keeps the tools behind `KeyCatalog`.
 - **Contract.** A route change edits `documentation.yaml` and regenerates `web/src/api/schema.ts` in the same commit; the conformance
   plugin fails the test that exercises a route the contract does not describe.

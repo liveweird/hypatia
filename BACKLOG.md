@@ -26,7 +26,10 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   that was pasted and is the one presented could do without the check of the name.
 - [new] **A CA bundle for the deployment**, ported from Flow's `CaBundle.kt`, for an authority that many connections share. Today it is the
   trust store of the JVM, or the certificate pasted into each connection.
-- [next] **Limits for keys**: which databases a key may see and change, and another scope without a new key.
+- [new] **Say on a waiting suggestion that its key was narrowed since**, so that whoever decides knows that the key could not suggest it
+  today. A revoked key is marked already.
+- [new] **A clear answer when a key's access cannot be changed because of an import.** The change waits 30 seconds for a listed database
+  that is being imported and then fails with a general error. Say what it waits for, and that revoking works at once.
 - [new] **Remove old decided suggestions** after a time. They all stay, because a rejected one must not come back.
 
 ## Finding things

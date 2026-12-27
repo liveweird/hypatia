@@ -32,7 +32,7 @@ import java.io.IOException
 internal const val MCP_SERVER_NAME = "hypatia"
 
 /** The tool-catalogue version — bump when a tool's shape/behavior changes, never on a patch fix. */
-internal const val MCP_SERVER_VERSION = "2"
+internal const val MCP_SERVER_VERSION = "3"
 
 /** One deadline over receive + tool execution (a schema import can run long). */
 internal const val MCP_REQUEST_TIMEOUT_MILLIS = 30_000L

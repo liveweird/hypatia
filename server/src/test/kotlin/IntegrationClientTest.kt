@@ -656,6 +656,7 @@ class IntegrationClientTest {
                 "changesAddedCount" to 1,
                 "changesRemoved" to "",
                 "changesRemovedCount" to 0,
+                "accessRevision" to 1L,
             )
             assertEquals(expected, events("integration_client.access_changed", id).single().fields())
 

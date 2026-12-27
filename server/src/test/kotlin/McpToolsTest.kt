@@ -159,7 +159,7 @@ class McpToolsTest {
     private fun code(result: CallToolResult): String = result.structuredContent!!["code"]!!.jsonPrimitive.content
 
     private fun principal(scope: IntegrationScope = IntegrationScope.WRITE) =
-        IntegrationClientPrincipal(clientId = 1u, name = "t", scope = scope, serviceUserId = null, reach = Reach.EVERYTHING)
+        IntegrationClientPrincipal(1u, "t", scope, serviceUserId = null, reach = Reach.EVERYTHING, accessRevision = 7)
 
     @Test
     fun `a cancelled tool call still audits integration mcp_call ok false exactly once and rethrows`() = runBlocking {
@@ -170,6 +170,7 @@ class McpToolsTest {
             }
             val event = capture.events.filter { it.message == "integration.mcp_call" }.single()
             assertTrue(event.hasKeyValue("tool", "cancelled_tool"))
+            assertTrue(event.hasKeyValue("accessRevision", 7L))
             assertTrue(event.hasKeyValue("ok", false))
             // The request lock was released by the cancelled call: the same context still serves.
             val next = context.guarded("after_cancel") { toolResult(buildJsonObject { put("k", "v") }) }

@@ -143,6 +143,14 @@ does not see holds, for their words (`q`) may be matched against every name befo
 `run_query` may tell: [query-language.md](query-language.md) "A key that does not see a database". `import_schema` answers `BUSY` while
 other imports or connection tests hold every turn, those of a hidden database too; it does not say whose they are.
 
+**What numbers may still tell**: the ids that `run_query`, `get_asset` (`linkId`) and `list_suggestions` answer with are drawn from
+sequences of the whole catalog, so the gap between two of them tells that something else was stored in between and how much, never
+what or where. `pending` counts the suggestions about hidden databases too.
+
+**What a change by a key does elsewhere**: an import that removes a table makes the links into it inactive, those that start in a
+database the key does not see or may not change included, as any import does; and a link that is added stands in the history of both its ends.
+What a key suggested before an administrator narrowed it still waits, and a person's approval applies it: reject what is unwanted.
+
 `McpReachTest` calls every tool with a key that does not see a database whose texts all carry a marker, and no answer may hold it; its
 cases must name every tool of `tools/list`.
 

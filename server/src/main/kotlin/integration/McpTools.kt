@@ -169,6 +169,7 @@ private fun McpToolContext.auditMcpCall(tool: String, ok: Boolean) {
         "clientName" to principal.name,
         "tool" to tool,
         "ok" to ok,
+        "accessRevision" to principal.accessRevision,
     )
 }
 

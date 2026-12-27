@@ -113,8 +113,11 @@ fun Application.configureIntegrationClientRoutes() {
                     )
                     AccessOutcome.UNKNOWN_DATABASE ->
                         throw BadRequestException("Unknown database: ${change.unknownDatabaseIds.joinToString()}")
-                    AccessOutcome.CHANGED ->
-                        auditAccessChange(caller.userId, clientId, checkNotNull(change.before), checkNotNull(change.after))
+                    AccessOutcome.CHANGED -> {
+                        // The revision the change made: the one it was asked with was the stored one, or it would not have happened.
+                        val made = request.revision + 1
+                        auditAccessChange(caller.userId, clientId, checkNotNull(change.before), checkNotNull(change.after), made)
+                    }
                     AccessOutcome.UNCHANGED -> Unit
                 }
                 call.response.header(HttpHeaders.CacheControl, "no-store")
@@ -148,7 +151,7 @@ private fun listSummary(all: Boolean, databaseIds: List<UInt>): String = if (all
 /** The ids an audit event names, all of them, comma apart; a list that is "all" names none, which its summary tells. */
 private fun auditedIds(databaseIds: List<UInt>): String = databaseIds.joinToString(",")
 
-private fun auditAccessChange(byUserId: UInt, clientId: UInt, before: KeyAccess, after: KeyAccess) {
+private fun auditAccessChange(byUserId: UInt, clientId: UInt, before: KeyAccess, after: KeyAccess, revision: Long) {
     val seesAdded = after.seesDatabaseIds - before.seesDatabaseIds.toSet()
     val seesRemoved = before.seesDatabaseIds - after.seesDatabaseIds.toSet()
     val changesAdded = after.changesDatabaseIds - before.changesDatabaseIds.toSet()
@@ -171,5 +174,6 @@ private fun auditAccessChange(byUserId: UInt, clientId: UInt, before: KeyAccess,
         "changesAddedCount" to changesAdded.size,
         "changesRemoved" to auditedIds(changesRemoved),
         "changesRemovedCount" to changesRemoved.size,
+        "accessRevision" to revision,
     )
 }

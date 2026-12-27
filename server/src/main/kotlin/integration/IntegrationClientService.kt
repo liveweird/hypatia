@@ -43,6 +43,8 @@ data class IntegrationClientPrincipal(
     val serviceUserId: UInt?,
     /** The databases the key sees and changes, as they were when it authenticated. */
     val reach: Reach,
+    /** Which state of the key's access that was, so that the audit trail can say under which one a call ran. */
+    val accessRevision: Long,
 )
 
 /**
@@ -276,6 +278,7 @@ class IntegrationClientService(val database: R2dbcDatabase) {
             serviceUserId = row[IntegrationClients.serviceUserId]?.value,
             // Most keys reach everything, and then the list says nothing: no statement for it.
             reach = Reach.of(seesAll, changesAll, if (seesAll && changesAll) emptyMap() else keyReachRows(clientId)),
+            accessRevision = row[IntegrationClients.accessRevision],
         )
     }
 

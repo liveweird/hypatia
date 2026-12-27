@@ -446,6 +446,8 @@ class SyncService(
     ) = withContext(NonCancellable) {
         val now = System.currentTimeMillis()
         suspendTransaction(database) {
+            // Judged before anything is written, and again below, where the lock is held until the run is stored.
+            if (!reach.changesEverything) requireReachOfImport(databaseId, reach)
             SyncRuns.update({
                 (SyncRuns.databaseId eq databaseId) and (SyncRuns.status eq SyncStatus.RUNNING) and
                     (SyncRuns.startedAt less now - RUN_LIFETIME.inWholeMilliseconds)

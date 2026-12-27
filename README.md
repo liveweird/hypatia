@@ -189,6 +189,14 @@ else echo "no old key found in the history: nothing started" >&2; fi; unset old
 (For a `./gradlew :server:run` that used the default key, the old key is in the history of `application.yaml` in git, before this change.)
 Everybody is signed out once, because the signing secret is new.
 
+### Upgrading to 0.25.0
+
+- **Take a backup first** (database and `DATA_ENCRYPTION_KEY`; [BACKUP-RESTORE.md](k8s/BACKUP-RESTORE.md)).
+- Existing API keys go on seeing and changing every database, as before.
+- **Before going back to an older version, revoke the keys that are limited to some databases.** An older version starts on the newer
+  database and does not know the limits: without a word, such a key would again reach every database, and a `trusted` one would
+  change them.
+
 ### Upgrading to 0.4.0
 
 - **Take a backup first** (database and `DATA_ENCRYPTION_KEY`; [BACKUP-RESTORE.md](k8s/BACKUP-RESTORE.md)).
