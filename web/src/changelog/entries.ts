@@ -17,6 +17,34 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.24.0",
+    date: "2026-12-27",
+    en: `- **You undo only the decision you saw.** While you had a rejected suggestion open, a colleague may have reopened it and rejected it again for another reason. "Reopen" no longer undoes that newer rejection: Hypatia tells you about it, so that you can look at it first.
+- **A decision that applies again is kept.** The same goes for "Clear the decision" in the list "No longer applies". If the decision has started to apply again since you opened the list, Hypatia keeps it and tells you where to take it back.
+- **Connection tests and imports take turns.** A connection test no longer runs beside an import or another test. This keeps the server within its memory even while it imports a very large database.
+- **Long names in confirmations.** A long name now wraps instead of being cut off, so you can see what you are confirming.
+
+**Good to know**
+- While an import runs, scheduled ones included, "Test connection" waits about five seconds and then asks you to try again later. An import can take up to ten minutes.
+- An import that you start during a connection test waits for the test to end, a minute at most. A schema document waits about five seconds, and then you are asked to try again.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.
+- Reload the Hypatia pages you have open after the update. "Reopen" does not work on a page that was opened before it.`,
+    pl: `- **Cofasz tylko tę decyzję, którą widzisz.** Gdy masz przed sobą odrzuconą propozycję, ktoś inny może ją w tym czasie ponownie otworzyć i odrzucić z innego powodu. „Otwórz ponownie” nie cofa już tego nowszego odrzucenia: Hypatia mówi o nim, aby można było najpierw je sprawdzić.
+- **Decyzja, która znów jest aktualna, zostaje.** Podobnie działa „Usuń decyzję” w widoku „Decyzja nieaktualna”. Jeśli od otwarcia listy decyzja znów stała się aktualna, Hypatia ją zachowuje i mówi, gdzie można ją cofnąć.
+- **Testy połączenia i importy działają po kolei.** Test połączenia nie działa już równocześnie z importem ani z innym testem. Dzięki temu serwerowi wystarcza pamięci nawet podczas importu bardzo dużej bazy danych.
+- **Długie nazwy w oknach potwierdzenia.** Długa nazwa zawija się teraz, zamiast się ucinać, więc widać, co potwierdzasz.
+
+**Warto wiedzieć**
+- Gdy trwa import, także zaplanowany, „Testuj połączenie” czeka około pięciu sekund, a potem Hypatia prosi o ponowną próbę później. Import może trwać do dziesięciu minut.
+- Import uruchomiony podczas testu połączenia czeka na koniec testu, najwyżej minutę. Dokument schematu czeka około pięciu sekund, a potem Hypatia prosi o ponowną próbę.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.
+- Po aktualizacji odśwież otwarte strony Hypatii. Na stronie otwartej przed aktualizacją „Otwórz ponownie” nie zadziała.`,
+  },
+  {
     version: "0.23.0",
     date: "2026-12-27",
     en: `- **What to check, on the column itself.** The page of a column shows which classifications of its sources are still to check and what somebody has already decided. Give the column the classification, say that it does not need it, or take a decision back, right there.
