@@ -186,6 +186,17 @@ describe("Explorer page", () => {
     expect(await screen.findByText("This level could not be loaded.")).toBeInTheDocument();
   });
 
+  test("no tree is announced before there is a row in it, nor when the first level fails", async () => {
+    let answer: (response: Response) => void = () => {};
+    vi.stubGlobal("fetch", mockFetch([{ match: "/api/v1/assets", respond: () => new Promise<Response>((resolve) => { answer = resolve; }) }]));
+    renderExplorer();
+    expect(await screen.findByRole("heading", { name: "Explorer" })).toBeInTheDocument();
+    expect(screen.queryByRole("tree")).not.toBeInTheDocument();
+    await act(async () => answer(jsonResponse(400, { title: "boom" })));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByRole("tree")).not.toBeInTheDocument();
+  });
+
   test("searching lists the matches across the catalog with their place instead of the tree", async () => {
     const user = userEvent.setup();
     const fetchMock = setup();

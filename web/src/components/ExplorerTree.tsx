@@ -192,7 +192,8 @@ export default function ExplorerTree() {
   }
 
   return (
-    <div role="tree" aria-label={t("assets.explorer.title")} ref={treeRef}>
+    // A tree has rows to walk: while the first level is loading, or when it could not be read, there is none to announce.
+    <div {...(focusable.length > 0 ? { role: "tree", "aria-label": t("assets.explorer.title") } : {})} ref={treeRef}>
       <VirtualTreeList ref={listRef} rows={rows} renderRow={renderRow} />
     </div>
   );
