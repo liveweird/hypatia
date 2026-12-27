@@ -3,12 +3,18 @@ package ch.nokillswit
 import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.DatabasePage
 import ch.nokillswit.catalog.DatabaseResponse
+import ch.nokillswit.catalog.GraphLevel
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkList
 import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkResponse
 import ch.nokillswit.integration.IntegrationScope
+import ch.nokillswit.suggestions.SuggestedGraphLinks
+import ch.nokillswit.suggestions.SuggestedGraphLinksRequest
 import ch.nokillswit.suggestions.SuggestionAction
+import ch.nokillswit.suggestions.SuggestionApproveRequest
+import ch.nokillswit.suggestions.SuggestionCondition
+import ch.nokillswit.suggestions.SuggestionCounts
 import ch.nokillswit.suggestions.SuggestionKind
 import ch.nokillswit.suggestions.SuggestionPage
 import ch.nokillswit.suggestions.SuggestionRejectRequest
@@ -73,6 +79,13 @@ class McpSuggestionToolsTest {
         val response = postJson("/api/v1/suggestions/reject", SuggestionRejectRequest(ids, reason))
         assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
     }
+
+    private suspend fun McpAgent.withdraw(ids: List<UInt>) = call("withdraw_suggestions", args("ids" to ids.map { it.toInt() }))
+
+    private fun McpOutcome.notWaiting(): List<UInt> = data["notWaiting"]!!.jsonArray.map { it.jsonPrimitive.content.toUInt() }
+
+    private suspend fun HttpClient.waitingAbout(assetId: UInt): Int =
+        get("/api/v1/suggestions/counts?assetId=$assetId").body<SuggestionCounts>().items.single().pending
 
     private fun McpOutcome.message(name: String): String = text(name).orEmpty()
 
@@ -546,6 +559,200 @@ class McpSuggestionToolsTest {
             outcome.assertFailed("BAD_REQUEST", "${source.path} is no longer in its database")
             assertFalse("Asset" in outcome.message, outcome.message)
             assertEquals(emptyList(), admin.suggestionsOf(agent, db))
+        }
+    }
+
+    // --- withdraw_suggestions ------------------------------------------------------------------------------------------
+
+    @Test
+    fun `a key takes back two of its three waiting suggestions, and they are gone from its list, the person's and the counts`() =
+        testApplication {
+            enabled()
+            val admin = catalogAdmin()
+            val db = admin.shopDatabase()
+            val email = admin.assetAt(db.id, "${db.name}.public.customers.email")
+            val before = admin.assetDetail(email.id).asset
+            writer { agent ->
+                agent.annotate(
+                    annotation(email.path, "description" to "Wrong", "origin" to "CALCULATED", "originNote" to "right"),
+                )
+                val waiting = admin.suggestionsOf(agent, db).associateBy { it.kind }
+                val gone = listOf(SuggestionKind.ORIGIN, SuggestionKind.DESCRIPTION).map { waiting.getValue(it).id }
+                val kept = waiting.getValue(SuggestionKind.ORIGIN_NOTE).id
+                assertEquals(3, admin.waitingAbout(email.id))
+
+                withAuditCapture { capture ->
+                    val outcome = agent.withdraw(gone)
+
+                    assertFalse(outcome.isError, outcome.message)
+                    assertEquals(listOf(2, 1, 2_000), listOf("withdrawn", "pending", "limit").map(outcome::int))
+                    assertEquals(emptyList(), outcome.notWaiting())
+                    assertEquals("Taken back: 2. Your suggestions still waiting for a person: 1.", outcome.text("message"))
+                    fun ours(logged: ch.qos.logback.classic.spi.ILoggingEvent) =
+                        logged.message == "suggestion.withdrawn" && logged.hasKeyValue("clientId", agent.clientId.toLong())
+                    assertNotNull(capture.awaitEvent(::ours))
+                    val event = capture.events.single(::ours)
+                    assertTrue(event.hasKeyValue("withdrawn", 2) && event.hasKeyValue("byUserId", agent.serviceUserId.toLong()))
+                }
+
+                assertEquals(listOf(kept), admin.suggestionsOf(agent, db).map { it.id })
+                assertEquals(listOf(kept), agent.call("list_suggestions").items.map { it["id"]!!.jsonPrimitive.content.toUInt() })
+                for (status in SuggestionStatus.entries - SuggestionStatus.PENDING) {
+                    assertEquals(emptyList(), admin.suggestionsOf(agent, db, status), "the rows are deleted, not closed")
+                }
+                assertEquals(1, admin.waitingAbout(email.id))
+                assertEquals(before.revision, admin.assetDetail(email.id).asset.revision)
+                assertEquals(emptyList(), admin.assetEvents(email.id), "a suggestion never had history, and its end has none")
+            }
+        }
+
+    @Test
+    fun `another key's, an approved, a rejected and an unknown id are all left and answered alike, and nothing changes`() =
+        testApplication {
+            enabled()
+            val admin = catalogAdmin()
+            val db = admin.shopDatabase()
+            val email = admin.assetAt(db.id, "${db.name}.public.customers.email")
+            val name = admin.assetAt(db.id, "${db.name}.public.customers.name")
+            val total = admin.assetAt(db.id, "${db.name}.public.orders.total")
+            writer { other ->
+                other.annotate(annotation(email.path, "description" to "Theirs"))
+                val theirs = admin.suggestionsOf(other, db).single().id
+                writer { agent ->
+                    agent.annotate(annotation(name.path, "description" to "Approved"), annotation(total.path, "description" to "Rejected"))
+                    val waiting = admin.suggestionsOf(agent, db).associate { it.text to it.id }
+                    val approved = waiting.getValue("Approved")
+                    val rejected = waiting.getValue("Rejected")
+                    val approval = admin.postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(listOf(approved)))
+                    assertEquals(HttpStatusCode.OK, approval.status, approval.bodyAsText())
+                    admin.rejectAll(listOf(rejected), "No")
+                    val ids = listOf(rejected, theirs, 2_000_000_000u, approved)
+
+                    withAuditCapture { capture ->
+                        val outcome = agent.withdraw(ids + theirs)
+
+                        assertFalse(outcome.isError, outcome.message)
+                        assertEquals(0, outcome.int("withdrawn"))
+                        assertEquals(0, outcome.int("pending"))
+                        assertEquals(ids, outcome.notWaiting(), "each id once, in the order sent")
+                        assertEquals(
+                            "Taken back: 0. Left as they were: 4; they are not waiting suggestions of yours. " +
+                                "Your suggestions still waiting for a person: 0.",
+                            outcome.text("message"),
+                        )
+                        assertNotNull(
+                            capture.awaitEvent {
+                                it.message == "integration.mcp_call" && it.hasKeyValue("clientId", agent.clientId.toLong()) &&
+                                    it.hasKeyValue("tool", "withdraw_suggestions") && it.hasKeyValue("ok", true)
+                            },
+                        )
+                        assertFalse(
+                            capture.events.any {
+                                it.message == "suggestion.withdrawn" && it.hasKeyValue("clientId", agent.clientId.toLong())
+                            },
+                        )
+                    }
+
+                    assertEquals(listOf(theirs), admin.suggestionsOf(other, db).map { it.id })
+                    assertEquals(listOf(approved), admin.suggestionsOf(agent, db, SuggestionStatus.APPROVED).map { it.id })
+                    assertEquals(listOf(rejected), admin.suggestionsOf(agent, db, SuggestionStatus.REJECTED).map { it.id })
+                    assertEquals("Approved", admin.assetDetail(name.id).asset.description)
+                }
+            }
+        }
+
+    @Test
+    fun `what a person rejected stays refused after the key tried to take it back`() = testApplication {
+        enabled()
+        val admin = catalogAdmin()
+        val db = admin.shopDatabase()
+        val email = admin.assetAt(db.id, "${db.name}.public.customers.email")
+        writer { agent ->
+            agent.annotate(annotation(email.path, "description" to "Not this"))
+            val id = admin.suggestionsOf(agent, db).single().id
+            admin.rejectAll(listOf(id), "It is not")
+
+            assertEquals(listOf(id), agent.withdraw(listOf(id)).notWaiting())
+
+            val again = agent.annotate(annotation(email.path, "description" to "Not this"))
+            assertEquals(listOf(0, 0, 0, 0, 0), again.counts())
+            assertEquals("It is not", again.refused().single()["reason"]!!.jsonPrimitive.content)
+        }
+    }
+
+    @Test
+    fun `after a withdrawal the same fact is suggested again as a new row, with a new first date`() = testApplication {
+        enabled()
+        val admin = catalogAdmin()
+        val db = admin.shopDatabase()
+        val email = admin.assetAt(db.id, "${db.name}.public.customers.email")
+        writer { agent ->
+            agent.annotate(annotation(email.path, "description" to "Again"))
+            val first = admin.suggestionsOf(agent, db).single().id
+            executeSql("UPDATE suggestions SET created_at = 1 WHERE id = $first")
+            assertEquals(1, agent.withdraw(listOf(first)).int("withdrawn"))
+
+            assertEquals(listOf(1, 0, 0, 0, 1), agent.annotate(annotation(email.path, "description" to "Again")).counts())
+            val second = admin.suggestionsOf(agent, db).single()
+            assertTrue(second.id != first)
+            assertEquals(SuggestionCondition.OK, second.condition)
+            assertTrue(second.createdAt > 1, "a new first date")
+        }
+    }
+
+    @Test
+    fun `a link suggestion between two databases is taken back and the graph no longer counts it`() = testApplication {
+        enabled()
+        val admin = catalogAdmin()
+        val db = admin.shopDatabase()
+        val other = admin.shopDatabase()
+        val source = admin.assetAt(db.id, "${db.name}.public.orders")
+        val target = admin.assetAt(other.id, "${other.name}.public.orders")
+        suspend fun drawn() = admin
+            .postJson("/api/v1/graph/suggested-links", SuggestedGraphLinksRequest(GraphLevel.TABLE, listOf(source.id, target.id)))
+            .body<SuggestedGraphLinks>().lines.sumOf { it.count }
+        writer { agent ->
+            agent.link(link("DERIVED_FROM", source.path, target.path))
+            val id = admin.suggestionsOf(agent, db).single().id
+            assertEquals(1, drawn())
+
+            val outcome = agent.withdraw(listOf(id))
+
+            assertEquals(1, outcome.int("withdrawn"), outcome.message)
+            assertEquals(0, drawn())
+            assertEquals(0, admin.waitingAbout(target.id))
+        }
+    }
+
+    @Test
+    fun `a read key may not take back, and a trusted key has nothing to take back`() = testApplication {
+        enabled()
+        withMcpAgent(IntegrationScope.READ) { agent ->
+            withAuditCapture { capture ->
+                agent.withdraw(listOf(1u)).assertFailed("FORBIDDEN", "read scope", "withdraw_suggestions", "write-scope key")
+                assertNotNull(
+                    capture.awaitEvent {
+                        it.message == "integration.scope_denied" && it.hasKeyValue("tool", "withdraw_suggestions") &&
+                            it.hasKeyValue("clientId", agent.clientId.toLong()) && it.hasKeyValue("needs", "write")
+                    },
+                )
+            }
+        }
+        withMcpAgent(IntegrationScope.TRUSTED) { agent ->
+            val outcome = agent.withdraw(listOf(2_000_000_000u))
+            assertFalse(outcome.isError, outcome.message)
+            assertEquals(0, outcome.int("withdrawn"))
+            assertEquals(listOf(2_000_000_000u), outcome.notWaiting())
+        }
+    }
+
+    @Test
+    fun `withdraw_suggestions refuses what is not a list of ids`() = testApplication {
+        enabled()
+        writer { agent ->
+            agent.call("withdraw_suggestions").assertFailed("BAD_REQUEST", "ids is required")
+            agent.call("withdraw_suggestions", args("ids" to emptyList<Int>())).assertFailed("BAD_REQUEST", "between 1 and 100")
+            agent.call("withdraw_suggestions", args("ids" to listOf("x"))).assertFailed("BAD_REQUEST", "ids items must be integers")
         }
     }
 }

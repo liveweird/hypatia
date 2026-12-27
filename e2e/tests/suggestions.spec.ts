@@ -17,7 +17,8 @@ import {
 import { badgeIn, cardOf, expect, login, openFilters, openSuggestionsOf, pickOption, readyDialog, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
 
 // Owns: one throwaway database per journey (e2e-suggest-…, e2e-suggest-no-…, e2e-suggest-edit-…, e2e-suggest-user-…,
-// e2e-suggest-trusted-…, e2e-suggest-all-…, e2e-suggest-badge-… for the lists, e2e-suggest-owner-… for the owners and e2e-suggest-doc-… for the import) with its own source
+// e2e-suggest-trusted-…, e2e-suggest-all-…, e2e-suggest-badge-… for the lists, e2e-suggest-owner-… for the owners,
+// e2e-suggest-back-… for taking a decision back and e2e-suggest-doc-… for the import) with its own source
 // schema, the keys (revoked in `finally`), in the first journey one classification of its own, in the fourth one throwaway regular user
 // and in the owner journey three owners of its own (deleted in `finally`). Every journey narrows the Suggestions page to
 // its own database: the list and the badge of the navigation are workspace-wide and other journeys keep suggestions of their own.
@@ -778,5 +779,80 @@ test("an agent suggests another owner for a table that has one, a person approve
     });
     await shop.cleanup();
     for (const owner of [current, proposed, picked]) await deleteOwner(owner.id);
+  }
+});
+
+test("a rejected suggestion is reopened by a person and waits again, and an agent takes back one of its own", async ({ page, request }) => {
+  const shop = await seedShop(request, "suggest-back");
+  const agent = uniqueText("e2e-suggest-back");
+  const writer = await createClient(request, shop.token, agent, "write");
+  const nameText = "What the shop calls the product, in the words of the profiling agent";
+  const priceText = "What one unit costs before tax";
+  try {
+    const namePath = `${shop.name}.${shop.schema}.products.name`;
+    const pricePath = `${shop.name}.${shop.schema}.products.price`;
+    const proposed = await mcpCall(request, writer.apiKey, "annotate_assets", {
+      items: [
+        { path: namePath, description: nameText },
+        { path: pricePath, description: priceText },
+      ],
+    });
+    expect(proposed.data).toMatchObject({ mode: "suggested", suggested: 2, pending: 2 });
+    const listed = await mcpCall(request, writer.apiKey, "list_suggestions", {});
+    const items = listed.data.items as Array<{ id: number; path: string }>;
+    const nameId = items.find((item) => item.path === namePath)!.id;
+    const priceId = items.find((item) => item.path === pricePath)!.id;
+
+    // A person rejects the first, and the agent asking again is refused.
+    const rejected = await request.post("/api/v1/suggestions/reject", {
+      headers: bearer(shop.token),
+      data: { ids: [nameId], reason: "Ask the shop first" },
+    });
+    expect(rejected.status()).toBe(200);
+    const same = { items: [{ path: namePath, description: nameText }] };
+    const refused = await mcpCall(request, writer.apiKey, "annotate_assets", same);
+    expect(refused.data).toMatchObject({ suggested: 0, refused: [{ path: namePath, fact: "description" }] });
+
+    // The person thinks again: under "Rejected", reopens it and confirms.
+    await login(page);
+    const table = await openSuggestionsOf(page, shop);
+    const show = page.getByRole("combobox", { name: "Show", exact: true });
+    await pickOption(page, show, "Rejected");
+    const reopen = table.getByRole("button", { name: "Reopen: Set the description, products.name", exact: true });
+    await reopen.click();
+    const dialog = await readyDialog(page, "Reopen this suggestion?");
+    await expect(dialog).toContainText("The rejection and its reason are not kept.");
+    const [reopened] = await Promise.all([
+      waitForApi(page, { method: "POST", path: `/api/v1/suggestions/${nameId}/reopen` }),
+      dialog.getByRole("button", { name: "Reopen", exact: true }).click(),
+    ]);
+    expect(reopened.status()).toBe(204);
+    await expect(page.getByText("Suggestion reopened", { exact: true })).toBeVisible();
+    await expect(reopen).toHaveCount(0);
+    await pickOption(page, show, "Waiting for a decision");
+    const nameRow = rowOf(table, "Set the description", "products.name", agent);
+    const priceRow = rowOf(table, "Set the description", "products.price", agent);
+    await expect(nameRow).toContainText("Ready");
+    await expect(priceRow).toBeVisible();
+
+    // The agent sees it waiting under the same id, and the same words are a repeat of it now.
+    const waiting = await mcpCall(request, writer.apiKey, "list_suggestions", { status: "PENDING" });
+    expect(waiting.data.items).toEqual(expect.arrayContaining([expect.objectContaining({ id: nameId, status: "PENDING" })]));
+    const repeated = await mcpCall(request, writer.apiKey, "annotate_assets", same);
+    expect(repeated.data).toMatchObject({ suggested: 0, alreadyWaiting: 1 });
+
+    // The agent takes back the other one; a second time there is nothing to take.
+    const taken = await mcpCall(request, writer.apiKey, "withdraw_suggestions", { ids: [priceId] });
+    expect(taken.data).toMatchObject({ withdrawn: 1, notWaiting: [], pending: 1 });
+    const again = await mcpCall(request, writer.apiKey, "withdraw_suggestions", { ids: [priceId] });
+    expect(again.data).toMatchObject({ withdrawn: 0, notWaiting: [priceId] });
+    await page.reload();
+    await expect(nameRow).toBeVisible();
+    await expect(priceRow).toHaveCount(0);
+  } finally {
+    await withOwnApi(async (api, token) => {
+      await revokeClient(api, token, writer.id);
+    });
+    await shop.cleanup();
   }
 });

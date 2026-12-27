@@ -54,7 +54,7 @@ grants what the ones before it do (`McpToolContext.guarded(tool, needs)` compare
   and `importDocument` have no default for it (the callers that may bring everything say so: a connection, the administrator's
   document over REST, a trusted key).
 - Every tool is listed in `tools/list` for every key. A key whose scope ranks below what a tool needs gets the tool result `FORBIDDEN`
-  (naming both scopes; audited `integration.scope_denied` with the tool and `needs`), never a missing-tool error. All four write tools
+  (naming both scopes; audited `integration.scope_denied` with the tool and `needs`), never a missing-tool error. All five write tools
   need `write`.
 - Every client, whatever its scope, owns a service account (`integration-client-<id>@` plus the reserved
   `SERVICE_ACCOUNT_EMAIL_DOMAIN`), created in the same transaction. Its id is `principal.accountId()`: it is the `created_by` and
@@ -73,7 +73,7 @@ grants what the ones before it do (`McpToolContext.guarded(tool, needs)` compare
 
 ## Tools
 
-Thirteen tools, all registered for every key (`McpReadTools.kt`, `McpWriteTools.kt`). A tool's arguments are decoded through the
+Fourteen tools, all registered for every key (`McpReadTools.kt`, `McpWriteTools.kt`). A tool's arguments are decoded through the
 `arg*` helpers in `McpTools.kt` (a wrong type is `BAD_REQUEST`); lists take `page` (default 1) and `pageSize` (1..100, default 20).
 Paths name an asset from its database down (`shop.sales.customers.email`; a name containing a dot is double-quoted).
 
@@ -91,6 +91,7 @@ Paths name an asset from its database down (`shop.sales.customers.email`; a name
 | `annotate_assets` | write | set description, origin, classifications and (of a database, schema or table) the owner of up to 100 assets; all or none. A `write` key suggests, a `trusted` key applies |
 | `add_links` | write | record up to 100 links between tables or columns; all or none. Suggests or applies as `annotate_assets` |
 | `remove_link` | write | remove a link a person or agent added; a link the database declares is `CONFLICT`. Suggests the removal or applies it |
+| `withdraw_suggestions` | write | takes back up to 100 of the key's OWN waiting suggestions by id; the row is deleted; an id that is not a waiting suggestion of the key is listed in `notWaiting` |
 | `import_schema` | write | import a schema document for a database Hypatia cannot connect to (up to 100 schemas; `preview`, `complete`); creates the database when `engine` is given and it is new. Applies at once and unreviewed for `write` and `trusted` alike; a `write` key's brings the structure and foreign keys only, a `trusted` key's also the comments and `derivedFrom` lineage. The answer has `leftOut` (`comments`, `derivedFrom`) and, when either is above 0, a `message`. Waits up to 5 s for an import that is running, then `BUSY`: no run is left and no database is created |
 
 No key reads the list of results to check (`GET /api/v1/lineage/checks`) or those of one column (`GET /api/v1/assets/{id}/lineage-checks`), and no key reads or does anything about the decisions that a result rightly lacks a classification of its source ([catalog-model.md](catalog-model.md) "Results to check"): no tool makes, shows or takes one back, `get_asset` says nothing of them, and the query language has no property for them. A `trusted` key's mark settles a result like any mark; a `write` key's waits, and the result stays to check.
@@ -111,6 +112,10 @@ retry: unconfirmed is not failed. Both answers carry `mode`.
   `reason` being what the person wrote (left out when they wrote nothing; never a `null`); what counts as "the same" is the catalog's
   rule (equal after NFC, white space collapsed, U+200C/U+200D left out). Nothing in the catalog, its history or
   its revisions changes, and nothing waiting is visible to `get_asset` or any other read tool.
+- **`withdraw_suggestions(ids)`** (`ids`: 1 to 100 suggestion ids) answers `{withdrawn, notWaiting, pending, limit, message}`, with no
+  `mode`: `withdrawn` counts the rows deleted, `notWaiting` lists, once each and in the order sent, the ids left as they were (not a waiting
+  suggestion of this key; which way is not said), `pending` is what the key has waiting afterwards. A `trusted` key has no suggestions, so it
+  gets `withdrawn: 0`. The audit event is `suggestion.withdrawn`, only when a row went.
 - **`import_schema` brings less for a `write` key** (`ImportContent.STRUCTURE`, see "Scopes"). Beside the usual answer it has
   `leftOut: {comments, derivedFrom}` (zeros for a `trusted` key) and, when either is above 0, a `message` that says the structure was
   imported (not in a preview, which changes nothing), that what is left out needs a person's approval, and where to suggest it
@@ -158,7 +163,7 @@ waits and what a person decided (`suggestions/SuggestionModel.kt` `OwnSuggestion
   every status, `within`, paging and made-up arguments. Only the NUMBER of other keys' waiting suggestions about an asset is told.
 - **`list_suggestions(status, within, page, pageSize)`**, for every scope. `status` is `PENDING` (default), `APPROVED` or `REJECTED`
   (`OBSOLETE`, a suggestion closed because its database was deleted, is never listed, nor is any suggestion of a deleted database);
-  there are no withdrawn rows: a withdrawal deletes the row. `within` is a database, schema, table or column (a link counts where it
+  there are no withdrawn rows: a withdrawal (`withdraw_suggestions`, or the catalog coming to say the same) deletes the row. A rejected suggestion that a person reopened is `PENDING` again under its id, with no `reason` or `decidedAt`. `within` is a database, schema, table or column (a link counts where it
   starts, also for a column: one that ends there is not found). Newest first by id, which is stable. Only a `write` key has any: a `read` key
   suggests nothing and a `trusted` key's entries apply at once, so theirs is empty, and a key does not see what an earlier key
   suggested (a rotation starts empty).

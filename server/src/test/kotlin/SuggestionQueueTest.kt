@@ -18,11 +18,16 @@ import ch.nokillswit.suggestions.SuggestedFact
 import ch.nokillswit.suggestions.SuggestedOrigin
 import ch.nokillswit.suggestions.SuggestedOriginNote
 import ch.nokillswit.suggestions.SuggestionAction
+import ch.nokillswit.suggestions.SuggestionApproveRequest
 import ch.nokillswit.suggestions.SuggestionKind
+import ch.nokillswit.suggestions.SuggestionRejectRequest
 import ch.nokillswit.suggestions.SuggestionService
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.client.request.delete
+import io.ktor.client.request.post
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.testing.ApplicationTestBuilder
@@ -34,8 +39,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -681,6 +688,240 @@ class SuggestionQueueTest {
                         assertTrue(attempt.await().exceptionOrNull() is NotFoundException)
                     }
                     assertTrue(rows(key).isEmpty())
+                } finally {
+                    holder.release()
+                }
+            }
+        }
+    }
+
+    // --- taking a suggestion back: the locks, each held by the test and the withdrawal seen waiting behind it ------------
+
+    @Test
+    fun `a withdrawal waits for the key's lock, and leaves a row a person approved meanwhile`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val email = shop.column("customers.email")
+                TestSuggestions.service.suggest(key, SuggestedDescription(email, "Approved first"))
+                val id = rows(key).single().id
+                val holder = holdLocks("SELECT pg_advisory_xact_lock(hashtext('hypatia.suggestions'), ${key.clientId})")
+                try {
+                    coroutineScope {
+                        val withdrawal = async(Dispatchers.IO) { TestSuggestions.service.withdraw(key.clientId, listOf(id)) }
+                        try {
+                            awaitBlockedBy(holder.pid)
+                            // A decision takes no advisory lock, so it does not wait.
+                            val approval = withTimeout(15_000) {
+                                shop.admin.postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(listOf(id)))
+                            }
+                            assertEquals(HttpStatusCode.OK, approval.status, approval.bodyAsText())
+                        } finally {
+                            holder.release()
+                        }
+                        val done = withdrawal.await()
+                        assertEquals(0, done.withdrawn)
+                        assertEquals(listOf(id), done.notWaiting)
+                    }
+                    assertEquals("APPROVED", rows(key).single().status)
+                } finally {
+                    holder.release()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a withdrawal waits for the row, and leaves one that was rejected meanwhile, which stays refused`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val email = shop.column("customers.email")
+                TestSuggestions.service.suggest(key, SuggestedDescription(email, "Rejected first"))
+                val id = rows(key).single().id
+                val decider = TestUsers.seed(uniqueEmail("queue-decider"), "pw", role = UserRole.ADMIN)
+                val holder = holdLocks("SELECT id FROM suggestions WHERE id = $id FOR UPDATE")
+                try {
+                    coroutineScope {
+                        val withdrawal = async(Dispatchers.IO) { TestSuggestions.service.withdraw(key.clientId, listOf(id)) }
+                        try {
+                            awaitBlockedBy(holder.pid)
+                            withContext(Dispatchers.IO) {
+                                holder.connection.createStatement().use {
+                                    it.executeUpdate(
+                                        "UPDATE suggestions SET status = 'REJECTED', decided_at = 1, decided_by = $decider WHERE id = $id",
+                                    )
+                                }
+                                holder.connection.commit()
+                            }
+                        } finally {
+                            holder.release()
+                        }
+                        val done = withdrawal.await()
+                        assertEquals(0, done.withdrawn)
+                        assertEquals(listOf(id), done.notWaiting)
+                    }
+                    assertEquals("REJECTED", rows(key).single().status)
+                    val again = TestSuggestions.service.suggest(key, SuggestedDescription(email, "Rejected first"))
+                    assertEquals(0, again.suggested)
+                    assertEquals(1, again.refused.size)
+                } finally {
+                    holder.release()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a withdrawal waits for a database that is being imported or deleted`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val email = shop.column("customers.email")
+                TestSuggestions.service.suggest(key, SuggestedDescription(email, "Taken back later"))
+                val id = rows(key).single().id
+                val holder = holdLocks("SELECT id FROM databases WHERE id = ${shop.database.id} FOR UPDATE")
+                try {
+                    coroutineScope {
+                        val withdrawal = async(Dispatchers.IO) { TestSuggestions.service.withdraw(key.clientId, listOf(id)) }
+                        try {
+                            awaitBlockedBy(holder.pid)
+                        } finally {
+                            holder.release()
+                        }
+                        assertEquals(1, withdrawal.await().withdrawn)
+                    }
+                    assertTrue(rows(key).isEmpty())
+                } finally {
+                    holder.release()
+                }
+            }
+        }
+    }
+
+    // --- reopening a rejected suggestion: the same locks, the order of the waiters made certain ------------------------------
+
+    /** Makes [facts] the key's suggestion and has a person reject it; answers its id. */
+    private suspend fun Shop.rejectedSuggestion(key: Key, fact: SuggestedFact): UInt {
+        TestSuggestions.service.suggest(key, fact)
+        val id = rows(key).single().id
+        val rejection = admin.postJson("/api/v1/suggestions/reject", SuggestionRejectRequest(listOf(id)))
+        assertEquals(HttpStatusCode.OK, rejection.status, rejection.bodyAsText())
+        return id
+    }
+
+    private suspend fun HttpClient.reopen(id: UInt): HttpResponse = post("/api/v1/suggestions/$id/reopen")
+
+    private fun keyLock(key: Key) = "SELECT pg_advisory_xact_lock(hashtext('hypatia.suggestions'), ${key.clientId})"
+
+    @Test
+    fun `two people reopen one suggestion, and one of them is told it is not rejected any more`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val id = shop.rejectedSuggestion(key, SuggestedDescription(shop.column("customers.email"), "Twice"))
+                val holder = holdLocks(keyLock(key))
+                try {
+                    coroutineScope {
+                        val first = async(Dispatchers.IO) { shop.admin.reopen(id) }
+                        var second: Deferred<HttpResponse>? = null
+                        try {
+                            awaitBlockedBy(holder.pid)
+                            second = async(Dispatchers.IO) { shop.admin.reopen(id) }
+                            awaitBlockedBehindWaiterOf(holder.pid)
+                        } finally {
+                            holder.release()
+                        }
+                        assertEquals(HttpStatusCode.NoContent, first.await().status)
+                        val late = assertNotNull(second).await()
+                        assertEquals(HttpStatusCode.Conflict, late.status, late.bodyAsText())
+                        assertTrue("urn:hypatia:suggestion-not-rejected" in late.bodyAsText(), late.bodyAsText())
+                    }
+                    assertEquals(listOf("PENDING"), rows(key).map { it.status })
+                } finally {
+                    holder.release()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a reopen that goes before the key's new value for the fact is replaced by it`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val email = shop.column("customers.email")
+                val id = shop.rejectedSuggestion(key, SuggestedDescription(email, "Old value"))
+                val holder = holdLocks(keyLock(key))
+                try {
+                    coroutineScope {
+                        val reopening = async(Dispatchers.IO) { shop.admin.reopen(id) }
+                        var suggesting: Deferred<SuggestOutcome>? = null
+                        try {
+                            awaitBlockedBy(holder.pid)
+                            suggesting = async(Dispatchers.IO) {
+                                TestSuggestions.service.suggest(key, SuggestedDescription(email, "New value"))
+                            }
+                            awaitBlockedBehindWaiterOf(holder.pid)
+                        } finally {
+                            holder.release()
+                        }
+                        assertEquals(HttpStatusCode.NoContent, reopening.await().status)
+                        assertEquals(1, assertNotNull(suggesting).await().suggested)
+                    }
+                    assertEquals(listOf("PENDING" to "New value"), rows(key).map { it.status to it.text })
+                } finally {
+                    holder.release()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a reopen that comes after the key's new value for the fact is refused, never a 500 of the unique index`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val email = shop.column("customers.email")
+                val id = shop.rejectedSuggestion(key, SuggestedDescription(email, "Old value"))
+                val holder = holdLocks(keyLock(key))
+                try {
+                    coroutineScope {
+                        val suggesting = async(Dispatchers.IO) {
+                            TestSuggestions.service.suggest(key, SuggestedDescription(email, "New value"))
+                        }
+                        var reopening: Deferred<HttpResponse>? = null
+                        try {
+                            awaitBlockedBy(holder.pid)
+                            reopening = async(Dispatchers.IO) { shop.admin.reopen(id) }
+                            awaitBlockedBehindWaiterOf(holder.pid)
+                        } finally {
+                            holder.release()
+                        }
+                        assertEquals(1, suggesting.await().suggested)
+                        val late = assertNotNull(reopening).await()
+                        assertEquals(HttpStatusCode.Conflict, late.status, late.bodyAsText())
+                        assertTrue("urn:hypatia:suggestion-fact-waiting" in late.bodyAsText(), late.bodyAsText())
+                    }
+                    assertEquals(listOf("REJECTED" to "Old value", "PENDING" to "New value"), rows(key).map { it.status to it.text })
+                } finally {
+                    holder.release()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a reopen waits for a database that is being imported or deleted`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val id = shop.rejectedSuggestion(key, SuggestedDescription(shop.column("customers.email"), "Reopened later"))
+                val holder = holdLocks("SELECT id FROM databases WHERE id = ${shop.database.id} FOR UPDATE")
+                try {
+                    coroutineScope {
+                        val reopening = async(Dispatchers.IO) { shop.admin.reopen(id) }
+                        try {
+                            awaitBlockedBy(holder.pid)
+                        } finally {
+                            holder.release()
+                        }
+                        assertEquals(HttpStatusCode.NoContent, reopening.await().status)
+                    }
+                    assertEquals("PENDING", rows(key).single().status)
                 } finally {
                     holder.release()
                 }

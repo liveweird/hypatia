@@ -171,6 +171,17 @@ internal fun CallToolRequest.argObjects(name: String, min: Int, max: Int): List<
     return array.map { it as? JsonObject ?: throw BadRequestException("$name items must be objects") }
 }
 
+/** Ids as JSON numbers, between [min] and [max] of them as sent; each once, in the order sent. */
+internal fun CallToolRequest.argIds(name: String, min: Int, max: Int): List<UInt> {
+    val value = rawArg(name) ?: throw BadRequestException("$name is required")
+    val array = value as? JsonArray ?: throw BadRequestException("$name must be an array")
+    if (array.size !in min..max) throw BadRequestException("$name must contain between $min and $max items")
+    return array.map { item ->
+        (item as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toIntOrNull()?.takeIf { it >= 1 }?.toUInt()
+            ?: throw BadRequestException("$name items must be integers of at least 1")
+    }.distinct()
+}
+
 /** One-based `page`/`pageSize` over tool arguments. */
 internal fun CallToolRequest.mcpPageRequest(sort: List<SortField>): PageRequest {
     val page = argInt("page", default = 1, min = 1, max = Int.MAX_VALUE)

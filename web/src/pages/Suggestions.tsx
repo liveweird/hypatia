@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
-import { Alert, Button, Group, Stack, Text } from "@mantine/core";
+import { useEffect, useRef, useState } from "react";
+import { Alert, Box, Button, Group, Stack, Text } from "@mantine/core";
 import type { ParseKeys } from "i18next";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { listSuggestions, type Suggestion } from "../api/suggestions";
+import ConfirmActionModal from "../components/ConfirmActionModal";
 import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
 import SuggestionBulkBar from "../components/SuggestionBulkBar";
@@ -19,6 +20,7 @@ import { useDecideAll } from "../hooks/useDecideAll";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
 import { useReturnFocus } from "../hooks/useReturnFocus";
 import { useSuggestionDecisions } from "../hooks/useSuggestionDecisions";
+import { reopenIsOver, reopenRefusal, useSuggestionReopen } from "../hooks/useSuggestionReopen";
 import { useSuggestionSelection } from "../hooks/useSuggestionSelection";
 import { SUGGESTIONS_SETTINGS_KEY, useSuggestionFilters } from "../hooks/useSuggestionFilters";
 import { useTextDisclosure } from "../hooks/useTextDisclosure";
@@ -35,7 +37,7 @@ type Modal = DecisionModal | { kind: "help" };
  * catalog. Filters, paging and sort live in the browser, the answer is the server's. Rows are ticked into a selection that belongs to
  * the filter set; approving, rejecting and the rest of what a person may do with one go through the decisions of
  * `useSuggestionDecisions`, which send only the ids of rows that were ticked, or (`useDecideAll`) that were loaded and counted in
- * the dialog of "decide all found".
+ * the dialog of "decide all found". A rejected one can be reopened, one at a time, behind a confirmation (`useSuggestionReopen`).
  */
 export default function Suggestions() {
   const { t, i18n } = useTranslation();
@@ -88,6 +90,9 @@ export default function Suggestions() {
   const decisions = useSuggestionDecisions((decided, left) => selection.remove([...decided, ...left]));
   const { clearError } = decisions;
   const decideAll = useDecideAll(decisions);
+  // A reopened row leaves the list, and its button with it: the list takes the focus.
+  const list = useRef<HTMLDivElement>(null);
+  const reopen = useSuggestionReopen(() => list.current?.focus());
   const locked = decisions.busy || stale || decideAll.active || state.resolving;
 
   // Another filter set on screen (a link, back, forward): what was opened about the one before is not about this list any more.
@@ -96,6 +101,7 @@ export default function Suggestions() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- a dialog about another filter set is closed when the set changes
     setModal(null);
     decideAll.close();
+    reopen.cancelDelete();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the filter set counts
   }, [scope]);
   // A key that is pinned is named by the rows of the list, which say whom they are from (an administrator is told by the API when no row does).
@@ -298,24 +304,29 @@ export default function Suggestions() {
         </Group>
       )}
 
-      <SuggestionsTable
-        label={t("suggestions.title")}
-        rows={items}
-        isLoading={isLoading && !data}
-        isError={isError}
-        status={filters.status}
-        filtered={state.narrowed > 0}
-        sort={{ field: sortField, dir: sortDir, onToggle: toggleSort }}
-        isSelected={selection.has}
-        onToggle={toggle}
-        onToggleMany={toggleMany}
-        busy={locked}
-        stale={stale}
-        disclosure={{ isOpen: disclosure.isOpen, setOpen: disclosure.setOpen }}
-        onCommand={onCommand}
-        onOnlyTable={(table) => state.setTable({ id: table.id, label: table.path })}
-        onOnlyKey={(key) => state.setClient({ id: key.id, label: key.name })}
-      />
+      <Box ref={list} tabIndex={-1} role="group" aria-label={t("suggestions.title")}>
+        <SuggestionsTable
+          label={t("suggestions.title")}
+          rows={items}
+          isLoading={isLoading && !data}
+          isError={isError}
+          status={filters.status}
+          filtered={state.narrowed > 0}
+          sort={{ field: sortField, dir: sortDir, onToggle: toggleSort }}
+          isSelected={selection.has}
+          onToggle={toggle}
+          onToggleMany={toggleMany}
+          busy={locked}
+          stale={stale}
+          disclosure={{ isOpen: disclosure.isOpen, setOpen: disclosure.setOpen }}
+          onCommand={onCommand}
+          onReopen={(row) => {
+            if (!locked && live(row)) reopen.requestDelete(row);
+          }}
+          onOnlyTable={(table) => state.setTable({ id: table.id, label: table.path })}
+          onOnlyKey={(key) => state.setClient({ id: key.id, label: key.name })}
+        />
+      </Box>
 
       <PaginationBar
         total={data?.total ?? 0}
@@ -326,6 +337,29 @@ export default function Suggestions() {
       />
 
       <SuggestionMailSwitch />
+
+      <ConfirmActionModal
+        opened={reopen.opened}
+        onClose={() => {
+          // A refusal may have taken the row, and the button that would have the focus again, off the list.
+          if (reopen.mutation.isError) list.current?.focus();
+          reopen.cancelDelete();
+        }}
+        title={t("suggestions.reopen.title")}
+        message={t("suggestions.reopen.body")}
+        cancelLabel={t("common.action.cancel")}
+        confirmLabel={t("suggestions.reopen.confirm")}
+        confirmColor="hypatia"
+        onConfirm={reopen.confirmDelete}
+        loading={reopen.mutation.isPending}
+        // A suggestion that is gone, or waits already, cannot be reopened by a second press.
+        confirmDisabled={reopenIsOver(reopen.mutation.error)}
+        error={
+          reopen.mutation.isError
+            ? { title: t("suggestions.reopen.failedTitle"), message: reopenRefusal(reopen.mutation.error, t) }
+            : null
+        }
+      />
 
       {decideAll.phase && (
         <SuggestionDecideAllDialog

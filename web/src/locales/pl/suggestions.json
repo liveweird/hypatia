@@ -19,7 +19,7 @@
   },
   "statusHint": {
     "APPROVED": "Osoba zatwierdziła tę propozycję.",
-    "REJECTED": "Osoba odrzuciła tę propozycję. Gdy agent zgłosi to samo ponownie, dostanie powód.",
+    "REJECTED": "Osoba odrzuciła tę propozycję. Gdy agent zgłosi to samo ponownie, dostanie powód. Odrzuconą propozycję można otworzyć ponownie.",
     "OBSOLETE": "Zamknięta bez decyzji, bo jej baza danych została usunięta z katalogu."
   },
   "kind": {
@@ -47,7 +47,7 @@
     "OWNER_GONE": "Ten właściciel został usunięty, więc propozycji nie można zatwierdzić. Odrzuć ją.",
     "ALREADY_SO": "Katalog już to mówi. Zatwierdzenie tylko zamknie propozycję i niczego nie zmieni.",
     "CHANGED_SINCE": "Ktoś zmienił to po zgłoszeniu propozycji, więc agent proponował to na podstawie czegoś innego. Zobacz, co jest teraz.",
-    "REJECTED_BEFORE": "Osoba odrzuciła już tę samą propozycję, z tego klucza lub z innego. Pozostaje odrzucona, dopóki osoba jej nie zatwierdzi.",
+    "REJECTED_BEFORE": "Osoba odrzuciła już tę samą propozycję, z tego klucza lub z innego. Pozostaje odrzucona, dopóki osoba jej nie zatwierdzi albo nie otworzy ponownie tej odrzuconej.",
     "RIVAL": "Inny klucz proponuje co innego w tej samej sprawie. Którąkolwiek zatwierdzisz, drugą trzeba potem ocenić osobno."
   },
   "change": {
@@ -153,7 +153,9 @@
     "edit": "Zmień i zatwierdź…",
     "approveShort": "Zatwierdź",
     "forceShort": "Zatwierdź mimo to…",
-    "rejectShort": "Odrzuć"
+    "rejectShort": "Odrzuć",
+    "reopenShort": "Otwórz ponownie",
+    "reopen": "Otwórz ponownie: {{what}}"
   },
   "bulk": {
     "region": "Decyzja o zaznaczonych propozycjach",
@@ -363,6 +365,18 @@
       "gone": "Ta propozycja już nie istnieje."
     },
     "gone": "Ta propozycja już nie czeka: ktoś ją rozstrzygnął, zastąpił lub zamknął. Nic nie zmieniono."
+  },
+  "reopen": {
+    "title": "Otworzyć tę propozycję ponownie?",
+    "body": "Propozycja znów będzie czekać na decyzję, w takiej postaci, w jakiej zgłosił ją agent. Odrzucenie i jego powód nie zostaną zachowane.",
+    "confirm": "Otwórz ponownie",
+    "done": "Propozycja znów czeka na decyzję",
+    "failedTitle": "Nie udało się ponownie otworzyć propozycji",
+    "error": {
+      "notRejected": "Ktoś już ponownie otworzył tę propozycję.",
+      "endGone": "Drugiego końca tego powiązania nie ma już w katalogu, więc propozycja nie może znów czekać na decyzję.",
+      "factWaiting": "Ten sam klucz ma już inną propozycję w tej samej sprawie, która czeka na decyzję. Najpierw zdecyduj o niej."
+    }
   },
   "keys": {
     "title": "Skróty klawiszowe",

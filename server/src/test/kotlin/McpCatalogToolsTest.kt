@@ -96,7 +96,7 @@ class McpCatalogToolsTest {
     // --- the catalogue and the read tools ------------------------------------------------------------------------------
 
     @Test
-    fun `every key sees the same thirteen tools`() = testApplication {
+    fun `every key sees the same fourteen tools`() = testApplication {
         enabled()
         reader { agent ->
             val response = agent.http.post("/integration/mcp") {
@@ -111,7 +111,7 @@ class McpCatalogToolsTest {
                 setOf(
                     "list_databases", "list_classifications", "list_owners", "search_assets", "get_asset", "run_query",
                     "describe_query_language", "list_duplicate_candidates", "list_suggestions", "annotate_assets", "add_links",
-                    "remove_link", "import_schema",
+                    "remove_link", "import_schema", "withdraw_suggestions",
                 ),
                 names,
             )

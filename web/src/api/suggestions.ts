@@ -114,6 +114,11 @@ export function approveSuggestion(id: number, body: Partial<SuggestionApproveOne
   return voidRequest(`/api/v1/suggestions/${id}/approve`, { method: "POST", body: JSON.stringify(body) });
 }
 
+/** Makes a rejected suggestion wait again, under its id; who rejected it and why are not kept. */
+export function reopenSuggestion(id: number): Promise<void> {
+  return voidRequest(`/api/v1/suggestions/${id}/reopen`, { method: "POST" });
+}
+
 /**
  * The text of a suggestion that a reviewer has to read to decide on it: the description or origin note it would set, or the note of
  * a link it would add. Null when it carries none (a classification, an origin, a clearing).

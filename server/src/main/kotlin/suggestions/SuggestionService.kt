@@ -26,6 +26,13 @@ class SuggestionService(private val database: R2dbcDatabase, private val maxPend
         suspendTransaction(database) { storeSuggestions(clientId, suggestedBy, facts, maxPending) }
 
     /**
+     * Deletes the waiting suggestions of the key [clientId] among [ids]; every other id is left and never an error
+     * (`SuggestionTakeBack.kt` says what "its own" is and which locks are taken).
+     */
+    suspend fun withdraw(clientId: UInt, ids: List<UInt>): Withdrawal =
+        suspendTransaction(database) { withdrawSuggestions(clientId, ids, maxPending) }
+
+    /**
      * Rejects the pending suggestions among [ids] as the person [actingUserId], with one optional [reason] (one line). A service
      * account is refused first, whatever the call says; the others are `NOT_PENDING` in the answer and never an error. A reason
      * that hides characters (`requireNoInvisibleCharacters`) is a `400`: an agent reads it. The answer carries the keys whose
@@ -33,6 +40,9 @@ class SuggestionService(private val database: R2dbcDatabase, private val maxPend
      */
     suspend fun reject(ids: List<UInt>, reason: String?, actingUserId: UInt): Rejected =
         suspendTransaction(database) { rejectSuggestions(ids, reason, actingUserId) }
+
+    /** A rejected suggestion waits again, as the person [actingUserId] asks (`SuggestionTakeBack.kt`). */
+    suspend fun reopen(id: UInt, actingUserId: UInt): Reopened = suspendTransaction(database) { reopenSuggestion(id, actingUserId) }
 
     /**
      * Approves the pending suggestions among [ids] as the person [actingUserId], who becomes the author of what is entered

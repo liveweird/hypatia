@@ -8,6 +8,7 @@ import ch.nokillswit.integration.IntegrationLimits
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.integration.McpToolContext
 import ch.nokillswit.integration.argBool
+import ch.nokillswit.integration.argIds
 import ch.nokillswit.integration.argInt
 import ch.nokillswit.integration.argObjects
 import ch.nokillswit.integration.argString
@@ -118,6 +119,24 @@ class McpToolsTest {
         assertEquals("d must contain between 1 and 5 items", badRequest { request("d" to JsonArray(emptyList())).argObjects("d", 1, 5) })
         assertEquals("d must contain between 1 and 1 items", badRequest { request("d" to docs).argObjects("d", 1, 1) })
         assertEquals("d items must be objects", badRequest { request("d" to JsonArray(listOf(JsonPrimitive("s")))).argObjects("d", 1, 5) })
+    }
+
+    @Test
+    fun `argIds takes whole numbers from 1, each once in the order sent, and refuses the rest`() {
+        fun ids(vararg values: JsonPrimitive) = request("ids" to JsonArray(values.toList()))
+        fun number(value: Number) = JsonPrimitive(value)
+
+        assertEquals(listOf(7u, 1u, 3u), ids(number(7), number(1), number(7), number(3)).argIds("ids", 1, 5))
+        assertEquals("ids is required", badRequest { request().argIds("ids", 1, 100) })
+        assertEquals("ids must be an array", badRequest { request("ids" to 1).argIds("ids", 1, 100) })
+        assertEquals("ids must contain between 1 and 100 items", badRequest { ids().argIds("ids", 1, 100) })
+        val tooMany = JsonArray(List(101) { number(1) })
+        assertEquals("ids must contain between 1 and 100 items", badRequest { request("ids" to tooMany).argIds("ids", 1, 100) })
+        for (wrong in listOf(JsonPrimitive("1"), number(0), number(-1), number(1.5), JsonPrimitive(true), JsonPrimitive(null as String?))) {
+            assertEquals("ids items must be integers of at least 1", badRequest { ids(number(1), wrong).argIds("ids", 1, 100) }, "$wrong")
+        }
+        val nested = request("ids" to JsonArray(listOf(buildJsonObject {})))
+        assertEquals("ids items must be integers of at least 1", badRequest { nested.argIds("ids", 1, 100) })
     }
 
     @Test

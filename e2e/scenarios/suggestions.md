@@ -2,9 +2,9 @@
 
 - **Spec**: [tests/suggestions.spec.ts](../tests/suggestions.spec.ts)
 - **Actors**: the seed administrator, write-scope and trusted-scope integration keys (always more than one in the second journey),
-  and in the fourth journey a throwaway regular user; the last journey has three owners of its own (`e2e-sug-own-…`, deleted in `finally`)
+  and in the fourth journey a throwaway regular user; the owner journey has three owners of its own (`e2e-sug-own-…`, deleted in `finally`)
 - **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-suggest-…`, `e2e-suggest-no-…`,
-  `e2e-suggest-edit-…`, `e2e-suggest-user-…`, `e2e-suggest-all-…`, `e2e-suggest-trusted-…`, `e2e-suggest-badge-…`, `e2e-suggest-owner-…`, each from a source schema of its own; `e2e-suggest-doc-…`
+  `e2e-suggest-edit-…`, `e2e-suggest-user-…`, `e2e-suggest-all-…`, `e2e-suggest-trusted-…`, `e2e-suggest-badge-…`, `e2e-suggest-owner-…`, `e2e-suggest-back-…`, each from a source schema of its own; `e2e-suggest-doc-…`
   for the import, which has no source), the keys (revoked in `finally`), in the first journey one classification of its own
   (`e2e-sug-…`, deleted after its database) and in the fourth the regular user (deleted in `finally`). The Suggestions page and the
   badge of the navigation are workspace-wide and other files keep suggestions of their own, so every journey narrows the page to
@@ -153,6 +153,25 @@
 6. The administrator opens both tables.
    - *Expected*: `orders` shows the second owner, has no Suggestions card and its history says "From a suggestion by <key>";
      `products` shows the third owner (API too) and its history says "The approver changed the suggestion before approving it.".
+
+## Scenario: a rejected suggestion is reopened by a person and waits again, and an agent takes back one of its own
+
+1. A write key proposes through `annotate_assets` a description for `products.name` and one for `products.price`.
+   - *Expected*: two suggestions are stored (`mode: "suggested"`, `pending: 2`).
+2. The administrator rejects the first through the API, with a reason, and the key sends the same words again.
+   - *Expected*: the second send stores nothing and names `products.name` as refused.
+3. The administrator opens Suggestions narrowed to the database, shows "Rejected", presses "Reopen" on the row and confirms
+   "Reopen this suggestion?".
+   - *Expected*: the dialog says that the rejection and its reason are not kept; the request answers `204`; "Suggestion reopened"
+     is shown and the row leaves the list.
+4. The administrator shows "Waiting for a decision".
+   - *Expected*: both rows are there and the row of `products.name` says "Ready".
+5. The key reads `list_suggestions` and sends the same words for `products.name` again.
+   - *Expected*: the suggestion is `PENDING` under its old id; the send answers `alreadyWaiting: 1`.
+6. The key calls `withdraw_suggestions` with the id of the suggestion for `products.price`, then again, and the administrator
+   reloads the page.
+   - *Expected*: `withdrawn: 1` and `pending: 1`; then `withdrawn: 0` with the id in `notWaiting`; the list has the row of
+     `products.name` only.
 
 ## Not covered here (and why)
 

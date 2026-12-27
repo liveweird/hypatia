@@ -3,23 +3,35 @@ package ch.nokillswit
 import ch.nokillswit.authz.ForbiddenException
 import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.DatabaseResponse
+import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.idOrNull
 import ch.nokillswit.infra.db.longOrNull
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
+import ch.nokillswit.infra.paging.PageRequest
+import ch.nokillswit.infra.paging.SortField
 import ch.nokillswit.integration.IntegrationScope
+import ch.nokillswit.plugins.ProblemDetail
 import ch.nokillswit.suggestions.SuggestedClassification
 import ch.nokillswit.suggestions.SuggestedDescription
 import ch.nokillswit.suggestions.SuggestedFact
+import ch.nokillswit.suggestions.SuggestedLink
 import ch.nokillswit.suggestions.SuggestedOrigin
+import ch.nokillswit.suggestions.SuggestionApproveOneRequest
+import ch.nokillswit.suggestions.SuggestionApproveRequest
+import ch.nokillswit.suggestions.SuggestionCondition
+import ch.nokillswit.suggestions.SuggestionCounts
 import ch.nokillswit.suggestions.SuggestionDecisionResponse
+import ch.nokillswit.suggestions.SuggestionFilter
 import ch.nokillswit.suggestions.SuggestionKind
 import ch.nokillswit.suggestions.SuggestionPage
 import ch.nokillswit.suggestions.SuggestionRejectRequest
 import ch.nokillswit.suggestions.SuggestionSkip
 import ch.nokillswit.suggestions.SuggestionSkipReason
+import ch.nokillswit.suggestions.SuggestionStatus
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -51,6 +63,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import kotlinx.serialization.json.Json
 
 /**
  * Deciding suggestions, the rejecting half: what a person's rejection does and does not touch, what an agent is told when it asks
@@ -120,6 +133,34 @@ class SuggestionDecisionTest {
     }
 
     private fun notPending(vararg ids: UInt) = ids.map { SuggestionSkip(it, SuggestionSkipReason.NOT_PENDING) }
+
+    private suspend fun HttpClient.reopen(id: UInt): HttpResponse = post("/api/v1/suggestions/$id/reopen")
+
+    private suspend fun HttpClient.reopened(id: UInt) {
+        val response = reopen(id)
+        assertEquals(HttpStatusCode.NoContent, response.status, response.bodyAsText())
+    }
+
+    /** A `409` whose problem type is `urn:hypatia:suggestion-[why]`. */
+    private suspend fun HttpResponse.assertConflict(why: String) {
+        val text = bodyAsText()
+        assertEquals(HttpStatusCode.Conflict, status, text)
+        assertEquals("urn:hypatia:suggestion-$why", Json.decodeFromString<ProblemDetail>(text).type, text)
+    }
+
+    private suspend fun Shop.shown(id: UInt, status: String = "PENDING") = list("&status=$status&pageSize=100").items.single { it.id == id }
+
+    private suspend fun HttpClient.waiting(asset: UInt): Int {
+        val response = get("/api/v1/suggestions/counts?assetId=$asset")
+        assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+        return response.body<SuggestionCounts>().items.single().pending
+    }
+
+    private suspend fun Key.own(status: SuggestionStatus) = TestSuggestions.service.listOwn(
+        clientId,
+        SuggestionFilter(status = status),
+        PageRequest(1, 100, listOf(SortField("id", descending = false))),
+    ).items
 
     private suspend fun execute(sql: String) = suspendTransaction(sharedDatabaseForTests()) { SqlText(sql).execute() }
 
@@ -674,6 +715,268 @@ class SuggestionDecisionTest {
             }
         }
     }
+
+    // --- reopening a rejected suggestion -----------------------------------------------------------------------------------
+
+    @Test
+    fun `a person reopens a rejected suggestion, which waits again as the same row, and the catalog does not notice`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val email = shop.id("customers.email")
+                key.suggest(SuggestedDescription(email, "The address"))
+                val id = key.ids().single()
+                val before = shop.shown(id)
+                catalogUser().rejected(listOf(id), "Not like this")
+                assertEquals(0, shop.admin.waiting(email))
+                val revision = shop.admin.assetDetail(email).asset.revision
+                val events = shop.admin.assetEvents(email).size
+                val person = reviewer()
+
+                withAuditCapture { capture ->
+                    person.client.reopened(id)
+                    val event = assertNotNull(capture.awaitEvent { it.message == "suggestion.reopened" })
+                    assertTrue(event.hasKeyValue("byUserId", person.id.toLong()))
+                    assertTrue(event.hasKeyValue("suggestionId", id.toLong()))
+                    assertTrue(event.hasKeyValue("clientId", key.clientId.toLong()))
+                    assertTrue(event.keyValuePairs.orEmpty().any { it.key == "rejectedBy" && it.value != person.id.toLong() })
+                }
+
+                val row = stored(key).single()
+                assertEquals(listOf(id, "PENDING"), listOf(row.id, row.status))
+                assertNull(row.decidedBy)
+                assertNull(row.decidedAt)
+                assertNull(row.reason)
+                val again = shop.shown(id)
+                assertEquals(before.createdAt, again.createdAt)
+                assertEquals("The address", again.text)
+                assertEquals(SuggestionCondition.OK, again.condition)
+                assertEquals(0L, shop.list("&status=REJECTED").total)
+                assertEquals(1, shop.admin.waiting(email))
+                val own = key.own(SuggestionStatus.PENDING).single()
+                assertEquals(id, own.id)
+                assertNull(own.reason)
+                assertNull(own.decidedAt)
+                assertEquals(revision, shop.admin.assetDetail(email).asset.revision)
+                assertEquals(events, shop.admin.assetEvents(email).size)
+                assertNull(shop.admin.assetDetail(email).asset.description)
+
+                // The same content is waiting, not refused, and approving the reopened row enters it with the approver as author.
+                val repeated = key.suggest(SuggestedDescription(email, "The address"))
+                assertEquals(listOf(0, 1, 0), listOf(repeated.suggested, repeated.alreadyWaiting, repeated.refused.size))
+                val approval = person.client.postJson("/api/v1/suggestions/$id/approve", SuggestionApproveOneRequest())
+                assertEquals(HttpStatusCode.NoContent, approval.status, approval.bodyAsText())
+                assertEquals("The address", shop.admin.assetDetail(email).asset.description)
+                assertEquals(person.name, shop.admin.assetDetail(email).asset.annotatedByName)
+            }
+        }
+    }
+
+    @Test
+    fun `only a rejected suggestion about an asset that is there can be reopened, and a service account never`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val gone = shop.admin.shopDatabase()
+                val lost = shop.admin.assetAt(gone.id, "${gone.name}.public.customers.email").id
+                val columns = listOf("customers.email", "customers.name", "orders.total", "orders.id").map { shop.id(it) }
+                key.suggest(*(columns + lost).map { SuggestedDescription(it, "About $it") }.toTypedArray())
+                val ids = key.ids()
+                val (waiting, approved, obsolete) = ids
+                val rejected = ids[3]
+                val deleted = ids.last()
+                val person = catalogUser()
+                person.rejected(listOf(rejected, deleted))
+                val approval = person.postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(listOf(approved)))
+                assertEquals(HttpStatusCode.OK, approval.status, approval.bodyAsText())
+                execute("UPDATE suggestions SET status = 'OBSOLETE', decided_at = 42 WHERE id = $obsolete")
+                assertEquals(HttpStatusCode.NoContent, shop.admin.delete("/api/v1/databases/${gone.id}").status)
+
+                // 403 wins: a service account is refused before anything is read, whatever it asks about.
+                for (id in listOf(rejected, waiting, deleted, 2_000_000_000u)) {
+                    assertFailsWith<ForbiddenException> { TestSuggestions.service.reopen(id, key.serviceUserId) }
+                }
+                for (id in listOf(2_000_000_000u, deleted)) {
+                    val response = person.reopen(id)
+                    assertEquals(HttpStatusCode.NotFound, response.status, response.bodyAsText())
+                }
+                for (id in listOf(waiting, approved, obsolete)) person.reopen(id).assertConflict("not-rejected")
+                person.reopened(rejected)
+                person.reopen(rejected).assertConflict("not-rejected")
+                assertEquals(
+                    listOf("PENDING", "APPROVED", "OBSOLETE", "PENDING", "REJECTED"),
+                    stored(key).map { it.status },
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `an anonymous caller and an integration key may not reopen`() = testApplication {
+        shop { shop ->
+            key { key ->
+                key.suggest(SuggestedDescription(shop.id("customers.email"), "Mine"))
+                val id = key.ids().single()
+                catalogUser().rejected(listOf(id))
+                assertEquals(HttpStatusCode.Unauthorized, jsonClient().reopen(id).status)
+                val owner = TestUsers.seed(uniqueEmail("reopen-bearer"), "pw")
+                val (client, apiKey) = TestIntegrationClients.service.create("reopen-bearer", owner, IntegrationScope.WRITE)
+                try {
+                    val withKey = jsonClient().post("/api/v1/suggestions/$id/reopen") {
+                        header(HttpHeaders.Authorization, "Bearer $apiKey")
+                    }
+                    assertEquals(HttpStatusCode.Unauthorized, withKey.status)
+                } finally {
+                    TestIntegrationClients.service.revoke(client)
+                }
+                assertEquals("REJECTED", stored(key).single().status)
+            }
+        }
+    }
+
+    @Test
+    fun `a link whose other end left the catalog and a fact the key suggests anew are not reopened, and nothing changes`() =
+        testApplication {
+            shop { shop ->
+                key { key ->
+                    val other = shop.admin.shopDatabase()
+                    val far = shop.admin.assetAt(other.id, "${other.name}.public.customers.email").id
+                    val email = shop.id("customers.email")
+                    key.suggest(SuggestedLink(LinkRequest(LinkKind.DUPLICATES, email, far)), SuggestedDescription(email, "First value"))
+                    val (descriptions, links) = stored(key).partition { it.subject == "description" }
+                    val (link, description) = links.single().id to descriptions.single().id
+                    val person = catalogUser()
+                    person.rejected(listOf(link, description), "Neither")
+                    key.suggest(SuggestedDescription(email, "Second value"))
+                    val newer = key.ids().max()
+                    assertEquals(HttpStatusCode.NoContent, shop.admin.delete("/api/v1/databases/${other.id}").status)
+
+                    person.reopen(link).assertConflict("end-gone")
+                    person.reopen(description).assertConflict("fact-waiting")
+
+                    val rows = stored(key).associateBy { it.id }
+                    val statuses = listOf(link, description, newer).map { rows.getValue(it).status }
+                    assertEquals(listOf("REJECTED", "REJECTED", "PENDING"), statuses)
+                    assertEquals(listOf("Neither", "Neither"), listOf(link, description).map { rows.getValue(it).reason })
+                    // Once the newer one is decided, the older one can wait again.
+                    person.rejected(listOf(newer))
+                    person.reopened(description)
+                }
+            }
+        }
+
+    @Test
+    fun `what a person rejected stays refused for every key while another rejection of it stands, and again after a new one`() =
+        testApplication {
+            shop { shop ->
+                key { first ->
+                    key { second ->
+                        key { third ->
+                            val email = shop.id("customers.email")
+                            val name = shop.id("customers.name")
+                            first.suggest(SuggestedDescription(email, "Same words"), SuggestedDescription(name, "Name words"))
+                            second.suggest(SuggestedDescription(email, "Same words"))
+                            val (words, names) = first.ids()
+                            val person = reviewer().client
+                            person.rejected(listOf(words, names, second.ids().single()), "No")
+
+                            person.reopened(words)
+
+                            assertEquals(SuggestionCondition.REJECTED_BEFORE, shop.shown(words).condition)
+                            val bulk = person.postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(listOf(words)))
+                            assertEquals(HttpStatusCode.OK, bulk.status, bulk.bodyAsText())
+                            assertEquals(
+                                SuggestionDecisionResponse(0, 0, listOf(SuggestionSkip(words, SuggestionSkipReason.REJECTED_BEFORE))),
+                                bulk.body(),
+                            )
+                            assertEquals(1, third.suggest(SuggestedDescription(email, "Same words")).refused.size)
+
+                            // Its own rejection no longer stands once it is reopened, and stands again when it is rejected again.
+                            person.reopened(names)
+                            assertEquals(SuggestionCondition.OK, shop.shown(names).condition)
+                            person.rejected(listOf(names))
+                            assertEquals(1, third.suggest(SuggestedDescription(name, "Name words")).refused.size)
+                            assertEquals(1, first.suggest(SuggestedDescription(name, "Name words")).refused.size)
+                        }
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a reopened suggestion says what changed since it was made`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val changed = shop.admin.assetAt(shop.database.id, "${shop.database.name}.public.customers.email")
+                val removed = shop.id("customers.name")
+                val marked = shop.id("orders.total")
+                val classification = shop.admin.addClassification()
+                key.suggest(
+                    SuggestedDescription(changed.id, "Stale"),
+                    SuggestedDescription(removed, "Of a column that leaves"),
+                    SuggestedClassification(marked, classification.id, add = true),
+                )
+                val (stale, left, mark) = key.ids()
+                val person = catalogUser()
+                person.rejected(listOf(stale, left, mark))
+                settle()
+                shop.admin.annotateAsset(changed, description = "By hand, afterwards")
+                val customers = CUSTOMERS_TABLE.copy(columns = CUSTOMERS_TABLE.columns.filterNot { it.name == "name" })
+                shop.admin.importSchemas(shop.database.id, shopSchema().copy(tables = listOf(customers, ORDERS_TABLE, ORDER_TOTALS_VIEW)))
+                assertEquals(HttpStatusCode.NoContent, shop.admin.delete("/api/v1/classifications/${classification.id}").status)
+
+                for (id in listOf(stale, left, mark)) person.reopened(id)
+
+                assertEquals(
+                    listOf(SuggestionCondition.CHANGED_SINCE, SuggestionCondition.ASSET_REMOVED, SuggestionCondition.CLASSIFICATION_GONE),
+                    listOf(stale, left, mark).map { shop.shown(it).condition },
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `a rejected suggestion of a revoked key is reopened and approved`() = testApplication {
+        shop { shop ->
+            key { key ->
+                val email = shop.id("customers.email")
+                key.suggest(SuggestedDescription(email, "From a key that left"))
+                val id = key.ids().single()
+                val person = catalogUser()
+                person.rejected(listOf(id))
+                TestIntegrationClients.service.revoke(key.clientId)
+
+                person.reopened(id)
+
+                val approval = person.postJson("/api/v1/suggestions/$id/approve", SuggestionApproveOneRequest())
+                assertEquals(HttpStatusCode.NoContent, approval.status, approval.bodyAsText())
+                assertEquals("From a key that left", shop.admin.assetDetail(email).asset.description)
+            }
+        }
+    }
+
+    @Test
+    fun `a reopened suggestion is a waiting row like any other for its key, and another key's does not stand in its way`() =
+        testApplication {
+            shop { shop ->
+                key { key ->
+                    key { other ->
+                        val email = shop.id("customers.email")
+                        key.suggest(SuggestedDescription(email, "Mine"))
+                        val id = key.ids().single()
+                        val person = catalogUser()
+                        person.rejected(listOf(id))
+                        other.suggest(SuggestedDescription(email, "Theirs"))
+
+                        person.reopened(id)
+
+                        assertEquals(2, shop.admin.waiting(email))
+                        assertEquals(1, TestSuggestions.service.withdraw(key.clientId, listOf(id)).withdrawn)
+                        // Taken back, so the rejection went with the row: the same content is a new waiting one.
+                        assertEquals(1, key.suggest(SuggestedDescription(email, "Mine")).suggested)
+                        assertTrue(key.ids().single() != id)
+                    }
+                }
+            }
+        }
 
     @Test
     fun `a negative or non-numeric id and a missing body are 400, and decide nothing`() = testApplication {

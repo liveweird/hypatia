@@ -30,6 +30,7 @@ import ch.nokillswit.suggestions.SuggestedOrigin
 import ch.nokillswit.suggestions.SuggestedOriginNote
 import ch.nokillswit.suggestions.SuggestedOwner
 import ch.nokillswit.suggestions.SuggestionRefusal
+import ch.nokillswit.suggestions.Withdrawal
 import ch.nokillswit.suggestions.factName
 import ch.nokillswit.sync.ImportContent
 import ch.nokillswit.sync.LeftOut
@@ -44,6 +45,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
@@ -61,6 +63,7 @@ internal fun Server.registerWriteTools(context: McpToolContext, services: Integr
     addAnnotateAssets(context, services)
     addAddLinks(context, services)
     addRemoveLink(context, services)
+    addWithdrawSuggestions(context, services)
     addImportSchema(context, services)
 }
 
@@ -311,6 +314,61 @@ private fun Server.addRemoveLink(context: McpToolContext, services: IntegrationS
             )
         }
     }
+}
+
+private fun Server.addWithdrawSuggestions(context: McpToolContext, services: IntegrationServices) = addTool(
+    name = "withdraw_suggestions",
+    description = "Take back YOUR OWN waiting suggestions, by their ids (from list_suggestions or get_asset), up to $MAX_ITEMS in " +
+        "a call. A suggestion taken back is deleted: no person sees it any more and nothing in the catalog changes. Use it for " +
+        "something you suggested by mistake. To correct a suggestion, send the right value with annotate_assets or add_links " +
+        "instead: that replaces the waiting one. Do not take a suggestion back in order to send the same again. The answer has " +
+        "withdrawn (how many went), notWaiting (the ids left as they were: not yours, decided or closed by now, or never there; it " +
+        "is not said which), pending and limit. What a person rejected stays rejected and cannot be taken back. A trusted key has " +
+        "no suggestions: what it enters applies at once.",
+    inputSchema = objectSchema(
+        mapOf(
+            "ids" to arrayProp(
+                "Ids of your own waiting suggestions, from list_suggestions or get_asset",
+                intProp("A suggestion id", 1, Int.MAX_VALUE),
+                1,
+                MAX_ITEMS,
+            ),
+        ),
+        required = listOf("ids"),
+    ),
+    toolAnnotations = ToolAnnotations(readOnlyHint = false, destructiveHint = true, idempotentHint = true),
+) { request ->
+    context.guarded("withdraw_suggestions", needs = IntegrationScope.WRITE) {
+        val ids = request.argIds("ids", 1, MAX_ITEMS)
+        val done = services.suggestionService.withdraw(context.principal.clientId, ids)
+        if (done.withdrawn > 0) context.auditWithdrawn(done.withdrawn)
+        toolResult(done.toJson())
+    }
+}
+
+/** Spelled with `audit(`, not `auditWrite`: the event has no other emitter, and `AuditCatalogTest` reads that literal. */
+private fun McpToolContext.auditWithdrawn(withdrawn: Int) = audit(
+    "suggestion.withdrawn",
+    "byUserId" to principal.accountId().toLong(),
+    "clientId" to principal.clientId.toLong(),
+    "withdrawn" to withdrawn,
+)
+
+private fun Withdrawal.toJson(): JsonObject = buildJsonObject {
+    put("withdrawn", withdrawn)
+    put("notWaiting", JsonArray(notWaiting.map { JsonPrimitive(it.toLong()) }))
+    put("pending", pending)
+    put("limit", limit)
+    put("message", message())
+}
+
+private fun Withdrawal.message(): String {
+    val left = if (notWaiting.isEmpty()) {
+        ""
+    } else {
+        " Left as they were: ${notWaiting.size}; they are not waiting suggestions of yours."
+    }
+    return "Taken back: $withdrawn.$left Your suggestions still waiting for a person: $pending."
 }
 
 private fun Server.addImportSchema(context: McpToolContext, services: IntegrationServices) = addTool(
