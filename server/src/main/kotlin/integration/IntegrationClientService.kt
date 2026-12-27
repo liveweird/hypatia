@@ -1,5 +1,7 @@
 package ch.nokillswit.integration
 
+import ch.nokillswit.catalog.Databases
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.applyPaging
 import ch.nokillswit.infra.paging.toPage
@@ -13,6 +15,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.toList
 import org.jetbrains.exposed.v1.core.*
@@ -36,6 +39,8 @@ data class IntegrationClientPrincipal(
     val name: String,
     val scope: IntegrationScope,
     val serviceUserId: UInt?,
+    /** The databases the key sees and changes, as they were when it authenticated. */
+    val reach: Reach,
 )
 
 /**
@@ -75,6 +80,16 @@ class IntegrationClientService(val database: R2dbcDatabase) {
         val revokedAt = long("revoked_at").nullable()
         val scope = varchar("scope", length = 10)
         val serviceUserId = reference("service_user_id", UserService.Users).nullable()
+        val seesAll = bool("sees_all").default(true)
+        val changesAll = bool("changes_all").default(true)
+    }
+
+    /** The list of a key that does not reach everything; what a row means is told by the two modes of its client (V25). */
+    object IntegrationClientDatabases : Table("integration_client_databases") {
+        val clientId = reference("client_id", IntegrationClients)
+        val databaseId = reference("database_id", Databases)
+        val mayChange = bool("may_change")
+        override val primaryKey = PrimaryKey(clientId, databaseId)
     }
 
     /** The result of [create]: the new client's id, its one-time plaintext key, and the
@@ -158,25 +173,37 @@ class IntegrationClientService(val database: R2dbcDatabase) {
         RevokeResult(RevokeOutcome.REVOKED, serviceUserId)
     }
 
-    /** The bearer-provider lookup: non-revoked hash match → principal (stamping `last_used_at`), else null. */
+    /** The databases listed for a client, each with whether it may be changed. Runs in the caller's transaction. */
+    private suspend fun listOfClient(clientId: UInt): Map<UInt, Boolean> = IntegrationClientDatabases.selectAll()
+        .where { IntegrationClientDatabases.clientId eq clientId }
+        .map { it[IntegrationClientDatabases.databaseId].value to it[IntegrationClientDatabases.mayChange] }
+        .toList()
+        .toMap()
+
+    /**
+     * The bearer-provider lookup: non-revoked hash match → principal (stamping `last_used_at`), else null. The update comes FIRST:
+     * it locks the row, so no revoke or change of the client can fall between it and the reads of the scope, the two modes and the
+     * list, and a revoke that committed before it leaves nothing to stamp or to answer.
+     */
     suspend fun authenticate(rawKey: String): IntegrationClientPrincipal? = suspendTransaction(database) {
-        val row = IntegrationClients.selectAll()
-            .where { (IntegrationClients.keyHash eq apiKeyHash(rawKey)) and IntegrationClients.revokedAt.isNull() }
-            .singleOrNull()
-            ?: return@suspendTransaction null
-        val clientId = row[IntegrationClients.id].value
-        // Conditional on non-revoked so a revoke committing between the select and this update
-        // is never recorded as a post-revocation "use".
+        val hash = apiKeyHash(rawKey)
         val updated = IntegrationClients.update({
-            (IntegrationClients.id eq clientId) and IntegrationClients.revokedAt.isNull()
+            (IntegrationClients.keyHash eq hash) and IntegrationClients.revokedAt.isNull()
         }) {
             it[lastUsedAt] = System.currentTimeMillis()
         }
-        if (updated == 0) null else IntegrationClientPrincipal(
+        if (updated == 0) return@suspendTransaction null
+        val row = IntegrationClients.selectAll().where { IntegrationClients.keyHash eq hash }.single()
+        val clientId = row[IntegrationClients.id].value
+        val seesAll = row[IntegrationClients.seesAll]
+        val changesAll = row[IntegrationClients.changesAll]
+        IntegrationClientPrincipal(
             clientId = clientId,
             name = row[IntegrationClients.name],
             scope = IntegrationScope.valueOf(row[IntegrationClients.scope].uppercase()),
             serviceUserId = row[IntegrationClients.serviceUserId]?.value,
+            // Most keys reach everything, and then the list says nothing: no statement for it.
+            reach = if (seesAll && changesAll) Reach.EVERYTHING else Reach.of(seesAll, changesAll, listOfClient(clientId)),
         )
     }
 

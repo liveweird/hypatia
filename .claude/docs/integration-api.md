@@ -16,7 +16,7 @@ domain the tools expose: [catalog-model.md](catalog-model.md); the language `run
   `integration.auth_failed`. A login JWT cannot authenticate here and a key cannot authenticate `/api/v1`.
 - Only the SHA-256 digest of a key is stored (`integration_clients.key_hash`; a hash with no work factor is enough for 256 random
   bits). Authentication is one conditional update on the non-revoked row that also stamps `last_used_at`, so a revoke that
-  commits first wins. A request already authorized may finish.
+  commits first wins; the scope and the reach are read after it, under the lock it holds on the row ([persistence.md](persistence.md)). A request already authorized may finish.
 - Order inside the route (`Integration.kt`): per-IP rate bucket, then authentication and the per-key allowance under a 5 s
   deadline, and only then the admission permit. An unauthenticated flood therefore never touches the shared semaphore.
 

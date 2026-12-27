@@ -1,5 +1,7 @@
 package ch.nokillswit
 
+import ch.nokillswit.catalog.Reach
+import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.integration.INTEGRATION_API_KEY_PREFIX
 import ch.nokillswit.integration.IntegrationClientCreateResponse
 import ch.nokillswit.integration.IntegrationClientListResponse
@@ -30,8 +32,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.r2dbc.deleteWhere
 import org.jetbrains.exposed.v1.r2dbc.insert
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import org.jetbrains.exposed.v1.r2dbc.update
@@ -373,6 +377,100 @@ class IntegrationClientTest {
         val trustedPrincipal = assertNotNull(service.authenticate(trustedCreated.apiKey))
         assertEquals(IntegrationScope.TRUSTED, trustedPrincipal.scope)
         assertEquals(trustedCreated.serviceUserId, trustedPrincipal.accountId())
+    }
+
+    private suspend fun setModes(clientId: UInt, seesAll: Boolean, changesAll: Boolean) =
+        suspendTransaction(TestIntegrationClients.service.database) {
+            IntegrationClientService.IntegrationClients.update({ IntegrationClientService.IntegrationClients.id eq clientId }) {
+                it[this.seesAll] = seesAll
+                it[this.changesAll] = changesAll
+            }
+        }
+
+    private suspend fun list(clientId: UInt, databaseId: UInt, mayChange: Boolean) =
+        suspendTransaction(TestIntegrationClients.service.database) {
+            IntegrationClientService.IntegrationClientDatabases.insert {
+                it[this.clientId] = clientId
+                it[this.databaseId] = databaseId
+                it[this.mayChange] = mayChange
+            }
+        }
+
+    @Test
+    fun `a new key, and a key from before there was a reach, reach everything`() = testApplication {
+        usePostgresTestcontainer()
+        val ownerId = TestUsers.seed(uniqueEmail("intc-reach-all"), "pw")
+        val service = TestIntegrationClients.service
+        val created = service.create(uniqueName("intc-reach-new"), ownerId)
+        assertSame(Reach.EVERYTHING, assertNotNull(service.authenticate(created.apiKey)).reach)
+
+        // It names none of the columns V25 added, so it shows what their defaults say.
+        val rawKey = generateApiKey()
+        suspendTransaction(service.database) {
+            SqlText("INSERT INTO integration_clients (name, key_hash, created_by, created_at, scope) VALUES (")
+                .bind(uniqueName("intc-reach-old")).sql(", ").bind(apiKeyHash(rawKey)).sql(", ").bind(ownerId)
+                .sql(", ").bind(System.currentTimeMillis()).sql(", 'read')").execute()
+        }
+        assertSame(Reach.EVERYTHING, assertNotNull(service.authenticate(rawKey)).reach)
+    }
+
+    @Test
+    fun `the modes and the list of a key make its reach, and an emptied chosen list stays chosen`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val first = admin.addDatabase().id
+        val second = admin.addDatabase().id
+        val third = admin.addDatabase().id
+        val databases = listOf(first, second, third)
+        val ownerId = TestUsers.seed(uniqueEmail("intc-reach-some"), "pw")
+        val service = TestIntegrationClients.service
+        val created = service.create(uniqueName("intc-reach-some"), ownerId, IntegrationScope.WRITE)
+        // Another key's list is not this one's.
+        val other = service.create(uniqueName("intc-reach-other"), ownerId)
+        setModes(other.id, seesAll = false, changesAll = true)
+        list(other.id, third, mayChange = false)
+
+        suspend fun reach(): Reach = assertNotNull(service.authenticate(created.apiKey)).reach
+
+        setModes(created.id, seesAll = false, changesAll = false)
+        list(created.id, first, mayChange = true)
+        list(created.id, second, mayChange = false)
+        assertEquals(listOf(first, second), databases.filter(reach()::sees))
+        assertEquals(listOf(first), databases.filter(reach()::changes))
+
+        setModes(created.id, seesAll = false, changesAll = true)
+        assertEquals(listOf(first, second), databases.filter(reach()::changes))
+
+        setModes(created.id, seesAll = true, changesAll = false)
+        assertEquals(databases, databases.filter(reach()::sees))
+        assertEquals(listOf(first), databases.filter(reach()::changes))
+
+        setModes(created.id, seesAll = false, changesAll = true)
+        suspendTransaction(service.database) {
+            IntegrationClientService.IntegrationClientDatabases.deleteWhere {
+                IntegrationClientService.IntegrationClientDatabases.clientId eq created.id
+            }
+        }
+        val emptied = reach()
+        assertEquals(emptyList(), databases.filter(emptied::sees))
+        assertEquals(emptyList(), databases.filter(emptied::changes))
+    }
+
+    @Test
+    fun `authenticate stamps the last use, and neither answers for nor stamps a revoked or unknown key`() = testApplication {
+        usePostgresTestcontainer()
+        val ownerId = TestUsers.seed(uniqueEmail("intc-lastused"), "pw")
+        val service = TestIntegrationClients.service
+        val created = service.create(uniqueName("intc-lastused"), ownerId)
+        assertNull(assertNotNull(service.read(created.id)).lastUsedAt)
+
+        assertNotNull(service.authenticate(created.apiKey))
+        val used = assertNotNull(assertNotNull(service.read(created.id)).lastUsedAt)
+
+        service.revoke(created.id)
+        assertNull(service.authenticate(created.apiKey))
+        assertEquals(used, assertNotNull(service.read(created.id)).lastUsedAt)
+        assertNull(service.authenticate(generateApiKey()))
     }
 
     @Test

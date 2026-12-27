@@ -3,6 +3,7 @@ package ch.nokillswit
 import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.integration.IntegrationClientPrincipal
 import ch.nokillswit.integration.IntegrationLimits
 import ch.nokillswit.integration.IntegrationScope
@@ -158,7 +159,7 @@ class McpToolsTest {
     private fun code(result: CallToolResult): String = result.structuredContent!!["code"]!!.jsonPrimitive.content
 
     private fun principal(scope: IntegrationScope = IntegrationScope.WRITE) =
-        IntegrationClientPrincipal(clientId = 1u, name = "t", scope = scope, serviceUserId = null)
+        IntegrationClientPrincipal(clientId = 1u, name = "t", scope = scope, serviceUserId = null, reach = Reach.EVERYTHING)
 
     @Test
     fun `a cancelled tool call still audits integration mcp_call ok false exactly once and rethrows`() = runBlocking {

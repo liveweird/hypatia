@@ -44,6 +44,7 @@ class MigrationChecksumTest {
         "V22__add_suggestion_mail.sql" to -1585968745,
         "V23__add_owner_suggestions.sql" to -1252052126,
         "V24__add_lineage_exemptions.sql" to -1548109930,
+        "V25__add_key_reach.sql" to -2040175366,
     )
 
     @Test
