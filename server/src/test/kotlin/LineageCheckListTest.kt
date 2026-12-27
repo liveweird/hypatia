@@ -5,7 +5,10 @@ import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.ClassificationResponse
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.LineageCheck
+import ch.nokillswit.catalog.LineageCheckFilter
 import ch.nokillswit.catalog.LineageCheckPage
+import ch.nokillswit.catalog.LineageCheckService
+import ch.nokillswit.catalog.LineageCheckState
 import ch.nokillswit.catalog.LineageExemptionRequest
 import ch.nokillswit.catalog.LineageExemptionResponse
 import ch.nokillswit.catalog.LineagePair
@@ -18,6 +21,8 @@ import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.infra.db.DamagedRows
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.text
+import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.plugins.ProblemDetail
 import ch.nokillswit.users.UserRole
@@ -45,6 +50,7 @@ import kotlinx.coroutines.withTimeout
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 private const val CHECKS = "/api/v1/lineage/checks"
+private const val HELD_MILLIS = 20_000L
 
 /** One row of the list, by what tells it apart. */
 private typealias Row = Triple<UInt, UInt, UInt>
@@ -307,16 +313,42 @@ class LineageCheckListTest {
 
                 assertEquals(HttpStatusCode.TooManyRequests, third.status, third.bodyAsText())
                 assertContains(third.body<ProblemDetail>().detail.orEmpty(), "Too many lists of results to check")
-                for (read in reads.awaitAll()) {
+                // Well under the 30 s that any statement has: it is the list's own bound that stops them.
+                for (read in withTimeout(HELD_MILLIS) { reads.awaitAll() }) {
                     assertEquals(HttpStatusCode.BadRequest, read.status, read.bodyAsText())
-                    assertContains(read.body<ProblemDetail>().detail.orEmpty(), "choose a classification or a database")
+                    assertContains(read.body<ProblemDetail>().detail.orEmpty(), "took longer than 5 seconds")
                 }
             }
         } finally {
             held.release()
         }
-        // Both places are free again.
-        assertEquals(0L, person.checks(query).total)
+        // Both places are free again: two are admitted, and wait at the lock together.
+        val again = holdLocks("LOCK TABLE lineage_exemptions IN ACCESS EXCLUSIVE MODE")
+        try {
+            coroutineScope {
+                val reads = List(2) { async(Dispatchers.IO) { person.get("$CHECKS?$query") } }
+                awaitBlockedCount(again.pid, 2)
+                again.release()
+                for (read in reads.awaitAll()) assertEquals(HttpStatusCode.OK, read.status, read.bodyAsText())
+            }
+        } finally {
+            again.release()
+        }
+    }
+
+    @Test
+    fun `a read has its own transaction set up with five seconds a statement, no merge join and no compiling`() = testApplication {
+        usePostgresTestcontainer()
+        startApplication()
+        var settings = emptyList<String>()
+        val service = LineageCheckService(sharedDatabaseForTests()) {
+            settings = listOf("statement_timeout", "enable_mergejoin", "jit")
+                .map { name -> SqlText("SELECT current_setting('$name') AS value").rows { it.text("value") }.single() }
+        }
+
+        service.list(LineageCheckFilter(null, 999_999_999u, LineageCheckState.TO_CHECK), PageRequest(1, 20, emptyList()))
+
+        assertEquals(listOf("5s", "off", "off"), settings)
     }
 
     /** Waits until [count] backends wait for a lock that [holderPid] holds. */

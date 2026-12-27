@@ -71,12 +71,14 @@ class LineageExemptionService(private val database: R2dbcDatabase) {
     }
 
     /**
-     * Records the decision and returns its id. `404` when there is no such asset, `400` when the two are not two columns or the
-     * classification is unknown, `409` when the result is not to check for it now or the decision is there already. The result's row
-     * is locked `FOR NO KEY UPDATE` and the classification `FOR SHARE` after the result's database, and only then is the flow judged,
-     * by the one rule: a mark that is being put on the result is seen, and the classification is not deleted meanwhile.
+     * Records the decision and returns it as saved: built in the same transaction, so that a source that leaves the catalog
+     * meanwhile (its database is not locked) does not turn what was written and audited into a `404`. `404` when there is no
+     * such asset, `400` when the two are not two columns or the classification is unknown, `409` when the result is not to check
+     * for it now or the decision is there already. The result's row is locked `FOR NO KEY UPDATE` and the classification `FOR
+     * SHARE` after the result's database, and only then is the flow judged, by the one rule: a mark that is being put on the
+     * result is seen, and the classification is not deleted meanwhile.
      */
-    suspend fun create(request: LineageExemptionRequest, actingUserId: UInt): UInt {
+    suspend fun create(request: LineageExemptionRequest, actingUserId: UInt): LineageExemptionResponse {
         val note = optionalText(request.note, "note", MAX_NOTE_LENGTH)
         val (fromId, toId, classificationId) = request
         if (fromId == toId) throw BadRequestException(NOT_TWO_COLUMNS)
@@ -97,11 +99,13 @@ class LineageExemptionService(private val database: R2dbcDatabase) {
                 "INSERT INTO lineage_exemptions (to_id, from_id, classification_id, note, created_by, created_at) VALUES (",
             ).bind(toId).sql(", ").bind(fromId).sql(", ").bind(classificationId).sql(", ")
             note?.let { insert.bind(it) } ?: insert.sql("NULL")
-            val id = insert.sql(", ").bind(actingUserId).sql(", ").bind(System.currentTimeMillis()).sql(") RETURNING id")
-                .rows { it.id("id") }.single()
+            val createdAt = System.currentTimeMillis()
+            val (id, createdByName) = insert.sql(", ").bind(actingUserId).sql(", ").bind(createdAt)
+                .sql(") RETURNING id, (SELECT u.name FROM users u WHERE u.id = created_by) AS created_by_name")
+                .rows { it.id("id") to it.textOrNull("created_by_name") }.single()
             val params = eventParams(classification.key, source.path, fromId)
             events.createInTransaction(toId, actingUserId, AssetEventType.EXEMPTION_ADDED.name, params)
-            id
+            LineageExemptionResponse(id, source, result, classification, note, createdAt, createdByName)
         }
     }
 

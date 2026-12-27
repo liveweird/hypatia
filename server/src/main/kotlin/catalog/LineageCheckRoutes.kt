@@ -51,10 +51,10 @@ fun Application.configureLineageCheckRoutes() {
             }
             post<LineageExemptionsResource> {
                 val caller = call.caller()
-                val id = exemptions.create(call.receive<LineageExemptionRequest>(), caller.userId)
-                audit("lineage_exemption.created", "byUserId" to caller.userId.toLong(), "exemptionId" to id.toLong())
-                call.response.header(HttpHeaders.Location, call.application.href(LineageExemptionId(id)))
-                call.respond(HttpStatusCode.Created, exemptions.read(id).orNotFound("Exemption"))
+                val created = exemptions.create(call.receive<LineageExemptionRequest>(), caller.userId)
+                audit("lineage_exemption.created", "byUserId" to caller.userId.toLong(), "exemptionId" to created.id.toLong())
+                call.response.header(HttpHeaders.Location, call.application.href(LineageExemptionId(created.id)))
+                call.respond(HttpStatusCode.Created, created)
             }
             get<LineageExemptionId> { route ->
                 call.respond(exemptions.read(route.id).orNotFound("Exemption"))

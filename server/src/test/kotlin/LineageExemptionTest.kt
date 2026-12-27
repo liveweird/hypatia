@@ -638,6 +638,47 @@ class LineageExemptionTest {
         assertEquals(0L, rowsOf(flow.classification), "no decision is left on an asset that left the catalog")
     }
 
+    @Test
+    fun `a decision and its removal each share the result's database before they write`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val flow = admin.flow()
+        val person = person()
+        // The database's row alone, which nothing else that a decision writes or locks leads to.
+        val database = "SELECT id FROM databases WHERE id = ${flow.f.database.id} FOR UPDATE"
+        var held = holdLocks(database)
+        val decided = try {
+            coroutineScope {
+                val deciding = async(Dispatchers.IO) { person.exempt(flow.request()) }
+                try {
+                    awaitBlockedBy(held.pid)
+                    assertEquals(0L, rowsOf(flow.classification))
+                } finally {
+                    held.release()
+                }
+                deciding.await()
+            }
+        } finally {
+            held.release()
+        }
+        held = holdLocks(database)
+        try {
+            coroutineScope {
+                val removing = async(Dispatchers.IO) { person.takeBack(decided.id) }
+                try {
+                    awaitBlockedBy(held.pid)
+                    assertEquals(1L, rowsOf(flow.classification))
+                } finally {
+                    held.release()
+                }
+                assertEquals(HttpStatusCode.NoContent, removing.await().status)
+            }
+        } finally {
+            held.release()
+        }
+        assertEquals(0L, rowsOf(flow.classification))
+    }
+
     /**
      * The deletion holds its database's row from its first statement; here it is stopped further on, at a row the holder has, so that
      * the other writer is seen to queue behind it.
@@ -791,8 +832,12 @@ class LineageExemptionTest {
                     val deleted = withTimeout(HELD_MILLIS) { admin.delete("/api/v1/databases/${flow.source.database.id}") }
                     assertEquals(HttpStatusCode.NoContent, deleted.status)
                     held.release()
-                    // The row is written, and answering it is a read by id, which has no source to tell by now.
-                    assertEquals(HttpStatusCode.NotFound, deciding.await().status)
+                    // Answered as it was saved, though a read by id has no source to tell by now.
+                    val answer = deciding.await()
+                    assertEquals(HttpStatusCode.Created, answer.status, answer.bodyAsText())
+                    val created = answer.body<LineageExemptionResponse>()
+                    assertEquals(flow.from to flow.to, created.from.id to created.to.id)
+                    assertEquals(HttpStatusCode.NotFound, first.read(created.id).status)
                 } finally {
                     held.release()
                 }

@@ -35,8 +35,8 @@ const val MAX_LINEAGE_CHECK_READS = 2
 private const val CHECK_STATEMENT_SECONDS = 5
 
 private const val TOO_MANY_CHECK_READS = "Too many lists of results to check are being read: try again in a moment"
-private const val CHECKS_TOO_SLOW =
-    "Listing the results to check took longer than $CHECK_STATEMENT_SECONDS seconds: choose a classification or a database"
+private const val CHECKS_TOO_SLOW = "A database query of the list of results to check took longer than $CHECK_STATEMENT_SECONDS " +
+    "seconds: a classification or a database with fewer results may be listed"
 
 /**
  * What the list sets for its own transaction before it reads; `LOCAL` ends with the transaction. PostgreSQL can expect a few hundred
@@ -265,9 +265,10 @@ private class Decision(val note: String?, val at: Long, val byName: String)
 /**
  * The list of the results to check across the catalog. It reads by the one rule, so it names the pairs that the lineage read names.
  * At most [MAX_LINEAGE_CHECK_READS] are read at once (`429`), and each statement has [CHECK_STATEMENT_SECONDS] seconds: past that
- * the answer is a `400` that says how to narrow the list.
+ * the answer is a `400` that says a narrower list may be read. [beforeReading] runs in the read's transaction once that is set up,
+ * where a test looks at what it was set up with.
  */
-class LineageCheckService(private val database: R2dbcDatabase) {
+class LineageCheckService(private val database: R2dbcDatabase, private val beforeReading: suspend () -> Unit = {}) {
     private val running = Semaphore(MAX_LINEAGE_CHECK_READS)
 
     suspend fun list(filter: LineageCheckFilter, paging: PageRequest): LineageCheckPage {
@@ -277,6 +278,7 @@ class LineageCheckService(private val database: R2dbcDatabase) {
                 suspendTransaction(database, readOnly = true) {
                     queryTimeout = CHECK_STATEMENT_SECONDS
                     CHECK_PLAN_SETTINGS.forEach { exec(it) }
+                    beforeReading()
                     read(filter, paging)
                 }
             }
