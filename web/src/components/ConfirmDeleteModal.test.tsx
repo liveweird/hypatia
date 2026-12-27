@@ -27,6 +27,13 @@ const loseTheKeyboard = () =>
   });
 
 describe("ConfirmDeleteModal", () => {
+  test("breaks a long name instead of cutting it off at the edge", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<Harness remove={() => Promise.resolve()} />);
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    expect(await screen.findByText("Delete orders?")).toHaveStyle({ overflowWrap: "anywhere" });
+  });
+
   test("gives the keyboard back to the confirm button after a failure", async () => {
     const user = userEvent.setup();
     let fail: (error: Error) => void = () => {};

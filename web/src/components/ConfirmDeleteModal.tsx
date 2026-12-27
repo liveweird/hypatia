@@ -26,7 +26,7 @@ export default function ConfirmDeleteModal<T>({
   return (
     <Modal opened={opened} onClose={cancelDelete} title={title} centered>
       <Stack gap="md">
-        {target && <Text>{body(target)}</Text>}
+        {target && <Text style={{ overflowWrap: "anywhere" }}>{body(target)}</Text>}
         {mutation.isError && (
           <Alert color="red" variant="light" title={errorTitle}>
             {errorMessage

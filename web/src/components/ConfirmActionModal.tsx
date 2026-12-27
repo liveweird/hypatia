@@ -49,7 +49,7 @@ export default function ConfirmActionModal({
       centered
     >
       <Stack gap="md">
-        <Text>{message}</Text>
+        <Text style={{ overflowWrap: "anywhere" }}>{message}</Text>
         {error && (
           <Alert color="red" variant="light" title={error.title}>
             {error.message}

@@ -54,6 +54,11 @@ function Failing({ repeatable }: { repeatable: boolean }) {
 }
 
 describe("ConfirmActionModal", () => {
+  test("breaks a long name instead of cutting it off at the edge", () => {
+    renderModal({ message: "warehouse.public.a_table_with_a_long_name.and_a_column" });
+    expect(screen.getByText(/^warehouse/)).toHaveStyle({ overflowWrap: "anywhere" });
+  });
+
   test.each([
     ["the confirm button, where it can be tried again", true, "Revoke"],
     ["cancel, where asking again would be answered the same", false, "Cancel"],
