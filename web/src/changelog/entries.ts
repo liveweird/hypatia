@@ -17,6 +17,40 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.25.0",
+    date: "2026-12-27",
+    en: `- **Choose which databases an API key sees.** Give an agent all databases or only the ones you pick. It is told nothing of the others: they are missing from its lists, searches, queries and counts. Of links that lead into them it only learns how many there are.
+- **Choose which databases an API key changes.** That can be everything it sees or only some of it. A key may, for example, read the whole catalog and describe just one database. To record where data comes from, it only needs to be allowed to change the database that receives the data.
+- **Change a key without replacing it.** Under "Integration clients", press "Edit" to change the scope of a key and its databases. The agent keeps its key, and the change applies from its next request.
+
+**Good to know**
+- The keys you have now keep working as before: they see all databases, and what they may do stays the same.
+- A database that a limited key creates by importing a schema is added to its lists by itself.
+- A limited key still sees the whole lists of classifications and owners. If one of them is named after a system the key should not know of, the key can read that name. It also learns that a name is taken if it tries to create a database under the name of a hidden one.
+- Suggestions a key made about a database that you hide from it later still wait for you. Only the key no longer sees them.
+- In a query, compare classifications with a key in quotes, for example 'gdpr' IN c.classifications. Comparing them with another property no longer works, in saved queries either.
+
+**Before you update**
+- Take a backup of the database first, as always. This update changes the database's structure.
+- If you ever go back to 0.24.1, revoke the limited keys first. The older version does not know the limits, so those keys would reach every database again.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Wybierz, które bazy danych widzi klucz API.** Agent może widzieć wszystkie bazy albo tylko wskazane. O pozostałych niczego się nie dowie: nie ma ich na jego listach, w wynikach wyszukiwania i zapytań ani w liczbach. O powiązaniach, które do nich prowadzą, wie tylko tyle, ile ich jest.
+- **Wybierz, które bazy danych zmienia klucz API.** Może to być wszystko, co widzi, albo tylko część. Klucz może na przykład czytać cały katalog, a opisywać tylko jedną bazę. Aby zapisać, skąd pochodzą dane, wystarczy, że może zmieniać bazę, do której one trafiają.
+- **Zmieniaj uprawnienia klucza bez wymiany klucza.** Na stronie „Klienci integracyjni” naciśnij „Edytuj”, aby zmienić zakres klucza i jego bazy. Agent zachowuje swój klucz, a zmiana obowiązuje od następnego żądania.
+
+**Warto wiedzieć**
+- Obecne klucze działają jak dotąd: widzą wszystkie bazy i mogą robić to samo co wcześniej.
+- Baza, którą klucz z ograniczeniami utworzy, importując schemat, sama trafia na jego listy.
+- Klucz z ograniczeniami nadal widzi pełne listy klasyfikacji i właścicieli. Jeśli któraś pozycja nosi nazwę systemu, o którym klucz ma nie wiedzieć, może tę nazwę odczytać. Dowie się też, że nazwa jest zajęta, jeśli spróbuje utworzyć bazę pod nazwą ukrytej.
+- Propozycje klucza dotyczące bazy, którą później przed nim ukryjesz, nadal czekają na decyzję. Tylko klucz już ich nie widzi.
+- W zapytaniu porównuj klasyfikacje z kluczem w cudzysłowie, na przykład 'gdpr' IN c.classifications. Porównanie z inną właściwością już nie działa, także w zapisanych zapytaniach.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja zmienia strukturę bazy danych.
+- Jeśli kiedyś wrócisz do wersji 0.24.1, najpierw unieważnij klucze z ograniczeniami. Starsza wersja nie zna ograniczeń, więc te klucze znów miałyby dostęp do wszystkich baz.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.24.1",
     date: "2026-12-27",
     en: `- **Lineage and Graph open faster in large catalogs.** With hundreds of tables on the screen and very many links between them, opening them could take several seconds. It now takes about half that time or less. In a small catalog you will not notice a difference.
