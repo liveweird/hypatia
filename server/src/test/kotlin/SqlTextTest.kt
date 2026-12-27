@@ -38,7 +38,7 @@ class SqlTextTest {
         assertEquals("TRUE", emptyList<SqlText>().joined(" AND ").toString())
         assertEquals("(a = 1) OR (b = ?)", listOf(SqlText("a = 1"), SqlText("b = ").bind("v")).joined(" OR ").toString())
         assertEquals("CAST(? AS numeric)", SqlText().bindNumber("12.5").toString())
-        assertEquals("ANY(CAST(? AS bigint[]))", SqlText().bindAnyId(listOf(1u, 2u)).toString())
+        assertEquals("ANY(?)", SqlText().bindAnyId(listOf(1u, 2u)).toString())
         assertEquals("ANY(ARRAY(SELECT jsonb_array_elements_text(CAST(? AS jsonb))))", SqlText().bindAnyText(listOf("a")).toString())
     }
 

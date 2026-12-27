@@ -4,6 +4,7 @@ import io.r2dbc.spi.Row
 import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
+import org.jetbrains.exposed.v1.core.ArrayColumnType
 import org.jetbrains.exposed.v1.core.BooleanColumnType
 import org.jetbrains.exposed.v1.core.IColumnType
 import org.jetbrains.exposed.v1.core.LongColumnType
@@ -33,9 +34,11 @@ class SqlText(text: String = "") {
     /** A number literal of the query language: `numeric`, so it compares exactly with any integer column. */
     fun bindNumber(value: String): SqlText = sql("CAST(").bind(value).sql(" AS numeric)")
 
-    /** `ANY(...)` over ids: one parameter whatever their number, so the statement text never depends on it. */
-    fun bindAnyId(ids: Collection<UInt>): SqlText =
-        sql("ANY(CAST(").bind(ids.joinToString(",", "{", "}")).sql(" AS bigint[]))")
+    /**
+     * `ANY(...)` over ids: one parameter whatever their number, so the statement text never depends on it. The parameter is an array
+     * and not a text to cast: PostgreSQL evaluates such a cast again for every row that the condition filters (`persistence.md`).
+     */
+    fun bindAnyId(ids: Collection<UInt>): SqlText = sql("ANY(").bind(ID_ARRAY, ids.map { it.toLong() }).sql(")")
 
     /** `ANY(...)` over strings: one parameter whatever their number. */
     fun bindAnyText(values: Collection<String>): SqlText =
@@ -88,6 +91,8 @@ class SqlText(text: String = "") {
 
     override fun toString(): String = builder.toString()
 }
+
+private val ID_ARRAY = ArrayColumnType<Long, List<Long>>(LongColumnType())
 
 /** Joins conditions with [separator], each in parentheses; `TRUE` when there are none. */
 fun List<SqlText>.joined(separator: String): SqlText {

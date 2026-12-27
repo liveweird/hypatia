@@ -51,8 +51,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Operations
 
-- [next] **Long lists of ids in statements.** `bindAnyId` casts the list for every row it filters: 14.6 s against 0.7 s, measured on one statement
-  with 1,250 ids over 400,000 rows. The paths read avoids it; `LineageService.among` and others may pay the same.
 - [new] **The list of results to check with millions of them.** One classification that reaches 2 million results takes 8 to 12 s to a page and is
   answered `400`.
 - [new] **A web test that fails now and then on a busy machine.** `SuggestionsAddress.test.tsx`, "an asset that the API does not know is left

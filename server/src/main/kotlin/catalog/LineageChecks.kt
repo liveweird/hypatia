@@ -183,8 +183,8 @@ internal fun checksOfResultStatement(columnId: UInt, limit: Int): SqlText {
 internal data class StepCheck(val classificationId: UInt, val fromId: UInt, val toId: UInt)
 
 /**
- * The ids as one array that is read from its text once. In a condition that filters rows, the cast that `bindAnyId` writes is
- * evaluated again for every row (measured: 14.6 s for 1,250 ids over 400,000 rows, 0.7 s read once).
+ * The ids as one array, cast from its text. Use it only where the cast is evaluated once, as in a sub-select: in a condition that
+ * filters rows it is evaluated again for every row (measured: 14.6 s for 1,250 ids over 400,000 rows, 0.7 s read once).
  */
 private fun SqlText.bindArray(ids: List<UInt>): SqlText = sql("CAST(").bind(ids.joinToString(",", "{", "}")).sql(" AS bigint[])")
 
