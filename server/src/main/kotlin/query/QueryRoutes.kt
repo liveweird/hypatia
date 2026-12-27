@@ -1,6 +1,7 @@
 package ch.nokillswit.query
 
 import ch.nokillswit.authz.caller
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.paging.validatedPage
 import io.ktor.resources.Resource
 import io.ktor.server.application.*
@@ -31,7 +32,8 @@ fun Application.configureQueryRoutes() {
         authenticate {
             post<QueryResource> {
                 val request = call.receive<QueryRequest>()
-                call.respond(queries.run(request.query, validatedPage(request.page, request.pageSize), call.caller().userId))
+                val paging = validatedPage(request.page, request.pageSize)
+                call.respond(queries.run(request.query, paging, call.caller().userId, Reach.EVERYTHING))
             }
             post<QueryResource.Check> {
                 val diagnostics = queries.check(call.receive<QueryCheckRequest>().query, call.caller().userId)

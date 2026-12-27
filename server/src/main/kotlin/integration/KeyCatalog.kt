@@ -31,8 +31,8 @@ import io.ktor.server.application.Application
 /**
  * What a tool may ask of the catalog, for one request: one method per need, in the words of the tools. It is a tool's only way to
  * the domain services, which are the same ones behind the REST API, so both obey the same rules. A tool that needs something new
- * adds a method here, so that what its key reaches ([McpToolContext.reach]) has one place to be judged. The lists of databases and
- * assets, the paths and the links of one asset keep to it; what else does is in `integration-api.md` "What a key reaches".
+ * adds a method here, so that what its key reaches ([McpToolContext.reach]) has one place to be judged: which tool keeps to it
+ * how is in `integration-api.md` "What a key reaches".
  * Whose key asks, and under which account it writes, comes from the request, never from a tool's arguments.
  */
 internal class KeyCatalog private constructor(
@@ -129,7 +129,7 @@ internal class KeyCatalog private constructor(
 
     suspend fun duplicateCandidates(search: String?, paging: PageRequest) = services.duplicates.list(search, null, paging, reach)
 
-    suspend fun runQuery(text: String, paging: PageRequest): AssetPage = services.queries.run(text, paging, principal.accountId())
+    suspend fun runQuery(text: String, paging: PageRequest): AssetPage = services.queries.run(text, paging, principal.accountId(), reach)
 
     /** Without the keys of the owners: an agent has `list_owners` for those. */
     suspend fun queryVocabulary() = services.queries.vocabulary(withOwnerKeys = false)

@@ -299,7 +299,8 @@ private val QUERY_SYNTAX = listOf(
     "Conditions: = <> < <= > >=, AND OR NOT, IN ['a', 'b'], CONTAINS, STARTS WITH, ENDS WITH, IS NULL, IS NOT NULL.",
     "=~ 'regex' matches the whole text; start it with (?i) to ignore case. Other comparisons are case-sensitive, except on " +
         "toadieSameAs and toadieUsedBy, which ignore case in every comparison.",
-    "'key' IN v.classifications asks for one classification; v.classifications STARTS WITH 'gdpr' for any that fits.",
+    "'key' IN v.classifications asks for one classification; v.classifications STARTS WITH 'gdpr' for any that fits. " +
+        "Compare them with a key in quotes, never with another property.",
     "'service checkout' IN v.toadieUsedBy asks for one entity of Toadie (blueprint, one space, identifier) said to use the asset " +
         "or what holds it; v.toadieSameAs holds those it is said to be the same as. " +
         "Compare them with a text in quotes, never with another property. Read only: no tool adds or removes one.",

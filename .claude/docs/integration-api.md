@@ -82,6 +82,8 @@ application reaches everything.
 **What keeps to what a key sees**:
 - `list_databases`: only those databases, in `items` and `total`.
 - `search_assets`: only their assets, in `items` and `total`.
+- `run_query`: it answers as if the other databases did not exist, in every node, `EXISTS`, chain, link, total and page
+  ([query-language.md](query-language.md) "A key that does not see a database").
 - **Every path a tool is given** (`get_asset`, `within` of `search_assets` and `list_suggestions`, `annotate_assets`, `add_links`): a
   path into a database the key does not see is `NOT_FOUND` with the very message of a path that leads nowhere, however it is spelled, so
   the answer does not tell the two apart, and both cost the same two lookups, so its time tells next to nothing. The audit trail does: `integration.limit_denied` ([observability.md](observability.md)).
@@ -110,12 +112,12 @@ application reaches everything.
   hidden (`NOT_FOUND`), one that may not be changed (`FORBIDDEN`), the values (`BAD_REQUEST`), the state (`CONFLICT`).
 
 **What time may still tell**: how long `search_assets` or `list_duplicate_candidates` takes may vary with what a database the key
-does not see holds, for their words (`q`) may be matched against every name before the reach filters what was found.
+does not see holds, for their words (`q`) may be matched against every name before the reach filters what was found; what the time of
+`run_query` may tell: [query-language.md](query-language.md) "A key that does not see a database".
 
-**What does not keep to it yet**, so a key with chosen databases still learns of the others there: `run_query`; `remove_link`,
-which takes a link id; and `import_schema`, which finds no database it does not see but does not add one it creates to the key's
-lists. What a key may **change** is not judged yet by `add_links`, `remove_link` and `import_schema`: through them it writes to
-whatever it sees.
+**What does not keep to it yet**, so a key with chosen databases still learns of the others there: `remove_link`, which takes a link
+id; and `import_schema`, which finds no database it does not see but does not add one it creates to the key's lists. What a key may
+**change** is not judged yet by `add_links`, `remove_link` and `import_schema`: through them it writes to whatever it sees.
 
 `McpReachTest` calls every limited tool with a key that does not see a database whose texts all carry a marker, and no answer may hold
 it; its `NOT_YET_LIMITED` names the tools still open, and with its cases it must name every tool of `tools/list`.

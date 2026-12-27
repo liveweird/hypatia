@@ -360,7 +360,7 @@ internal class QueryBinder(private val classificationKeys: List<String>, private
                 report(QueryCode.TYPE_MISMATCH, expr.left.span, "IN looks for one text or number")
             list == null -> {
                 checkMember(expr.left, left, right.property)
-                if (right.property?.toadie != null) checkWrittenOut(expr.left)
+                if (right.property?.lookedUp == true) checkWrittenOut(expr.left)
             }
             else -> list.forEach { item ->
                 val type = typeOf(item)
@@ -390,21 +390,26 @@ internal class QueryBinder(private val classificationKeys: List<String>, private
                     operand === expr.left && operand is Operand.Property && typed.type == PropertyType.LIST
             }
             .forEach { (operand, typed) -> reportTypes(operand.span, PropertyType.STRING, typed.type) }
-        if (left.property?.toadie != null && expr.op != StringOperator.MATCHES) checkWrittenOut(expr.right)
+        if (left.property?.lookedUp == true && expr.op != StringOperator.MATCHES) checkWrittenOut(expr.right)
         if (expr.op == StringOperator.MATCHES && expr.right !is Operand.Value) {
             report(QueryCode.TYPE_MISMATCH, expr.right.span, "=~ needs its pattern written out, in quotes")
         }
     }
 
+    /** A list whose items are rows of their own, looked up among all who carry them: classifications and references to Toadie. */
+    private val QueryProperty.lookedUp: Boolean get() = type == PropertyType.LIST && items == null
+
     /**
-     * Against the references to Toadie only a text written out is compared: an item is `blueprint identifier`, so no other property
-     * could equal or contain it, and a property on the other side would be read once for every asset (`toadie` lists are hashed once).
+     * Against a list that is [lookedUp] only a text written out is compared. Its carriers are then read once for the whole query. A
+     * property on the other side would have them all read again for every row, those of hidden databases too, so that the time told how
+     * many there are. Nor would it be of use: an item of Toadie is `blueprint identifier`, which no property equals or contains.
      */
     private fun checkWrittenOut(other: Operand) {
         if (other is Operand.Property) {
             report(
                 QueryCode.TYPE_MISMATCH, other.span,
-                "A reference to Toadie is compared with a text written out in quotes ('blueprint identifier'), not with a property",
+                "Classifications and references to Toadie are compared with a key written out in quotes " +
+                    "('key', or 'blueprint identifier' for Toadie), not with a property",
             )
         }
     }

@@ -34,17 +34,20 @@ comparison = operand (= <> < <= > >= =~ CONTAINS "STARTS WITH" "ENDS WITH" IN) o
   editor's completion and the query builder (up to 500, as the owners are); `describe_query_language` leaves them out.
 - `classifications` holds the effective keys, `ownClassifications` the asset's own, `allowedValues` what an enumeration
   allows (of a long one, only the part that is kept). On a list, `'x' IN list` asks for one, a text operator
-  asks whether any item fits, and `IS NULL` whether it is empty.
+  asks whether any item fits, and `IS NULL` whether it is empty. **Both lists of classifications, like the two of Toadie below, are
+  compared with a text written out in quotes only**, never with another property (`c.name IN c.classifications` and
+  `c.classifications CONTAINS c.name` are a `TYPE_MISMATCH`): their carriers are looked up once for a query, and against a property
+  they would be looked up again for every row (`checkWrittenOut`).
 - `toadieSameAs` and `toadieUsedBy` hold the references to Toadie in effect (the asset's own and those of its table, schema and database,
   as the card on its page shows them: [catalog-model.md](catalog-model.md) "References to Toadie"). An item is `blueprint`, one space and
   `identifier`, as in `'service checkout' IN t.toadieUsedBy`: an entity is two values, an identifier may hold a slash, and neither value can
   hold a space, so no other joining text is unambiguous. **Every comparison of these two lists ignores case**, as the catalog compares a
   reference, but by two folds: `IN`, `CONTAINS`, `STARTS WITH` and `ENDS WITH` through `LOWER` in PostgreSQL on both sides (never a fold in
   Kotlin), and `=~` (which needs no `(?i)`) through the regular expression engine's own, the operator `~*`. They differ for a few letters
-  (a capital `İ`, a final `ς`), so a pattern may match what `IN` does not and the other way round. They are compared with a text written
-  out in quotes (or a list of them), never with another property (`c.name IN c.toadieUsedBy` is a `TYPE_MISMATCH`): an item is
-  `blueprint identifier`, so no property equals or contains it. The rest behaves as the lists of classifications: `IS NULL` is empty, a text operator asks whether any item fits, and the
-  items are open (no `UNKNOWN_VALUE`). An agent may use them in `run_query`; the answer is assets, never the references.
+  (a capital `İ`, a final `ς`), so a pattern may match what `IN` does not and the other way round. As the classifications, they are
+  compared with a written-out text only (besides, an item is `blueprint identifier`, so no property could equal or contain it). The rest
+  behaves as the lists of classifications too: `IS NULL` is empty, a text operator asks whether any item fits, and the items are open
+  (no `UNKNOWN_VALUE`). An agent may use them in `run_query`; the answer is assets, never the references.
 - Text comparison is exact (except on the two lists above). `=~` matches the whole text with a PostgreSQL regular expression; a leading `(?i)` ignores case.
 - **Table-level links**: between two tables, `REFERENCES`, `DERIVED_FROM` and `DUPLICATES` mean the table's own link or any of its
   columns'. With a table at one end and a column at the other, the table stands for its own columns: `(t:Table)-[:REFERENCES]->(c:Column)`
@@ -71,6 +74,31 @@ Limits: 2,000 characters, 32 node patterns, 32 variables, conditions nested 64 d
 
 Two patterns must be connected, by a shared variable or by an equality between their properties in `WHERE`. Otherwise every match of one
 would pair with every match of the other.
+
+## A key that does not see a database
+
+An integration key may see only chosen databases ([integration-api.md](integration-api.md) "What a key reaches"); `run_query` then
+answers it **as if the others did not exist** (`QuerySql.kt`; people, the graph and saved queries are not limited, and their statements
+have the same text as without any of this):
+
+- **Every node**, named or not, inside an `EXISTS` or not, has to be in a database the key sees. `HAS` compares two such nodes, and a
+  single link joins two of them, so a link into another database is no link, between columns and between tables alike.
+- **A chain** goes on only to assets the key sees: nothing is reached through a hidden one.
+- **Every text operator** (`=~`, `CONTAINS`, `STARTS WITH`, `ENDS WITH`), and every condition on `allowedValues`, is asked only of rows
+  the key sees, inside a `CASE` (`askedOfSeen`). PostgreSQL would otherwise ask a condition that it takes for cheap before it looked at
+  the row's database, and the planner would try a pattern on its statistics of the column: the time of a regular expression that
+  backtracks would tell what a hidden name holds, and the cast of a damaged list of values would fail the query. The same is done where
+  a list is looked through beyond the rows asked about: each reference to Toadie says itself whether it is of a seen asset, and a pattern
+  over classification keys is matched once a key in the registry alone, not once for every asset that carries it.
+- `=`, `<>`, ranges, `IN` and `IS NULL` of a plain value stay bare, so that indexes and hash joins still serve them: they cannot fail
+  and take next to the same time whatever a row holds.
+- Totals and pages are of what is left. **Diagnostics** name nothing of a database: labels, properties and their fixed values are the
+  language's, and classification and owner keys are the registries', which every key reads whole.
+
+What stays is time, and with it `TIMEOUT`, which is an error: a query can take longer the more a hidden database holds. With a
+classification key or a reference written out, all its carriers are read, so the time may grow with how many hidden assets carry it;
+and an exact value that somebody guesses may cost a little more the more often it occurs there, since the indexes and the planner's
+statistics are over the whole catalog. No answer and no total depends on a hidden database.
 
 ## Diagnostics
 

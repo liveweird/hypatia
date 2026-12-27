@@ -309,6 +309,19 @@ class McpReachTest {
         "withdraw_suggestions" to { agent, b ->
             listOf(agent.answer("withdraw_suggestions", mcpArgs("ids" to b.waitingOf(agent).map { it.id.toInt() })))
         },
+        "run_query" to { agent, b -> queries(b).map { agent.answer("run_query", mcpArgs("query" to it, "pageSize" to 100)) } },
+    )
+
+    private fun queries(b: Boundary): List<String> = listOf(
+        "MATCH (d:Database) RETURN d",
+        "MATCH (c:Column) RETURN c",
+        "MATCH (t:Table) WHERE t.name =~ '.*' RETURN t",
+        "MATCH (a:Column)-[:REFERENCES|DERIVED_FROM|DUPLICATES]-(c:Column) RETURN a, c",
+        "MATCH (a:Table)-[:REFERENCES|DERIVED_FROM|DUPLICATES*]-(c:Table) RETURN a, c",
+        "MATCH (a:Column)-[:DERIVED_FROM*]-(c:Column) RETURN a, c",
+        "MATCH (c:Column) WHERE '${b.classification}' IN c.classifications RETURN c",
+        "MATCH (t:Table) WHERE t.owner = '${b.owner}' RETURN t",
+        "MATCH (c:Column) WHERE c.database CONTAINS '${b.canary}' RETURN c",
     )
 
     private fun searches(b: Boundary): List<JsonObject> = listOf(AssetKind.SCHEMA, AssetKind.TABLE, AssetKind.COLUMN).flatMap { kind ->
@@ -686,7 +699,6 @@ class McpReachTest {
 
         /** These still answer from, or write to, the whole catalog; each step that limits one takes it from here. */
         val NOT_YET_LIMITED = setOf(
-            "run_query",
             "add_links",
             "remove_link",
             "import_schema",

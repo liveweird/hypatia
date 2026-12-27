@@ -337,10 +337,10 @@ class ToadieReferenceFilterTest {
         val reason = admin.refusedQuery("MATCH (c:Column) WHERE c.name IN c.toadieUsedBy RETURN c").diagnostics.single()
         assertContains(reason.message, "written out in quotes")
         assertEquals(listOf(1, 24, 1, 30), listOf(reason.line, reason.column, reason.endLine, reason.endColumn), "at the property")
-        // Literals, and lists of them, stay; so do the lists of classifications and the owners, with a property.
+        // Literals, and lists of them, stay.
         for (condition in listOf(
             "'a b' IN c.toadieUsedBy", "c.toadieUsedBy STARTS WITH 'a'", "c.toadieSameAs ENDS WITH 'b'", "c.toadieSameAs CONTAINS 'a'",
-            "c.toadieUsedBy =~ 'a .*'", "NOT 'a b' IN c.toadieSameAs", "c.name IN ['a b']", "c.classifications STARTS WITH c.name",
+            "c.toadieUsedBy =~ 'a .*'", "NOT 'a b' IN c.toadieSameAs", "c.name IN ['a b']",
         )) {
             assertTrue(admin.checkQuery("MATCH (c:Column) WHERE $condition RETURN c").valid, condition)
         }

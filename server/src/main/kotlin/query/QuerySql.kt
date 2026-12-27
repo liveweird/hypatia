@@ -4,6 +4,7 @@ import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.ASSET_WITH_PARENTS
 import ch.nokillswit.catalog.BY_PATH
 import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.classified
 import ch.nokillswit.catalog.inSoundDatabase
 import ch.nokillswit.catalog.linkEndsSound
@@ -19,34 +20,44 @@ import kotlinx.serialization.json.JsonPrimitive
  * row of `asset_links`, a variable-length link a bounded recursive walk and containment a comparison of the ids a row already
  * carries. All of them stand in one flat FROM list, so PostgreSQL picks the join order whatever order the query was written in. Text
  * from the query is only ever bound; the SQL around it comes from this file and `QueryVocabulary.kt`.
+ *
+ * A reach that hides databases (`catalog/Reach.kt`) answers as a catalog without them would: every node is in a database it sees, a
+ * walk goes on only to assets it sees, and no condition that could be noticed is asked of a row it does not ([askedOfSeen]). For a
+ * reach that sees every database each statement keeps the text it has without one.
  */
 
-/** Selects the distinct ids (`id`) of the assets [query] returns, its LIMIT applied in path order. */
-internal fun idsOf(query: BoundQuery): SqlText {
-    val ids = SqlText("SELECT DISTINCT r.id FROM ").add(query.block.from())
+/** Selects the distinct ids (`id`) of the assets [query] returns to [reach], its LIMIT applied in path order. */
+internal fun idsOf(query: BoundQuery, reach: Reach): SqlText {
+    val ids = SqlText("SELECT DISTINCT r.id FROM ").add(query.block.from(reach))
         .sql(", LATERAL (VALUES ${query.returned.joinToString { "(${it.alias}.id)" }}) r(id) WHERE ")
-        .add(query.block.conditions())
+        .add(query.block.conditions(reach))
     val limit = query.limit ?: return ids
     return SqlText("SELECT a.id FROM $ASSET_WITH_PARENTS WHERE a.id IN (").add(ids).sql(") ORDER BY $BY_PATH LIMIT ").bind(limit.toLong())
 }
 
 /** The FROM list. An `EXISTS` may bring nothing of its own: then a single empty row stands in. */
-private fun BoundBlock.from(): SqlText {
-    val items = nodes.map { SqlText("assets ${it.alias}") } + edges.filter { !it.contains }.map { source(it) }
+private fun BoundBlock.from(reach: Reach): SqlText {
+    val items = nodes.map { SqlText("assets ${it.alias}") } + edges.filter { !it.contains }.map { source(it, reach) }
     if (items.isEmpty()) return SqlText("(SELECT 1) nothing")
     return items.drop(1).fold(SqlText().add(items.first())) { list, item -> list.sql(", ").add(item) }
 }
 
-private fun BoundBlock.conditions(): SqlText {
-    val parts = nodes.map { it.isActive() } + edges.map { SqlText(joins(it)) } + inline.map {
+private fun BoundBlock.conditions(reach: Reach): SqlText {
+    val parts = nodes.map { it.isActive(reach) } + edges.map { SqlText(joins(it)) } + inline.map {
         SqlText(it.property.sql(it.node.alias)).sql(" = ").value(it.literal)
-    } + where.map { condition(it) }
+    } + where.map { condition(it, reach) }
     return parts.joined(" AND ")
 }
 
-/** An asset of a database that is damaged is no node: it is not in the catalog (`catalog/DamagedDatabases.kt`). */
-private fun BoundNode.isActive() =
-    SqlText("$alias.state = 'ACTIVE' AND ${inSoundDatabase(alias)} AND $alias.kind IN (${kinds.joinToString { "'$it'" }})")
+/**
+ * An asset of a database that is damaged is no node: it is not in the catalog (`catalog/DamagedDatabases.kt`). Nor, for [reach], is one
+ * of a database it does not see. Every node of a query comes through here, named or not, inside an `EXISTS` or not.
+ */
+private fun BoundNode.isActive(reach: Reach): SqlText {
+    val active = SqlText("$alias.state = 'ACTIVE' AND ${inSoundDatabase(alias)} AND $alias.kind IN (${kinds.joinToString { "'$it'" }})")
+    reach.seen("$alias.database_id")?.let { active.sql(" AND ").add(it) }
+    return active
+}
 
 // --- Relationships -----------------------------------------------------------------------------------------------------------------
 
@@ -59,7 +70,7 @@ private fun BoundBlock.weightOf(node: BoundNode): Int {
     return 2 * inline.count { it.node === node } + operands.count { it is Operand.Property && scope[it.variable] === node }
 }
 
-private fun BoundBlock.source(edge: BoundEdge): SqlText {
+private fun BoundBlock.source(edge: BoundEdge, reach: Reach): SqlText {
     val direction = edge.pattern.direction
     if (edge.pattern.range == null) return SqlText("(${edge.links(direction)}) ${edge.alias}")
     val reversed = startsAtRight(edge)
@@ -71,9 +82,11 @@ private fun BoundBlock.source(edge: BoundEdge): SqlText {
     val step = if (end == "id") "SELECT s.next, w.depth + 1 FROM walk w, LATERAL (${edge.steps(directed)}) s"
     else "SELECT s.to_$end, w.depth + 1 FROM walk w JOIN (${edge.links(directed)}) s ON s.from_$end = w.id"
     // (asset, depth) pairs are distinct, so a cycle costs at most one round per step and never loops.
-    val walk = "WITH RECURSIVE walk(id, depth) AS (SELECT ${start.alias}.id, 0 UNION $step WHERE w.depth < ${edge.hops.last}) " +
-        "SELECT DISTINCT walk.id FROM walk WHERE walk.depth >= ${edge.hops.first}"
-    return SqlText("LATERAL ($walk) ${edge.alias}(id)")
+    val walk = SqlText("LATERAL (WITH RECURSIVE walk(id, depth) AS (SELECT ${start.alias}.id, 0 UNION $step WHERE ")
+    // The walk starts at a node, which is seen, and goes on only to assets that are: no path runs through a hidden one.
+    reach.seenAsset(if (end == "id") "s.next" else "s.to_$end")?.let { walk.add(it).sql(" AND ") }
+    return walk.sql("w.depth < ${edge.hops.last}) SELECT DISTINCT walk.id FROM walk WHERE walk.depth >= ${edge.hops.first}) ")
+        .sql("${edge.alias}(id)")
 }
 
 private fun EdgeDirection.reversed() = when (this) {
@@ -150,19 +163,46 @@ private fun BoundEdge.containment(): String {
 
 // --- Conditions --------------------------------------------------------------------------------------------------------------------
 
-private fun BoundBlock.condition(expr: Expr): SqlText = when (expr) {
-    is Expr.And -> listOf(condition(expr.left), condition(expr.right)).joined(" AND ")
-    is Expr.Or -> listOf(condition(expr.left), condition(expr.right)).joined(" OR ")
-    is Expr.Not -> SqlText("NOT (").add(condition(expr.operand)).sql(")")
+private fun BoundBlock.condition(expr: Expr, reach: Reach): SqlText = when (expr) {
+    is Expr.And -> listOf(condition(expr.left, reach), condition(expr.right, reach)).joined(" AND ")
+    is Expr.Or -> listOf(condition(expr.left, reach), condition(expr.right, reach)).joined(" OR ")
+    is Expr.Not -> SqlText("NOT (").add(condition(expr.operand, reach)).sql(")")
     is Expr.Compare -> operand(expr.left).sql(" ${expr.op.sql} ").add(operand(expr.right))
-    is Expr.In -> membership(expr)
-    is Expr.StringOp -> stringCondition(expr)
-    is Expr.IsNull -> nullCondition(expr)
+    is Expr.In -> askedOfSeen(expr, membership(expr), reach)
+    is Expr.StringOp -> askedOfSeen(expr, stringCondition(expr, reach), reach)
+    is Expr.IsNull -> askedOfSeen(expr, nullCondition(expr), reach)
     is Expr.Truthy -> operand(expr.operand)
     is Expr.Exists -> exists.getValue(expr).let { block ->
-        SqlText("EXISTS (SELECT 1 FROM ").add(block.from()).sql(" WHERE ").add(block.conditions()).sql(")")
+        SqlText("EXISTS (SELECT 1 FROM ").add(block.from(reach)).sql(" WHERE ").add(block.conditions(reach)).sql(")")
     }
 }
+
+/**
+ * [condition] (what [expr] compiled to), for a reach that hides databases asked only of rows it sees, when asking it of a hidden one
+ * could be noticed. PostgreSQL orders the conditions on a row by what it takes them to cost, and would ask a regular expression, which
+ * it takes for cheap, before it looked at the row's database: the time a pattern that backtracks takes would then tell what a hidden
+ * name holds. CASE fixes the order, and keeps the planner from trying the pattern on its statistics of the column.
+ *
+ * Asked this way: every text operator, whose time depends on the text it reads, and whatever reads a list of values, whose stored
+ * JSON is cast and could fail on a hidden row. Equality, ranges, `IN` and `IS NULL` of a plain value cannot fail and tell next to
+ * nothing by their time; they stay bare, so that indexes and hash joins still serve them.
+ */
+private fun BoundBlock.askedOfSeen(expr: Expr, condition: SqlText, reach: Reach): SqlText {
+    if (reach.seesEverything) return condition
+    val read = expr.operands().filterIsInstance<Operand.Property>()
+    if (expr !is Expr.StringOp && read.none { propertyOf(it).second.items != null }) return condition
+    val seen = read.map { scope.getValue(it.variable) }.distinct().mapNotNull { seenRow(it, reach) }
+    return if (seen.isEmpty()) condition else onlyWhen(seen.joined(" AND "), condition)
+}
+
+/** The row [bound] stands for is one that is seen; a link's is when it joins its two nodes and both of them are. */
+private fun BoundBlock.seenRow(bound: Bound, reach: Reach): SqlText? = when (bound) {
+    is BoundNode -> reach.seen("${bound.alias}.database_id")
+    is BoundEdge -> listOfNotNull(seenRow(bound.left, reach), seenRow(bound.right, reach), SqlText(joins(bound))).joined(" AND ")
+}
+
+/** [then] is not asked of a row unless [seen] holds; NULL for one it does not, which no result has anyway. */
+private fun onlyWhen(seen: SqlText, then: SqlText) = SqlText("CASE WHEN ").add(seen).sql(" THEN ").add(then).sql(" END")
 
 private fun BoundBlock.propertyOf(operand: Operand.Property): Pair<String, QueryProperty> {
     val bound = scope.getValue(operand.variable)
@@ -226,12 +266,37 @@ private fun BoundBlock.nullCondition(expr: Expr.IsNull): SqlText {
     return operand(operand).sql(if (expr.negated) " IS NOT NULL" else " IS NULL")
 }
 
-private fun BoundBlock.stringCondition(expr: Expr.StringOp): SqlText {
+private fun BoundBlock.stringCondition(expr: Expr.StringOp, reach: Reach): SqlText {
     val left = expr.left
     if (left is Operand.Property && propertyOf(left).second.type == PropertyType.LIST) {
-        return anyItem(left) { item, folded -> matches(item, expr, folded) }
+        return anyItemText(left, expr, reach)
     }
     return matches(operand(left), expr, folded = false)
+}
+
+/**
+ * A text operator over the items of [list]. Two of the lists are looked through beyond the rows the query asks about, so that a reach
+ * that hides databases has to be heeded inside: every reference to Toadie is read, whosever it is, and a classification's key once for
+ * every asset that carries it.
+ */
+private fun BoundBlock.anyItemText(list: Operand.Property, expr: Expr.StringOp, reach: Reach): SqlText {
+    val property = propertyOf(list).second
+    fun plain() = anyItem(list) { item, folded -> matches(item, expr, folded) }
+    return when {
+        reach.seesEverything || property.items != null -> plain()
+        property.toadie != null -> anyItem(list) { item, folded ->
+            val match = matches(item, expr, folded)
+            reach.seenAsset("x.asset_id")?.let { onlyWhen(it, match) } ?: match
+        }
+        // The keys are the registry's, which everybody reads. A pattern is matched once a key, in the registry alone, so that one that
+        // backtracks does not cost its time over again for each hidden asset that carries the key. All carriers are still read, here as
+        // by `IN` and the other operators: how long that takes grows with how many hidden assets carry a key that was written out.
+        expr.op == StringOperator.MATCHES -> anyItem(list) { _, _ ->
+            SqlText("c.id = ANY(ARRAY(SELECT y.id FROM classifications y WHERE ")
+                .add(matches(SqlText("y.key"), expr, folded = false)).sql("))")
+        }
+        else -> plain()
+    }
 }
 
 private fun BoundBlock.matches(text: SqlText, expr: Expr.StringOp, folded: Boolean): SqlText {

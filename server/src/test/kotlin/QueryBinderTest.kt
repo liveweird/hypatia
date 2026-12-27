@@ -360,12 +360,38 @@ class QueryBinderTest {
             assertEquals(listOf(QueryCode.TYPE_MISMATCH.name), codes("MATCH (c:Column) WHERE $condition RETURN c"), condition)
         }
         for (condition in listOf("c.name IN ['a', 'b']", "c.byteLength IN [1, 2.5]", "c.name IN []", "'gdpr-personal' IN c.classifications",
-            "c.name IN c.classifications", "'internal' IN c.ownClassifications")) {
+            "c.name IN c.allowedValues", "'internal' IN c.ownClassifications")) {
             bound("MATCH (c:Column) WHERE $condition RETURN c")
         }
         val text = "MATCH (c:Column) WHERE c.name IN 'x' RETURN c"
         assertEquals(placeOf(text, "'x'"), single(text).place())
         assertEquals("IN needs a list on its right: ['a', 'b'] or a list property", single(text).message)
+    }
+
+    @Test
+    fun `classifications and references to Toadie are compared with a text written out, never with a property`() {
+        val message = "Classifications and references to Toadie are compared with a key written out in quotes " +
+            "('key', or 'blueprint identifier' for Toadie), not with a property"
+        for (list in listOf("classifications", "ownClassifications", "toadieSameAs", "toadieUsedBy")) {
+            // The list's own asset, another node's property and a link's: whatever is read once a row.
+            for (other in listOf("c.name", "d.description", "r.note")) {
+                val operators = listOf("CONTAINS", "STARTS WITH", "ENDS WITH")
+                for (comparison in listOf("$other IN c.$list") + operators.map { "c.$list $it $other" }) {
+                    val text = "MATCH (c:Column)-[r:REFERENCES]->(d:Column) WHERE $comparison RETURN c"
+                    val found = single(text)
+                    assertEquals(QueryCode.TYPE_MISMATCH.name, found.code, comparison)
+                    assertEquals(message, found.message, comparison)
+                    assertEquals(placeOf(text, other), found.place(), comparison)
+                }
+            }
+            // A pattern was always written out, and says so in its own words.
+            assertEquals(listOf(QueryCode.TYPE_MISMATCH.name), codes("MATCH (c:Column) WHERE c.$list =~ c.name RETURN c"), list)
+            for (comparison in listOf("c.$list CONTAINS 'gdpr'", "c.$list STARTS WITH 'gdpr'", "c.$list =~ 'g.*'")) {
+                bound("MATCH (c:Column) WHERE $comparison RETURN c")
+            }
+        }
+        // The values of an enumeration stand in the asset's own row, so they take a property as before.
+        bound("MATCH (c:Column) WHERE c.name IN c.allowedValues OR c.allowedValues CONTAINS c.name RETURN c")
     }
 
     @Test

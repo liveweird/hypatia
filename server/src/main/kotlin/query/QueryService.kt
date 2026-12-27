@@ -3,6 +3,7 @@ package ch.nokillswit.query
 import ch.nokillswit.catalog.ASSET_WITH_PARENTS
 import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.BY_PATH
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.assets
 import ch.nokillswit.catalog.page
 import ch.nokillswit.infra.db.SqlText
@@ -51,12 +52,12 @@ class QueryService(private val database: R2dbcDatabase) {
         e.diagnostics
     }
 
-    /** One page of the assets the query returns, by path. */
-    suspend fun run(text: String, paging: PageRequest, userId: UInt): AssetPage = evaluate(text, userId) { query ->
+    /** One page of the assets the query returns to [reach], by path: the total and the pages are of those alone. */
+    suspend fun run(text: String, paging: PageRequest, userId: UInt, reach: Reach): AssetPage = evaluate(text, userId) { query ->
         val limit = "SELECT c.total, p.id FROM (SELECT count(*) AS total FROM found) c LEFT JOIN (" +
             "SELECT a.id, row_number() OVER (ORDER BY $BY_PATH) AS place FROM $ASSET_WITH_PARENTS " +
             "WHERE a.id IN (SELECT f.id FROM found f) ORDER BY place"
-        val rows = SqlText("WITH found AS MATERIALIZED (").add(idsOf(query)).sql(") $limit").page(paging)
+        val rows = SqlText("WITH found AS MATERIALIZED (").add(idsOf(query, reach)).sql(") $limit").page(paging)
             .sql(") p ON TRUE ORDER BY p.place").rows { it.int("total") to it.idOrNull("id") }
         paging.toPage(assets(rows.mapNotNull { it.second }), rows.first().first.toLong())
     }
