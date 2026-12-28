@@ -3,20 +3,34 @@ import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import { Link, Route, Routes } from "react-router-dom";
 import ToadieEntity from "./ToadieEntity";
-import { asset, inheritedOwner, ownerRef, page, toadieMatch } from "../test/assetFixtures";
+import { asset, inheritedOwner, ownerRef, page, toadieMatch, toadieMatchPage, toadieSettings } from "../test/assetFixtures";
 import { classificationRef } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
+import { formatDateTime } from "../utils/relativeTime";
 
 afterEach(() => vi.unstubAllGlobals());
 
 const ADDRESS = "https://toadie.example.test";
 
-function setup({ address = ADDRESS as string | null, matches = [] as ReturnType<typeof toadieMatch>[], extra = [] as MockRoute[] } = {}) {
+function setup({
+  address = ADDRESS as string | null,
+  matches = [] as ReturnType<typeof toadieMatch>[],
+  extra = [] as MockRoute[],
+  entity = {} as Parameters<typeof toadieMatchPage>[1],
+} = {}) {
   const fetchMock = mockFetch([
     ...extra,
-    { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: address } } },
-    { match: "/api/v1/toadie-references", respond: () => jsonResponse(200, page(matches)) },
+    { match: "/api/v1/toadie", respond: { status: 200, body: toadieSettings(address) } },
+    // As the server does: the entity is that of the names asked for.
+    {
+      match: "/api/v1/toadie-references",
+      respond: (url) => {
+        const asked = new URL(url, "http://x").searchParams;
+        const names = { blueprint: asked.get("blueprint") ?? "", identifier: asked.get("identifier") ?? "" };
+        return jsonResponse(200, toadieMatchPage(matches, { ...names, ...entity }));
+      },
+    },
     { match: "/api/v1/assets", respond: () => jsonResponse(200, page([asset({ id: 30, name: "orders", path: "billing.public.orders" })])) },
   ]);
   vi.stubGlobal("fetch", fetchMock);
@@ -42,6 +56,15 @@ describe("The page that Toadie opens", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "resource / orders-db in Hypatia" })).toBeInTheDocument();
     expect(await screen.findByText("Nothing is linked to resource / orders-db yet.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("closes with the state of reading Toadie, from one request, also where the deployment gives no address", async () => {
+    const fetchMock = setup({
+      extra: [{ match: "/api/v1/toadie", respond: { status: 200, body: toadieSettings(null, { enabled: true }) } }],
+    });
+    renderEntity();
+    expect(await screen.findByText("Nothing has been read from Toadie yet.")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === "/api/v1/toadie")).toHaveLength(1);
   });
 
   test("asks with the two keys as separate query values, and an encoded slash is decoded once, never twice", async () => {
@@ -101,7 +124,11 @@ describe("The page that Toadie opens", () => {
       extra: [
         {
           match: "/api/v1/toadie-references",
-          respond: () => jsonResponse(200, { items: [toadieMatch({ id: 1 })], page: 1, pageSize: 25, total: 60 }),
+          respond: (url) => {
+            const asked = new URL(url, "http://x").searchParams;
+            const names = { blueprint: asked.get("blueprint") ?? "", identifier: asked.get("identifier") ?? "" };
+            return jsonResponse(200, { ...toadieMatchPage([toadieMatch({ id: 1 })], names), pageSize: 25, total: 60 });
+          },
         },
       ],
     });
@@ -130,8 +157,8 @@ describe("The page that Toadie opens", () => {
           match: "/api/v1/toadie-references",
           respond: (url) =>
             new URL(String(url), "http://x").searchParams.get("page") === "3"
-              ? jsonResponse(200, { items: [], page: 3, pageSize: 25, total: 30 })
-              : jsonResponse(200, { items: [toadieMatch({ id: 1 })], page: 1, pageSize: 25, total: 60 }),
+              ? jsonResponse(200, { ...toadieMatchPage([]), page: 3, pageSize: 25, total: 30 })
+              : jsonResponse(200, { ...toadieMatchPage([toadieMatch({ id: 1 })]), pageSize: 25, total: 60 }),
         },
       ],
     });
@@ -185,7 +212,7 @@ describe("The page that Toadie opens", () => {
     vi.stubGlobal(
       "fetch",
       mockFetch([
-        { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: ADDRESS } } },
+        { match: "/api/v1/toadie", respond: { status: 200, body: toadieSettings(ADDRESS) } },
         { match: "/api/v1/toadie-references", respond: { status: 500, body: {} } },
       ]),
     );
@@ -208,7 +235,7 @@ describe("The page that Toadie opens", () => {
             return jsonResponse(201, { id: 9 });
           },
         },
-        { match: "/api/v1/toadie-references", respond: () => jsonResponse(200, page(saved ? [created] : [])) },
+        { match: "/api/v1/toadie-references", respond: () => jsonResponse(200, toadieMatchPage(saved ? [created] : [])) },
       ],
     });
     renderEntity();
@@ -268,5 +295,76 @@ describe("The page that Toadie opens", () => {
     await user.click(await screen.findByRole("option", { name: "billing.public.orders" }));
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await within(dialog).findByText("This asset already says this, or it already has 50 references of its own.")).toBeInTheDocument();
+  });
+});
+
+describe("The entity on the page that Toadie opens, where the server reads Toadie", () => {
+  const titled = { title: "Orders database", toadieState: "CURRENT" } as const;
+
+  test.each([
+    ["with something linked", [toadieMatch()]],
+    ["with nothing linked", []],
+  ])("is named after its title, with blueprint and identifier below, %s", async (_name, matches) => {
+    setup({ matches, entity: titled });
+    renderEntity();
+    expect(await screen.findByRole("heading", { level: 2, name: "Orders database in Hypatia" })).toBeInTheDocument();
+    expect(screen.getByText(/^resource \/ orders-db, an entity of Toadie,/)).toBeInTheDocument();
+    expect(screen.queryByText(/No longer in Toadie|Not found in Toadie/)).not.toBeInTheDocument();
+  });
+
+  test("a title that only repeats the identifier is not said twice", async () => {
+    setup({ entity: { title: "Orders-DB", toadieState: "CURRENT" } });
+    renderEntity();
+    await screen.findByText("Nothing is linked to resource / orders-db yet.");
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("resource / orders-db in Hypatia");
+    expect(screen.queryByText(/Orders-DB/)).not.toBeInTheDocument();
+  });
+
+  test("takes the spelling of the copy for the names and for the way to Toadie", async () => {
+    setup({ entity: { blueprint: "Resource", identifier: "Orders-DB", toadieState: "CURRENT" } });
+    renderEntity();
+    expect(await screen.findByRole("heading", { level: 2, name: "Resource / Orders-DB in Hypatia" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open in Toadie" })).toHaveAttribute(
+      "href",
+      "https://toadie.example.test/entities/Resource/Orders-DB",
+    );
+  });
+
+  test("says that it is no longer in Toadie and offers no way there, but still to link it", async () => {
+    const goneSince = Date.UTC(2026, 11, 20, 9, 30);
+    setup({ matches: [toadieMatch()], entity: { ...titled, toadieState: "GONE", goneSince } });
+    renderEntity();
+    expect(await screen.findByText(`No longer in Toadie since ${formatDateTime(goneSince, "en")}`)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Orders database in Hypatia");
+    expect(screen.queryByRole("link", { name: "Open in Toadie" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Link it" })).toBeInTheDocument();
+  });
+
+  test("says that the last reading had no such entity, and keeps the way to Toadie", async () => {
+    setup({ entity: { toadieState: "UNKNOWN" } });
+    renderEntity();
+    expect(await screen.findByText("Not found in Toadie")).toBeInTheDocument();
+    expect(screen.getByText(/The last reading of Toadie has no such entity/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open in Toadie" })).toBeInTheDocument();
+  });
+
+  test("keeps the entity's name while another page of what is linked is read", async () => {
+    let answer: (response: Response) => void = () => {};
+    setup({
+      extra: [
+        {
+          match: "/api/v1/toadie-references",
+          respond: (url) =>
+            new URL(String(url), "http://x").searchParams.get("page") === "2"
+              ? new Promise<Response>((resolve) => (answer = resolve))
+              : jsonResponse(200, { ...toadieMatchPage([toadieMatch({ id: 1 })], titled), pageSize: 25, total: 60 }),
+        },
+      ],
+    });
+    renderEntity();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "2" }));
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Orders database in Hypatia");
+    answer(jsonResponse(200, { ...toadieMatchPage([toadieMatch({ id: 2 })], titled), page: 2, pageSize: 25, total: 60 }));
+    expect(await screen.findByRole("table", { name: "Same as" })).toBeInTheDocument();
   });
 });

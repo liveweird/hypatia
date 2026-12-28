@@ -39,7 +39,7 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /**
  * What people say about an asset and an entity of Toadie: the kinds, the levels they are said on, what they do and do not touch, the
- * limit and the locks. Hypatia never calls Toadie, so nothing here has a Toadie to stand in for.
+ * limit and the locks. A reference asks nothing of Toadie, so nothing here has a Toadie to stand in for (`ToadieRoutesTest` has).
  */
 class ToadieReferenceTest {
     private val same = ToadieReferenceKind.SAME

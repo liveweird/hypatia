@@ -5,7 +5,13 @@ import { useQuery } from "@tanstack/react-query";
 import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useLocation, useParams } from "react-router-dom";
-import { getToadie, listToadieMatches, TOADIE_REFERENCE_KINDS, type ToadieMatch, type ToadieReferenceKind } from "../api/toadie";
+import {
+  listToadieMatches,
+  TOADIE_REFERENCE_KINDS,
+  type ToadieEntityState,
+  type ToadieMatch,
+  type ToadieReferenceKind,
+} from "../api/toadie";
 import AssetName from "../components/AssetName";
 import ClassificationBadges from "../components/ClassificationBadges";
 import DataTable from "../components/DataTable";
@@ -16,9 +22,13 @@ import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
 import TimeAgo from "../components/TimeAgo";
 import ToadieLinkItModal from "../components/ToadieLinkItModal";
+import ToadieReadingStatus from "../components/ToadieReadingStatus";
+import ToadieStateNote from "../components/ToadieStateNote";
 import { useLastPageFallback } from "../hooks/usePagedSort";
+import { useToadieAddress } from "../hooks/useToadieAddress";
 import { assetPlace } from "../utils/assetPlace";
 import { loadErrorMessage } from "../utils/saveError";
+import { toadieTitleText } from "../utils/toadieEntity";
 import { toadieEntityOfPath, toadieEntityUrl } from "../utils/toadieLinks";
 
 const GROUP_LABELS: Record<ToadieReferenceKind, ParseKeys> = { SAME: "assets.toadie.group.SAME", USED_BY: "assets.toadie.group.USED_BY" };
@@ -33,7 +43,8 @@ const PAGE_SIZES = [25, 50, 100] as const;
  * `e2e/tests/toadie-entity.spec.ts`.
  *
  * It shows what is linked to the entity, in two groups, and never redirects, not even for one match: the relation (the same as, or
- * used by) is what the person came to read. Nothing linked is a plain empty state, not an error. An identifier can hold a slash
+ * used by) is what the person came to read. Nothing linked is a plain empty state, not an error. Where the server reads Toadie the
+ * page is named after the entity's title and says when the entity is gone or unknown, also when nothing is linked. An identifier can hold a slash
  * (`%2F`), a plus, a colon or a percent sign, so it is decoded exactly once and goes to the server as a query VALUE, never as a path
  * segment. (React Router's own parameters are already decoded and it decodes `%252F` a second time, which is why the address is read
  * as it was written.)
@@ -54,8 +65,7 @@ function EntityMatches({ blueprint, identifier }: { blueprint: string; identifie
   const [linking, setLinking] = useState(false);
 
   // Without the address of Toadie the page still says what is linked, but cannot link back (the asset page shows nothing then) nor open it.
-  const settings = useQuery({ queryKey: ["toadie"], queryFn: getToadie, staleTime: Infinity });
-  const address = settings.data?.browserUrl ?? null;
+  const address = useToadieAddress() ?? null;
   const matches = useQuery({
     queryKey: ["assets", "toadie", "entity", blueprint, identifier, page, pageSize],
     queryFn: () => listToadieMatches({ blueprint, identifier, page, pageSize }),
@@ -68,26 +78,35 @@ function EntityMatches({ blueprint, identifier }: { blueprint: string; identifie
     (group) => group.rows.length > 0,
   );
   const total = matches.data?.total ?? 0;
+  // Every answer says what the entity is; the last one is kept while another page is read, so that the heading does not change back.
+  const [known, setKnown] = useState<ToadieEntityState>();
+  if (matches.data && matches.data.entity !== known) setKnown(matches.data.entity);
+  // The names as the server's copy of Toadie spells them, or, until it has said, as the address has them.
+  const names = known ?? { blueprint, identifier };
+  const title = known ? toadieTitleText(known) : null;
 
   return (
     <Stack gap="md">
       <PageHeader
-        title={t("assets.toadie.page.title", { blueprint, identifier })}
-        description={t("assets.toadie.page.description", { blueprint })}
+        title={title === null ? t("assets.toadie.page.title", names) : t("assets.toadie.page.titleNamed", { title })}
+        description={t(title === null ? "assets.toadie.page.description" : "assets.toadie.page.descriptionNamed", names)}
         backTo={{ to: "/databases", label: t("assets.toadie.page.back") }}
         actions={
           address ? (
             <>
-              <Button
-                component="a"
-                href={toadieEntityUrl(address, blueprint, identifier)}
-                target="_blank"
-                rel="noopener noreferrer"
-                variant="default"
-                leftSection={<IconExternalLink size={16} />}
-              >
-                {t("assets.toadie.page.open")}
-              </Button>
+              {/* An entity that is no longer in Toadie has no page there to open. */}
+              {known?.toadieState !== "GONE" && (
+                <Button
+                  component="a"
+                  href={toadieEntityUrl(address, names.blueprint, names.identifier)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  variant="default"
+                  leftSection={<IconExternalLink size={16} />}
+                >
+                  {t("assets.toadie.page.open")}
+                </Button>
+              )}
               <Button leftSection={<IconLink size={16} />} onClick={() => setLinking(true)}>
                 {t("assets.toadie.page.linkIt")}
               </Button>
@@ -95,6 +114,7 @@ function EntityMatches({ blueprint, identifier }: { blueprint: string; identifie
           ) : undefined
         }
       />
+      {known && <ToadieStateNote state={known.toadieState} goneSince={known.goneSince} />}
       {matches.isError && (
         <Alert color="red" variant="light" title={t("assets.toadie.page.loadFailed")}>
           {loadErrorMessage(matches.error, t)}
@@ -104,7 +124,7 @@ function EntityMatches({ blueprint, identifier }: { blueprint: string; identifie
       {matches.data && total === 0 && (
         <EmptyState
           icon={IconPlugConnectedX}
-          label={t("assets.toadie.page.empty", { blueprint, identifier })}
+          label={t("assets.toadie.page.empty", names)}
           hint={address ? t("assets.toadie.page.emptyHint") : undefined}
         />
       )}
@@ -146,6 +166,7 @@ function EntityMatches({ blueprint, identifier }: { blueprint: string; identifie
           pageSizes={PAGE_SIZES}
         />
       )}
+      <ToadieReadingStatus variant="footer" />
       {address && <ToadieLinkItModal blueprint={blueprint} identifier={identifier} opened={linking} onClose={() => setLinking(false)} />}
     </Stack>
   );

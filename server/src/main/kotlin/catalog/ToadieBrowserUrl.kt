@@ -6,7 +6,7 @@ import java.net.URISyntaxException
 private const val MAX_BROWSER_URL_LENGTH = 2048
 private const val MAX_PORT = 65535
 
-/** Thrown at module start when `toadie.browserUrl` cannot be a place to link to: the app refuses to boot. */
+/** Thrown at module start when a `toadie.*` setting cannot be used: the app refuses to boot. */
 class ToadieConfigException(message: String) : IllegalStateException(message)
 
 /**
@@ -14,7 +14,14 @@ class ToadieConfigException(message: String) : IllegalStateException(message)
  * `http` or `https` with a host, a port that exists, no user info, no query and no fragment, a path prefix allowed, and no trailing
  * slash. It is only ever drawn as a link in the SPA and never fetched. A refusal names the property and why, never the value.
  */
-internal fun toadieBrowserUrl(configured: String?): String? {
+internal fun toadieBrowserUrl(configured: String?): String? = toadieAddress(configured, "toadie.browserUrl (TOADIE_BROWSER_URL)")
+
+/**
+ * The shape both addresses of Toadie share, as [toadieBrowserUrl] describes it; the server's own (`toadie/ToadieConfig.kt`) is held to
+ * it too. [setting] is how a refusal names what is wrong.
+ */
+internal fun toadieAddress(configured: String?, setting: String): String? {
+    fun refuse(why: String): Nothing = throw ToadieConfigException("$setting $why")
     val raw = configured?.trim().orEmpty()
     if (raw.isEmpty()) return null
     if (raw.length > MAX_BROWSER_URL_LENGTH) refuse("must be at most $MAX_BROWSER_URL_LENGTH characters")
@@ -32,5 +39,3 @@ internal fun toadieBrowserUrl(configured: String?): String? {
     if ('?' in raw || '#' in raw) refuse("must not have a query or a fragment")
     return "$scheme://${uri.rawAuthority}${uri.rawPath.orEmpty().trimEnd('/')}"
 }
-
-private fun refuse(why: String): Nothing = throw ToadieConfigException("toadie.browserUrl (TOADIE_BROWSER_URL) $why")

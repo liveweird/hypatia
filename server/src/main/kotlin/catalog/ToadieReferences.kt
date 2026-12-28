@@ -1,7 +1,7 @@
 package ch.nokillswit.catalog
 
-import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.infra.validation.isInvisibleCodePoint
+import ch.nokillswit.toadie.ToadieReadingState
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.Serializable
 
@@ -20,7 +20,25 @@ data class ToadieReferenceRequest(
     val note: String? = null,
 )
 
-/** A reference, with the asset it is said on: [asset] is the one asked about when it is not [inherited]. */
+/** What Hypatia's copy of Toadie says of the entity of a reference. */
+enum class ToadieState {
+    /** The entity is in Toadie. */
+    CURRENT,
+
+    /** The entity it meant is no longer in Toadie, it cannot be told which it is, or the asset has another reference to it. */
+    GONE,
+
+    /** Toadie has been read and has no such entity. */
+    UNKNOWN,
+
+    /** This deployment does not read Toadie, or has not read it since the reference was entered: nothing is known. */
+    NOT_READ,
+}
+
+/**
+ * A reference, with the asset it is said on: [asset] is the one asked about when it is not [inherited]. [blueprint] and
+ * [identifier] are the last Hypatia knew for its entity, which after a rename are not those a person typed.
+ */
 @Serializable
 data class ToadieReferenceResponse(
     val id: UInt,
@@ -32,6 +50,10 @@ data class ToadieReferenceResponse(
     val createdByName: String?,
     val asset: AssetRef,
     val inherited: Boolean,
+    val title: String?,
+    val toadieState: ToadieState,
+    /** Since when the entity is gone, where the copy still knows. */
+    val goneSince: Long?,
 )
 
 /** One reference to an entity of Toadie, with the asset it is said on as the asset list shows it. */
@@ -45,14 +67,35 @@ data class ToadieMatch(
     val asset: AssetResponse,
 )
 
-typealias ToadieMatchPage = PageResponse<ToadieMatch>
+/** The entity that a lookup names, as the copy knows it: the names as asked unless the copy has them. */
+@Serializable
+data class ToadieEntityState(
+    val blueprint: String,
+    val identifier: String,
+    val title: String?,
+    val toadieState: ToadieState,
+    val goneSince: Long?,
+)
+
+/** A page of the references to one entity, with what is known of the entity itself, linked or not. */
+@Serializable
+data class ToadieMatchPage(
+    val items: List<ToadieMatch>,
+    val page: Int,
+    val pageSize: Int,
+    val total: Long,
+    val entity: ToadieEntityState,
+)
 
 @Serializable
 data class ToadieReferenceList(val items: List<ToadieReferenceResponse>)
 
-/** What the SPA needs to draw a link into Toadie: its address, null where this deployment does not say. */
+/**
+ * What the SPA needs of Toadie: the address its links start at, null where this deployment does not say, and what is known about
+ * reading it.
+ */
 @Serializable
-data class ToadieSettings(val browserUrl: String?)
+data class ToadieSettings(val browserUrl: String?, val reading: ToadieReadingState = ToadieReadingState())
 
 /**
  * The request with its note cleaned up, and `400` when it cannot be a reference. The blueprint and the identifier are two separate
@@ -65,8 +108,8 @@ fun ToadieReferenceRequest.normalized(): ToadieReferenceRequest = copy(
 )
 
 /**
- * Hypatia does not know Toadie's blueprints and does not read it, so it holds a name to what Toadie cannot hold itself: a length, no
- * space, control or invisible character (none of Toadie's identifiers has one), and no half of a character.
+ * A name is not checked against Toadie, so it is held to what Toadie cannot hold itself: a length, no space, control or invisible
+ * character (none of Toadie's identifiers has one), and no half of a character.
  */
 private fun toadieName(value: String, field: String, limit: Int): String {
     if (value.isEmpty()) throw BadRequestException("$field must not be empty")

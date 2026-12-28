@@ -24,7 +24,7 @@ document of its topic; it comes here only when it holds for every screen.
 | Results to check: the list, the card of a column | `results-to-check.md` |
 | The query page and its editor, the graph, suggested links on it | `query-and-graph.md` |
 | The connection form, certificates, Redis | `connections.md` |
-| The Toadie card, the page Toadie opens | `toadie.md` |
+| The Toadie card, the state of reading Toadie, the page Toadie opens | `toadie.md` |
 | Sign-in with SSO | `sign-in.md` |
 | Classifications, owners, users, feature flags, integration clients, the telemetry panel | `administration.md` |
 | A changelog entry, a version, the what's-new dot | `changelog.md` |

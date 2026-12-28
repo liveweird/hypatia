@@ -73,9 +73,14 @@ class QueryReachTest {
                 "k.table_id IS NOT NULL AND k.state = 'ACTIVE' AND k.id IN (${carriers(matching)})), FALSE)"
 
         private fun toadie(a: String): String {
-            val item = "x.blueprint || ' ' || x.identifier ~* ?"
+            val (blueprint, identifier) = listOf("blueprint", "identifier").map { "COALESCE(e.$it, x.toadie_last_$it, x.$it)" }
+            val item = "$blueprint || ' ' || $identifier ~* ?"
             val match = if (limited) "CASE WHEN ${seenAsset("x.asset_id")} THEN $item END" else item
-            val carriers = "SELECT x.asset_id FROM asset_toadie_references x WHERE x.kind = 'USED_BY' AND ($match)"
+            val taken = "COALESCE(x.toadie_id, x.toadie_last_id) IS NOT NULL AND (e.id IS NULL OR e.gone_since IS NOT NULL) " +
+                "AND EXISTS (SELECT 1 FROM toadie_entities p WHERE p.gone_since IS NULL " +
+                "AND LOWER(p.blueprint) = LOWER($blueprint) AND LOWER(p.identifier) = LOWER($identifier))"
+            val carriers = "SELECT x.asset_id FROM asset_toadie_references x " +
+                "LEFT JOIN toadie_entities e ON e.id = x.toadie_id WHERE x.kind = 'USED_BY' AND ($match) AND NOT ($taken)"
             return "COALESCE($a.id IN ($carriers) OR $a.table_id IN ($carriers) OR $a.schema_id IN ($carriers) OR " +
                 "$a.database_id IN (SELECT r.database_id FROM assets r WHERE r.kind = 'DATABASE' AND r.id IN ($carriers)), FALSE)"
         }

@@ -1,6 +1,13 @@
 import type { Asset, AssetEvent, AssetRef, Link } from "../api/assets";
 import type { Owner } from "../api/owners";
-import type { ToadieMatch, ToadieReference } from "../api/toadie";
+import type {
+  ToadieEntityState,
+  ToadieMatch,
+  ToadieMatchPage,
+  ToadieReading,
+  ToadieReference,
+  ToadieSettings,
+} from "../api/toadie";
 
 export function asset(overrides: Partial<Asset> = {}): Asset {
   return {
@@ -118,6 +125,25 @@ export function link(overrides: Partial<Link> = {}): Link {
   };
 }
 
+/** The state of reading Toadie, as a server that does not read it answers unless told otherwise. */
+function toadieReading(overrides: Partial<ToadieReading> = {}): ToadieReading {
+  return {
+    enabled: false,
+    scheduled: false,
+    running: false,
+    lastSuccessAt: null,
+    lastAttemptAt: null,
+    problem: null,
+    heldBack: null,
+    entityCount: 0,
+    ...overrides,
+  };
+}
+
+export function toadieSettings(browserUrl: string | null, reading: Partial<ToadieReading> = {}): ToadieSettings {
+  return { browserUrl, reading: toadieReading(reading) };
+}
+
 /** A reference said on the table `invoices`, as the table's own page reads it. */
 export function toadieReference(overrides: Partial<ToadieReference> = {}): ToadieReference {
   return {
@@ -130,7 +156,18 @@ export function toadieReference(overrides: Partial<ToadieReference> = {}): Toadi
     createdByName: "Alice Admin",
     asset: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }),
     inherited: false,
+    title: null,
+    toadieState: "NOT_READ",
+    goneSince: null,
     ...overrides,
+  };
+}
+
+/** What is linked to `resource / orders-db`, on one page, with that entity as a server that reads no Toadie knows it. */
+export function toadieMatchPage(items: ToadieMatch[], entity: Partial<ToadieEntityState> = {}): ToadieMatchPage {
+  return {
+    ...page(items),
+    entity: { blueprint: "resource", identifier: "orders-db", title: null, toadieState: "NOT_READ", goneSince: null, ...entity },
   };
 }
 

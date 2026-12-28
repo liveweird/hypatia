@@ -241,6 +241,27 @@ export async function createOwner(
   return (await created.json()) as { id: number };
 }
 
+/** Creates a person of a journey's own who is no administrator; `deleteUser` removes them. */
+export async function createRegularUser(
+  request: APIRequestContext,
+  token: string,
+  name: string,
+): Promise<{ id: number; email: string; password: string }> {
+  const email = `${name.toLowerCase().replace(/[^a-z0-9-]/g, "-")}@hypatia.local`;
+  const password = "e2e-Regular-Passw0rd";
+  const data = { name, email, password, roles: [], language: "en" };
+  const created = await request.post("/api/v1/users", { headers: bearer(token), data });
+  expect(created.status(), "create the user").toBe(201);
+  return { id: ((await created.json()) as { id: number }).id, email, password };
+}
+
+/** Deletes a user by id as an administrator of its own; already gone is fine. */
+export async function deleteUser(id: number): Promise<void> {
+  await withOwnApi(async (api, token) => {
+    await api.delete(`/api/v1/users/${id}`, { headers: bearer(token) });
+  });
+}
+
 /** The address the stack gives for links into Toadie (`TOADIE_BROWSER_URL`, set by CI and by a stack the suite starts itself); null when it has none. */
 export async function toadieAddress(request: APIRequestContext): Promise<string | null> {
   const response = await request.get("/api/v1/toadie", { headers: bearer(await apiLogin(request)) });

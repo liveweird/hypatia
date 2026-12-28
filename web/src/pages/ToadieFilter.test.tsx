@@ -4,7 +4,7 @@ import { act, renderWithRouter, screen, waitFor } from "../test/render";
 import Columns from "./Columns";
 import Graph from "./Graph";
 import Tables from "./Tables";
-import { asset, page } from "../test/assetFixtures";
+import { asset, page, toadieSettings } from "../test/assetFixtures";
 import { classification, database } from "../test/databaseFixtures";
 import { assetDetail, graph } from "../test/graphFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
@@ -24,7 +24,7 @@ function serve(browserUrl: string | null | "loading", extra: MockRoute[] = []) {
   const settings: MockRoute =
     browserUrl === "loading"
       ? { match: "/api/v1/toadie", respond: () => new Promise<Response>(() => undefined) }
-      : { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl } } };
+      : { match: "/api/v1/toadie", respond: { status: 200, body: toadieSettings(browserUrl) } };
   const fetchMock = mockFetch([
     ...extra,
     settings,

@@ -256,18 +256,24 @@ class SsoConfigTest {
     // ---- the construction-site pin -----------------------------------------------------------------------------------------
 
     @Test
-    fun `OperatorHttp is constructed only under auth sso and in its own file`() {
+    fun `OperatorHttp is constructed only under auth sso, and Toadie's client is taken only under toadie`() {
         val root = Path.of("src/main/kotlin")
-        val construction = Regex("""\bOperatorHttp\s*\(""")
-        val sites = Files.walk(root).use { stream ->
+        fun sitesOf(use: Regex): List<String> = Files.walk(root).use { stream ->
             stream.filter { it.name.endsWith(".kt") }
-                .filter { path -> path.readText().lineSequence().filterNot(::isComment).any { construction.containsMatchIn(it) } }
+                .filter { path -> path.readText().lineSequence().filterNot(::isComment).any { use.containsMatchIn(it) } }
                 .map { root.relativize(it).invariantSeparatorsPathString }
                 .toList()
         }
-        val stray = sites.filterNot { it == "infra/fetch/OperatorHttp.kt" || it.startsWith("auth/sso/") }
+
+        val constructed = sitesOf(Regex("""\bOperatorHttp\s*\("""))
+        val stray = constructed.filterNot { it == "infra/fetch/OperatorHttp.kt" || it.startsWith("auth/sso/") }
         assertEquals(emptyList(), stray, "OperatorHttp may be constructed only under auth/sso/ (security.md)")
-        assertTrue(sites.any { it.startsWith("auth/sso/") }, "the SSO wiring itself constructs the client")
+        assertTrue(constructed.any { it.startsWith("auth/sso/") }, "the SSO wiring itself constructs the client")
+
+        val forToadie = sitesOf(Regex("""\bforToadie\b"""))
+        val strayToadie = forToadie.filterNot { it == "infra/fetch/OperatorHttp.kt" || it.startsWith("toadie/") }
+        assertEquals(emptyList(), strayToadie, "OperatorHttp.forToadie may be taken only under toadie/ (security.md)")
+        assertTrue("infra/fetch/OperatorHttp.kt" in forToadie, "the pin looks for the name the factory has")
     }
 
     /** A KDoc or line comment line: prose that names the class is not a construction. */

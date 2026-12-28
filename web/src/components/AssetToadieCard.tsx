@@ -16,19 +16,24 @@ import {
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
 import { useToadieAddress } from "../hooks/useToadieAddress";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
+import { toadieKeys, toadieLabel, toadieTitle } from "../utils/toadieEntity";
 import { TOADIE_PHRASES } from "../utils/toadieKinds";
 import { toadieEntityUrl } from "../utils/toadieLinks";
 import ConfirmDeleteModal from "./ConfirmDeleteModal";
 import LoadingBlock from "./LoadingBlock";
+import MarkedName from "./MarkedName";
 import RowActionsMenu from "./RowActionsMenu";
+import ToadieReadingStatus from "./ToadieReadingStatus";
 import ToadieReferenceFormModal from "./ToadieReferenceFormModal";
+import ToadieStateNote from "./ToadieStateNote";
 
 const GROUP_LABELS: Record<ToadieReferenceKind, ParseKeys> = { SAME: "assets.toadie.group.SAME", USED_BY: "assets.toadie.group.USED_BY" };
 const WRAP = { overflowWrap: "anywhere" } as const;
 
 /**
  * What is said about an asset and the entities of Toadie: "same as" and "used by", its own and what is said above it (each with the
- * asset it is said on), every one a link that opens the entity in Toadie in a new tab. Only drawn where the deployment gives the
+ * asset it is said on), every one a link that opens the entity in Toadie in a new tab, unless the entity is no longer there.
+ * Where the server reads Toadie each shows the title of its entity and what is wrong with it. Only drawn where the deployment gives the
  * address of Toadie; the references exist whether or not it does. A column has none of its own and shows those above it.
  */
 export default function AssetToadieCard({ asset }: { asset: Asset }) {
@@ -98,6 +103,7 @@ function ToadieCard({ asset, address }: { asset: Asset; address: string }) {
             </Stack>
           ))
         )}
+        <ToadieReadingStatus variant="footer" />
       </Stack>
 
       <ToadieReferenceFormModal asset={asset} address={address} opened={adding} onClose={() => setAdding(false)} />
@@ -115,7 +121,8 @@ function ToadieCard({ asset, address }: { asset: Asset; address: string }) {
         body={(reference) =>
           t("assets.toadie.deleteBody", {
             relation: t(TOADIE_PHRASES[reference.kind]),
-            entity: `${reference.blueprint} / ${reference.identifier}`,
+            entity:
+              reference.toadieState === "GONE" ? `${toadieLabel(reference)} (${t("assets.toadie.state.goneShort")})` : toadieLabel(reference),
           })
         }
       />
@@ -125,21 +132,40 @@ function ToadieCard({ asset, address }: { asset: Asset; address: string }) {
 
 function ReferenceRow({ reference, address, onDelete }: { reference: ToadieReference; address: string; onDelete: () => void }) {
   const { t } = useTranslation();
-  const entity = `${reference.blueprint} / ${reference.identifier}`;
+  const label = toadieLabel(reference);
+  const keys = toadieKeys(reference);
+  const title = toadieTitle(reference);
+  const name = title === null ? keys : <MarkedName text={title} />;
+  const gone = reference.toadieState === "GONE";
+  const group = t(GROUP_LABELS[reference.kind]);
+  // A gone entity and a new one under its names can both be referred to: the state tells their menus apart.
+  const menuName = `${label} (${gone ? `${group}, ${t("assets.toadie.state.goneShort")}` : group})`;
   return (
     <Group justify="space-between" align="flex-start" wrap="nowrap" gap="sm">
       <Stack gap={2} style={{ minWidth: 0 }}>
-        <Anchor
-          href={toadieEntityUrl(address, reference.blueprint, reference.identifier)}
-          target="_blank"
-          rel="noopener noreferrer"
-          size="sm"
-          fw={500}
-          style={WRAP}
-          aria-label={t("assets.toadie.open", { entity, relation: t(GROUP_LABELS[reference.kind]) })}
-        >
-          {entity}
-        </Anchor>
+        {gone ? (
+          <Text size="sm" fw={500} style={WRAP}>
+            {name}
+          </Text>
+        ) : (
+          <Anchor
+            href={toadieEntityUrl(address, reference.blueprint, reference.identifier)}
+            target="_blank"
+            rel="noopener noreferrer"
+            size="sm"
+            fw={500}
+            style={WRAP}
+            aria-label={t("assets.toadie.open", { entity: label, relation: group })}
+          >
+            {name}
+          </Anchor>
+        )}
+        {title !== null && (
+          <Text size="sm" c="dimmed" style={WRAP}>
+            {keys}
+          </Text>
+        )}
+        <ToadieStateNote state={reference.toadieState} goneSince={reference.goneSince} />
         {reference.inherited && (
           <Text size="sm" c="dimmed" style={WRAP}>
             {t("assets.toadie.saidOn")}{" "}
@@ -161,7 +187,7 @@ function ReferenceRow({ reference, address, onDelete }: { reference: ToadieRefer
       </Stack>
       {/* What is said above is changed where it is said: the row links there. */}
       {!reference.inherited && (
-        <RowActionsMenu label={t("common.table.operationsAria", { name: `${entity} (${t(GROUP_LABELS[reference.kind])})` })}>
+        <RowActionsMenu label={t("common.table.operationsAria", { name: menuName })}>
           <Menu.Item color="red" leftSection={<IconTrash size={14} />} onClick={onDelete}>
             {t("common.action.delete")}
           </Menu.Item>

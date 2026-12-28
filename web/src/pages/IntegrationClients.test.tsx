@@ -8,6 +8,9 @@ import { TOKEN_KEY, USER_ID_KEY } from "../api/session";
 import { jsonResponse } from "../test/http";
 import { renderWithProviders } from "../test/render";
 
+// The card about reading Toadie asks for itself; it has its own tests (`ToadieReadingStatus.test.tsx`), and these count their requests.
+vi.mock("../components/ToadieReadingStatus", () => ({ default: () => null }));
+
 type FetchMock = ReturnType<typeof vi.fn>;
 
 function tokenFor(familyId: string, userId: number): string {

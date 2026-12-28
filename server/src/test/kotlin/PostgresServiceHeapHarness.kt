@@ -19,14 +19,21 @@ import ch.nokillswit.connectors.SchemaConnector
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.ServerFacts
 import ch.nokillswit.infra.crypto.FieldCipher
+import ch.nokillswit.infra.fetch.OperatorHttp
 import ch.nokillswit.sync.SyncService
 import ch.nokillswit.sync.SyncStatus
+import ch.nokillswit.toadie.ToadieAttempt
+import ch.nokillswit.toadie.ToadieConnection
+import ch.nokillswit.toadie.ToadieGraphqlSource
+import ch.nokillswit.toadie.ToadieRefresh
+import ch.nokillswit.toadie.judgedDns
 import io.ktor.server.testing.runTestApplication
 import java.io.File
 import java.lang.management.ManagementFactory
 import java.lang.management.MemoryType
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.management.ObjectName
 import kotlin.concurrent.thread
@@ -38,6 +45,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 
 /**
  * The real service in a JVM of its own that has the flags of the server (`PostgresServiceHeapTest` starts it): `SyncService` over a
@@ -53,6 +61,11 @@ import kotlinx.coroutines.withTimeout
  * Each scenario prints one line: `live` is the most the heap holds, after a full collection, over all of it: the application at rest,
  * the imports and the floods. `reads at once` is the most imports that were inside their read at one time: more than one fails the run,
  * as do a flood that is open beside an import or not open without one, and a test that fails instead of being refused.
+ *
+ * With `toadie=<address>` ([TOADIE]; a [ToadieAtCaps] of the test's JVM) Toadie is read and published as well, by the real reader and
+ * [ToadieRefresh], again and again for as long as a scenario's imports run, so that every phase of an import meets every part of a
+ * reading. The reader's pause between two requests is left out: it holds the same, sooner. Each scenario then says how many readings
+ * it published, and one that published none, or anything but the whole of that Toadie, fails the run.
  */
 object PostgresServiceHeapHarness {
     private const val ROW_OVERHEAD = 21
@@ -65,6 +78,8 @@ object PostgresServiceHeapHarness {
     private const val FLOODED_MILLIS = 2_000L
     private const val STORED = "stored"
     private const val HISTOGRAM_LINES = 45
+    private const val TOADIE_REFRESH_SECONDS = 300
+    const val TOADIE = "toadie="
 
     /**
      * The heap that is live: what the pools of the heap hold right after the last full collection (`MemoryPoolMXBean.collectionUsage`),
@@ -150,9 +165,11 @@ object PostgresServiceHeapHarness {
         override fun toString() = "$imports/$tests/${if (changesAll) "all" else "same"}"
 
         /**
-         * Every import succeeded; beside an import no test connected, with none one did; and each of the others was refused, none failed.
+         * Every import succeeded; beside an import no test connected, with none one did; each of the others was refused, none failed;
+         * and every reading of Toadie brought all of it.
          */
-        fun cameOut(imported: List<SyncStatus>, open: Int, answers: List<String>): Boolean {
+        fun cameOut(imported: List<SyncStatus>, open: Int, answers: List<String>, readings: List<ToadieAttempt>): Boolean {
+            if (!readings.all { it.isWhole() }) return false
             val connects = if (imports > 0) 0 else minOf(tests, 1)
             return imported.all { it == SyncStatus.SUCCEEDED } && open == connects &&
                 answers.count { it == "refused" } == tests - connects && "failed" !in answers
@@ -163,10 +180,36 @@ object PostgresServiceHeapHarness {
         }
     }
 
+    /**
+     * The copy of the Toadie that [argument] names, if there is one, with the reader as production wires it (`toadieSource`) but for
+     * the pause between two requests, which holds nothing.
+     */
+    private fun toadieAt(database: R2dbcDatabase, argument: String?): ToadieRefresh? {
+        val address = argument?.removePrefix(TOADIE) ?: return null
+        val connection = ToadieConnection(address, "a-key-of-a-test")
+        val source = ToadieGraphqlSource(connection, OperatorHttp.forToadie(allowHttp = true, judgedDns()), pause = {})
+        return ToadieRefresh(database, source, address, TOADIE_REFRESH_SECONDS)
+    }
+
+    /** Readings one after the other while [importing] says so, at least one. */
+    private suspend fun readWhile(toadie: ToadieRefresh, importing: AtomicBoolean): List<ToadieAttempt> = buildList {
+        do {
+            add(toadie.refresh(asked = true))
+        } while (importing.get() && last() is ToadieAttempt.Published)
+    }
+
+    private fun ToadieAttempt.isWhole() = this is ToadieAttempt.Published && reading.entities == ToadieAtCaps.ENTITIES &&
+        reading.relationEnds == ToadieAtCaps.RELATION_ENDS && reading.skippedValues == 0
+
+    /** What a scenario's line says of its readings, where Toadie is read. */
+    private fun said(readings: List<ToadieAttempt>) =
+        if (readings.isEmpty()) "" else ", readings of Toadie=${readings.count { it.isWhole() }} of ${readings.size}"
+
     @JvmStatic
     fun main(args: Array<String>) {
         val shape = LargeSchema.Shape.valueOf(args[0])
-        val scenarios = args.drop(1).map(Scenario::parse)
+        val (addresses, specs) = args.drop(1).partition { it.startsWith(TOADIE) }
+        val scenarios = specs.map(Scenario::parse)
         var succeeded = true
         runBlocking {
             runTestApplication {
@@ -182,6 +225,7 @@ object PostgresServiceHeapHarness {
                     Large(it, shape, variants, { gate }, { unchanged }, readers)
                 }
                 val service = SyncService(database, databases, connectors)
+                val toadie = toadieAt(database, addresses.singleOrNull())
                 val admin = TestUsers.seed(uniqueEmail("heap"), "pw")
                 val engines = listOf(DatabaseEngine.CLICKHOUSE, DatabaseEngine.MYSQL, DatabaseEngine.MARIADB)
 
@@ -260,8 +304,12 @@ object PostgresServiceHeapHarness {
                             // Done.
                         }
                     }
+                    val importing = AtomicBoolean(true)
+                    val reading = toadie?.let { async(Dispatchers.Default) { readWhile(it, importing) } }
                     gate.countDown()
                     val statuses = runs.map { (databaseId, runId) -> async(Dispatchers.Default) { finished(databaseId, runId) } }.awaitAll()
+                    importing.set(false)
+                    val readings = reading?.await().orEmpty()
                     delay(FLOODED_MILLIS)
                     sampling.interrupt()
                     sampling.join()
@@ -271,9 +319,10 @@ object PostgresServiceHeapHarness {
                     hostile.forEach(FakePostgresServer::close)
                     println(
                         "scenario $scenario: resting=${resting shr MEBI_SHIFT} MiB, live=${peak shr MEBI_SHIFT} MiB, " +
-                            "floods open=$open of ${hostile.size}, imports=$statuses, tests=$answers, reads at once=${readers.most}",
+                            "floods open=$open of ${hostile.size}, imports=$statuses, tests=$answers, reads at once=${readers.most}" +
+                            said(readings),
                     )
-                    succeeded = succeeded && scenario.cameOut(statuses, open, answers) && readers.most.get() <= 1
+                    succeeded = succeeded && scenario.cameOut(statuses, open, answers, readings) && readers.most.get() <= 1
                 }
                 service.close()
             }

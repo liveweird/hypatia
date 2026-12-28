@@ -2,7 +2,7 @@ import { bearer, classificationByKey, createOwner, deleteOwner, schemaOf, seedSh
 import { accountMenu, expect, login, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
 
 // Owns: one throwaway database per journey (e2e-entity-…, e2e-link-it-…) with a source schema of its own, in the first one a throwaway owner,
-// and identifiers of entities of Toadie that are unique to the run. Hypatia never calls Toadie; the address of its pages is checked, never followed.
+// and identifiers of entities of Toadie that are unique to the run. The address of a page of Toadie is checked, never followed.
 //
 // `/toadie/<blueprint>/<identifier>` is a PUBLIC, STABLE address: Toadie shows it on its own entity pages as a calculated property, so this
 // suite is the end-to-end guard on it continuing to work.

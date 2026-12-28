@@ -4,6 +4,8 @@ import ch.nokillswit.infra.fetch.MAX_FETCH_BYTES
 import ch.nokillswit.infra.fetch.OperatorHttp
 import ch.nokillswit.infra.fetch.OperatorHttpException
 import ch.nokillswit.infra.fetch.OperatorHttpFailure
+import ch.nokillswit.infra.fetch.TOADIE_QUEUE_CAPACITY
+import ch.nokillswit.infra.fetch.TOADIE_WORKERS
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import com.sun.net.httpserver.HttpsConfigurator
@@ -30,11 +32,13 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 
@@ -366,6 +370,196 @@ class OperatorHttpTest {
                 release.countDown()
                 executor.shutdownNow()
             }
+        }
+    }
+
+    // ---- postJson and Toadie's client -------------------------------------------------------
+
+    @Test
+    fun `postJson sends the body as JSON with the bearer`() {
+        val seen = AtomicReference<Map<String, String?>>()
+        TlsFixture { server ->
+            server.createContext("/integration/graphql") { exchange ->
+                seen.set(
+                    mapOf(
+                        "method" to exchange.requestMethod,
+                        "contentType" to exchange.requestHeaders.getFirst("Content-Type"),
+                        "accept" to exchange.requestHeaders.getFirst("Accept"),
+                        "encoding" to exchange.requestHeaders.getFirst("Accept-Encoding"),
+                        "authorization" to exchange.requestHeaders.getFirst("Authorization"),
+                        "body" to exchange.requestBody.readBytes().toString(Charsets.UTF_8),
+                    ),
+                )
+                val body = """{"data":{}}""".toByteArray()
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+        }.use { fixture ->
+            val query = """{"query":"query Q","variables":{"after":"za\u017c\u00f3\u0142\u0107"}}"""
+            val response = runBlocking { fixture.client().postJson("${fixture.base}/integration/graphql", query, "key-123") }
+            assertEquals(200, response.status)
+            assertEquals("""{"data":{}}""", response.body)
+            assertEquals("POST", seen.get()["method"])
+            assertEquals("application/json; charset=utf-8", seen.get()["contentType"])
+            assertEquals("application/json", seen.get()["accept"])
+            assertEquals("identity", seen.get()["encoding"])
+            assertEquals("Bearer key-123", seen.get()["authorization"])
+            assertEquals(query, seen.get()["body"])
+        }
+    }
+
+    @Test
+    fun `postJson never follows a redirect, so the bearer reaches no other host`() {
+        val elsewhere = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val hits = AtomicInteger()
+        elsewhere.createContext("/") { exchange ->
+            hits.incrementAndGet()
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        elsewhere.start()
+        val origin = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        for (status in listOf(301, 302, 303, 307, 308)) {
+            origin.createContext("/moved-$status") { exchange ->
+                exchange.responseHeaders.add("Location", "http://localhost:${elsewhere.address.port}/")
+                exchange.sendResponseHeaders(status, -1)
+                exchange.close()
+            }
+        }
+        origin.start()
+        try {
+            for (status in listOf(301, 302, 303, 307, 308)) {
+                val url = "http://127.0.0.1:${origin.address.port}/moved-$status"
+                val response = runBlocking { OperatorHttp.forToadie(allowHttp = true, dns = Dns.SYSTEM).postJson(url, "{}", "key-123") }
+                assertEquals(status, response.status)
+            }
+            assertEquals(0, hits.get())
+        } finally {
+            origin.stop(0)
+            elsewhere.stop(0)
+        }
+    }
+
+    @Test
+    fun `postJson sends once, also when the answer invites another try`() {
+        val hits = AtomicInteger()
+        TlsFixture { server ->
+            server.createContext("/busy") { exchange ->
+                hits.incrementAndGet()
+                exchange.requestBody.readBytes()
+                exchange.responseHeaders.add("Retry-After", "0")
+                exchange.sendResponseHeaders(503, -1)
+                exchange.close()
+            }
+        }.use { fixture ->
+            val response = runBlocking { fixture.client().postJson("${fixture.base}/busy", "{}", "key-123") }
+            assertEquals(503, response.status)
+            assertEquals(1, hits.get())
+        }
+    }
+
+    @Test
+    fun `postJson has the same cap and deadline`() {
+        val release = CountDownLatch(1)
+        TlsFixture { server ->
+            server.createContext("/big") { exchange -> exchange.writeBody(MAX_FETCH_BYTES + 1, chunked = true) }
+            server.createContext("/slow") { exchange ->
+                release.await()
+                exchange.close()
+            }
+        }.use { fixture ->
+            try {
+                val big = failureOf { fixture.client().postJson("${fixture.base}/big", "{}", "key-123") }
+                assertEquals(OperatorHttpFailure.TOO_LARGE, big.kind)
+                val impatient = fixture.client(timeout = Duration.ofMillis(300))
+                val slow = failureOf { impatient.postJson("${fixture.base}/slow", "{}", "key-123") }
+                assertEquals(OperatorHttpFailure.TIMEOUT, slow.kind)
+            } finally {
+                release.countDown()
+            }
+        }
+    }
+
+    @Test
+    fun `no failure of postJson and nothing logged holds the bearer, the body or the path`() {
+        val secrets = listOf("bearer-secret-xyz", "body-secret-777", "path-segment-xyz")
+        val body = """{"variables":{"after":"body-secret-777"}}"""
+        val capture = LogCapture(org.slf4j.Logger.ROOT_LOGGER_NAME)
+        try {
+            TlsFixture { it.reply("/path-segment-xyz", 401, "") }.use { fixture ->
+                val url = "${fixture.base}/path-segment-xyz"
+                val answered = runBlocking { fixture.client().postJson(url, body, "bearer-secret-xyz") }
+                assertEquals(401, answered.status)
+                val failures: List<Throwable> = listOf(
+                    failureOf {
+                        OperatorHttp.forToadie(allowHttp = true, dns = Dns.SYSTEM)
+                            .postJson("http://127.0.0.1:1/path-segment-xyz", body, "bearer-secret-xyz")
+                    },
+                    // Untrusted certificate, then plain http where only https may be.
+                    failureOf { OperatorHttp.forToadie(allowHttp = false, dns = Dns.SYSTEM).postJson(url, body, "bearer-secret-xyz") },
+                    failureOf {
+                        OperatorHttp.forToadie(allowHttp = false, dns = Dns.SYSTEM)
+                            .postJson("http://127.0.0.1:1/path-segment-xyz", body, "bearer-secret-xyz")
+                    },
+                    // A value that could split a header is refused before anything is built with it.
+                    assertFailsWith<IllegalArgumentException> {
+                        runBlocking { fixture.client().postJson(url, body, "bearer-secret-xyz\r\nX-Other: 1") }
+                    },
+                )
+                val messages = failures.flatMap { failure -> generateSequence(failure) { it.cause }.map { it.toString() } }.toMutableList()
+                messages += answered.toString()
+                messages += capture.text()
+                for (secret in secrets) {
+                    assertTrue(messages.none { it.contains(secret) }, "leaked: $secret")
+                }
+            }
+        } finally {
+            capture.detach()
+        }
+    }
+
+    @Test
+    fun `a stalled Toadie fills a pool of its own and the sign-in calls still answer`() {
+        val arrived = AtomicInteger()
+        val release = CountDownLatch(1)
+        val handlers = Executors.newCachedThreadPool()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = handlers
+        server.createContext("/held") { exchange ->
+            arrived.incrementAndGet()
+            release.await()
+            exchange.close()
+        }
+        server.createContext("/issuer") { exchange ->
+            exchange.sendResponseHeaders(200, 2)
+            exchange.responseBody.use { it.write("ok".toByteArray()) }
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val toadie = OperatorHttp.forToadie(allowHttp = true, dns = Dns.SYSTEM)
+            runBlocking {
+                // Undispatched: a call is in the pool when async returns. The worker takes the first before the others are asked for,
+                // since an idle worker picks a queued call up a moment later than it is queued.
+                fun held() = async(start = CoroutineStart.UNDISPATCHED) { toadie.postJson("$base/held", "{}", "key-123") }
+                val calls = MutableList(TOADIE_WORKERS) { held() }
+                withContext(Dispatchers.IO) {
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    while (arrived.get() < TOADIE_WORKERS && System.nanoTime() < deadline) Thread.onSpinWait()
+                    assertEquals(TOADIE_WORKERS, arrived.get())
+                }
+                // Two wait; the next is turned away.
+                repeat(TOADIE_QUEUE_CAPACITY) { calls += held() }
+                val rejected = assertFailsWith<OperatorHttpException> { toadie.postJson("$base/held", "{}", "key-123") }
+                assertEquals(OperatorHttpFailure.BUSY, rejected.kind)
+                assertEquals("ok", OperatorHttp(allowHttp = true).getJson("$base/issuer").body)
+                assertEquals(TOADIE_WORKERS, arrived.get(), "Toadie has one worker, so one call is out")
+                calls.reversed().forEach { it.cancelAndJoin() }
+            }
+        } finally {
+            release.countDown()
+            server.stop(0)
+            handlers.shutdownNow()
         }
     }
 

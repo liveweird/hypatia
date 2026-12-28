@@ -52,6 +52,41 @@ node --test scripts/backup-restore/*.test.mjs
   locally and fail under `CI`.
 - **Toadie.** The journeys on references check links that start at `TOADIE_BROWSER_URL` and follow none. A stack the suite starts has a
   host that does not exist; one you start yourself needs the variable, or those journeys skip.
+- **Reading Toadie** needs the [stand-in Toadie](#the-stand-in-toadie): start the stack with its overlay. Without it those journeys skip
+  locally and fail under `CI`.
+
+## The stand-in Toadie
+
+`stub-toadie/server.mjs` answers the three queries Hypatia sends to Toadie over a small fictional ontology (its header lists the
+endpoints and the seed is in the file). `compose.toadie.yaml` adds it and turns reading on, with a refresh of one second. From the
+repository root (add `-f e2e/compose.sso.yaml` for SSO as well):
+
+```sh
+docker compose -p hypatia-e2e -f docker-compose.yaml -f e2e/compose.toadie.yaml up -d --build
+cd e2e && npm test
+```
+
+The suite then reuses that stack and leaves it running; remove it with the same `-p` and `-f`, and `down -v`. The stub is published on
+`127.0.0.1:18091` (`STUB_TOADIE_PORT`; tell the suite with `E2E_TOADIE_STUB_URL`). Logs, one line per request:
+`docker compose -p hypatia-e2e -f docker-compose.yaml -f e2e/compose.toadie.yaml logs stub-toadie`.
+
+A journey uses `tests/toadieStub.ts`:
+
+- `needsToadieStub(request)` first: it skips without the overlay and fails under `CI`.
+- **Own what you add.** `addToadieEntity` with identifiers under the journey's own prefix (they must start with `e2e-`), change or delete
+  by the returned id, and `removeToadieEntities(request, prefix)` in `finally`. A journey on teams adds its own `_team`.
+- **The seed is read-only and shared.** Read it freely, but never assert who uses a seeded entity absolutely: another journey's service
+  may name it too. A journey about who uses something adds its own resource.
+- **A change arrives with Hypatia's next reading**, not at once: wait for what the page or the API shows, never a fixed time.
+- **Failing is global.** Hypatia has one reading for everybody, so `failToadie`, `setToadieDown` and `lowerToadieRevision` delay, mark or
+  hold back every journey that reads Toadie, and accepting a held reading makes Hypatia find every reference's entity again by name. Such a
+  journey belongs in `tests/toadie-failing.spec.ts`, the Playwright project `toadie-failing`, which runs after all the others, one test at
+  a time; it ends the failure and settles the reading (`settleReading`) in `finally`. The same holds for `POST /control/reset`, which drops
+  what every journey added. Because the project depends on the rest, a failure there means it does not run, and naming the file runs the
+  whole suite first: `npx playwright test toadie-failing --no-deps` runs it alone (with no other file, which would then run beside it).
+- **One asking in 10 s.** "Read now" and "Accept" answer `429` to whoever asks too soon after another: a journey presses again.
+- `toadieStubState(request).violations` lists what Hypatia asked for and never may (`properties`, `_user`, entities without a blueprint,
+  any other query text): expect it empty. A changed query in `ToadieExchange.kt` is changed in the stub too.
 
 ## Recovery drill
 
@@ -107,6 +142,8 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`owners.spec.ts`](scenarios/owners.md): add, edit and delete an owner; what a regular user may do; an owner on a schema, inherited by its table, replaced and cleared; tables found by an inherited owner or by having none, owners set in bulk, the query for tables nobody answers for.
 - [`toadie-references.spec.ts`](scenarios/toadie-references.md): a table is said to be the same as, or used by, an entity of Toadie by a pasted link or by typing it; the links open Toadie in a new tab; the schema's reference shows on its table and column; removing asks first; the Tables list is filtered by what is said about Toadie (used by, same as, not linked), a schema's reference counting for its tables.
 - [`toadie-entity.spec.ts`](scenarios/toadie-entity.md): the page Toadie opens (`/toadie/<blueprint>/<identifier>`, a public address): what is linked to an entity in two groups, with classifications and owners, never redirecting; nothing linked yet, then a table linked from there; the sign-in round trip with an encoded slash, and a hard load.
+- [`toadie-reading.spec.ts`](scenarios/toadie-reading.md): what Hypatia reads of Toadie (needs the overlay): an entity found by searching is linked and followed through a rename, on the page as it stands after "Read now", with the page Toadie opens under the new identifier; a deleted entity reads as gone with no link, and one made again under its name is linked beside it; a name Toadie does not have is not found until an entity of it appears; an ordinary person sees the state of the reading without its buttons, and a title of 200 characters fits a phone and passes axe.
+- [`toadie-failing.spec.ts`](scenarios/toadie-failing.md): runs after all the others: a refused key, then a Toadie that is away, each said in words with the last good names kept, and the recovery; an older Toadie is held back, seen by an ordinary person without the button, and accepted by an administrator.
 - [`overview.spec.ts`](scenarios/overview.md): the overview's tiles and classification counts lead to the filtered lists.
 - [`suggestions.spec.ts`](scenarios/suggestions.md): a write key's suggestions wait and look unconfirmed, are approved in bulk, rejected from the keyboard with a reason the agent reads, approved over a change by hand or edited, decided by a regular user; everything the filters find is counted and decided in one go; a trusted key applies at once and a write key's import leaves comments out; the Tables and Columns lists badge and filter what waits and lead to exactly those suggestions; an agent's owner for a table that has one waits as "from one to the other" and is approved as it is or with another owner picked; a person reopens a rejected suggestion, which waits again under its id, and the agent takes back another of its own; one that was rejected again while its reopening was being confirmed stays rejected, with the newer reason.
 - [`suggestion-mail.spec.ts`](scenarios/suggestion-mail.md): a person switches on the mail about waiting suggestions for themselves on the Suggestions page, it saves at once and survives a reload, an administrator cannot change it for them, and it fits a phone.

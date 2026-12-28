@@ -3,7 +3,7 @@ package ch.nokillswit.infra.fetch
 import okhttp3.Response
 import java.io.ByteArrayOutputStream
 
-/** The most bytes an identity provider's answer may have. */
+/** The most bytes an answer of an identity provider or of Toadie may have. */
 const val MAX_FETCH_BYTES = 1_048_576
 
 /**

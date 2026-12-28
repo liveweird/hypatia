@@ -1,0 +1,47 @@
+# Toadie e2e overlay. e2e/CI ONLY: the long-lived `hypatia` stack never uses it, and the key below is a
+# throwaway test value shared with the stand-in Toadie (e2e/stub-toadie/server.mjs), not a credential.
+#
+# Invoke it from the REPO ROOT, beside the base file (and beside e2e/compose.sso.yaml when that is wanted too):
+#
+#   docker compose -p hypatia-e2e -f docker-compose.yaml -f e2e/compose.toadie.yaml up -d --build
+#
+# As in compose.sso.yaml, relative paths resolve against the repository root, so the stub is mounted as ./e2e/stub-toadie.
+#
+# The app already runs with KTOR_DEVELOPMENT=true in docker-compose.yaml, the only mode that accepts the plain-http address
+# below and a refresh of under 60 seconds (server/src/main/kotlin/toadie/ToadieConfig.kt).
+#
+# The app reaches the stub in-network at http://stub-toadie:${STUB_TOADIE_PORT}; the journeys reach its control endpoints at
+# the published port. The app's settings here are fixed, not taken from the environment, so that a TOADIE_API_KEY or a
+# TOADIE_BASE_URL of your shell is never used with this stack. Only TOADIE_BROWSER_URL (where links start; nothing follows
+# them) can be set.
+services:
+  stub-toadie:
+    # The same image as compose.sso.yaml's stub: tag AND digest pinned, busybox wget for the healthcheck (on 127.0.0.1).
+    image: node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
+    command: ["node", "/stub/server.mjs"]
+    # No container_name: a fixed name would collide between the CI project and any other stack.
+    restart: unless-stopped
+    volumes:
+      - ./e2e/stub-toadie:/stub:ro
+    environment:
+      STUB_TOADIE_PORT: "${STUB_TOADIE_PORT:-18091}"
+      STUB_TOADIE_API_KEY: e2e-only-not-a-secret
+    ports:
+      - "127.0.0.1:${STUB_TOADIE_PORT:-18091}:${STUB_TOADIE_PORT:-18091}"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:$${STUB_TOADIE_PORT}/healthz > /dev/null"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    depends_on:
+      stub-toadie:
+        condition: service_healthy
+    environment:
+      TOADIE_ENABLED: "true"
+      TOADIE_BASE_URL: "http://stub-toadie:${STUB_TOADIE_PORT:-18091}"
+      TOADIE_API_KEY: e2e-only-not-a-secret
+      # The shortest a development stack allows.
+      TOADIE_REFRESH_SECONDS: "1"
+      TOADIE_BROWSER_URL: "${TOADIE_BROWSER_URL:-https://toadie.example.test}"

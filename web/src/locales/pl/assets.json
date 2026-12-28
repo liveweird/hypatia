@@ -250,10 +250,28 @@
     "deleteBody": "Ten zasób nie będzie już zapisany jako: {{relation}} {{entity}}.",
     "deleteFailed": "Odniesienie nie zostało usunięte",
     "saveFailedTitle": "Odniesienie nie zostało zapisane",
+    "readingBusy": "Właśnie zapisują się dane odczytane z Toadie, więc nic nie dodano. Spróbuj ponownie za chwilę.",
     "conflict": "Ten zasób już to mówi albo ma już 50 własnych odniesień.",
     "gone": "Zasób lub odniesienie już nie istnieje.",
     "invalid": "Odniesienie zostało odrzucone. Albo zasób nie istnieje już w swojej bazie (strona pokazuje teraz jego aktualny stan), albo blueprint lub identyfikator jest niedopuszczalny: każdy to jedno słowo bez spacji, blueprint ma najwyżej 100 znaków, identyfikator 200.",
+    "state": {
+      "gone": "Nie ma już w Toadie",
+      "goneSince": "Nie ma już w Toadie od {{time}}",
+      "goneShort": "nie ma już w Toadie",
+      "unknown": "Nie znaleziono w Toadie",
+      "unknownHint": "W ostatnim odczycie Toadie nie ma takiej encji: blueprint lub identyfikator mogą być błędnie wpisane albo encja jest nowsza niż ten odczyt."
+    },
+    "search": {
+      "label": "Znajdź w Toadie",
+      "placeholder": "Tytuł, identyfikator lub blueprint",
+      "hint": "Wybranie encji uzupełnia poniżej blueprint i identyfikator. To, czego tu nie ma, można wkleić lub wpisać.",
+      "clear": "Wyczyść wybraną encję",
+      "noMatch": "Brak pasującej encji w Toadie",
+      "more": "Pasuje więcej encji. Dopisz więcej, aby zawęzić listę."
+    },
     "page": {
+      "titleNamed": "{{title}} w Hypatii",
+      "descriptionNamed": "{{blueprint}} / {{identifier}}, encja Toadie, oraz bazy danych, schematy i tabele, o których powiedziano, że są tym samym co ona albo że jej używają.",
       "title": "{{blueprint}} / {{identifier}} w Hypatii",
       "description": "Encja Toadie (blueprint {{blueprint}}) oraz bazy danych, schematy i tabele, o których powiedziano, że są tym samym co ona albo że jej używają.",
       "back": "Bazy danych",
@@ -270,6 +288,44 @@
       "asset": "Zasób",
       "assetHint": "Szukaj po nazwie. Kolumny nie można powiązać: wybierz jej tabelę.",
       "relation": "Ten zasób jest"
+    },
+    "reading": {
+      "label": "Stan odczytu Toadie",
+      "title": "Odczyt z Toadie",
+      "asOf": "Stan Toadie na {{time}}",
+      "never": "Z Toadie nie odczytano jeszcze niczego.",
+      "running": "Trwa odczyt Toadie…",
+      "failed": "Ostatnia próba odczytu Toadie się nie powiodła.",
+      "kept": "Hypatia nadal pokazuje ostatni udany odczyt.",
+      "problem": {
+        "AUTHENTICATION_FAILED": "Toadie odrzuciło klucz Hypatii. Administrator/ka może sprawdzić klucz w ustawieniach Hypatii.",
+        "RATE_LIMITED": "Toadie dostało zbyt wiele żądań i kazało Hypatii poczekać. Zwykle mija to samo; administrator/ka może spróbować ponownie za jakiś czas.",
+        "UPSTREAM_UNAVAILABLE": "Nie udało się połączyć z Toadie. Administrator/ka może sprawdzić, czy Toadie działa i czy ustawienia Hypatii na nie wskazują.",
+        "TIMEOUT": "Toadie zbyt długo nie odpowiadało. Administrator/ka może spróbować ponownie później, a jeśli to się powtarza, sprawdzić Toadie.",
+        "GRAPHQL_ERROR": "Toadie odpowiedziało błędem zamiast danymi. Administrator/ka może poszukać przyczyny w logach Toadie i sprawdzić, czy Toadie i Hypatia są aktualne.",
+        "INVALID_RESPONSE": "Hypatia nie zrozumiała odpowiedzi Toadie. Administrator/ka może sprawdzić, czy ustawienia Hypatii wskazują na Toadie i czy obie aplikacje są aktualne.",
+        "SOURCE_CHANGED": "Dane w Toadie zmieniały się w trakcie odczytu. Administrator/ka może spróbować ponownie, gdy w Toadie będzie spokojniej.",
+        "LIMIT_EXCEEDED": "W Toadie jest więcej danych, niż Hypatia potrafi odczytać. Dopóki jest ich tak dużo, ponawianie nie pomoże; administrator/ka może to zgłosić osobom, które utrzymują Hypatię.",
+        "INTERNAL_FAILURE": "Coś poszło nie tak w samej Hypatii. Administrator/ka znajdzie szczegóły w logu serwera Hypatii."
+      },
+      "heldTitle": "Hypatia zachowuje ostatnią kopię Toadie",
+      "hold": {
+        "REVISION_WENT_BACK": "Dane w Toadie są starsze niż kopia w Hypatii, na przykład dlatego, że Toadie przywrócono z kopii zapasowej. Nic się nie zmieni, dopóki administrator/ka nie przyjmie starszych danych.",
+        "SOURCE_IS_ANOTHER": "Ustawienia Hypatii wskazują teraz inne Toadie niż to, z którego pochodzi kopia. Nic się nie zmieni, dopóki administrator/ka nie przyjmie nowych danych albo nie przywróci poprzedniego adresu."
+      },
+      "readNow": "Odczytaj teraz",
+      "readFailed": "Nie udało się rozpocząć odczytu",
+      "accept": "Przyjmij dane z Toadie",
+      "acceptTitle": "Przyjąć dane z tego Toadie?",
+      "acceptBody": "Hypatia przyjmie dane z tego Toadie w miejsce swojej kopii i poszuka na nowo każdego odniesienia do Toadie według tego, co ostatnio o nim wiedziała. Odniesienia, których nie znajdzie na pewno, zostaną i będą oznaczone „nie ma już w Toadie”.",
+      "acceptConfirm": "Przyjmij",
+      "acceptFailed": "Niczego nie przyjęto",
+      "tooSoon_one": "Przed chwilą poproszono już o odczyt Toadie. Spróbuj ponownie za {{count}} sekundę.",
+      "tooSoon_few": "Przed chwilą poproszono już o odczyt Toadie. Spróbuj ponownie za {{count}} sekundy.",
+      "tooSoon_many": "Przed chwilą poproszono już o odczyt Toadie. Spróbuj ponownie za {{count}} sekund.",
+      "tooSoon_other": "Przed chwilą poproszono już o odczyt Toadie. Spróbuj ponownie za {{count}} sekundy.",
+      "changed": "Stan zmienił się od chwili, gdy go pokazano, więc nic nie zrobiono. Sprawdź, co mówi teraz.",
+      "off": "Ten serwer nie odczytuje Toadie."
     }
   },
   "duplicates": {

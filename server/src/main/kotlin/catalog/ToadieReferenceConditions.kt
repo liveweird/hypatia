@@ -14,17 +14,20 @@ enum class ToadieLinkFilter(val kind: ToadieReferenceKind?) {
 }
 
 /**
- * The text a reference has in the query language: its blueprint, one space, its identifier. A reference is two values and an
- * identifier may hold a slash, so a text joined by another character would be ambiguous; neither value can hold a space
- * (`toadieName` refuses it), so this one is not.
+ * The ids of the assets that carry a reference themselves, of [kind] (any when null), that [matching], when given, holds for.
+ *
+ * The text a reference has in the query language is its blueprint, one space, its identifier ([QUERY_ITEM_SQL], by the names it
+ * goes by). A reference is two values and an identifier may hold a slash, so a text joined by another character would be
+ * ambiguous; neither value can hold a space (`toadieName` refuses it, and the names of the copy are Toadie's own, which has none
+ * either), so this one is not.
  */
-const val TOADIE_ITEM_SQL = "x.blueprint || ' ' || x.identifier"
-
-/** The ids of the assets that carry a reference themselves, of [kind] (any when null), whose [TOADIE_ITEM_SQL] [matching] holds for. */
 fun ownToadieCarriers(kind: ToadieReferenceKind?, matching: ((item: SqlText) -> SqlText)? = null): SqlText {
-    val carriers = SqlText("SELECT x.asset_id FROM asset_toadie_references x WHERE ")
+    val join = if (matching == null) "" else QUERY_ENTITY_JOIN
+    val carriers = SqlText("SELECT x.asset_id FROM asset_toadie_references x$join WHERE ")
     carriers.sql(kind?.let { "x.kind = '${it.name}'" } ?: "TRUE")
-    matching?.let { carriers.sql(" AND (").add(it(SqlText(TOADIE_ITEM_SQL))).sql(")") }
+    matching?.let {
+        carriers.sql(" AND (").add(it(SqlText(QUERY_ITEM_SQL))).sql(") AND NOT ($NAME_TAKEN_SQL)")
+    }
     return carriers
 }
 

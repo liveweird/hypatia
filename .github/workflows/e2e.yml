@@ -63,21 +63,23 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       # Own the stack outside Playwright so failed setup still gets logs and cleanup. The SSO
-      # overlay (e2e/compose.sso.yaml) adds the stub identity provider and turns SSO on; every
-      # compose call below carries that -f pair so the stub is started, logged and removed. The suite's own setup adds the Redis service of
+      # overlay (e2e/compose.sso.yaml) adds the stub identity provider and turns SSO on; the Toadie
+      # overlay (e2e/compose.toadie.yaml) adds the stand-in Toadie and turns reading it on. Every
+      # compose call below carries both so the stubs are started, logged and removed. The suite's own setup adds the Redis service of
       # e2e/compose.redis.yaml and the PostgreSQL with TLS of e2e/compose.pg-tls.yaml to this project, so the log and removal calls name
       # those files as well.
       - name: Start isolated stack
         env:
           TOADIE_BROWSER_URL: https://toadie.example.test # no such host: the journeys check links into Toadie and follow none
-        run: docker compose -p hypatia-ci -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build
+        run: docker compose -p hypatia-ci -f docker-compose.yaml -f e2e/compose.sso.yaml -f e2e/compose.toadie.yaml up -d --build
 
-      - name: Wait for the API, mail catcher and stub identity provider
+      - name: Wait for the API, mail catcher, stub identity provider and stand-in Toadie
         run: |
           for attempt in {1..60}; do
             if curl --fail --silent --max-time 3 http://localhost:8092/readyz &&
                curl --fail --silent --max-time 3 http://localhost:8032/api/v1/messages > /dev/null &&
-               curl --fail --silent --max-time 3 http://localhost:18090/healthz > /dev/null; then
+               curl --fail --silent --max-time 3 http://localhost:18090/healthz > /dev/null &&
+               curl --fail --silent --max-time 3 http://localhost:18091/healthz > /dev/null; then
               exit 0
             fi
             sleep 2
@@ -90,7 +92,7 @@ jobs:
 
       - name: Collect stack diagnostics
         if: ${{ always() }}
-        run: docker compose -p hypatia-ci -f docker-compose.yaml -f e2e/compose.sso.yaml -f e2e/compose.redis.yaml -f e2e/compose.pg-tls.yaml logs --no-color > e2e/stack.log
+        run: docker compose -p hypatia-ci -f docker-compose.yaml -f e2e/compose.sso.yaml -f e2e/compose.toadie.yaml -f e2e/compose.redis.yaml -f e2e/compose.pg-tls.yaml logs --no-color > e2e/stack.log
 
       - name: Upload report
         if: ${{ !cancelled() }}
@@ -105,4 +107,4 @@ jobs:
 
       - name: Remove this runner's disposable stack and database
         if: ${{ always() }}
-        run: docker compose -p hypatia-ci -f docker-compose.yaml -f e2e/compose.sso.yaml -f e2e/compose.redis.yaml -f e2e/compose.pg-tls.yaml down --volumes --remove-orphans
+        run: docker compose -p hypatia-ci -f docker-compose.yaml -f e2e/compose.sso.yaml -f e2e/compose.toadie.yaml -f e2e/compose.redis.yaml -f e2e/compose.pg-tls.yaml down --volumes --remove-orphans

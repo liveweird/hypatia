@@ -259,8 +259,10 @@ private fun BoundBlock.anyItem(list: Operand.Property, matching: (item: SqlText,
 /** A list is null when nothing is in it. */
 private fun BoundBlock.nullCondition(expr: Expr.IsNull): SqlText {
     val operand = expr.operand as Operand.Property
-    if (propertyOf(operand).second.type == PropertyType.LIST) {
-        val any = anyItem(operand) { _, _ -> SqlText("TRUE") }
+    val (alias, property) = propertyOf(operand)
+    if (property.type == PropertyType.LIST) {
+        // Whether there is a reference at all asks nothing of its names, so one whose name another entity took counts too.
+        val any = property.toadie?.let { toadieReferenced(alias, it) } ?: anyItem(operand) { _, _ -> SqlText("TRUE") }
         return if (expr.negated) any else SqlText("NOT (").add(any).sql(")")
     }
     return operand(operand).sql(if (expr.negated) " IS NOT NULL" else " IS NULL")

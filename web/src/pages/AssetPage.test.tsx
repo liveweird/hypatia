@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 import AssetPage from "./AssetPage";
-import { asset, column, event, inheritedOwner, link, ownerRef, page, ref, toadieReference } from "../test/assetFixtures";
+import { asset, column, event, inheritedOwner, link, ownerRef, page, ref, toadieReference, toadieSettings } from "../test/assetFixtures";
 import { classification, classificationRef } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
@@ -43,7 +43,7 @@ function setup({ subject = asset(), suggestions = [], links = [], events = [], e
     { match: "/api/v1/assets", respond: () => jsonResponse(200, page([column({ name: "id", dataType: "bigint", inPrimaryKey: true })])) },
     { match: "/api/v1/classifications", respond: { status: 200, body: { items: [classification(), classification({ id: 2, key: "pci", name: "PCI DSS" })] } } },
     { match: "/api/v1/owners", respond: { status: 200, body: { items: OWNERS } } },
-    { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: null } } },
+    { match: "/api/v1/toadie", respond: { status: 200, body: toadieSettings(null) } },
   ]);
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
@@ -411,7 +411,7 @@ describe("Asset page", () => {
 
     setup({
       extra: [
-        { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: "https://toadie.example.test" } } },
+        { match: "/api/v1/toadie", respond: { status: 200, body: toadieSettings("https://toadie.example.test") } },
         { match: "/api/v1/assets/10/toadie-references", respond: { status: 200, body: { items: [toadieReference()] } } },
       ],
     });

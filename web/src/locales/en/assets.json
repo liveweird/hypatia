@@ -236,10 +236,28 @@
     "deleteBody": "This asset will no longer be said to be {{relation}} {{entity}}.",
     "deleteFailed": "The reference was not removed",
     "saveFailedTitle": "The reference was not saved",
+    "readingBusy": "What was just read from Toadie is being saved, so nothing was added. Try again shortly.",
     "conflict": "This asset already says this, or it already has 50 references of its own.",
     "gone": "The asset or the reference no longer exists.",
     "invalid": "The reference was refused. Either the asset is no longer in its database (the page now shows its current state), or the blueprint or identifier is not acceptable: each is one word without spaces, at most 100 characters for the blueprint and 200 for the identifier.",
+    "state": {
+      "gone": "No longer in Toadie",
+      "goneSince": "No longer in Toadie since {{time}}",
+      "goneShort": "no longer in Toadie",
+      "unknown": "Not found in Toadie",
+      "unknownHint": "The last reading of Toadie has no such entity: the blueprint or identifier may be mistyped, or the entity is newer than that reading."
+    },
+    "search": {
+      "label": "Find in Toadie",
+      "placeholder": "Title, identifier or blueprint",
+      "hint": "Picking an entity fills in the blueprint and the identifier below. What is not found here can be pasted or typed.",
+      "clear": "Clear the picked entity",
+      "noMatch": "No matching entity in Toadie",
+      "more": "More entities match. Type more to narrow the list."
+    },
     "page": {
+      "titleNamed": "{{title}} in Hypatia",
+      "descriptionNamed": "{{blueprint}} / {{identifier}}, an entity of Toadie, and the databases, schemas and tables that are said to be the same as it, or used by it.",
       "title": "{{blueprint}} / {{identifier}} in Hypatia",
       "description": "An entity of Toadie (blueprint {{blueprint}}) and the databases, schemas and tables that are said to be the same as it, or used by it.",
       "back": "Databases",
@@ -256,6 +274,42 @@
       "asset": "Asset",
       "assetHint": "Search by name. A column cannot be linked: choose its table.",
       "relation": "The asset is"
+    },
+    "reading": {
+      "label": "State of reading Toadie",
+      "title": "Reading Toadie",
+      "asOf": "Toadie as of {{time}}",
+      "never": "Nothing has been read from Toadie yet.",
+      "running": "Reading Toadie now…",
+      "failed": "The last attempt to read Toadie failed.",
+      "kept": "Hypatia still shows the last good reading.",
+      "problem": {
+        "AUTHENTICATION_FAILED": "Toadie refused Hypatia's key. An administrator can check the key in Hypatia's settings.",
+        "RATE_LIMITED": "Toadie had too many requests and asked Hypatia to wait. This usually passes by itself; an administrator can try again a little later.",
+        "UPSTREAM_UNAVAILABLE": "Toadie could not be reached. An administrator can check that Toadie is running and that Hypatia's settings point to it.",
+        "TIMEOUT": "Toadie took too long to answer. An administrator can try again later, and look at Toadie if this keeps happening.",
+        "GRAPHQL_ERROR": "Toadie answered with an error instead of its data. An administrator can look for the cause in Toadie's logs, and check that Toadie and Hypatia are up to date.",
+        "INVALID_RESPONSE": "Hypatia could not make sense of Toadie's answer. An administrator can check that Hypatia's settings point to Toadie, and that both are up to date.",
+        "SOURCE_CHANGED": "Toadie's data kept changing while Hypatia was reading it. An administrator can try again when Toadie is quieter.",
+        "LIMIT_EXCEEDED": "Toadie holds more than Hypatia can read. Trying again will not help while it stays this large; an administrator can report it to whoever maintains Hypatia.",
+        "INTERNAL_FAILURE": "Something went wrong inside Hypatia itself. An administrator can find the details in Hypatia's server log."
+      },
+      "heldTitle": "Hypatia keeps its last copy of Toadie",
+      "hold": {
+        "REVISION_WENT_BACK": "Toadie's data is older than Hypatia's copy, for example because Toadie was restored from a backup. Nothing changes until an administrator accepts the older data.",
+        "SOURCE_IS_ANOTHER": "Hypatia's settings now point to a different Toadie from the one the copy came from. Nothing changes until an administrator accepts the new data, or puts the earlier address back."
+      },
+      "readNow": "Read now",
+      "readFailed": "Toadie was not read",
+      "accept": "Accept Toadie's data",
+      "acceptTitle": "Take this Toadie's data?",
+      "acceptBody": "Hypatia takes this Toadie's data in place of its copy and looks for every reference to Toadie again by what it last knew of it. References it cannot find for certain stay and read “no longer in Toadie”.",
+      "acceptConfirm": "Accept",
+      "acceptFailed": "Nothing was accepted",
+      "tooSoon_one": "A reading of Toadie was asked for a moment ago. Try again in {{count}} second.",
+      "tooSoon_other": "A reading of Toadie was asked for a moment ago. Try again in {{count}} seconds.",
+      "changed": "The state has changed since you saw it, so nothing was done. Look at what it says now.",
+      "off": "This server does not read Toadie."
     }
   },
   "duplicates": {

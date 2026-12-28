@@ -23,27 +23,41 @@ import okhttp3.Authenticator
 import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.CookieJar
+import okhttp3.Dns
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
 
 private const val OPERATOR_TIMEOUT_SECONDS = 10L
 internal const val OPERATOR_WORKERS = 2
 internal const val OPERATOR_QUEUE_CAPACITY = 8
+internal const val TOADIE_WORKERS = 1
+internal const val TOADIE_QUEUE_CAPACITY = 2
 private val DEFAULT_OPERATOR_TIMEOUT = Duration.ofSeconds(OPERATOR_TIMEOUT_SECONDS)
 
-private val OPERATOR_HTTP_EXECUTOR: Executor = ThreadPoolExecutor(
-    OPERATOR_WORKERS,
-    OPERATOR_WORKERS,
+private val JSON_MEDIA_TYPE = "application/json".toMediaType()
+
+private fun daemonPool(name: String, workers: Int, queueCapacity: Int): Executor = ThreadPoolExecutor(
+    workers,
+    workers,
     0L,
     TimeUnit.MILLISECONDS,
-    ArrayBlockingQueue(OPERATOR_QUEUE_CAPACITY),
-    ThreadFactory { runnable -> Thread(runnable, "operator-http").apply { isDaemon = true } },
+    ArrayBlockingQueue(queueCapacity),
+    ThreadFactory { runnable -> Thread(runnable, name).apply { isDaemon = true } },
     ThreadPoolExecutor.AbortPolicy(),
 )
+
+private val OPERATOR_HTTP_EXECUTOR = daemonPool("operator-http", OPERATOR_WORKERS, OPERATOR_QUEUE_CAPACITY)
+
+/** Toadie's own, so that a Toadie that stalls never delays a sign-in. */
+private val TOADIE_HTTP_EXECUTOR = daemonPool("toadie-http", TOADIE_WORKERS, TOADIE_QUEUE_CAPACITY)
 
 /** Why an operator call produced no [OperatorResponse]. */
 enum class OperatorHttpFailure {
@@ -71,29 +85,35 @@ class OperatorHttpException(val kind: OperatorHttpFailure, val scheme: String?, 
  * A response of any status. [body] may hold tokens, so `toString` deliberately omits it; this is
  * not a data class for the same reason.
  */
-class OperatorResponse(val status: Int, val body: String) {
+class OperatorResponse(
+    val status: Int,
+    val body: String,
+    /** The `Retry-After` header when it is a whole number of seconds, else null (the date form is not read). */
+    val retryAfterSeconds: Long? = null,
+) {
     override fun toString(): String = "OperatorResponse(status=$status)"
 }
 
 /**
  * An HTTP client for OPERATOR-CONFIGURED endpoints: the SSO issuer's discovery, JWKS and token
- * endpoints (`auth/sso/`). The address is deployment configuration, like the SMTP host or the
+ * endpoints (`auth/sso/`), and Toadie (`toadie/`). The address is deployment configuration, like the SMTP host or the
  * PostgreSQL URL, so it may legitimately sit on a private network (the e2e stub IdP lives on a
  * Docker network). This class has no address rule, so it
  * must NEVER be handed a URL taken from a request — only values read from configuration or from
- * the configured issuer's own discovery document. Construction is confined to `auth/sso/`
- * (`.claude/docs/security.md` "Operator-configured outbound HTTP").
+ * the configured issuer's own discovery document. The constructor is confined to `auth/sso/` and
+ * [forToadie] to `toadie/` (`.claude/docs/security.md` "Operator-configured outbound HTTP").
  *
  * The hardening: no redirects, no proxy (the physical socket is
  * direct too), no cookie jar, no retries, a fresh zero-idle connection pool per call, the
  * [MAX_FETCH_BYTES] cap on the declared and the streamed body, one 10-second deadline over the
- * whole exchange, and a bounded daemon pool of its own (2 workers, 8 queued) so a stalled IdP
- * starves nothing else. Caller cancellation propagates unchanged.
+ * whole exchange, and bounded daemon pools, one for the SSO calls (2 workers, 8 queued) and one
+ * for Toadie's (1 worker, 2 queued), so that a stalled server starves only its own callers.
+ * Caller cancellation propagates unchanged.
  *
  * Failures are one typed [OperatorHttpException]; any HTTP status is a normal [OperatorResponse]
  * (the token endpoint answers a failed exchange as a 400 carrying a JSON error the caller maps).
- * Nothing is logged and no audit event is emitted here — the SSO caller audits. No failure
- * message, cause or `toString` carries a path, query, form field, credential or response body.
+ * Nothing is logged and no audit event is emitted here — the caller audits. No failure
+ * message, cause or `toString` carries a path, query, form field, credential or a request or response body.
  *
  * Internal constructor parameters are test seams; production uses the bounded defaults.
  */
@@ -105,6 +125,15 @@ class OperatorHttp internal constructor(
 ) {
     /** [allowHttp] is passed by the SSO wiring in development mode only; production is https-only. */
     constructor(allowHttp: Boolean = false) : this(allowHttp, DEFAULT_OPERATOR_TIMEOUT, OPERATOR_HTTP_EXECUTOR, {})
+
+    companion object {
+        /**
+         * The client of reading Toadie: the same rules, on Toadie's own pool. [allowHttp] is for development mode only. [dns] resolves
+         * the host of each connection, so that the reader judges the very addresses that are connected to (`toadie/`).
+         */
+        fun forToadie(allowHttp: Boolean, dns: Dns): OperatorHttp =
+            OperatorHttp(allowHttp, DEFAULT_OPERATOR_TIMEOUT, TOADIE_HTTP_EXECUTOR) { it.dns(dns) }
+    }
 
     suspend fun getJson(url: String): OperatorResponse {
         val target = parseTarget(url)
@@ -127,6 +156,21 @@ class OperatorHttp internal constructor(
         val request = baseRequest(target).apply {
             if (basicAuth != null) header("Authorization", basicAuthorization(basicAuth.first, basicAuth.second))
         }.post(form).build()
+        return execute(target, request)
+    }
+
+    /**
+     * POSTs [body] as `application/json` with `Authorization: Bearer [bearer]`. The bearer is a secret of the deployment: it goes to
+     * the host of [url] and nowhere else, since no redirect is followed.
+     */
+    suspend fun postJson(url: String, body: String, bearer: String): OperatorResponse {
+        // Said here and in fixed words, so that no refusal further down can quote the value.
+        require(bearer.isNotEmpty() && bearer.all { it in '!'..'~' }) { "A bearer value is printable ASCII without spaces" }
+        val target = parseTarget(url)
+        val request = baseRequest(target)
+            .header("Authorization", "Bearer $bearer")
+            .post(SentOnce(body.toRequestBody(JSON_MEDIA_TYPE)))
+            .build()
         return execute(target, request)
     }
 
@@ -189,6 +233,20 @@ class OperatorHttp internal constructor(
     }
 }
 
+/**
+ * A body that is sent once. Without it OkHttp repeats a request that was answered `503` with `Retry-After: 0`, which
+ * `retryOnConnectionFailure(false)` does not stop.
+ */
+private class SentOnce(private val body: RequestBody) : RequestBody() {
+    override fun contentType() = body.contentType()
+
+    override fun contentLength() = body.contentLength()
+
+    override fun isOneShot() = true
+
+    override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+}
+
 private class OperatorCall(
     private val target: HttpUrl,
     private val request: Request,
@@ -215,7 +273,8 @@ private class OperatorCall(
             val response = newCall.execute()
             var completed = false
             try {
-                val result = OperatorResponse(response.code, readBody(response))
+                val retryAfter = response.header("Retry-After")?.trim()?.toLongOrNull()?.takeIf { it >= 0 }
+                val result = OperatorResponse(response.code, readBody(response), retryAfter)
                 completed = true
                 return result
             } finally {

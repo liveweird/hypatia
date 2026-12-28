@@ -63,7 +63,7 @@ Use it instead of hand-rolling setup.
 
 - **Applies when:** adding a test that starts a child JVM with the flags of the server and measures its heap (`PostgresServiceHeapTest`), or changing the heap, a limit it measures or `security.md` "Heap layout".
 - **Requirement:** a test that takes minutes is in the JUnit 4 category `HeapBudget` (`@Category(HeapBudget::class)`): `:server:test` leaves the category out and `:server:heapTest` (one JVM, no forks) runs only it, in the CI job "Heap budget", which the Quality gate needs. `PostgresHeapTest` takes seconds and stays in `:server:test`. The harness measures what the heap pools hold right after a full collection (`MemoryPoolMXBean.collectionUsage`, not the free memory, which the threads move by several MiB while they allocate), and the ceilings are fixed figures, not derived from the limits. It also fails a run in which two imports were inside their read at once.
-- **Reference:** `PostgresServiceHeapTest.kt`, `PostgresServiceHeapHarness.kt` (`-Dheap.histogram=<file>` writes what a peak is made of), `LargeSchema.kt`, `server/build.gradle.kts`.
+- **Reference:** `PostgresServiceHeapTest.kt`, `PostgresServiceHeapHarness.kt` (`-Dheap.histogram=<file>` writes what a peak is made of), `LargeSchema.kt`, `ToadieAtCaps.kt`, `server/build.gradle.kts`.
 - **Enforcement:** `infrastructure.test.js` pins the job, its place in the Quality gate and the category seam.
 - **Exception:** none.
 

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "@testing-library/react";
 import AssetToadieCard from "./AssetToadieCard";
-import { asset, column, ref, toadieReference } from "../test/assetFixtures";
+import { asset, column, ref, toadieReference, toadieSettings } from "../test/assetFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
 
@@ -13,8 +13,10 @@ const ADDRESS = "https://toadie.example.test";
 function setup({ address = ADDRESS as string | null, references = [] as ReturnType<typeof toadieReference>[], extra = [] as MockRoute[], id = 10 } = {}) {
   const fetchMock = mockFetch([
     ...extra,
-    { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: address } } },
+    { match: "/api/v1/toadie", respond: { status: 200, body: toadieSettings(address) } },
     { match: `/api/v1/assets/${id}/toadie-references`, respond: () => jsonResponse(200, { items: references }) },
+    // A server with no copy of Toadie: the add dialog offers no search.
+    { match: "/api/v1/toadie/entities", respond: () => jsonResponse(200, { copyRead: false, items: [], truncated: false }) },
   ]);
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
@@ -36,11 +38,22 @@ describe("The Toadie card", () => {
     expect(callsTo(fetchMock, "GET", "/api/v1/assets/10/toadie-references")).toHaveLength(0);
   });
 
+  test("closes with how old the server's copy of Toadie is, from the one request that gives the address", async () => {
+    const fetchMock = setup({
+      extra: [{ match: "/api/v1/toadie", respond: { status: 200, body: toadieSettings(ADDRESS, { enabled: true, lastSuccessAt: 0 }) } }],
+    });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    expect(await screen.findByText(/^Toadie as of /)).toBeInTheDocument();
+    expect(callsTo(fetchMock, "GET", "/api/v1/toadie")).toHaveLength(1);
+  });
+
   test("says nothing yet, when nothing is said", async () => {
     setup();
     renderWithProviders(<AssetToadieCard asset={asset()} />);
     expect(await screen.findByRole("heading", { name: "Toadie" })).toBeInTheDocument();
     expect(await screen.findByText("Nothing is said about Toadie yet.")).toBeInTheDocument();
+    // A server that does not read Toadie adds nothing to the card.
+    expect(screen.queryByRole("group", { name: "State of reading Toadie" })).not.toBeInTheDocument();
   });
 
   test("groups the references as same as and used by, each a link that opens Toadie in a new tab, with who said it and the note", async () => {
@@ -131,7 +144,7 @@ describe("The Toadie card", () => {
     vi.stubGlobal(
       "fetch",
       mockFetch([
-        { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: ADDRESS } } },
+        { match: "/api/v1/toadie", respond: { status: 200, body: toadieSettings(ADDRESS) } },
         { match: "/api/v1/assets/10/toadie-references", respond: { status: 500, body: {} } },
       ]),
     );
@@ -271,6 +284,19 @@ describe("The Toadie card", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await within(dialog).findByText("The reference was not saved");
     expect(callsTo(fetchMock, "GET", "/api/v1/assets/10/toadie-references")).toHaveLength(1);
+  });
+
+  test("a refusal because a reading of Toadie is being published says so, and not that a database is busy", async () => {
+    const user = userEvent.setup();
+    const body = { type: "urn:hypatia:database-busy", title: "Conflict", status: 409, databases: [] };
+    setup({ extra: [{ method: "POST", match: "/api/v1/assets/10/toadie-references", respond: { status: 409, body } }] });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    await user.click(await screen.findByRole("button", { name: "Add a reference" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByRole("textbox", { name: /Blueprint/ }), "resource");
+    await user.type(within(dialog).getByRole("textbox", { name: /Identifier/ }), "orders-db");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText(/^What was just read from Toadie is being saved/)).toBeInTheDocument();
   });
 
   test("removing asks first, then deletes the reference", async () => {

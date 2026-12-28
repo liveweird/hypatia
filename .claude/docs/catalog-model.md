@@ -668,12 +668,14 @@ Limits are in `SchemaLimits`; a database beyond them is refused whole, never cut
 
 Toadie is a sister app whose entities (a service, a `resource` such as a database, a `dataset`) are each addressed by a **blueprint** and an
 **identifier**. A person says in Hypatia that a database, schema or table **is the same as** (`SAME`) such an entity, or **is used by**
-(`USED_BY`) it, and gets a link that opens the entity in Toadie. **Hypatia never calls Toadie**: a reference is two strings, kept as they were
-given (both compare without case, as Toadie's own unique index does: `LOWER`, PostgreSQL's fold), and nothing of Toadie is read, copied or checked. The two are
-always two separate values, never one `blueprint/identifier` string.
+(`USED_BY`) it, and gets a link that opens the entity in Toadie. **Adding or showing a reference asks nothing of Toadie**: it is two strings, kept as they were
+given (both compare without case, as Toadie's own unique index does: `LOWER`, PostgreSQL's fold), and not checked against anything. The two are
+always two separate values, never one `blueprint/identifier` string. Where the deployment reads Toadie (`TOADIE_ENABLED`, `.claude/docs/security.md`
+"Reading Toadie"), the server keeps a copy of its entities (`.claude/docs/persistence.md` "Toadie copy (V27)") and a reference follows its
+entity ("A reference follows its entity" below); the row and the history keep the two strings a person gave.
 
 - **Table:** `asset_toadie_references` (`V17`): asset, kind, blueprint (at most 100 characters, as Toadie's blueprints), identifier (at most
-  200, as its entities), note (at most 2,000), who and when. Unique per asset, kind, `LOWER(blueprint)` and `LOWER(identifier)` (`409`); indexed by
+  200, as its entities), note (at most 2,000), who and when. Unique per asset, kind, `LOWER(blueprint)` and `LOWER(identifier)` (`409`; since V27 the names decide this only for a never-found reference, `.claude/docs/persistence.md` "Toadie copy (V27)"); indexed by
   `(LOWER(blueprint), LOWER(identifier))` for the lookup by entity. No provenance: only people add one. No update: remove it and add it again.
 - **Where:** on a database, schema or table. A column has none of its own (`400`) and shows those above it. They **add up** on the way down
   as classifications do (they do not replace one another as owners do): `GET /api/v1/assets/{id}/toadie-references` answers the asset's own
@@ -681,22 +683,47 @@ always two separate values, never one `blueprint/identifier` string.
 - **At most 50 of its own** per asset (`409` for the 51st; those shown from above do not count), exact under concurrent writers
   (`.claude/docs/persistence.md` "Locks and cooperating writers"). An asset that an import found gone (REMOVED) cannot be given one (`400`, as for a
   link) and can lose one; it keeps what it had. A database that leaves the catalog takes its references with it.
-- **History:** `REFERENCE_ADDED` and `REFERENCE_REMOVED` on the asset, with `kind`, `blueprint` and `identifier`, in the transaction of the change. A
+- **History:** `REFERENCE_ADDED` and `REFERENCE_REMOVED` on the asset, with `kind`, `blueprint` and `identifier` as a person typed them, in the transaction of the change. A
   reference is not metadata: it does not move the asset's revision. An import never touches one.
 - **The address:** `TOADIE_BROWSER_URL` (`toadie.browserUrl`), optional and validated at start (`catalog/ToadieBrowserUrl.kt`), is where links into
-  Toadie start; `GET /api/v1/toadie` hands it to the SPA (null when unset). References are read and written whether or not it is set; only the
+  Toadie start; `GET /api/v1/toadie` hands it to the SPA (null when unset), beside `reading`, the state of the copy. References are read and written whether or not it is set; only the
   SPA hides its card. Toadie's two public entity addresses, `/entities/<blueprint>/<identifier>` and `/entities/view?blueprint=&identifier=`,
   are built and taken apart in the browser (`web/src/utils/toadieLinks.ts`, ported from Toadie's `entityLinks.ts`).
 - **The page Toadie opens** (R2): `GET /api/v1/toadie-references?blueprint=&identifier=` answers which assets are said to be the same as, or
   used by, one entity: only where the reference is said (nothing below it), both keys compared without case through `lower` (the
   index `idx_asset_toadie_references_entity`), `SAME` before `USED_BY`, then by path, REMOVED assets included and marked, each asset
   read as the asset list reads it (`assets()`, for the whole page at once: classifications and the owner, own or inherited). No match is
-  an empty page, never `404`; the keys are two values and never `blueprint/identifier` (`.claude/docs/list-endpoints.md`). The SPA page is
+  an empty page, never `404`; the keys are two values and never `blueprint/identifier` (`.claude/docs/list-endpoints.md`). The answer
+  also says what the copy knows of the entity asked about (`entity`: its title and state, linked or not). The SPA page is
   `/toadie/:blueprint/:identifier`, **a public, stable address**: Toadie shows it on its own entity pages as a calculated property
   (`<hypatia>/toadie/<blueprint>/` and the identifier percent-encoded as one path segment, `| @uri` in its blueprint), so renaming it breaks
   every one of them. (An entity called `.` or `..` has no such address: a browser folds the path before anybody sees it.) It is pinned on the route in `web/src/App.tsx`, described in `.claude/docs/web/toadie.md` "The page Toadie opens" and guarded by
   `e2e/tests/toadie-entity.spec.ts`.
-- **Code:** `catalog/ToadieReferences.kt` (the contract's shapes and validation), `ToadieReferenceService.kt`, `ToadieReferenceRoutes.kt`.
+- **A reference follows its entity** (`catalog/ToadieReferenceCopy.kt`). Once it is found to mean one, everything that shows or finds it
+  goes by the last blueprint and identifier Hypatia knew for that entity, **also where the deployment has stopped reading Toadie**: a
+  typed name may by then be another entity's. A reference never found goes by the typed names. Where Toadie is read it also has the
+  entity's `title` (null when the copy has none) and `toadieState`: `CURRENT`; `GONE` (with `goneSince` where the copy still has the
+  entity; none for a set-aside one, which is one whose entity cannot be told, after an accepted reading or because the asset already
+  has that entity, and keeps the last `title` Hypatia knew); `UNKNOWN` (Toadie has been read and has no such entity); `NOT_READ` (not read since the reference was entered, so
+  nothing is said of its names). Where it is not read, every reference is `NOT_READ`, without a title. How an id is found, kept and lost:
+  `.claude/docs/persistence.md` "Toadie copy (V27)".
+  - **Creating** takes the id of the entity the copy has for the names (exact spelling first, then without case, lowest id); no match,
+    or a reading that is held back, leaves no id, and a later reading gives it. A person is never refused for an entity the copy does
+    not have: Toadie may be ahead of it. While a publish writes references it waits, and is a `409` if that takes too long
+    (`.claude/docs/persistence.md` "Locks and cooperating writers").
+  - **The same reference** (`409`) is judged by the entity's id where the names find one, else by names: the typed ones of a never-found
+    reference, the current ones of a found one, none of one whose entity is gone or that is set aside. So an asset may refer to a
+    renamed entity and to the one that took its old name, and to a new entity under the name of one that is gone.
+  - **Finding by names** (the page Toadie opens, `toadieSameAs`, `toadieUsedBy`) is by those names, over the one entity still there
+    under them (the exact spelling first): a renamed entity is no longer found by its old name. A gone or set-aside reference is found by
+    its last names only while no entity that is still there has them, so an entity that took a name over does not get the other's
+    assets. `IS NULL` and the `toadieReference` filter ask nothing of names and count every reference.
+- **Searching the entities:** `GET /api/v1/toadie/entities?q=&blueprint=` (`toadie/ToadieSearch.kt`), for picking the entity of a
+  reference: those still in Toadie whose title, identifier or blueprint holds the text without case and diacritics, the text itself first,
+  then its start, then the rest, at most 20 with `truncated`; `copyRead` false where there is nothing to search. Every blueprint the copy
+  has, teams (`_team`) included: a team that uses a table is something a person says, and typing one was always possible. No tool offers
+  it to a key.
+- **Code:** `catalog/ToadieReferences.kt` (the contract's shapes and validation), `ToadieReferenceService.kt`, `ToadieReferenceRoutes.kt`, `ToadieReferenceCopy.kt`; `toadie/ToadieRoutes.kt` and `ToadieSearch.kt` for `/api/v1/toadie`.
 - **In effect, and finding by them.** What the card shows is what a reference to Toadie is **in effect** for an asset: its own and those of its
   table, schema and database (they add up; nothing below counts, and a column has none of its own). The list and the graph filter by it with
   `toadieReference` (`ANY`, `SAME`, `USED_BY`, or `NONE`: nothing in effect, own or above; in the SPA the "Linked to Toadie" select of the filter panel, drawn where Toadie has an address and wherever the filter is in force, `.claude/docs/web/filters-in-the-address.md`), and the query language reads it as the two lists
@@ -705,8 +732,8 @@ always two separate values, never one `blueprint/identifier` string.
   everything else about a reference does). One definition in SQL, `toadieReferenced` (`catalog/ToadieReferenceConditions.kt`), in the
   hashed form of `classified`: the ids that carry a reference are fetched once and the assets are tested against them (measured with
   200,000 columns and 4,800 references: the page and the count of every value, also `NONE`, in 15 to 130 ms, the graph in 10 to 30 ms, no new
-  index). A reference stays on an asset that left its database, so a REMOVED table is found by its own and its schema's. Agents see nothing
-  of a reference in a tool's answer and no key can write one (the route is a person's); they may use the two lists in `run_query`, which
+  index; a text comparison joins the entity of each reference for its current names). A reference stays on an asset that left its database, so a REMOVED table is found by its own and its schema's. Agents see nothing
+  of a reference or of Toadie's titles in a tool's answer and no key can write one (the route is a person's); they may use the two lists in `run_query`, which
   returns assets and never the references themselves.
 
 ## A damaged row

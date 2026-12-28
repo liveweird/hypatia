@@ -9,6 +9,9 @@ import { database } from "../test/databaseFixtures";
 import { jsonResponse } from "../test/http";
 import { renderWithProviders } from "../test/render";
 
+// The card about reading Toadie asks for itself; it has its own tests (`ToadieReadingStatus.test.tsx`), and these count their requests.
+vi.mock("../components/ToadieReadingStatus", () => ({ default: () => null }));
+
 type User = ReturnType<typeof userEvent.setup>;
 
 const NAMES: Record<number, string> = { 1: "billing", 2: "crm", 3: "dwh" };

@@ -39,6 +39,7 @@ class AdminRouteOrderTest {
         HttpMethod.Delete to "/api/v1/users/999999999",
         HttpMethod.Put to "/api/v1/users/999999999/features",
         HttpMethod.Delete to "/api/v1/users/999999999/sso",
+        HttpMethod.Post to "/api/v1/toadie/refresh",
     )
 
     private suspend fun HttpClient.sendGarbage(method: HttpMethod, path: String) = request(path) {

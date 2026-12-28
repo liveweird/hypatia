@@ -79,9 +79,15 @@ services:
       # The URL password-reset / MFA / import-notice emails link to. localhost is right for the one-machine
       # demo only — set MAIL_APP_URL to the address other people reach the stack at.
       MAIL_APP_URL: "${MAIL_APP_URL:-http://localhost:8092}"
-      # Your Toadie as a browser reaches it, e.g. http://localhost:8081. Only links start there, Hypatia never calls it. Without it
+      # Your Toadie as a browser reaches it, e.g. http://localhost:8081. Only links start there, that address is never fetched. Without it
       # no page has a Toadie card.
       TOADIE_BROWSER_URL: "${TOADIE_BROWSER_URL:-}"
+      # Reading Toadie, off unless TOADIE_ENABLED=true (.claude/docs/security.md "Reading Toadie"). TOADIE_BASE_URL is Toadie as this
+      # container reaches it (on your machine e.g. http://host.docker.internal:8081), TOADIE_API_KEY a key of Toadie with the scope `read`.
+      TOADIE_ENABLED: "${TOADIE_ENABLED:-false}"
+      TOADIE_BASE_URL: "${TOADIE_BASE_URL:-}"
+      TOADIE_API_KEY: "${TOADIE_API_KEY:-}"
+      TOADIE_REFRESH_SECONDS: "${TOADIE_REFRESH_SECONDS:-300}"
       # OpenTelemetry passthrough. The defaults equal the code's own
       # (core/.../OpenTelemetry.kt), so leaving these unset changes nothing. To ship to a collector,
       # also set OTEL_EXPORTER_OTLP_ENDPOINT (and OTEL_EXPORTER_OTLP_PROTOCOL when not http/protobuf)

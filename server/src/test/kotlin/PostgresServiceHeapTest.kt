@@ -1,6 +1,7 @@
 package ch.nokillswit
 
 import ch.nokillswit.connectors.SchemaLimits
+import ch.nokillswit.infra.fetch.MAX_FETCH_BYTES
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
@@ -25,10 +26,15 @@ interface HeapBudget
  * writes the most history there is. The `MAXIMUM` shape, the most `SchemaLimits` allows, is pinned beside a second import and beside
  * a connection test, unchanged and changed.
  *
+ * A reading of Toadie takes neither a permit nor the turn, so what it holds is on top of an import. One at its caps ([ToadieAtCaps],
+ * served by the JVM of the test) is read by the real reader and published, beside the import of the `MAXIMUM` shape that changes
+ * every comment.
+ *
  * Here, in three runs on a machine that was busy with other work, the tests took 1 to 3, 4 to 6 and 4.5 to 12 minutes, in the
  * order below (each a PostgreSQL container, the application, one stored import and its runs of the sampler), more than the rest of
- * the suite's tests do. They are three tests so that each has a JVM and a report of its own. What a peak is made of is found by
- * running the harness by hand with `-Dheap.histogram=<file>`, which writes the class histogram taken at the highest peak.
+ * the suite's tests do; the one with Toadie, added since, takes about a minute. Each is a test so that it has a JVM and a report
+ * of its own. What a peak is made of is found by running the harness by hand with `-Dheap.histogram=<file>`, which writes the class
+ * histogram taken at the highest peak.
  *
  * In the category [HeapBudget]: `:server:test` leaves it out and `:server:heapTest` runs it, as a job of its own in CI.
  */
@@ -110,8 +116,24 @@ class PostgresServiceHeapTest {
         stayUnderTheCeiling("MAXIMUM", "2/0/same", "1/1/same", "2/0/all", "1/1/all")
     }
 
-    private fun stayUnderTheCeiling(shape: String, vararg scenarios: String) {
-        val output = runIn(shape, *scenarios)
+    /**
+     * The same import, beside a connection test, which is refused, with Toadie read and published again and again for as long as it
+     * runs. It measured 206 to 209 MiB where the import alone measured 202 to 206 (`security.md` "Heap layout" has the runs): the
+     * reading holds one page of blueprints with the relations they declare, and one page of entities.
+     */
+    @Test
+    fun `a reading of Toadie at its caps beside the largest import stays under the ceiling`() {
+        ToadieAtCaps().use { toadie ->
+            stayUnderTheCeiling("MAXIMUM", "1/1/all", toadie = toadie.base)
+
+            val page = toadie.largestEntityPage.get()
+            assertTrue(page in NEAR_THE_CAP..MAX_FETCH_BYTES, "a page of entities of $page bytes is not near the cap")
+        }
+    }
+
+    private fun stayUnderTheCeiling(shape: String, vararg scenarios: String, toadie: String? = null) {
+        val beside = listOfNotNull(toadie?.let { PostgresServiceHeapHarness.TOADIE + it })
+        val output = runIn(shape, *beside.toTypedArray(), *scenarios)
 
         for (scenario in scenarios) {
             val live = liveMebibytes(output, scenario)
@@ -129,9 +151,12 @@ class PostgresServiceHeapTest {
         /**
          * Fixed, and not derived from the limits: a limit that is raised is a bound that must be raised here too, knowingly. It is 85% of
          * the 256 MiB, which leaves 40 MiB for what parsing, writing and the collector need on top of what is live: a JVM with the flags of
-         * the server was seen to live through 240 MiB of live heap, and the measurements above are under it with 8 MiB to spare at the
+         * the server was seen to live through 240 MiB of live heap, and the measurements above are under it with 7 MiB to spare at the
          * least.
          */
         const val CEILING_MIB = 216L
+
+        /** The least that the largest page of the fake Toadie may be, so that it goes on being one near the 1 MiB an answer may have. */
+        const val NEAR_THE_CAP = 900_000
     }
 }

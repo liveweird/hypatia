@@ -200,6 +200,34 @@ spec:
                   name: hypatia-config
                   key: TOADIE_BROWSER_URL
                   optional: true
+            # Reading Toadie is opt-in and ships off; every key is optional. To enable, set TOADIE_ENABLED="true" and TOADIE_BASE_URL
+            # (Toadie as this pod reaches it, https in production) in `hypatia-config`, and TOADIE_API_KEY (a key of Toadie with the
+            # scope `read`) in `hypatia-secrets` (k8s/templates/secret.yaml), then restart; an incomplete set makes the app refuse to
+            # start. TOADIE_REFRESH_SECONDS (default 300) is optional. The rules are .claude/docs/security.md "Reading Toadie".
+            - name: TOADIE_ENABLED
+              valueFrom:
+                configMapKeyRef:
+                  name: hypatia-config
+                  key: TOADIE_ENABLED
+                  optional: true
+            - name: TOADIE_BASE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: hypatia-config
+                  key: TOADIE_BASE_URL
+                  optional: true
+            - name: TOADIE_REFRESH_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: hypatia-config
+                  key: TOADIE_REFRESH_SECONDS
+                  optional: true
+            - name: TOADIE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hypatia-secrets
+                  key: TOADIE_API_KEY
+                  optional: true
             # OpenTelemetry passthrough. The literals equal the code's
             # own defaults (core/.../OpenTelemetry.kt), so they change nothing until edited. To ship
             # to a collector, also set OTEL_EXPORTER_OTLP_ENDPOINT (and OTEL_EXPORTER_OTLP_PROTOCOL

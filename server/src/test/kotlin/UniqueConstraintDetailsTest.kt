@@ -39,8 +39,10 @@ class UniqueConstraintDetailsTest {
         assertEquals("A suggestion of this key for the same fact is already waiting", detailFor("uq_suggestions_pending_fact"))
 
     @Test
-    fun `a second identical reference to Toadie names the clash`() =
-        assertEquals("This reference already exists", detailFor("uq_asset_toadie_references_entity"))
+    fun `a second identical reference to Toadie names the clash, by its names or by its id`() {
+        assertEquals("This reference already exists", detailFor("uq_asset_toadie_references_names"))
+        assertEquals("This reference already exists", detailFor("uq_asset_toadie_references_ids"))
+    }
 
     @Test
     fun `a second decision about one flow names the clash`() =

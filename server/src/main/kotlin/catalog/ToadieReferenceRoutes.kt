@@ -21,10 +21,6 @@ import io.ktor.server.routing.routing
 import kotlinx.serialization.Serializable
 
 @Serializable
-@Resource("/api/v1/toadie")
-class ToadieResource
-
-@Serializable
 @Resource("/api/v1/toadie-references")
 class ToadieReferencesResource
 
@@ -33,19 +29,14 @@ class ToadieReferencesResource
 class ToadieReferenceId(val id: UInt)
 
 /**
- * The references between assets and the entities of Toadie, open to every signed-in person as links are, and the address that links
- * into Toadie start at. Whether that address is set changes only what the SPA shows: the references read and write either way. A bad
- * address refuses the boot (`.claude/docs/security.md` "Toadie").
+ * The references between assets and the entities of Toadie, open to every signed-in person as links are. They read and write whether
+ * or not the deployment says where Toadie is (`toadie/ToadieRoutes.kt`).
  */
 fun Application.configureToadieReferenceRoutes() {
     val references = attributes[ToadieReferenceServiceKey]
-    val settings = ToadieSettings(toadieBrowserUrl(environment.config.propertyOrNull("toadie.browserUrl")?.getString()))
 
     routing {
         authenticate {
-            get<ToadieResource> {
-                call.respond(settings)
-            }
             get<ToadieReferencesResource> {
                 val parameters = call.request.queryParameters
                 // A repeated key is a 400 as everywhere; the order is fixed (SAME first, then path), so a `sort` is refused too.

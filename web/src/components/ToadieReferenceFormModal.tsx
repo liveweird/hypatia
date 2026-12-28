@@ -1,16 +1,25 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Alert, Button, Group, Modal, Select, Stack, Text, TextInput, Textarea } from "@mantine/core";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { Asset } from "../api/assets";
 import { ApiError } from "../api/http";
-import { TOADIE_REFERENCE_KINDS, createToadieReference, type ToadieReferenceKind } from "../api/toadie";
-import { TOADIE_BLUEPRINT_MAX, TOADIE_IDENTIFIER_MAX, TOADIE_NOTE_MAX } from "../utils/limits";
-import { saveErrorMessage } from "../utils/saveError";
+import {
+  TOADIE_ENTITIES_KEY,
+  TOADIE_REFERENCE_KINDS,
+  createToadieReference,
+  searchToadieEntities,
+  type ToadieReferenceKind,
+} from "../api/toadie";
+import { useFocusAfterRemoval } from "../hooks/useFocusAfterRemoval";
+import { TOADIE_BLUEPRINT_MAX, TOADIE_IDENTIFIER_MAX, TOADIE_NOTE_MAX, TOADIE_SEARCH_MAX } from "../utils/limits";
+import { busyDatabases, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
+import { toadieLabel } from "../utils/toadieEntity";
 import { TOADIE_KIND_OPTIONS } from "../utils/toadieKinds";
 import { parseToadieLink, type ToadieLinkProblem } from "../utils/toadieLinks";
+import SearchPicker, { type PickedOption } from "./SearchPicker";
 
 const PROBLEM_LABELS: Record<ToadieLinkProblem, ParseKeys> = {
   address: "assets.toadie.linkProblem.address",
@@ -18,10 +27,23 @@ const PROBLEM_LABELS: Record<ToadieLinkProblem, ParseKeys> = {
   entity: "assets.toadie.linkProblem.entity",
 };
 
+/** What an option of the entity search stands for: the two keys, which the form's fields take. */
+const optionValue = (blueprint: string, identifier: string) => JSON.stringify([blueprint, identifier]);
+
+async function findEntities(term: string) {
+  const found = await searchToadieEntities(term);
+  const options = found.items.map((entity) => ({
+    value: optionValue(entity.blueprint, entity.identifier),
+    label: toadieLabel(entity),
+  }));
+  return { options, more: found.truncated, copyRead: found.copyRead };
+}
+
 /**
  * Says that a database, schema or table is the same as an entity of Toadie, or is used by one. The entity is a blueprint and an
- * identifier, typed or taken out of the address of its page that is pasted (in the browser: nothing is sent to Toadie, which Hypatia
- * never calls). Nothing is suggested for the blueprint, because Hypatia does not know Toadie's.
+ * identifier: picked from a search of the server's copy of Toadie (offered only where there is a copy), taken out of the address of
+ * its page that is pasted (taken apart in the browser: pasting sends nothing to Toadie), or typed, also for an entity that the copy
+ * does not have.
  */
 export default function ToadieReferenceFormModal({
   asset,
@@ -51,6 +73,27 @@ function ReferenceForm({ asset, address, onClose }: { asset: Asset; address: str
   const [blueprint, setBlueprint] = useState("");
   const [identifier, setIdentifier] = useState("");
   const [note, setNote] = useState("");
+  const [picked, setPicked] = useState<PickedOption | null>(null);
+  const searchBox = useRef<HTMLInputElement>(null);
+  // Clearing takes the clear button off the page with the pick: the keyboard goes back to the search box.
+  const keepFocus = useFocusAfterRemoval(searchBox);
+  // The first entities also say whether there is a copy to search. A failed read offers the search, which says what failed; and
+  // it stays offered while that is read again (`isFetched`, where `isError` would take the search away and bring it back).
+  const first = useQuery({ queryKey: [...TOADIE_ENTITIES_KEY, ""], queryFn: () => findEntities("") });
+  const searchable = first.isFetched && first.data?.copyRead !== false;
+  // A pick stands only while the fields hold what it filled in.
+  const shownPick = picked?.value === optionValue(blueprint, identifier) ? picked : null;
+
+  function pick(option: PickedOption | null) {
+    if (option === null) keepFocus();
+    const [pickedBlueprint, pickedIdentifier] = option ? (JSON.parse(option.value) as [string, string]) : ["", ""];
+    setPicked(option);
+    setBlueprint(pickedBlueprint);
+    setIdentifier(pickedIdentifier);
+    // What was pasted before is not what the fields hold now.
+    setLink("");
+    setProblem(null);
+  }
 
   function pasted(text: string) {
     setLink(text);
@@ -104,6 +147,24 @@ function ReferenceForm({ asset, address, onClose }: { asset: Asset; address: str
           onChange={(value) => setKind(TOADIE_REFERENCE_KINDS.find((k) => k === value) ?? "SAME")}
           allowDeselect={false}
         />
+        {searchable && (
+          <div>
+            <SearchPicker
+              label={t("assets.toadie.search.label")}
+              description={t("assets.toadie.search.hint")}
+              placeholder={t("assets.toadie.search.placeholder")}
+              clearLabel={t("assets.toadie.search.clear")}
+              noMatchLabel={t("assets.toadie.search.noMatch")}
+              moreLabel={t("assets.toadie.search.more")}
+              queryKey={TOADIE_ENTITIES_KEY}
+              search={findEntities}
+              picked={shownPick}
+              onPick={pick}
+              maxLength={TOADIE_SEARCH_MAX}
+              inputRef={searchBox}
+            />
+          </div>
+        )}
         <TextInput
           label={t("assets.toadie.link")}
           description={t("assets.toadie.linkHint")}
@@ -141,13 +202,16 @@ function ReferenceForm({ asset, address, onClose }: { asset: Asset; address: str
         {save.isError && (
           <Alert color="red" variant="light" title={t("assets.toadie.saveFailedTitle")}>
             <Text size="sm">
-              {saveErrorMessage(save.error, t, {
-                conflict: "assets.toadie.conflict",
-                notFound: "assets.toadie.gone",
-                invalid: "assets.toadie.invalid",
-                failedStatus: "common.error.saveFailedStatus",
-                failed: "common.error.saveFailedNetwork",
-              })}
+              {/* Busy without a database is a reading of Toadie that is being published. */}
+              {busyDatabases(save.error)?.length === 0
+                ? t("assets.toadie.readingBusy")
+                : saveErrorMessage(save.error, t, {
+                    conflict: "assets.toadie.conflict",
+                    notFound: "assets.toadie.gone",
+                    invalid: "assets.toadie.invalid",
+                    failedStatus: "common.error.saveFailedStatus",
+                    failed: "common.error.saveFailedNetwork",
+                  })}
             </Text>
           </Alert>
         )}

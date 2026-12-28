@@ -39,7 +39,9 @@ comparison = operand (= <> < <= > >= =~ CONTAINS "STARTS WITH" "ENDS WITH" IN) o
   `c.classifications CONTAINS c.name` are a `TYPE_MISMATCH`): their carriers are looked up once for a query, and against a property
   they would be looked up again for every row (`checkWrittenOut`).
 - `toadieSameAs` and `toadieUsedBy` hold the references to Toadie in effect (the asset's own and those of its table, schema and database,
-  as the card on its page shows them: [catalog-model.md](catalog-model.md) "References to Toadie"). An item is `blueprint`, one space and
+  as the card on its page shows them: [catalog-model.md](catalog-model.md) "References to Toadie"). A text comparison is over the names
+  each reference goes by, and leaves out a reference to a gone entity whose name another has taken ("A reference follows its entity"
+  there). An item is `blueprint`, one space and
   `identifier`, as in `'service checkout' IN t.toadieUsedBy`: an entity is two values, an identifier may hold a slash, and neither value can
   hold a space, so no other joining text is unambiguous. **Every comparison of these two lists ignores case**, as the catalog compares a
   reference, but by two folds: `IN`, `CONTAINS`, `STARTS WITH` and `ENDS WITH` through `LOWER` in PostgreSQL on both sides (never a fold in

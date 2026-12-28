@@ -493,13 +493,73 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Where links into Toadie start
+         * Where links into Toadie start, and the state of reading it
          * @description Any authenticated user. `browserUrl` is the address of Toadie that the deployment says its links start at
          *     (`TOADIE_BROWSER_URL`: absolute http or https, no user info, query, fragment or trailing slash), or null where it says
-         *     none. It is only ever drawn as a link and never fetched: Hypatia does not call Toadie. References can be read and
-         *     written whether or not it is set; only the page that shows them hides.
+         *     none. It is only ever drawn as a link and never fetched. References can be read and written whether or not it is set;
+         *     only the page that shows them hides. `reading` says whether the server reads Toadie itself (`TOADIE_ENABLED`, at an
+         *     address of its own that no response holds) and how that goes: it changes with time, so a client asks again.
          */
         get: operations["getToadie"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/toadie/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read Toadie now
+         * @description Administrators only. Starts a reading of Toadie and answers at once; `GET /api/v1/toadie` says in `reading.running`
+         *     when it is over, and in `reading.problem` how it ended. While a reading runs nothing more is started, and the answer is
+         *     the same `202`.
+         *
+         *     A reading from another address than the stored copy, or with an older revision than the copy's (a Toadie restored from a
+         *     backup), is held back: `reading.heldBack` says which, and neither the clock nor a request without `accept` publishes it.
+         *     `accept` names the hold that the administrator saw and accepts. Accepting it means that Hypatia takes this Toadie's data
+         *     in place of the copy and looks for the entity of every reference again, by its id and the last names it knew; a
+         *     reference whose entity cannot be told for certain reads as gone until an entity with that id and those names appears.
+         *     `409` when that hold is not the one standing, or while a reading runs: nothing is accepted then. A code that is not a
+         *     hold is `400`.
+         *
+         *     `429` with `Retry-After` for another reading asked for within 10 seconds; a request that starts none, because one runs or
+         *     because a hold stands and `accept` is not given, is not counted. `503` where this deployment does not read
+         *     Toadie.
+         */
+        post: operations["refreshToadie"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/toadie/entities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search the entities of Toadie
+         * @description Any authenticated user. Searches Hypatia's copy of Toadie, for picking the entity of a reference: the entities still in
+         *     Toadie whose title, identifier or blueprint holds `q`, without case and diacritics. Those whose title or identifier is `q`
+         *     come first, then those that start with it, then those that hold it, then those whose blueprint alone does; by title within
+         *     each. Without `q` (or with a blank one) the first by title. Unpaged: at most 20, with `truncated` when more match, so that
+         *     the answer is to type more. `copyRead` false says that nothing could be searched (this deployment does not read Toadie, or
+         *     has not read it yet), which is not the same as nothing found.
+         */
+        get: operations["searchToadieEntities"];
         put?: never;
         post?: never;
         delete?: never;
@@ -524,6 +584,10 @@ export interface paths {
          *     `inherited` true when it is not the one asked about). Own ones first, then by level from the table up, then oldest
          *     first. A column has none of its own and shows those above it. At most 50 per asset, so at most 150 in all
          *     (a table's own, its schema's and its database's; a column's table, schema and database).
+         *
+         *     A reference that was found to mean an entity of Toadie goes by the last `blueprint` and `identifier` Hypatia knew for it,
+         *     also where the deployment no longer reads Toadie. Where it does, `title` is the entity's and `toadieState` says whether
+         *     it is still there.
          */
         get: operations["listAssetToadieReferences"];
         put?: never;
@@ -531,8 +595,13 @@ export interface paths {
          * Say that an asset is the same as, or is used by, an entity of Toadie
          * @description Any authenticated user. On a database, schema or table: `400` for a column and for an asset that its database no longer
          *     has (the same rule as for adding a link). The `blueprint` and the `identifier` of the entity are two separate values and
-         *     are kept exactly as given; Hypatia does not look the entity up, and nothing in Toadie changes. `409` for the same kind,
-         *     blueprint and identifier (both compared without case) on the same asset, and for a 51st reference of its own.
+         *     are kept exactly as given; nothing in Toadie changes, and Toadie is not asked. Where the deployment reads Toadie, the
+         *     reference takes the entity of Hypatia's copy that has these names (the exact spelling first, then without case) and
+         *     follows it from then on; an entity the copy does not have is not refused, and the reference takes it once a reading
+         *     brings it (so too while a reading is held back). `409` for the same kind and entity on the same asset: the same entity
+         *     where the copy has it, else the same blueprint and identifier (both compared without case); an entity that was renamed
+         *     and another that took its old name are two. `409` too for a 51st reference of its own, and, as
+         *     `urn:hypatia:database-busy`, when a reading that is being published holds the references for too long.
          *     Leaves a `REFERENCE_ADDED` line in the history of the asset and does not change its revision. An import never touches it.
          */
         post: operations["createAssetToadieReference"];
@@ -559,6 +628,11 @@ export interface paths {
          *     linked yet" is an answer, and so is an entity Toadie has never heard of. Assets that an import found gone
          *     (`state` REMOVED) are included and marked. Ordered by kind (`SAME` before `USED_BY`), then by the path of the asset;
          *     there is no `sort`.
+         *
+         *     Where the deployment reads Toadie, the keys are the names an entity has now: a renamed entity is found by its new names
+         *     and no longer by its old ones, and an entity that took over a name does not get the other's assets. References to an
+         *     entity that is gone are found by its last names only while no entity in Toadie has them. `entity` says what Hypatia's
+         *     copy knows of the entity of these names, whether anything is linked to it or not.
          */
         get: operations["listToadieReferences"];
         put?: never;
@@ -2791,11 +2865,47 @@ export interface components {
             identifier: string;
             note?: string | null;
         };
+        /**
+         * @description What Hypatia's copy of Toadie says of the entity of a reference. `CURRENT`: it is in Toadie. `GONE`: it is no longer
+         *     there, it cannot be told which it is, or the asset has another reference to it. `UNKNOWN`: Toadie has been read and has no such entity. `NOT_READ`: this
+         *     deployment does not read Toadie, or has not read it since the reference was entered; nothing is said of its entity.
+         * @enum {string}
+         */
+        ToadieState: "CURRENT" | "GONE" | "UNKNOWN" | "NOT_READ";
+        /** @description The entity of the names a lookup asks for, as Hypatia's copy knows it. */
+        ToadieEntityState: {
+            /** @description As the copy spells it where it has the entity, else as asked. */
+            blueprint: string;
+            /** @description As the copy spells it where it has the entity, else as asked. */
+            identifier: string;
+            /** @description Its title in Toadie, or null where the copy has none. */
+            title: string | null;
+            toadieState: components["schemas"]["ToadieState"];
+            /**
+             * Format: int64
+             * @description When a reading first did not find it, in epoch milliseconds, where the copy still knows.
+             */
+            goneSince: number | null;
+        };
+        ToadieEntityMatch: {
+            blueprint: string;
+            identifier: string;
+            title: string | null;
+        };
+        ToadieEntitySearch: {
+            /** @description False where this deployment does not read Toadie or has not read it yet; `items` is empty then. */
+            copyRead: boolean;
+            items: components["schemas"]["ToadieEntityMatch"][];
+            /** @description More entities match than `items` holds. */
+            truncated: boolean;
+        };
         ToadieReferenceResponse: {
             /** Format: int32 */
             id: number;
             kind: components["schemas"]["ToadieReferenceKind"];
+            /** @description The blueprint the entity has now where Hypatia knows it, else the last it knew or the typed one. */
             blueprint: string;
+            /** @description The identifier the entity has now where Hypatia knows it, else the last it knew or the typed one. */
             identifier: string;
             note: string | null;
             /** Format: int64 */
@@ -2805,6 +2915,17 @@ export interface components {
             asset: components["schemas"]["AssetRef"];
             /** @description True when it is said on an asset above the one that was asked about. Always false in the answer to a create and to a get by id. */
             inherited: boolean;
+            /**
+             * @description The title of the entity in Toadie; for a `GONE` one the last Hypatia knew. Null where there is none, or where the
+             *     deployment does not read Toadie.
+             */
+            title: string | null;
+            toadieState: components["schemas"]["ToadieState"];
+            /**
+             * Format: int64
+             * @description For `GONE`, when a reading first did not find the entity, in epoch milliseconds, where the copy still knows.
+             */
+            goneSince: number | null;
         };
         ToadieReferenceList: {
             items: components["schemas"]["ToadieReferenceResponse"][];
@@ -2830,11 +2951,68 @@ export interface components {
             pageSize: number;
             /** Format: int64 */
             total: number;
+            entity: components["schemas"]["ToadieEntityState"];
         };
         ToadieSettings: {
             /** @description Where links into Toadie start, without a trailing slash; null where the deployment sets none. */
             browserUrl: string | null;
+            reading: components["schemas"]["ToadieReadingState"];
         };
+        /** @description The state of the copy that Hypatia keeps of Toadie. Where `enabled` is false every other member is empty. */
+        ToadieReadingState: {
+            /** @description Whether this deployment reads Toadie. */
+            enabled: boolean;
+            /** @description Whether the instance that answers reads by itself; false where its interval is 0, which leaves that to another. */
+            scheduled: boolean;
+            /** @description Whether a reading is under way. */
+            running: boolean;
+            /**
+             * Format: int64
+             * @description When the copy was last known to be current (read, or Toadie said nothing had changed), in epoch milliseconds; null before the first time.
+             */
+            lastSuccessAt: number | null;
+            /**
+             * Format: int64
+             * @description When a reading last started, in epoch milliseconds; null before the first.
+             */
+            lastAttemptAt: number | null;
+            problem: components["schemas"]["ToadieProblemOrNull"];
+            heldBack: components["schemas"]["ToadieHoldOrNull"];
+            /**
+             * Format: int32
+             * @description The entities of the copy that are still in Toadie.
+             */
+            entityCount: number;
+        };
+        ToadieRefreshRequest: {
+            accept?: components["schemas"]["ToadieHoldOrNull"];
+        };
+        /**
+         * @description A reading that waits for an administrator to accept it. `REVISION_WENT_BACK`: it is older than the stored copy.
+         *     `SOURCE_IS_ANOTHER`: the copy came from another address.
+         * @enum {string}
+         */
+        ToadieHold: "REVISION_WENT_BACK" | "SOURCE_IS_ANOTHER";
+        /**
+         * @description `ToadieHold`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.
+         * @enum {string|null}
+         */
+        ToadieHoldOrNull: "REVISION_WENT_BACK" | "SOURCE_IS_ANOTHER" | null;
+        /**
+         * @description Why an attempt at reading Toadie failed or was held back. The copy of the last good reading stays.
+         *     `AUTHENTICATION_FAILED`: Toadie refused the key. `RATE_LIMITED`, `UPSTREAM_UNAVAILABLE`, `TIMEOUT`, `GRAPHQL_ERROR`,
+         *     `INVALID_RESPONSE`: Toadie could not be asked, or its answer could not be used. `SOURCE_CHANGED`: Toadie kept changing
+         *     while it was read. `LIMIT_EXCEEDED`: it holds more than Hypatia reads. `REVISION_WENT_BACK` and `SOURCE_IS_ANOTHER`:
+         *     held back, because it is older than the copy, or at another address (`heldBack`). `INTERNAL_FAILURE`: Hypatia itself
+         *     failed.
+         * @enum {string}
+         */
+        ToadieProblem: "AUTHENTICATION_FAILED" | "RATE_LIMITED" | "UPSTREAM_UNAVAILABLE" | "TIMEOUT" | "GRAPHQL_ERROR" | "INVALID_RESPONSE" | "SOURCE_CHANGED" | "LIMIT_EXCEEDED" | "REVISION_WENT_BACK" | "SOURCE_IS_ANOTHER" | "INTERNAL_FAILURE";
+        /**
+         * @description `ToadieProblem`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.
+         * @enum {string|null}
+         */
+        ToadieProblemOrNull: "AUTHENTICATION_FAILED" | "RATE_LIMITED" | "UPSTREAM_UNAVAILABLE" | "TIMEOUT" | "GRAPHQL_ERROR" | "INVALID_RESPONSE" | "SOURCE_CHANGED" | "LIMIT_EXCEEDED" | "REVISION_WENT_BACK" | "SOURCE_IS_ANOTHER" | "INTERNAL_FAILURE" | null;
         LinkRequest: {
             kind: components["schemas"]["LinkKind"];
             /** Format: int32 */
@@ -4241,7 +4419,7 @@ export interface components {
             status: number;
             detail?: string;
             instance?: string;
-            /** @description Only with `urn:hypatia:database-busy`, and then always. For a new key and a change of a key's access: the names of the databases on the lists that an import or a deletion still held when the request gave up; empty when they were free again by the time they were looked for. For a write of the catalog: the one database it gave up waiting for. */
+            /** @description Only with `urn:hypatia:database-busy`, and then always. For a new key and a change of a key's access: the names of the databases on the lists that an import or a deletion still held when the request gave up; empty when they were free again by the time they were looked for. For a write of the catalog: the one database it gave up waiting for; empty when a reference to Toadie could not be added because a reading of Toadie was being published. */
             databases?: string[];
         };
         /** @description RFC 7807 problem detail. Served as `application/problem+json`. */
@@ -4307,7 +4485,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["ProblemDetail"];
             };
         };
-        /** @description Conflict with the current state. With the problem `type` `urn:hypatia:database-busy`: a database it is about is being imported or changed, and was still held after about five seconds (`databases` names it). Nothing was changed; the same request may succeed a moment later. */
+        /** @description Conflict with the current state. With the problem `type` `urn:hypatia:database-busy`: a database it is about is being imported or changed, and was still held after about five seconds (`databases` names it), or a reading of Toadie was being published while a reference to it was added (`databases` is empty). Nothing was changed; the same request may succeed a moment later. */
         ConflictOrDatabaseBusy: {
             headers: {
                 [name: string]: unknown;
@@ -4325,7 +4503,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
             };
         };
-        /** @description Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on /login), or too many imports, catalog queries, path searches, reads of the results to check or pictures of the lineage are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted. */
+        /** @description Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on /login), or too many imports, catalog queries, path searches, reads of the results to check or pictures of the lineage are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted, or a reading of Toadie was asked for a moment ago. */
         TooManyRequests: {
             headers: {
                 [name: string]: unknown;
@@ -4364,6 +4542,8 @@ export interface components {
          *     the name or the description.
          */
         AssetSearch: string;
+        /** @description What the title, identifier or blueprint holds. `%` and `_` are what they are, not wildcards. */
+        ToadieEntitySearchText: string;
         /** @description Case- and diacritics-insensitive substring of the asset's name or of the suggested text. */
         SuggestionSearch: string;
         DatabaseIdFilter: number;
@@ -5184,7 +5364,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The address, or null */
+            /** @description The address, or null, and the state of reading Toadie */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5193,6 +5373,73 @@ export interface operations {
                     "application/json": components["schemas"]["ToadieSettings"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    refreshToadie: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ToadieRefreshRequest"];
+            };
+        };
+        responses: {
+            /** @description A reading is running */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToadieSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+            /** @description Reading Toadie is not enabled on this deployment */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    searchToadieEntities: {
+        parameters: {
+            query?: {
+                /** @description What the title, identifier or blueprint holds. `%` and `_` are what they are, not wildcards. */
+                q?: components["parameters"]["ToadieEntitySearchText"];
+                /** @description Only entities of this blueprint, the whole name, without case. */
+                blueprint?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entities found */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToadieEntitySearch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             500: components["responses"]["InternalServerError"];
         };

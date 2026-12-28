@@ -13,6 +13,8 @@ export const LINK_NOTE_MAX = 2000;
 export const TOADIE_BLUEPRINT_MAX = 100;
 export const TOADIE_IDENTIFIER_MAX = 200;
 export const TOADIE_NOTE_MAX = 2000;
+/** The longest text the search of Toadie's entities takes. */
+export const TOADIE_SEARCH_MAX = 200;
 /** The name of a saved query: `SavedQueryRequest.name`. */
 export const SAVED_QUERY_NAME_MAX = 100;
 

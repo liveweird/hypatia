@@ -4,7 +4,8 @@
 - **Actors**: the seed administrator
 - **Owns** (exclusive server-side state): throwaway databases (`e2e-toadie-…`, and for the filter `e2e-toadie-linked-…` and `e2e-toadie-alone-…`), each with a source schema of its own, removed in
   `finally`. The stack must give an address for links into Toadie (`TOADIE_BROWSER_URL`; `e2e.yml` and `global-setup.ts` set one
-  that does not exist): locally the journey skips itself without one, under `CI` it fails. No link is ever followed and nothing is sent to Toadie.
+  that does not exist): locally the journey skips itself without one, under `CI` it fails. No link is ever followed. What Hypatia reads of
+  Toadie (titles, states) is [toadie-reading.md](toadie-reading.md).
 
 ## Scenario: a table is said to be the same as an entity of Toadie and used by another, the links open Toadie in a new tab, the schema's reference shows below, and removing asks first
 

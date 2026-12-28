@@ -1,8 +1,9 @@
 import { bearer, columnOf, schemaOf, seedShop, tableOf, toadieAddress } from "./catalog";
 import { cardOf, expect, login, openFilters, pickOption, readyFormDialog, rowOperation, test, waitForApi } from "./helpers";
 
-// Owns: one throwaway database (e2e-toadie-…) with a source schema of its own, removed in `finally`. Hypatia never calls Toadie: the journey
-// reads the address the stack gives for its links, checks the address of each link and never follows one.
+// Owns: one throwaway database (e2e-toadie-…) with a source schema of its own, removed in `finally`. The journey reads the address the
+// stack gives for links into Toadie, checks the address of each link and never follows one. What Hypatia reads of Toadie, where the
+// stack has the stand-in, is toadie-reading.spec.ts.
 
 test("a table is said to be the same as an entity of Toadie and used by another, the links open Toadie in a new tab, the schema's reference shows below, and removing asks first", async ({
   page,

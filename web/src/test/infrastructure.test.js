@@ -432,7 +432,11 @@ describe("deployment and verification safety defaults", () => {
     const backendSetup = parse(ciSource).jobs.backend.steps.find((step) => step.uses?.startsWith("actions/setup-java@"));
     for (const [name, steps, build] of [
       ["image", parse(ciSource).jobs.image.steps, "bash .github/scripts/image-check.sh"],
-      ["e2e", parse(e2eSource).jobs.e2e.steps, "docker compose -p hypatia-ci -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build"],
+      [
+        "e2e",
+        parse(e2eSource).jobs.e2e.steps,
+        "docker compose -p hypatia-ci -f docker-compose.yaml -f e2e/compose.sso.yaml -f e2e/compose.toadie.yaml up -d --build",
+      ],
     ]) {
       const setup = steps.findIndex((step) => step.uses?.startsWith("actions/setup-java@"));
       const copy = steps.findIndex((step) => step.run === "bash .github/scripts/gradle-seed.sh");
@@ -468,10 +472,10 @@ describe("deployment and verification safety defaults", () => {
     const workflow = parse(e2eSource);
     expect(workflow.on).toHaveProperty("workflow_call");
     const steps = workflow.jobs.e2e.steps ?? [];
-    // Every compose call carries the SSO overlay pair, so the stub identity provider is started, logged and removed too. The suite's
-    // setup adds the Redis service and the PostgreSQL with TLS of the e2e overlays to the project, so what reads or removes the project
-    // names those files as well.
-    const files = "-f docker-compose.yaml -f e2e/compose.sso.yaml";
+    // Every compose call carries the SSO and the Toadie overlay, so the stub identity provider and the stand-in Toadie are started,
+    // logged and removed too. The suite's setup adds the Redis service and the PostgreSQL with TLS of the e2e overlays to the project,
+    // so what reads or removes the project names those files as well.
+    const files = "-f docker-compose.yaml -f e2e/compose.sso.yaml -f e2e/compose.toadie.yaml";
     const allFiles = `${files} -f e2e/compose.redis.yaml -f e2e/compose.pg-tls.yaml`;
     expect(steps.some((step) => step.run === `docker compose -p hypatia-ci ${files} up -d --build`)).toBe(true);
     const cleanup = steps.find((step) => step.run?.includes("down --volumes"));
@@ -481,12 +485,13 @@ describe("deployment and verification safety defaults", () => {
     expect(logs?.run).toBe(`docker compose -p hypatia-ci ${allFiles} logs --no-color > e2e/stack.log`);
     const wait = steps.find((step) => step.run?.includes("/readyz"));
     expect(wait?.run).toContain("http://localhost:18090/healthz");
+    expect(wait?.run).toContain("http://localhost:18091/healthz");
     expect(steps.some((step) => step.run?.includes("npm run typecheck && npm run check:scenarios"))).toBe(true);
     // The restore drill's own unit tests run from the workflow, and the path they name must exist.
     const drillTests = steps.find((step) => step.run?.includes("node --test scripts/backup-restore/*.test.mjs"));
     expect(drillTests?.["working-directory"]).toBe("e2e");
     expect(readdirSync(resolve(repoRoot, "e2e/scripts/backup-restore")).some((file) => file.endsWith(".test.mjs"))).toBe(true);
-    // No compose invocation of the project may omit the overlay.
+    // No compose invocation of the project may omit the overlays.
     for (const step of steps) if (step.run?.includes("docker compose")) expect(step.run).toContain(files);
   });
 
@@ -752,6 +757,28 @@ describe("deployment and verification safety defaults", () => {
     expect(sso.find((entry) => entry.name === "SSO_CLIENT_SECRET").valueFrom).toHaveProperty("secretKeyRef");
     // SSO exists in compose only through the e2e overlay.
     expect(composeSource).not.toContain("SSO_");
+  });
+
+  it("keeps reading Toadie opt-in: every key is optional, the API key comes from the Secret, and compose leaves it off", () => {
+    const env = parse(appDeploymentSource).spec.template.spec.containers[0].env;
+    const reading = env.filter((entry) => entry.name.startsWith("TOADIE_"));
+    expect(reading.map((entry) => entry.name).sort()).toEqual([
+      "TOADIE_API_KEY",
+      "TOADIE_BASE_URL",
+      "TOADIE_BROWSER_URL",
+      "TOADIE_ENABLED",
+      "TOADIE_REFRESH_SECONDS",
+    ]);
+    for (const entry of reading) {
+      const ref = entry.valueFrom.secretKeyRef ?? entry.valueFrom.configMapKeyRef;
+      expect(ref.optional, entry.name).toBe(true);
+      expect(ref.key).toBe(entry.name);
+      expect(ref.name).toBe(entry.name === "TOADIE_API_KEY" ? "hypatia-secrets" : "hypatia-config");
+    }
+    expect(reading.find((entry) => entry.name === "TOADIE_API_KEY").valueFrom).toHaveProperty("secretKeyRef");
+    const compose = parse(composeSource).services.app.environment;
+    expect(compose.TOADIE_ENABLED).toBe("${TOADIE_ENABLED:-false}");
+    expect(compose.TOADIE_API_KEY).toBe("${TOADIE_API_KEY:-}");
   });
 
   it("gives the compose app service a container healthcheck", () => {

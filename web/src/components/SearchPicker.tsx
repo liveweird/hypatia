@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { Alert, Select } from "@mantine/core";
+import { useState, type ReactNode, type Ref } from "react";
+import { Alert, Select, Text } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -9,6 +9,12 @@ const DEBOUNCE_MS = 300;
 
 /** The picked entry, held by the caller (the form) so its label survives later searches. */
 export type PickedOption = { value: string; label: string };
+
+/** What a search answers when it can say that it left matches out (`more`). */
+type SearchFound = { options: PickedOption[]; more: boolean };
+
+// A label of one long word wraps inside its option, never past the dropdown.
+const OPTION_STYLES = { option: { overflowWrap: "anywhere" } } as const;
 
 /**
  * A searchable, clearable single Select over a server-side name search (debounced), ported from Hammurabi. The caller owns the
@@ -31,6 +37,8 @@ export default function SearchPicker({
   exclude,
   maxLength,
   lazy = false,
+  moreLabel,
+  inputRef,
 }: {
   label: string;
   description?: string;
@@ -41,7 +49,7 @@ export default function SearchPicker({
   /** The query-key prefix; the debounced term is appended. */
   queryKey: readonly unknown[];
   /** Runs the server-side search (page size and sort belong to the caller); `term` is "" for the unfiltered head. */
-  search: (term: string) => Promise<PickedOption[]>;
+  search: (term: string) => Promise<PickedOption[] | SearchFound>;
   /** The control is read-only for this session. */
   disabled?: boolean;
   /** A field error (a server conflict the form maps onto this control). */
@@ -63,6 +71,10 @@ export default function SearchPicker({
    * not fetch a list nobody asked to see). Default off: the unfiltered head loads with the control.
    */
   lazy?: boolean;
+  /** Said below the control, and announced, while the answer to the current term left matches out. */
+  moreLabel?: string;
+  /** The search box itself, for a caller that moves the keyboard there. */
+  inputRef?: Ref<HTMLInputElement>;
 }) {
   const { t } = useTranslation();
   const [engaged, setEngaged] = useState(!lazy);
@@ -94,7 +106,9 @@ export default function SearchPicker({
   // The picked entry leads the options under its own (stable) label: a new term replaces the rows
   // and Mantine drops a value that is no longer in `data`.
   // Below the minimum the previous rows (kept while a new key loads) are not an answer to the shorter term.
-  const options = (belowMin ? [] : (results.data ?? [])).filter((o) => o.value !== shown?.value && !exclude?.has(o.value));
+  const found = results.data ?? [];
+  const answer: SearchFound = Array.isArray(found) ? { options: found, more: false } : found;
+  const options = (belowMin ? [] : answer.options).filter((o) => o.value !== shown?.value && !exclude?.has(o.value));
   if (shown !== null) options.unshift(shown);
 
   // "No matching …" states a COMPLETED search for the CURRENT term; below the minimum the hint takes its place.
@@ -131,7 +145,15 @@ export default function SearchPicker({
         disabled={disabled}
         error={error}
         aria-busy={loading}
+        ref={inputRef}
+        styles={OPTION_STYLES}
       />
+      {/* The region is there before its words are, so that they are announced when they come. */}
+      {moreLabel !== undefined && (
+        <Text size="xs" c="dimmed" role="status">
+          {answer.more && searchCompleted && !belowMin ? moreLabel : null}
+        </Text>
+      )}
       {results.isError && !belowMin && (
         <Alert color="red" variant="light">
           {loadErrorMessage(results.error, t)}

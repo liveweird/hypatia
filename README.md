@@ -125,8 +125,29 @@ sign-on over OpenID Connect is described in [security.md](.claude/docs/security.
 `TOADIE_BROWSER_URL` is optional: the address of [Toadie](https://github.com/liveweird/toadie) that people's browsers reach, such as
 `https://toadie.example.com` (absolute http or https; a path prefix is fine; no user name, query or fragment; anything else refuses
 to start). Where it is set, an asset page has a Toadie card: "this database, schema or table is the same as, or is used by, that entity of
-Toadie", each a link that opens the entity there. Hypatia only draws the link: it never calls Toadie and holds no key to it. Without
+Toadie", each a link that opens the entity there. Hypatia only draws the link and never fetches that address. Without
 the address the references are kept and served, and the page shows no card.
+
+Hypatia can also read Toadie and keep its own copy of the names, teams and relations of its entities. It is off by default. To turn it
+on:
+
+1. In Toadie, switch its integration endpoint on (`INTEGRATION_ENABLED=true`) and create an integration key with the scope `read`, for
+   Hypatia alone (Toadie limits requests per key).
+2. In Hypatia's deployment, set these four and restart:
+
+| Setting | Value |
+|---|---|
+| `TOADIE_ENABLED` | `true` |
+| `TOADIE_BASE_URL` | Toadie as the Hypatia server reaches it, `https` in production |
+| `TOADIE_API_KEY` | the key from step 1, a secret |
+| `TOADIE_REFRESH_SECONDS` | how often to read, 60 to 3600, by default 300; 0 leaves it to another instance |
+
+An incomplete set refuses to start ([security.md](.claude/docs/security.md) "Reading Toadie"). `GET /api/v1/toadie` then says when Toadie
+was last read and what went wrong, and an administrator can ask for a reading at once (`POST /api/v1/toadie/refresh`). A Toadie at
+another address than the one read before, or one that is older (restored from a backup), is held back until an administrator accepts it:
+Hypatia then takes its data and looks for the entity of every reference again, by its number and the last names it knew. One that cannot
+be told stays and reads as no longer in Toadie. When it is the same Toadie that only moved to another address, do not accept it: see
+"Another source" in [persistence.md](.claude/docs/persistence.md).
 
 The way back from Toadie is a page of Hypatia at `/toadie/<blueprint>/<identifier>`, a public and stable address. Toadie shows it on its
 own entity pages as a calculated property: `<hypatia address>/toadie/resource/` followed by the entity's identifier percent-encoded as one

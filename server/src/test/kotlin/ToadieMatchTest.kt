@@ -2,10 +2,11 @@ package ch.nokillswit
 
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetState
-import ch.nokillswit.catalog.ToadieMatch
+import ch.nokillswit.catalog.ToadieEntityState
+import ch.nokillswit.catalog.ToadieMatchPage
 import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.catalog.ToadieReferenceRequest
-import ch.nokillswit.infra.paging.PageResponse
+import ch.nokillswit.catalog.ToadieState
 import ch.nokillswit.plugins.ProblemDetail
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -48,7 +49,7 @@ class ToadieMatchTest {
             if (extra.isNotEmpty()) url.encodedParameters.append(extra.substringBefore('='), extra.substringAfter('='))
         }
 
-    private suspend fun HttpClient.matches(blueprint: String, identifier: String, extra: String = ""): PageResponse<ToadieMatch> {
+    private suspend fun HttpClient.matches(blueprint: String, identifier: String, extra: String = ""): ToadieMatchPage {
         val response = find(blueprint, identifier, extra)
         assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
         return response.body()
@@ -75,6 +76,7 @@ class ToadieMatchTest {
         assertEquals(0L, page.total)
         assertEquals(1, page.page)
         assertEquals(20, page.pageSize)
+        assertEquals(ToadieEntityState("resource", unique, null, ToadieState.NOT_READ, null), page.entity)
     }
 
     @Test

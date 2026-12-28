@@ -13,9 +13,16 @@ authz/             CallerPrincipal, requireAdmin / requireSelfOrAdmin / requireS
                    the error handler maps to 401/403/404/409/429
 auth/              login, refresh, logout, MFA by email, password reset, login/reset throttles, token blocklist
 auth/sso/          optional OIDC sign-in (SSO_ENABLED); its own bounded HTTP client lives in infra/fetch
+toadie/            reading the sister app Toadie (TOADIE_ENABLED): its settings (ToadieConfig, `configureToadie`) and the reader:
+                   `ToadieSource` (the interface, a page at a time into a `ToadieSink`), `ToadieGraphqlSource` (paging, limits,
+                   the one restart, the host check), `ToadieExchange` (the fixed queries, one request), `ToadieAnswers` (what is
+                   judged before it is handed over). It calls Toadie through infra/fetch (`OperatorHttp.forToadie`). The copy of what it reads:
+                   `ToadieRefresh` (one attempt and the status), `ToadieStore` (the claim, staging), `ToadiePublish` (staging into
+                   the copy), `ToadieReferenceIds` (which entity each reference means) and `ToadieSearch` (the entities a person picks from);
+                   `ToadieSchedule` (the wiring, the clock, "read now", the audit of the outcomes) and `ToadieRoutes` (`/api/v1/toadie`)
 users/             accounts: ADMIN user management, own password and language, feature flags, SSO links
 catalog/           the catalog domain, and the template for a new feature (below): databases, assets, links,
-                   classifications, owners, references to Toadie (`ToadieReference*`, and `ToadieBrowserUrl`: the address of its links), graph, lineage (`Lineage*`: the picture's read, the rule of the results to check and the list of them across the catalog in `LineageChecks`, the decisions that a result does not need a classification in `LineageExemptions` with their routes in `LineageCheckRoutes`, those of them that say nothing now in `LineageSilentDecisions`, and the list of paths with its search), overview, duplicate candidates, metadata writes, ImportTimes (when a schedule's imports fall)
+                   classifications, owners, references to Toadie (`ToadieReference*`, of which `ToadieReferenceCopy` reads them through the copy, and `ToadieBrowserUrl`: the address of its links), graph, lineage (`Lineage*`: the picture's read, the rule of the results to check and the list of them across the catalog in `LineageChecks`, the decisions that a result does not need a classification in `LineageExemptions` with their routes in `LineageCheckRoutes`, those of them that say nothing now in `LineageSilentDecisions`, and the list of paths with its search), overview, duplicate candidates, metadata writes, ImportTimes (when a schedule's imports fall)
 connectors/        read the STRUCTURE of a live database: PostgresConnector and MySqlConnector (JDBC; the latter
                    for MariaDB too), ClickHouseConnector (HTTP), RedisConnector (its own RESP2 client:
                    RedisSession, RedisProtocol; RedisKeyPatterns derives the key patterns),
@@ -58,7 +65,7 @@ infra/mail/        Mailer (smtp / log / disabled transport), localized text (`Lo
 infra/paging/      PageRequest, parsePaging, PageResponse, strict query-parameter readers
 infra/validation/  sanitizeSingleLine and friends, InvalidPayloadException, JsonShapeScan
 infra/concurrency/ BoundedExecution (awaitBounded), BoundedTtlStore (instance-local TTL maps)
-infra/fetch/       OperatorHttp (operator-configured endpoints only: the SSO issuer), CappedBody, DirectSocketFactory
+infra/fetch/       OperatorHttp (operator-configured endpoints only: the SSO issuer and Toadie), CappedBody, DirectSocketFactory
 ```
 
 Module order in `application.yaml` is load-bearing: base plugins, then infrastructure (mail, crypto, Flyway, database, bootstrap), then health, then the feature route modules, then `RoutingKt.configureRouting` last (the SPA catch-all). A new cross-cutting concern is a `configureXxx()` extension under `plugins/` registered there, never called from `main.kt`. There is no DI framework: `infra/db/Database.kt` builds every service and publishes it under an `AttributeKey`; a route module reads it back from `attributes`.

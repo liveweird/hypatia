@@ -9,6 +9,12 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 - [next] **More of Toadie.** Agents reading or suggesting the links, and reading Toadie itself (names in place of identifiers, renames, who
   uses a database according to Toadie, owners that follow its teams).
+- [new] **A reference added while Toadie is away.** It takes the entity that had the name at the last reading. When that entity was renamed
+  since and another took its name, a pasted address meant the other one. The picker of the search could send the entity it picked, and typed
+  or pasted names could wait for the next reading.
+- [new] **Two references of one asset that turn out to mean one entity.** The later one reads "No longer in Toadie", though the entity is
+  there and the other reference shows it. It deserves words of its own, and could come back as soon as the other one is removed.
+- [new] **The sign-in exchange with the identity provider can be sent twice.** Its HTTP client repeats a POST after a `503` with `Retry-After: 0`, although "no retries" is documented; the same host gets it. `OperatorHttp.postJson` already sends once; `postForm` should too.
 - [parked] **GraphQL API** for other applications, as Toadie has.
 
 ## Importing
