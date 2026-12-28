@@ -17,6 +17,36 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.26.0",
+    date: "2026-12-28",
+    en: `- **An agent can record where an application's data comes from.** A database only knows the origin of the data in its views. What an application copies or calculates is written in its code. Ask your agent to read that code and to record in Hypatia which columns its data comes from. Hypatia itself gives the agent the method: what counts, how to write the note, and what to leave to people.
+- **Run it again when the code has changed.** Every note names the application, the file and the function. On the next run the agent finds its earlier links and sends only what is new, wrong or gone. It does not remove links that somebody else entered or change their words. It only adds its own line and keeps that line up to date.
+- **Agents can correct a link.** Until now an agent could only add links or suggest removing them. Now it can also suggest another note or another answer to "What happens to the data". The Suggestions page shows what is there now and what would replace it.
+- **You approve only what you have seen.** If somebody changes the link while you are deciding about a warning, Hypatia changes nothing and shows you the link as it is now.
+
+**Good to know**
+- With a key that needs approval ("Write, with approval"), corrections wait for you like everything else such a key enters. A key without approval applies them at once.
+- Foreign keys and other links that a database declares cannot be corrected.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.
+- Reload the Hypatia pages you have open after the update.
+- If you go back to an older version, corrections that are still waiting do not appear there. Decide about them first.`,
+    pl: `- **Agent może zapisać, skąd pochodzą dane aplikacji.** Baza danych zna tylko pochodzenie danych w swoich widokach. To, co kopiuje lub oblicza aplikacja, jest zapisane w jej kodzie. Poproś agenta, aby przeczytał ten kod i zapisał w Hypatii, z których kolumn pochodzą dane. Metodę podaje agentowi sama Hypatia: co się liczy, jak napisać notatkę i co zostawić ludziom.
+- **Uruchom to ponownie, gdy kod się zmieni.** Każda notatka podaje aplikację, plik i funkcję. Przy następnym uruchomieniu agent odnajduje swoje wcześniejsze powiązania i wysyła tylko to, co nowe, błędne lub nieaktualne. Nie usuwa powiązań wprowadzonych przez kogoś innego i nie zmienia ich treści. Dopisuje tylko własny wiersz i dba o jego aktualność.
+- **Agenci mogą poprawić powiązanie.** Dotąd agent mógł tylko dodać powiązanie albo zaproponować jego usunięcie. Teraz może też zaproponować inną notatkę lub inną odpowiedź na pytanie „Co dzieje się z danymi”. Strona „Propozycje” pokazuje, co jest teraz i co by to zastąpiło.
+- **Zatwierdzasz tylko to, co widzisz.** Jeśli ktoś zmieni powiązanie, gdy podejmujesz decyzję mimo ostrzeżenia, Hypatia niczego nie zmieni i pokaże powiązanie w obecnej postaci.
+
+**Warto wiedzieć**
+- Poprawki od klucza, który wymaga zatwierdzenia („Zapis z zatwierdzeniem”), czekają na Twoją decyzję, jak wszystko, co taki klucz wprowadza. Klucz bez zatwierdzania wprowadza je od razu.
+- Nie można poprawić kluczy obcych ani innych powiązań, które deklaruje baza danych.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.
+- Po aktualizacji odśwież otwarte strony Hypatii.
+- Jeśli wrócisz do starszej wersji, oczekujące poprawki nie będą tam widoczne. Najpierw podejmij decyzje o nich.`,
+  },
+  {
     version: "0.25.2",
     date: "2026-12-28",
     en: `- **You see when a key could no longer suggest something.** If you narrow what an API key may do, its earlier suggestions still wait for you. Those it could not make today are now marked "Key narrowed since", on the Suggestions page and on the page of a table or column. You decide about them as before.
