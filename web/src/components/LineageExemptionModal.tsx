@@ -6,6 +6,7 @@ import type { components } from "../api/schema";
 import { useFocusAfterFailure } from "../hooks/useFocusAfterRemoval";
 import type { useCreateLineageExemption } from "../hooks/useLineageExemptions";
 import { EXEMPTION_NOTE_MAX } from "../utils/limits";
+import { isDatabaseBusy } from "../utils/saveError";
 
 type ClassificationRef = components["schemas"]["ClassificationRef"];
 
@@ -30,7 +31,8 @@ function ExemptionForm({ fromId, toId, from, to, classification, save, errorMess
   const submit = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   // Gone, or decided already: asking again would be answered the same.
-  const stale = save.error instanceof ApiError && (save.error.status === 404 || save.error.status === 409);
+  const stale =
+    save.error instanceof ApiError && (save.error.status === 404 || save.error.status === 409) && !isDatabaseBusy(save.error);
   useFocusAfterFailure(save.isError, () => (stale ? cancel.current : submit.current));
 
   return (

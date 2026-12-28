@@ -5,6 +5,7 @@ import { bulkUpdateAssetMetadata } from "../api/assets";
 import { ApiError, ownsCurrentSession, sessionBoundary } from "../api/http";
 import { createLineageExemption } from "../api/lineageChecks";
 import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
+import { isDatabaseBusy } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 import { useModalTarget } from "./useModalTarget";
 
@@ -80,7 +81,8 @@ function byClassification(rows: ReadonlyArray<PickedResult>) {
 }
 
 /** A decision refused like this is not wanted any more: the row is marked, decided or gone, which leaves nothing to decide. */
-const noLongerSo = (error: unknown) => error instanceof ApiError && (error.status === 404 || error.status === 409);
+const noLongerSo = (error: unknown) =>
+  error instanceof ApiError && (error.status === 404 || error.status === 409) && !isDatabaseBusy(error);
 
 /**
  * Marks the result of every row with the row's classification: one request for each classification. A request that fails ends it.

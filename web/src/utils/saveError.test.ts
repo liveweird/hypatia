@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import i18n from "../i18n";
 import { ApiError } from "../api/http";
-import { loadErrorMessage, saveErrorMessage, unreadableConnectionKey } from "./saveError";
+import { busyDatabases, isDatabaseBusy, loadErrorMessage, saveErrorMessage, unreadableConnectionKey } from "./saveError";
 
 const t = i18n.t;
 
@@ -30,6 +30,27 @@ describe("saveErrorMessage", () => {
   test("an unmapped status routes through the generic fallbacks when keys are omitted", () => {
     const minimal = { failed: KEYS.failed } as const;
     expect(saveErrorMessage(new ApiError(404, null), t, minimal)).toBe(t(KEYS.failed));
+  });
+});
+
+describe("a database that is being imported or changed", () => {
+  const busy = (databases: unknown) => new ApiError(409, { type: "urn:hypatia:database-busy", databases, detail: "server words" });
+
+  test("is named, whatever the page has for a 409, and says that the request changed nothing", () => {
+    expect(saveErrorMessage(busy(["billing"]), t, KEYS)).toBe(
+      "The database “billing” is being imported or changed, so this request changed nothing. Try again shortly.",
+    );
+    expect(saveErrorMessage(busy([]), t, { failed: KEYS.failed })).toBe(
+      "A database this is about is being imported or changed, so this request changed nothing. Try again shortly.",
+    );
+  });
+
+  test("is told by the type and never by the words", () => {
+    expect(isDatabaseBusy(busy([]))).toBe(true);
+    expect(busyDatabases(busy(["billing", 7, "ledger"]))).toEqual(["billing", "ledger"]);
+    expect(busyDatabases(busy(undefined))).toEqual([]);
+    expect(isDatabaseBusy(new ApiError(409, { detail: "The database is being imported or changed" }))).toBe(false);
+    expect(isDatabaseBusy(new Error("urn:hypatia:database-busy"))).toBe(false);
   });
 });
 

@@ -504,6 +504,23 @@ describe("deciding all that the filters find", () => {
       expect(await openButton("Decide all 703 found…")).toBeInTheDocument();
     });
 
+    test("a batch refused for a busy database decided nothing, so its rows count among those that still wait", async () => {
+      const busy = () => jsonResponse(409, { type: "urn:hypatia:database-busy", status: 409, databases: ["billing"] });
+      const { posts } = serve(rows(1203), { answer: (call) => (call === 2 ? busy() : undefined) });
+      const user = userEvent.setup();
+      renderWithProviders(<Suggestions />, { route: "/suggestions" });
+      await user.click(await openButton());
+      const review = await dialog();
+      await within(review).findByText("1,203 waiting suggestions were found by the filters on screen.");
+      await user.click(within(review).getByRole("button", { name: "Approve 1,203" }));
+      const report = await screen.findByRole("group", { name: "What the decision did" });
+      expect(posts).toHaveLength(2);
+      expect(report).toHaveTextContent("500 suggestions approved.");
+      expect(report).toHaveTextContent("The database “billing” is being imported or changed, so this request changed nothing. Try again shortly.");
+      expect(report).toHaveTextContent("703 suggestions were not decided and still wait.");
+      expect(report).not.toHaveTextContent("may or may not");
+    });
+
     test("leaving the page stops the run before the next batch", async () => {
       const held = gate();
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

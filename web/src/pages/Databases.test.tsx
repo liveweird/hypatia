@@ -304,6 +304,30 @@ describe("Databases page", () => {
     await waitFor(() => expect(screen.queryByRole("link", { name: "billing" })).not.toBeInTheDocument());
   });
 
+  test("a delete refused while the database is being imported says so, and can be asked for again", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch([
+        { match: "/api/v1/databases", respond: () => jsonResponse(200, page([BILLING]).body) },
+        {
+          method: "DELETE",
+          match: "/api/v1/databases/1",
+          respond: () => jsonResponse(409, { type: "urn:hypatia:database-busy", status: 409, databases: ["billing"] }),
+        },
+      ]),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Operations for billing" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete billing" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(
+      await within(dialog).findByText("The database “billing” is being imported or changed, so this request changed nothing. Try again shortly."),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Delete" })).toBeEnabled();
+  });
+
   test("the empty overview can open the add form through the route state", async () => {
     vi.stubGlobal("fetch", mockFetch([{ match: "/api/v1/databases", respond: page([]) }]));
     renderWithProviders(

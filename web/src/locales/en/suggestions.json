@@ -248,6 +248,8 @@
     "failed": "A request failed, so the run stopped.",
     "failedNeverSent_one": "{{formatted}} suggestion was never sent and still waits.",
     "failedNeverSent_other": "{{formatted}} suggestions were never sent and still wait.",
+    "failedStillWaiting_one": "{{formatted}} suggestion was not decided and still waits.",
+    "failedStillWaiting_other": "{{formatted}} suggestions were not decided and still wait.",
     "failedMaybe_one": "{{formatted}} was in the request that failed and may or may not have been decided: the list shows what is left.",
     "failedMaybe_other": "{{formatted}} were in the request that failed and may or may not have been decided: the list shows what is left.",
     "moreSkipped_one": "and {{formatted}} more.",

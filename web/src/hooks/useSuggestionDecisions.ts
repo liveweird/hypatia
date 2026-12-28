@@ -9,6 +9,7 @@ import {
   type SuggestionSkipReason,
 } from "../api/suggestions";
 import { refreshAfterDecision } from "../utils/suggestionInvalidation";
+import { isDatabaseBusy } from "../utils/saveError";
 import { isReady } from "../utils/suggestionRules";
 import { batchesOf } from "../utils/suggestionRun";
 
@@ -33,8 +34,9 @@ export type DecisionReport = {
   /** How many more were left as they were than `skipped` lists: hundreds of rows do not make a report nobody can read. */
   moreSkipped: number;
   /**
-   * Set when a run of many batches did not get to its end. `left`: the rows of the batches that were never sent, which certainly still
-   * wait. `uncertain`: the rows of the request that failed, which the server may have decided before the answer was lost.
+   * Set when a run of many batches did not get to its end. `left`: the rows that certainly still wait, those of the batches that were
+   * never sent. `uncertain`: the rows of the request that failed, which the server may have decided before the answer was lost; none
+   * where the server said it saved nothing (a busy database), and those are then counted in `left`.
    */
   run?: { outcome: "stopped" | "failed"; left: number; uncertain: number; error?: unknown };
 };
@@ -156,7 +158,9 @@ export function useSuggestionDecisions(onDecided: (decided: number[], left: numb
   /**
    * Decides all of these rows in batches, one request after the other. `control.shouldStop` is asked before every batch: what was
    * sent is done, the rest waits. A batch that fails ends the run: the rows of the batches never sent still wait (`left`), the rows
-   * of the failed one are `uncertain` (the server may have committed and only the answer been lost; the refresh shows what is true). Whatever happened, the caches are refreshed once at the end and one report tells it all.
+   * of the failed one are `uncertain` (the server may have committed and only the answer been lost; the refresh shows what is true),
+   * but for a busy database, which decided none of them: they still wait too. Whatever happened, the caches are refreshed once at the
+   * end and one report tells it all.
    */
   async function decideRun(
     kind: DecisionKind,
@@ -196,7 +200,8 @@ export function useSuggestionDecisions(onDecided: (decided: number[], left: numb
           }
           outcome = "failed";
           failure = caught;
-          uncertain = group.length;
+          // A busy database means nothing of the request was saved: its rows wait like the ones never sent.
+          uncertain = isDatabaseBusy(caught) ? 0 : group.length;
           break;
         }
         handled += group.length;

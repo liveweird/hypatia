@@ -28,6 +28,13 @@ describe("invalidateAfterRefusal", () => {
     expect(client.getQueryState(["graph", "lineage"])?.isInvalidated).toBe(read);
   });
 
+  test("a busy database says nothing of what is there, so nothing is read again", async () => {
+    const client = new QueryClient();
+    client.setQueryData(["graph", "lineage"], "data");
+    await invalidateAfterRefusal(client, new ApiError(409, { type: "urn:hypatia:database-busy", databases: ["billing"] }));
+    expect(client.getQueryState(["graph", "lineage"])?.isInvalidated).toBe(false);
+  });
+
   test("a request that never got an answer reads nothing again", async () => {
     const client = new QueryClient();
     client.setQueryData(["graph", "lineage"], "data");

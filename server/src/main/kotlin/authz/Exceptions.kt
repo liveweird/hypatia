@@ -37,8 +37,9 @@ open class ConflictException(message: String = "Conflict") : RuntimeException(me
 open class TypedConflictException(message: String, val problemType: String) : ConflictException(message)
 
 /**
- * A change that gave up waiting for a database that an import or a deletion holds, having changed nothing → typed 409
- * (`urn:hypatia:database-busy`) whose body also names, in `databases`, those that were still held; none when they were free again.
+ * A change that gave up waiting for a database that an import, a deletion or another change holds, having changed nothing → typed
+ * 409 (`urn:hypatia:database-busy`) whose body also names, in `databases`, the one it waited for, or for a change of a key's access
+ * those still held, none when they were free again.
  */
 class DatabaseBusyException(message: String, val databases: List<String>) : TypedConflictException(message, "urn:hypatia:database-busy")
 

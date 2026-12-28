@@ -55,6 +55,15 @@ describe("useSuggestionReopen", () => {
     expect(onDone).not.toHaveBeenCalled();
   });
 
+  test("a busy database says nothing of the suggestion: nothing is read again, and it can be asked again", async () => {
+    const { result, refreshed, confirm } = setup(() => jsonResponse(409, { type: "urn:hypatia:database-busy", status: 409, databases: ["billing"] }));
+    confirm();
+    await waitFor(() => expect(result.current.mutation.isError).toBe(true));
+    expect(refreshed()).toEqual([]);
+    expect(reopenIsOver(result.current.mutation.error)).toBe(false);
+    expect(reopenRefusal(result.current.mutation.error, i18n.t)).toContain("“billing” is being imported or changed");
+  });
+
   test("any other failure reads nothing again", async () => {
     const { result, refreshed, confirm } = setup(() => jsonResponse(500, { status: 500 }));
     confirm();

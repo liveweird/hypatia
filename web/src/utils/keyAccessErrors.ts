@@ -4,18 +4,6 @@ import { ALL_DATABASES_KEY, getDatabase, listAllDatabases } from "../api/databas
 import { ApiError } from "../api/http";
 import { accessBody, type AccessDraft, withoutDatabases } from "./keyAccess";
 
-const DATABASE_BUSY = "urn:hypatia:database-busy";
-
-/**
- * The databases a `409` says are being imported or deleted, none where they were free again by the time the server looked; null
- * for any other failure.
- */
-export function busyDatabases(err: unknown): string[] | null {
-  if (!(err instanceof ApiError) || err.type !== DATABASE_BUSY) return null;
-  const names = (err.body as { databases?: unknown }).databases;
-  return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [];
-}
-
 const quoted = (names: string[], t: TFunction) => names.map((name) => t("integration.error.quotedDatabase", { name })).join(", ");
 
 /** Why the access of a key was not changed while [names] are held. */

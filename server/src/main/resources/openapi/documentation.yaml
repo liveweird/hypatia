@@ -182,7 +182,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { $ref: '#/components/responses/ConflictOrDatabaseBusy' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     delete:
       tags: [databases]
@@ -198,7 +198,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { $ref: '#/components/responses/ConflictOrDatabaseBusy' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/databases/{id}/connection-test:
@@ -443,6 +443,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/DatabaseBusy' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/assets/{id}:
@@ -485,7 +486,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { $ref: '#/components/responses/ConflictOrDatabaseBusy' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/assets/{id}/links:
@@ -628,7 +629,7 @@ paths:
               schema: { $ref: '#/components/schemas/LinkResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { $ref: '#/components/responses/ConflictOrDatabaseBusy' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/links/{id}:
@@ -663,7 +664,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { $ref: '#/components/responses/ConflictOrDatabaseBusy' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     delete:
       tags: [links]
@@ -675,7 +676,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { $ref: '#/components/responses/ConflictOrDatabaseBusy' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/toadie:
@@ -748,7 +749,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { $ref: '#/components/responses/ConflictOrDatabaseBusy' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/toadie-references:
@@ -817,6 +818,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/DatabaseBusy' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/classifications:
@@ -1262,7 +1264,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { $ref: '#/components/responses/ConflictOrDatabaseBusy' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/lineage/exemptions/{id}:
@@ -1309,9 +1311,10 @@ paths:
           description: |
             Only with `onlySilent=true`: the decision applies again, so nothing changed. The problem `type` is
             `urn:hypatia:lineage-decision-applies`.
+            Or `urn:hypatia:database-busy`: a database it is about is being imported or changed (`databases` names it).
           content:
             application/problem+json:
-              schema: { $ref: '#/components/schemas/ProblemDetail' }
+              schema: { $ref: '#/components/schemas/DatabaseBusyProblem' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/query:
@@ -1681,6 +1684,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/DatabaseBusy' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/suggestions/approve:
@@ -1739,6 +1743,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/DatabaseBusy' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/suggestions/{id}/approve:
@@ -1820,9 +1825,10 @@ paths:
             transformation: change the link directly) or
             `urn:hypatia:suggestion-revision-changed` (a `revision` that is not the asset's any more, or a `linkSeen` that is not
             what the link says any more).
+            Or `urn:hypatia:database-busy`: a database it is about is being imported or changed (`databases` names it).
           content:
             application/problem+json:
-              schema: { $ref: '#/components/schemas/ProblemDetail' }
+              schema: { $ref: '#/components/schemas/DatabaseBusyProblem' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/suggestions/{id}/reopen:
@@ -1865,9 +1871,10 @@ paths:
             the `decidedAt` that was sent; read the list again), `urn:hypatia:suggestion-end-gone` (the other end of a link has
             left the catalog) or `urn:hypatia:suggestion-fact-waiting` (the key has another suggestion waiting about the same fact:
             decide that one first).
+            Or `urn:hypatia:database-busy`: a database it is about is being imported or changed (`databases` names it).
           content:
             application/problem+json:
-              schema: { $ref: '#/components/schemas/ProblemDetail' }
+              schema: { $ref: '#/components/schemas/DatabaseBusyProblem' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/integration-clients:
@@ -3040,6 +3047,21 @@ components:
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/ProblemDetail' }
+    ConflictOrDatabaseBusy:
+      description: >-
+        Conflict with the current state. With the problem `type` `urn:hypatia:database-busy`: a database it is about is being
+        imported or changed, and was still held after about five seconds (`databases` names it). Nothing was changed; the same
+        request may succeed a moment later.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/DatabaseBusyProblem' }
+    DatabaseBusy:
+      description: >-
+        `urn:hypatia:database-busy`: a database it is about is being imported or changed, and was still held after about five
+        seconds (`databases` names it). Nothing was changed; the same request may succeed a moment later.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/DatabaseBusyProblem' }
     TooManyRequests:
       description: >-
         Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on
@@ -5280,8 +5302,9 @@ components:
           type: array
           items: { type: string }
           description: >-
-            Only with `urn:hypatia:database-busy`, and then always: the names of the databases on the lists that an import or a
-            deletion still held when the request gave up; empty when they were free again by the time they were looked for.
+            Only with `urn:hypatia:database-busy`, and then always. For a new key and a change of a key's access: the names of
+            the databases on the lists that an import or a deletion still held when the request gave up; empty when they were
+            free again by the time they were looked for. For a write of the catalog: the one database it gave up waiting for.
     ProblemDetail:
       type: object
       description: RFC 7807 problem detail. Served as `application/problem+json`.

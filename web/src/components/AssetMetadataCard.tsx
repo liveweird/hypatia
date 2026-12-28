@@ -16,7 +16,7 @@ import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
 import { ASSET_DESCRIPTION_MAX, ORIGIN_NOTE_MAX } from "../utils/limits";
 import { changed, draftOf, rebase, type Draft } from "../utils/metadataDraft";
 import { formatDateTime } from "../utils/relativeTime";
-import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
+import { isDatabaseBusy, loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 import { AssetOwnerSelect, AssetOwnerView } from "./AssetOwner";
 import ClassificationBadges from "./ClassificationBadges";
@@ -88,7 +88,7 @@ export default function AssetMetadataCard({ asset }: { asset: Asset }) {
     save.reset();
   }
   const update = (patch: Partial<Draft>) => setDraft((current) => (current ? { ...current, ...patch } : current));
-  const conflict = save.error instanceof ApiError && save.error.status === 409;
+  const conflict = save.error instanceof ApiError && save.error.status === 409 && !isDatabaseBusy(save.error);
 
   return (
     <Paper withBorder radius="md" p="md">

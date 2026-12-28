@@ -29,10 +29,16 @@ import org.jetbrains.exposed.v1.r2dbc.update
  * Keeps an import and everybody else apart: a schema import and the removal of a database hold the database's row FOR UPDATE, and
  * every other write to its assets or their links holds it FOR SHARE, taken first and in id order. So an import never meets
  * a half-made edit, two writers never deadlock on asset rows, and people still edit side by side.
+ *
+ * A write does not wait long for a database that is held: after a few seconds it is refused and has changed nothing
+ * ([lockNamedDatabases], a `409` that names the database). So whoever calls for an integration key has judged BEFORE this that
+ * the key sees every one of [assetIds]: it must neither wait for a database it does not see nor be told its name.
  */
 internal suspend fun shareDatabasesOf(assetIds: Collection<UInt>) {
-    SqlText("SELECT d.id FROM databases d WHERE d.id IN (SELECT a.database_id FROM assets a WHERE a.id = ").bindAnyId(assetIds)
-        .sql(") ORDER BY d.id FOR SHARE").rows { it.id("id") }
+    // Read without a lock: an asset never changes its database, and the row of a database is never deleted.
+    val names = SqlText("SELECT d.id, d.name FROM databases d WHERE d.id IN (SELECT a.database_id FROM assets a WHERE a.id = ")
+        .bindAnyId(assetIds).sql(")").rows { it.id("id") to it.text("name") }.toMap()
+    lockNamedDatabases(names) { SqlText("SELECT id FROM databases WHERE id = ").bind(it).sql(" FOR SHARE") }
 }
 
 /**

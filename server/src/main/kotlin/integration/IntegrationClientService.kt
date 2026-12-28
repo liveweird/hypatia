@@ -1,6 +1,7 @@
 package ch.nokillswit.integration
 
 import ch.nokillswit.authz.DatabaseBusyException
+import ch.nokillswit.catalog.DatabaseStillHeldException
 import ch.nokillswit.catalog.Databases
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.db.lockingTransaction

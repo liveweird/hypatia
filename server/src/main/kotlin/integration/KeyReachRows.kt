@@ -1,6 +1,7 @@
 package ch.nokillswit.integration
 
 import ch.nokillswit.authz.ConflictException
+import ch.nokillswit.catalog.lockDatabaseRows
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.insertRows
@@ -8,9 +9,6 @@ import ch.nokillswit.infra.db.quantizedForInList
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.integration.IntegrationClientService.IntegrationClientDatabases
 import ch.nokillswit.integration.IntegrationClientService.IntegrationClients
-import ch.nokillswit.plugins.isLockNotAvailable
-import io.r2dbc.spi.R2dbcException
-import kotlin.time.TimeSource
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.singleOrNull
 import kotlinx.coroutines.flow.toList
@@ -74,48 +72,13 @@ internal suspend fun deleteKeyReachRows(clientId: UInt) {
     IntegrationClientDatabases.deleteWhere { IntegrationClientDatabases.clientId eq clientId }
 }
 
-/** How long a new key, or a change of a key's access, waits for the databases of its lists: for all of them together. */
-private const val DATABASE_WAIT_MILLIS = 5_000L
-
-/** PostgreSQL is told the wait that is left again only once it has shrunk by this much: a list that waits for nothing tells it once. */
-private const val DATABASE_WAIT_STEP_MILLIS = 250L
-
-/** One of [databaseIds] stayed held for as long as [shareCatalogedDatabases] may wait. Its transaction can do nothing more. */
-internal class DatabaseStillHeldException(val databaseIds: Collection<UInt>, cause: Throwable) : RuntimeException(cause)
-
 /**
  * Those of [databaseIds] that are in the catalog, their rows shared FOR SHARE in id order: none of them can leave it before the
- * transaction ends. The wait for them ends after [DATABASE_WAIT_MILLIS] with a [DatabaseStillHeldException].
- *
- * `lock_timeout` counts for each lock waited for, so the rows are shared one statement each, and each is given what is left of the
- * time. What the transaction had is set back before anything else is locked.
+ * transaction ends. The wait for them is bounded ([lockDatabaseRows]) and ends with a `DatabaseStillHeldException`.
  */
-internal suspend fun shareCatalogedDatabases(databaseIds: Collection<UInt>): Set<UInt> {
-    if (databaseIds.isEmpty()) return emptySet()
-    val started = TimeSource.Monotonic.markNow()
-    var told = DATABASE_WAIT_MILLIS
-    limitLockWait(told)
-    val shared = mutableSetOf<UInt>()
-    try {
-        for (databaseId in databaseIds.toSortedSet()) {
-            // Never 0, which would be no limit at all.
-            val left = (DATABASE_WAIT_MILLIS - started.elapsedNow().inWholeMilliseconds).coerceAtLeast(1)
-            if (left <= told - DATABASE_WAIT_STEP_MILLIS) {
-                told = left
-                limitLockWait(told)
-            }
-            shared += SqlText("SELECT id FROM databases WHERE NOT marked_as_deleted AND id = ").bind(databaseId).sql(" FOR SHARE")
-                .rows { it.id("id") }
-        }
-    } catch (failure: R2dbcException) {
-        if (!failure.isLockNotAvailable()) throw failure
-        throw DatabaseStillHeldException(databaseIds, failure)
-    }
-    SqlText("SET LOCAL lock_timeout TO DEFAULT").execute()
-    return shared
+internal suspend fun shareCatalogedDatabases(databaseIds: Collection<UInt>): Set<UInt> = lockDatabaseRows(databaseIds) {
+    SqlText("SELECT id FROM databases WHERE NOT marked_as_deleted AND id = ").bind(it).sql(" FOR SHARE")
 }
-
-private suspend fun limitLockWait(millis: Long) = SqlText("SET LOCAL lock_timeout = $millis").execute()
 
 /**
  * The names of those of [databaseIds] that are in the catalog and cannot be shared at this moment. It waits for none, and shares

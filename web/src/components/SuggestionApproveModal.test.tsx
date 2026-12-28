@@ -452,6 +452,24 @@ describe("a refusal of the approval", () => {
     ["urn:hypatia:something-new", "It changed in the meantime. Nothing was changed; look again."],
   ];
 
+  test("a busy database is named and the same approval can be sent again", async () => {
+    const row = suggestion({ id: 12 });
+    const busy = () => jsonResponse(409, { type: "urn:hypatia:database-busy", status: 409, databases: ["billing"] });
+    const fetchMock = serve(row, { approve: busy });
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    await within(dialog).findByText("What a person typed.");
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+
+    expect(
+      await within(dialog).findByText("The database “billing” is being imported or changed, so this request changed nothing. Try again shortly."),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Look again" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(sentBodies(fetchMock)).toHaveLength(2));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   test.each(CONFLICTS)("a 409 of %s says what it is, offers Look again, and cannot be repeated until then", async (type, words) => {
     const row = suggestion({ id: 12 });
     const fetchMock = serve(row, { approve: () => problem(409, type) });

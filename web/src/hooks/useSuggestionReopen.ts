@@ -3,7 +3,7 @@ import type { ParseKeys, TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../api/http";
 import { reopenSuggestion, type DecidedSuggestion } from "../api/suggestions";
-import { saveErrorMessage } from "../utils/saveError";
+import { isDatabaseBusy, saveErrorMessage } from "../utils/saveError";
 import { refreshAfterDecision } from "../utils/suggestionInvalidation";
 import { useDeleteConfirm } from "./useDeleteConfirm";
 
@@ -50,7 +50,8 @@ export function useSuggestionReopen(onDone: () => void) {
       try {
         await reopenSuggestion(row.id, row.decidedAt);
       } catch (error) {
-        if (error instanceof ApiError && (error.status === 404 || error.status === 409)) await refreshAfterDecision(queryClient);
+        const stale = error instanceof ApiError && (error.status === 404 || error.status === 409) && !isDatabaseBusy(error);
+        if (stale) await refreshAfterDecision(queryClient);
         throw error;
       }
       await refreshAfterDecision(queryClient);

@@ -7,8 +7,8 @@ import { ApiError, ownsCurrentSession, sessionBoundary } from "../api/http";
 import { getIntegrationClient, type IntegrationClient, setIntegrationClientAccess } from "../api/integrationClients";
 import { useFocusAfterFailure } from "../hooks/useFocusAfterRemoval";
 import { accessBody, type AccessDraft, accessOf } from "../utils/keyAccess";
-import { accessBusyMessage, busyDatabases, dropDeletedDatabases } from "../utils/keyAccessErrors";
-import { saveErrorMessage } from "../utils/saveError";
+import { accessBusyMessage, dropDeletedDatabases } from "../utils/keyAccessErrors";
+import { busyDatabases, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 import KeyAccessFields from "./KeyAccessFields";
 

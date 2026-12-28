@@ -398,10 +398,18 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         }
     }
 
+    /**
+     * The database's row, FOR UPDATE, for its save or removal; null when it is not in the catalog. It waits for an import, another
+     * save or removal, and for the edits that share the row, but not long: then `409` ([lockNamedDatabases]).
+     */
     private suspend fun lock(id: UInt): ResultRow? {
-        SqlText("SELECT id FROM databases WHERE NOT marked_as_deleted AND id = ").bind(id).sql(" FOR UPDATE")
-            .rows { it.id("id") }.singleOrNull() ?: return null
-        return Databases.selectAll().where { Databases.id eq id }.singleOrNull()
+        val name = SqlText("SELECT name FROM databases WHERE NOT marked_as_deleted AND id = ").bind(id)
+            .rows { it.text("name") }.singleOrNull() ?: return null
+        val locked = lockNamedDatabases(mapOf(id to name)) {
+            SqlText("SELECT id FROM databases WHERE NOT marked_as_deleted AND id = ").bind(it).sql(" FOR UPDATE")
+        }
+        // Not there once the lock is had: it left the catalog while this waited.
+        return if (id in locked) Databases.selectAll().where { Databases.id eq id }.singleOrNull() else null
     }
 
     /** How to connect to the database, null when there is none; `409` without a connection or a password that can still be read. */

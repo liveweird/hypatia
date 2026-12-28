@@ -4228,7 +4228,7 @@ export interface components {
             status: number;
             detail?: string;
             instance?: string;
-            /** @description Only with `urn:hypatia:database-busy`, and then always: the names of the databases on the lists that an import or a deletion still held when the request gave up; empty when they were free again by the time they were looked for. */
+            /** @description Only with `urn:hypatia:database-busy`, and then always. For a new key and a change of a key's access: the names of the databases on the lists that an import or a deletion still held when the request gave up; empty when they were free again by the time they were looked for. For a write of the catalog: the one database it gave up waiting for. */
             databases?: string[];
         };
         /** @description RFC 7807 problem detail. Served as `application/problem+json`. */
@@ -4292,6 +4292,24 @@ export interface components {
             };
             content: {
                 "application/problem+json": components["schemas"]["ProblemDetail"];
+            };
+        };
+        /** @description Conflict with the current state. With the problem `type` `urn:hypatia:database-busy`: a database it is about is being imported or changed, and was still held after about five seconds (`databases` names it). Nothing was changed; the same request may succeed a moment later. */
+        ConflictOrDatabaseBusy: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
+            };
+        };
+        /** @description `urn:hypatia:database-busy`: a database it is about is being imported or changed, and was still held after about five seconds (`databases` names it). Nothing was changed; the same request may succeed a moment later. */
+        DatabaseBusy: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
             };
         };
         /** @description Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on /login), or too many imports, catalog queries, path searches, reads of the results to check or pictures of the lineage are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted. */
@@ -4518,7 +4536,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["ConflictOrDatabaseBusy"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -4544,7 +4562,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["ConflictOrDatabaseBusy"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -4822,6 +4840,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["DatabaseBusy"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -4876,7 +4895,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["ConflictOrDatabaseBusy"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -5056,7 +5075,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["ConflictOrDatabaseBusy"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -5111,7 +5130,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["ConflictOrDatabaseBusy"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -5136,7 +5155,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["ConflictOrDatabaseBusy"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -5217,7 +5236,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["ConflictOrDatabaseBusy"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -5300,6 +5319,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["DatabaseBusy"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -5790,7 +5810,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["ConflictOrDatabaseBusy"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -5847,13 +5867,14 @@ export interface operations {
             /**
              * @description Only with `onlySilent=true`: the decision applies again, so nothing changed. The problem `type` is
              *     `urn:hypatia:lineage-decision-applies`.
+             *     Or `urn:hypatia:database-busy`: a database it is about is being imported or changed (`databases` names it).
              */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                    "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
                 };
             };
             500: components["responses"]["InternalServerError"];
@@ -6237,6 +6258,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["DatabaseBusy"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -6265,6 +6287,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["DatabaseBusy"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -6305,13 +6328,14 @@ export interface operations {
              *     transformation: change the link directly) or
              *     `urn:hypatia:suggestion-revision-changed` (a `revision` that is not the asset's any more, or a `linkSeen` that is not
              *     what the link says any more).
+             *     Or `urn:hypatia:database-busy`: a database it is about is being imported or changed (`databases` names it).
              */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                    "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
                 };
             };
             500: components["responses"]["InternalServerError"];
@@ -6349,13 +6373,14 @@ export interface operations {
              *     the `decidedAt` that was sent; read the list again), `urn:hypatia:suggestion-end-gone` (the other end of a link has
              *     left the catalog) or `urn:hypatia:suggestion-fact-waiting` (the key has another suggestion waiting about the same fact:
              *     decide that one first).
+             *     Or `urn:hypatia:database-busy`: a database it is about is being imported or changed (`databases` names it).
              */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                    "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
                 };
             };
             500: components["responses"]["InternalServerError"];

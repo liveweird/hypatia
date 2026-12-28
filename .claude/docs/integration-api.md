@@ -327,10 +327,14 @@ Rules for tools:
   catalogued database over its connection: only an ADMIN's REST import does.
 - **One mapper.** Every handler runs through `McpToolContext.guarded`: it serializes the calls of one POST, charges the per-key
   allowance for every call after the first, refuses write tools by scope, maps domain exceptions to tool results (`BAD_REQUEST`,
-  `CONFLICT`, `NOT_FOUND`, `BUSY` for a `429`, `TIMEOUT`, `RATE_LIMITED`, `FORBIDDEN`, `RESULT_TOO_LARGE`, `INTERNAL` with a fixed text),
+  `CONFLICT`, `NOT_FOUND`, `BUSY` for a `429` and for a database that is being imported or changed, `TIMEOUT`, `RATE_LIMITED`, `FORBIDDEN`, `RESULT_TOO_LARGE`, `INTERNAL` with a fixed text),
   and audits exactly one `integration.mcp_call` (client id and name, tool, `ok`). A rejected call is a normal tool failure, never a
   JSON-RPC protocol error. Write tools also emit the domain event (`database.created`, `database.schema_import_started`, the
   asset and link events) with `byUserId` = the service account and `clientId`.
+- **A busy database is `BUSY`, not `CONFLICT`.** `annotate_assets`, `add_links`, `update_links`, `remove_link` and
+  `withdraw_suggestions` wait 5 seconds in all for the databases they write about, then store nothing and answer `BUSY` naming the one
+  waited for: the same call may be made again shortly (`persistence.md` "Locks and cooperating writers"). The reach is judged first,
+  so a key never waits for, or reads the name of, a database it does not see.
 - **Annotations.** Read tools carry `readOnlyHint`; `import_schema` is destructive and idempotent; hints are advice, scope is the guard.
 - A read tool runs under its own 5 s deadline (`readBounded`), so a slow read cannot spend the whole request budget. The deadline
   alone does not stop a statement the database is working on, and the answer waits for it: the statements of `list_links` have the

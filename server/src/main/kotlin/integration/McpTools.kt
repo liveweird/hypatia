@@ -2,6 +2,7 @@ package ch.nokillswit.integration
 
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.ConflictException
+import ch.nokillswit.authz.DatabaseBusyException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.catalog.OutOfReachException
@@ -121,7 +122,7 @@ internal suspend fun McpToolContext.guarded(
         } catch (e: InvalidPayloadException) {
             toolError("BAD_REQUEST", e.message ?: "Bad request")
         } catch (e: ConflictException) {
-            toolError("CONFLICT", e.message ?: "Conflict")
+            conflict(e)
         } catch (e: NotFoundException) {
             notFound(tool, e)
         } catch (e: OutOfReachException) {
@@ -144,6 +145,10 @@ internal suspend fun McpToolContext.guarded(
     auditMcpCall(tool, ok = result.isError != true)
     result
 }
+
+/** A busy database is a conflict on the REST API and one to try again here: the same call may succeed a moment later. */
+private fun conflict(e: ConflictException): CallToolResult =
+    toolError(if (e is DatabaseBusyException) "BUSY" else "CONFLICT", e.message ?: "Conflict")
 
 /** A hidden asset and a missing one are answered alike, to the byte: only the audit trail tells them apart. */
 private fun McpToolContext.notFound(tool: String, e: NotFoundException): CallToolResult {

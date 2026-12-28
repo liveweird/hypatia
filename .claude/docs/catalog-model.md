@@ -719,6 +719,8 @@ and never fails (`.claude/docs/persistence.md` "A damaged row"):
   come back with the old numbers.
 - Everything else that writes to assets, their links, their references or the decisions about their results locks the rows of the databases involved `FOR SHARE`, in id order
   (`shareDatabasesOf`). So metadata edits run side by side but never interleave with an import of that database.
+- None of these, nor the save or deletion of a database, waits for that row for more than 5 seconds: it then changes nothing and answers
+  `409` `urn:hypatia:database-busy` naming the database (`persistence.md` "Locks and cooperating writers"). An import itself waits.
 - Locked ids are re-read after the lock: what was read before it may be gone.
 - An import settles which links are active, and a deleted database takes its links along, also where the other end is in a database
   they did not lock. Both first take one advisory lock (`lockCrossDatabaseLinks`), after their database's row.

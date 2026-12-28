@@ -58,7 +58,9 @@
     "createFailedStatus": "Tworzenie nie powiodło się ({{status}})",
     "createFailedNetwork": "Tworzenie nie powiodło się. Sprawdź połączenie i spróbuj ponownie.",
     "saveFailedStatus": "Zapis nie powiódł się ({{status}})",
-    "saveFailedNetwork": "Zapis nie powiódł się. Sprawdź połączenie i spróbuj ponownie."
+    "saveFailedNetwork": "Zapis nie powiódł się. Sprawdź połączenie i spróbuj ponownie.",
+    "databaseBusy": "Baza „{{name}}” jest właśnie importowana lub zmieniana, więc to żądanie nic nie zmieniło. Spróbuj ponownie za chwilę.",
+    "databaseBusyUnnamed": "Baza, której to dotyczy, jest właśnie importowana lub zmieniana, więc to żądanie nic nie zmieniło. Spróbuj ponownie za chwilę."
   },
   "charCount": "{{current}} / {{max}}",
   "language": {

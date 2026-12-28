@@ -709,6 +709,19 @@ describe("Results to check", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  test("a decision in a database that is being imported can be taken back again from the same dialog", async () => {
+    const user = userEvent.setup();
+    const busy = () => jsonResponse(409, { type: "urn:hypatia:database-busy", status: 409, databases: ["billing"] });
+    setup(server([], [decided]), [{ method: "DELETE", match: "/api/v1/lineage/exemptions/7", respond: busy }]);
+    renderPage("/results-to-check?state=EXEMPT", { portals: true });
+    await table();
+    await user.click(takeBackButton(TO_C, FROM_C));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Take it back" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("“billing” is being imported or changed, so this request changed nothing");
+    expect(within(dialog).getByRole("button", { name: "Take it back" })).toBeEnabled();
+  });
+
   test("a decision that could not be taken back stays, with the keyboard on the button that asks again", async () => {
     const user = userEvent.setup();
     const answer = held();
@@ -1473,6 +1486,32 @@ describe("Results to check, several results that do not need it", () => {
     await user.click(within(said).getByRole("button", { name: "Dismiss this note" }));
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
     await waitFor(() => expect(list()).toHaveFocus());
+  });
+
+  test("a busy database is no answer about the row: the run stops and the row stays selected", async () => {
+    const user = userEvent.setup();
+    const backend = server([first, third, fourth]);
+    const fetchMock = setup(backend, [
+      {
+        method: "POST",
+        match: "/api/v1/lineage/exemptions",
+        respond: (url, init) =>
+          String(init?.body).includes('"toId":32')
+            ? jsonResponse(409, { type: "urn:hypatia:database-busy", status: 409, databases: ["billing"] })
+            : backend.exemptIt(url, init),
+      },
+    ]);
+    renderPage("/results-to-check", { portals: true });
+    await table();
+    await user.click(tickPage());
+    const dialog = await askWhy(user);
+    await user.click(save(dialog));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "The database “billing” is being imported or changed, so this request changed nothing. Try again shortly.",
+    );
+    expect(screen.queryByText(/^Left as they are/)).not.toBeInTheDocument();
+    expect(decisions(fetchMock).length).toBeLessThan(3);
+    expect(save(dialog)).toBeEnabled();
   });
 
   test("a failure stops the run, says how far it got and leaves the rest selected", async () => {

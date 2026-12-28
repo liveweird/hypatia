@@ -835,3 +835,39 @@ describe("Asset page: the results to check of a column", () => {
     await waitFor(() => expect(reads(onColumn)).toHaveLength(1));
   });
 });
+
+describe("Asset page: a busy database", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("a busy database is named, keeps what was typed and is no conflict to load anything for", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup({
+      extra: [
+        {
+          method: "PUT",
+          match: "/api/v1/assets/10/metadata",
+          respond: () => jsonResponse(409, { type: "urn:hypatia:database-busy", status: 409, databases: ["billing"] }),
+        },
+      ],
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const description = screen.getByRole("textbox", { name: "Description" });
+    await user.clear(description);
+    await user.type(description, "mine");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(
+      await screen.findByText("The database “billing” is being imported or changed, so this request changed nothing. Try again shortly."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Somebody saved this asset while you were editing it.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load the latest version" })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("mine");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(2));
+  });
+});

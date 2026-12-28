@@ -22,8 +22,33 @@ export interface SaveErrorKeys {
   failed: ParseKeys;
 }
 
-/** Maps a mutation failure to the page's fixed vocabulary — never render error.message. */
+const DATABASE_BUSY_TYPE = "urn:hypatia:database-busy";
+
+/**
+ * The databases a `409` says are being imported or changed, none where a key's databases were free again by the time the server
+ * looked; null for any other failure.
+ */
+export function busyDatabases(err: unknown): string[] | null {
+  if (!(err instanceof ApiError) || err.type !== DATABASE_BUSY_TYPE) return null;
+  const names = (err.body as { databases?: unknown }).databases;
+  return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [];
+}
+
+/**
+ * Whether this request changed nothing because a database is being imported or changed. That `409` is no conflict with what is there:
+ * what is on screen stays, nothing is read again for it, and the same request may succeed a moment later.
+ */
+export function isDatabaseBusy(err: unknown): boolean {
+  return busyDatabases(err) !== null;
+}
+
+/**
+ * Maps a mutation failure to the page's fixed vocabulary — never render error.message. A busy database is said the same wherever
+ * it is met, before anything a page has for the status. The words are of this one request: a run may have saved others before it.
+ */
 export function saveErrorMessage(err: unknown, t: TFunction, keys: SaveErrorKeys): string {
+  const busy = busyDatabases(err);
+  if (busy) return busy.length > 0 ? t("common.error.databaseBusy", { name: busy[0] }) : t("common.error.databaseBusyUnnamed");
   if (err instanceof ApiError) {
     if (err.status === 401 && keys.unauthorized) return t(keys.unauthorized);
     if (err.status === 429 && keys.tooManyRequests) return t(keys.tooManyRequests);

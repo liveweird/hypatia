@@ -19,6 +19,7 @@ import { useOwners } from "../hooks/useOwners";
 import { SUGGESTIONS_KEY } from "../hooks/usePendingSuggestionCount";
 import { relationOf, RELATION_LABELS } from "../utils/assetLinks";
 import { ASSET_DESCRIPTION_MAX, ORIGIN_NOTE_MAX } from "../utils/limits";
+import { isDatabaseBusy, saveErrorMessage } from "../utils/saveError";
 import { canForce, changeLabelKey, linkAsItIs } from "../utils/suggestionRules";
 import { refreshAfterDecision } from "../utils/suggestionInvalidation";
 import { formatDateTime } from "../utils/relativeTime";
@@ -454,7 +455,7 @@ export default function SuggestionApproveModal({
   };
   const hidden = textEdit ? hiddenCharacters(text) : [];
   const problem = approve.error;
-  const conflict = problem instanceof ApiError && problem.status === 409;
+  const conflict = problem instanceof ApiError && problem.status === 409 && !isDatabaseBusy(problem);
   // Somebody decided it first (or it is deleted): it waits no more, and there is nothing left to do but close.
   const gone = fresh.data?.gone === true || isNoLongerWaiting(problem);
   const busy = approve.isPending;
@@ -571,6 +572,7 @@ function isNoLongerWaiting(problem: unknown): boolean {
 }
 
 function failureText(problem: unknown, suggestion: Suggestion, t: TFunction): string {
+  if (isDatabaseBusy(problem)) return saveErrorMessage(problem, t, { failed: "common.error.saveFailedNetwork" });
   if (problem instanceof ApiError) {
     // The server's one type for both: for a correction the link was there from the start, and what it says already is the change.
     if (suggestion.action === "CHANGE" && problem.type === "urn:hypatia:suggestion-already-so") {

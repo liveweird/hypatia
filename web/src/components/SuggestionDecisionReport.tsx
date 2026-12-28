@@ -66,8 +66,9 @@ export default function SuggestionDecisionReport({
           <Text size="sm">
             {t("suggestions.report.failed")}{" "}
             {saveErrorMessage(run.error, t, { failedStatus: "common.error.saveFailedStatus", failed: "common.error.saveFailedNetwork" })}{" "}
-            {run.left > 0 && `${t("suggestions.report.failedNeverSent", { count: run.left, formatted: format(run.left) })} `}
-            {t("suggestions.report.failedMaybe", { count: run.uncertain, formatted: format(run.uncertain) })}
+            {run.left > 0 &&
+              `${t(run.uncertain > 0 ? "suggestions.report.failedNeverSent" : "suggestions.report.failedStillWaiting", { count: run.left, formatted: format(run.left) })} `}
+            {run.uncertain > 0 && t("suggestions.report.failedMaybe", { count: run.uncertain, formatted: format(run.uncertain) })}
           </Text>
         )}
         {skippedCount > 0 && (

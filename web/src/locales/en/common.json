@@ -58,7 +58,9 @@
     "createFailedStatus": "Create failed ({{status}})",
     "createFailedNetwork": "Create failed. Check your connection and try again.",
     "saveFailedStatus": "Save failed ({{status}})",
-    "saveFailedNetwork": "Save failed. Check your connection and try again."
+    "saveFailedNetwork": "Save failed. Check your connection and try again.",
+    "databaseBusy": "The database “{{name}}” is being imported or changed, so this request changed nothing. Try again shortly.",
+    "databaseBusyUnnamed": "A database this is about is being imported or changed, so this request changed nothing. Try again shortly."
   },
   "charCount": "{{current}} / {{max}}",
   "language": {
