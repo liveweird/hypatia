@@ -15,10 +15,8 @@ import ch.nokillswit.infra.db.textOrNull
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.util.AttributeKey
 import io.r2dbc.spi.Row
-import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
-import org.jetbrains.exposed.v1.r2dbc.update
 
 val LinkServiceKey = AttributeKey<LinkService>("LinkService")
 
@@ -123,15 +121,7 @@ class LinkService(private val database: R2dbcDatabase) {
     suspend fun update(id: UInt, request: LinkUpdateRequest, actingUserId: UInt): Boolean {
         val note = optionalText(request.note, "note", MAX_NOTE_LENGTH)
         return suspendTransaction(database) {
-            val (link, source, target) = editableLink(id, Reach.EVERYTHING)
-            requireTransformationFits(link.kind, request.transformation)
-            if (link.note == note && link.transformation == request.transformation) return@suspendTransaction false
-            AssetLinks.update({ AssetLinks.id eq id }) {
-                it[AssetLinks.note] = note
-                it[transformation] = request.transformation
-            }
-            recordLink(events, AssetEventType.LINK_CHANGED, link.kind, source, target, request.transformation, actingUserId)
-            true
+            changeEditableLink(events, id, actingUserId, Reach.EVERYTHING) { LinkUpdateRequest(request.transformation, note) }
         }
     }
 

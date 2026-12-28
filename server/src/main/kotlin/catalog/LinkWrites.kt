@@ -10,6 +10,7 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.statements.UpdateBuilder
 import org.jetbrains.exposed.v1.r2dbc.deleteWhere
 import org.jetbrains.exposed.v1.r2dbc.insert
+import org.jetbrains.exposed.v1.r2dbc.update
 
 /*
  * Link writes that run in the transaction of their caller and never open one. The caller has taken the locks first: the rows of the
@@ -137,6 +138,33 @@ internal suspend fun removeEditableLink(
     val (link, source, target) = editableLink(id, reach)
     AssetLinks.deleteWhere { AssetLinks.id eq id }
     recordLink(events, AssetEventType.LINK_REMOVED, link.kind, source, target, link.transformation, actingUserId, eventParams)
+}
+
+/**
+ * Changes the note and the transformation of a link people or agents entered to what [change] says of the link as read under its
+ * lock (a field kept is the one it has), and writes the history of both ends (with [eventParams] added, as [insertLink]). False,
+ * with nothing written, when the link says that already. The note is taken as given: the caller has validated it. `404` when there
+ * is none, `409` for a database's, what [reach] does not allow as [editableLink] says, and `400` for a transformation that does not
+ * fit the link's kind.
+ */
+internal suspend fun changeEditableLink(
+    events: EventLog,
+    id: UInt,
+    actingUserId: UInt,
+    reach: Reach,
+    eventParams: Map<String, String> = emptyMap(),
+    change: (StoredLink) -> LinkUpdateRequest,
+): Boolean {
+    val (link, source, target) = editableLink(id, reach)
+    val after = change(link)
+    requireTransformationFits(link.kind, after.transformation)
+    if (link.note == after.note && link.transformation == after.transformation) return false
+    AssetLinks.update({ AssetLinks.id eq id }) {
+        it[note] = after.note
+        it[transformation] = after.transformation
+    }
+    recordLink(events, AssetEventType.LINK_CHANGED, link.kind, source, target, after.transformation, actingUserId, eventParams)
+    return true
 }
 
 /**
