@@ -1,18 +1,19 @@
 package ch.nokillswit.integration
 
 import ch.nokillswit.authz.NotFoundException
+import ch.nokillswit.catalog.ASSET_DEFAULT_SORT
 import ch.nokillswit.catalog.AssetFilter
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetPath
 import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.AssetState
-import ch.nokillswit.catalog.ASSET_DEFAULT_SORT
 import ch.nokillswit.catalog.ClassificationRef
 import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.LinkEnd
 import ch.nokillswit.catalog.LinkFilter
 import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.LinkListTooSlowException
 import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkResponse
 import ch.nokillswit.catalog.MAX_SEARCH_LENGTH
@@ -289,7 +290,8 @@ private fun Server.addListLinks(context: McpToolContext, catalog: KeyCatalog) = 
                 LinkProvenance.entries.map { it.name },
             ),
             "noteContains" to stringProp(
-                "Only links whose note holds this text, ignoring case and accents; at most $MAX_SEARCH_LENGTH characters",
+                "Only links whose note holds this text, ignoring case and accents; at most $MAX_SEARCH_LENGTH characters. A blank one " +
+                    "narrows nothing",
             ),
         ) + PAGE_PROPS,
         required = listOf("within"),
@@ -298,7 +300,11 @@ private fun Server.addListLinks(context: McpToolContext, catalog: KeyCatalog) = 
 ) { request ->
     context.guarded("list_links") {
         val paging = request.mcpPageRequest(emptyList())
-        val found = readBounded { catalog.links(request.linkFilter(catalog), paging) }
+        val found = try {
+            readBounded { catalog.links(request.linkFilter(catalog), paging) }
+        } catch (e: LinkListTooSlowException) {
+            return@guarded toolError("TIMEOUT", e.message.orEmpty())
+        }
         val page = pageJson(found.page) { it.summary() }
         toolResult(if (found.outside > 0) JsonObject(page + ("linksOutside" to JsonPrimitive(found.outside))) else page)
     }
@@ -310,9 +316,9 @@ private suspend fun CallToolRequest.linkFilter(catalog: KeyCatalog): LinkFilter 
     val end = argEnum<LinkEnd>("end") ?: LinkEnd.EITHER
     val kind = argEnum<LinkKind>("kind")
     val provenance = argEnum<LinkProvenance>("provenance")
-    val noteContains = argString("noteContains")?.also {
-        if (it.length !in 1..MAX_SEARCH_LENGTH) {
-            throw BadRequestException("noteContains must be 1 to $MAX_SEARCH_LENGTH characters")
+    val noteContains = argString("noteContains")?.takeIf { it.isNotBlank() }?.also {
+        if (it.length > MAX_SEARCH_LENGTH) {
+            throw BadRequestException("noteContains must be at most $MAX_SEARCH_LENGTH characters")
         }
         // No note holds another control character, and the database refuses one of them in a statement.
         sanitizeMultiLine(it, "noteContains")

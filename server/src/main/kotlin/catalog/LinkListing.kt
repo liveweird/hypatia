@@ -32,10 +32,15 @@ data class LinkListPage(val page: PageResponse<LinkResponse>, val outside: Long)
 internal fun countedLinks(filter: LinkFilter, reach: Reach): SqlText =
     SqlText("SELECT count(*) FROM asset_links l WHERE ").add(listed(filter, reach))
 
-/** One page of them, in id order, so that a link entered meanwhile lands on the last page. */
+/**
+ * One page of them, in id order, so that a link entered meanwhile lands on the last page. The order is `l.id + 0` and has to stay
+ * so: for `ORDER BY l.id LIMIT` PostgreSQL may walk the primary key and compare every link of the catalog with the whole array of
+ * tables, which took over 20 s where a small database's links are the newest beside a large one (`.claude/docs/persistence.md`
+ * "The list of links"). An expression has no index, so the links are found by their tables and then sorted.
+ */
 internal fun pagedLinks(filter: LinkFilter, paging: PageRequest, reach: Reach): SqlText =
     SqlText("$SELECT_LINK WHERE ").add(listed(filter, reach))
-        .sql(" ORDER BY l.id LIMIT ").bind(paging.pageSize.toLong()).sql(" OFFSET ").bind((paging.page - 1L) * paging.pageSize)
+        .sql(" ORDER BY l.id + 0 LIMIT ").bind(paging.pageSize.toLong()).sql(" OFFSET ").bind((paging.page - 1L) * paging.pageSize)
 
 /** How many links of the place lead to a database [reach] does not see; null when it sees them all and there is nothing to ask. */
 internal fun countedOutside(filter: LinkFilter, reach: Reach): SqlText? = reach.seenLink("l")?.let { seen ->

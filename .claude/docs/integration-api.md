@@ -147,13 +147,14 @@ above); a new key reaches everything unless the request says otherwise.
 **What time may still tell**: how long `search_assets` or `list_duplicate_candidates` takes may vary with what a database the key
 does not see holds, for their words (`q`) may be matched against every name before the reach filters what was found; what the time of
 `run_query` may tell: [query-language.md](query-language.md) "A key that does not see a database". In the same way the time of
-`list_links` with `noteContains` may vary with the notes of hidden links within `within`, which may be matched before the reach filters
-them. `import_schema` answers `BUSY` while
+`list_links` with `noteContains`, `kind` or `provenance` may vary with the notes, kinds and provenances of hidden links within
+`within`, all of which may be judged before the reach filters those links. `import_schema` answers `BUSY` while
 other imports or connection tests hold every turn, those of a hidden database too; it does not say whose they are.
 
 **What numbers may still tell**: the ids that `run_query`, `get_asset` and `list_links` (`linkId`) and `list_suggestions` answer with are drawn from
 sequences of the whole catalog, so the gap between two of them tells that something else was stored in between and how much, never
-what or where. `pending` counts the suggestions about hidden databases too.
+what or where. `pending` counts the suggestions about hidden databases too. `linksOutside` of `list_links` is one number for each
+`within` and `end`, so `SOURCE` against `TARGET` tells which way the hidden links of a place go.
 
 **What a change by a key does elsewhere**: an import that removes a table makes the links into it inactive, those that start in a
 database the key does not see or may not change included, as any import does; and a link that is added stands in the history of both its ends.
@@ -181,7 +182,7 @@ and it says why `update_links`, and a `write` key's `remove_link`, refuse it). `
 | `list_owners` | read | the teams that answer for assets, with their contact, paged; other tools take their keys |
 | `search_assets` | read | schemas, tables or columns by words and by what is known about them (the asset list's filters, `owner` and `unowned` among them) |
 | `get_asset` | read | one asset with its keys, links, classifications, children (at most 500 listed), `linksOutside` ("What a key reaches"), and apart from them the key's own waiting suggestions about it (`suggestions`, at most 20, `suggestionsTruncated`) and how many of other keys' (`suggestionsOfOthers`) |
-| `list_links` | read | the links (foreign keys, lineage, duplicates) within a database, schema, table or column (`within`), oldest first, paged; narrowed by `end` (`SOURCE`, `TARGET`, `EITHER`, the default), `kind`, `provenance` and `noteContains` (1 to 200 characters, ignoring case and accents); items as `get_asset` words them, `linksOutside` ("What a key reaches") |
+| `list_links` | read | the links (foreign keys, lineage, duplicates) within a database, schema, table or column (`within`), oldest first, paged; narrowed by `end` (`SOURCE`, `TARGET`, `EITHER`, the default), `kind`, `provenance` and `noteContains` (at most 200 characters, ignoring case and accents; a blank one is none); items as `get_asset` words them, `linksOutside` ("What a key reaches") |
 | `run_query` | read | a read-only graph query over the metadata, paged; it may ask for the references to Toadie in effect (`toadieSameAs`, `toadieUsedBy`), which no tool shows or writes |
 | `describe_query_language` | read | the labels, properties, relationships, syntax and examples `run_query` accepts (the classification keys are in it, the keys of the owners are not: `list_owners` has them) |
 | `describe_lineage_method` | read | no arguments; `{method: [lines]}`, how to record the lineage an application's code makes ("The lineage method") |
@@ -329,7 +330,10 @@ Rules for tools:
   JSON-RPC protocol error. Write tools also emit the domain event (`database.created`, `database.schema_import_started`, the
   asset and link events) with `byUserId` = the service account and `clientId`.
 - **Annotations.** Read tools carry `readOnlyHint`; `import_schema` is destructive and idempotent; hints are advice, scope is the guard.
-- A read tool runs under its own 5 s deadline (`readBounded`), so a slow read cannot spend the whole request budget.
+- A read tool runs under its own 5 s deadline (`readBounded`), so a slow read cannot spend the whole request budget. The deadline
+  alone does not stop a statement the database is working on, and the answer waits for it: the statements of `list_links` have the
+  same 5 s of their own in the database
+  ([persistence.md](persistence.md) "The list of links").
 - A tool result larger than `MAX_RESPONSE_BYTES` (4 MiB) becomes `RESULT_TOO_LARGE` instead of being buffered whole.
 - A new tool: register it in the right file, declare the scope it needs with `needs = IntegrationScope.WRITE` (or higher) when it writes,
   and decide whether a `write` key suggests it or applies it, give it an input schema with
@@ -345,7 +349,7 @@ Rules for tools:
 |---|---|---|
 | per-IP bucket on `/integration/*` | `security.rateLimit.integrationPerMinute` (`INTEGRATION_RATE_LIMIT_PER_MINUTE`); blank = 300/min in production, 3000/min in development | `application.yaml`, `auth/AuthRoutes.kt` |
 | per-key allowance | 120 requests/min (`CLIENT_REQUESTS_PER_MINUTE`), a bounded LRU map of 1024 keys; `429` with `Retry-After`; audited `integration.rate_limited` | `IntegrationLimits.kt` |
-| concurrent requests | 4 (`MAX_CONCURRENT_REQUESTS`), a semaphore, `429` when full, never queued | `IntegrationLimits.kt` |
+| concurrent requests | 4 (`MAX_CONCURRENT_REQUESTS`) in the process, shared by all keys, a semaphore, `429` when full, never queued | `IntegrationLimits.kt` |
 | authentication deadline | 5 s, then `408` | `EXECUTION_TIMEOUT_MILLIS` |
 | whole request (receive plus tool) | 30 s (`MCP_REQUEST_TIMEOUT_MILLIS`), then `408` | `Mcp.kt` |
 | body | 4 MiB (`MCP_MAX_BODY_BYTES`), `413` | `Mcp.kt` |

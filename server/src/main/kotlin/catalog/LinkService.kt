@@ -14,15 +14,29 @@ import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.toPage
+import ch.nokillswit.infra.translatingFailures
+import ch.nokillswit.integration.EXECUTION_TIMEOUT_MILLIS
+import ch.nokillswit.plugins.isQueryCanceled
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.util.AttributeKey
 import io.r2dbc.spi.Row
+import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 val LinkServiceKey = AttributeKey<LinkService>("LinkService")
 
 const val MAX_LISTED_LINKS = 1_000
+
+/**
+ * The most a statement of the list of links may run: what the tool that asks for it waits. The tool's deadline alone does not stop a
+ * statement the database is working on, which keeps its connection of the pool, and the answer waits for it.
+ */
+private val LIST_STATEMENT_SECONDS = EXECUTION_TIMEOUT_MILLIS.milliseconds.inWholeSeconds.toInt()
+
+/** The database stopped a statement of [LinkService.list] that ran longer than [LIST_STATEMENT_SECONDS]. */
+class LinkListTooSlowException :
+    RuntimeException("The list took longer than $LIST_STATEMENT_SECONDS seconds: narrow it by within (a schema, a table or a column)")
 
 /** A link as stored; its ends are resolved to [AssetRef]s separately, once for a whole list. */
 internal class StoredLink(
@@ -57,12 +71,16 @@ class LinkService(private val database: R2dbcDatabase) {
      * The links of [filter] that have both ends seen by [reach], the page [paging] asks for and how many there are, in id order; and
      * how many more links of the place lead to a database it does not see ([LinkListPage.outside]).
      */
-    suspend fun list(filter: LinkFilter, paging: PageRequest, reach: Reach): LinkListPage = suspendTransaction(database) {
-        val total = countedLinks(filter, reach).long()
-        val links = pagedLinks(filter, paging, reach).rows { it.toLink() }
-        val outside = countedOutside(filter, reach)?.long() ?: 0
-        LinkListPage(paging.toPage(links.toResponses(), total), outside)
-    }
+    suspend fun list(filter: LinkFilter, paging: PageRequest, reach: Reach): LinkListPage =
+        translatingFailures({ if (it.isQueryCanceled()) LinkListTooSlowException() else null }) {
+            suspendTransaction(database) {
+                queryTimeout = LIST_STATEMENT_SECONDS
+                val total = countedLinks(filter, reach).long()
+                val links = pagedLinks(filter, paging, reach).rows { it.toLink() }
+                val outside = countedOutside(filter, reach)?.long() ?: 0
+                LinkListPage(paging.toPage(links.toResponses(), total), outside)
+            }
+        }
 
     /**
      * The link [id]; null when there is none. One with an end [reach] does not see is none for who asks either: the same `404`,

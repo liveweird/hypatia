@@ -185,6 +185,8 @@ class McpLinkListTest {
             assertEquals(listOf(shop.copy), whole("noteContains" to "copy_of"))
             assertEquals(emptyList(), whole("noteContains" to "x".repeat(200)))
             assertEquals(listOf(shop.sum), whole("noteContains" to "the", "kind" to "DERIVED_FROM", "provenance" to "USER"))
+            // A blank one is none, as a blank `q` of the other lists is: the declared links, which have no note, are listed too.
+            for (blank in listOf("", " ", " \n\t ")) assertEquals(shop.all + byAgent, whole("noteContains" to blank), "'$blank'")
         }
     }
 
@@ -225,8 +227,7 @@ class McpLinkListTest {
                 ("end" to "BOTH") to "end must be one of SOURCE, TARGET, EITHER",
                 ("kind" to "LINEAGE") to "kind must be one of REFERENCES, DERIVED_FROM, DUPLICATES",
                 ("provenance" to "PERSON") to "provenance must be one of DATABASE, USER, AGENT",
-                ("noteContains" to "") to "noteContains must be 1 to 200 characters",
-                ("noteContains" to "x".repeat(201)) to "noteContains must be 1 to 200 characters",
+                ("noteContains" to "x".repeat(201)) to "noteContains must be at most 200 characters",
                 ("noteContains" to "a\u0000b") to "noteContains must not contain control characters",
                 ("page" to 0) to "page must be between",
                 ("pageSize" to 101) to "pageSize must be between",
@@ -241,19 +242,42 @@ class McpLinkListTest {
     }
 
     @Test
-    fun `marks a link with an end that is no longer in its database, here and in get_asset`() = testApplication {
+    fun `lists a link with an end that is no longer in its database wherever its ends were, marked, as get_asset does`() = testApplication {
         enabled()
         val shop = shop()
+        // A column goes (`total` of the view, where `sum` starts) and a whole table (`late.notes`, which holds both ends of `inLate`
+        // and only the target of `intoNotes`).
+        val intoNotes = shop.admin.addLink(LinkKind.DERIVED_FROM, shop.asset("public.customers.name").id, shop.asset("late.notes.body").id)
         val view = ORDER_TOTALS_VIEW.copy(columns = ORDER_TOTALS_VIEW.columns.filter { it.name != "total" })
-        shop.admin.importSchemas(shop.database.id, schema("public", CUSTOMERS_TABLE, ORDERS_TABLE, view))
+        shop.admin.importSchemas(
+            shop.database.id,
+            schema("public", CUSTOMERS_TABLE, ORDERS_TABLE, view),
+            schema("late", tbl("other", columnOf("a", "text"))),
+        )
+        val inactive = setOf(shop.sum, shop.inLate, intoNotes.id)
         withMcpAgent(IntegrationScope.READ) { agent ->
             fun List<JsonObject>.inactive() = associate { it.id() to it["inactive"]?.jsonPrimitive?.content }
-            val listed = agent.links(shop.path("public")).items.inactive()
-            assertEquals((shop.declared + listOf(shop.sum, shop.copy, shop.same)).associateWith { id ->
-                "true".takeIf { id == shop.sum }
-            }, listed)
-            val asset = agent.call("get_asset", mcpArgs("path" to shop.path("public.orders.total"))).data
-            assertEquals(mapOf(shop.sum to "true"), asset.getValue("links").jsonArray.map { it.jsonObject }.inactive())
+            fun marked(ids: List<UInt>) = ids.associateWith { id -> "true".takeIf { id in inactive } }
+            // The references are the one declared link that ends at customers.
+            val references = shop.declared.single { it != viewLink(agent, shop) }
+            val expected = mapOf(
+                "" to shop.all + intoNotes.id,
+                "public" to shop.declared + listOf(shop.sum, shop.copy, shop.same, intoNotes.id),
+                "late" to listOf(shop.inLate, intoNotes.id),
+                "public.customers" to listOf(references, shop.same, intoNotes.id),
+            )
+            for ((path, ids) in expected) assertEquals(marked(ids), agent.links(shop.path(path)).items.inactive(), "'$path'")
+            // What was removed has no path to be asked by; its links are found from the other end and from what holds it.
+            for (gone in listOf("late.notes", "late.notes.body")) {
+                agent.call("list_links", mcpArgs("within" to shop.path(gone))).assertFailed("NOT_FOUND", "No asset at ${shop.path(gone)}")
+            }
+            val into = agent.links(shop.path("public.customers.name"), "end" to "SOURCE").items.inactive()
+            assertEquals(marked(listOf(intoNotes.id)), into)
+            val assets = mapOf("public.orders.total" to listOf(shop.sum), "public.customers.name" to listOf(shop.same, intoNotes.id))
+            for ((path, ids) in assets) {
+                val asset = agent.call("get_asset", mcpArgs("path" to shop.path(path))).data
+                assertEquals(marked(ids), asset.getValue("links").jsonArray.map { it.jsonObject }.inactive(), path)
+            }
         }
     }
 
