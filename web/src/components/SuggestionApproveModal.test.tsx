@@ -181,16 +181,82 @@ describe("what is sent", () => {
       target,
       transformation: "COPY",
     });
-    const fetchMock = serve(row, { links: [link({ kind: "DERIVED_FROM", target, transformation: "AGGREGATED" })] });
+    // another link of the same kind to the same column comes first: the correction names its own by id
+    const links = [
+      link({ id: 2, kind: "DERIVED_FROM", target, transformation: "TRANSFORMED", note: "Another link." }),
+      link({ id: 3, kind: "DERIVED_FROM", target, transformation: "AGGREGATED", note: "As it says today." }),
+    ];
+    const fetchMock = serve(row, { links });
     const { user, onClose } = open(row, "edit");
     const dialog = await dialogOf("Edit and approve");
-    expect(await within(dialog).findByText(/Correct a link:/)).toBeInTheDocument();
+    expect(await within(dialog).findByText("As it says today.")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Another link.")).not.toBeInTheDocument();
+    const block = (title: string) => within(dialog).getByText(title).parentElement!;
+    // what the link says now, and beside it what would be written
+    expect(block("What is there now (read just now)")).toHaveTextContent("What happens to the data:AggregatedNote:As it says today.");
+    expect(block("What would replace it")).toHaveTextContent("What happens to the data:Copied as isNote:Summed per customer.");
+    expect(within(dialog).getByText(/Correct a link:/)).toBeInTheDocument();
     expect(within(dialog).queryByText(/Remove/)).not.toBeInTheDocument();
+    // the note is shown, not edited
+    expect(within(dialog).queryByRole("textbox", { name: "What would replace it" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByDisplayValue("Summed per customer.")).not.toBeInTheDocument();
     await user.click(within(dialog).getByDisplayValue("Copied as is"));
     await user.click(await screen.findByRole("option", { name: "Transformed" }));
+    expect(block("What would replace it")).toHaveTextContent("What happens to the data:Transformed");
     await user.click(within(dialog).getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(sentBodies(fetchMock)).toEqual([{ transformation: "TRANSFORMED", revision: 9 }]);
+  });
+
+  test("a correction that clears both says so beside what the link says now", async () => {
+    const row = suggestion({ id: 9, kind: "LINK", action: "CHANGE", text: null, linkKind: "DERIVED_FROM", linkId: 3, target: ref({ id: 50 }), condition: "CHANGED_SINCE" });
+    serve(row, { links: [link({ id: 3, kind: "DERIVED_FROM", transformation: "COPY", note: "Typed by a person." })] });
+    open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("Typed by a person.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Copied as is")).toBeInTheDocument();
+    expect(within(dialog).getByText("Not stated")).toBeInTheDocument();
+    expect(within(dialog).getByText("no note")).toBeInTheDocument();
+  });
+
+  test("a correction edited back to what the link says tells that approving changes nothing and does not refuse it", async () => {
+    const row = suggestion({ id: 9, kind: "LINK", action: "CHANGE", text: "Kept.", linkKind: "DERIVED_FROM", linkId: 3, target: ref({ id: 50 }), transformation: "COPY" });
+    serve(row, { links: [link({ id: 3, kind: "DERIVED_FROM", transformation: "AGGREGATED", note: "Kept." })] });
+    const { user } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    await user.click(await within(dialog).findByDisplayValue("Copied as is"));
+    expect(within(dialog).queryByText(/approving changes nothing/)).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("option", { name: "Aggregated" }));
+    expect(within(dialog).getByText(/approving changes nothing and does not refuse the suggestion/)).toHaveTextContent(
+      "To refuse it, close this window and reject it.",
+    );
+    await user.click(within(dialog).getByDisplayValue("Aggregated"));
+    await user.click(await screen.findByRole("option", { name: "Transformed" }));
+    expect(within(dialog).queryByText(/approving changes nothing/)).not.toBeInTheDocument();
+  });
+
+  test("a removal is shown the link it names, not another of the same kind between the same ends", async () => {
+    const target = ref({ id: 50 });
+    const row = suggestion({ id: 9, kind: "LINK", action: "REMOVE", text: null, linkKind: "DERIVED_FROM", linkId: 3, target });
+    const links = [
+      link({ id: 2, kind: "DERIVED_FROM", target, transformation: "AGGREGATED", provenance: "DATABASE" }),
+      link({ id: 3, kind: "DERIVED_FROM", target, transformation: "COPY" }),
+    ];
+    serve(row, { links });
+    open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("The link exists. Copied as is")).toBeInTheDocument();
+  });
+
+  test("a correction that is already so and edited is refused in words that fit a correction", async () => {
+    const row = suggestion({ id: 9, kind: "LINK", action: "CHANGE", linkKind: "DERIVED_FROM", linkId: 3, target: ref({ id: 50 }), transformation: "COPY", condition: "ALREADY_SO" });
+    serve(row, { links: [link({ id: 3, kind: "DERIVED_FROM" })], approve: () => problem(409, "urn:hypatia:suggestion-already-so") });
+    const { user } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    await user.click(await within(dialog).findByDisplayValue("Copied as is"));
+    await user.click(await screen.findByRole("option", { name: "Transformed" }));
+    await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
+    expect(await within(dialog).findByText("The link already says this. To change it, edit the link itself.")).toBeInTheDocument();
   });
 
   test("a link that is not there yet says so", async () => {
@@ -534,6 +600,7 @@ describe("what cannot be approved", () => {
     expect(await within(dialog).findByText("This cannot be approved, only rejected.")).toBeInTheDocument();
     expect(within(dialog).getAllByText(/The link this correction is about has been removed/).length).toBeGreaterThan(0);
     expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(within(dialog).getByText("No such link")).toBeInTheDocument();
   });
 
   test("a suggestion whose condition the server did not judge cannot be approved", async () => {

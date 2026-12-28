@@ -190,6 +190,60 @@ describe("deciding on suggestions", () => {
       expect(screen.queryAllByRole("button", { name: /^Show all/ })).toHaveLength(0);
     });
 
+    test("a correction counts as unread only for a long note it changes, and its report reads as a correction", async () => {
+      const user = userEvent.setup();
+      const correction = {
+        kind: "LINK" as const,
+        action: "CHANGE" as const,
+        linkKind: "DERIVED_FROM" as const,
+        linkId: 3,
+        target: ref({ id: 50, name: "id" }),
+        transformation: "COPY" as const,
+        text: LONG,
+      };
+      // one keeps the long note and changes the transformation, the other changes the note
+      const kept = suggestion({ id: 1, ...correction, current: { text: LONG, origin: null, owner: null, transformation: "AGGREGATED" } });
+      const rewritten = suggestion({
+        id: 4,
+        ...correction,
+        asset: ref({ id: 32, name: "zip" }),
+        current: { text: "Short.", origin: null, owner: null, transformation: "COPY" },
+      });
+      stack({ items: [kept, rewritten], skip: { 1: "LINK_GONE" } });
+      renderWithProviders(<Suggestions />, { route: "/suggestions" });
+      await screen.findByText(/from Aggregated to Copied as is/);
+      expect(screen.getAllByRole("button", { name: /^Show all/ })).toHaveLength(1);
+      for (const box of screen.getAllByRole("checkbox", { name: /^Select: Correct a link/ })) await user.click(box);
+      expect(screen.getByText(/1 of them has a text that is cut and that you have not opened/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Approve 2" }));
+      const report = await screen.findByRole("group", { name: "What the decision did" });
+      expect(report).toHaveTextContent("1 suggestion approved.");
+      expect(report).toHaveTextContent("Correct a link (profiler). The link was removed.");
+      expect(report).not.toHaveTextContent(/Remove a link/);
+    });
+
+    test("a long note that a correction would delete is unread until it is opened", async () => {
+      const user = userEvent.setup();
+      const cleared = suggestion({
+        id: 1,
+        kind: "LINK",
+        action: "CHANGE",
+        linkKind: "REFERENCES",
+        linkId: 3,
+        target: ref({ id: 50, name: "id" }),
+        text: null,
+        current: { text: LONG, origin: null, owner: null, transformation: null },
+      });
+      stack({ items: [cleared] });
+      renderWithProviders(<Suggestions />, { route: "/suggestions" });
+      expect(await screen.findByText("no note")).toBeInTheDocument();
+      await user.click(screen.getByRole("checkbox", { name: /^Select: Correct a link/ }));
+      expect(screen.getByText(/1 of them has a text that is cut and that you have not opened/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Open it" }));
+      expect(screen.queryByText(/that is cut and that you have not opened/)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Show less" })).toBeInTheDocument();
+    });
+
     test("the bar says when 500 are selected, the most one decision takes", async () => {
       const { default: Bar } = await import("../components/SuggestionBulkBar");
       const rows = Array.from({ length: 500 }, (_, index) => suggestion({ id: index + 1 }));

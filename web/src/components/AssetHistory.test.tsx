@@ -105,6 +105,15 @@ describe("AssetHistory lines", () => {
     expect(screen.getByText(/trusted-key via an agent/)).toBeInTheDocument();
   });
 
+  test("an entry of an approved correction reads as a changed link, with the key it came from", async () => {
+    renderHistory([
+      event({ id: 1, type: "LINK_CHANGED", params: { kind: "DERIVED_FROM", direction: "OUT", other: "billing.public.orders.total", otherId: "50", suggestedBy: "linker" } }),
+    ]);
+    expect(await screen.findByText("Link changed (derives from)")).toBeInTheDocument();
+    expect(screen.getByText(/^From a suggestion by/)).toHaveTextContent("From a suggestion by linker");
+    expect(screen.getByRole("link", { name: "billing.public.orders.total" })).toHaveAttribute("href", "/assets/50");
+  });
+
   test("the keys of a suggestion are shown as they are: a hiding character gets its mark, a comma in a name stays", async () => {
     renderHistory([event({ id: 1, type: "METADATA_CHANGED", params: { changed: "description", suggestedBy: "a, b\u202Ec" } })]);
     const line = await screen.findByText(/From a suggestion by/);

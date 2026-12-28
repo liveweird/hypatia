@@ -24,6 +24,8 @@ import { refreshAfterDecision } from "../utils/suggestionInvalidation";
 import { formatDateTime } from "../utils/relativeTime";
 import { hiddenCharacters, withoutHidden } from "../utils/visibleText";
 import { showSuccessToast } from "../utils/toast";
+import LabelledText from "./LabelledText";
+import LinkNoteValue from "./LinkNoteValue";
 import MarkedName from "./MarkedName";
 import MarkedText from "./MarkedText";
 import RawText from "./RawText";
@@ -44,7 +46,7 @@ const CONFLICTS: Record<string, ParseKeys> = {
   "urn:hypatia:suggestion-asset-removed": "suggestions.conditionHint.ASSET_REMOVED",
 };
 
-type Fresh = { gone: false; asset: Asset; row: Suggestion; links: ReadonlyArray<Link> | null } | { gone: true };
+type Fresh = { gone: false; asset: Asset; row: Suggestion; link: Link | null } | { gone: true };
 
 const PAGE_SIZE = 100;
 
@@ -59,8 +61,17 @@ async function findWaiting(suggestion: Suggestion): Promise<Suggestion | null> {
 }
 
 /**
- * What the list does not know any more: the asset as it is now, the suggestion with its condition now, and for a link the links of its
- * source. A suggestion that is not among what waits is `gone`, never the stale row of the list.
+ * The link a link suggestion is about, among those of its source: the one it names by id (a correction, a removal; a database may
+ * declare the same kind between the same ends), else, for an addition, one of that kind to that target.
+ */
+function linkOf({ linkId, linkKind, target }: Suggestion, links: ReadonlyArray<Link>): Link | null {
+  const found = links.find((link) => (linkId === null ? link.kind === linkKind && link.target.id === target?.id : link.id === linkId));
+  return found ?? null;
+}
+
+/**
+ * What the list does not know any more: the asset as it is now, the suggestion with its condition now, and for a link the link it is
+ * about as it is now, which is the one the dialog shows. A suggestion that is not among what waits is `gone`, never the stale row of the list.
  */
 async function readFresh(suggestion: Suggestion): Promise<Fresh> {
   const [detail, row, links] = await Promise.all([
@@ -68,7 +79,7 @@ async function readFresh(suggestion: Suggestion): Promise<Fresh> {
     findWaiting(suggestion),
     suggestion.kind === "LINK" ? listAssetLinks(suggestion.asset.id) : Promise.resolve(null),
   ]);
-  return row ? { gone: false, asset: detail.asset, row, links: links?.items ?? null } : { gone: true };
+  return row ? { gone: false, asset: detail.asset, row, link: links ? linkOf(row, links.items) : null } : { gone: true };
 }
 
 function Block({ title, children }: { title: string; children: ReactNode }) {
@@ -82,10 +93,37 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+/** What a correction is about, as a link says it or would say it: the transformation (of a derived link only) and the note. */
+function LinkValues({
+  kind,
+  transformation,
+  note,
+}: {
+  kind: Suggestion["linkKind"];
+  transformation: LinkTransformation | null;
+  note: string | null;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Stack gap={4}>
+      {kind === "DERIVED_FROM" && (
+        <LabelledText label={t("suggestions.correction.transformationLabel")}>
+          <Text size="sm" span>
+            {transformation ? t(`catalog.transformation.${transformation}`) : t("assets.links.transformationNone")}
+          </Text>
+        </LabelledText>
+      )}
+      <LabelledText label={t("suggestions.link.note")}>
+        <LinkNoteValue note={note} size="sm" />
+      </LabelledText>
+    </Stack>
+  );
+}
+
 /** The field the suggestion is about, as it is now. */
 function Now({ fresh }: { fresh: Extract<Fresh, { gone: false }> }) {
   const { t } = useTranslation();
-  const { asset, row, links } = fresh;
+  const { asset, row, link } = fresh;
   const none = (
     <Text size="sm" c="dimmed">
       {t("suggestions.approve.nothing")}
@@ -112,17 +150,39 @@ function Now({ fresh }: { fresh: Extract<Fresh, { gone: false }> }) {
       );
     case "OWNER":
       return asset.owner ? <Text size="sm">{asset.owner.name}</Text> : none;
-    case "LINK": {
-      const same = (links ?? []).find((link) => link.kind === row.linkKind && link.target.id === row.target?.id);
-      if (!same) return <Text size="sm">{t("suggestions.approve.noSuchLink")}</Text>;
+    case "LINK":
+      if (!link) return <Text size="sm">{t("suggestions.approve.noSuchLink")}</Text>;
+      if (row.action === "CHANGE") return <LinkValues kind={link.kind} transformation={link.transformation} note={link.note} />;
       return (
         <Text size="sm">
           {t("suggestions.approve.linkExists")}
-          {same.transformation ? ` ${t(`catalog.transformation.${same.transformation}`)}` : ""}
+          {link.transformation ? ` ${t(`catalog.transformation.${link.transformation}`)}` : ""}
         </Text>
       );
-    }
   }
+}
+
+/**
+ * A correction whose transformation was edited so that the link would stay as it is: the approval writes nothing, and an approved
+ * suggestion is not a refused one, which the agent would make again.
+ */
+function NothingToWrite({
+  suggestion,
+  link,
+  transformation,
+}: {
+  suggestion: Suggestion;
+  link: Link | null;
+  transformation: LinkTransformation | null;
+}) {
+  const { t } = useTranslation();
+  const edited = transformation !== suggestion.transformation;
+  if (suggestion.action !== "CHANGE" || !edited || link?.note !== suggestion.text || link.transformation !== transformation) return null;
+  return (
+    <Alert color="orange" variant="light" py="xs">
+      {t("suggestions.approve.editChangesNothing")}
+    </Alert>
+  );
 }
 
 /** What the person is about to put there: the value as the agent wrote it, or the one they typed, or the clearing. */
@@ -158,12 +218,15 @@ function Replacement({
       return <OwnerName id={owner} fallback={row.owner?.name ?? ""} />;
     case "LINK":
       return (
-        <Text size="sm">
-          {t(changeLabelKey(row))}
-          {row.linkKind && `: ${t(RELATION_LABELS[relationOf(row.linkKind, true)])} `}
-          {row.target ? <MarkedName text={row.target.path} /> : <MarkedName text={row.suggestedTargetPath ?? ""} />}
-          {transformation && ` (${t(`catalog.transformation.${transformation}`)})`}
-        </Text>
+        <>
+          <Text size="sm">
+            {t(changeLabelKey(row))}
+            {row.linkKind && `: ${t(RELATION_LABELS[relationOf(row.linkKind, true)])} `}
+            {row.target ? <MarkedName text={row.target.path} /> : <MarkedName text={row.suggestedTargetPath ?? ""} />}
+            {transformation && row.action !== "CHANGE" && ` (${t(`catalog.transformation.${transformation}`)})`}
+          </Text>
+          {row.action === "CHANGE" && <LinkValues kind={row.linkKind} transformation={transformation} note={row.text} />}
+        </>
       );
   }
 }
@@ -415,11 +478,13 @@ export default function SuggestionApproveModal({
                 </Block>
                 <Select
                   label={t("suggestions.approve.transformation")}
+                  placeholder={t("assets.links.transformationNone")}
                   data={LINK_TRANSFORMATIONS.map((x) => ({ value: x, label: t(`catalog.transformation.${x}`) }))}
                   value={transformation}
                   onChange={(value) => setTransformation(LINK_TRANSFORMATIONS.find((x) => x === value) ?? null)}
                   allowDeselect={false}
                 />
+                <NothingToWrite suggestion={suggestion} link={live.link} transformation={transformation} />
               </>
             ) : (
               <Block title={t("suggestions.approve.replacement")}>
@@ -436,7 +501,7 @@ export default function SuggestionApproveModal({
         {problem !== null && !gone && (
           <Alert color="red" variant="light" title={t("suggestions.approve.failedTitle")}>
             <Stack gap="xs">
-              <Text size="sm">{failureText(problem, t)}</Text>
+              <Text size="sm">{failureText(problem, suggestion, t)}</Text>
               {conflict && (
                 <Group>
                   <Button size="xs" variant="default" onClick={lookAgain}>
@@ -472,8 +537,12 @@ function isNoLongerWaiting(problem: unknown): boolean {
   return problem instanceof ApiError && (problem.status === 404 || problem.type === "urn:hypatia:suggestion-not-pending");
 }
 
-function failureText(problem: unknown, t: TFunction): string {
+function failureText(problem: unknown, suggestion: Suggestion, t: TFunction): string {
   if (problem instanceof ApiError) {
+    // The server's one type for both: for a correction the link was there from the start, and what it says already is the change.
+    if (suggestion.action === "CHANGE" && problem.type === "urn:hypatia:suggestion-already-so") {
+      return t("suggestions.approve.error.correctionAlreadySo");
+    }
     if (problem.status === 409) {
       const key = problem.type ? CONFLICTS[problem.type] : undefined;
       return t(key ?? "suggestions.approve.error.conflict");

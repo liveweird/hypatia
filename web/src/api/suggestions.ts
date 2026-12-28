@@ -1,5 +1,6 @@
 // What agents suggest, for a person to approve or reject.
 
+import { linkAsItIs } from "../utils/suggestionRules";
 import type { LinkKind } from "./assets";
 import { buildQuery, jsonRequest, voidRequest } from "./http";
 import type { components } from "./schema";
@@ -132,10 +133,15 @@ export function reopenSuggestion(id: number, decidedAt: number): Promise<void> {
 
 /**
  * The text of a suggestion that a reviewer has to read to decide on it: the description or origin note it would set, or the note of
- * a link it would add or correct. Null when it carries none (a classification, an origin, a clearing).
+ * a link it would add or correct, and for a correction that clears a note the note that would be deleted. Null when it carries none
+ * (a classification, an origin, a clearing), and for a correction that leaves the note as it is, which no row shows.
  */
 export function decidingText(suggestion: Suggestion): string | null {
   const { kind, action, text } = suggestion;
+  if (kind === "LINK" && action === "CHANGE") {
+    const before = linkAsItIs(suggestion);
+    if (before) return before.text === text ? null : (text ?? before.text);
+  }
   const sets = action === "SET" && (kind === "DESCRIPTION" || kind === "ORIGIN_NOTE");
   return sets || kind === "LINK" ? text : null;
 }

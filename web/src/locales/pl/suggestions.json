@@ -77,7 +77,13 @@
   },
   "link": {
     "gone": "(nie ma już w katalogu)",
-    "note": "Uwaga:"
+    "note": "Notatka:"
+  },
+  "correction": {
+    "transformation": "Co dzieje się z danymi: {{from}} → {{to}}",
+    "transformationLabel": "Co dzieje się z danymi:",
+    "noNote": "brak notatki",
+    "unchanged": "Powiązanie ma już taką treść."
   },
   "wasAt": "W chwili propozycji:",
   "revoked": {
@@ -357,6 +363,7 @@
     "cannot": "Tej propozycji nie można zatwierdzić, tylko odrzucić.",
     "noSuchLink": "Nie ma takiego powiązania",
     "linkExists": "Powiązanie istnieje.",
+    "editChangesNothing": "Z tą wartością powiązanie zostanie bez zmian: zatwierdzenie niczego nie zmieni i nie odrzuci propozycji, więc agent może ją zgłosić ponownie. Aby jej odmówić, zamknij to okno i ją odrzuć.",
     "clears": "Pole zostałoby wyczyszczone.",
     "ownerLabel": "Właściciel",
     "adds": "Dodać:",
@@ -369,6 +376,7 @@
       "ownerGone": "Właściciel został usunięty, więc nie można tego zatwierdzić. Odrzuć propozycję.",
       "limit": "Zasób miałby więcej niż 50 klasyfikacji.",
       "alreadySo": "Takie powiązanie już istnieje. Aby je zmienić, edytuj samo powiązanie.",
+      "correctionAlreadySo": "Powiązanie ma już taką treść. Aby je zmienić, edytuj samo powiązanie.",
       "conflict": "Zmieniło się w międzyczasie. Nic nie zmieniono; sprawdź jeszcze raz.",
       "gone": "Ta propozycja już nie istnieje."
     },

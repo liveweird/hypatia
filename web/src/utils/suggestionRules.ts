@@ -37,6 +37,17 @@ const CHANGE_LABELS: Partial<Record<`${SuggestionKind}.${SuggestionAction}`, Par
   "OWNER.CLEAR": "suggestions.change.ownerClear",
 };
 
+/**
+ * The note and the transformation the link of a correction has now, or null where `current` cannot be taken for what the correction
+ * would replace: a decided suggestion (the link says what it became, which may be what was suggested), and a link that is gone (both
+ * come back empty, which is not "no note"). Under a removed end, which the condition names first, two empty values may be either.
+ */
+export function linkAsItIs({ status, condition, current }: Suggestion): Pick<Suggestion["current"], "text" | "transformation"> | null {
+  if (status !== "PENDING" || condition === "LINK_GONE") return null;
+  if (condition === "ASSET_REMOVED" && current.text === null && current.transformation === null) return null;
+  return current;
+}
+
 /** The words for what a suggestion would do ("Set the description"). */
 export function changeLabelKey({ kind, action }: Pick<Suggestion, "kind" | "action">): ParseKeys {
   return CHANGE_LABELS[`${kind}.${action}`] ?? `suggestions.kind.${kind}`;

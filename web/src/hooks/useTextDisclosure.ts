@@ -1,8 +1,13 @@
 import { useState } from "react";
 import type { Suggestion } from "../api/suggestions";
 
-/** A row and the text it carries: a suggestion the agent corrected is another text, and was not read in the form it has now. */
-const keyOf = (row: Pick<Suggestion, "id" | "text">) => `${row.id}\u0000${row.text ?? ""}`;
+type Row = Pick<Suggestion, "id" | "text"> & Partial<Pick<Suggestion, "current">>;
+
+/**
+ * A row and the text it carries: a suggestion the agent corrected is another text, and was not read in the form it has now. A row
+ * without a text of its own may be the clearing of a link's note, whose text to read is the note the link has.
+ */
+const keyOf = (row: Row) => `${row.id}\u0000${row.text ?? row.current?.text ?? ""}`;
 
 /**
  * Which cut texts of a list are open, and which have been open at least once, so that a decision can say how many of the rows it
@@ -14,7 +19,7 @@ export function useTextDisclosure() {
     open: new Set(),
     seen: new Set(),
   });
-  const set = (rows: ReadonlyArray<Pick<Suggestion, "id" | "text">>, on: boolean) =>
+  const set = (rows: ReadonlyArray<Row>, on: boolean) =>
     setState((previous) => {
       const open = new Set(previous.open);
       const seen = new Set(previous.seen);
@@ -27,9 +32,9 @@ export function useTextDisclosure() {
       return { open, seen };
     });
   return {
-    isOpen: (row: Pick<Suggestion, "id" | "text">) => state.open.has(keyOf(row)),
-    wasOpened: (row: Pick<Suggestion, "id" | "text">) => state.seen.has(keyOf(row)),
-    setOpen: (row: Pick<Suggestion, "id" | "text">, on: boolean) => set([row], on),
-    openAll: (rows: ReadonlyArray<Pick<Suggestion, "id" | "text">>) => set(rows, true),
+    isOpen: (row: Row) => state.open.has(keyOf(row)),
+    wasOpened: (row: Row) => state.seen.has(keyOf(row)),
+    setOpen: (row: Row, on: boolean) => set([row], on),
+    openAll: (rows: ReadonlyArray<Row>) => set(rows, true),
   };
 }

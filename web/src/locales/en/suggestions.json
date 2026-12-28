@@ -79,6 +79,12 @@
     "gone": "(no longer in the catalog)",
     "note": "Note:"
   },
+  "correction": {
+    "transformation": "What happens to the data: from {{from}} to {{to}}",
+    "transformationLabel": "What happens to the data:",
+    "noNote": "no note",
+    "unchanged": "The link already says this."
+  },
   "wasAt": "When suggested:",
   "revoked": {
     "label": "Revoked key",
@@ -297,6 +303,7 @@
     "cannot": "This cannot be approved, only rejected.",
     "noSuchLink": "No such link",
     "linkExists": "The link exists.",
+    "editChangesNothing": "With this value the link stays as it is: approving changes nothing and does not refuse the suggestion, so the agent may suggest it again. To refuse it, close this window and reject it.",
     "clears": "The field would be cleared.",
     "ownerLabel": "Owner",
     "adds": "Add:",
@@ -309,6 +316,7 @@
       "ownerGone": "The owner was deleted, so this cannot be approved. Reject it.",
       "limit": "The asset would have more than 50 classifications.",
       "alreadySo": "The link is there already. To change it, edit the link itself.",
+      "correctionAlreadySo": "The link already says this. To change it, edit the link itself.",
       "conflict": "It changed in the meantime. Nothing was changed; look again.",
       "gone": "This suggestion no longer exists."
     },

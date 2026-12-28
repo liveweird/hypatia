@@ -66,6 +66,32 @@ describe("AssetSuggestionsCard", () => {
     expect(screen.getAllByText("Set the owner").length).toBeGreaterThan(0);
   });
 
+  test("a correction shows its ends from either end, and only what would differ", async () => {
+    const source = ref({ id: 30, name: "email", path: "billing.public.customers.email" });
+    const target = ref({ id: 50, name: "login", path: "billing.public.users.login" });
+    const row = {
+      kind: "LINK" as const,
+      action: "CHANGE" as const,
+      linkKind: "DERIVED_FROM" as const,
+      linkId: 3,
+      asset: source,
+      target,
+      text: "Lower case.",
+      transformation: "TRANSFORMED" as const,
+      current: { text: "Lower case.", origin: null, owner: null, transformation: "COPY" as const },
+    };
+    setup([suggestion({ id: 4, ...row })]);
+    const { unmount } = renderWithProviders(<AssetSuggestionsCard asset={subject} />);
+    expect(await screen.findByText("What happens to the data: from Copied as is to Transformed")).toBeInTheDocument();
+    expect(screen.getByText("Derives from")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /users\. login$/ })).toBeInTheDocument();
+    expect(screen.queryByText("Note:")).not.toBeInTheDocument();
+    unmount();
+    renderWithProviders(<AssetSuggestionsCard asset={column({ id: 50, name: "login", path: "billing.public.users.login" })} />);
+    expect(await screen.findByRole("link", { name: /customers\. email$/ })).toBeInTheDocument();
+    expect(screen.getByText("Feeds")).toBeInTheDocument();
+  });
+
   test("a suggestion of a key that was narrowed since says so beside the key, a revoked one only that it is revoked", async () => {
     const gone = suggestion({ id: 3, client: { id: 9, name: "old-agent", revoked: true } });
     setup([suggestion({ id: 1, keyNarrowed: true }), rival, gone]);
