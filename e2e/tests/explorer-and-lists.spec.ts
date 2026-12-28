@@ -108,6 +108,8 @@ test("the Tables and Columns lists narrow by their filters and keep them across 
     await expect(page.getByRole("heading", { name: "Columns", exact: true })).toBeVisible();
     await openFilters(page);
     await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), shop.name, { type: true });
+    // The menu below the table is opened once the table stands still: rows that arrive move it away under the click.
+    await expect(page.getByText("26 total", { exact: true })).toBeVisible();
     await pickOption(page, page.getByRole("combobox", { name: "Rows per page" }), "60 / page");
     const columns = page.getByRole("table", { name: "Columns" });
     await expect(columns.getByRole("row")).toHaveCount(1 + 26);
@@ -138,6 +140,7 @@ test("selected columns are classified and given an origin in one step", async ({
     await page.goto("/columns");
     await openFilters(page);
     await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), shop.name, { type: true });
+    await expect(page.getByText("26 total", { exact: true })).toBeVisible();
     await pickOption(page, page.getByRole("combobox", { name: "Rows per page" }), "60 / page");
     const columns = page.getByRole("table", { name: "Columns" });
     await expect(columns.getByRole("row")).toHaveCount(1 + 26);

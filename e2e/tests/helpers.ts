@@ -186,14 +186,20 @@ export function uniqueText(prefix: string): string {
 }
 
 /**
- * Show the Integration clients page that holds the newest clients. The list is oldest first and paged, and parallel
- * journeys keep adding clients, so the pager is read only after the list has loaded (its total is shown): a
- * "Last page" read before that is still disabled and would leave the journey on page one.
+ * Show the page of the Integration clients that holds the client [name], a new one, and answer its row. The list is oldest first
+ * and paged, and parallel journeys keep adding clients. So the pager may still count the list of a moment ago ("0 total" while it
+ * loads, with "Last page" disabled), and others may have begun another page after the client's: look until the row is there.
  */
-export async function lastIntegrationClientsPage(page: Page): Promise<void> {
-  await expect(page.getByText(/ total$/)).toBeVisible();
-  const lastPage = page.getByRole("button", { name: "Last page" });
-  if (await lastPage.isEnabled()) await lastPage.click();
+export async function showIntegrationClient(page: Page, name: string): Promise<Locator> {
+  const row = page.getByRole("row").filter({ hasText: name });
+  const pager = (label: string) => page.getByRole("button", { name: label });
+  await expect(async () => {
+    if (await row.isVisible()) return;
+    if (await pager("Last page").isEnabled()) await pager("Last page").click();
+    else if (await pager("Previous page").isEnabled()) await pager("Previous page").click();
+    await expect(row).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
+  return row;
 }
 
 /**

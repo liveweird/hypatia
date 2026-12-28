@@ -4,11 +4,11 @@ import {
   createUserViaUi,
   deleteUserRow,
   expect,
-  lastIntegrationClientsPage,
   login,
   pickOption,
   readyDialog,
   readyFormDialog,
+  showIntegrationClient,
   test,
   uniqueText,
   waitForApi,
@@ -65,8 +65,7 @@ test("an administrator creates a client whose key speaks MCP, non-admin access i
     await expect(page.getByText(/ total$/)).toBeVisible();
     await expect(page.getByText(createdBody.apiKey, { exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Show password" })).toHaveCount(0);
-    await lastIntegrationClientsPage(page);
-    const row = page.getByRole("row").filter({ hasText: clientName });
+    const row = await showIntegrationClient(page, clientName);
     await expect(row.getByText("Write, with approval", { exact: true })).toBeVisible();
     await expect(row.getByRole("link", { name: `Suggestions of the API key ${clientName}`, exact: true })).toBeVisible();
     await row.getByRole("button", { name: `Revoke API key for ${clientName}`, exact: true }).click();
@@ -161,8 +160,7 @@ test("an administrator limits a key to one of two databases and then changes wha
     const { client, apiKey } = (await created.json()) as { client: { id: number }; apiKey: string };
     clientId = client.id;
     expect(client).toMatchObject({ scope: "read", seesAll: false, seesDatabaseIds: [seen.databaseId] });
-    await lastIntegrationClientsPage(page);
-    const row = page.getByRole("row").filter({ hasText: clientName });
+    const row = await showIntegrationClient(page, clientName);
     await expect(row.getByText("Sees 1", { exact: true })).toBeVisible();
 
     const call = (tool: string, args: object) => mcpCall(request, apiKey, tool, args);
