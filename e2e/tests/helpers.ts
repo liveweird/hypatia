@@ -56,6 +56,18 @@ export async function readyFormDialog(page: Page, title: string) {
   return dialog;
 }
 
+/**
+ * A panel of a Mantine `Collapse` that is opening already shows its content to Playwright, but keeps it in a box that is still
+ * growing and clips it: a click there can land where the content no longer is, so that it is done and nothing happens
+ * (`owners.spec.ts` on GitHub, 2026-12-28). The panel is at rest once it clips no more; wait for that before the first click
+ * inside it, never sleep or repeat the click.
+ */
+export async function readyCollapse(page: Page, id: string) {
+  const panel = page.locator(`#${id}`);
+  await expect(panel).toHaveCSS("overflow", "visible");
+  return panel;
+}
+
 /** The seeded bootstrap admin (V3) — the compose demo leaves its password unrotated. */
 export const ADMIN = "admin@hypatia.local";
 const PASSWORD = "changeme";

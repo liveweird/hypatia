@@ -8,6 +8,7 @@ import {
   login,
   openFilters,
   pickOption,
+  readyCollapse,
   readyFormDialog,
   test,
   waitForApi,
@@ -223,6 +224,7 @@ test("tables are found by the owner they inherit or by having none, owners are s
     await page.goto("/query");
     const editor = page.getByRole("textbox", { name: "Catalog query", exact: true });
     await page.getByRole("button", { name: "Language reference" }).click();
+    await readyCollapse(page, "query-reference");
     await page.getByRole("button", { name: /^Tables nobody answers for/ }).click();
     await expect(editor).toContainText("t.owner IS NULL");
     const asked = `MATCH (t:Table) WHERE t.database = '${shop.name}' AND t.owner IS NULL RETURN t`;

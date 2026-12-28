@@ -1,5 +1,5 @@
 import { bearer, seedShop, withOwnApi } from "./catalog";
-import { expect, login, pickOption, test, waitForApi, writeQuery } from "./helpers";
+import { expect, login, pickOption, readyCollapse, test, waitForApi, writeQuery } from "./helpers";
 
 // Owns: one throwaway database per journey (e2e-query-…, e2e-saved-…, e2e-guided-…) with its own source schema, and the saved queries
 // the second journey creates (deleted by it). Every query is scoped to the journey's own database by name, so the
@@ -68,8 +68,10 @@ test("the catalog answers the questions of the product brief and marks a mistake
 
     // The language reference offers examples that load into the editor.
     await page.getByRole("button", { name: "Language reference" }).click();
+    await readyCollapse(page, "query-reference");
     await page.getByRole("button", { name: /^Tables without a primary key/ }).click();
-    await expect(editor).toContainText("MATCH");
+    // Words of that example alone: the text the editor had before starts with MATCH too.
+    await expect(editor).toContainText("WHERE c.primaryKey");
 
     // The answer to a query can be drawn: the link carries it to the graph.
     await writeQuery(page, editor, `MATCH (t:Table)-[:HAS]->(c:Column) WHERE t.database = '${shop.name}' AND c.name = 'email' RETURN t`);

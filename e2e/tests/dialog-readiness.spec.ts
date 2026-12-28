@@ -1,4 +1,4 @@
-import { expect, login, readyDialog, test } from "./helpers";
+import { expect, login, readyCollapse, readyDialog, test } from "./helpers";
 
 test("dialog actions wait for the entrance transition to finish", async ({ page }) => {
   await login(page);
@@ -30,4 +30,30 @@ test("dialog actions wait for the entrance transition to finish", async ({ page 
   await expect(dialog).toHaveCSS("opacity", "1");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(dialog).toBeHidden();
+});
+
+test("actions in a panel wait for it to finish opening", async ({ page }) => {
+  await login(page);
+  await page.goto("/query");
+  // The real panel clips while it is not at rest, which is what the helper reads; held so while open, as if still opening.
+  const panel = page.locator("#query-reference");
+  await expect(panel).toHaveCSS("overflow", "hidden");
+  const opening = await page.addStyleTag({ content: "#query-reference { overflow: hidden !important; }" });
+  await page.getByRole("button", { name: "Language reference" }).click();
+  const example = panel.getByRole("button", { name: /^Tables without a primary key/ });
+  // Playwright considers the content of an opening panel visible: that check alone is insufficient.
+  await expect(example).toBeVisible();
+
+  let ready = false;
+  const waiting = readyCollapse(page, "query-reference").then(() => {
+    ready = true;
+  });
+  try {
+    await expect(panel).toHaveCSS("overflow", "hidden");
+    expect(ready).toBe(false);
+  } finally {
+    await opening.evaluate((element) => element.parentNode?.removeChild(element));
+    await waiting;
+  }
+  await expect(panel).toHaveCSS("overflow", "visible");
 });

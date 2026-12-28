@@ -87,7 +87,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`changelog.spec.ts`](scenarios/changelog.md): the what's-new dot leads to the changelog and clears.
 - [`command-palette.spec.ts`](scenarios/command-palette.md): Ctrl K jumps to pages and offers the administrator's quick action.
 - [`telemetry.spec.ts`](scenarios/telemetry.md): the ADMIN telemetry panel (Hypatia's own vital signs): opened from the account menu, it reads memory against the container limit, the catalog's size and the import permits, survives a reload, and never shows to a regular user.
-- [`dialog-readiness.spec.ts`](scenarios/dialog-readiness.md): `readyDialog` waits for the entrance transition.
+- [`dialog-readiness.spec.ts`](scenarios/dialog-readiness.md): `readyDialog` waits for the entrance transition, `readyCollapse` for a panel to finish opening.
 - [`accessibility.spec.ts`](scenarios/accessibility.md): axe scans of every page, empty and populated; classifications of every colour in both colour schemes.
 - [`responsive-layout.spec.ts`](scenarios/responsive-layout.md): lists, tree, graph and query editor stay usable at 390 px; every page fits a phone and passes axe there, in both languages.
 - [`query-account-boundary.spec.ts`](scenarios/query-account-boundary.md): a private saved query stays with its author, a public one is read-only for others.
