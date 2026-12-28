@@ -19,6 +19,12 @@ const rows = Array.from({ length: 45 }, (_, index) =>
   suggestion({ id: index + 1, asset: ref({ id: 1000 + index, name: `col${index}`, path: `billing.public.customers.col${index}`, tableId: 11 }) }),
 );
 
+/**
+ * For a test that waits until something is GONE. Every check of `waitFor` searches the whole page by role, and React removes the
+ * chip in a low-priority render that those searches hold up: with 45 rows a busy machine spent the second on the searches.
+ */
+const oneRow = rows.slice(0, 1);
+
 function serve(extra: MockRoute[] = [], items: typeof rows = rows) {
   const fetchMock = mockFetch([
     ...extra,
@@ -105,7 +111,7 @@ describe("suggestions in the address", () => {
 
   test("an asset that the API does not know is left out, with the note, and what is remembered stays", async () => {
     remember("status", "REJECTED");
-    serve([{ match: "/api/v1/assets/10", respond: { status: 404, body: { title: "Not found", status: 404 } } }]);
+    serve([{ match: "/api/v1/assets/10", respond: { status: 404, body: { title: "Not found", status: 404 } } }], oneRow);
     const { router } = renderWithRouter(ROUTES, { entries: ["/suggestions?tableId=10"] });
     expect(await screen.findByRole("note")).toHaveTextContent("Part of the link you opened no longer applies, so it was left out.");
     await waitFor(() => expect(screen.queryByRole("button", { name: /Stop filtering by/ })).not.toBeInTheDocument());
@@ -139,17 +145,19 @@ describe("suggestions in the address", () => {
     const { router } = renderWithRouter(ROUTES, { entries: ["/suggestions"] });
     await user.click(await screen.findByRole("button", { name: "Decide all 45 found…" }));
     await screen.findByRole("dialog");
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
     // Behind the dialog the address changes: back, forward, or a link from another window.
     await act(async () => {
       await router.navigate("/suggestions?tableId=10");
     });
     await screen.findByRole("button", { name: "Stop filtering by billing.public.customers" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    // By its attribute, not by role: this list needs its 45 rows, and a role search of them holds up the render (see `oneRow`).
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
   });
 
   test("a link without filters shows everything waiting for somebody who remembers a table, and leaves it remembered", async () => {
     remember("table", { id: 10, label: "billing.public.customers" });
-    serve();
+    serve([], oneRow);
     const user = userEvent.setup();
     renderWithRouter(ROUTES, { entries: ["/suggestions"] });
     expect(await screen.findByRole("button", { name: "Stop filtering by billing.public.customers" })).toBeInTheDocument();
