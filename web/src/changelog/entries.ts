@@ -17,6 +17,38 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.28.0",
+    date: "2026-12-28",
+    en: `- **Links to Toadie show names.** When Hypatia may read your Toadie, a link shows the entity's title in place of its blueprint and identifier. When the entity is renamed in Toadie, the link follows it.
+- **Find the entity by its name.** When you add a link, search for the entity in Toadie and pick it. Pasting its address and typing its name still work.
+- **You see when something is gone.** A link says when its entity is no longer in Toadie, with its last title, or when Toadie has no such entity, for example because of a typing mistake. No link disappears by itself.
+- **The page "Integration clients" shows how the reading goes:** when Toadie was last read and what went wrong. An administrator can have it read at once.
+
+**Good to know**
+- This is off until the administrator of Hypatia turns it on. It needs the address of Toadie and a Toadie key with the scope "read". The README says how.
+- Hypatia only reads from Toadie and changes nothing there. It keeps the titles, names, teams and relations of entities, not their other properties.
+- It reads every 5 minutes. When Toadie is away, the names stay as they were last read.
+- When Toadie was restored from an older backup, or its address changed, Hypatia keeps what it has until an administrator accepts the new data.
+
+**Before you update**
+- Take a backup of the database first, as always. This update adds a few tables and columns to the database when Hypatia starts. Your data stays as it is.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Odniesienia do Toadie pokazują nazwy.** Gdy Hypatia może czytać Twoje Toadie, odniesienie pokazuje tytuł encji zamiast jej blueprintu i identyfikatora. Gdy ktoś zmieni nazwę encji w Toadie, odniesienie podąży za nią.
+- **Znajdź encję po nazwie.** Dodając odniesienie, wyszukaj encję w Toadie i ją wybierz. Nadal możesz też wkleić jej adres albo wpisać nazwę.
+- **Widać, gdy czegoś już nie ma.** Odniesienie informuje, że jego encji nie ma już w Toadie, i podaje jej ostatni tytuł, albo że Toadie nie zna takiej encji, na przykład z powodu literówki. Żadne odniesienie nie znika samo.
+- **Strona „Klienci integracyjni” pokazuje, jak idzie odczyt:** kiedy ostatnio odczytano Toadie i co się nie udało. Administrator może zlecić odczyt od razu.
+
+**Warto wiedzieć**
+- Funkcja jest wyłączona, dopóki administrator Hypatii jej nie włączy. Potrzebne są adres Toadie i klucz Toadie o zakresie „read”. Opis jest w README.
+- Hypatia tylko czyta z Toadie i niczego tam nie zmienia. Przechowuje tytuły, nazwy, zespoły i relacje encji, a nie ich pozostałe właściwości.
+- Odczyt odbywa się co 5 minut. Gdy Toadie jest niedostępne, zostają nazwy z ostatniego odczytu.
+- Gdy Toadie odtworzono ze starszej kopii zapasowej albo zmienił się jego adres, Hypatia zachowuje to, co ma, dopóki administrator nie przyjmie nowych danych.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja dodaje do bazy kilka tabel i kolumn przy starcie Hypatii. Twoje dane pozostają bez zmian.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.27.0",
     date: "2026-12-28",
     en: `- **A column shows which results made from it are to check.** Until now a column's page only said whether the column itself may lack a classification of the columns it is made from. Now it also looks the other way: a second card, "Results to check made from this column", lists the columns that are made from this one and may need its classifications. Results in other databases are there too.
