@@ -1,0 +1,475 @@
+{
+  "schemas": [
+    {
+      "name": "sales",
+      "tables": [
+        {
+          "name": "customers",
+          "columns": [
+            {
+              "name": "id",
+              "dataType": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "email",
+              "dataType": "text",
+              "nullable": false
+            },
+            {
+              "name": "first_name",
+              "dataType": "text"
+            },
+            {
+              "name": "last_name",
+              "dataType": "text"
+            },
+            {
+              "name": "country_code",
+              "dataType": "character(2)"
+            },
+            {
+              "name": "created_at",
+              "dataType": "timestamp with time zone"
+            }
+          ],
+          "keys": [
+            {
+              "kind": "PRIMARY_KEY",
+              "name": "customers_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "products",
+          "columns": [
+            {
+              "name": "id",
+              "dataType": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "sku",
+              "dataType": "character varying(40)",
+              "nullable": false
+            },
+            {
+              "name": "name",
+              "dataType": "text",
+              "nullable": false
+            },
+            {
+              "name": "unit_price",
+              "dataType": "numeric(10,2)",
+              "nullable": false
+            },
+            {
+              "name": "tax_rate",
+              "dataType": "numeric(4,3)",
+              "nullable": false
+            }
+          ],
+          "keys": [
+            {
+              "kind": "PRIMARY_KEY",
+              "name": "products_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "orders",
+          "columns": [
+            {
+              "name": "id",
+              "dataType": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "customer_id",
+              "dataType": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "status",
+              "dataType": "text",
+              "nullable": false
+            },
+            {
+              "name": "currency",
+              "dataType": "character(3)"
+            },
+            {
+              "name": "exchange_rate",
+              "dataType": "numeric(12,6)"
+            },
+            {
+              "name": "ship_name",
+              "dataType": "text"
+            },
+            {
+              "name": "ship_country",
+              "dataType": "character(2)"
+            },
+            {
+              "name": "item_count",
+              "dataType": "integer"
+            },
+            {
+              "name": "net_total",
+              "dataType": "numeric(12,2)"
+            },
+            {
+              "name": "tax_total",
+              "dataType": "numeric(12,2)"
+            },
+            {
+              "name": "gross_total",
+              "dataType": "numeric(12,2)"
+            },
+            {
+              "name": "placed_at",
+              "dataType": "timestamp with time zone"
+            }
+          ],
+          "keys": [
+            {
+              "kind": "PRIMARY_KEY",
+              "name": "orders_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          ],
+          "references": [
+            {
+              "name": "orders_customer_id_fkey",
+              "columns": [
+                "customer_id"
+              ],
+              "targetSchema": "sales",
+              "targetTable": "customers",
+              "targetColumns": [
+                "id"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "order_lines",
+          "columns": [
+            {
+              "name": "id",
+              "dataType": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "order_id",
+              "dataType": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "product_id",
+              "dataType": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "position",
+              "dataType": "integer"
+            },
+            {
+              "name": "product_name",
+              "dataType": "text"
+            },
+            {
+              "name": "unit_price",
+              "dataType": "numeric(10,2)"
+            },
+            {
+              "name": "quantity",
+              "dataType": "integer",
+              "nullable": false
+            },
+            {
+              "name": "line_total",
+              "dataType": "numeric(12,2)"
+            }
+          ],
+          "keys": [
+            {
+              "kind": "PRIMARY_KEY",
+              "name": "order_lines_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          ],
+          "references": [
+            {
+              "name": "order_lines_order_id_fkey",
+              "columns": [
+                "order_id"
+              ],
+              "targetSchema": "sales",
+              "targetTable": "orders",
+              "targetColumns": [
+                "id"
+              ]
+            },
+            {
+              "name": "order_lines_product_id_fkey",
+              "columns": [
+                "product_id"
+              ],
+              "targetSchema": "sales",
+              "targetTable": "products",
+              "targetColumns": [
+                "id"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "invoices",
+          "columns": [
+            {
+              "name": "id",
+              "dataType": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "order_id",
+              "dataType": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "customer_id",
+              "dataType": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "billing_name",
+              "dataType": "text"
+            },
+            {
+              "name": "billing_email",
+              "dataType": "text"
+            },
+            {
+              "name": "amount_due",
+              "dataType": "numeric(12,2)"
+            },
+            {
+              "name": "currency",
+              "dataType": "character(3)"
+            },
+            {
+              "name": "issued_at",
+              "dataType": "timestamp with time zone"
+            }
+          ],
+          "keys": [
+            {
+              "kind": "PRIMARY_KEY",
+              "name": "invoices_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          ],
+          "references": [
+            {
+              "name": "invoices_order_id_fkey",
+              "columns": [
+                "order_id"
+              ],
+              "targetSchema": "sales",
+              "targetTable": "orders",
+              "targetColumns": [
+                "id"
+              ]
+            },
+            {
+              "name": "invoices_customer_id_fkey",
+              "columns": [
+                "customer_id"
+              ],
+              "targetSchema": "sales",
+              "targetTable": "customers",
+              "targetColumns": [
+                "id"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "shipments",
+          "columns": [
+            {
+              "name": "id",
+              "dataType": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "order_id",
+              "dataType": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "recipient",
+              "dataType": "text"
+            },
+            {
+              "name": "country_code",
+              "dataType": "character(2)"
+            },
+            {
+              "name": "carrier_country",
+              "dataType": "text"
+            },
+            {
+              "name": "tracking_number",
+              "dataType": "text"
+            },
+            {
+              "name": "shipped_at",
+              "dataType": "timestamp with time zone"
+            }
+          ],
+          "keys": [
+            {
+              "kind": "PRIMARY_KEY",
+              "name": "shipments_pkey",
+              "columns": [
+                "id"
+              ]
+            }
+          ],
+          "references": [
+            {
+              "name": "shipments_order_id_fkey",
+              "columns": [
+                "order_id"
+              ],
+              "targetSchema": "sales",
+              "targetTable": "orders",
+              "targetColumns": [
+                "id"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "reporting",
+      "tables": [
+        {
+          "name": "customer_totals",
+          "columns": [
+            {
+              "name": "customer_id",
+              "dataType": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "customer_since",
+              "dataType": "date"
+            },
+            {
+              "name": "order_count",
+              "dataType": "integer"
+            },
+            {
+              "name": "lifetime_value",
+              "dataType": "numeric(14,2)"
+            },
+            {
+              "name": "average_order_value",
+              "dataType": "numeric(12,2)"
+            },
+            {
+              "name": "last_order_at",
+              "dataType": "timestamp with time zone"
+            }
+          ],
+          "keys": [
+            {
+              "kind": "PRIMARY_KEY",
+              "name": "customer_totals_pkey",
+              "columns": [
+                "customer_id"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "daily_sales",
+          "columns": [
+            {
+              "name": "day",
+              "dataType": "date",
+              "nullable": false
+            },
+            {
+              "name": "country_code",
+              "dataType": "character(2)"
+            },
+            {
+              "name": "gross_sales",
+              "dataType": "numeric(14,2)"
+            },
+            {
+              "name": "units_sold",
+              "dataType": "integer"
+            }
+          ]
+        },
+        {
+          "name": "contacts",
+          "columns": [
+            {
+              "name": "customer_id",
+              "dataType": "uuid",
+              "nullable": false
+            },
+            {
+              "name": "full_name",
+              "dataType": "text"
+            },
+            {
+              "name": "email_hash",
+              "dataType": "text"
+            },
+            {
+              "name": "email_domain",
+              "dataType": "text"
+            },
+            {
+              "name": "country_code",
+              "dataType": "character(2)"
+            },
+            {
+              "name": "refreshed_at",
+              "dataType": "timestamp with time zone"
+            }
+          ],
+          "keys": [
+            {
+              "kind": "PRIMARY_KEY",
+              "name": "contacts_pkey",
+              "columns": [
+                "customer_id"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

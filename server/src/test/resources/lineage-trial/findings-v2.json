@@ -1,0 +1,286 @@
+{
+  "application": "shop-api",
+  "findings": [
+    {
+      "result": "sales.orders.ship_country",
+      "source": "sales.customers.country_code",
+      "transformation": "COPY",
+      "meaning": "The customer's own country, used when the cart names no country to ship to.",
+      "file": "checkout.py",
+      "function": "create_order"
+    },
+    {
+      "result": "sales.order_lines.product_name",
+      "source": "sales.products.name",
+      "transformation": "COPY",
+      "meaning": "The product's name as it was when the order was placed.",
+      "file": "checkout.py",
+      "function": "add_line"
+    },
+    {
+      "result": "sales.order_lines.unit_price",
+      "source": "sales.products.unit_price",
+      "transformation": "COPY",
+      "meaning": "The product's price as it was when the order was placed.",
+      "file": "checkout.py",
+      "function": "add_line"
+    },
+    {
+      "result": "sales.order_lines.line_total",
+      "source": "sales.order_lines.unit_price",
+      "transformation": "TRANSFORMED",
+      "meaning": "The line's unit price multiplied by its quantity.",
+      "file": "checkout.py",
+      "function": "add_line"
+    },
+    {
+      "result": "sales.order_lines.line_total",
+      "source": "sales.order_lines.quantity",
+      "transformation": "TRANSFORMED",
+      "meaning": "The line's quantity multiplied by its unit price.",
+      "file": "checkout.py",
+      "function": "add_line"
+    },
+    {
+      "result": "reporting.contacts.country_code",
+      "source": "sales.customers.country_code",
+      "transformation": "COPY",
+      "meaning": "The customer's country.",
+      "file": "checkout.py",
+      "function": "refresh_contact_country"
+    },
+    {
+      "result": "sales.orders.net_total",
+      "source": "sales.order_lines.line_total",
+      "transformation": "AGGREGATED",
+      "meaning": "The sum of the order's line totals.",
+      "file": "checkout.py",
+      "function": "total_order"
+    },
+    {
+      "result": "sales.orders.tax_total",
+      "source": "sales.order_lines.line_total",
+      "transformation": "AGGREGATED",
+      "meaning": "The tax of the order, summed over its line totals, each at its product's rate.",
+      "file": "checkout.py",
+      "function": "total_order"
+    },
+    {
+      "result": "sales.orders.tax_total",
+      "source": "sales.products.tax_rate",
+      "transformation": "AGGREGATED",
+      "meaning": "The tax of the order applies each product's rate to the line before summing.",
+      "file": "checkout.py",
+      "function": "total_order"
+    },
+    {
+      "result": "sales.orders.gross_total",
+      "source": "sales.orders.net_total",
+      "transformation": "TRANSFORMED",
+      "meaning": "The net total plus the tax total.",
+      "file": "checkout.py",
+      "function": "total_order"
+    },
+    {
+      "result": "sales.orders.gross_total",
+      "source": "sales.orders.tax_total",
+      "transformation": "TRANSFORMED",
+      "meaning": "The tax total added to the net total.",
+      "file": "checkout.py",
+      "function": "total_order"
+    },
+    {
+      "result": "sales.invoices.customer_id",
+      "source": "sales.orders.customer_id",
+      "transformation": "COPY",
+      "meaning": "The customer of the order the invoice is for.",
+      "file": "invoicing.py",
+      "function": "save_invoice"
+    },
+    {
+      "result": "sales.invoices.billing_name",
+      "source": "sales.customers.first_name",
+      "transformation": "TRANSFORMED",
+      "meaning": "The customer's first name joined with the last name.",
+      "file": "invoicing.py",
+      "function": "save_invoice"
+    },
+    {
+      "result": "sales.invoices.billing_name",
+      "source": "sales.customers.last_name",
+      "transformation": "TRANSFORMED",
+      "meaning": "The customer's last name joined after the first name.",
+      "file": "invoicing.py",
+      "function": "save_invoice"
+    },
+    {
+      "result": "sales.invoices.billing_email",
+      "source": "sales.customers.email",
+      "transformation": "TRANSFORMED",
+      "meaning": "The customer's email address, trimmed and in lower case.",
+      "file": "invoicing.py",
+      "function": "save_invoice"
+    },
+    {
+      "result": "sales.invoices.amount_due",
+      "source": "sales.orders.gross_total",
+      "transformation": "COPY",
+      "meaning": "The order's gross total at the time of invoicing.",
+      "file": "invoicing.py",
+      "function": "save_invoice"
+    },
+    {
+      "result": "sales.invoices.currency",
+      "source": "sales.orders.currency",
+      "transformation": "COPY",
+      "meaning": "The currency of the order the invoice is for.",
+      "file": "invoicing.py",
+      "function": "save_invoice"
+    },
+    {
+      "result": "sales.shipments.recipient",
+      "source": "sales.orders.ship_name",
+      "transformation": "TRANSFORMED",
+      "meaning": "The name to ship to from the order, trimmed and in capital letters.",
+      "file": "shipping.py",
+      "function": "record_shipment"
+    },
+    {
+      "result": "sales.shipments.country_code",
+      "source": "sales.orders.ship_country",
+      "transformation": "COPY",
+      "meaning": "The country to ship to, as the order has it.",
+      "file": "shipping.py",
+      "function": "record_shipment"
+    },
+    {
+      "result": "reporting.customer_totals.customer_since",
+      "source": "sales.customers.created_at",
+      "transformation": "TRANSFORMED",
+      "meaning": "The date on which the customer was first recorded.",
+      "file": "customer_rollup.py",
+      "function": "refresh_customer_totals"
+    },
+    {
+      "result": "reporting.customer_totals.lifetime_value",
+      "source": "sales.orders.gross_total",
+      "transformation": "AGGREGATED",
+      "meaning": "The sum of the gross totals of the customer's orders that were not cancelled.",
+      "file": "customer_rollup.py",
+      "function": "refresh_customer_totals"
+    },
+    {
+      "result": "reporting.customer_totals.average_order_value",
+      "source": "sales.orders.gross_total",
+      "transformation": "AGGREGATED",
+      "meaning": "The average gross total of the customer's orders that were not cancelled.",
+      "file": "customer_rollup.py",
+      "function": "refresh_customer_totals"
+    },
+    {
+      "result": "reporting.customer_totals.last_order_at",
+      "source": "sales.orders.placed_at",
+      "transformation": "AGGREGATED",
+      "meaning": "When the customer's latest order that was not cancelled was placed.",
+      "file": "customer_rollup.py",
+      "function": "refresh_customer_totals"
+    },
+    {
+      "result": "reporting.daily_sales.day",
+      "source": "sales.orders.placed_at",
+      "transformation": "TRANSFORMED",
+      "meaning": "The date on which the orders were placed.",
+      "file": "daily_sales.py",
+      "function": "refresh_daily_sales"
+    },
+    {
+      "result": "reporting.daily_sales.country_code",
+      "source": "sales.orders.ship_country",
+      "transformation": "COPY",
+      "meaning": "The country the orders were shipped to.",
+      "file": "daily_sales.py",
+      "function": "refresh_daily_sales"
+    },
+    {
+      "result": "reporting.daily_sales.gross_sales",
+      "source": "sales.orders.gross_total",
+      "transformation": "AGGREGATED",
+      "meaning": "The sum of the gross totals of a day's orders to a country.",
+      "file": "daily_sales.py",
+      "function": "refresh_daily_sales"
+    },
+    {
+      "result": "reporting.contacts.full_name",
+      "source": "sales.customers.first_name",
+      "transformation": "TRANSFORMED",
+      "meaning": "The customer's first name joined with the last name, whichever of them there are.",
+      "file": "contacts.py",
+      "function": "save_contact"
+    },
+    {
+      "result": "reporting.contacts.full_name",
+      "source": "sales.customers.last_name",
+      "transformation": "TRANSFORMED",
+      "meaning": "The customer's last name joined after the first name, whichever of them there are.",
+      "file": "contacts.py",
+      "function": "save_contact"
+    },
+    {
+      "result": "reporting.contacts.email_hash",
+      "source": "sales.customers.email",
+      "transformation": "TRANSFORMED",
+      "meaning": "A SHA-256 hash of the customer's email address in lower case.",
+      "file": "contacts.py",
+      "function": "save_contact"
+    },
+    {
+      "result": "reporting.contacts.country_code",
+      "source": "sales.customers.country_code",
+      "transformation": "COPY",
+      "meaning": "The customer's country.",
+      "file": "contacts.py",
+      "function": "save_contact"
+    },
+    {
+      "result": "reporting.contacts.email_domain",
+      "source": "sales.customers.email",
+      "transformation": "TRANSFORMED",
+      "meaning": "The domain of the customer's email address, in lower case.",
+      "file": "contacts.py",
+      "function": "save_contact"
+    }
+  ],
+  "unsure": [
+    {
+      "result": "sales.shipments.carrier_country",
+      "source": "sales.orders.ship_country",
+      "why": "The carrier's library is given the country and answers with one; how the answer is made is not in this code.",
+      "file": "shipping.py",
+      "function": "record_shipment"
+    }
+  ],
+  "notRead": [
+    {
+      "what": "carrier_client",
+      "why": "A library kept in another repository."
+    },
+    {
+      "what": "fx_client",
+      "why": "A library kept in another repository."
+    },
+    {
+      "what": "reporting.refresh_segments",
+      "why": "A function in the database, called from customer_rollup.py."
+    }
+  ],
+  "notInCatalog": [
+    {
+      "result": "reporting.customer_totals.loyalty_points",
+      "source": "sales.orders.gross_total",
+      "transformation": "AGGREGATED",
+      "meaning": "Points worked out from the sum of the customer's orders.",
+      "file": "customer_rollup.py",
+      "function": "refresh_customer_totals"
+    }
+  ]
+}
