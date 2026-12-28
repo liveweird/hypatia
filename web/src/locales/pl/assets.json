@@ -303,7 +303,14 @@
     "title": "Wynik do sprawdzenia",
     "titleDecided": "Decyzje o tym wyniku",
     "hint": "Klasyfikacje kolumn, z których powstaje ta kolumna: co jest do sprawdzenia i o czym ktoś już zdecydował.",
-    "truncated": "Widać tylko {{max}} z nich. Wszystkie są na stronie „Wyniki do sprawdzenia”."
+    "truncated": "Widać tylko {{max}} z nich. Wszystkie są na stronie „Wyniki do sprawdzenia”.",
+    "source": {
+      "title": "Wyniki do sprawdzenia, które powstają z tej kolumny",
+      "titleDecided": "Decyzje o wynikach, które powstają z tej kolumny",
+      "hint": "Klasyfikacje tej kolumny i wyniki, które z niej powstają: co jest do sprawdzenia i o czym ktoś już zdecydował.",
+      "truncated": "Jest ich więcej: widać tu tylko {{max}} z nich.",
+      "table": "{{section}}: wyniki powstające z tej kolumny"
+    }
   },
   "history": {
     "title": "Historia",

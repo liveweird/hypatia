@@ -322,7 +322,7 @@ test("a decision that no longer applies is listed with why and cleared", async (
   }
 });
 
-test("a column's page says what it is to check for, and it is decided, taken back and marked there", async ({ page, request }) => {
+test("a column's page says what it is to check for, and its source's page the results to check made from it", async ({ page, request }) => {
   const shop = await seedShop(request, "checks-col");
   const stamp = Date.now().toString(36);
   const className = `E2E Column ${stamp}`;
@@ -383,6 +383,29 @@ test("a column's page says what it is to check for, and it is decided, taken bac
     expect((await columnOf(request, shop, "order_totals", "customer_id")).classifications.map((c) => c.id)).toEqual([classificationId]);
     // The history names a classification by its key.
     await expect(cardOf(page, "History")).toContainText(key);
+
+    // The same flow from its other end. The mark is taken off again, so that there is something to say.
+    await annotate(request, shop.token, totalsCustomer, { classificationIds: [] });
+    await page.goto(`/assets/${customer.id}`);
+    const made = page.getByRole("group", { name: "Results to check made from this column", exact: true });
+    const results = made
+      .getByRole("table", { name: "To check: results made from this column", exact: true })
+      .locator("tbody tr");
+    await expect(results).toHaveCount(1);
+    await expect(results).toContainText(className);
+    await expect(results).toContainText(totalsCustomer.path);
+    // This column is nobody's result.
+    await expect(toCheck).toHaveCount(0);
+
+    const [marked] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/assets/metadata" }),
+      made.getByRole("button", { name: mark, exact: true }).click(),
+    ]);
+    expect(marked.status()).toBe(200);
+    expect(marked.request().postDataJSON()).toEqual({ assetIds: [totalsCustomer.id], addClassificationIds: [classificationId] });
+    await expect(made).toHaveCount(0);
+    await expect(page.locator("#main-content")).toBeFocused();
+    expect((await columnOf(request, shop, "order_totals", "customer_id")).classifications.map((c) => c.id)).toEqual([classificationId]);
   } finally {
     await shop.cleanup();
     await withOwnApi(async (api, token) => {

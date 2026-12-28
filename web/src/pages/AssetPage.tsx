@@ -12,7 +12,7 @@ import AssetFacts from "../components/AssetFacts";
 import AssetHistory from "../components/AssetHistory";
 import AssetIcon from "../components/AssetIcon";
 import AssetKeys from "../components/AssetKeys";
-import AssetLineageChecksCard from "../components/AssetLineageChecksCard";
+import AssetLineageChecksCards from "../components/AssetLineageChecksCards";
 import AssetLinksCard from "../components/AssetLinksCard";
 import AssetMetadataCard from "../components/AssetMetadataCard";
 import AssetSuggestionsBelow from "../components/AssetSuggestionsBelow";
@@ -109,7 +109,11 @@ function AssetView({ id }: { id: number }) {
       {/* What agents suggested is never part of the metadata above: it has a card of its own, and appears only while something waits. */}
       <AssetSuggestionsCard asset={asset} />
       {/* Also for a column that is gone from its database: what was decided about it is cleared here. */}
-      {asset.kind === "COLUMN" && <AssetLineageChecksCard column={asset} />}
+      {asset.kind === "COLUMN" && (
+        <>
+          <AssetLineageChecksCards column={asset} />
+        </>
+      )}
       {asset.kind !== "COLUMN" && <AssetSuggestionsBelow asset={asset} />}
       {(asset.kind === "TABLE" || asset.kind === "SCHEMA" || asset.kind === "DATABASE") && <AssetChildren asset={asset} />}
       {asset.kind === "TABLE" && <AssetKeys keys={keys} />}

@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
-import AssetLineageChecksCard from "./AssetLineageChecksCard";
-import type { LineageCheck } from "../api/lineageChecks";
+import AssetLineageChecksCards from "./AssetLineageChecksCards";
+import type { LineageCheck, LineageCheckRole } from "../api/lineageChecks";
 import { column, ref } from "../test/assetFixtures";
 import { classificationRef } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
@@ -39,13 +39,14 @@ const silent = check(12, C, { ...decision, silentBecause: "RESULT_MARKED" });
 function server(initial: LineageCheck[], truncated = false) {
   const state = { items: initial };
   const list = () => jsonResponse(200, { items: state.items, truncated });
-  const mark = () => {
-    state.items = state.items.filter((row) => row.exemptionId !== null);
+  const mark = (_url: string, init?: RequestInit) => {
+    const { assetIds } = JSON.parse(String(init?.body)) as { assetIds: number[] };
+    state.items = state.items.filter((row) => row.exemptionId !== null || !assetIds.includes(row.to.id));
     return jsonResponse(200, { changed: 1, unchanged: 0 });
   };
   const exemptIt = (_url: string, init?: RequestInit) => {
-    const { fromId } = JSON.parse(String(init?.body)) as { fromId: number };
-    state.items = state.items.map((row) => (row.from.id === fromId ? { ...row, ...decision } : row));
+    const { fromId, toId } = JSON.parse(String(init?.body)) as { fromId: number; toId: number };
+    state.items = state.items.map((row) => (row.from.id === fromId && row.to.id === toId ? { ...row, ...decision } : row));
     return jsonResponse(201, {});
   };
   const takeBack = () => {
@@ -59,26 +60,40 @@ function server(initial: LineageCheck[], truncated = false) {
   return { state, list, mark, exemptIt, takeBack };
 }
 
-function setup(backend: ReturnType<typeof server>, extra: MockRoute[] = [], queryClient?: QueryClient) {
+type Backend = ReturnType<typeof server>;
+
+/** The page of the column, with rows of its own for each end it can be; an end that [cards] does not name has none. */
+function render(cards: Partial<Record<LineageCheckRole, Backend>>, extra: MockRoute[] = [], queryClient?: QueryClient) {
+  const backends = Object.values(cards);
+  const backend = backends[0];
+  /** A change is for whichever card has the row. */
+  const onAll = (change: (b: Backend) => (url: string, init?: RequestInit) => Response) => (url: string, init?: RequestInit) =>
+    backends.map((b) => change(b)(url, init))[0];
   const fetchMock = mockFetch([
     ...extra,
-    { match: "/api/v1/assets/20/lineage-checks", respond: backend.list },
-    { method: "POST", match: "/api/v1/assets/metadata", respond: backend.mark },
-    { method: "POST", match: "/api/v1/lineage/exemptions", respond: backend.exemptIt },
+    {
+      match: "/api/v1/assets/20/lineage-checks",
+      respond: (url) => (cards[new URL(url, "http://localhost").searchParams.get("as") as LineageCheckRole] ?? server([])).list(),
+    },
+    { method: "POST", match: "/api/v1/assets/metadata", respond: onAll((b) => b.mark) },
+    { method: "POST", match: "/api/v1/lineage/exemptions", respond: onAll((b) => b.exemptIt) },
     { method: "DELETE", match: "/api/v1/lineage/exemptions/7", respond: backend.takeBack },
   ]);
   vi.stubGlobal("fetch", fetchMock);
   renderWithProviders(
     <main id="main-content" tabIndex={-1}>
-      <AssetLineageChecksCard column={column()} />
+      <AssetLineageChecksCards column={column()} />
     </main>,
     { portals: true, queryClient },
   );
   return fetchMock;
 }
 
-type Setup = ReturnType<typeof setup>;
-const reads = (fetchMock: Setup) => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/lineage-checks")).length;
+const setup = (backend: Backend, extra: MockRoute[] = [], queryClient?: QueryClient) => render({ RESULT: backend }, extra, queryClient);
+
+type Setup = ReturnType<typeof render>;
+const reads = (fetchMock: Setup, role: LineageCheckRole = "RESULT") =>
+  fetchMock.mock.calls.filter(([url]) => String(url) === `/api/v1/assets/20/lineage-checks?as=${role}`).length;
 const sent = (fetchMock: Setup, method: string) =>
   fetchMock.mock.calls.filter(([, init]) => init?.method === method).map(([url, init]) => [String(url), init?.body ? JSON.parse(String(init.body)) : null]);
 
@@ -104,7 +119,7 @@ describe("What a column is to check for, on its page", () => {
   test("there is no card while there is nothing to say", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     setup(server([]), [], queryClient);
-    await waitFor(() => expect(queryClient.getQueryState(["assets", "lineageChecks", 20])?.status).toBe("success"));
+    await waitFor(() => expect(queryClient.getQueryState(["assets", "lineageChecks", 20, "RESULT"])?.status).toBe("success"));
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
     expect(screen.queryByRole("heading")).not.toBeInTheDocument();
   });
@@ -133,7 +148,7 @@ describe("What a column is to check for, on its page", () => {
   });
 
   test("an answer that failed is said, and is not taken for nothing to check", async () => {
-    setup(server([]), [{ match: "/api/v1/assets/20/lineage-checks", respond: { status: 500, body: { title: "no" } } }]);
+    setup(server([]), [{ match: /\/assets\/20\/lineage-checks\?as=RESULT$/, respond: { status: 500, body: { title: "no" } } }]);
     expect(await screen.findByText("The list could not be loaded")).toBeInTheDocument();
     expect(screen.queryByText("Decisions about this result")).not.toBeInTheDocument();
   });
@@ -340,5 +355,194 @@ describe("What a column is to check for, on its page", () => {
     await user.click(within(alert).getByRole("button", { name: "Dismiss this note" }));
     await waitFor(() => expect(screen.queryByRole("group")).not.toBeInTheDocument());
     expect(screen.getByRole("main")).toHaveFocus();
+  });
+});
+
+describe("The results to check made from a column, on its page", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+    vi.mocked(showSuccessToast).mockClear();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const SOURCE = "billing.public.invoices.email";
+  const TOTALS = "billing.public.totals.email";
+  // One result is in another database: its path says so.
+  const REPORT = "warehouse.reporting.daily.email";
+  const made = (toId: number, to: string, extra: Partial<LineageCheck> = {}): LineageCheck => ({
+    ...check(20, SOURCE, extra),
+    to: ref({ id: toId, name: "email", path: to, tableId: toId + 100 }),
+  });
+  const totals = made(31, TOTALS);
+  const report = made(32, REPORT);
+  const settled = made(33, "billing.public.users.contact", decision);
+  const outdated = made(34, "billing.public.old.email", { ...decision, silentBecause: "SOURCE_UNMARKED" });
+
+  const TITLE = "Results to check made from this column";
+  const DECIDED_TITLE = "Decisions about results made from this column";
+  const TO_CHECK = "To check: results made from this column";
+  const mark = (to: string) => screen.getByRole("button", { name: `Mark it too: ${to} as GDPR, made from ${SOURCE}` });
+  const lacks = (to: string) => screen.getByRole("button", { name: `Does not need it…: ${to}, GDPR, made from ${SOURCE}` });
+  const source = (backend: Backend, extra: MockRoute[] = [], queryClient?: QueryClient) =>
+    render({ SOURCE: backend }, extra, queryClient);
+
+  test("its rows show the result, in a table of each kind named by the direction", async () => {
+    const fetchMock = source(server([totals, report, settled, outdated]));
+    await card(TITLE);
+    expect(screen.getByText(/Classifications of this column and the results made from it/)).toBeInTheDocument();
+    expect(headers(TO_CHECK)).toEqual(["Classification", "Result", "Operations"]);
+    expect(headers("Decided: results made from this column")).toEqual(["Classification", "Result", "Decision", "Operations"]);
+    expect(headers("No longer applies: results made from this column")).toEqual(["Classification", "Result", "Decision", "Operations"]);
+    const links = within(table(TO_CHECK))
+      .getAllByRole("link")
+      .filter((link) => link.getAttribute("href")!.startsWith("/assets/"));
+    expect(links.map((link) => [link.getAttribute("href"), link.textContent])).toEqual([
+      ["/assets/31", TOTALS],
+      ["/assets/32", REPORT],
+    ]);
+    expect(screen.queryByRole("link", { name: SOURCE })).not.toBeInTheDocument();
+    expect(reads(fetchMock, "SOURCE")).toBe(1);
+    expect(screen.queryByText(/of them are shown/)).not.toBeInTheDocument();
+  });
+
+  test("a mark goes on the result of the row, and the card and the list are read again", async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(["graph", "lineageChecks", {}, 1, 20], { items: [], total: 0 });
+    const fetchMock = source(server([totals, report]), [], queryClient);
+    await card(TITLE);
+    await user.click(mark(REPORT));
+    await waitFor(() => expect(within(table(TO_CHECK)).getAllByRole("row")).toHaveLength(2));
+    expect(sent(fetchMock, "POST")).toEqual([["/api/v1/assets/metadata", { assetIds: [32], addClassificationIds: [1] }]]);
+    expect(showSuccessToast).toHaveBeenCalledWith("Result marked");
+    expect(reads(fetchMock, "SOURCE")).toBe(2);
+    expect(queryClient.getQueryState(["graph", "lineageChecks", {}, 1, 20])?.isInvalidated).toBe(true);
+    await waitFor(() => expect(screen.getByRole("group", { name: TITLE })).toHaveFocus());
+  });
+
+  test("that a result does not need it is said of that result, and taken back", async () => {
+    const user = userEvent.setup();
+    const fetchMock = source(server([totals, report]));
+    await card(TITLE);
+    await user.click(lacks(REPORT));
+    const dialog = await screen.findByRole("dialog", { name: `${REPORT} does not need GDPR` });
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByRole("table", { name: "Decided: results made from this column" })).toBeInTheDocument());
+    expect(sent(fetchMock, "POST")).toEqual([["/api/v1/lineage/exemptions", { fromId: 20, toId: 32, classificationId: 1, note: null }]]);
+    await waitFor(() => expect(screen.getByRole("group", { name: TITLE })).toHaveFocus());
+
+    await user.click(screen.getByRole("button", { name: `Take it back: ${REPORT}, GDPR, made from ${SOURCE}` }));
+    const confirm = await screen.findByRole("dialog", { name: "Take the decision back?" });
+    expect(within(confirm).getByText(new RegExp(`${REPORT} will be listed again`))).toBeInTheDocument();
+    await user.click(within(confirm).getByRole("button", { name: "Take it back" }));
+    await waitFor(() => expect(within(table(TO_CHECK)).getAllByRole("row")).toHaveLength(3));
+    expect(sent(fetchMock, "DELETE")).toEqual([["/api/v1/lineage/exemptions/7", null]]);
+  });
+
+  test("with only decisions it is named after them", async () => {
+    source(server([settled]));
+    await card(DECIDED_TITLE);
+    expect(screen.queryByRole("table", { name: TO_CHECK })).not.toBeInTheDocument();
+  });
+
+  test("when there are more rows it says so, and names no page that would narrow to them", async () => {
+    source(server([totals], true));
+    await card(TITLE);
+    expect(screen.getByText("There are more: only 200 of them are shown here.")).toBeInTheDocument();
+    expect(screen.queryByText(/Results to check” has/)).not.toBeInTheDocument();
+  });
+
+  test("there is no card while there is nothing to say", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    source(server([]), [], queryClient);
+    await waitFor(() => expect(queryClient.getQueryState(["assets", "lineageChecks", 20, "SOURCE"])?.status).toBe("success"));
+    expect(screen.queryByRole("group")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  });
+
+  test("an answer that failed is said under its own title", async () => {
+    source(server([]), [{ match: /\/assets\/20\/lineage-checks\?as=SOURCE$/, respond: { status: 500, body: { title: "no" } } }]);
+    expect(await screen.findByText("The list could not be loaded")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: TITLE })).toBeInTheDocument();
+    expect(screen.queryByText(DECIDED_TITLE)).not.toBeInTheDocument();
+  });
+
+  test("the card leaves with its last row, and the keyboard goes to the page", async () => {
+    const user = userEvent.setup();
+    source(server([totals]));
+    await card(TITLE);
+    await user.click(mark(TOTALS));
+    await waitFor(() => expect(screen.queryByRole("group")).not.toBeInTheDocument());
+    expect(screen.getByRole("main")).toHaveFocus();
+  });
+
+  test("beside the card of the column as a result: names of their own, both read again, the keyboard stays with the one used", async () => {
+    const user = userEvent.setup();
+    // The same column as the result of one flow and the source of another.
+    const into = { ...first, to: ref({ id: 20, name: "email", path: SOURCE, tableId: 10 }) };
+    const fetchMock = render({ RESULT: server([into]), SOURCE: server([totals, report]) });
+    await card(TITLE);
+    await card();
+    const names = (role: string) => screen.getAllByRole(role).map((element) => element.getAttribute("aria-label"));
+    expect(names("group")).toEqual(["Result to check", TITLE]);
+    expect(names("table")).toEqual(["To check", TO_CHECK]);
+    const buttons = screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
+    expect(new Set(buttons).size).toBe(buttons.length);
+
+    await user.click(mark(TOTALS));
+    await waitFor(() => expect(within(table(TO_CHECK)).getAllByRole("row")).toHaveLength(2));
+    await waitFor(() => expect(reads(fetchMock, "RESULT")).toBe(2));
+    expect(reads(fetchMock, "SOURCE")).toBe(2);
+    expect(within(table("To check")).getAllByRole("row")).toHaveLength(2);
+    await waitFor(() => expect(screen.getByRole("group", { name: TITLE })).toHaveFocus());
+
+    await user.click(mark(REPORT));
+    await waitFor(() => expect(screen.queryByRole("group", { name: TITLE })).not.toBeInTheDocument());
+    expect(screen.getByRole("group", { name: "Result to check" })).toBeInTheDocument();
+    expect(screen.getByRole("main")).toHaveFocus();
+  });
+
+  test("a row that moves on the other card first does not take the keyboard from the card that was used", async () => {
+    const user = userEvent.setup();
+    const into = { ...first, to: ref({ id: 20, name: "email", path: SOURCE, tableId: 10 }) };
+    const asResult = server([into, { ...into, from: second.from }]);
+    const asSource = server([totals, outdated]);
+    let answer: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    let marked = false;
+    render({ RESULT: asResult, SOURCE: asSource }, [
+      {
+        method: "POST",
+        match: "/api/v1/assets/metadata",
+        // The mark on this column answers its own row, and makes a decision about a result made from it apply again.
+        respond: () => {
+          marked = true;
+          // What a browser does to a button that is disabled while it is loading, and jsdom does not.
+          act(() => (document.activeElement as HTMLElement).blur());
+          asResult.state.items = asResult.state.items.slice(1);
+          asSource.state.items = [totals, { ...outdated, silentBecause: null }];
+          return jsonResponse(200, { changed: 1, unchanged: 0 });
+        },
+      },
+      {
+        match: /\/assets\/20\/lineage-checks\?as=RESULT$/,
+        respond: async () => {
+          if (marked) await held;
+          return asResult.list();
+        },
+      },
+    ]);
+    await card(TITLE);
+    const used = await card();
+    const button = within(used).getAllByRole("button", { name: /^Mark it too/ })[0];
+    await user.click(button);
+    await screen.findByRole("table", { name: "Decided: results made from this column" });
+    expect(document.body).toHaveFocus();
+    act(() => answer());
+    await waitFor(() => expect(used).toHaveFocus());
   });
 });

@@ -63,6 +63,12 @@ internal val CHECK_PLAN_SETTINGS = listOf("SET LOCAL enable_mergejoin = off", "S
  */
 enum class LineageCheckState { TO_CHECK, EXEMPT, SILENT }
 
+/**
+ * Which end of a flow the column of a page is: the `RESULT`, so what it is to check for itself, or the `SOURCE`, so the results that
+ * are to check because of it.
+ */
+enum class LineageCheckRole { RESULT, SOURCE }
+
 /** Why a decision says nothing now; of several that hold, the first here is told. */
 enum class LineageSilence { COLUMN_REMOVED, NO_FLOW, RESULT_MARKED, SOURCE_UNMARKED }
 
@@ -177,11 +183,16 @@ internal suspend fun checkOfFlow(fromId: UInt, toId: UInt, classificationId: UIn
 private fun Row.toCheckRow() = CheckRow(id("classification_id"), id("from_id"), id("to_id"), idOrNull("exemption_id"))
 
 /**
- * The rows of the rule for the column [columnId] as a result, for every classification that can be told, at most one past [limit].
- * It is the narrowing of [checkOfFlow] without the source, so it starts from the links of the column.
+ * The rows of the rule for the column [columnId] as the end [role] of a flow, for every classification that can be told, at most one
+ * past [limit]. It is the narrowing of [checkOfFlow] to one of its two ends, so it starts from the links of the column. A link is
+ * stored from the result to the source.
  */
-internal fun checksOfResultStatement(columnId: UInt, limit: Int): SqlText {
-    val rule = lineageCheckRule(narrow = { SqlText("l.source_id = ").bind(columnId) }, marks = ::marksThatCanBeTold)
+internal fun checksOfColumnStatement(columnId: UInt, role: LineageCheckRole, limit: Int): SqlText {
+    val end = when (role) {
+        LineageCheckRole.RESULT -> "l.source_id"
+        LineageCheckRole.SOURCE -> "l.target_id"
+    }
+    val rule = lineageCheckRule(narrow = { SqlText("$end = ").bind(columnId) }, marks = ::marksThatCanBeTold)
     return SqlText("SELECT f.classification_id, f.from_id, f.to_id, f.exemption_id FROM (").add(rule)
         .sql(") f LIMIT ").bind(limit + 1L)
 }
@@ -308,7 +319,7 @@ private class Decision(val note: String?, val at: Long, val byName: String)
 
 /**
  * The list of the results to check across the catalog. It reads by the one rule, so it names the pairs that the lineage read names;
- * the silent decisions are those that the rule does not find. The read of one column ([ofResult]) is by the same rule, capped at
+ * the silent decisions are those that the rule does not find. The read of one column ([ofColumn]) is by the same rule, capped at
  * [maxOfColumn] rows.
  * At most [MAX_LINEAGE_CHECK_READS] are read at once (`429`), and each statement has [CHECK_STATEMENT_SECONDS] seconds: past that,
  * or past the temporary space it may have, the answer is a `400` that says a narrower list may be read. [beforeReading] runs in the
@@ -347,32 +358,38 @@ class LineageCheckService(
     }
 
     /**
-     * The column [columnId] as a result: what is to check, what is decided and what such a decision no longer says. Null when no
-     * read tells such an asset. It takes none of the places of [list], whose statements are of the whole catalog: these start from
-     * the links and the decisions of one column.
+     * The column [columnId] as the end [role] of its flows: what is to check, what is decided and what such a decision no longer
+     * says, about the column itself or about the results made from it. Null when no read tells such an asset. It takes none of the
+     * places of [list], whose statements are of the whole catalog: these start from the links and the decisions of one column.
      */
-    suspend fun ofResult(columnId: UInt): AssetLineageChecks? = suspendTransaction(database, readOnly = true) {
-        val asset = assetRefs(listOf(columnId))[columnId] ?: return@suspendTransaction null
-        if (asset.kind != AssetKind.COLUMN) return@suspendTransaction AssetLineageChecks(emptyList(), false)
-        val found = checksOfResultStatement(columnId, maxOfColumn).rows { it.toCheckRow() }
-        val decided = decisionsOfResultStatement(columnId, maxOfColumn).rows { it.toCheckRow() }
-        // A decision that the rule did not answer says nothing now.
-        val speaking = found.mapNotNullTo(HashSet()) { it.exemptionId }
-        val silent = decided.filterNot { it.exemptionId in speaking }
-        val silentIds = silent.mapNotNullTo(HashSet()) { it.exemptionId }
-        val kept = (found + silent).take(maxOfColumn)
-        val classifications = classificationsInOrder(kept.map { it.classificationId }.distinct())
-        val order = classifications.withIndex().associate { it.value.id to it.index }
-        val byId = classifications.associateBy { it.id }
-        val listed = kept.mapNotNull { row ->
-            byId[row.classificationId]?.let { ListedCheck(it, row.fromId, row.toId, row.exemptionId) }
+    suspend fun ofColumn(columnId: UInt, role: LineageCheckRole): AssetLineageChecks? =
+        suspendTransaction(database, readOnly = true) {
+            val asset = assetRefs(listOf(columnId))[columnId] ?: return@suspendTransaction null
+            if (asset.kind != AssetKind.COLUMN) return@suspendTransaction AssetLineageChecks(emptyList(), false)
+            val found = checksOfColumnStatement(columnId, role, maxOfColumn).rows { it.toCheckRow() }
+            val decided = decisionsOfColumnStatement(columnId, role, maxOfColumn).rows { it.toCheckRow() }
+            // A decision that the rule did not answer says nothing now.
+            val speaking = found.mapNotNullTo(HashSet()) { it.exemptionId }
+            val silent = decided.filterNot { it.exemptionId in speaking }
+            val silentIds = silent.mapNotNullTo(HashSet()) { it.exemptionId }
+            val kept = (found + silent).take(maxOfColumn)
+            val classifications = classificationsInOrder(kept.map { it.classificationId }.distinct())
+            val order = classifications.withIndex().associate { it.value.id to it.index }
+            val byId = classifications.associateBy { it.id }
+            val listed = kept.mapNotNull { row ->
+                byId[row.classificationId]?.let { ListedCheck(it, row.fromId, row.toId, row.exemptionId) }
+            }
+            // Within a classification, by the column at the other end of the flow: every row has the asked one at its own.
+            val otherEnd: (LineageCheck) -> AssetRef = when (role) {
+                LineageCheckRole.RESULT -> LineageCheck::from
+                LineageCheckRole.SOURCE -> LineageCheck::to
+            }
+            val items = answered(listed) { it.exemptionId in silentIds }.sortedWith(
+                compareBy({ order.getValue(it.classification.id) }, { otherEnd(it).path.lowercase() }, { otherEnd(it).id }),
+            )
+            val more = found.size > maxOfColumn || decided.size > maxOfColumn || found.size + silent.size > maxOfColumn
+            AssetLineageChecks(items, more)
         }
-        val items = answered(listed) { it.exemptionId in silentIds }.sortedWith(
-            compareBy({ order.getValue(it.classification.id) }, { it.from.path.lowercase() }, { it.from.id }),
-        )
-        val more = found.size > maxOfColumn || decided.size > maxOfColumn || found.size + silent.size > maxOfColumn
-        AssetLineageChecks(items, more)
-    }
 
     private suspend fun read(filter: LineageCheckFilter, paging: PageRequest): LineageCheckPage {
         noticeDamagedDatabases()

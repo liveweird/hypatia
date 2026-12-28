@@ -7,7 +7,7 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Integrations
 
-- [new] **More of Toadie.** Agents reading or suggesting the links, and reading Toadie itself (names in place of identifiers, renames, who
+- [next] **More of Toadie.** Agents reading or suggesting the links, and reading Toadie itself (names in place of identifiers, renames, who
   uses a database according to Toadie, owners that follow its teams).
 - [parked] **GraphQL API** for other applications, as Toadie has.
 
@@ -37,7 +37,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Clear several decisions that no longer apply at once**, as results are settled together.
 - [new] **Paths with something to check beyond the 500 listed.** The switch narrows the listed paths; a search that judges before it lists needs
   limits of its own.
-- [new] **What a column is a source of, on its page**: the results that are to check because of it. The page shows it as a result only.
 - [new] **Classifications on flows that name no columns.** They are not checked today, because nothing says which column went.
 - [new] **A path alone in the picture**: "Show in the picture" opens the tables of the path one by one, and not every table within its steps.
 - [new] **The notes of a path on a table with more than 1,000 links**: one may be missing there, and the screen says so. It needs a read of its own.

@@ -47,17 +47,24 @@ internal fun silentPageStatement(classificationId: UInt?, databaseId: UInt?, pag
         .page(paging)
 
 /**
- * The decisions about the column [columnId] as a result that can be told, whether they apply or not, at most one past [limit]. Each
- * is read with the columns of a row of the rule, so it names itself in `exemption_id`.
+ * The decisions about the flows that have the column [columnId] at their end [role] and that can be told, whether they apply or not,
+ * at most one past [limit]. Each is read with the columns of a row of the rule, so it names itself in `exemption_id`. The column
+ * itself is judged by whoever asks; what is judged here is the one at the other end, so a decision about a result in a damaged or
+ * deleted database is left out, as on the list.
  */
-internal fun decisionsOfResultStatement(columnId: UInt, limit: Int): SqlText =
-    SqlText(
+internal fun decisionsOfColumnStatement(columnId: UInt, role: LineageCheckRole, limit: Int): SqlText {
+    val (asked, other) = when (role) {
+        LineageCheckRole.RESULT -> "e.to_id" to "e.from_id"
+        LineageCheckRole.SOURCE -> "e.from_id" to "e.to_id"
+    }
+    return SqlText(
         "SELECT e.id AS exemption_id, e.from_id, e.to_id, e.classification_id FROM lineage_exemptions e " +
-            "JOIN assets src ON src.id = e.from_id JOIN classifications c ON c.id = e.classification_id WHERE e.to_id = ",
+            "JOIN assets far ON far.id = $other JOIN classifications c ON c.id = e.classification_id WHERE $asked = ",
     ).bind(columnId)
-        .sql(" AND src.state <> 'DELETED' AND ${inSoundDatabase("src")} ")
+        .sql(" AND far.state <> 'DELETED' AND ${inSoundDatabase("far")} ")
         .sql("AND NOT c.marked_as_deleted AND ${known<ClassificationCategory>("c.category")} LIMIT ")
         .bind(limit + 1L)
+}
 
 /** What a decision covers: the data flows from the column [fromId] to the column [toId]. */
 internal data class DecidedFlow(val classificationId: UInt, val fromId: UInt, val toId: UInt)

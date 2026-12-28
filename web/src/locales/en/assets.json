@@ -285,7 +285,14 @@
     "title": "Result to check",
     "titleDecided": "Decisions about this result",
     "hint": "Classifications of the columns this one is made from: what is to check, and what somebody has decided.",
-    "truncated": "Only {{max}} of them are shown. The page “Results to check” has all of them."
+    "truncated": "Only {{max}} of them are shown. The page “Results to check” has all of them.",
+    "source": {
+      "title": "Results to check made from this column",
+      "titleDecided": "Decisions about results made from this column",
+      "hint": "Classifications of this column and the results made from it: what is to check, and what somebody has decided.",
+      "truncated": "There are more: only {{max}} of them are shown here.",
+      "table": "{{section}}: results made from this column"
+    }
   },
   "history": {
     "title": "History",

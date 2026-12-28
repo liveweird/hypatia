@@ -45,6 +45,7 @@ class MigrationChecksumTest {
         "V23__add_owner_suggestions.sql" to -1252052126,
         "V24__add_lineage_exemptions.sql" to -1548109930,
         "V25__add_key_reach.sql" to -2040175366,
+        "V26__add_lineage_exemption_source_index.sql" to 161347797,
     )
 
     @Test

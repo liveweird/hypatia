@@ -823,8 +823,9 @@ describe("Asset page: the results to check of a column", () => {
     vi.unstubAllGlobals();
   });
 
-  test("what a column is to check for is read for a column, and not for a table", async () => {
-    const reads = (fetchMock: ReturnType<typeof setup>) => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/lineage-checks"));
+  test("a column's page asks what is to check at both ends of its flows, and a table's for neither", async () => {
+    const reads = (fetchMock: ReturnType<typeof setup>) =>
+      fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/lineage-checks"));
     const onTable = setup();
     const first = renderPage();
     expect(await screen.findByRole("table", { name: "Columns" })).toBeInTheDocument();
@@ -832,7 +833,9 @@ describe("Asset page: the results to check of a column", () => {
     first.unmount();
     const onColumn = setup({ subject: column() });
     renderPage(20);
-    await waitFor(() => expect(reads(onColumn)).toHaveLength(1));
+    await waitFor(() =>
+      expect(reads(onColumn).sort()).toEqual(["/api/v1/assets/20/lineage-checks?as=RESULT", "/api/v1/assets/20/lineage-checks?as=SOURCE"]),
+    );
   });
 });
 

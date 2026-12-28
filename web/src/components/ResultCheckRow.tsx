@@ -51,6 +51,17 @@ function Decision({ check }: { check: LineageCheck }) {
   );
 }
 
+/** One column of the pair, on the way to its page. */
+function EndCell({ end }: { end: LineageCheck["from"] }) {
+  return (
+    <Table.Td style={WRAP}>
+      <Anchor component={RouterLink} to={`/assets/${end.id}`} size="sm">
+        <MarkedName text={end.path} />
+      </Anchor>
+    </Table.Td>
+  );
+}
+
 /**
  * One row of the list: a pair of columns and a classification. A result to check is marked with one press or, through the dialog
  * the page opens, said not to need it; neither can be given while the other, or a run over several rows, is under way. It can also
@@ -60,7 +71,7 @@ function Decision({ check }: { check: LineageCheck }) {
 export default function ResultCheckRow({
   check,
   rowKey,
-  hideResult = false,
+  omit,
   selection,
   running,
   saving,
@@ -73,8 +84,8 @@ export default function ResultCheckRow({
 }: {
   check: LineageCheck;
   rowKey: string;
-  /** Where every row is of one result, which the page already says: the card of a column. */
-  hideResult?: boolean;
+  /** The end that every row shares, which the page already says: the card of a column, as a source or as the result. */
+  omit?: "from" | "to";
   /** The row's tick, where rows can be settled together. `disabled`: the rows on screen are not to be ticked now. */
   selection: { selected: boolean; disabled: boolean; onToggle: (on: boolean) => void } | null;
   /** Several rows are being settled. */
@@ -114,18 +125,8 @@ export default function ResultCheckRow({
           {classification.name}
         </Badge>
       </Table.Td>
-      {!hideResult && (
-        <Table.Td style={WRAP}>
-          <Anchor component={RouterLink} to={`/assets/${to.id}`} size="sm">
-            <MarkedName text={to.path} />
-          </Anchor>
-        </Table.Td>
-      )}
-      <Table.Td style={WRAP}>
-        <Anchor component={RouterLink} to={`/assets/${from.id}`} size="sm">
-          <MarkedName text={from.path} />
-        </Anchor>
-      </Table.Td>
+      {omit !== "to" && <EndCell end={to} />}
+      {omit !== "from" && <EndCell end={from} />}
       {check.exemptionId !== null && (
         <Table.Td>
           <Decision check={check} />

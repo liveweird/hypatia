@@ -80,7 +80,7 @@ Classifications of its own are set on `orders.id` and `orders.customer_id` of th
 5. They open the page of `order_totals.customer_id`.
    - *Expected*: its history says that the decision was taken back.
 
-## Scenario: a column's page says what it is to check for, and it is decided, taken back and marked there
+## Scenario: a column's page says what it is to check for, and its source's page the results to check made from it
 
 `orders.customer_id` carries a classification of the journey's own.
 
@@ -94,6 +94,12 @@ Classifications of its own are set on `orders.id` and `orders.customer_id` of th
 4. They press **Mark it too**.
    - *Expected*: "Result marked"; the card is gone and the keyboard is on the page; the column carries the classification, and
      its history names it by its key.
+5. The mark is taken off again (through the API), and they open the page of `orders.customer_id`, the source.
+   - *Expected*: a card "Results to check made from this column" with one row under "To check": that classification and the
+     result `order_totals.customer_id`; no card "Result to check".
+6. They press **Mark it too** there.
+   - *Expected*: one request adds the classification to `order_totals.customer_id`; the card is gone and the keyboard is on
+     the page.
 
 ## Scenario: a decision that applies again while its clearing is being confirmed is kept
 

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { Asset } from "../api/assets";
-import { listAssetLineageChecks, type LineageCheck } from "../api/lineageChecks";
+import { listAssetLineageChecks, type LineageCheck, type LineageCheckRole } from "../api/lineageChecks";
 import { useRowFailures } from "../hooks/useDecisionFailure";
 import { focusIsLost } from "../hooks/useFocusAfterRemoval";
 import { useCreateLineageExemption, useTakeBackLineageExemption } from "../hooks/useLineageExemptions";
@@ -38,15 +38,67 @@ function sectionOf(check: LineageCheck): Section {
 }
 
 /**
- * What a column, as a result, is to check for, and what was decided about it (`.claude/docs/catalog-model.md` "Results to
- * check"): the rows of the list across the catalog, answered as there. It appears only when there is something to say, a failure
- * to read it included. The keyboard never stays nowhere: what leaves gives it to the card, or to the page once the card has left.
+ * How the card reads for each end of the flows that the page's column can be. `omit` is that end, which no row says again, and
+ * `other` heads the column of the other one. As a source, a table's name says the direction too: it is told by that from the
+ * tables of the other card.
  */
-export default function AssetLineageChecksCard({ column }: { column: Asset }) {
+const VIEWS = {
+  RESULT: {
+    title: "assets.checks.title",
+    titleDecided: "assets.checks.titleDecided",
+    hint: "assets.checks.hint",
+    truncated: "assets.checks.truncated",
+    omit: "to",
+    other: "lineage.results.source",
+    table: null,
+  },
+  SOURCE: {
+    title: "assets.checks.source.title",
+    titleDecided: "assets.checks.source.titleDecided",
+    hint: "assets.checks.source.hint",
+    truncated: "assets.checks.source.truncated",
+    omit: "from",
+    other: "lineage.results.result",
+    table: "assets.checks.source.table",
+  },
+} as const;
+
+/** Both cards of a column's page: what it is to check for as a result, then the results made from it. */
+export default function AssetLineageChecksCards({ column }: { column: Asset }) {
+  // The card a person last pressed or focused something in, its dialogs included; none before that.
+  const lastUsed = useRef<LineageCheckRole | null>(null);
+  const card = (role: LineageCheckRole) => (
+    <RoleCard
+      column={column}
+      columnRole={role}
+      onUse={() => {
+        lastUsed.current = role;
+      }}
+      otherWasUsed={() => lastUsed.current !== null && lastUsed.current !== role}
+    />
+  );
+  return (
+    <>
+      {card("RESULT")}
+      {card("SOURCE")}
+    </>
+  );
+}
+
+type RoleCardProps = { column: Asset; columnRole: LineageCheckRole; onUse: () => void; otherWasUsed: () => boolean };
+
+/**
+ * What is to check on a column's page, and what was decided about it (`.claude/docs/catalog-model.md` "Results to check"): for
+ * the column as a result, or for the results made from it as a source. The rows are those of the list across the catalog,
+ * answered as there. It appears only when there is something to say, a failure to read it included. The keyboard never stays
+ * nowhere: what leaves gives it to the card, or to the page once the card has left.
+ */
+function RoleCard({ column, columnRole, onUse, otherWasUsed }: RoleCardProps) {
   const { t } = useTranslation();
+  const view = VIEWS[columnRole];
   const { data, isError, error } = useQuery({
-    queryKey: ["assets", "lineageChecks", column.id],
-    queryFn: () => listAssetLineageChecks(column.id),
+    queryKey: ["assets", "lineageChecks", column.id, columnRole],
+    queryFn: () => listAssetLineageChecks(column.id, columnRole),
   });
   const items = data?.items ?? [];
 
@@ -101,7 +153,8 @@ export default function AssetLineageChecksCard({ column }: { column: Asset }) {
     const now = [...items.map((c) => `${keyOf(c)}:${sectionOf(c)}`), ...elsewhere.map((f) => String(f.attempt))];
     const left = onScreen.current.some((key) => !now.includes(key));
     onScreen.current = now;
-    if (left && focusIsLost()) takeKeyboard();
+    // What is done on one card can move a row of the other: a keyboard lost there is for that card to take, whoever is read first.
+    if (left && focusIsLost() && !otherWasUsed()) takeKeyboard();
   });
 
   // Nothing to say: no rows, no failure of a decision, and no failure to read them, which is not the same as none. The card stays
@@ -110,7 +163,7 @@ export default function AssetLineageChecksCard({ column }: { column: Asset }) {
 
   // Only rows can say that there are decisions: a list that could not be read says nothing about them.
   const decidedOnly = items.length > 0 && items.every((c) => c.exemptionId !== null);
-  const title = t(decidedOnly ? "assets.checks.titleDecided" : "assets.checks.title");
+  const title = t(decidedOnly ? view.titleDecided : view.title);
 
   const row = (check: LineageCheck) => {
     const key = keyOf(check);
@@ -120,7 +173,7 @@ export default function AssetLineageChecksCard({ column }: { column: Asset }) {
         key={key}
         rowKey={key}
         check={check}
-        hideResult
+        omit={view.omit}
         selection={null}
         running={false}
         saving={save.isPending && dialog.target !== null && keyOf(dialog.target.check) === key}
@@ -152,14 +205,14 @@ export default function AssetLineageChecksCard({ column }: { column: Asset }) {
   };
 
   return (
-    <Paper ref={card} tabIndex={-1} role="group" aria-label={title} withBorder radius="md" p="md">
+    <Paper ref={card} tabIndex={-1} role="group" aria-label={title} withBorder radius="md" p="md" onFocusCapture={onUse} onPointerDownCapture={onUse}>
       <Stack gap="sm">
         <Stack gap={2}>
           <Title order={3} size="h4">
             {title}
           </Title>
           <Text size="sm" c="dimmed">
-            {t("assets.checks.hint")}
+            {t(view.hint)}
           </Text>
         </Stack>
         {isError && (
@@ -184,11 +237,11 @@ export default function AssetLineageChecksCard({ column }: { column: Asset }) {
                 {heading}
               </Title>
               <Table.ScrollContainer minWidth={section === "toCheck" ? 560 : 760}>
-                <DataTable label={heading}>
+                <DataTable label={view.table ? t(view.table, { section: heading }) : heading}>
                   <Table.Thead>
                     <Table.Tr>
                       <Table.Th>{t("lineage.results.classification")}</Table.Th>
-                      <Table.Th>{t("lineage.results.source")}</Table.Th>
+                      <Table.Th>{t(view.other)}</Table.Th>
                       {section !== "toCheck" && <Table.Th>{t("lineage.results.decision")}</Table.Th>}
                       <Table.Th>{t("common.table.operations")}</Table.Th>
                     </Table.Tr>
@@ -201,7 +254,7 @@ export default function AssetLineageChecksCard({ column }: { column: Asset }) {
         })}
         {data?.truncated && (
           <Text size="sm" c="dimmed">
-            {t("assets.checks.truncated", { max: ASSET_LINEAGE_CHECKS_MAX })}
+            {t(view.truncated, { max: ASSET_LINEAGE_CHECKS_MAX })}
           </Text>
         )}
       </Stack>

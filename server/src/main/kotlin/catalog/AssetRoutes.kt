@@ -5,6 +5,7 @@ import ch.nokillswit.authz.caller
 import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.infra.db.EVENT_LOG_DEFAULT_SORT
 import ch.nokillswit.infra.db.EVENT_LOG_SORT_FIELDS
+import ch.nokillswit.infra.paging.optionalEnum
 import ch.nokillswit.infra.paging.parsePaging
 import io.ktor.http.HttpStatusCode
 import io.ktor.resources.Resource
@@ -106,7 +107,8 @@ fun Application.configureAssetRoutes() {
                 call.respond(duplicates.listFor(route.parent.id).orNotFound("Asset"))
             }
             get<AssetsResource.Id.LineageChecks> { route ->
-                call.respond(checks.ofResult(route.parent.id).orNotFound("Asset"))
+                val role = call.request.queryParameters.optionalEnum<LineageCheckRole>("as") ?: LineageCheckRole.RESULT
+                call.respond(checks.ofColumn(route.parent.id, role).orNotFound("Asset"))
             }
             get<DuplicateCandidatesResource> {
                 val parameters = call.request.queryParameters

@@ -6,6 +6,8 @@ import type { components } from "./schema";
 
 type Schemas = components["schemas"];
 export type LineageCheck = Schemas["LineageCheck"];
+/** Which end of the flows a column is, on its page. */
+export type LineageCheckRole = Schemas["LineageCheckRole"];
 type LineageCheckState = Schemas["LineageCheckState"];
 
 /** What is to check (the default), what a person has decided about, or the decisions that say nothing now. */
@@ -36,9 +38,12 @@ export function listLineageChecks(params: LineageCheckParams, signal?: AbortSign
   return read;
 }
 
-/** What one column is to check for and what was decided about it. A read of its own, not queued behind those of the list. */
-export function listAssetLineageChecks(id: number): Promise<Schemas["AssetLineageChecks"]> {
-  return jsonRequest(`/api/v1/assets/${id}/lineage-checks`);
+/**
+ * What is to check, and what was decided, for one column as the result of its flows, or for the results of the flows that start at
+ * it. A read of its own, not queued behind those of the list.
+ */
+export function listAssetLineageChecks(id: number, as: LineageCheckRole): Promise<Schemas["AssetLineageChecks"]> {
+  return jsonRequest(`/api/v1/assets/${id}/lineage-checks?${buildQuery({ as })}`);
 }
 
 export function createLineageExemption(body: Schemas["LineageExemptionRequest"]): Promise<Schemas["LineageExemptionResponse"]> {

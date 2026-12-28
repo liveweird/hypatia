@@ -396,13 +396,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * What this column is to check for, and what was decided about it
-         * @description Any authenticated user; no integration key reaches this. The column as a result: for each classification and source
-         *     column, whether it is to check (`exemptionId` null), a person has said that it does not need the classification
-         *     (`exemptionId`, with the decision), or such a decision says nothing now (`silentBecause`). The rule is that of
-         *     `GET /api/v1/lineage/checks`. Ordered by classification in the order of the registry, then by the path of the source.
-         *     At most 200 rows; `truncated` says that there are more. Empty for anything but a column. It is not one of the two
-         *     reads of the list that run at once.
+         * What this column, or a result of it, is to check for, and what was decided about it
+         * @description Any authenticated user; no integration key reaches this. The column at one end of its flows, said by `as`: for each
+         *     classification and pair of a source column (`from`) and a result (`to`), whether it is to check (`exemptionId` null), a
+         *     person has said that the result does not need the classification (`exemptionId`, with the decision), or such a decision
+         *     says nothing now (`silentBecause`). The rule is that of `GET /api/v1/lineage/checks`. Ordered by classification in the
+         *     order of the registry, then by the path of the column at the other end (the source for `RESULT`, the result for
+         *     `SOURCE`), then its id. At most 200 rows; `truncated` says that there are more. Empty for anything but a column. It is
+         *     not one of the two reads of the list that run at once.
          */
         get: operations["listAssetLineageChecks"];
         put?: never;
@@ -3058,6 +3059,11 @@ export interface components {
          */
         LineageCheckState: "TO_CHECK" | "EXEMPT" | "SILENT";
         /**
+         * @description RESULT: the column is the result, so what it is to check for itself. SOURCE: the column is the source, so the results that are to check because of it.
+         * @enum {string}
+         */
+        LineageCheckRole: "RESULT" | "SOURCE";
+        /**
          * @description Why a decision says nothing now, the first that holds: COLUMN_REMOVED (one of its two columns is no longer in its database), NO_FLOW (no `DERIVED_FROM` link in force between the two is left that is not an aggregation), RESULT_MARKED (the result carries the classification, itself or from above), SOURCE_UNMARKED (the source no longer carries it).
          * @enum {string}
          */
@@ -4998,7 +5004,10 @@ export interface operations {
     };
     listAssetLineageChecks: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Which end of the flows the column of the path is; `RESULT` when not given. */
+                as?: components["schemas"]["LineageCheckRole"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ResourceId"];

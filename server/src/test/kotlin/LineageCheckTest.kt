@@ -4,6 +4,7 @@ import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.CHECK_PLAN_SETTINGS
 import ch.nokillswit.catalog.ClassificationResponse
+import ch.nokillswit.catalog.LineageCheckRole
 import ch.nokillswit.catalog.LineageCheckState
 import ch.nokillswit.catalog.LineageExemptionRequest
 import ch.nokillswit.catalog.LineageLimits
@@ -22,8 +23,9 @@ import ch.nokillswit.catalog.LinkTransformation.COPY
 import ch.nokillswit.catalog.LinkTransformation.TRANSFORMED
 import ch.nokillswit.catalog.MAX_ASSET_LINEAGE_CHECKS
 import ch.nokillswit.catalog.checkCountStatement
+import ch.nokillswit.catalog.checksOfColumnStatement
 import ch.nokillswit.catalog.checksOfLinksStatement
-import ch.nokillswit.catalog.checksOfResultStatement
+import ch.nokillswit.catalog.decisionsOfColumnStatement
 import ch.nokillswit.catalog.silentCountStatement
 import ch.nokillswit.catalog.silentPageStatement
 import ch.nokillswit.catalog.stepChecksStatement
@@ -43,6 +45,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -585,20 +588,91 @@ class LineageCheckTest {
 
     /** The page of a column reads this outside the permits of the list, so it has to start from the links of the column. */
     @Test
-    fun `the rule over one column as a result reads its links by an index`() = testApplication {
+    fun `the rule over one column as a result or a source reads its links and decisions by an index`() = testApplication {
         usePostgresTestcontainer()
         startApplication()
 
-        val plan = plansOverALargeCatalog { databaseId ->
-            val column = SqlText("SELECT l.source_id AS id FROM asset_links l JOIN assets a ON a.id = l.source_id ")
-                .sql("WHERE a.database_id = $databaseId ORDER BY l.id DESC LIMIT 1").rows { it.id("id") }.single()
-            listOf(checksOfResultStatement(column, MAX_ASSET_LINEAGE_CHECKS))
-        }.single()
+        val plans = plansOverALargeCatalog { databaseId ->
+            val link = "SELECT l.source_id AS result, l.target_id AS source FROM asset_links l JOIN assets a ON a.id = l.source_id " +
+                "WHERE a.database_id = $databaseId ORDER BY l.id DESC LIMIT 1"
+            val (result, source) = SqlText(link).rows { it.id("result") to it.id("source") }.single()
+            listOf(LineageCheckRole.RESULT to result, LineageCheckRole.SOURCE to source).flatMap { (role, column) ->
+                listOf(
+                    checksOfColumnStatement(column, role, MAX_ASSET_LINEAGE_CHECKS),
+                    decisionsOfColumnStatement(column, role, MAX_ASSET_LINEAGE_CHECKS),
+                )
+            }
+        }
+        val (asResult, asSource) = plans.chunked(2)
 
-        assertContains(plan, "uq_asset_links_edge")
-        assertFalse("Seq Scan on asset_links" in plan, plan)
-        assertFalse("Seq Scan on asset_classifications" in plan, plan)
-        assertFalse("Seq Scan on lineage_exemptions" in plan, plan)
+        for (plan in plans) {
+            assertFalse("Seq Scan on asset_links" in plan, plan)
+            assertFalse("Seq Scan on asset_classifications" in plan, plan)
+            assertFalse("Seq Scan on lineage_exemptions" in plan, plan)
+        }
+        assertContains(asResult.first(), "uq_asset_links_edge")
+        assertContains(asResult.last(), "uq_lineage_exemptions_flow")
+        // Each of the four places a source has it from starts at the links of this column, never at those of a table.
+        val ofSource = asSource.first()
+        assertEquals(4, Regex("idx_asset_links_target\\b").findAll(ofSource).count(), ofSource)
+        assertFalse("idx_asset_links_target_table" in ofSource, ofSource)
+        assertContains(asSource.last(), "idx_lineage_exemptions_source")
+    }
+
+    /**
+     * The rule joins a decision by its whole flow. An index on the source alone was preferred to the unique one, and then every result
+     * of a source read every decision about that source: 6 s for 5,000 results with 5,000 decisions, 0.1 s joined by the flow. The
+     * plan asked for is the generic one, which a connection settles on after a few pages of columns.
+     */
+    @Test
+    fun `the rule finds the decision about a flow by both of its ends for a source with many results`() = testApplication {
+        usePostgresTestcontainer()
+        startApplication()
+
+        val plan = genericPlanOfASourceWithManyDecisions()
+
+        val conditions = Regex("""Scan using \w+ on lineage_exemptions.*\n\s*Index Cond: (.*)""").findAll(plan)
+            .map { it.groupValues[1] }.toList()
+        assertFalse(conditions.isEmpty(), plan)
+        for (condition in conditions) {
+            assertContains(condition, "to_id = ", message = plan)
+            assertContains(condition, "from_id = ", message = plan)
+        }
+    }
+
+    /** The generic plan of the rule for a source that 2,000 columns are made from, each with a decision; all of it is rolled back. */
+    private suspend fun genericPlanOfASourceWithManyDecisions(): String {
+        var plan = ""
+        // Nearly every source has one decision, so PostgreSQL expects one of this source too.
+        plansOverALargeCatalog(manyDecisions = true) { databaseId ->
+            val source = SqlText("SELECT c.id FROM assets c JOIN assets t ON t.id = c.table_id WHERE c.database_id = $databaseId")
+                .sql(" AND t.name = 't1' AND c.position = 1").rows { it.id("id") }.single()
+            val results = "FROM assets s JOIN assets r ON r.database_id = s.database_id AND r.kind = 'COLUMN' AND r.position = 1 " +
+                "AND r.table_id <> s.table_id WHERE s.id = $source ON CONFLICT DO NOTHING"
+            SqlText(
+                "INSERT INTO asset_links (kind, source_id, target_id, source_table_id, target_table_id, provenance, created_at) " +
+                    "SELECT 'DERIVED_FROM', r.id, s.id, r.table_id, s.table_id, 'DATABASE', 0 $results",
+            ).execute()
+            SqlText(
+                "INSERT INTO lineage_exemptions (to_id, from_id, classification_id, created_by, created_at) " +
+                    "SELECT r.id, s.id, (SELECT min(id) FROM classifications), (SELECT min(id) FROM users), 0 $results",
+            ).execute()
+            val transaction = TransactionManager.current()
+            transaction.exec("ANALYZE asset_links")
+            transaction.exec("ANALYZE lineage_exemptions")
+            // The parameters stay unknown to the planner: the statement travels as a text, with `$1` and so on in it.
+            transaction.exec(
+                "CREATE FUNCTION pg_temp.generic_plan(statement text) RETURNS SETOF text LANGUAGE plpgsql AS " +
+                    "'BEGIN RETURN QUERY EXECUTE ''EXPLAIN (GENERIC_PLAN) '' || statement; END'",
+            )
+            var parameters = 0
+            val statement = checksOfColumnStatement(source, LineageCheckRole.SOURCE, MAX_ASSET_LINEAGE_CHECKS).toString()
+                .replace(Regex("\\?")) { "\$${++parameters}" }
+            plan = SqlText("SELECT * FROM pg_temp.generic_plan(").bind(statement).sql(")")
+                .rows { it.get(0, String::class.java).orEmpty() }.joinToString("\n")
+            emptyList()
+        }
+        return plan
     }
 
     /**
