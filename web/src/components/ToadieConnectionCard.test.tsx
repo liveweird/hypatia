@@ -38,6 +38,7 @@ function setup(initial: Partial<ToadieConnection> = {}, { extra = [] as MockRout
         jsonResponse(200, toadieSettings(state.connection.browserUrl, { enabled: state.connection.enabled, ...reading })),
     },
     { match: "/api/v1/toadie/connection", respond: () => jsonResponse(200, state.connection) },
+    relationsAnswer(() => jsonResponse(200, RELATIONS)),
     {
       method: "PUT",
       match: "/api/v1/toadie/connection",
@@ -62,6 +63,14 @@ const bodies = (fetchMock: Fetch, method: string, path: string) =>
     .map(([, init]) => JSON.parse(String(init?.body ?? "null")) as unknown);
 const saves = (fetchMock: Fetch) => bodies(fetchMock, "PUT", "/api/v1/toadie/connection");
 const tests = (fetchMock: Fetch) => bodies(fetchMock, "POST", "/api/v1/toadie/connection-test");
+const relationsAnswer = (respond: MockRoute["respond"]): MockRoute => ({ match: "/api/v1/toadie/relations", respond });
+const RELATIONS = {
+  items: [
+    { relation: "uses", count: 412 },
+    { relation: "consumes_datasets", count: 87 },
+    { relation: "stored_in", count: 1 },
+  ],
+};
 const testAnswers = (respond: MockRoute["respond"]): MockRoute => ({ method: "POST", match: "/api/v1/toadie/connection-test", respond });
 const saveAnswers = (respond: MockRoute["respond"]): MockRoute => ({ method: "PUT", match: "/api/v1/toadie/connection", respond });
 
@@ -79,6 +88,7 @@ async function open(user: UserEvent, button = "Edit connection") {
     test: () => inside.getByRole("button", { name: "Test connection" }),
     save: () => inside.getByRole("button", { name: "Save" }),
     cancel: () => inside.getByRole("button", { name: "Cancel" }),
+    relations: () => inside.getByRole("combobox", { name: "Relations that mean use" }),
     inside,
   };
 }
@@ -161,6 +171,7 @@ describe("The connection to Toadie", () => {
         apiKey: KEY,
         enabled: true,
         refreshSeconds: 300,
+        usageRelations: ["uses", "produces_datasets", "consumes_datasets"],
         revision: 0,
       },
     ]);
@@ -367,6 +378,113 @@ describe("The connection to Toadie", () => {
     await user.click(form.save());
     await waitFor(() => expect(saves(fetchMock)).toHaveLength(2));
     expect(saves(fetchMock)[1]).toMatchObject({ revision: 5, refreshSeconds: 600, browserUrl: "https://links.example.test" });
+  });
+
+  test("offers the relations of the copy with how often each occurs; any name can be typed, and `Uses` is not `uses`", async () => {
+    const { fetchMock, user } = setup({ usageRelations: ["uses"] });
+    const asked = () => fetchMock.mock.calls.filter(([url]) => url === "/api/v1/toadie/relations");
+    await screen.findByRole("button", { name: "Edit connection" });
+    expect(asked()).toHaveLength(0);
+    const form = await open(user);
+    expect(form.relations()).toHaveAccessibleDescription(/counts as using it/);
+    await user.click(form.relations());
+    // What is chosen already is not offered again.
+    expect(await screen.findByRole("option", { name: /^consumes_\s?datasets 87 links$/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /^stored_\s?in 1 link$/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /^uses / })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: /^stored_\s?in 1 link$/ }));
+    await user.type(form.relations(), "Uses{Enter}");
+    // A name that the copy does not have, left in the field: the click on Save takes it in.
+    await user.type(form.relations(), "reads");
+    await user.click(form.save());
+    await waitFor(() => expect(saves(fetchMock)).toHaveLength(1));
+    expect(saves(fetchMock)[0]).toMatchObject({ usageRelations: ["uses", "stored_in", "Uses", "reads"] });
+    expect(tests(fetchMock)).toHaveLength(0);
+    expect(asked()).toHaveLength(1);
+  });
+
+  test("offers a name that differs from a chosen one only in case, and not the chosen one", async () => {
+    const copy = { items: [{ relation: "uses", count: 412 }, { relation: "Uses", count: 3 }] };
+    const { fetchMock, user } = setup({ usageRelations: ["uses"] }, { extra: [relationsAnswer(() => jsonResponse(200, copy))] });
+    const form = await open(user);
+    // Typing narrows the offer without regard to case, as every list of the app does.
+    await user.type(form.relations(), "us");
+    const offered = await screen.findByRole("option", { name: "Uses 3 links" });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    await user.clear(form.relations());
+    await user.click(offered);
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    // The tags are the names themselves.
+    expect(within(form.dialog).getByText("Uses", { exact: true })).toBeInTheDocument();
+    expect(form.dialog).not.toHaveTextContent("·");
+    await user.click(form.save());
+    await waitFor(() => expect(saves(fetchMock)).toHaveLength(1));
+    expect(saves(fetchMock)[0]).toMatchObject({ usageRelations: ["uses", "Uses"] });
+  });
+
+  test("works without the suggestions: they are only offered", async () => {
+    const { fetchMock, user } = setup({}, { extra: [relationsAnswer({ status: 500, body: {} })] });
+    const form = await open(user);
+    await user.click(form.relations());
+    await user.keyboard("{Backspace}{Backspace}{Backspace}");
+    await user.click(form.save());
+    await waitFor(() => expect(saves(fetchMock)).toHaveLength(1));
+    expect(saves(fetchMock)[0]).toMatchObject({ usageRelations: [] });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("says what the server would refuse at the field, before saving", async () => {
+    const { fetchMock, user } = setup({ usageRelations: [] });
+    const form = await open(user);
+    await user.type(form.relations(), "depends on{Enter}");
+    expect(within(form.dialog).getByText(/^Each name is one word/)).toBeInTheDocument();
+    expect(form.save()).toBeDisabled();
+    await user.keyboard("{Backspace}");
+    expect(form.save()).toBeEnabled();
+    const many = Array.from({ length: 21 }, (_, i) => `r${i}`).join(",");
+    await user.click(form.relations());
+    await user.paste(many);
+    expect(within(form.dialog).getByText("Choose at most 20 relations.")).toBeInTheDocument();
+    expect(form.save()).toBeDisabled();
+    await user.keyboard("{Backspace}");
+    expect(form.save()).toBeEnabled();
+    expect(saves(fetchMock)).toHaveLength(0);
+  });
+
+  test("relations that the server refuses are said at their field", async () => {
+    const { user } = setup({}, { extra: [saveAnswers({ status: 400, body: { detail: "usageRelations must not name a relation twice" } })] });
+    const form = await open(user);
+    await user.click(form.save());
+    expect(await within(form.dialog).findByText(/^The server refused these names/)).toBeInTheDocument();
+    expect(form.dialog).not.toHaveTextContent("twice");
+    await user.click(form.relations());
+    await user.keyboard("{Backspace}");
+    expect(within(form.dialog).queryByText(/^The server refused these names/)).not.toBeInTheDocument();
+  });
+
+  test("relations somebody else saved are listed and taken, unless they were changed here", async () => {
+    let refused = false;
+    const { fetchMock, state, user } = setup(
+      {},
+      {
+        extra: [
+          saveAnswers(() => {
+            if (refused) return jsonResponse(200, toadieConnection({ ...state.connection, revision: 6 }));
+            refused = true;
+            state.connection = toadieConnection({ revision: 5, usageRelations: ["reads"] });
+            return jsonResponse(409, { type: "urn:hypatia:toadie-connection-changed" });
+          }),
+        ],
+      },
+    );
+    const form = await open(user);
+    await retype(user, form.seconds(), "600");
+    await user.click(form.save());
+    await user.click(await within(form.dialog).findByRole("button", { name: "Load the latest version" }));
+    await waitFor(() => expect(form.dialog).toHaveTextContent("Relations that mean use: reads"));
+    await user.click(form.save());
+    await waitFor(() => expect(saves(fetchMock)).toHaveLength(2));
+    expect(saves(fetchMock)[1]).toMatchObject({ revision: 5, refreshSeconds: 600, usageRelations: ["reads"] });
   });
 
   test("speaks Polish", async () => {

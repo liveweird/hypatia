@@ -26,6 +26,7 @@ import RowActionsMenu from "./RowActionsMenu";
 import ToadieReadingStatus from "./ToadieReadingStatus";
 import ToadieReferenceFormModal from "./ToadieReferenceFormModal";
 import ToadieStateNote from "./ToadieStateNote";
+import ToadieUsers from "./ToadieUsers";
 
 const GROUP_LABELS: Record<ToadieReferenceKind, ParseKeys> = { SAME: "assets.toadie.group.SAME", USED_BY: "assets.toadie.group.USED_BY" };
 const WRAP = { overflowWrap: "anywhere" } as const;
@@ -33,7 +34,8 @@ const WRAP = { overflowWrap: "anywhere" } as const;
 /**
  * What is said about an asset and the entities of Toadie: "same as" and "used by", its own and what is said above it (each with the
  * asset it is said on), every one a link that opens the entity in Toadie in a new tab, unless the entity is no longer there.
- * Where the server reads Toadie each shows the title of its entity and what is wrong with it. Only drawn where an administrator has set the
+ * Where the server reads Toadie each shows the title of its entity and what is wrong with it, and a "same as" who uses that
+ * entity. Only drawn where an administrator has set the
  * address of Toadie for links; the references exist whether or not it does. A column has none of its own and shows those above it.
  */
 export default function AssetToadieCard({ asset }: { asset: Asset }) {
@@ -184,6 +186,7 @@ function ReferenceRow({ reference, address, onDelete }: { reference: ToadieRefer
             {reference.note}
           </Text>
         )}
+        <ToadieUsers reference={reference} address={address} />
       </Stack>
       {/* What is said above is changed where it is said: the row links there. */}
       {!reference.inherited && (

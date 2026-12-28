@@ -9,6 +9,9 @@ import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.catalog.ownerInEffect
+import ch.nokillswit.catalog.toadieReferenced
+import ch.nokillswit.catalog.toadieUsed
+import ch.nokillswit.infra.db.SqlText
 
 /*
  * What a query may name: labels, relationships and properties, each property with its type and the SQL that reads it. One
@@ -19,8 +22,8 @@ import ch.nokillswit.catalog.ownerInEffect
  * [sql] reads the property from the row the alias names. [values] are the only ones it can have, when they are few and fixed. [items]
  * is for a list that is not one of classifications: the rows to look through, each with its text in `v.item`. [ofOwners] is a text
  * that holds the key of an owner: the keys are the live ones, as a classification's, and not a fixed vocabulary. [toadie] is a list of
- * the references to Toadie in effect (`catalog/ToadieReferenceConditions.kt`) of that kind, each item `blueprint identifier`, which
- * every comparison reads without case; its items are open, like the ones of [items].
+ * entities of Toadie ([ToadieList]), each item `blueprint identifier`, which every comparison reads without case; its items are open,
+ * like the ones of [items].
  */
 internal class QueryProperty(
     val name: String,
@@ -29,9 +32,17 @@ internal class QueryProperty(
     val values: List<String>? = null,
     val items: ((alias: String) -> String)? = null,
     val ofOwners: Boolean = false,
-    val toadie: ToadieReferenceKind? = null,
+    val toadie: ToadieList? = null,
     val sql: (alias: String) -> String,
 )
+
+/**
+ * A list of entities of Toadie that bears on an asset (`catalog/ToadieReferenceConditions.kt`): whether the asset [on] has an item
+ * that `matching` holds for, or any item at all. The statement it gives reads `asset_toadie_references` as `x`.
+ */
+internal fun interface ToadieList {
+    fun on(alias: String, matching: ((item: SqlText) -> SqlText)?): SqlText
+}
 
 private inline fun <reified E : Enum<E>> names(): List<String> = enumValues<E>().map { it.name }
 
@@ -62,6 +73,9 @@ private const val OWNER = "owner"
 internal const val TOADIE_SAME_AS = "toadieSameAs"
 internal const val TOADIE_USED_BY = "toadieUsedBy"
 
+/** Who uses, according to Toadie's relations, what the `SAME` references in effect mean. */
+internal const val TOADIE_USERS = "toadieUsers"
+
 /** The owner of the asset itself. */
 internal const val OWN_OWNER = "ownOwner"
 
@@ -74,8 +88,8 @@ private fun classificationList(name: String, description: String) = QueryPropert
     error("A list is read through its IN condition")
 }
 
-private fun toadieList(name: String, kind: ToadieReferenceKind, description: String) =
-    QueryProperty(name, PropertyType.LIST, description, toadie = kind) { error("A list is read through its IN condition") }
+private fun toadieList(name: String, description: String, list: ToadieList) =
+    QueryProperty(name, PropertyType.LIST, description, toadie = list) { error("A list is read through its IN condition") }
 
 private val EVERY_ASSET = listOf(
     number("id", "Hypatia's own number of the asset.") { "$it.id" },
@@ -96,14 +110,21 @@ private val EVERY_ASSET = listOf(
         ofOwners = true,
     ) { "(SELECT o.key FROM owners o WHERE o.id = ${ownerInEffect(it)})" },
     toadieList(
-        TOADIE_SAME_AS, ToadieReferenceKind.SAME,
+        TOADIE_SAME_AS,
         "The entities of Toadie it is said to be the same as, its table's, schema's and database's too: each is its blueprint, a space " +
             "and its identifier, as in 'resource orders-db'. Every comparison ignores case.",
-    ),
+    ) { alias, matching -> toadieReferenced(alias, ToadieReferenceKind.SAME, matching) },
     toadieList(
-        TOADIE_USED_BY, ToadieReferenceKind.USED_BY,
+        TOADIE_USED_BY,
         "The entities of Toadie that are said to use it, its table's, schema's and database's too: each is its blueprint, a space " +
             "and its identifier, as in 'service checkout'. Every comparison ignores case.",
+    ) { alias, matching -> toadieReferenced(alias, ToadieReferenceKind.USED_BY, matching) },
+    toadieList(
+        TOADIE_USERS,
+        "The entities that use, by Toadie's own relations, what it or its table, schema or database is said to be the same as: each " +
+            "is its blueprint, a space and its identifier, as in 'service checkout'. Empty while Toadie is not read. Every comparison " +
+            "ignores case.",
+        ::toadieUsed,
     ),
 )
 private val ENGINE =

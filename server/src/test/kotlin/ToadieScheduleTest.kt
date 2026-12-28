@@ -93,7 +93,7 @@ internal object ScheduledCopyDatabase {
             "revision_hold_covered = FALSE, revision = NULL, source_address_sha256 = NULL, entity_count = 0, " +
             "claimed_until = NULL, next_reading_at = 0, connection_revision = 0",
         "UPDATE toadie_connection SET base_url = NULL, browser_url = NULL, api_key_enc = NULL, enabled = FALSE, " +
-            "refresh_seconds = 300, revision = 0, updated_at = NULL, updated_by = NULL",
+            "refresh_seconds = 300, revision = 0, updated_at = NULL, updated_by = NULL, usage_relations = DEFAULT",
     )
 
     /** So that the clock of an application finds no reading due and reads nothing behind a test's back. */

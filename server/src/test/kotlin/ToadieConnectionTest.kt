@@ -50,6 +50,7 @@ import io.ktor.server.testing.testApplication
 import java.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -73,8 +74,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 private const val ELSEWHERE = "https://toadie.elsewhere.example"
+private val DEFAULT_USAGE = listOf("uses", "produces_datasets", "consumes_datasets")
 private const val READING = "/api/v1/toadie"
 private const val READ_NOW = "/api/v1/toadie/refresh"
 private const val ROW = "SELECT base_url, browser_url, api_key_enc, enabled, refresh_seconds, revision, updated_at, updated_by " +
@@ -214,7 +219,7 @@ class ToadieConnectionTest {
 
         val first = admin.connection()
         assertEquals(
-            ToadieConnectionState(null, null, false, false, false, 300, 1, true, 0, null, null),
+            ToadieConnectionState(null, null, false, false, false, 300, 1, true, 0, null, null, DEFAULT_USAGE),
             first,
         )
 
@@ -278,6 +283,7 @@ class ToadieConnectionTest {
                 assertTrue(updated.hasKeyValue("addressChanged", true))
                 assertTrue(updated.hasKeyValue("keyChanged", true))
                 assertTrue(updated.hasKeyValue("browserUrlChanged", false))
+                assertTrue(updated.hasKeyValue("usageRelationsChanged", false))
                 assertTrue(updated.keyValuePairs.any { it.key == "byUserId" })
             }
         } finally {
@@ -286,10 +292,114 @@ class ToadieConnectionTest {
     }
 
     @Test
+    fun `the relations that mean use are saved as given, and a refusal names the member and never a name`() = testApplication {
+        started()
+        val admin = administrator()
+        connections().saveForTest()
+        assertEquals(DEFAULT_USAGE, admin.connection().usageRelations)
+
+        withAuditCapture { audit ->
+            suspend fun saved(names: List<String>): ToadieConnectionState {
+                val response = admin.saveConnection(admin.connection().request(usageRelations = names))
+                assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+                return response.body()
+            }
+            // Compared exactly, so two spellings are two names, and any name may be given, in whatever order.
+            val longest = "x".repeat(100)
+            val twenty = (1..19).map { "r$it" } + longest
+            for (names in listOf(listOf("owns", "uses", "Uses"), listOf("Uses", "owns", "uses"), emptyList(), twenty)) {
+                assertEquals(names, saved(names).usageRelations)
+                assertEquals(names, admin.connection().usageRelations)
+            }
+            val changed = audit.events.filter { it.message == "toadie.connection_updated" }
+                .map { event -> event.keyValuePairs.single { it.key == "usageRelationsChanged" }.value }
+            assertEquals(listOf<Any>(true, false, true, true), changed, "another order of the same names changes nothing")
+        }
+
+        val state = admin.connection()
+        val before = row()
+        val secret = "s3cret"
+        // The form finds the field by the member's name, which every one of these starts with.
+        val spaced = "usageRelations: each name must not contain a space, a control character or an invisible character"
+        val refused = listOf(
+            (1..21).map { "$secret$it" } to "usageRelations must name at most 20 relations",
+            listOf(secret, secret) to "usageRelations must not name a relation twice",
+            listOf("") to "usageRelations: each name must not be empty",
+            listOf("$secret name") to spaced,
+            listOf("$secret\u0009") to spaced,
+            listOf("$secret\u0000") to spaced,
+            listOf("$secret\u200B") to spaced,
+            listOf(secret + "x".repeat(101 - secret.length)) to "usageRelations: each name must be at most 100 characters",
+        )
+        suspend fun HttpResponse.detail(): String {
+            val body = refusedNaming("usageRelations")
+            assertFalse(secret in body, body)
+            return Json.parseToJsonElement(body).jsonObject.getValue("detail").jsonPrimitive.content
+        }
+        for ((names, detail) in refused) {
+            assertEquals(detail, admin.saveConnection(state.request(usageRelations = names)).detail())
+        }
+        val without = """"baseUrl":"$TOADIE_TEST_ADDRESS","browserUrl":null,"enabled":true,"refreshSeconds":3600"""
+        suspend fun sent(body: String) = admin.sendRaw("put", """{$without,"revision":${state.revision}$body}""")
+        // Half a character can only be written as an escape: a client turns it into a question mark on the way.
+        assertEquals(
+            "usageRelations: each name must not contain a character that is cut in two",
+            sent(""","usageRelations":["$secret\ud800"]""").detail(),
+        )
+        // What is no list of names at all is refused as the body of any request is, before the list is judged.
+        for (body in listOf("", ""","usageRelations":null""", ""","usageRelations":["$secret",null]""")) {
+            val response = sent(body)
+            val answer = response.bodyAsText()
+            assertEquals(HttpStatusCode.BadRequest, response.status, "$body $answer")
+            assertFalse(secret in answer, answer)
+            assertContains(answer, "Request body is invalid or does not match the expected schema")
+        }
+        assertEquals(before, row(), "nothing was written")
+        assertEquals(twentyOf(state), admin.connection().usageRelations)
+    }
+
+    private fun twentyOf(state: ToadieConnectionState) = state.usageRelations.also { assertEquals(20, it.size) }
+
+    @Test
+    fun `a save of the relations alone leaves a running reading and a hold as they are`() = testApplication {
+        val held = HeldToadie()
+        started(held)
+        val admin = administrator()
+        connections().saveForTest()
+        ScheduledCopyDatabase.postponeClock()
+        fun status() = rows("SELECT reading, claimed_until, next_reading_at, problem, held_back FROM toadie_status").single()
+        suspend fun save(vararg relations: String) {
+            val response = admin.saveConnection(admin.connection().request(usageRelations = relations.toList()))
+            assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+        }
+        assertEquals(HttpStatusCode.Accepted, admin.post(READ_NOW).status)
+        val reading = withTimeout(20.seconds) { held.reading.await() }
+        val running = status()
+
+        save("owns")
+
+        assertEquals(running, status(), "the claim and its number stay")
+        assertTrue(reading.isActive, "nothing cancelled it")
+        held.gate.complete(Unit)
+        withTimeout(20.seconds) { reading.join() }
+        assertTrue(held.handedOver)
+        awaitUntil { !ScheduledCopyDatabase.claimed() }
+        assertEquals(listOf("1"), rows("SELECT entity_count FROM toadie_status"), "and what it read was published")
+
+        ScheduledCopyDatabase.sql(
+            "UPDATE toadie_status SET held_back = 'REVISION_WENT_BACK', problem = 'REVISION_WENT_BACK', " +
+                "next_reading_at = ${Long.MAX_VALUE / 2}",
+        )
+        val standing = status()
+        save("uses")
+        assertEquals(standing, status(), "what waits for a person stays, and nothing is due")
+    }
+
+    @Test
     fun `a request and a connection print neither the key nor more of the address than the host`() {
         val address = "$TOADIE_TEST_ADDRESS/secret-prefix"
         val printed = listOf(
-            ToadieConnectionRequest(address, address, "hunter2", true, 300, 1).toString(),
+            ToadieConnectionRequest(address, address, "hunter2", true, 300, 1, DEFAULT_USAGE).toString(),
             ToadieConnectionTestRequest(address, "hunter2").toString(),
             ToadieConnection(address, "hunter2").toString(),
         )

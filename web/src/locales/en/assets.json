@@ -366,8 +366,25 @@
         "baseUrl": "The server refused this address. Give a full address such as https://toadie.example.com, without a user name, ? or #, and not a link-local or cloud metadata address.",
         "browserUrl": "The server refused this address. Give a full address such as https://toadie.example.com, without a user name, ? or #.",
         "apiKey": "The server refused this key. Enter it as Toadie gave it, without spaces.",
-        "apiKeyRequired": "Enter the key: there is no stored one that can be used with this address."
-      }
+        "apiKeyRequired": "Enter the key: there is no stored one that can be used with this address.",
+        "usageRelations": "The server refused these names. Choose at most {{max}}, each one word of at most {{length}} characters."
+      },
+      "relations": "Relations that mean use",
+      "relationsHint": "An entity with one of these relations to another counts as using it. With none chosen, pages do not say who uses anything.",
+      "relationCount_one": "{{count}} link",
+      "relationCount_other": "{{count}} links",
+      "relationName": "Each name is one word, with no spaces or invisible characters, of at most {{length}} characters.",
+      "relationsTooMany": "Choose at most {{max}} relations."
+    },
+    "users": {
+      "heading": "Uses it, according to Toadie:",
+      "none": "Toadie names nobody who uses it.",
+      "open": "Open {{entity}} in Toadie",
+      "showAll_one": "Show all {{count}}",
+      "showAll_other": "Show all {{count}}",
+      "showFewer": "Show fewer",
+      "more_one": "and {{count}} more in Toadie",
+      "more_other": "and {{count}} more in Toadie"
     }
   },
   "duplicates": {

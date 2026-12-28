@@ -18,6 +18,7 @@ data class ToadieConnectionState(
     val revision: Long,
     val updatedAt: Long?,
     val updatedByName: String?,
+    val usageRelations: List<String>,
 )
 
 /** A save. [apiKey] is a secret and the address is not to be logged: [toString] shows neither. */
@@ -30,6 +31,8 @@ class ToadieConnectionRequest(
     val refreshSeconds: Int,
     /** `revision` as the form was loaded with it. */
     val revision: Long,
+    /** The relations of Toadie that mean use. */
+    val usageRelations: List<String>,
 ) {
     override fun toString(): String = "ToadieConnectionRequest(apiKey=${apiKey?.let { "***" }}, enabled=$enabled, " +
         "refreshSeconds=$refreshSeconds, revision=$revision)"

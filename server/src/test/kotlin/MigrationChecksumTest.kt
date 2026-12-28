@@ -48,6 +48,7 @@ class MigrationChecksumTest {
         "V26__add_lineage_exemption_source_index.sql" to 161347797,
         "V27__create_toadie_copy.sql" to 1203421357,
         "V28__create_toadie_connection.sql" to -1024599770,
+        "V29__add_toadie_usage_relations.sql" to -422061959,
     )
 
     @Test

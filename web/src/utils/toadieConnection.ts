@@ -3,7 +3,7 @@
 
 import { ApiError } from "../api/http";
 import type { ToadieConnection, ToadieConnectionRequest, ToadieConnectionTestRequest } from "../api/toadie";
-import { TOADIE_REFRESH_MAX_SECONDS } from "./limits";
+import { TOADIE_REFRESH_MAX_SECONDS, TOADIE_RELATION_NAME_MAX, TOADIE_USAGE_RELATIONS_MAX } from "./limits";
 
 /** What the form holds while the connection is edited. */
 export type ConnectionDraft = {
@@ -13,6 +13,8 @@ export type ConnectionDraft = {
   /** Whether Toadie is to be read; what the switch shows also asks for an address and a key (`judgeConnection`). */
   enabled: boolean;
   refreshSeconds: number | string;
+  /** The relations of Toadie that mean use. */
+  usageRelations: string[];
 };
 
 export function draftOf(stored: ToadieConnection): ConnectionDraft {
@@ -23,7 +25,23 @@ export function draftOf(stored: ToadieConnection): ConnectionDraft {
     // A first connection is meant to be read: the switch comes on once there is an address and a key.
     enabled: stored.baseUrl === null || stored.enabled,
     refreshSeconds: stored.refreshSeconds,
+    usageRelations: stored.usageRelations,
   };
+}
+
+// What the server takes for no name (`toadieName`): a space, a control character, half a character, and the characters it calls
+// invisible (`isInvisibleCodePoint`), which leave out the two joiners that some scripts and emoji need.
+const NOT_IN_A_NAME = /[\s\p{Cc}\p{Cs}\u00AD\u061C\u180E\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\uFFF9-\uFFFB\u{E0000}-\u{E007F}]/u;
+
+/** Whether the server takes this as the name of a relation. */
+export function isRelationName(name: string): boolean {
+  return name !== "" && name.length <= TOADIE_RELATION_NAME_MAX && !NOT_IN_A_NAME.test(name);
+}
+
+/** Why the server would refuse these relations, or null. */
+function relationsProblemOf(relations: string[]): "tooMany" | "name" | null {
+  if (!relations.every(isRelationName)) return "name";
+  return relations.length > TOADIE_USAGE_RELATIONS_MAX ? "tooMany" : null;
 }
 
 const USUAL_PORTS = new Map([["http", ":80"], ["https", ":443"]]);
@@ -69,6 +87,7 @@ export function judgeConnection(draft: ConnectionDraft, stored: ToadieConnection
     Number.isInteger(seconds) &&
     seconds >= stored.minRefreshSeconds &&
     seconds <= TOADIE_REFRESH_MAX_SECONDS;
+  const relationsProblem = relationsProblemOf(draft.usageRelations);
   return {
     reading,
     canRead,
@@ -79,7 +98,8 @@ export function judgeConnection(draft: ConnectionDraft, stored: ToadieConnection
     keyWithoutAddress,
     readingWithoutAddress,
     secondsValid,
-    valid: !keyMissing && !keyWithoutAddress && !readingWithoutAddress && secondsValid,
+    relationsProblem,
+    valid: !keyMissing && !keyWithoutAddress && !readingWithoutAddress && secondsValid && relationsProblem === null,
   };
 }
 
@@ -91,6 +111,7 @@ export function connectionRequest(draft: ConnectionDraft, stored: ToadieConnecti
     ...(apiKey === "" ? {} : { apiKey }),
     enabled: judgeConnection(draft, stored).reading,
     refreshSeconds: Number(draft.refreshSeconds),
+    usageRelations: draft.usageRelations,
     revision: stored.revision,
   };
 }
@@ -99,6 +120,9 @@ export function connectionTestRequest(draft: ConnectionDraft): ToadieConnectionT
   const apiKey = draft.apiKey.trim();
   return { baseUrl: draft.baseUrl.trim(), ...(apiKey === "" ? {} : { apiKey }) };
 }
+
+/** Whether two choices name the same relations; the order says nothing. */
+const sameNames = (one: string[], other: string[]) => one.length === other.length && one.every((name) => other.includes(name));
 
 /**
  * The draft on top of a newer state of the connection: a field the person changed keeps what they typed, every other takes the newer
@@ -121,17 +145,18 @@ export function rebaseConnection(
       apiKey: keyCleared ? "" : draft.apiKey,
       enabled: pick("enabled"),
       refreshSeconds: pick("refreshSeconds"),
+      usageRelations: sameNames(draft.usageRelations, before.usageRelations) ? now.usageRelations : draft.usageRelations,
     },
     keyCleared,
   };
 }
 
 /** The field a `400` is about, told by the member its `detail` starts with; nothing else of the server's words is read or shown. */
-export type RefusedField = "baseUrl" | "browserUrl" | "apiKey" | "apiKeyRequired" | "refreshSeconds";
+export type RefusedField = "baseUrl" | "browserUrl" | "apiKey" | "apiKeyRequired" | "refreshSeconds" | "usageRelations";
 
 export function refusedField(error: unknown): RefusedField | null {
   if (!(error instanceof ApiError) || error.status !== 400) return null;
   const detail = error.detail ?? "";
   if (detail.startsWith("apiKey is required")) return "apiKeyRequired";
-  return (["baseUrl", "browserUrl", "apiKey", "refreshSeconds"] as const).find((field) => detail.startsWith(field)) ?? null;
+  return (["baseUrl", "browserUrl", "apiKey", "refreshSeconds", "usageRelations"] as const).find((field) => detail.startsWith(field)) ?? null;
 }

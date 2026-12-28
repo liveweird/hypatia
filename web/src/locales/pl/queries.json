@@ -171,7 +171,8 @@
       "primaryKey": "W kluczu głównym",
       "foreignKey": "W kluczu obcym",
       "unique": "W kluczu unikalnym",
-      "indexed": "W indeksie"
+      "indexed": "W indeksie",
+      "toadieUsers": "Kto tego używa (w Toadie)"
     },
     "issue": {
       "kindRequired": "Wybierz, czego szukasz.",

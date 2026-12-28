@@ -15,6 +15,7 @@ import ch.nokillswit.infra.paging.toPage
 import ch.nokillswit.toadie.lockToadieReferencesToAdd
 import ch.nokillswit.toadie.toadieEntityToMean
 import ch.nokillswit.toadie.toadieIsRead
+import ch.nokillswit.toadie.toadieUsageRelations
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.util.AttributeKey
 import io.r2dbc.spi.IsolationLevel
@@ -39,10 +40,18 @@ private const val NO_COLUMN_REFERENCES = "A column has no references of its own:
 class ToadieReferenceService(private val database: R2dbcDatabase) {
     private val events = EventLog(database, AssetEvents)
 
+    /**
+     * A read whose statements must agree with each other: they see one snapshot, so that a publish that commits between them is
+     * seen by none of them (`.claude/docs/catalog-model.md` "References to Toadie", "Who uses it").
+     */
+    private suspend fun <T> inOneSnapshot(block: suspend () -> T): T =
+        suspendTransaction(database, transactionIsolation = IsolationLevel.REPEATABLE_READ, readOnly = true) { block() }
+
     /** What the asset says itself and what is said above it (its table, schema, database), own first; null when there is no such asset. */
-    suspend fun listFor(assetId: UInt): ToadieReferenceList? = suspendTransaction(database) {
-        if (assetRefs(listOf(assetId))[assetId] == null) return@suspendTransaction null
-        val readsToadie = toadieIsRead()
+    suspend fun listFor(assetId: UInt): ToadieReferenceList? = inOneSnapshot {
+        if (assetRefs(listOf(assetId))[assetId] == null) return@inOneSnapshot null
+        val usageRelations = toadieUsageRelations()
+        val readsToadie = usageRelations != null
         val rows = SqlText(
             """WITH p AS (SELECT id, database_id, schema_id, table_id FROM assets WHERE id = """,
         ).bind(assetId).sql(
@@ -58,7 +67,7 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
                  LEFT JOIN users u ON u.id = x.created_by""",
         ).rows { it.toReference(assetId) }
         ToadieReferenceList(
-            rows.sortedWith(compareBy({ it.inherited }, { -it.asset.kind.ordinal }, { it.createdAt }, { it.id })),
+            rows.withUsers(usageRelations).sortedWith(compareBy({ it.inherited }, { -it.asset.kind.ordinal }, { it.createdAt }, { it.id })),
         )
     }
 
@@ -68,7 +77,7 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
      * ([referencesNamed]). The assets are read for the whole page at once ([assets]), so they carry what the asset list shows; an
      * asset that left the catalog meanwhile is skipped.
      */
-    suspend fun matching(blueprint: String, identifier: String, paging: PageRequest): ToadieMatchPage = suspendTransaction(database) {
+    suspend fun matching(blueprint: String, identifier: String, paging: PageRequest): ToadieMatchPage = inOneSnapshot {
         val entity = entityState(blueprint, identifier, toadieIsRead())
         fun linked(query: SqlText) = query.sql(" WHERE x.id = ANY(ARRAY(").add(referencesNamed(blueprint, identifier)).sql("))")
         val counted = SqlText(
@@ -76,7 +85,7 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
                 "AND ${inSoundDatabase("a")}",
         )
         val total = linked(counted).long()
-        if (total == 0L) return@suspendTransaction matchPage(paging.toPage(emptyList(), 0), entity)
+        if (total == 0L) return@inOneSnapshot matchPage(paging.toPage(emptyList(), 0), entity)
         val rows = linked(
             SqlText(
                 """SELECT x.id, x.kind, x.note, x.created_at, u.name AS created_by_name, a.id AS asset_id
@@ -101,8 +110,9 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
     }
 
     /** One reference as the asset it is said on sees it; null when there is none. */
-    suspend fun read(id: UInt): ToadieReferenceResponse? = suspendTransaction(database) {
-        val readsToadie = toadieIsRead()
+    suspend fun read(id: UInt): ToadieReferenceResponse? = inOneSnapshot {
+        val usageRelations = toadieUsageRelations()
+        val readsToadie = usageRelations != null
         SqlText(
             """SELECT ${selectReference(readsToadie)}, a.id, a.kind, a.name, a.state, a.database_id, a.schema_id, a.table_id,
                       d.name AS database_name, s.name AS schema_name, t.name AS table_name
@@ -111,7 +121,7 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
                  JOIN databases d ON d.id = a.database_id AND ${soundDatabase("d")}
                  LEFT JOIN assets s ON s.id = a.schema_id LEFT JOIN assets t ON t.id = a.table_id
                  LEFT JOIN users u ON u.id = x.created_by WHERE x.id = """,
-        ).bind(id).rows { it.toReference(null) }.singleOrNull()
+        ).bind(id).rows { it.toReference(null) }.withUsers(usageRelations).singleOrNull()
     }
 
     /**
@@ -219,10 +229,31 @@ private fun selectReference(readsToadie: Boolean) =
 private fun eventParams(kind: ToadieReferenceKind, blueprint: String, identifier: String) =
     mapOf("kind" to kind.name, "blueprint" to blueprint, "identifier" to identifier)
 
+/** A reference as its row has it, without its users yet, and Toadie's id of the entity it means where there is one. */
+private class ReadReference(val reference: ToadieReferenceResponse, val entity: UInt?) {
+    /** The entity whose users the reference says: a `SAME` one's, which is in Toadie. A `USED_BY` one says who uses the asset itself. */
+    val used: UInt?
+        get() = entity?.takeIf { reference.kind == ToadieReferenceKind.SAME && reference.toadieState == ToadieState.CURRENT }
+}
+
+/**
+ * The references with who uses their entities, in one statement for all of them. Nothing is known, so no total is said, where
+ * [usageRelations] names none (also where Toadie is not read) and where the reference has no users to say.
+ */
+private suspend fun List<ReadReference>.withUsers(usageRelations: List<String>?): List<ToadieReferenceResponse> {
+    if (usageRelations.isNullOrEmpty()) return map { it.reference }
+    val users = toadieUsersOf(mapNotNull { it.used }.toSet(), usageRelations)
+    return map { read ->
+        val used = read.used ?: return@map read.reference
+        val found = users[used]
+        read.reference.copy(usedBy = found?.first.orEmpty(), usedByTotal = found?.total ?: 0)
+    }
+}
+
 /** The reference of a row of [selectReference] with the holder's columns; [askedId] is the asset it was read for, null for none. */
-private fun Row.toReference(askedId: UInt?): ToadieReferenceResponse {
+private fun Row.toReference(askedId: UInt?): ReadReference {
     val holder = toAssetRef()
-    return ToadieReferenceResponse(
+    val reference = ToadieReferenceResponse(
         id = id("reference_id"),
         kind = ToadieReferenceKind.valueOf(text("reference_kind")),
         blueprint = text("blueprint"),
@@ -235,5 +266,8 @@ private fun Row.toReference(askedId: UInt?): ToadieReferenceResponse {
         title = textOrNull("title"),
         toadieState = ToadieState.valueOf(text("toadie_state")),
         goneSince = longOrNull("gone_since"),
+        usedBy = emptyList(),
+        usedByTotal = null,
     )
+    return ReadReference(reference, longOrNull("entity_id")?.toUInt())
 }

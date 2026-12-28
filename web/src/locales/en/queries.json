@@ -171,7 +171,8 @@
       "primaryKey": "In the primary key",
       "foreignKey": "In a foreign key",
       "unique": "In a unique key",
-      "indexed": "In an index"
+      "indexed": "In an index",
+      "toadieUsers": "Who uses it (in Toadie)"
     },
     "issue": {
       "kindRequired": "Pick what to look for.",

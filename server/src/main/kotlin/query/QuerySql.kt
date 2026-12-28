@@ -9,7 +9,6 @@ import ch.nokillswit.catalog.classified
 import ch.nokillswit.catalog.inSoundDatabase
 import ch.nokillswit.catalog.linkEndsSound
 import ch.nokillswit.catalog.ownClassified
-import ch.nokillswit.catalog.toadieReferenced
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.joined
 import kotlinx.serialization.json.JsonArray
@@ -241,14 +240,14 @@ private fun BoundBlock.membership(expr: Expr.In): SqlText {
 }
 
 /**
- * Whether [matching] is true of any item of [list]: given the item's text and whether the list ignores case (the references to
- * Toadie do, as the catalog's own comparison of them does: `LOWER` in PostgreSQL), which [matching] has to honour.
+ * Whether [matching] is true of any item of [list]: given the item's text and whether the list ignores case (the lists of Toadie do,
+ * as the catalog's own comparison of a reference does: `LOWER` in PostgreSQL), which [matching] has to honour.
  */
 private fun BoundBlock.anyItem(list: Operand.Property, matching: (item: SqlText, folded: Boolean) -> SqlText): SqlText {
     val (alias, property) = propertyOf(list)
     fun ofKey() = matching(SqlText("c.key"), false)
     return when {
-        property.toadie != null -> toadieReferenced(alias, property.toadie) { matching(it, true) }
+        property.toadie != null -> property.toadie.on(alias) { matching(it, true) }
         property.items != null ->
             SqlText("EXISTS (SELECT 1 FROM ${property.items(alias)} WHERE ").add(matching(SqlText("v.item"), false)).sql(")")
         property.name == OWN_CLASSIFICATIONS -> SqlText("$alias.id IN (").add(ownClassified(::ofKey)).sql(")")
@@ -262,7 +261,7 @@ private fun BoundBlock.nullCondition(expr: Expr.IsNull): SqlText {
     val (alias, property) = propertyOf(operand)
     if (property.type == PropertyType.LIST) {
         // Whether there is a reference at all asks nothing of its names, so one whose name another entity took counts too.
-        val any = property.toadie?.let { toadieReferenced(alias, it) } ?: anyItem(operand) { _, _ -> SqlText("TRUE") }
+        val any = property.toadie?.on(alias, null) ?: anyItem(operand) { _, _ -> SqlText("TRUE") }
         return if (expr.negated) any else SqlText("NOT (").add(any).sql(")")
     }
     return operand(operand).sql(if (expr.negated) " IS NOT NULL" else " IS NULL")
@@ -278,8 +277,8 @@ private fun BoundBlock.stringCondition(expr: Expr.StringOp, reach: Reach): SqlTe
 
 /**
  * A text operator over the items of [list]. Two of the lists are looked through beyond the rows the query asks about, so that a reach
- * that hides databases has to be heeded inside: every reference to Toadie is read, whosever it is, and a classification's key once for
- * every asset that carries it.
+ * that hides databases has to be heeded inside: every reference to Toadie is read, whosever it is (for its users too), and a
+ * classification's key once for every asset that carries it.
  */
 private fun BoundBlock.anyItemText(list: Operand.Property, expr: Expr.StringOp, reach: Reach): SqlText {
     val property = propertyOf(list).second

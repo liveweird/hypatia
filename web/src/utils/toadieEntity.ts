@@ -14,6 +14,11 @@ export function toadieTitle({ title, identifier }: Pick<NamedEntity, "title" | "
   return text === "" || text.toLowerCase() === identifier.toLowerCase() ? null : title;
 }
 
+/** A team by its title, or by its identifier where it has no title or one that nothing of can be seen. */
+export function toadieTeamName({ identifier, title }: { identifier: string; title: string | null }): string {
+  return title === null || spoken(title) === "" ? identifier : title;
+}
+
 /** The two values that address an entity, as they read together. */
 export function toadieKeys({ blueprint, identifier }: Pick<NamedEntity, "blueprint" | "identifier">): string {
   return `${blueprint} / ${identifier}`;

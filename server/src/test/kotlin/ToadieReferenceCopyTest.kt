@@ -56,8 +56,8 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 private const val SEARCH_PATH = "/api/v1/toadie/entities"
 
-/** A Toadie held in memory, whose every change is a new revision. */
-private class ChangingToadie : ToadieSource {
+/** A Toadie held in memory, which says what a test tells it to, one revision later each time. */
+internal class ChangingToadie : ToadieSource {
     private var revision = 0L
     private var entities = emptyList<ToadieEntity>()
 

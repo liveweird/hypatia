@@ -2,6 +2,7 @@ package ch.nokillswit.toadie
 
 import ch.nokillswit.catalog.MAX_TOADIE_BLUEPRINT_LENGTH
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.int
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.catalog.searchText
@@ -25,6 +26,19 @@ data class ToadieEntityMatch(val blueprint: String, val identifier: String, val 
  */
 @Serializable
 data class ToadieEntitySearch(val copyRead: Boolean, val items: List<ToadieEntityMatch>, val truncated: Boolean)
+
+/** How many relation names are offered at once. */
+private const val MAX_TOADIE_RELATION_NAMES = 200
+
+/** A relation name of the copy, and how many relations have it. */
+@Serializable
+data class ToadieRelationCount(val relation: String, val count: Int)
+
+@Serializable
+data class ToadieRelationList(val items: List<ToadieRelationCount>)
+
+/** Whether the entity at the [end] of the relation `r` is gone. */
+private fun gone(end: String) = "EXISTS (SELECT 1 FROM toadie_entities e WHERE e.id = r.$end AND e.gone_since IS NOT NULL)"
 
 /** What a search asks: [text] and [blueprint] null where the request leaves them out or blank. */
 internal class ToadieSearchRequest(val text: String?, val blueprint: String?)
@@ -71,6 +85,18 @@ internal class ToadieSearch(private val database: R2dbcDatabase) {
             .bind((MAX_TOADIE_SEARCH_RESULTS + 1).toLong())
             .rows { ToadieEntityMatch(it.text("blueprint"), it.text("identifier"), it.textOrNull("title")) }
         ToadieEntitySearch(true, found.take(MAX_TOADIE_SEARCH_RESULTS), found.size > MAX_TOADIE_SEARCH_RESULTS)
+    }
+
+    /**
+     * The relation names of the copy, the most frequent first and then by name, for choosing those that mean use. Relations of
+     * entities that are gone are left out. Read from the copy whether or not Toadie is read just now.
+     */
+    suspend fun relations(): ToadieRelationList = suspendTransaction(database) {
+        val names = SqlText(
+            "SELECT r.relation, count(*) AS uses FROM toadie_relations r WHERE NOT ${gone("from_id")} AND NOT ${gone("to_id")} " +
+                "GROUP BY r.relation ORDER BY uses DESC, r.relation LIMIT ",
+        ).bind(MAX_TOADIE_RELATION_NAMES.toLong()).rows { ToadieRelationCount(it.text("relation"), it.int("uses")) }
+        ToadieRelationList(names)
     }
 
     /** 0 the text itself, 1 starts with it, 2 holds it (title or identifier); 3 only the blueprint matched. */

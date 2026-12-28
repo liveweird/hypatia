@@ -41,9 +41,12 @@ class SqlText(text: String = "") {
     fun bindAnyId(ids: Collection<UInt>): SqlText = sql("ANY(").bind(ID_ARRAY, ids.map { it.toLong() }).sql(")")
 
     /** `ANY(...)` over strings: one parameter whatever their number. */
-    fun bindAnyText(values: Collection<String>): SqlText =
-        sql("ANY(ARRAY(SELECT jsonb_array_elements_text(CAST(").bind(JsonArray(values.map(::JsonPrimitive)).toString())
-            .sql(" AS jsonb))))")
+    fun bindAnyText(values: Collection<String>): SqlText = sql("ANY(").bindTextArray(values).sql(")")
+
+    /** A `text[]` of the strings, in their order: one parameter whatever their number. */
+    fun bindTextArray(values: Collection<String>): SqlText =
+        sql("ARRAY(SELECT jsonb_array_elements_text(CAST(").bind(JsonArray(values.map(::JsonPrimitive)).toString())
+            .sql(" AS jsonb)))")
 
     /** Case- and diacritics-insensitive substring match of [expression], the raw-SQL form of [containsNormalized] (a scan). */
     fun containsNormalized(expression: String, value: String): SqlText =
@@ -122,6 +125,9 @@ fun Row.idOrNull(name: String): UInt? = longOrNull(name)?.toUInt()
 fun Row.text(name: String): String = checkNotNull(textOrNull(name)) { "$name is NULL" }
 
 fun Row.textOrNull(name: String): String? = get(name, String::class.java)
+
+/** A `text[]` column, or an aggregate of texts, without NULL elements. */
+fun Row.textList(name: String): List<String> = checkNotNull(get(name, Array<String>::class.java)) { "$name is NULL" }.toList()
 
 fun Row.bool(name: String): Boolean = checkNotNull(boolOrNull(name)) { "$name is NULL" }
 

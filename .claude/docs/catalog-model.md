@@ -723,17 +723,40 @@ entity ("A reference follows its entity" below); the row and the history keep th
   then its start, then the rest, at most 20 with `truncated`; `copyRead` false where there is nothing to search. Every blueprint the copy
   has, teams (`_team`) included: a team that uses a table is something a person says, and typing one was always possible. No tool offers
   it to a key.
-- **Code:** `catalog/ToadieReferences.kt` (the contract's shapes and validation), `ToadieReferenceService.kt`, `ToadieReferenceRoutes.kt`, `ToadieReferenceCopy.kt`; `toadie/ToadieRoutes.kt` and `ToadieSearch.kt` for `/api/v1/toadie`.
+- **Who uses it, according to Toadie** (`catalog/ToadieUsage.kt`, the one home of the rule). An entity U **uses** an entity E when the
+  copy has a relation from U to E whose name is one of the connection's `usageRelations`, U is still in Toadie and U is not E. The names
+  are compared exactly; an administrator chooses them (0 to 20, `uses`, `produces_datasets` and `consumes_datasets` to begin with), any
+  name may be typed, `GET /api/v1/toadie/relations` offers those of the copy with their counts, and a change counts at once, without a
+  new reading. It is **worked out when it is read** and never stored on an asset: no history line, no revision, no lock. Only `SAME`
+  references have users, and there is no second hop (a service that uses a dataset stored in the resource is not a user of the resource).
+  A failed or held reading changes nothing here: the last good copy counts.
+  - **Beside a reference** (`usedBy`, `usedByTotal` of every `ToadieReferenceResponse`): one line for each user, with all its chosen
+    relation names, its title and its teams; at most 50 lines, by title (else identifier) and then id, at most 10 teams each. A team is
+    an identifier; its title is that of the `_team` entity of that exact identifier, where Toadie still has one. `usedByTotal` is `0`
+    when Toadie names nobody and **null when nothing is known**: a `USED_BY` reference (the person said who uses the asset itself), a
+    state other than `CURRENT` (so also where Toadie is not read), or no relation chosen. One statement serves all references of an answer.
+    It is not the only statement of the answer, so a read of references (and of the assets found by a reference) sees **one
+    snapshot** (`REPEATABLE READ`, read only): a publish that committed between two of its statements would otherwise say `0` users
+    of an entity it has just marked gone, or, after a Toadie that went back was accepted, the users of another entity under that id.
+  - **In the query language**, the list `toadieUsers` ([query-language.md](query-language.md)): the users of what the `SAME` references in
+    effect mean, by the reference's id alone, so a reference that has none yet (never found, which the card may already show as
+    `CURRENT` by its names until the next reading) adds nothing. Empty where Toadie is not read.
+  - **Cost**, measured with 10,000 entities, 100,000 relations and 5,000 references over 600,000 assets: the references of a table with 52
+    of them and 2,539 user lines in 34 ms; `'...' IN x.toadieUsers` over databases 50 ms, tables 69 ms, columns 280 ms (23,000 found),
+    and `CONTAINS` over columns 360 ms (61,000 found). What grows is mostly the answer (a query of all 570,000 columns takes 1.6 s without
+    any condition). A key whose reach hides databases pays for judging each reference: 510 ms for that `CONTAINS` with half of 30 seen.
+- **Code:** `catalog/ToadieReferences.kt` (the contract's shapes and validation), `ToadieReferenceService.kt`, `ToadieReferenceRoutes.kt`, `ToadieReferenceCopy.kt`, `ToadieUsage.kt`; `toadie/ToadieRoutes.kt` and `ToadieSearch.kt` for `/api/v1/toadie`.
 - **In effect, and finding by them.** What the card shows is what a reference to Toadie is **in effect** for an asset: its own and those of its
   table, schema and database (they add up; nothing below counts, and a column has none of its own). The list and the graph filter by it with
   `toadieReference` (`ANY`, `SAME`, `USED_BY`, or `NONE`: nothing in effect, own or above; in the SPA the "Linked to Toadie" select of the filter panel, drawn where Toadie has an address and wherever the filter is in force, `.claude/docs/web/filters-in-the-address.md`), and the query language reads it as the two lists
   `toadieSameAs` and `toadieUsedBy` of a database, schema, table and column (each item `blueprint`, one space, `identifier`: neither can
   hold a space, and an identifier can hold a slash, so a text joined by anything else would be ambiguous; both compare without case, as
-  everything else about a reference does). One definition in SQL, `toadieReferenced` (`catalog/ToadieReferenceConditions.kt`), in the
+  everything else about a reference does), and `toadieUsers` for those who use what is the same ("Who uses it" above). One definition
+  in SQL, `toadieReferenced` and `toadieUsed` (`catalog/ToadieReferenceConditions.kt`), in the
   hashed form of `classified`: the ids that carry a reference are fetched once and the assets are tested against them (measured with
   200,000 columns and 4,800 references: the page and the count of every value, also `NONE`, in 15 to 130 ms, the graph in 10 to 30 ms, no new
   index; a text comparison joins the entity of each reference for its current names). A reference stays on an asset that left its database, so a REMOVED table is found by its own and its schema's. Agents see nothing
-  of a reference or of Toadie's titles in a tool's answer and no key can write one (the route is a person's); they may use the two lists in `run_query`, which
+  of a reference or of Toadie's titles in a tool's answer and no key can write one (the route is a person's); they may use the three lists in `run_query`, which
   returns assets and never the references themselves.
 
 ## A damaged row

@@ -159,6 +159,7 @@ export function toadieConnection(overrides: Partial<ToadieConnection> = {}): Toa
     revision: 4,
     updatedAt: 1_700_000_000_000,
     updatedByName: "Alice Admin",
+    usageRelations: ["uses", "produces_datasets", "consumes_datasets"],
     ...overrides,
   };
 }
@@ -178,6 +179,8 @@ export function toadieReference(overrides: Partial<ToadieReference> = {}): Toadi
     title: null,
     toadieState: "NOT_READ",
     goneSince: null,
+    usedBy: [],
+    usedByTotal: null,
     ...overrides,
   };
 }

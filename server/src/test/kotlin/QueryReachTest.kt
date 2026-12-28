@@ -85,6 +85,17 @@ class QueryReachTest {
                 "$a.database_id IN (SELECT r.database_id FROM assets r WHERE r.kind = 'DATABASE' AND r.id IN ($carriers)), FALSE)"
         }
 
+        private fun users(a: String): String {
+            val item = "u.blueprint || ' ' || u.identifier ~* ?"
+            val match = if (limited) "CASE WHEN ${seenAsset("x.asset_id")} THEN $item END" else item
+            val carriers = "SELECT x.asset_id FROM toadie_connection c JOIN toadie_relations r ON r.relation = ANY(c.usage_relations) " +
+                "JOIN toadie_entities u ON u.id = r.from_id AND u.gone_since IS NULL AND r.from_id <> r.to_id " +
+                "JOIN asset_toadie_references x ON x.toadie_id = r.to_id AND x.kind = 'SAME' " +
+                "WHERE c.id = 1 AND c.enabled AND ($match)"
+            return "COALESCE($a.id IN ($carriers) OR $a.table_id IN ($carriers) OR $a.schema_id IN ($carriers) OR " +
+                "$a.database_id IN (SELECT r.database_id FROM assets r WHERE r.kind = 'DATABASE' AND r.id IN ($carriers)), FALSE)"
+        }
+
         private fun values(predicate: String) =
             "EXISTS (SELECT 1 FROM jsonb_array_elements_text(CAST(n0.allowed_values AS jsonb)) AS v(item) WHERE $predicate)"
 
@@ -136,6 +147,9 @@ class QueryReachTest {
 
             "SELECT DISTINCT r.id FROM assets n0, LATERAL (VALUES (n0.id)) r(id) WHERE ${node("n0", "COLUMN")} AND " +
                 "((${guarded(values("v.item = ?"), seen("n0"))}) AND (${guarded(values("TRUE"), seen("n0"))}))",
+
+            "SELECT DISTINCT r.id FROM assets n0, LATERAL (VALUES (n0.id)) r(id) WHERE ${node("n0", "TABLE")} AND " +
+                "(${guarded(users("n0"), seen("n0"))})",
         )
     }
 
@@ -160,7 +174,7 @@ class QueryReachTest {
     fun `who carries a classification or a reference is read once for a query, never again for each row`() {
         val reach = Reach.of(seesAll = false, changesAll = true, listed = mapOf(1u to false))
         val row = Regex("""\b[ne]\d+\.""")
-        for (list in listOf("classifications", "ownClassifications", "toadieSameAs", "toadieUsedBy")) {
+        for (list in listOf("classifications", "ownClassifications", "toadieSameAs", "toadieUsedBy", "toadieUsers")) {
             // Against a property they would be read, hidden carriers too, once a row, and the time would tell how many there are.
             for (comparison in listOf("c.name IN c.$list", "c.$list CONTAINS c.name", "c.$list STARTS WITH c.name")) {
                 val binder = QueryBinder(emptyList(), emptyList())
@@ -414,6 +428,7 @@ class QueryReachTest {
             "MATCH (c:Column) WHERE c.classifications =~ 'g.*' OR 'x' IN c.ownClassifications RETURN c",
             "MATCH (t:Table) WHERE t.toadieUsedBy =~ 's.*' RETURN t",
             "MATCH (c:Column) WHERE 'a' IN c.allowedValues AND c.allowedValues IS NOT NULL RETURN c",
+            "MATCH (t:Table) WHERE t.toadieUsers =~ 's.*' RETURN t",
         )
     }
 }

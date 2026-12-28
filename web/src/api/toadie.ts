@@ -9,6 +9,8 @@ type Schemas = components["schemas"];
 export type ToadieReference = Schemas["ToadieReferenceResponse"];
 export type ToadieReferenceKind = Schemas["ToadieReferenceKind"];
 export type ToadieReferenceRequest = Schemas["ToadieReferenceRequest"];
+export type ToadieUser = Schemas["ToadieUser"];
+export type ToadieRelationList = Schemas["ToadieRelationList"];
 
 export type ToadieMatch = Schemas["ToadieMatch"];
 export type ToadieMatchPage = Schemas["ToadieMatchPage"];
@@ -30,6 +32,9 @@ export const TOADIE_KEY = ["toadie"] as const;
 
 /** The connection, which only an administrator is told. It never holds the key. Not under `TOADIE_KEY`, as below. */
 export const TOADIE_CONNECTION_KEY = ["toadieConnection"] as const;
+
+/** The names of the relations in the copy, for the form of the connection. */
+export const TOADIE_RELATIONS_KEY = ["toadieRelations"] as const;
 
 /** The problem types of a `409` about reading Toadie (`documentation.yaml`). */
 export const TOADIE_NOT_ENABLED = "urn:hypatia:toadie-not-enabled";
@@ -86,6 +91,11 @@ export function getToadieConnection(): Promise<ToadieConnection> {
 /** ADMIN: saves the connection, on the `revision` that was read. */
 export function saveToadieConnection(body: ToadieConnectionRequest): Promise<ToadieConnection> {
   return jsonRequest("/api/v1/toadie/connection", { method: "PUT", body: JSON.stringify(body) });
+}
+
+/** ADMIN: the names of the relations that the copy holds, the most frequent first, at most 200. Empty where nothing was read. */
+export function listToadieRelations(): Promise<ToadieRelationList> {
+  return jsonRequest("/api/v1/toadie/relations");
 }
 
 /** ADMIN: asks the Toadie at an address once, and saves nothing. */

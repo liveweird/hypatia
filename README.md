@@ -130,7 +130,9 @@ restart. Two things can be set there, together or each alone:
   https; a path prefix is fine; no user name, query or fragment). Where it is set, an asset page has a Toadie card: "this database,
   schema or table is the same as, or is used by, that entity of Toadie", each a link that opens the entity there. Hypatia only draws
   the link and never fetches that address. Without it the references are kept and served, and the page shows no card.
-- **Reading Toadie**: Hypatia keeps its own copy of the names, teams and relations of its entities. It is off until connected.
+- **Reading Toadie**: Hypatia keeps its own copy of the names, teams and relations of its entities. It is off until connected. From
+  that copy the card also says who uses what an asset is the same as, with their teams; **Relations that mean use**, in the same form,
+  says which relations of Toadie count (`uses`, `produces_datasets` and `consumes_datasets` at first), and a change counts at once.
 
 To connect:
 

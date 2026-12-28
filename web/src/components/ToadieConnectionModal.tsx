@@ -32,6 +32,7 @@ import {
 } from "../utils/toadieConnection";
 import { TOADIE_PROBLEM_LABELS } from "../utils/toadieProblems";
 import { showSuccessToast } from "../utils/toast";
+import ToadieRelationsField from "./ToadieRelationsField";
 
 /**
  * The dialog that sets the connection to Toadie. Kept mounted and toggled by `opened` (`useModalTarget`, whose `opening` starts the
@@ -209,6 +210,12 @@ function ConnectionForm({
           }
         />
         <ReadSwitch judged={judged} onChange={(enabled) => update({ enabled })} />
+        <ToadieRelationsField
+          value={draft.usageRelations}
+          problem={judged.relationsProblem}
+          refused={refused === "usageRelations"}
+          onChange={(usageRelations) => update({ usageRelations })}
+        />
         <TestOutcome result={test.data} />
         {test.isError && !refusedField(test.error) && (
           <Alert color="red" variant="light" title={t("assets.toadie.connection.testError")}>
@@ -397,6 +404,7 @@ function Reloaded({ stored, keyCleared }: { stored: ToadieConnection; keyCleared
     ["assets.toadie.connection.browser", stored.browserUrl ?? none],
     ["assets.toadie.connection.refresh", String(stored.refreshSeconds)],
     ["assets.toadie.connection.read", t(stored.enabled ? "assets.toadie.connection.on" : "assets.toadie.connection.offValue")],
+    ["assets.toadie.connection.relations", stored.usageRelations.join(", ") || none],
   ];
   return (
     <Alert color="gray" variant="light" title={t("assets.toadie.connection.reloadedTitle")}>

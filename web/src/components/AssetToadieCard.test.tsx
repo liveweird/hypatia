@@ -30,6 +30,22 @@ const bodyOf = (fetchMock: ReturnType<typeof setup>, method: string, path: strin
 };
 
 describe("The Toadie card", () => {
+  test("says who uses what a \"same as\" means, its own or said above, and nothing for a \"used by\"", async () => {
+    const service = { blueprint: "service", identifier: "checkout", title: "Checkout service", teams: [], relations: ["uses"] };
+    setup({
+      references: [
+        toadieReference({ id: 1, identifier: "own", toadieState: "CURRENT", usedByTotal: 1, usedBy: [service] }),
+        toadieReference({ id: 2, identifier: "above", inherited: true, toadieState: "CURRENT", usedByTotal: 0 }),
+        toadieReference({ id: 3, identifier: "other", kind: "USED_BY", toadieState: "CURRENT" }),
+      ],
+    });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    expect(await screen.findByRole("list", { name: "Uses it, according to Toadie:" })).toHaveTextContent("Checkout service (uses)");
+    expect(screen.getAllByRole("list")).toHaveLength(1);
+    expect(screen.getByText("Toadie names nobody who uses it.")).toBeInTheDocument();
+    expect(screen.getAllByText(/who uses it|Uses it/)).toHaveLength(2);
+  });
+
   test("is not drawn, and asks for no reference, where no address of Toadie is set", async () => {
     const fetchMock = setup({ address: null });
     renderWithProviders(<AssetToadieCard asset={asset()} />);

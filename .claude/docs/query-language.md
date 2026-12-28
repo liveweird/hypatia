@@ -34,7 +34,7 @@ comparison = operand (= <> < <= > >= =~ CONTAINS "STARTS WITH" "ENDS WITH" IN) o
   editor's completion and the query builder (up to 500, as the owners are); `describe_query_language` leaves them out.
 - `classifications` holds the effective keys, `ownClassifications` the asset's own, `allowedValues` what an enumeration
   allows (of a long one, only the part that is kept). On a list, `'x' IN list` asks for one, a text operator
-  asks whether any item fits, and `IS NULL` whether it is empty. **Both lists of classifications, like the two of Toadie below, are
+  asks whether any item fits, and `IS NULL` whether it is empty. **Both lists of classifications, like the three of Toadie below, are
   compared with a text written out in quotes only**, never with another property (`c.name IN c.classifications` and
   `c.classifications CONTAINS c.name` are a `TYPE_MISMATCH`): their carriers are looked up once for a query, and against a property
   they would be looked up again for every row (`checkWrittenOut`).
@@ -43,14 +43,18 @@ comparison = operand (= <> < <= > >= =~ CONTAINS "STARTS WITH" "ENDS WITH" IN) o
   each reference goes by, and leaves out a reference to a gone entity whose name another has taken ("A reference follows its entity"
   there). An item is `blueprint`, one space and
   `identifier`, as in `'service checkout' IN t.toadieUsedBy`: an entity is two values, an identifier may hold a slash, and neither value can
-  hold a space, so no other joining text is unambiguous. **Every comparison of these two lists ignores case**, as the catalog compares a
+  hold a space, so no other joining text is unambiguous. **Every comparison of the lists of Toadie, `toadieUsers` below included, ignores case**, as the catalog compares a
   reference, but by two folds: `IN`, `CONTAINS`, `STARTS WITH` and `ENDS WITH` through `LOWER` in PostgreSQL on both sides (never a fold in
   Kotlin), and `=~` (which needs no `(?i)`) through the regular expression engine's own, the operator `~*`. They differ for a few letters
   (a capital `İ`, a final `ς`), so a pattern may match what `IN` does not and the other way round. As the classifications, they are
   compared with a written-out text only (besides, an item is `blueprint identifier`, so no property could equal or contain it). The rest
   behaves as the lists of classifications too: `IS NULL` is empty, a text operator asks whether any item fits, and the items are open
   (no `UNKNOWN_VALUE`). An agent may use them in `run_query`; the answer is assets, never the references.
-- Text comparison is exact (except on the two lists above). `=~` matches the whole text with a PostgreSQL regular expression; a leading `(?i)` ignores case.
+- `toadieUsers` holds the entities that use, by Toadie's own relations, what the `SAME` references in effect mean
+  ([catalog-model.md](catalog-model.md) "References to Toadie", "Who uses it"), empty while Toadie is not read. Its items and comparisons
+  are those of the two lists above. `MATCH (d:Database) WHERE 'service checkout' IN d.toadieUsers RETURN d` asks which databases the
+  checkout service uses. `toadieUsedBy` is what a person said here; `toadieUsers` is what Toadie says.
+- Text comparison is exact (except on the three lists of Toadie above). `=~` matches the whole text with a PostgreSQL regular expression; a leading `(?i)` ignores case.
 - **Table-level links**: between two tables, `REFERENCES`, `DERIVED_FROM` and `DUPLICATES` mean the table's own link or any of its
   columns'. With a table at one end and a column at the other, the table stands for its own columns: `(t:Table)-[:REFERENCES]->(c:Column)`
   finds the tables with a foreign key to `c`.
@@ -90,7 +94,8 @@ have the same text as without any of this):
   the key sees, inside a `CASE` (`askedOfSeen`). PostgreSQL would otherwise ask a condition that it takes for cheap before it looked at
   the row's database, and the planner would try a pattern on its statistics of the column: the time of a regular expression that
   backtracks would tell what a hidden name holds, and the cast of a damaged list of values would fail the query. The same is done where
-  a list is looked through beyond the rows asked about: each reference to Toadie says itself whether it is of a seen asset, and a pattern
+  a list is looked through beyond the rows asked about: each reference to Toadie says itself whether it is of a seen asset (also the one
+  through which `toadieUsers` is reached), and a pattern
   over classification keys is matched once a key in the registry alone, not once for every asset that carries it.
 - `=`, `<>`, ranges, `IN` and `IS NULL` of a plain value stay bare, so that indexes and hash joins still serve them: they cannot fail
   and take next to the same time whatever a row holds.

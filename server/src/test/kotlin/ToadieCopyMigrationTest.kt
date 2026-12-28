@@ -14,7 +14,8 @@ import org.flywaydb.core.Flyway
 /**
  * V27 on a database whose assets already have references to Toadie, in a database of its own: every reference stays as it was, with no
  * `toadie_id`, and the tables of the copy refuse what the copy may not hold. V28 on a copy that has a state: it stays, and the one
- * row of the connection refuses what may not be stored. `MigrationChecksumTest` pins the files; this pins what they do to data.
+ * row of the connection refuses what may not be stored. V29 on a connection that was set: it stays as it was and takes the relations
+ * that mean use. `MigrationChecksumTest` pins the files; this pins what they do to data.
  */
 class ToadieCopyMigrationTest {
     private fun Connection.rows(sql: String): List<List<String?>> = createStatement().use { statement ->
@@ -51,6 +52,45 @@ class ToadieCopyMigrationTest {
         assertEquals(before, db.rows(status))
         assertEquals(listOf(listOf<String?>("0")), db.rows("SELECT connection_revision FROM toadie_status"))
         db.createStatement().use { statement -> checkConnection(db, statement) }
+    }
+
+    @Test
+    fun `V29 keeps a set connection, gives it Toadie's relations of use and bounds them`() = onADatabaseOfItsOwn { db, url ->
+        migrateTo(url, "28")
+        db.createStatement().use { statement ->
+            statement.execute(
+                "UPDATE toadie_connection SET base_url = 'https://toadie.example', browser_url = 'https://links.example', " +
+                    "api_key_enc = 'sealed', enabled = TRUE, refresh_seconds = 60, revision = 4, updated_at = 5",
+            )
+        }
+        val row = "SELECT id, base_url, browser_url, api_key_enc, enabled, refresh_seconds, revision, updated_at, updated_by " +
+            "FROM toadie_connection"
+        val before = db.rows(row)
+
+        migrateTo(url, "29")
+
+        assertEquals(before, db.rows(row))
+        val usage = "SELECT usage_relations FROM toadie_connection"
+        assertEquals(listOf(listOf<String?>("{uses,produces_datasets,consumes_datasets}")), db.rows(usage))
+        db.createStatement().use { statement -> checkUsageRelations(db, statement) }
+    }
+
+    private fun checkUsageRelations(db: Connection, statement: Statement) {
+        fun set(values: String) = "UPDATE toadie_connection SET usage_relations = $values"
+        fun names(count: Int) = "ARRAY(SELECT 'r' || i FROM generate_series(1, $count) i)"
+        val bounds = "ck_toadie_connection_usage_relations"
+
+        statement.execute(set("'{}'"))
+        statement.execute(set(names(20)))
+        statement.refused(bounds, set(names(21)))
+        statement.refused(bounds, set("ARRAY['uses', NULL]"))
+        statement.refused(bounds, set("ARRAY[NULL]::text[]"))
+        statement.refused("usage_relations", set("NULL"))
+        statement.execute(set("DEFAULT"))
+        assertEquals(
+            listOf(listOf<String?>("{uses,produces_datasets,consumes_datasets}")),
+            db.rows("SELECT usage_relations FROM toadie_connection"),
+        )
     }
 
     private fun checkConnection(db: Connection, statement: Statement) {

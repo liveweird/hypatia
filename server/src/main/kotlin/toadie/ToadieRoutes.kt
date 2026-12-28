@@ -41,6 +41,11 @@ class ToadieResource {
     @Serializable
     @Resource("connection-test")
     class ConnectionTest(val parent: ToadieResource = ToadieResource())
+
+    /** The names of the relations in the copy. */
+    @Serializable
+    @Resource("relations")
+    class Relations(val parent: ToadieResource = ToadieResource())
 }
 
 /** What can wait for an administrator to accept it. */
@@ -92,8 +97,9 @@ private suspend fun ApplicationCall.acceptance(): ToadieAcceptance? {
 
 /**
  * Toadie as a whole: the address that links into it start at, the state of the copy and a search of its entities, for every
- * signed-in person; and, for an administrator, "read now", the connection and its test. Whether the address of links is set changes
- * only what the SPA shows: the references read and write either way (`.claude/docs/security.md` "Toadie" and "Reading Toadie").
+ * signed-in person; and, for an administrator, "read now", the connection, its test and the relation names of the copy. Whether the
+ * address of links is set changes only what the SPA shows: the references read and write either way (`.claude/docs/security.md`
+ * "Toadie" and "Reading Toadie").
  */
 fun Application.configureToadieRoutes() {
     val connections = attributes[ToadieConnectionServiceKey]
@@ -119,7 +125,7 @@ fun Application.configureToadieRoutes() {
             }
         }
     }
-    configureToadieConnectionRoutes(connections, schedule, check)
+    configureToadieConnectionRoutes(connections, schedule, check, search)
 }
 
 /** The connection itself, for administrators: the guard runs before the body is read. */
@@ -127,9 +133,14 @@ private fun Application.configureToadieConnectionRoutes(
     connections: ToadieConnectionService,
     schedule: ToadieSchedule,
     check: ToadieConnectionCheck,
+    search: ToadieSearch,
 ) {
     routing {
         authenticate {
+            get<ToadieResource.Relations> {
+                requireAdmin(call.caller())
+                call.respond(search.relations())
+            }
             get<ToadieResource.Connection> {
                 requireAdmin(call.caller())
                 call.respond(connections.state())
@@ -143,10 +154,11 @@ private fun Application.configureToadieConnectionRoutes(
                     "byUserId" to caller.userId.toLong(),
                     "enabled" to saved.enabled,
                     "refreshSeconds" to saved.refreshSeconds,
-                    // Which of the three changed, never what any of them is.
+                    // Which of the four changed, never what any of them is.
                     "addressChanged" to saved.addressChanged,
                     "keyChanged" to saved.keyChanged,
                     "browserUrlChanged" to saved.browserUrlChanged,
+                    "usageRelationsChanged" to saved.usageRelationsChanged,
                 )
                 // Saved whatever becomes of this: a round that could not be started is the clock's.
                 if (saved.readingChanged) toadieRound { schedule.connectionChanged(saved.revision) }

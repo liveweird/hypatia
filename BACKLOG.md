@@ -7,8 +7,7 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Integrations
 
-- [next] **More of Toadie.** Agents reading or suggesting the links, and reading Toadie itself (names in place of identifiers, renames, who
-  uses a database according to Toadie, owners that follow its teams).
+- [next] **More of Toadie.** Owners that follow its teams, and agents reading or suggesting the links.
 - [new] **A reference added while Toadie is away.** It takes the entity that had the name at the last reading. When that entity was renamed
   since and another took its name, a pasted address meant the other one. The picker of the search could send the entity it picked, and typed
   or pasted names could wait for the next reading.
@@ -59,6 +58,9 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Operations
 
+- [new] **Mail, single sign-on and the switches set in the app**, by an administrator, as the connection to Toadie is: first outgoing mail with a
+  test mail, then agent access over MCP and telemetry, then single sign-on, where a wrong value can keep people from signing in. The
+  database's own access, `DATA_ENCRYPTION_KEY`, `JWT_SECRET` and what the process needs to start stay outside the database.
 - [new] **An interrupted browser test run can make the next one stop a stack it did not start.** `e2e/global-teardown.ts` goes by a marker file
   that an interrupted run leaves behind, and would then run `docker compose down` on whatever is there (the volume of the project
   `hypatia` is kept). What this run started should decide.

@@ -567,8 +567,8 @@ export interface paths {
          * Set the connection to Toadie
          * @description Administrators only. Takes effect at once on every instance: where reading is on, a reading starts (it is not counted by
          *     the pause of "read now"), a reading that runs for the connection as it was changes nothing, and `reading.problem` is
-         *     cleared. A save that changes only `browserUrl` does not touch the reading. What waits for a person (`reading.heldBack`)
-         *     stays: another address is still held back.
+         *     cleared. What waits for a person (`reading.heldBack`) stays: another address is still held back. A save that changes
+         *     only `browserUrl` or `usageRelations` does none of this: it leaves a running reading as it is.
          *
          *     `revision` is the one the form was loaded with: `409` `urn:hypatia:toadie-connection-changed` when the connection was
          *     saved meanwhile, `409` `urn:hypatia:database-busy` (`databases` empty) when a reading was being published for longer
@@ -578,6 +578,8 @@ export interface paths {
          *     default port, no trailing slash) needs `apiKey` in the same request (`400` naming `apiKey`); while the address is the
          *     same, a blank or absent `apiKey` keeps the stored one. An empty `baseUrl` removes the key and must come with `enabled`
          *     false. `enabled` needs a server address and a key that can be read. A `400` names the member and never quotes its value.
+         *
+         *     `usageRelations` names the relations of Toadie that mean use. A change of it counts at once, without a new reading.
          */
         put: operations["updateToadieConnection"];
         post?: never;
@@ -605,6 +607,29 @@ export interface paths {
          *     are run in a minute: another is `429` with `Retry-After`. A test that is refused `400` or `429` is not counted.
          */
         post: operations["testToadieConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/toadie/relations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The relation names in the copy of Toadie
+         * @description Administrators only. The names of the relations that Hypatia's copy of Toadie holds, with how often each occurs, to
+         *     choose `usageRelations` of the connection from. The most frequent first, then by name; at most 200; no paging, filtering
+         *     or sorting. Relations of entities that are no longer in Toadie are left out. `items` is empty where nothing was read. It
+         *     answers from the copy also while reading Toadie is switched off.
+         */
+        get: operations["listToadieRelations"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -656,6 +681,9 @@ export interface paths {
          *     A reference that was found to mean an entity of Toadie goes by the last `blueprint` and `identifier` Hypatia knew for it,
          *     also where the server no longer reads Toadie. Where it does, `title` is the entity's and `toadieState` says whether
          *     it is still there.
+         *
+         *     A `SAME` reference whose entity is in Toadie also says who uses that entity, according to Toadie (`usedBy` and
+         *     `usedByTotal`), worked out when it is read from the relations that the connection names (`usageRelations`).
          */
         get: operations["listAssetToadieReferences"];
         put?: never;
@@ -2967,6 +2995,48 @@ export interface components {
             /** @description More entities match than `items` holds. */
             truncated: boolean;
         };
+        /**
+         * @example {
+         *       "id": 7,
+         *       "kind": "SAME",
+         *       "blueprint": "resource",
+         *       "identifier": "orders-db",
+         *       "note": null,
+         *       "createdAt": 1798450000000,
+         *       "createdByName": "Ada",
+         *       "asset": {
+         *         "id": 12,
+         *         "kind": "DATABASE",
+         *         "name": "shop",
+         *         "path": "shop",
+         *         "state": "ACTIVE",
+         *         "databaseId": 3,
+         *         "schemaId": null,
+         *         "tableId": null
+         *       },
+         *       "inherited": false,
+         *       "title": "Orders database",
+         *       "toadieState": "CURRENT",
+         *       "goneSince": null,
+         *       "usedBy": [
+         *         {
+         *           "blueprint": "service",
+         *           "identifier": "checkout",
+         *           "title": "Checkout service",
+         *           "teams": [
+         *             {
+         *               "identifier": "payments",
+         *               "title": "Payments squad"
+         *             }
+         *           ],
+         *           "relations": [
+         *             "uses"
+         *           ]
+         *         }
+         *       ],
+         *       "usedByTotal": 1
+         *     }
+         */
         ToadieReferenceResponse: {
             /** Format: int32 */
             id: number;
@@ -2994,6 +3064,30 @@ export interface components {
              * @description For `GONE`, when a reading first did not find the entity, in epoch milliseconds, where the copy still knows.
              */
             goneSince: number | null;
+            /** @description Who uses the entity, according to Toadie: every entity still there, other than itself, that has one of `usageRelations` to it. By title (by identifier where there is none), then by Toadie's id; the first 50. Empty where `usedByTotal` is null or 0. */
+            usedBy: components["schemas"]["ToadieUser"][];
+            /**
+             * Format: int32
+             * @description How many use it, which may be more than `usedBy` holds; 0 means that Toadie names nobody. Null where nothing is known: a `USED_BY` reference, a `toadieState` other than `CURRENT` (also where Toadie is not read), or no relation chosen as `usageRelations`.
+             * @example 1
+             */
+            usedByTotal: number | null;
+        };
+        /** @description An entity of Toadie that uses another. */
+        ToadieUser: {
+            blueprint: string;
+            identifier: string;
+            /** @description Its title in Toadie, or null where the copy has none. */
+            title: string | null;
+            /** @description The teams it belongs to, by title (by identifier where there is none); the first 10. */
+            teams: components["schemas"]["ToadieUserTeam"][];
+            /** @description The names, among `usageRelations`, of its relations to the entity, sorted. */
+            relations: string[];
+        };
+        ToadieUserTeam: {
+            identifier: string;
+            /** @description The title of the `_team` entity of that identifier that is in Toadie, or null where there is none. */
+            title: string | null;
         };
         ToadieReferenceList: {
             items: components["schemas"]["ToadieReferenceResponse"][];
@@ -3091,6 +3185,42 @@ export interface components {
             updatedAt: number | null;
             /** @description Who saved it last. */
             updatedByName: string | null;
+            usageRelations: components["schemas"]["ToadieUsageRelations"];
+        };
+        /**
+         * @description The relations of Toadie that mean use: an entity that has one of them to another uses it. Compared exactly, so `uses` and `Uses` are two names. Any name may be given, whether or not Toadie's copy holds it; empty means that nobody is said to use anything. A connection that was never changed names `uses`, `produces_datasets` and `consumes_datasets`.
+         * @example [
+         *       "uses",
+         *       "produces_datasets",
+         *       "consumes_datasets"
+         *     ]
+         */
+        ToadieUsageRelations: string[];
+        /**
+         * @example {
+         *       "items": [
+         *         {
+         *           "relation": "uses",
+         *           "count": 412
+         *         },
+         *         {
+         *           "relation": "consumes_datasets",
+         *           "count": 87
+         *         }
+         *       ]
+         *     }
+         */
+        ToadieRelationList: {
+            items: components["schemas"]["ToadieRelationCount"][];
+        };
+        ToadieRelationCount: {
+            /** @description The name of the relation, as Toadie spells it. */
+            relation: string;
+            /**
+             * Format: int32
+             * @description How many relations of the copy have the name.
+             */
+            count: number;
         };
         ToadieConnectionRequest: {
             /** @description Toadie as the Hypatia server reaches it: `https` (`http` in development mode only), a path prefix is fine, no user info, query or fragment, no link-local or metadata address. An IP address is written as four decimal numbers (or in brackets for IPv6): a host that reads as a number another way (its last label all digits, or `0x…`) is refused. Null or blank removes it, with the key. */
@@ -3111,6 +3241,7 @@ export interface components {
              * @description The `revision` the form was loaded with.
              */
             revision: number;
+            usageRelations: components["schemas"]["ToadieUsageRelations"];
         };
         ToadieConnectionTestRequest: {
             /** @description As in `ToadieConnectionRequest`. */
@@ -5644,6 +5775,29 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listToadieRelations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The names */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToadieRelationList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalServerError"];
         };
     };

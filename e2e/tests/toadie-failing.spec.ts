@@ -1,12 +1,23 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { apiLogin, bearer, createRegularUser, deleteUser, seedShop, tableOf, withOwnApi } from "./catalog";
-import { cardOf, expect, login, readyDialog, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
+import { apiLogin, bearer, createRegularUser, deleteUser, seedShop, tableOf, toadieAddress, withOwnApi } from "./catalog";
+import {
+  cardOf,
+  expect,
+  expectNoAccessibilityViolations,
+  login,
+  readyDialog,
+  readyFormDialog,
+  test,
+  uniqueText,
+  waitForApi,
+} from "./helpers";
 import {
   addToadieEntity,
   awaitInCopy,
   changeToadieEntity,
   connectionOf,
   type Connection,
+  DEFAULT_USAGE_RELATIONS,
   deleteToadieEntity,
   failToadie,
   lowerToadieRevision,
@@ -23,19 +34,35 @@ import {
 
 // The journeys that make the stand-in Toadie fail or change the connection to it. Hypatia has ONE connection and ONE reading of Toadie
 // for everybody, so this file is a Playwright project of its own (`toadie-failing` in playwright.config.ts) that runs after every other
-// journey, one test at a time. Owns: per journey one throwaway database (e2e-toadie-fail-…, -held-…, -connection-…) with a source
-// schema of its own, entities of the stand-in under a prefix of its own, a throwaway user in the last two, and while it runs the
+// journey, one test at a time. Owns: per journey one throwaway database (e2e-toadie-fail-…, -held-…, -connection-…, -users-…) with a
+// source schema of its own, entities of the stand-in under a prefix of its own, a throwaway user in two of them, and while it runs the
 // reading and the connection; in `finally` the stand-in answers again, the connection is as it was found, nothing is held back and all
 // of it is removed.
 
+/**
+ * Runs every step of a restore whatever the others do: what every journey shares must not stay changed because an earlier step
+ * failed. The first failure is reported beside the journey's own, which a throw from a `finally` would replace.
+ */
+async function restoreAll(...steps: Array<() => Promise<unknown>>): Promise<void> {
+  let first: unknown;
+  for (const step of steps) {
+    await step().catch((error: unknown) => {
+      first ??= error;
+    });
+  }
+  expect.soft(first, "the first restore step that failed").toBeUndefined();
+}
+
 /** Ends every failure and whatever it left in Hypatia, with a client of its own so that it happens also after a timeout. */
 async function restoreToadie(prefix: string): Promise<void> {
-  await withOwnApi(async (api, token) => {
-    await setToadieDown(api, false);
-    await failToadie(api, 0);
-    await removeToadieEntities(api, prefix);
-    await settleReading(api, token);
-  });
+  await withOwnApi((api, token) =>
+    restoreAll(
+      () => setToadieDown(api, false),
+      () => failToadie(api, 0),
+      () => removeToadieEntities(api, prefix),
+      () => settleReading(api, token),
+    ),
+  );
 }
 
 async function awaitProblem(request: APIRequestContext, token: string, problem: string): Promise<void> {
@@ -350,6 +377,7 @@ test("an administrator edits the connection to Toadie in the app, where a wrong 
         browserUrl: found.browserUrl,
         enabled: true,
         refreshSeconds: found.refreshSeconds,
+        usageRelations: found.usageRelations,
         revision: found.revision,
       },
     });
@@ -398,14 +426,129 @@ test("an administrator edits the connection to Toadie in the app, where a wrong 
 
     expect((await toadieStubState(request)).violations).toEqual([]);
   } finally {
-    if (found) {
-      const { baseUrl, browserUrl, enabled, refreshSeconds } = found;
-      await withOwnApi(async (api, token) => {
-        await saveConnection(api, token, { baseUrl, browserUrl, enabled, refreshSeconds, apiKey: TOADIE_STUB_KEY });
-      });
+    await restoreAll(
+      async () => {
+        if (!found) return;
+        const { baseUrl, browserUrl, enabled, refreshSeconds } = found;
+        await withOwnApi(async (api, token) => {
+          await saveConnection(api, token, { baseUrl, browserUrl, enabled, refreshSeconds, apiKey: TOADIE_STUB_KEY });
+        });
+      },
+      () => restoreToadie(identifier),
+      () => shop.cleanup(),
+      async () => {
+        if (userId !== undefined) await deleteUser(userId);
+      },
+    );
+  }
+});
+
+const PHONE = { width: 390, height: 844 };
+
+test("a linked database shows who uses it with their team, taking the relation out of the connection removes them without a new reading, and putting it back brings them back", async ({
+  page,
+  request,
+}) => {
+  await needsToadieStub(request);
+  const address = await toadieAddress(request);
+  const prefix = uniqueText("e2e-users");
+  const team = `${prefix}-team`;
+  const resource = `${prefix}-db`;
+  const service = `${prefix}-service`;
+  const teamTitle = `Ledger crew ${prefix}`;
+  const serviceTitle = `Billing service ${prefix}`;
+  const shop = await seedShop(request, "toadie-users");
+  let found: Connection | undefined;
+  try {
+    await settleReading(request, shop.token);
+    found = await connectionOf(request, shop.token);
+    expect(found.usageRelations, "the global setup connected the stack").toEqual(DEFAULT_USAGE_RELATIONS);
+    await addToadieEntity(request, { blueprint: "_team", identifier: team, title: teamTitle });
+    await addToadieEntity(request, { blueprint: "resource", identifier: resource, title: `Shop store ${prefix}` });
+    await addToadieEntity(request, { blueprint: "service", identifier: service, title: serviceTitle, team, relations: { uses: [resource] } });
+    // The last one added: a reading that has it has all three.
+    await awaitInCopy(request, shop.token, service);
+    const said = await request.post(`/api/v1/assets/${shop.assetId}/toadie-references`, {
+      headers: bearer(shop.token),
+      data: { kind: "SAME", blueprint: "resource", identifier: resource },
+    });
+    expect(said.status(), "a reference by API").toBe(201);
+
+    // The database's page: who uses it, with the team, the relation and a link into Toadie.
+    await login(page);
+    await page.goto(`/assets/${shop.assetId}`);
+    const toadie = cardOf(page, "Toadie");
+    const users = toadie.getByRole("list", { name: "Uses it, according to Toadie:" });
+    const user = users.getByRole("link", { name: `Open ${serviceTitle}, service / ${service} in Toadie`, exact: true });
+    const line = users.getByRole("listitem").filter({ hasText: serviceTitle });
+    await expect(user).toHaveText(serviceTitle);
+    await expect(user).toHaveAttribute("href", `${address}/entities/service/${service}`);
+    await expect(user).toHaveAttribute("target", "_blank");
+    await expect(user).toHaveAttribute("rel", "noopener noreferrer");
+    await expect(line).toContainText(`${serviceTitle}, ${teamTitle} (uses)`);
+    await expect(line.getByText(`service / ${service}`, { exact: true })).toBeVisible();
+    await expectNoAccessibilityViolations(page);
+    const desktop = page.viewportSize();
+    await page.setViewportSize(PHONE);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    await expect
+      .poll(async () => {
+        const box = await user.boundingBox();
+        return box ? Math.ceil(box.x + box.width) : Number.POSITIVE_INFINITY;
+      })
+      .toBeLessThanOrEqual(PHONE.width);
+    if (desktop) await page.setViewportSize(desktop);
+
+    const readings = (await toadieStubState(request)).requests.HypatiaToadieEntities;
+
+    // "uses" is the first of the three: all are taken out from the end, and the two others are typed back.
+    await page.goto("/integration-clients");
+    let dialog = await editConnection(page);
+    let relations = dialog.getByRole("combobox", { name: "Relations that mean use" });
+    await relations.click();
+    for (let i = 0; i < DEFAULT_USAGE_RELATIONS.length; i += 1) await relations.press("Backspace");
+    for (const name of DEFAULT_USAGE_RELATIONS.filter((it) => it !== "uses")) {
+      await relations.fill(name);
+      await relations.press("Enter");
     }
-    await restoreToadie(identifier);
-    await shop.cleanup();
-    if (userId !== undefined) await deleteUser(userId);
+    // Away from the field, so that the dialog is checked without its list of names.
+    await relations.press("Tab");
+    await expectNoAccessibilityViolations(page, { include: ["body"] });
+    const without = JSON.parse(await saveDialog(page, dialog)) as Connection;
+    expect(without.usageRelations).toEqual(["produces_datasets", "consumes_datasets"]);
+
+    await page.goto(`/assets/${shop.assetId}`);
+    await expect(toadie.getByText("Toadie names nobody who uses it.", { exact: true })).toBeVisible();
+    await expect(users).toHaveCount(0);
+    expect((await toadieStubState(request)).requests.HypatiaToadieEntities, "no entity was read again").toBe(readings);
+
+    // Put back, picked from the names that the copy has.
+    await page.goto("/integration-clients");
+    dialog = await editConnection(page);
+    relations = dialog.getByRole("combobox", { name: "Relations that mean use" });
+    await relations.click();
+    await page.getByRole("option", { name: /^uses \d+ links?$/ }).click();
+    // The list of names is still open here, and must not cover the button that saves.
+    await expect(page.getByRole("option").first()).toBeVisible();
+    const back = JSON.parse(await saveDialog(page, dialog)) as Connection;
+    expect(back.usageRelations).toEqual(["produces_datasets", "consumes_datasets", "uses"]);
+
+    await page.goto(`/assets/${shop.assetId}`);
+    await expect(line).toContainText(`${serviceTitle}, ${teamTitle} (uses)`);
+    await expect(toadie.getByText("Toadie names nobody who uses it.", { exact: true })).toHaveCount(0);
+
+    expect((await toadieStubState(request)).violations).toEqual([]);
+  } finally {
+    await restoreAll(
+      async () => {
+        if (!found) return;
+        const { usageRelations } = found;
+        await withOwnApi(async (api, token) => {
+          await saveConnection(api, token, { usageRelations });
+        });
+      },
+      () => restoreToadie(prefix),
+      () => shop.cleanup(),
+    );
   }
 });

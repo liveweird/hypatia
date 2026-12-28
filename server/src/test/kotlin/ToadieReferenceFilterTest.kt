@@ -353,7 +353,7 @@ class ToadieReferenceFilterTest {
         val vocabulary: QueryVocabularyResponse = client.get("/api/v1/query/vocabulary").body()
         for (label in vocabulary.labels) {
             val properties = label.properties.associateBy { it.name }
-            for (name in listOf("toadieSameAs", "toadieUsedBy")) {
+            for (name in listOf("toadieSameAs", "toadieUsedBy", "toadieUsers")) {
                 assertEquals(PropertyType.LIST, properties.getValue(name).type, "${label.name} $name")
                 assertEquals(null, properties.getValue(name).values, "${label.name} $name: the entities are not a vocabulary Hypatia knows")
                 assertContains(properties.getValue(name).description, "ignores case")

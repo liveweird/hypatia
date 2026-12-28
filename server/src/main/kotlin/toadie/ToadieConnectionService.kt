@@ -1,14 +1,18 @@
 package ch.nokillswit.toadie
 
 import ch.nokillswit.authz.DatabaseBusyException
+import ch.nokillswit.catalog.MAX_TOADIE_RELATION_LENGTH
+import ch.nokillswit.catalog.MAX_TOADIE_USAGE_RELATIONS
 import ch.nokillswit.catalog.ToadieAddressException
 import ch.nokillswit.catalog.toadieAddress
+import ch.nokillswit.catalog.toadieName
 import ch.nokillswit.infra.crypto.FieldCipher
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.int
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.longOrNull
+import ch.nokillswit.infra.db.textList
 import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.plugins.isLockNotAvailable
 import io.ktor.server.plugins.BadRequestException
@@ -23,7 +27,7 @@ val ToadieConnectionServiceKey = AttributeKey<ToadieConnectionService>("ToadieCo
 /** How long a save waits for the row of the connection, and for the status row that a publish holds: for each lock waited for. */
 private const val SAVE_WAIT_MILLIS = 5_000L
 
-private const val STORED_COLUMNS = "base_url, browser_url, api_key_enc, enabled, refresh_seconds, revision"
+private const val STORED_COLUMNS = "base_url, browser_url, api_key_enc, enabled, refresh_seconds, revision, usage_relations"
 
 private const val KEY_FOR_ADDRESS = "apiKey is required for a new server address: the stored key is never sent to another one"
 
@@ -33,6 +37,11 @@ private const val KEY_FOR_ADDRESS = "apiKey is required for a new server address
  */
 internal suspend fun toadieIsRead(): Boolean =
     SqlText("SELECT id FROM toadie_connection WHERE id = 1 AND enabled").rows { true }.isNotEmpty()
+
+/** As [toadieIsRead], with the relations that mean use: null where Toadie is not read. */
+internal suspend fun toadieUsageRelations(): List<String>? =
+    SqlText("SELECT usage_relations FROM toadie_connection WHERE id = 1 AND enabled").rows { it.textList("usage_relations") }
+        .singleOrNull()
 
 /** What the row of the connection asks of a round of the clock, or of somebody's "read now". */
 sealed interface ToadieNow {
@@ -56,8 +65,10 @@ class ToadieSaved(
     val addressChanged: Boolean,
     val keyChanged: Boolean,
     val browserUrlChanged: Boolean,
-    /** False where only the address of links changed, or nothing: the reading goes on as it was. */
+    /** False where only the address of links or the relations that mean use changed, or nothing: the reading goes on as it was. */
     val readingChanged: Boolean,
+    /** Whether other names mean use now, in whatever order. */
+    val usageRelationsChanged: Boolean,
 )
 
 /** What became of the stored key at a start. */
@@ -70,6 +81,7 @@ private class Stored(
     val enabled: Boolean,
     val refreshSeconds: Int,
     val revision: Long,
+    val usageRelations: List<String>,
 )
 
 private fun Row.stored() = Stored(
@@ -79,6 +91,7 @@ private fun Row.stored() = Stored(
     bool("enabled"),
     int("refresh_seconds"),
     long("revision"),
+    textList("usage_relations"),
 )
 
 /** A save as it was judged without looking at what is stored. */
@@ -89,7 +102,19 @@ private class Wanted(
     val enabled: Boolean,
     val refreshSeconds: Int,
     val revision: Long,
+    val usageRelations: List<String>,
 )
+
+/** The relations that mean use as they may be stored; a refusal names the member and never a name. */
+private fun judgedRelations(names: List<String>): List<String> {
+    if (names.size > MAX_TOADIE_USAGE_RELATIONS) {
+        throw BadRequestException("usageRelations must name at most $MAX_TOADIE_USAGE_RELATIONS relations")
+    }
+    // The form finds the field by the member's name, which every refusal of the list starts with.
+    names.forEach { toadieName(it, "usageRelations: each name", MAX_TOADIE_RELATION_LENGTH) }
+    if (names.toSet().size != names.size) throw BadRequestException("usageRelations must not name a relation twice")
+    return names
+}
 
 /** [value] as a parameter, or `NULL`. */
 private fun SqlText.bindOrNull(value: String?): SqlText = if (value == null) sql("NULL") else bind(value)
@@ -135,8 +160,8 @@ class ToadieConnectionService(
     /** The connection as an administrator is told of it: never the key. */
     suspend fun state(): ToadieConnectionState = toadieTransaction(database) {
         SqlText(
-            "SELECT c.base_url, c.browser_url, c.api_key_enc, c.enabled, c.refresh_seconds, c.revision, c.updated_at, " +
-                "u.name AS updated_by_name FROM toadie_connection c LEFT JOIN users u ON u.id = c.updated_by WHERE c.id = 1",
+            "SELECT c.base_url, c.browser_url, c.api_key_enc, c.enabled, c.refresh_seconds, c.revision, c.usage_relations, " +
+                "c.updated_at, u.name AS updated_by_name FROM toadie_connection c LEFT JOIN users u ON u.id = c.updated_by WHERE c.id = 1",
         ).rows { row ->
             val stored = row.stored()
             ToadieConnectionState(
@@ -151,6 +176,7 @@ class ToadieConnectionService(
                 revision = stored.revision,
                 updatedAt = row.longOrNull("updated_at"),
                 updatedByName = row.textOrNull("updated_by_name"),
+                usageRelations = stored.usageRelations,
             )
         }.single()
     }
@@ -211,7 +237,8 @@ class ToadieConnectionService(
         }
         if (baseUrl == null && request.enabled) throw BadRequestException("baseUrl is required to read Toadie: enabled must be false")
         if (baseUrl == null && apiKey != null) throw BadRequestException("apiKey needs a server address in baseUrl")
-        return Wanted(baseUrl, browserUrl, apiKey, request.enabled, request.refreshSeconds, request.revision)
+        val usageRelations = judgedRelations(request.usageRelations)
+        return Wanted(baseUrl, browserUrl, apiKey, request.enabled, request.refreshSeconds, request.revision, usageRelations)
     }
 
     private suspend fun write(wanted: Wanted, actingUserId: UInt?): ToadieSaved {
@@ -228,6 +255,7 @@ class ToadieConnectionService(
             .sql(", enabled = ").bind(wanted.enabled)
             .sql(", refresh_seconds = ").bind(wanted.refreshSeconds.toLong())
             .sql(", revision = ").bind(revision)
+            .sql(", usage_relations = ").bindTextArray(wanted.usageRelations)
             .sql(", updated_at = ").bind(System.currentTimeMillis())
             .sql(", updated_by = ").sql(actingUserId?.toString() ?: "NULL")
             .sql(" WHERE id = 1")
@@ -243,6 +271,7 @@ class ToadieConnectionService(
             keyChanged = wanted.apiKey != null || (stored.apiKeyEnc != null && keyEnc == null),
             browserUrlChanged = wanted.browserUrl != stored.browserUrl,
             readingChanged = readingChanged,
+            usageRelationsChanged = wanted.usageRelations.toSet() != stored.usageRelations.toSet(),
         )
     }
 

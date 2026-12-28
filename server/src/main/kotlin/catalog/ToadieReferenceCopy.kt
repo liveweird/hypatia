@@ -30,11 +30,14 @@ private fun currentName(part: String) = "COALESCE(e.$part, x.toadie_last_$part, 
 /** The joins that [referenceEntityColumns] reads, after `asset_toadie_references x`. */
 internal fun referenceEntityJoins(readsToadie: Boolean): String = JOIN_ENTITY + if (readsToadie) JOIN_NAMESAKE else ""
 
-/** `blueprint`, `identifier`, `title`, `toadie_state` and `gone_since` of a reference. */
+/**
+ * `blueprint`, `identifier`, `title`, `toadie_state` and `gone_since` of a reference, and `entity_id`: Toadie's id of the entity
+ * it means, where Toadie is read.
+ */
 internal fun referenceEntityColumns(readsToadie: Boolean): String {
     if (!readsToadie) {
         return "${currentName("blueprint")} AS blueprint, ${currentName("identifier")} AS identifier, NULL::text AS title, " +
-            "'${ToadieState.NOT_READ}' AS toadie_state, NULL::bigint AS gone_since"
+            "'${ToadieState.NOT_READ}' AS toadie_state, NULL::bigint AS gone_since, NULL::bigint AS entity_id"
     }
     fun name(part: String) = "COALESCE(e.$part, n.$part, x.toadie_last_$part, x.$part) AS $part"
     return "${name("blueprint")}, ${name("identifier")}, NULLIF(COALESCE(e.title, n.title, x.toadie_last_title), '') AS title, " +
@@ -42,7 +45,8 @@ internal fun referenceEntityColumns(readsToadie: Boolean): String {
         "WHEN x.toadie_id IS NOT NULL THEN CASE WHEN e.id IS NOT NULL AND e.gone_since IS NULL " +
         "THEN '${ToadieState.CURRENT}' ELSE '${ToadieState.GONE}' END " +
         "WHEN n.id IS NOT NULL THEN '${ToadieState.CURRENT}' " +
-        "WHEN $COPY_HAS_SEEN THEN '${ToadieState.UNKNOWN}' ELSE '${ToadieState.NOT_READ}' END AS toadie_state, e.gone_since"
+        "WHEN $COPY_HAS_SEEN THEN '${ToadieState.UNKNOWN}' ELSE '${ToadieState.NOT_READ}' END AS toadie_state, e.gone_since, " +
+        "COALESCE(x.toadie_id, n.id) AS entity_id"
 }
 
 /** The text of a reference in the query language by the names it goes by: its FROM list needs [QUERY_ENTITY_JOIN]. */

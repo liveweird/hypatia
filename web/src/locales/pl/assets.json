@@ -384,8 +384,31 @@
         "baseUrl": "Serwer odrzucił ten adres. Podaj pełny adres, np. https://toadie.example.com, bez nazwy użytkownika, znaków ? i #, inny niż adres link-local lub adres metadanych chmury.",
         "browserUrl": "Serwer odrzucił ten adres. Podaj pełny adres, np. https://toadie.example.com, bez nazwy użytkownika oraz znaków ? i #.",
         "apiKey": "Serwer odrzucił ten klucz. Wpisz go tak, jak podało go Toadie, bez spacji.",
-        "apiKeyRequired": "Wpisz klucz: nie ma zapisanego, którego można użyć z tym adresem."
-      }
+        "apiKeyRequired": "Wpisz klucz: nie ma zapisanego, którego można użyć z tym adresem.",
+        "usageRelations": "Serwer odrzucił te nazwy. Wybierz najwyżej {{max}}, a każda ma być jednym słowem o długości najwyżej {{length}} znaków."
+      },
+      "relations": "Relacje oznaczające użycie",
+      "relationsHint": "Encja, która ma jedną z tych relacji z inną, liczy się jako jej użytkownik. Gdy nie wybrano żadnej, strony nie mówią, kto czego używa.",
+      "relationCount_one": "{{count}} powiązanie",
+      "relationCount_few": "{{count}} powiązania",
+      "relationCount_many": "{{count}} powiązań",
+      "relationCount_other": "{{count}} powiązania",
+      "relationName": "Każda nazwa to jedno słowo, bez spacji i niewidocznych znaków, o długości najwyżej {{length}} znaków.",
+      "relationsTooMany": "Wybierz najwyżej {{max}} relacji."
+    },
+    "users": {
+      "heading": "Używają tego, według Toadie:",
+      "none": "Toadie nie wskazuje nikogo, kto tego używa.",
+      "open": "Otwórz {{entity}} w Toadie",
+      "showAll_one": "Pokaż wszystkie ({{count}})",
+      "showAll_few": "Pokaż wszystkie ({{count}})",
+      "showAll_many": "Pokaż wszystkie ({{count}})",
+      "showAll_other": "Pokaż wszystkie ({{count}})",
+      "showFewer": "Pokaż mniej",
+      "more_one": "i jeszcze {{count}} w Toadie",
+      "more_few": "i jeszcze {{count}} w Toadie",
+      "more_many": "i jeszcze {{count}} w Toadie",
+      "more_other": "i jeszcze {{count}} w Toadie"
     }
   },
   "duplicates": {

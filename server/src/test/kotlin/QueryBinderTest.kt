@@ -372,7 +372,7 @@ class QueryBinderTest {
     fun `classifications and references to Toadie are compared with a text written out, never with a property`() {
         val message = "Classifications and references to Toadie are compared with a key written out in quotes " +
             "('key', or 'blueprint identifier' for Toadie), not with a property"
-        for (list in listOf("classifications", "ownClassifications", "toadieSameAs", "toadieUsedBy")) {
+        for (list in listOf("classifications", "ownClassifications", "toadieSameAs", "toadieUsedBy", "toadieUsers")) {
             // The list's own asset, another node's property and a link's: whatever is read once a row.
             for (other in listOf("c.name", "d.description", "r.note")) {
                 val operators = listOf("CONTAINS", "STARTS WITH", "ENDS WITH")

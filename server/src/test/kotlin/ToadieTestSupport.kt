@@ -36,10 +36,14 @@ internal suspend fun ToadieConnectionService.saveForTest(
     enabled: Boolean = true,
     refreshSeconds: Int = 3_600,
     browserUrl: String? = null,
-): ToadieSaved = save(
-    ToadieConnectionRequest(baseUrl, browserUrl, apiKey, enabled, refreshSeconds, state().revision),
-    actingUserId = null,
-)
+    usageRelations: List<String>? = null,
+): ToadieSaved {
+    val stored = state()
+    val request = ToadieConnectionRequest(
+        baseUrl, browserUrl, apiKey, enabled, refreshSeconds, stored.revision, usageRelations ?: stored.usageRelations,
+    )
+    return save(request, actingUserId = null)
+}
 
 internal const val TOADIE_CONNECTION_PATH = "/api/v1/toadie/connection"
 internal const val TOADIE_CONNECTION_TEST_PATH = "/api/v1/toadie/connection-test"
@@ -58,7 +62,8 @@ internal fun ToadieConnectionState.request(
     refreshSeconds: Int = this.refreshSeconds,
     browserUrl: String? = this.browserUrl,
     revision: Long = this.revision,
-) = ToadieConnectionRequest(baseUrl, browserUrl, apiKey, enabled, refreshSeconds, revision)
+    usageRelations: List<String> = this.usageRelations,
+) = ToadieConnectionRequest(baseUrl, browserUrl, apiKey, enabled, refreshSeconds, revision, usageRelations)
 
 internal suspend fun HttpClient.saveConnection(request: ToadieConnectionRequest): HttpResponse = put(TOADIE_CONNECTION_PATH) {
     contentType(ContentType.Application.Json)

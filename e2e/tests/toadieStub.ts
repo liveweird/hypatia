@@ -12,6 +12,8 @@ export const TOADIE_STUB = process.env.E2E_TOADIE_STUB_URL ?? "http://localhost:
 export const TOADIE_STUB_ADDRESS = `http://stub-toadie:${new URL(TOADIE_STUB).port || "18091"}`;
 /** The stand-in's one key: a throwaway test value (compose.toadie.yaml), not a credential. */
 export const TOADIE_STUB_KEY = "e2e-only-not-a-secret";
+/** The relations of Toadie that mean use, as a connection that was never changed names them. */
+export const DEFAULT_USAGE_RELATIONS = ["uses", "produces_datasets", "consumes_datasets"];
 /** Where links start. No such host: the journeys check links into Toadie and follow none. */
 const TOADIE_LINKS_ADDRESS = "https://toadie.example.test";
 
@@ -111,6 +113,7 @@ export interface Connection {
   enabled: boolean;
   refreshSeconds: number;
   revision: number;
+  usageRelations: string[];
 }
 
 export async function connectionOf(request: APIRequestContext, token: string): Promise<Connection> {
@@ -119,17 +122,24 @@ export async function connectionOf(request: APIRequestContext, token: string): P
   return (await response.json()) as Connection;
 }
 
-/** Saves [change] over the connection as it is now. Without `apiKey` the stored key stays. */
+/**
+ * Saves [change] over the connection as it is now. Without `apiKey` the stored key stays. Once more after a `409`: a save that a
+ * page made can land between the read and this one.
+ */
 export async function saveConnection(
   request: APIRequestContext,
   token: string,
-  change: Partial<Pick<Connection, "baseUrl" | "browserUrl" | "enabled" | "refreshSeconds">> & { apiKey?: string },
+  change: Partial<Pick<Connection, "baseUrl" | "browserUrl" | "enabled" | "refreshSeconds" | "usageRelations">> & { apiKey?: string },
 ): Promise<Connection> {
-  const { baseUrl, browserUrl, enabled, refreshSeconds, revision } = await connectionOf(request, token);
-  const response = await request.put("/api/v1/toadie/connection", {
-    headers: bearer(token),
-    data: { baseUrl, browserUrl, enabled, refreshSeconds, revision, ...change },
-  });
+  const save = async () => {
+    const { baseUrl, browserUrl, enabled, refreshSeconds, usageRelations, revision } = await connectionOf(request, token);
+    return request.put("/api/v1/toadie/connection", {
+      headers: bearer(token),
+      data: { baseUrl, browserUrl, enabled, refreshSeconds, usageRelations, revision, ...change },
+    });
+  };
+  let response = await save();
+  if (response.status() === 409) response = await save();
   expect(response.status(), `save the connection to Toadie: ${await response.text()}`).toBe(200);
   return (await response.json()) as Connection;
 }
@@ -161,6 +171,8 @@ export async function connectToadie(): Promise<void> {
       enabled: true,
       // The shortest a development stack allows.
       refreshSeconds: 1,
+      // As a new installation has them, also after a run that was interrupted while it had changed them.
+      usageRelations: DEFAULT_USAGE_RELATIONS,
     });
     // A hold that this connection meets (a stand-in that was started anew) is known only once Hypatia has read.
     await expect

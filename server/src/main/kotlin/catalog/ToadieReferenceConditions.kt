@@ -38,14 +38,22 @@ fun ownToadieCarriers(kind: ToadieReferenceKind?, matching: ((item: SqlText) -> 
  * its database. The subqueries do not depend on [a], so PostgreSQL evaluates each once and hashes it however many assets are
  * tested, as it does for [classified]. Never NULL, so it can be negated.
  */
-fun toadieReferenced(a: String, kind: ToadieReferenceKind?, matching: ((item: SqlText) -> SqlText)? = null): SqlText {
-    fun carriers() = ownToadieCarriers(kind, matching)
-    return SqlText("COALESCE($a.id IN (").add(carriers())
+fun toadieReferenced(a: String, kind: ToadieReferenceKind?, matching: ((item: SqlText) -> SqlText)? = null): SqlText =
+    inEffect(a) { ownToadieCarriers(kind, matching) }
+
+/**
+ * Whether anybody uses, according to Toadie, what a `SAME` reference in effect of the asset [a] means, and, when [matching] is
+ * given, somebody whose text it holds for ([toadieUsedCarriers]). Never NULL; subqueries as in [toadieReferenced].
+ */
+fun toadieUsed(a: String, matching: ((item: SqlText) -> SqlText)? = null): SqlText = inEffect(a) { toadieUsedCarriers(matching) }
+
+/** Whether the asset [a], its table, its schema or its database is one of [carriers]. */
+private fun inEffect(a: String, carriers: () -> SqlText): SqlText =
+    SqlText("COALESCE($a.id IN (").add(carriers())
         .sql(") OR $a.table_id IN (").add(carriers())
         .sql(") OR $a.schema_id IN (").add(carriers())
         .sql(") OR $a.database_id IN (SELECT r.database_id FROM assets r WHERE r.kind = 'DATABASE' AND r.id IN (").add(carriers())
         .sql(")), FALSE)")
-}
 
 /** The condition of the `toadieReference` filter over `assets` aliased [a]. */
 internal fun toadieCondition(a: String, filter: ToadieLinkFilter): SqlText = when (filter) {

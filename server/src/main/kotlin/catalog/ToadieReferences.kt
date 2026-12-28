@@ -12,6 +12,10 @@ const val MAX_TOADIE_REFERENCES_PER_ASSET = 50
 const val MAX_TOADIE_BLUEPRINT_LENGTH = 100
 const val MAX_TOADIE_IDENTIFIER_LENGTH = 200
 
+/** The longest name of a relation in Toadie, and how many of them may be said to mean use. */
+const val MAX_TOADIE_RELATION_LENGTH = 100
+const val MAX_TOADIE_USAGE_RELATIONS = 20
+
 @Serializable
 data class ToadieReferenceRequest(
     val kind: ToadieReferenceKind,
@@ -54,7 +58,25 @@ data class ToadieReferenceResponse(
     val toadieState: ToadieState,
     /** Since when the entity is gone, where the copy still knows. */
     val goneSince: Long?,
+    /** Who uses the entity, according to Toadie (`ToadieUsage.kt`): the first of them; empty where [usedByTotal] is null or 0. */
+    val usedBy: List<ToadieUser>,
+    /** How many use it; 0 is nobody, null that nothing is known. */
+    val usedByTotal: Int?,
 )
+
+/** An entity of Toadie that uses another: its names, the teams it belongs to and the relations by which it uses it. */
+@Serializable
+data class ToadieUser(
+    val blueprint: String,
+    val identifier: String,
+    val title: String?,
+    val teams: List<ToadieUserTeam>,
+    val relations: List<String>,
+)
+
+/** A team by its identifier, with the title of the `_team` entity of that identifier where Toadie has one. */
+@Serializable
+data class ToadieUserTeam(val identifier: String, val title: String?)
 
 /** One reference to an entity of Toadie, with the asset it is said on as the asset list shows it. */
 @Serializable
@@ -109,9 +131,9 @@ fun ToadieReferenceRequest.normalized(): ToadieReferenceRequest = copy(
 
 /**
  * A name is not checked against Toadie, so it is held to what Toadie cannot hold itself: a length, no space, control or invisible
- * character (none of Toadie's identifiers has one), and no half of a character.
+ * character (none of Toadie's identifiers has one), and no half of a character. A refusal names the [field] and never the value.
  */
-private fun toadieName(value: String, field: String, limit: Int): String {
+internal fun toadieName(value: String, field: String, limit: Int): String {
     if (value.isEmpty()) throw BadRequestException("$field must not be empty")
     if (value.length > limit) throw BadRequestException("$field must be at most $limit characters")
     if (value.any { it.isWhitespace() || it.isISOControl() } || value.codePoints().anyMatch(::isInvisibleCodePoint)) {
