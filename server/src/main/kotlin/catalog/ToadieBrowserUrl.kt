@@ -6,23 +6,17 @@ import java.net.URISyntaxException
 private const val MAX_BROWSER_URL_LENGTH = 2048
 private const val MAX_PORT = 65535
 
-/** Thrown at module start when a `toadie.*` setting cannot be used: the app refuses to boot. */
-class ToadieConfigException(message: String) : IllegalStateException(message)
+/** An address of Toadie that cannot be used. Its message names the member and why, never the value. */
+class ToadieAddressException(message: String) : IllegalStateException(message)
 
 /**
- * The address that links into Toadie start at (`toadie.browserUrl`, `TOADIE_BROWSER_URL`): null when blank, else absolute
- * `http` or `https` with a host, a port that exists, no user info, no query and no fragment, a path prefix allowed, and no trailing
- * slash. It is only ever drawn as a link in the SPA and never fetched. A refusal names the property and why, never the value.
+ * The shape both addresses of Toadie share, the one its links start at and the server's own (`toadie/ToadieConnection.kt`): null
+ * when blank, else absolute `http` or `https` with a host, a port that exists, no user info, no query and no fragment, a path prefix
+ * allowed, and no trailing slash. [member] is how a refusal names what is wrong; it says why, never the value.
  */
-internal fun toadieBrowserUrl(configured: String?): String? = toadieAddress(configured, "toadie.browserUrl (TOADIE_BROWSER_URL)")
-
-/**
- * The shape both addresses of Toadie share, as [toadieBrowserUrl] describes it; the server's own (`toadie/ToadieConfig.kt`) is held to
- * it too. [setting] is how a refusal names what is wrong.
- */
-internal fun toadieAddress(configured: String?, setting: String): String? {
-    fun refuse(why: String): Nothing = throw ToadieConfigException("$setting $why")
-    val raw = configured?.trim().orEmpty()
+internal fun toadieAddress(given: String?, member: String): String? {
+    fun refuse(why: String): Nothing = throw ToadieAddressException("$member $why")
+    val raw = given?.trim().orEmpty()
     if (raw.isEmpty()) return null
     if (raw.length > MAX_BROWSER_URL_LENGTH) refuse("must be at most $MAX_BROWSER_URL_LENGTH characters")
     if (raw.any { it.isWhitespace() || it.isISOControl() }) refuse("must not contain a space or a control character")

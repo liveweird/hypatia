@@ -188,7 +188,7 @@ object PostgresServiceHeapHarness {
         val address = argument?.removePrefix(TOADIE) ?: return null
         val connection = ToadieConnection(address, "a-key-of-a-test")
         val source = ToadieGraphqlSource(connection, OperatorHttp.forToadie(allowHttp = true, judgedDns()), pause = {})
-        return ToadieRefresh(database, source, address, TOADIE_REFRESH_SECONDS)
+        return ToadieRefresh(database, source, address, TOADIE_REFRESH_SECONDS, connectionRevision = 0)
     }
 
     /** Readings one after the other while [importing] says so, at least one. */

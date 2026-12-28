@@ -46,8 +46,8 @@ spec:
                   name: hypatia-secrets
                   key: JWT_SECRET
             # AES-256-GCM key that encrypts the stored connection passwords of catalogued
-            # databases. Not optional: production mode refuses a blank or published key (it never generates one).
-            # Losing it means re-entering every connection password.
+            # databases and the key of Toadie. Not optional: production mode refuses a blank or published key (it never generates
+            # one). Losing it means re-entering every connection password and the key of Toadie.
             - name: DATA_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:
@@ -189,44 +189,6 @@ spec:
                 configMapKeyRef:
                   name: hypatia-config
                   key: MAIL_APP_URL
-                  optional: true
-            # Where the links of the Toadie card start: the address of Toadie that people's browsers reach (absolute http or https, a
-            # path prefix is fine, no user info, query or fragment). Never fetched. Optional: a missing ConfigMap/key leaves it blank,
-            # which turns the card off; the references are kept and served all the same. A bad value makes the app refuse to start.
-            #   kubectl -n hypatia patch configmap hypatia-config --type merge -p '{"data":{"TOADIE_BROWSER_URL":"https://toadie.example.com"}}'
-            - name: TOADIE_BROWSER_URL
-              valueFrom:
-                configMapKeyRef:
-                  name: hypatia-config
-                  key: TOADIE_BROWSER_URL
-                  optional: true
-            # Reading Toadie is opt-in and ships off; every key is optional. To enable, set TOADIE_ENABLED="true" and TOADIE_BASE_URL
-            # (Toadie as this pod reaches it, https in production) in `hypatia-config`, and TOADIE_API_KEY (a key of Toadie with the
-            # scope `read`) in `hypatia-secrets` (k8s/templates/secret.yaml), then restart; an incomplete set makes the app refuse to
-            # start. TOADIE_REFRESH_SECONDS (default 300) is optional. The rules are .claude/docs/security.md "Reading Toadie".
-            - name: TOADIE_ENABLED
-              valueFrom:
-                configMapKeyRef:
-                  name: hypatia-config
-                  key: TOADIE_ENABLED
-                  optional: true
-            - name: TOADIE_BASE_URL
-              valueFrom:
-                configMapKeyRef:
-                  name: hypatia-config
-                  key: TOADIE_BASE_URL
-                  optional: true
-            - name: TOADIE_REFRESH_SECONDS
-              valueFrom:
-                configMapKeyRef:
-                  name: hypatia-config
-                  key: TOADIE_REFRESH_SECONDS
-                  optional: true
-            - name: TOADIE_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: hypatia-secrets
-                  key: TOADIE_API_KEY
                   optional: true
             # OpenTelemetry passthrough. The literals equal the code's
             # own defaults (core/.../OpenTelemetry.kt), so they change nothing until edited. To ship

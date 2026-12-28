@@ -28,7 +28,7 @@
 //
 // Env:
 //   STUB_TOADIE_PORT      listen port                                                 (default 18091)
-//   STUB_TOADIE_API_KEY   the one key; must equal the app's TOADIE_API_KEY            (default e2e-only-not-a-secret)
+//   STUB_TOADIE_API_KEY   the one key; the suite connects the app with it (tests/toadieStub.ts) (default e2e-only-not-a-secret)
 //
 // Logging: one line per request, method, path and the operation's name; never a header, so never the key.
 import { createServer } from "node:http";

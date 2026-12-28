@@ -789,11 +789,12 @@ class ConnectionPoolTest {
         // r2dbc-pool exposes PoolMetrics; an upgrade that dropped it would silently blank the pool figures.
         val metrics = pool.metrics.orElse(null)
         assertNotNull(metrics, "r2dbc-pool exposes PoolMetrics")
+        // The pool opens its first connections by itself, and the application is up as soon as one of them is: another one counts as
+        // allocated while it is still being opened, and the clock of Toadie's readings holds one while it looks whether anything is
+        // to be read, once at the start and then every 30 s. One that was lost would never become idle.
+        val settled = pollUntil(10_000) { metrics.allocatedSize() >= 1 && metrics.idleSize() == metrics.allocatedSize() }
         assertEquals(0, metrics.acquiredSize())
         assertEquals(0, metrics.pendingAcquireSize())
-        // The pool opens its first connections by itself, and the application is up as soon as one of them is: another one counts as
-        // allocated while it is still being opened. One that was lost would never become idle.
-        val settled = pollUntil(10_000) { metrics.allocatedSize() >= 1 && metrics.idleSize() == metrics.allocatedSize() }
         assertTrue(settled, "everything allocated becomes idle: ${metrics.idleSize()} of ${metrics.allocatedSize()}")
         suspendTransaction(application.attributes[DatabaseKey]) {
             touchDatabase()

@@ -670,8 +670,8 @@ Toadie is a sister app whose entities (a service, a `resource` such as a databas
 **identifier**. A person says in Hypatia that a database, schema or table **is the same as** (`SAME`) such an entity, or **is used by**
 (`USED_BY`) it, and gets a link that opens the entity in Toadie. **Adding or showing a reference asks nothing of Toadie**: it is two strings, kept as they were
 given (both compare without case, as Toadie's own unique index does: `LOWER`, PostgreSQL's fold), and not checked against anything. The two are
-always two separate values, never one `blueprint/identifier` string. Where the deployment reads Toadie (`TOADIE_ENABLED`, `.claude/docs/security.md`
-"Reading Toadie"), the server keeps a copy of its entities (`.claude/docs/persistence.md` "Toadie copy (V27)") and a reference follows its
+always two separate values, never one `blueprint/identifier` string. Where the server reads Toadie (an administrator sets the connection,
+`.claude/docs/security.md` "Reading Toadie"), the server keeps a copy of its entities (`.claude/docs/persistence.md` "Toadie copy (V27)") and a reference follows its
 entity ("A reference follows its entity" below); the row and the history keep the two strings a person gave.
 
 - **Table:** `asset_toadie_references` (`V17`): asset, kind, blueprint (at most 100 characters, as Toadie's blueprints), identifier (at most
@@ -685,8 +685,8 @@ entity ("A reference follows its entity" below); the row and the history keep th
   link) and can lose one; it keeps what it had. A database that leaves the catalog takes its references with it.
 - **History:** `REFERENCE_ADDED` and `REFERENCE_REMOVED` on the asset, with `kind`, `blueprint` and `identifier` as a person typed them, in the transaction of the change. A
   reference is not metadata: it does not move the asset's revision. An import never touches one.
-- **The address:** `TOADIE_BROWSER_URL` (`toadie.browserUrl`), optional and validated at start (`catalog/ToadieBrowserUrl.kt`), is where links into
-  Toadie start; `GET /api/v1/toadie` hands it to the SPA (null when unset), beside `reading`, the state of the copy. References are read and written whether or not it is set; only the
+- **The address:** the connection's `browserUrl`, optional and set by an administrator (`catalog/ToadieBrowserUrl.kt` is its shape), is where
+  links into Toadie start; `GET /api/v1/toadie` hands it to the SPA (null when unset), beside `reading`, the state of the copy. References are read and written whether or not it is set; only the
   SPA hides its card. Toadie's two public entity addresses, `/entities/<blueprint>/<identifier>` and `/entities/view?blueprint=&identifier=`,
   are built and taken apart in the browser (`web/src/utils/toadieLinks.ts`, ported from Toadie's `entityLinks.ts`).
 - **The page Toadie opens** (R2): `GET /api/v1/toadie-references?blueprint=&identifier=` answers which assets are said to be the same as, or
@@ -700,7 +700,7 @@ entity ("A reference follows its entity" below); the row and the history keep th
   every one of them. (An entity called `.` or `..` has no such address: a browser folds the path before anybody sees it.) It is pinned on the route in `web/src/App.tsx`, described in `.claude/docs/web/toadie.md` "The page Toadie opens" and guarded by
   `e2e/tests/toadie-entity.spec.ts`.
 - **A reference follows its entity** (`catalog/ToadieReferenceCopy.kt`). Once it is found to mean one, everything that shows or finds it
-  goes by the last blueprint and identifier Hypatia knew for that entity, **also where the deployment has stopped reading Toadie**: a
+  goes by the last blueprint and identifier Hypatia knew for that entity, **also where the server has stopped reading Toadie**: a
   typed name may by then be another entity's. A reference never found goes by the typed names. Where Toadie is read it also has the
   entity's `title` (null when the copy has none) and `toadieState`: `CURRENT`; `GONE` (with `goneSince` where the copy still has the
   entity; none for a set-aside one, which is one whose entity cannot be told, after an accepted reading or because the asset already

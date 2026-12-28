@@ -8,15 +8,16 @@ const IDLE_POLL_MS = 30_000;
 
 /**
  * The state of the server's reading of Toadie, `undefined` while it is being read. The same cache entry as `useToadieAddress`, so a
- * screen that needs both sends one request; only this look at it goes stale and is polled, while such a screen is open. Where the
- * server does not read Toadie, which is set at deploy time, nothing is asked again.
+ * screen that needs both sends one request; only this look at it is polled, while such a screen is open. While reading is switched
+ * off nothing is polled: the state is read again when a screen that shows it is opened or returned to, and at once after an
+ * administrator saves the connection.
  */
 export function useToadieReading(): ToadieReading | undefined {
   return useQuery({
     queryKey: TOADIE_KEY,
     queryFn: getToadie,
     select: (settings) => settings.reading,
-    staleTime: (query) => (query.state.data?.reading.enabled === false ? Infinity : IDLE_POLL_MS / 2),
+    staleTime: IDLE_POLL_MS / 2,
     refetchInterval: (query) => {
       const reading = query.state.data?.reading;
       if (!reading?.enabled) return false;

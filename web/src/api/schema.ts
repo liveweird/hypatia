@@ -494,11 +494,11 @@ export interface paths {
         };
         /**
          * Where links into Toadie start, and the state of reading it
-         * @description Any authenticated user. `browserUrl` is the address of Toadie that the deployment says its links start at
-         *     (`TOADIE_BROWSER_URL`: absolute http or https, no user info, query, fragment or trailing slash), or null where it says
-         *     none. It is only ever drawn as a link and never fetched. References can be read and written whether or not it is set;
-         *     only the page that shows them hides. `reading` says whether the server reads Toadie itself (`TOADIE_ENABLED`, at an
-         *     address of its own that no response holds) and how that goes: it changes with time, so a client asks again.
+         * @description Any authenticated user. `browserUrl` is the address of Toadie that links into it start at, as an administrator set it
+         *     (absolute http or https, no user info, query, fragment or trailing slash), or null where none is set. It is only ever
+         *     drawn as a link and never fetched. References can be read and written whether or not it is set; only the page that shows
+         *     them hides. `reading` says whether the server reads Toadie itself (switched on by an administrator, at an address of its
+         *     own that only an administrator is told) and how that goes: it changes with time, so a client asks again.
          */
         get: operations["getToadie"];
         put?: never;
@@ -529,14 +529,82 @@ export interface paths {
          *     `accept` names the hold that the administrator saw and accepts. Accepting it means that Hypatia takes this Toadie's data
          *     in place of the copy and looks for the entity of every reference again, by its id and the last names it knew; a
          *     reference whose entity cannot be told for certain reads as gone until an entity with that id and those names appears.
-         *     `409` when that hold is not the one standing, or while a reading runs: nothing is accepted then. A code that is not a
-         *     hold is `400`.
+         *     An acceptance belongs to the connection it was seen for: with `accept` goes `connectionRevision`, the
+         *     `reading.connectionRevision` of the answer that showed the hold (`400` naming it without). `409` when that is not the
+         *     connection's revision now, when the hold is not the one standing, or while a reading runs: nothing is accepted then. A
+         *     connection saved after the `202` and before the reading began accepts nothing either. A code that is not a hold is `400`.
          *
          *     `429` with `Retry-After` for another reading asked for within 10 seconds; a request that starts none, because one runs or
-         *     because a hold stands and `accept` is not given, is not counted. `503` where this deployment does not read
-         *     Toadie.
+         *     because a hold stands and `accept` is not given, is not counted.
+         *
+         *     `409` also when nothing can be read: with the problem `type` `urn:hypatia:toadie-not-enabled` while reading Toadie is
+         *     switched off, and `urn:hypatia:toadie-connection-unusable` while the stored key cannot be read or the stored address is
+         *     not one that may be called (`GET /api/v1/toadie/connection`).
          */
         post: operations["refreshToadie"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/toadie/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The connection to Toadie
+         * @description Administrators only. Where the server reads Toadie from and how often, as stored. The key is never in an answer:
+         *     `hasApiKey` says that one is stored, and `apiKeyUnreadable` that it can no longer be read (the server's encryption key
+         *     was lost or changed, or the stored address was changed outside the application), in which case nothing is read until it
+         *     is entered again.
+         */
+        get: operations["getToadieConnection"];
+        /**
+         * Set the connection to Toadie
+         * @description Administrators only. Takes effect at once on every instance: where reading is on, a reading starts (it is not counted by
+         *     the pause of "read now"), a reading that runs for the connection as it was changes nothing, and `reading.problem` is
+         *     cleared. A save that changes only `browserUrl` does not touch the reading. What waits for a person (`reading.heldBack`)
+         *     stays: another address is still held back.
+         *
+         *     `revision` is the one the form was loaded with: `409` `urn:hypatia:toadie-connection-changed` when the connection was
+         *     saved meanwhile, `409` `urn:hypatia:database-busy` (`databases` empty) when a reading was being published for longer
+         *     than about five seconds. Nothing is changed then.
+         *
+         *     The key is sealed to the server address. A changed server address (after normalising: scheme and host without case, no
+         *     default port, no trailing slash) needs `apiKey` in the same request (`400` naming `apiKey`); while the address is the
+         *     same, a blank or absent `apiKey` keeps the stored one. An empty `baseUrl` removes the key and must come with `enabled`
+         *     false. `enabled` needs a server address and a key that can be read. A `400` names the member and never quotes its value.
+         */
+        put: operations["updateToadieConnection"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/toadie/connection-test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try a connection to Toadie
+         * @description Administrators only. Asks the Toadie at `baseUrl` for its revision once, and saves nothing. Without `apiKey` (or with a
+         *     blank one) the stored key is used, only when `baseUrl` is the stored address: otherwise `400` naming `apiKey`, so the
+         *     stored key is never sent anywhere else. A Toadie that cannot be asked or refuses is a `200` with `ok` false and a
+         *     `problem`. The address is judged and called as a reading does it. In an instance one test runs at a time, and at most 10
+         *     are run in a minute: another is `429` with `Retry-After`. A test that is refused `400` or `429` is not counted.
+         */
+        post: operations["testToadieConnection"];
         delete?: never;
         options?: never;
         head?: never;
@@ -556,7 +624,7 @@ export interface paths {
          *     Toadie whose title, identifier or blueprint holds `q`, without case and diacritics. Those whose title or identifier is `q`
          *     come first, then those that start with it, then those that hold it, then those whose blueprint alone does; by title within
          *     each. Without `q` (or with a blank one) the first by title. Unpaged: at most 20, with `truncated` when more match, so that
-         *     the answer is to type more. `copyRead` false says that nothing could be searched (this deployment does not read Toadie, or
+         *     the answer is to type more. `copyRead` false says that nothing could be searched (the server does not read Toadie, or
          *     has not read it yet), which is not the same as nothing found.
          */
         get: operations["searchToadieEntities"];
@@ -586,7 +654,7 @@ export interface paths {
          *     (a table's own, its schema's and its database's; a column's table, schema and database).
          *
          *     A reference that was found to mean an entity of Toadie goes by the last `blueprint` and `identifier` Hypatia knew for it,
-         *     also where the deployment no longer reads Toadie. Where it does, `title` is the entity's and `toadieState` says whether
+         *     also where the server no longer reads Toadie. Where it does, `title` is the entity's and `toadieState` says whether
          *     it is still there.
          */
         get: operations["listAssetToadieReferences"];
@@ -595,7 +663,7 @@ export interface paths {
          * Say that an asset is the same as, or is used by, an entity of Toadie
          * @description Any authenticated user. On a database, schema or table: `400` for a column and for an asset that its database no longer
          *     has (the same rule as for adding a link). The `blueprint` and the `identifier` of the entity are two separate values and
-         *     are kept exactly as given; nothing in Toadie changes, and Toadie is not asked. Where the deployment reads Toadie, the
+         *     are kept exactly as given; nothing in Toadie changes, and Toadie is not asked. Where the server reads Toadie, the
          *     reference takes the entity of Hypatia's copy that has these names (the exact spelling first, then without case) and
          *     follows it from then on; an entity the copy does not have is not refused, and the reference takes it once a reading
          *     brings it (so too while a reading is held back). `409` for the same kind and entity on the same asset: the same entity
@@ -629,7 +697,7 @@ export interface paths {
          *     (`state` REMOVED) are included and marked. Ordered by kind (`SAME` before `USED_BY`), then by the path of the asset;
          *     there is no `sort`.
          *
-         *     Where the deployment reads Toadie, the keys are the names an entity has now: a renamed entity is found by its new names
+         *     Where the server reads Toadie, the keys are the names an entity has now: a renamed entity is found by its new names
          *     and no longer by its old ones, and an entity that took over a name does not get the other's assets. References to an
          *     entity that is gone are found by its last names only while no entity in Toadie has them. `entity` says what Hypatia's
          *     copy knows of the entity of these names, whether anything is linked to it or not.
@@ -2868,7 +2936,7 @@ export interface components {
         /**
          * @description What Hypatia's copy of Toadie says of the entity of a reference. `CURRENT`: it is in Toadie. `GONE`: it is no longer
          *     there, it cannot be told which it is, or the asset has another reference to it. `UNKNOWN`: Toadie has been read and has no such entity. `NOT_READ`: this
-         *     deployment does not read Toadie, or has not read it since the reference was entered; nothing is said of its entity.
+         *     server does not read Toadie, or has not read it since the reference was entered; nothing is said of its entity.
          * @enum {string}
          */
         ToadieState: "CURRENT" | "GONE" | "UNKNOWN" | "NOT_READ";
@@ -2893,7 +2961,7 @@ export interface components {
             title: string | null;
         };
         ToadieEntitySearch: {
-            /** @description False where this deployment does not read Toadie or has not read it yet; `items` is empty then. */
+            /** @description False where the server does not read Toadie or has not read it yet; `items` is empty then. */
             copyRead: boolean;
             items: components["schemas"]["ToadieEntityMatch"][];
             /** @description More entities match than `items` holds. */
@@ -2917,7 +2985,7 @@ export interface components {
             inherited: boolean;
             /**
              * @description The title of the entity in Toadie; for a `GONE` one the last Hypatia knew. Null where there is none, or where the
-             *     deployment does not read Toadie.
+             *     server does not read Toadie.
              */
             title: string | null;
             toadieState: components["schemas"]["ToadieState"];
@@ -2954,16 +3022,14 @@ export interface components {
             entity: components["schemas"]["ToadieEntityState"];
         };
         ToadieSettings: {
-            /** @description Where links into Toadie start, without a trailing slash; null where the deployment sets none. */
+            /** @description Where links into Toadie start, without a trailing slash; null where none is set. */
             browserUrl: string | null;
             reading: components["schemas"]["ToadieReadingState"];
         };
         /** @description The state of the copy that Hypatia keeps of Toadie. Where `enabled` is false every other member is empty. */
         ToadieReadingState: {
-            /** @description Whether this deployment reads Toadie. */
+            /** @description Whether reading Toadie is switched on. */
             enabled: boolean;
-            /** @description Whether the instance that answers reads by itself; false where its interval is 0, which leaves that to another. */
-            scheduled: boolean;
             /** @description Whether a reading is under way. */
             running: boolean;
             /**
@@ -2983,9 +3049,86 @@ export interface components {
              * @description The entities of the copy that are still in Toadie.
              */
             entityCount: number;
+            /**
+             * Format: int64
+             * @description The `revision` of the connection that this state belongs to; 0 where nothing is read. An acceptance of `heldBack` names it.
+             */
+            connectionRevision: number;
+        };
+        /** @description The connection to Toadie as stored. The key is never part of it. */
+        ToadieConnectionState: {
+            /** @description Toadie as the Hypatia server reaches it; null where none is set. */
+            baseUrl: string | null;
+            /** @description Where links into Toadie start in a browser; null where none is set. */
+            browserUrl: string | null;
+            /** @description A key is stored. */
+            hasApiKey: boolean;
+            /** @description The stored key cannot be read for the stored address; nothing is read until it is entered again. */
+            apiKeyUnreadable: boolean;
+            /** @description Whether the server reads Toadie. */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description Seconds between two readings.
+             */
+            refreshSeconds: number;
+            /**
+             * Format: int32
+             * @description The least `refreshSeconds` that is taken here.
+             */
+            minRefreshSeconds: number;
+            /** @description Whether `baseUrl` may be `http` (development mode only). */
+            httpAllowed: boolean;
+            /**
+             * Format: int64
+             * @description Sent back with a save; 0 before the first.
+             */
+            revision: number;
+            /**
+             * Format: int64
+             * @description When it was last saved, in epoch milliseconds.
+             */
+            updatedAt: number | null;
+            /** @description Who saved it last. */
+            updatedByName: string | null;
+        };
+        ToadieConnectionRequest: {
+            /** @description Toadie as the Hypatia server reaches it: `https` (`http` in development mode only), a path prefix is fine, no user info, query or fragment, no link-local or metadata address. An IP address is written as four decimal numbers (or in brackets for IPv6): a host that reads as a number another way (its last label all digits, or `0x…`) is refused. Null or blank removes it, with the key. */
+            baseUrl: string | null;
+            /** @description Where links into Toadie start in a browser, `http` or `https`; null or blank for none. */
+            browserUrl: string | null;
+            /** @description An integration key of Toadie with the scope `read`: printable ASCII without spaces. Null or blank keeps the stored one, which is possible only while the server address stays the same. */
+            apiKey?: string | null;
+            /** @description Whether the server reads Toadie. */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description Seconds between two readings; at least `minRefreshSeconds`.
+             */
+            refreshSeconds: number;
+            /**
+             * Format: int64
+             * @description The `revision` the form was loaded with.
+             */
+            revision: number;
+        };
+        ToadieConnectionTestRequest: {
+            /** @description As in `ToadieConnectionRequest`. */
+            baseUrl: string;
+            /** @description The key to try; null or blank tries the stored one, only for the stored address. */
+            apiKey?: string | null;
+        };
+        ToadieConnectionTestResponse: {
+            ok: boolean;
+            problem: components["schemas"]["ToadieProblemOrNull"];
         };
         ToadieRefreshRequest: {
             accept?: components["schemas"]["ToadieHoldOrNull"];
+            /**
+             * Format: int64
+             * @description Required with `accept` (`400` without): `reading.connectionRevision` of the answer that showed the hold. Not used without `accept`.
+             */
+            connectionRevision?: number | null;
         };
         /**
          * @description A reading that waits for an administrator to accept it. `REVISION_WENT_BACK`: it is older than the stored copy.
@@ -4503,7 +4646,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
             };
         };
-        /** @description Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on /login), or too many imports, catalog queries, path searches, reads of the results to check or pictures of the lineage are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted, or a reading of Toadie was asked for a moment ago. */
+        /** @description Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on /login), or too many imports, catalog queries, path searches, reads of the results to check or pictures of the lineage are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted, or a reading of Toadie was asked for a moment ago, or a connection test of Toadie is running or ten were run within a minute. */
         TooManyRequests: {
             headers: {
                 [name: string]: unknown;
@@ -5402,11 +5545,8 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            409: components["responses"]["Conflict"];
-            429: components["responses"]["TooManyRequests"];
-            500: components["responses"]["InternalServerError"];
-            /** @description Reading Toadie is not enabled on this deployment */
-            503: {
+            /** @description The connection was saved since the hold was seen, the hold is not the one standing or a reading runs, or (`urn:hypatia:toadie-not-enabled`, `urn:hypatia:toadie-connection-unusable`) nothing can be read */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5414,6 +5554,97 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getToadieConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToadieConnectionState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    updateToadieConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToadieConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description The connection as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToadieConnectionState"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description `urn:hypatia:toadie-connection-changed` (saved meanwhile; `revision` is not the stored one) or `urn:hypatia:database-busy` (the state of the reading is being written). Nothing was changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
+                };
+            };
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    testToadieConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToadieConnectionTestRequest"];
+            };
+        };
+        responses: {
+            /** @description The outcome */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToadieConnectionTestResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
         };
     };
     searchToadieEntities: {

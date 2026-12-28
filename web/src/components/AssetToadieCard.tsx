@@ -33,8 +33,8 @@ const WRAP = { overflowWrap: "anywhere" } as const;
 /**
  * What is said about an asset and the entities of Toadie: "same as" and "used by", its own and what is said above it (each with the
  * asset it is said on), every one a link that opens the entity in Toadie in a new tab, unless the entity is no longer there.
- * Where the server reads Toadie each shows the title of its entity and what is wrong with it. Only drawn where the deployment gives the
- * address of Toadie; the references exist whether or not it does. A column has none of its own and shows those above it.
+ * Where the server reads Toadie each shows the title of its entity and what is wrong with it. Only drawn where an administrator has set the
+ * address of Toadie for links; the references exist whether or not it does. A column has none of its own and shows those above it.
  */
 export default function AssetToadieCard({ asset }: { asset: Asset }) {
   const address = useToadieAddress();
@@ -103,7 +103,7 @@ function ToadieCard({ asset, address }: { asset: Asset; address: string }) {
             </Stack>
           ))
         )}
-        <ToadieReadingStatus variant="footer" />
+        <ToadieReadingStatus />
       </Stack>
 
       <ToadieReferenceFormModal asset={asset} address={address} opened={adding} onClose={() => setAdding(false)} />

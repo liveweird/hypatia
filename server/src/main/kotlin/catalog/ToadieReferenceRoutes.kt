@@ -30,7 +30,7 @@ class ToadieReferenceId(val id: UInt)
 
 /**
  * The references between assets and the entities of Toadie, open to every signed-in person as links are. They read and write whether
- * or not the deployment says where Toadie is (`toadie/ToadieRoutes.kt`).
+ * or not it is set where Toadie is (`toadie/ToadieRoutes.kt`).
  */
 fun Application.configureToadieReferenceRoutes() {
     val references = attributes[ToadieReferenceServiceKey]

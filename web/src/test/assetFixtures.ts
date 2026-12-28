@@ -4,6 +4,7 @@ import type {
   ToadieEntityState,
   ToadieMatch,
   ToadieMatchPage,
+  ToadieConnection,
   ToadieReading,
   ToadieReference,
   ToadieSettings,
@@ -129,19 +130,37 @@ export function link(overrides: Partial<Link> = {}): Link {
 function toadieReading(overrides: Partial<ToadieReading> = {}): ToadieReading {
   return {
     enabled: false,
-    scheduled: false,
     running: false,
     lastSuccessAt: null,
     lastAttemptAt: null,
     problem: null,
     heldBack: null,
     entityCount: 0,
+    connectionRevision: 4,
     ...overrides,
   };
 }
 
 export function toadieSettings(browserUrl: string | null, reading: Partial<ToadieReading> = {}): ToadieSettings {
   return { browserUrl, reading: toadieReading(reading) };
+}
+
+/** The connection as an administrator is told it: saved once, reading, its key stored. */
+export function toadieConnection(overrides: Partial<ToadieConnection> = {}): ToadieConnection {
+  return {
+    baseUrl: "https://toadie.internal",
+    browserUrl: "https://toadie.example.test",
+    hasApiKey: true,
+    apiKeyUnreadable: false,
+    enabled: true,
+    refreshSeconds: 300,
+    minRefreshSeconds: 60,
+    httpAllowed: false,
+    revision: 4,
+    updatedAt: 1_700_000_000_000,
+    updatedByName: "Alice Admin",
+    ...overrides,
+  };
 }
 
 /** A reference said on the table `invoices`, as the table's own page reads it. */

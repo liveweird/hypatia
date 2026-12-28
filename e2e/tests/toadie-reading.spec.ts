@@ -51,7 +51,7 @@ test("an entity found by searching is linked to a table, is followed through a r
 }) => {
   await needsToadieStub(request);
   const address = await toadieAddress(request);
-  expect(address, "the overlay gives an address for links into Toadie").not.toBeNull();
+  expect(address, "the global setup gives an address for links into Toadie").not.toBeNull();
   const identifier = uniqueText("e2e-rename");
   const renamed = `${identifier}-moved`;
   const title = `Customer store ${identifier}`;

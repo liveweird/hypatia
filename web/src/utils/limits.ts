@@ -15,6 +15,11 @@ export const TOADIE_IDENTIFIER_MAX = 200;
 export const TOADIE_NOTE_MAX = 2000;
 /** The longest text the search of Toadie's entities takes. */
 export const TOADIE_SEARCH_MAX = 200;
+/** Both addresses of the connection to Toadie, and its key: `ToadieConnectionRequest`. */
+export const TOADIE_ADDRESS_MAX = 2048;
+export const TOADIE_API_KEY_MAX = 512;
+/** The longest time between two readings of Toadie, in seconds (the shortest is the server's to say). */
+export const TOADIE_REFRESH_MAX_SECONDS = 3600;
 /** The name of a saved query: `SavedQueryRequest.name`. */
 export const SAVED_QUERY_NAME_MAX = 100;
 

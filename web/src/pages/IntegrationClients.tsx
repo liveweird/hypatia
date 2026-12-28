@@ -37,7 +37,7 @@ import PageHeader from "../components/PageHeader";
 import PaginationBar from "../components/PaginationBar";
 import RevealablePassword from "../components/RevealablePassword";
 import TableLoadingRow from "../components/TableLoadingRow";
-import ToadieReadingStatus from "../components/ToadieReadingStatus";
+import ToadieConnectionCard from "../components/ToadieConnectionCard";
 import { charCountDescription } from "../utils/charCount";
 import { accessBody, accessSummary, NEW_KEY_ACCESS, SCOPE_BADGES } from "../utils/keyAccess";
 import { createBusyMessage, dropDeletedDatabases } from "../utils/keyAccessErrors";
@@ -186,9 +186,6 @@ export default function IntegrationClients() {
   return (
     <Stack gap="md">
       <PageHeader title={t("integration.title")} description={t("integration.hint")} />
-
-      {/* The other integration: Hypatia reading Toadie. Here so that an administrator finds its state with no asset to open. */}
-      <ToadieReadingStatus variant="card" />
 
       <Paper withBorder p="md" radius="md">
         <Stack gap="sm">
@@ -378,6 +375,9 @@ export default function IntegrationClients() {
         loading={revoking}
         error={revokeError ? { title: t("integration.revokeFailed"), message: revokeError } : null}
       />
+
+      {/* The other integration, Hypatia reading Toadie: its connection is set here. Last, so that a new key stays in sight on a phone. */}
+      <ToadieConnectionCard />
     </Stack>
   );
 }

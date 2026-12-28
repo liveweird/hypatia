@@ -30,8 +30,6 @@ ktor:
       # — infrastructure
       - ch.nokillswit.infra.mail.MailKt.configureMail
       - ch.nokillswit.infra.crypto.CryptoKt.configureCrypto
-      # The settings of reading Toadie (`.claude/docs/security.md` "Reading Toadie"): a bad one stops the start before Flyway migrates.
-      - ch.nokillswit.toadie.ToadieConfigKt.configureToadie
       - ch.nokillswit.infra.db.FlywayKt.configureFlyway
       - ch.nokillswit.infra.db.DatabaseKt.configureDatabase
       - ch.nokillswit.infra.db.BootstrapKt.configureBootstrap
@@ -58,8 +56,8 @@ ktor:
       - ch.nokillswit.catalog.AssetRoutesKt.configureAssetRoutes
       - ch.nokillswit.catalog.LinkRoutesKt.configureLinkRoutes
       - ch.nokillswit.catalog.ToadieReferenceRoutesKt.configureToadieReferenceRoutes
-      # Reading Toadie, where enabled: the copy and its clock, then its address, its state and "read now"
-      # (`.claude/docs/security.md` "Reading Toadie").
+      # Reading Toadie: the copy and its clock, which runs always (the connection is a row an administrator sets), then its address of
+      # links, its state, "read now" and the connection (`.claude/docs/security.md` "Reading Toadie").
       - ch.nokillswit.toadie.ToadieScheduleKt.configureToadieSchedule
       - ch.nokillswit.toadie.ToadieRoutesKt.configureToadieRoutes
       - ch.nokillswit.catalog.ClassificationRoutesKt.configureClassificationRoutes
@@ -295,24 +293,6 @@ telemetry:
   sampleIntervalSeconds: "$TELEMETRY_SAMPLE_INTERVAL_SECONDS:300"
   # How often the catalog's sizes and row counts are measured (900..86400).
   storageIntervalSeconds: "$TELEMETRY_STORAGE_INTERVAL_SECONDS:3600"
-
-# Toadie, the sister app whose entities a database, schema or table can be said to be or to be used by (`.claude/docs/security.md` "Toadie"
-# and "Reading Toadie"). Two separate things: where the links in the browser start, and how the server reads Toadie itself.
-toadie:
-  # Only the address links into Toadie start at, drawn in the SPA and never fetched. Blank (the default) = no address: the references are
-  # kept and served all the same, and the SPA shows no Toadie card. Otherwise an absolute http or https address (a path prefix is fine)
-  # with no user info, query or fragment, e.g. https://toadie.example.com; anything else refuses to start.
-  browserUrl: "$TOADIE_BROWSER_URL:"
-  # Reading Toadie, OFF by default. When on, a missing address or key refuses to start.
-  enabled: "$TOADIE_ENABLED:false"
-  # Toadie as the SERVER reaches it (often not the address above): https, or http in development; a path prefix is fine; no user info,
-  # query or fragment.
-  baseUrl: "$TOADIE_BASE_URL:"
-  # A secret: an integration key of Toadie with the scope `read`, made for Hypatia alone (Toadie limits requests per key).
-  apiKey: "$TOADIE_API_KEY:"
-  # Seconds between two readings, 60..3600; 0 leaves the reading to another instance. Development mode also takes 1..59, so that a test
-  # stack does not wait a minute. Validated on every start, on or off.
-  refreshSeconds: "$TOADIE_REFRESH_SECONDS:300"
 
 # The MCP endpoint (POST /integration/mcp); admin key management remains available when disabled.
 integration:

@@ -1,5 +1,6 @@
 package ch.nokillswit
 
+import ch.nokillswit.auth.hashPassword
 import ch.nokillswit.catalog.AssetEventType
 import ch.nokillswit.catalog.ToadieEntityState
 import ch.nokillswit.catalog.ToadieMatchPage
@@ -7,20 +8,24 @@ import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.catalog.ToadieReferenceList
 import ch.nokillswit.catalog.ToadieReferenceRequest
 import ch.nokillswit.catalog.ToadieReferenceResponse
-import ch.nokillswit.catalog.ToadieReferenceService
 import ch.nokillswit.catalog.ToadieState
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.longOrNull
+import ch.nokillswit.integration.IntegrationClientService
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.toadie.ToadieAttempt
+import ch.nokillswit.toadie.ToadieConnectionServiceKey
 import ch.nokillswit.toadie.ToadieEntity
 import ch.nokillswit.toadie.ToadieEntityMatch
 import ch.nokillswit.toadie.ToadieEntitySearch
 import ch.nokillswit.toadie.ToadieReading
-import ch.nokillswit.toadie.ToadieRefreshKey
+import ch.nokillswit.toadie.ToadieScheduleKey
 import ch.nokillswit.toadie.ToadieSink
 import ch.nokillswit.toadie.ToadieSource
 import ch.nokillswit.toadie.ToadieSourceKey
+import ch.nokillswit.users.User
+import ch.nokillswit.users.UserRole
+import ch.nokillswit.users.UserService
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.delete
@@ -33,7 +38,7 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
-import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -46,7 +51,6 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
@@ -71,9 +75,9 @@ private class ChangingToadie : ToadieSource {
 }
 
 /**
- * References to Toadie where the deployment reads it: they follow their entity by id, are found by the names it has now, say what
- * became of it, and the entities can be searched. The copy is one for the whole database, so it is emptied around every test, and
- * every entity has an id and a name of its own: the references of other tests then mean nothing here.
+ * References to Toadie where the server reads it: they follow their entity by id, are found by the names it has now, say what
+ * became of it, and the entities can be searched. The copy and the connection are one for a whole database, so these tests have
+ * one of their own, empty it before each of them, and give every entity an id and a name of its own.
  */
 class ToadieReferenceCopyTest {
     private val same = ToadieReferenceKind.SAME
@@ -82,25 +86,18 @@ class ToadieReferenceCopyTest {
     private lateinit var app: Application
     private val tag = freshName("t").replace("-", "")
 
-    /** Before a test once its application has made the schema, and after it, so that no other test meets this copy. */
-    @AfterTest
-    fun emptyCopy() = runBlocking<Unit> {
-        sql("DELETE FROM toadie_entities")
-        sql(
-            "UPDATE toadie_status SET last_success_at = NULL, last_attempt_at = NULL, problem = NULL, held_back = NULL, " +
-                "revision_hold_covered = FALSE, revision = NULL, source_address_sha256 = NULL, entity_count = 0, " +
-                "claimed_until = NULL, next_reading_at = 0",
-        )
+    @BeforeTest
+    fun emptyCopy() {
+        ScheduledCopyDatabase.emptyCopy()
     }
 
-    private suspend fun sql(statement: String) = suspendTransaction(sharedDatabaseForTests()) { SqlText(statement).execute() }
+    private suspend fun sql(statement: String) = suspendTransaction(ScheduledCopyDatabase.database) { SqlText(statement).execute() }
 
-    private suspend fun ApplicationTestBuilder.readingToadie(vararg extra: Pair<String, String>) {
+    /** An application over the database of its own, with Toadie not switched on. */
+    private suspend fun ApplicationTestBuilder.started(vararg extra: Pair<String, String>) {
         configureApp(
-            "toadie.enabled" to "true",
-            "toadie.baseUrl" to "https://toadie.example",
-            "toadie.apiKey" to "toadie-test-key-not-a-secret",
-            "toadie.refreshSeconds" to "0",
+            "postgres.jdbcUrl" to ScheduledCopyDatabase.jdbcUrl,
+            "postgres.r2dbcUrl" to ScheduledCopyDatabase.r2dbcUrl,
             *extra,
         )
         application {
@@ -108,15 +105,41 @@ class ToadieReferenceCopyTest {
             app = this
         }
         startApplication()
-        emptyCopy()
     }
+
+    private suspend fun ApplicationTestBuilder.readingToadie(vararg extra: Pair<String, String>) {
+        started(*extra)
+        switchToadie(on = true)
+        ScheduledCopyDatabase.postponeClock()
+    }
+
+    private suspend fun switchToadie(on: Boolean) {
+        app.attributes[ToadieConnectionServiceKey].saveForTest(enabled = on)
+    }
+
+    private suspend fun refresh(): ToadieAttempt = checkNotNull(app.attributes[ToadieScheduleKey].refresher()).refresh(asked = true)
+
+    private suspend fun account(role: UserRole, email: String = uniqueEmail("toadie-copy")): UInt =
+        UserService(ScheduledCopyDatabase.database).create(
+            User(name = "Test", email = email, passwordHash = hashPassword("pw", cost = 4), role = role, language = "en"),
+        )
+
+    private suspend fun ApplicationTestBuilder.signedIn(role: UserRole): HttpClient {
+        val email = uniqueEmail("toadie-copy")
+        account(role, email)
+        return authedClient(email, "pw")
+    }
+
+    private suspend fun ApplicationTestBuilder.administrator() = signedIn(UserRole.ADMIN)
+
+    private suspend fun ApplicationTestBuilder.person() = signedIn(UserRole.USER)
 
     private fun entity(id: Int, identifier: String, blueprint: String = "resource", title: String = "The $identifier") =
         ToadieEntity(id.toUInt(), blueprint, identifier, title, emptyList(), emptyList())
 
     private suspend fun toadieSays(vararg entities: ToadieEntity) {
         toadie.says(entities.toList())
-        val attempt = app.attributes[ToadieRefreshKey].refresh(asked = true)
+        val attempt = refresh()
         assertTrue(attempt is ToadieAttempt.Published, "$attempt")
     }
 
@@ -156,7 +179,7 @@ class ToadieReferenceCopyTest {
     private suspend fun HttpClient.tablesWhere(condition: String, database: String): Set<UInt> =
         queryPage("MATCH (:Database {name: '$database'})-[:HAS*]->(t:Table) WHERE $condition RETURN t").items.map { it.id }.toSet()
 
-    private suspend fun idOf(reference: UInt): Long? = suspendTransaction(sharedDatabaseForTests()) {
+    private suspend fun idOf(reference: UInt): Long? = suspendTransaction(ScheduledCopyDatabase.database) {
         SqlText("SELECT toadie_id FROM asset_toadie_references WHERE id = ").bind(reference).rows { listOf(it.longOrNull("toadie_id")) }
             .single().single()
     }
@@ -168,7 +191,7 @@ class ToadieReferenceCopyTest {
     @Test
     fun `a renamed entity keeps its reference, which shows and is found by the new names and no longer by the old`() = testApplication {
         readingToadie()
-        val admin = catalogAdmin()
+        val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")
         val id = newId()
@@ -210,7 +233,7 @@ class ToadieReferenceCopyTest {
     @Test
     fun `entities that swap names take their assets along`() = testApplication {
         readingToadie()
-        val admin = catalogAdmin()
+        val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")
         val customers = admin.assetAt(db.id, "${db.name}.public.customers")
@@ -231,7 +254,7 @@ class ToadieReferenceCopyTest {
     @Test
     fun `an asset may refer to a renamed entity and to the one that took its old name`() = testApplication {
         readingToadie()
-        val admin = catalogAdmin()
+        val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")
         val (first, successor) = newId() to newId()
@@ -253,7 +276,7 @@ class ToadieReferenceCopyTest {
     @Test
     fun `an entity that is gone says since when, and another that takes its name does not get its assets`() = testApplication {
         readingToadie()
-        val admin = catalogAdmin()
+        val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")
         val customers = admin.assetAt(db.id, "${db.name}.public.customers")
@@ -294,7 +317,7 @@ class ToadieReferenceCopyTest {
     @Test
     fun `an entity the copy does not have is not refused, reads as unknown and is taken up by a later reading`() = testApplication {
         readingToadie()
-        val admin = catalogAdmin()
+        val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")
         toadieSays(entity(newId(), "somebody-else-$tag"))
@@ -322,7 +345,7 @@ class ToadieReferenceCopyTest {
     @Test
     fun `before the first reading nothing is known, and the typed names count`() = testApplication {
         readingToadie()
-        val admin = catalogAdmin()
+        val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")
 
@@ -340,12 +363,12 @@ class ToadieReferenceCopyTest {
 
     @Test
     fun `where Toadie is no longer read a found reference goes by the last names the copy has`() = testApplication {
-        usePostgresTestcontainer()
-        val admin = catalogAdmin()
+        readingToadie()
+        switchToadie(on = false)
+        val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")
         val customers = admin.assetAt(db.id, "${db.name}.public.customers")
-        emptyCopy()
         val id = newId()
         val created = admin.say(orders.id, "typed-$tag")
         sql("INSERT INTO toadie_entities (id, blueprint, identifier, title) VALUES ($id, 'resource', 'stored-$tag', 'Stored')")
@@ -377,15 +400,14 @@ class ToadieReferenceCopyTest {
     @Test
     fun `a reference entered while Toadie was not read does not take the entity that had its name before`() = testApplication {
         readingToadie()
-        val admin = catalogAdmin()
+        val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")
         val (first, second) = newId() to newId()
         toadieSays(entity(first, "off-$tag"))
-        val off = ToadieReferenceService(sharedDatabaseForTests(), readsToadie = false)
-        val user = suspendTransaction(sharedDatabaseForTests()) { SqlText("SELECT min(id) FROM users").long() }.toUInt()
-
-        val id = off.create(orders.id, ToadieReferenceRequest(same, "resource", "off-$tag"), user)
+        switchToadie(on = false)
+        val id = admin.say(orders.id, "off-$tag").id
+        switchToadie(on = true)
 
         assertEquals(ToadieState.NOT_READ, admin.reference(id).toadieState, "not the entity the old copy has under the name")
         assertNull(admin.reference(id).title)
@@ -396,7 +418,7 @@ class ToadieReferenceCopyTest {
     @Test
     fun `while a reading is held back a new reference takes no entity of the copy`() = testApplication {
         readingToadie()
-        val admin = catalogAdmin()
+        val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")
         val id = newId()
@@ -413,17 +435,17 @@ class ToadieReferenceCopyTest {
     @Test
     fun `a reference added while a publish takes too long takes the entity as it was, and follows its rename`() = testApplication {
         readingToadie()
-        val admin = catalogAdmin()
+        val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")
         val (first, second) = newId() to newId()
         toadieSays(entity(first, "slow-$tag", title = "Slow"))
         toadie.says(listOf(entity(first, "slow-old-$tag"), entity(second, "slow-$tag")))
         // Stops the publish after it has renamed, with the status row held.
-        val relations = holdLocks("LOCK TABLE toadie_relations IN EXCLUSIVE MODE")
+        val relations = holdLocks("LOCK TABLE toadie_relations IN EXCLUSIVE MODE", url = ScheduledCopyDatabase.jdbcUrl)
         try {
             coroutineScope {
-                val publishing = async(Dispatchers.IO) { app.attributes[ToadieRefreshKey].refresh(asked = true) }
+                val publishing = async(Dispatchers.IO) { refresh() }
                 val created = try {
                     awaitBlockedBy(relations.pid)
                     val started = TimeSource.Monotonic.markNow()
@@ -447,12 +469,12 @@ class ToadieReferenceCopyTest {
     @Test
     fun `a statement timeout shorter than the wait for a publish still saves the reference`() = testApplication {
         readingToadie("postgres.statementTimeoutSeconds" to "2")
-        val admin = catalogAdmin()
+        val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")
         val id = newId()
         toadieSays(entity(id, "short-$tag"))
-        val publishing = holdLocks("SELECT id FROM toadie_status WHERE id = 1 FOR UPDATE")
+        val publishing = holdLocks("SELECT id FROM toadie_status WHERE id = 1 FOR UPDATE", url = ScheduledCopyDatabase.jdbcUrl)
         val created = try {
             admin.say(orders.id, "short-$tag")
         } finally {
@@ -464,13 +486,14 @@ class ToadieReferenceCopyTest {
     @Test
     fun `adding waits for a publish that writes references no longer than it may, and then changes nothing`() = testApplication {
         readingToadie()
-        val admin = catalogAdmin()
+        val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")
         toadieSays(entity(newId(), "locked-$tag"))
         val publishing = holdLocks(
             "SELECT id FROM toadie_status WHERE id = 1 FOR UPDATE",
             "LOCK TABLE asset_toadie_references IN SHARE ROW EXCLUSIVE MODE",
+            url = ScheduledCopyDatabase.jdbcUrl,
         )
         try {
             val started = TimeSource.Monotonic.markNow()
@@ -488,7 +511,7 @@ class ToadieReferenceCopyTest {
     @Test
     fun `a lookup is about the entity with the exact spelling before one that differs in case`() = testApplication {
         readingToadie()
-        val admin = catalogAdmin()
+        val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")
         val customers = admin.assetAt(db.id, "${db.name}.public.customers")
@@ -506,12 +529,12 @@ class ToadieReferenceCopyTest {
     @Test
     fun `a reference added while a publish runs waits for it and takes what it published`() = testApplication {
         readingToadie()
-        val admin = catalogAdmin()
+        val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")
         val id = newId()
         toadieSays(entity(id, "before-$tag"))
-        val publishing = holdLocks("SELECT id FROM toadie_status WHERE id = 1 FOR UPDATE")
+        val publishing = holdLocks("SELECT id FROM toadie_status WHERE id = 1 FOR UPDATE", url = ScheduledCopyDatabase.jdbcUrl)
         try {
             coroutineScope {
                 val adding = async(Dispatchers.IO) { admin.say(orders.id, "after-$tag") }
@@ -536,7 +559,7 @@ class ToadieReferenceCopyTest {
     @Test
     fun `a found reference whose entity the copy does not have, and a set aside one, read as gone`() = testApplication {
         readingToadie()
-        val admin = catalogAdmin()
+        val admin = administrator()
         val db = admin.shopDatabase()
         val (orders, customers, totals) = listOf("orders", "customers", "order_totals")
             .map { admin.assetAt(db.id, "${db.name}.public.$it") }
@@ -577,13 +600,13 @@ class ToadieReferenceCopyTest {
     @Test
     fun `a key is told nothing more than before, and no tool shows a title`() = testApplication {
         readingToadie("integration.enabled" to "true")
-        val admin = catalogAdmin()
+        val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")
         toadieSays(entity(newId(), "key-$tag", title = "SecretTitle$tag"))
         admin.say(orders.id, "key-$tag", kind = usedBy)
 
-        withMcpAgent(IntegrationScope.READ) { agent ->
+        keyOfItsOwn { agent ->
             val asked = "MATCH (t:Table) WHERE 'resource KEY-$tag' IN t.toadieUsedBy RETURN t"
             val found = agent.call("run_query", mcpArgs("query" to asked))
             assertEquals(listOf(orders.path), found.items.map { it["path"]!!.jsonPrimitive.content }, found.message)
@@ -596,10 +619,17 @@ class ToadieReferenceCopyTest {
         }
     }
 
+    /** A `read` key of this database; `withMcpAgent` makes its keys in the one the tests share. */
+    private suspend fun ApplicationTestBuilder.keyOfItsOwn(block: suspend (McpAgent) -> Unit) {
+        val name = freshName("agent")
+        val created = IntegrationClientService(ScheduledCopyDatabase.database).create(name, account(UserRole.USER), IntegrationScope.READ)
+        block(McpAgent(jsonClient(), created.apiKey, created.id, name, created.serviceUserId))
+    }
+
     @Test
     fun `the search finds the entities still there by title, identifier and blueprint, the closest first`() = testApplication {
         readingToadie()
-        val user = catalogUser()
+        val user = person()
         val gone = entity(newId(), "gone-$tag", title = "Zażółć $tag")
         val rest = listOf(
             entity(newId(), "d-$tag", "service", "The Zazolc $tag of all"),
@@ -641,7 +671,7 @@ class ToadieReferenceCopyTest {
     @Test
     fun `the search holds 20, says when there are more, and refuses what it cannot take`() = testApplication {
         readingToadie()
-        val user = catalogUser()
+        val user = person()
         toadieSays(*(1..21).map { entity(newId(), "many-%02d-$tag".format(it)) }.toTypedArray())
 
         val many: ToadieEntitySearch = user.get("$SEARCH_PATH?q=many-").body()

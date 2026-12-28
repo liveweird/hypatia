@@ -55,11 +55,17 @@ internal suspend fun <T> toadieTransaction(database: R2dbcDatabase, block: suspe
 
 internal class ToadieStore(private val database: R2dbcDatabase) {
     /**
-     * Takes the next reading until [until], or null: somebody holds one, or (unless [asked]) it is not time. Of two instances the
-     * second waits for the row and then matches nothing. What earlier readings left in staging goes. A hold for another source
-     * goes when [address] is the copy's own again, and leaves what it covered.
+     * Takes the next reading until [until], or null: somebody holds one, the connection is no longer the [connection] it was built
+     * from, or (unless [asked]) it is not time. Of two instances the second waits for the row and then matches nothing. What earlier
+     * readings left in staging goes. A hold for another source goes when [address] is the copy's own again, and leaves what it
+     * covered.
+     *
+     * The connection is compared in the WHERE of this UPDATE on `toadie_status` itself: after a wait for the row PostgreSQL judges
+     * the row that was updated again, and not what a subquery read of another table (`persistence.md` "Toadie copy").
      */
-    suspend fun claim(now: Long, until: Long, asked: Boolean, address: String): ToadieClaim? = toadieTransaction(database) {
+    suspend fun claim(now: Long, until: Long, asked: Boolean, address: String, connection: Long): ToadieClaim? = toadieTransaction(
+        database,
+    ) {
         // Every expression of SET reads the row as it was.
         fun SqlText.sourceIsBack() = sql("COALESCE(held_back = 'SOURCE_IS_ANOTHER' AND source_address_sha256 = ").bind(address)
             .sql(", FALSE)")
@@ -68,7 +74,8 @@ internal class ToadieStore(private val database: R2dbcDatabase) {
             .sql(", held_back = CASE WHEN ").sourceIsBack()
             .sql(" THEN CASE WHEN revision_hold_covered THEN 'REVISION_WENT_BACK' END ELSE held_back END")
             .sql(", revision_hold_covered = revision_hold_covered AND NOT ").sourceIsBack()
-            .sql(" WHERE id = 1 AND (claimed_until IS NULL OR claimed_until <= ").bind(now).sql(")")
+            .sql(" WHERE id = 1 AND connection_revision = ").bind(connection)
+            .sql(" AND (claimed_until IS NULL OR claimed_until <= ").bind(now).sql(")")
         if (!asked) update.sql(" AND next_reading_at <= ").bind(now)
         val claim = update.sql(" RETURNING reading, $TOADIE_STORED_COLUMNS")
             .rows { ToadieClaim(it.long("reading"), it.toadieStored(), now) }
@@ -79,13 +86,17 @@ internal class ToadieStore(private val database: R2dbcDatabase) {
 
     /**
      * An attempt at a copy whose recorded hold still stands for [address]: no claim, only the note that it was tried and held.
-     * Null, and nothing written, when no such hold stands, somebody is reading, or (unless [asked]) it is not time. A hold that
-     * [claim] would change (another source met for the first time, or gone by itself) is not one that stands.
+     * Null, and nothing written, when no such hold stands, somebody is reading, the connection is no longer [connection], or
+     * (unless [asked]) it is not time. A hold that [claim] would change (another source met for the first time, or gone by itself)
+     * is not one that stands.
      */
-    suspend fun heldStill(now: Long, next: Long, asked: Boolean, address: String): ToadieProblem? = toadieTransaction(database) {
+    suspend fun heldStill(now: Long, next: Long, asked: Boolean, address: String, connection: Long): ToadieProblem? = toadieTransaction(
+        database,
+    ) {
         val update = SqlText("UPDATE toadie_status SET problem = held_back, last_attempt_at = ").bind(now)
             .sql(", next_reading_at = ").bind(next)
-            .sql(" WHERE id = 1 AND (claimed_until IS NULL OR claimed_until <= ").bind(now)
+            .sql(" WHERE id = 1 AND connection_revision = ").bind(connection)
+            .sql(" AND (claimed_until IS NULL OR claimed_until <= ").bind(now)
             .sql(") AND ((held_back = 'REVISION_WENT_BACK' AND COALESCE(source_address_sha256 = ").bind(address)
             .sql(", TRUE)) OR (held_back = 'SOURCE_IS_ANOTHER' AND source_address_sha256 <> ").bind(address).sql("))")
         if (!asked) update.sql(" AND next_reading_at <= ").bind(now)
@@ -94,8 +105,8 @@ internal class ToadieStore(private val database: R2dbcDatabase) {
 
     suspend fun status(now: Long): ToadieStatus = toadieTransaction(database) {
         SqlText(
-            "SELECT last_success_at, last_attempt_at, problem, held_back, entity_count, revision, claimed_until, next_reading_at " +
-                "FROM toadie_status WHERE id = 1",
+            "SELECT last_success_at, last_attempt_at, problem, held_back, entity_count, revision, claimed_until, next_reading_at, " +
+                "connection_revision FROM toadie_status WHERE id = 1",
         ).rows {
             ToadieStatus(
                 lastSuccessAt = it.longOrNull("last_success_at"),
@@ -106,12 +117,25 @@ internal class ToadieStore(private val database: R2dbcDatabase) {
                 revision = it.longOrNull("revision"),
                 running = (it.longOrNull("claimed_until") ?: 0) > now,
                 nextReadingAt = it.long("next_reading_at"),
+                connectionRevision = it.long("connection_revision"),
             )
         }.single()
     }
 
-    /** One page into staging, in a transaction of its own; nothing of it is kept here. */
-    suspend fun stage(reading: Long, page: List<ToadieEntity>) = toadieTransaction(database) {
+    /**
+     * One page into staging, in a transaction of its own; nothing of it is kept here. False, and nothing written, when
+     * [reading] is no longer the last claim: a later claim or a save of the connection took over, and what this one reads
+     * could never be published.
+     */
+    suspend fun stage(reading: Long, page: List<ToadieEntity>): Boolean = toadieTransaction(database) {
+        val latest = SqlText("SELECT id FROM toadie_status WHERE id = 1 AND reading = ").bind(reading)
+            .rows { true }.isNotEmpty()
+        if (latest) insertStaged(reading, page)
+        latest
+    }
+
+    /** In the caller's transaction. */
+    private suspend fun insertStaged(reading: Long, page: List<ToadieEntity>) {
         val entities = buildJsonArray {
             for (entity in page) {
                 add(
@@ -207,9 +231,14 @@ internal suspend fun deleteStaged(comparison: String, reading: Long) {
     }
 }
 
+/** Ends a reading from within its source: a later claim, or a save of the connection, took over. */
+internal class ToadieReadingOvertaken : RuntimeException("The reading of Toadie was overtaken")
+
 /** Takes the pages of one claimed reading into the staging tables. */
 internal class ToadieStaging(private val store: ToadieStore, private val reading: Long) : ToadieSink {
-    override suspend fun accept(entities: List<ToadieEntity>) = store.stage(reading, entities)
+    override suspend fun accept(entities: List<ToadieEntity>) {
+        if (!store.stage(reading, entities)) throw ToadieReadingOvertaken()
+    }
 
     override suspend fun forget() = store.forget(reading)
 }

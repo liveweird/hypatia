@@ -40,15 +40,16 @@ not a verified PostgreSQL backup unless the provider guarantees a database-consi
 
 ## Back up the encryption key
 
-The dump holds each stored connection password only as ciphertext (`databases.password_enc`,
-AES-256-GCM, `infra/crypto/FieldCipher.kt`). The key is not in the database: it is
+The dump holds each stored connection password (`databases.password_enc`) and the key of Toadie
+(`toadie_connection.api_key_enc`) only as ciphertext (AES-256-GCM, `infra/crypto/FieldCipher.kt`). The key is not in the database: it is
 `DATA_ENCRYPTION_KEY` in the `hypatia-secrets` Secret (and, during a key rotation,
 `DATA_ENCRYPTION_KEY_PREVIOUS`). **Back up `DATA_ENCRYPTION_KEY` with every database backup, in a
 different place from the dump.** Without it a restored database cannot decrypt its connection
 passwords: every catalogued database that has a connection loses it, and an administrator must
-enter each password again (schemas, metadata and history are not affected). Restore into a
+enter each password again, and the key of Toadie where one is stored (schemas, metadata and
+history are not affected). Restore into a
 deployment that carries the same key, or the old key as `DATA_ENCRYPTION_KEY_PREVIOUS` next to a
-new `DATA_ENCRYPTION_KEY`; the app re-encrypts every password under the new key at the next boot
+new `DATA_ENCRYPTION_KEY`; the app re-encrypts every password and the key of Toadie under the new key at the next boot
 (`.claude/docs/persistence.md` "Encrypted columns"). A dump made before version 0.4.0 holds passwords that were not yet sealed
 with the settings of their connection (engine, host, port, user, TLS, certificates): restored into 0.4.0 or later, with
 whichever key, none of them opens (no key helps: the old form is not read), the app starts, one warning in its log names the

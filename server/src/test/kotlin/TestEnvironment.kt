@@ -349,8 +349,10 @@ internal class LockHolder(val connection: java.sql.Connection, val pid: Int) {
     }
 }
 
-internal suspend fun holdLocks(vararg lockSql: String): LockHolder = withContext(Dispatchers.IO) {
-    val url = PostgresTestSupport.jdbcUrl
+internal suspend fun holdLocks(
+    vararg lockSql: String,
+    url: String = PostgresTestSupport.jdbcUrl,
+): LockHolder = withContext(Dispatchers.IO) {
     val connection = java.sql.DriverManager.getConnection(url, PostgresTestSupport.user, PostgresTestSupport.password)
     try {
         connection.autoCommit = false

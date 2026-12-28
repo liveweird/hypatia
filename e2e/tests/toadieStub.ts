@@ -1,13 +1,19 @@
 import type { APIRequestContext, APIResponse } from "@playwright/test";
-import { bearer } from "./catalog";
+import { bearer, withOwnApi } from "./catalog";
 import { expect, test } from "./helpers";
 
 // The control endpoints of the stand-in Toadie (stub-toadie/server.mjs, compose.toadie.yaml). A journey owns the entities it adds, whose
 // identifiers start with a prefix of its own (`uniqueText("e2e-…")`), and removes them by that prefix at the end. The seeded entities are
 // shared and cannot be changed. `failToadie`, `setToadieDown` and `lowerToadieRevision` act on every journey of the run (README, "The
-// stand-in Toadie"). The second half of the file says what Hypatia has made of it, through its own API.
+// stand-in Toadie"). The second half of the file says what Hypatia has made of it, through its own API, and how the suite connects it.
 
 export const TOADIE_STUB = process.env.E2E_TOADIE_STUB_URL ?? "http://localhost:18091";
+/** The stand-in as the app reaches it: its service name, at the port that is also the published one (compose.toadie.yaml). */
+export const TOADIE_STUB_ADDRESS = `http://stub-toadie:${new URL(TOADIE_STUB).port || "18091"}`;
+/** The stand-in's one key: a throwaway test value (compose.toadie.yaml), not a credential. */
+export const TOADIE_STUB_KEY = "e2e-only-not-a-secret";
+/** Where links start. No such host: the journeys check links into Toadie and follow none. */
+const TOADIE_LINKS_ADDRESS = "https://toadie.example.test";
 
 export interface StubEntity {
   blueprint: "_team" | "resource" | "dataset" | "service";
@@ -17,14 +23,32 @@ export interface StubEntity {
   relations?: Record<string, string | string[] | null>;
 }
 
-/** Skips a journey where the stack runs without the overlay; under CI that is a failure. */
-export async function needsToadieStub(request: APIRequestContext): Promise<void> {
-  const there = await request.get(`${TOADIE_STUB}/healthz`).then(
+function stubAnswers(request: APIRequestContext): Promise<boolean> {
+  return request.get(`${TOADIE_STUB}/healthz`).then(
     (response) => response.ok(),
     () => false,
   );
-  if (process.env.CI) expect(there, "CI must run the stack with the Toadie overlay (e2e/compose.toadie.yaml)").toBe(true);
-  test.skip(!there, "The stand-in Toadie is not running (e2e/compose.toadie.yaml)");
+}
+
+/**
+ * Set by the global setup, for the workers, where it left the connection to Toadie as it found it: the stack is not the suite's to
+ * set, so no journey of the stand-in runs against it.
+ */
+export const TOADIE_LEFT_ALONE = "E2E_TOADIE_LEFT_ALONE";
+
+/** Skips a journey where the stack runs without the overlay or is not the suite's to set; under CI that is a failure. */
+export async function needsToadieStub(request: APIRequestContext): Promise<void> {
+  const leftAlone = process.env[TOADIE_LEFT_ALONE] !== undefined;
+  const there = !leftAlone && (await stubAnswers(request));
+  if (process.env.CI) {
+    expect(there, "CI must run the stack with the Toadie overlay (e2e/compose.toadie.yaml) and name it with E2E_BASE_URL").toBe(true);
+  }
+  test.skip(
+    !there,
+    leftAlone
+      ? "The suite was not told which stack to use (E2E_BASE_URL or E2E_COMPOSE_PROJECT), so it did not connect this one"
+      : "The stand-in Toadie is not running (e2e/compose.toadie.yaml)",
+  );
 }
 
 async function answered<T>(response: APIResponse, status = 200): Promise<T> {
@@ -76,12 +100,92 @@ export async function toadieStubState(request: APIRequestContext) {
   );
 }
 
+// Hypatia's connection to it, which is set in the app (compose gives the app no setting for it).
+
+/** `GET /api/v1/toadie/connection`: the key is never in it. */
+export interface Connection {
+  baseUrl: string | null;
+  browserUrl: string | null;
+  hasApiKey: boolean;
+  apiKeyUnreadable: boolean;
+  enabled: boolean;
+  refreshSeconds: number;
+  revision: number;
+}
+
+export async function connectionOf(request: APIRequestContext, token: string): Promise<Connection> {
+  const response = await request.get("/api/v1/toadie/connection", { headers: bearer(token) });
+  expect(response.status(), "the connection to Toadie").toBe(200);
+  return (await response.json()) as Connection;
+}
+
+/** Saves [change] over the connection as it is now. Without `apiKey` the stored key stays. */
+export async function saveConnection(
+  request: APIRequestContext,
+  token: string,
+  change: Partial<Pick<Connection, "baseUrl" | "browserUrl" | "enabled" | "refreshSeconds">> & { apiKey?: string },
+): Promise<Connection> {
+  const { baseUrl, browserUrl, enabled, refreshSeconds, revision } = await connectionOf(request, token);
+  const response = await request.put("/api/v1/toadie/connection", {
+    headers: bearer(token),
+    data: { baseUrl, browserUrl, enabled, refreshSeconds, revision, ...change },
+  });
+  expect(response.status(), `save the connection to Toadie: ${await response.text()}`).toBe(200);
+  return (await response.json()) as Connection;
+}
+
+/**
+ * The global setup's, for a stack that is the suite's to set: gives it an address for links where it has none, and where the
+ * stand-in runs connects the app to it and waits until it has been read and nothing is held back. A stack that is connected already
+ * is saved the same way again. A connection to another server is never replaced: its key could not be put back.
+ */
+export async function connectToadie(): Promise<void> {
+  await withOwnApi(async (api, token) => {
+    const now = await connectionOf(api, token);
+    const browserUrl = now.browserUrl ?? TOADIE_LINKS_ADDRESS;
+    if (!(await stubAnswers(api))) {
+      if (now.browserUrl === null) await saveConnection(api, token, { browserUrl });
+      return;
+    }
+    if (now.baseUrl !== null && now.baseUrl !== TOADIE_STUB_ADDRESS) {
+      throw new Error(
+        "the stand-in Toadie answers, but this stack is connected to another server. Run the suite on a stack of its own, " +
+          "or without the stand-in.",
+      );
+    }
+    const before = (await readingOf(api, token)).lastSuccessAt;
+    await saveConnection(api, token, {
+      baseUrl: TOADIE_STUB_ADDRESS,
+      apiKey: TOADIE_STUB_KEY,
+      browserUrl,
+      enabled: true,
+      // The shortest a development stack allows.
+      refreshSeconds: 1,
+    });
+    // A hold that this connection meets (a stand-in that was started anew) is known only once Hypatia has read.
+    await expect
+      .poll(
+        async () => {
+          const { lastSuccessAt, problem, heldBack } = await readingOf(api, token);
+          return lastSuccessAt !== before || problem !== null || heldBack !== null;
+        },
+        { message: "Hypatia reads the stand-in", timeout: 30_000 },
+      )
+      .toBe(true);
+    // A hold that an interrupted run left would keep every journey that reads Toadie waiting.
+    await settleReading(api, token);
+  });
+}
+
 // What Hypatia has read of it.
 
 export interface Reading {
+  enabled: boolean;
+  lastSuccessAt: number | null;
   running: boolean;
   problem: string | null;
   heldBack: string | null;
+  connectionRevision: number;
 }
 
 export async function readingOf(request: APIRequestContext, token: string): Promise<Reading> {
@@ -90,11 +194,14 @@ export async function readingOf(request: APIRequestContext, token: string): Prom
   return ((await response.json()) as { reading: Reading }).reading;
 }
 
-/** Asks for a reading, accepting [accept] where one is held back. Too soon (429) or running (409) is fine: the caller looks again. */
-async function askForReading(request: APIRequestContext, token: string, accept: string | null = null): Promise<void> {
+/**
+ * Asks for a reading, accepting what [held] says is held back, with the connection it was read through. Too soon (429), running or
+ * a connection saved meanwhile (409) is fine: the caller looks again.
+ */
+async function askForReading(request: APIRequestContext, token: string, held?: Reading): Promise<void> {
   const response = await request.post("/api/v1/toadie/refresh", {
     headers: bearer(token),
-    data: accept === null ? {} : { accept },
+    data: held?.heldBack ? { accept: held.heldBack, connectionRevision: held.connectionRevision } : {},
   });
   expect([202, 409, 429], "ask for a reading").toContain(response.status());
 }
@@ -156,8 +263,9 @@ export async function settleReading(request: APIRequestContext, token: string): 
   await expect
     .poll(
       async () => {
-        const { problem, heldBack } = await readingOf(request, token);
-        if (problem !== null || heldBack !== null) await askForReading(request, token, heldBack);
+        const reading = await readingOf(request, token);
+        const { problem, heldBack } = reading;
+        if (problem !== null || heldBack !== null) await askForReading(request, token, reading);
         return { problem, heldBack };
       },
       { message: "a healthy reading of Toadie", timeout: 45_000, intervals: [500, 1_000, 2_000] },

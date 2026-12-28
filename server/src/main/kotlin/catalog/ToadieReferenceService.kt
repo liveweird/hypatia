@@ -14,6 +14,7 @@ import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.infra.paging.toPage
 import ch.nokillswit.toadie.lockToadieReferencesToAdd
 import ch.nokillswit.toadie.toadieEntityToMean
+import ch.nokillswit.toadie.toadieIsRead
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.util.AttributeKey
 import io.r2dbc.spi.IsolationLevel
@@ -28,19 +29,20 @@ internal const val TOO_MANY_TOADIE_REFERENCES = "An asset can have at most $MAX_
 private const val NO_COLUMN_REFERENCES = "A column has no references of its own: it shows those of its table and what is above it"
 
 /**
- * What people say about an asset and an entity of Toadie. A reference is two strings as a person gave them; where the deployment
- * reads Toadie ([readsToadie]) it also comes to mean an entity of Hypatia's copy of it, which it follows by id
- * (`toadie/ToadieReferenceIds.kt`, `ToadieReferenceCopy.kt`).
+ * What people say about an asset and an entity of Toadie. A reference is two strings as a person gave them; where the server
+ * reads Toadie ([toadieIsRead], asked by every call in its own transaction) it also comes to mean an entity of Hypatia's copy of
+ * it, which it follows by id (`toadie/ToadieReferenceIds.kt`, `ToadieReferenceCopy.kt`).
  * It is written under the shared lock on its database like every other write to an asset (`.claude/docs/persistence.md` "Locks and
  * cooperating writers"), in one transaction with its history line. An import never touches it, and it does not change the asset's
  * revision.
  */
-class ToadieReferenceService(private val database: R2dbcDatabase, private val readsToadie: Boolean) {
+class ToadieReferenceService(private val database: R2dbcDatabase) {
     private val events = EventLog(database, AssetEvents)
 
     /** What the asset says itself and what is said above it (its table, schema, database), own first; null when there is no such asset. */
     suspend fun listFor(assetId: UInt): ToadieReferenceList? = suspendTransaction(database) {
         if (assetRefs(listOf(assetId))[assetId] == null) return@suspendTransaction null
+        val readsToadie = toadieIsRead()
         val rows = SqlText(
             """WITH p AS (SELECT id, database_id, schema_id, table_id FROM assets WHERE id = """,
         ).bind(assetId).sql(
@@ -67,7 +69,7 @@ class ToadieReferenceService(private val database: R2dbcDatabase, private val re
      * asset that left the catalog meanwhile is skipped.
      */
     suspend fun matching(blueprint: String, identifier: String, paging: PageRequest): ToadieMatchPage = suspendTransaction(database) {
-        val entity = entityState(blueprint, identifier, readsToadie)
+        val entity = entityState(blueprint, identifier, toadieIsRead())
         fun linked(query: SqlText) = query.sql(" WHERE x.id = ANY(ARRAY(").add(referencesNamed(blueprint, identifier)).sql("))")
         val counted = SqlText(
             "SELECT count(*) FROM asset_toadie_references x JOIN assets a ON a.id = x.asset_id AND a.state <> 'DELETED' " +
@@ -100,6 +102,7 @@ class ToadieReferenceService(private val database: R2dbcDatabase, private val re
 
     /** One reference as the asset it is said on sees it; null when there is none. */
     suspend fun read(id: UInt): ToadieReferenceResponse? = suspendTransaction(database) {
+        val readsToadie = toadieIsRead()
         SqlText(
             """SELECT ${selectReference(readsToadie)}, a.id, a.kind, a.name, a.state, a.database_id, a.schema_id, a.table_id,
                       d.name AS database_name, s.name AS schema_name, t.name AS table_name
@@ -131,7 +134,7 @@ class ToadieReferenceService(private val database: R2dbcDatabase, private val re
             val asset = assetRefs(listOf(assetId)).getValue(assetId)
             if (asset.kind == AssetKind.COLUMN) throw BadRequestException(NO_COLUMN_REFERENCES)
             if (asset.state != AssetState.ACTIVE) throw BadRequestException("${asset.path} is no longer in its database")
-            val entity = if (readsToadie) toadieEntityToMean(wanted.blueprint, wanted.identifier) else null
+            val entity = if (toadieIsRead()) toadieEntityToMean(wanted.blueprint, wanted.identifier) else null
             lockToadieReferencesToAdd()
             if (exists(assetId, wanted, entity)) throw ConflictException(DUPLICATE_TOADIE_REFERENCE)
             val own = SqlText("SELECT count(*) FROM asset_toadie_references WHERE asset_id = ").bind(assetId).long()

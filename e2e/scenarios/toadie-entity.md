@@ -4,8 +4,8 @@
 - **Actors**: the seed administrator
 - **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-entity-…`, `e2e-link-it-…`) with a source schema of
   its own, a throwaway owner in the first, and identifiers of entities of Toadie that carry the run's stamp. No link into Toadie is
-  followed. The second journey needs the address of Toadie (`TOADIE_BROWSER_URL`; CI and a stack the suite
-  starts itself set one): locally it skips itself without, under `CI` it fails.
+  followed. The second journey needs the address of Toadie (`global-setup.ts` sets one through the API where the stack has
+  none): locally it skips itself without, under `CI` it fails.
 
 `/toadie/{blueprint}/{identifier}` is a **public, stable address**: Toadie shows it on its own entity pages as a calculated property
 (`<hypatia>/toadie/<blueprint>/` and the identifier percent-encoded as one path segment), so renaming it breaks every one of those pages.

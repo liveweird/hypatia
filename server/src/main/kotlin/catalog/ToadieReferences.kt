@@ -31,7 +31,7 @@ enum class ToadieState {
     /** Toadie has been read and has no such entity. */
     UNKNOWN,
 
-    /** This deployment does not read Toadie, or has not read it since the reference was entered: nothing is known. */
+    /** The server does not read Toadie, or has not read it since the reference was entered: nothing is known. */
     NOT_READ,
 }
 
@@ -91,7 +91,7 @@ data class ToadieMatchPage(
 data class ToadieReferenceList(val items: List<ToadieReferenceResponse>)
 
 /**
- * What the SPA needs of Toadie: the address its links start at, null where this deployment does not say, and what is known about
+ * What the SPA needs of Toadie: the address its links start at, null where no administrator has set one, and what is known about
  * reading it.
  */
 @Serializable

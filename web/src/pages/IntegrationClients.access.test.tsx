@@ -9,8 +9,8 @@ import { database } from "../test/databaseFixtures";
 import { jsonResponse } from "../test/http";
 import { renderWithProviders } from "../test/render";
 
-// The card about reading Toadie asks for itself; it has its own tests (`ToadieReadingStatus.test.tsx`), and these count their requests.
-vi.mock("../components/ToadieReadingStatus", () => ({ default: () => null }));
+// The card about reading Toadie asks for itself; it has its own tests (`ToadieConnectionCard.test.tsx`), and these count their requests.
+vi.mock("../components/ToadieConnectionCard", () => ({ default: () => null }));
 
 type User = ReturnType<typeof userEvent.setup>;
 

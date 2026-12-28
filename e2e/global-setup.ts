@@ -13,6 +13,7 @@ import {
   startPgTlsSource,
   startRedisSource,
 } from "./stack";
+import { connectToadie, TOADIE_LEFT_ALONE } from "./tests/toadieStub";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const STARTED_MARKER = resolve(here, ".playwright", "stack-started");
@@ -48,6 +49,8 @@ async function waitForReady(url: string, timeoutMs: number): Promise<void> {
 }
 
 export default async function globalSetup(): Promise<void> {
+  // Known from this run alone: the marker on disk may be one that an interrupted run left.
+  let startedHere = false;
   // Reuse a stack that is already up (fast local iteration); never tear it down afterwards.
   if (await responds(BASE_URL)) {
     console.log(`[e2e] Reusing the app already running at ${BASE_URL} (Compose project ${PROJECT})`);
@@ -55,14 +58,13 @@ export default async function globalSetup(): Promise<void> {
     console.log(`[e2e] Starting the stack: docker compose -p ${PROJECT} up -d --build …`);
     execFileSync("docker", ["compose", "-p", PROJECT, "-f", COMPOSE_FILE, "up", "-d", "--build"], {
       cwd: REPO_ROOT,
-      // Links into Toadie are checked and never followed, so a host that does not exist will do.
-      env: { TOADIE_BROWSER_URL: "https://toadie.example.test", ...process.env },
       stdio: "inherit",
     });
     console.log(`[e2e] Waiting for ${BASE_URL} …`);
     await waitForReady(BASE_URL, 240_000);
     mkdirSync(dirname(STARTED_MARKER), { recursive: true });
     writeFileSync(STARTED_MARKER, "started-by-e2e");
+    startedHere = true;
     console.log("[e2e] Stack is up.");
   }
   // The sample databases the journeys catalogue live in the stack's own PostgreSQL.
@@ -97,5 +99,24 @@ export default async function globalSetup(): Promise<void> {
     startPgTlsSource();
   } catch (error) {
     throw new Error(`[e2e] Cannot start the PostgreSQL with TLS of Compose project "${PROJECT}": ${(error as Error).message}`);
+  }
+  // The connection to Toadie is set in the app, so it is set here, once for all workers: the address links start at, and the
+  // reading of the stand-in where the stack has it. Also a run of one file or with `--no-deps` passes here. It is a setting of the
+  // whole stack, so only one that is the suite's to set gets it: started just now, or named by whoever runs the suite. What merely
+  // answers at the default address may be somebody's own installation.
+  if (!startedHere && !process.env.E2E_BASE_URL && !process.env.E2E_COMPOSE_PROJECT) {
+    process.env[TOADIE_LEFT_ALONE] = "1";
+    console.log(
+      `[e2e] Nothing is saved about Toadie at ${BASE_URL}: the suite did not start this stack and neither E2E_BASE_URL nor ` +
+        "E2E_COMPOSE_PROJECT names it. The journeys that need the connection skip; set one of the two for a stack of the suite's own.",
+    );
+    return;
+  }
+  try {
+    // A stack that was found running may answer before it is ready.
+    await waitForReady(BASE_URL, 60_000);
+    await connectToadie();
+  } catch (error) {
+    throw new Error(`[e2e] Cannot set the connection to Toadie at ${BASE_URL}: ${(error as Error).message}`);
   }
 }

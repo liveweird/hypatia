@@ -47,8 +47,9 @@ export default defineConfig({
       testIgnore: TOADIE_FAILING,
       use: { ...devices["Desktop Chrome"] },
     },
-    // The journeys that make the stand-in Toadie fail. Hypatia has one reading of Toadie for everybody, so they run after all the
-    // others and one at a time (README, "The stand-in Toadie"). `--no-deps` runs them alone.
+    // The journeys that make the stand-in Toadie fail or change the connection to it. Hypatia has one connection and one reading of
+    // Toadie for everybody, so they run after all the others and one at a time (README, "The stand-in Toadie"). `--no-deps` runs
+    // them alone.
     {
       name: "toadie-failing",
       testMatch: TOADIE_FAILING,

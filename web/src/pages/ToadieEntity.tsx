@@ -166,7 +166,7 @@ function EntityMatches({ blueprint, identifier }: { blueprint: string; identifie
           pageSizes={PAGE_SIZES}
         />
       )}
-      <ToadieReadingStatus variant="footer" />
+      <ToadieReadingStatus />
       {address && <ToadieLinkItModal blueprint={blueprint} identifier={identifier} opened={linking} onClose={() => setLinking(false)} />}
     </Stack>
   );

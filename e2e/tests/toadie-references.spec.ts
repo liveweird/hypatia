@@ -10,8 +10,8 @@ test("a table is said to be the same as an entity of Toadie and used by another,
   request,
 }) => {
   const address = await toadieAddress(request);
-  if (process.env.CI) expect(address, "CI must run the stack with TOADIE_BROWSER_URL (.github/workflows/e2e.yml sets it)").not.toBeNull();
-  test.skip(!address, "TOADIE_BROWSER_URL is not set on this stack, so the page has no Toadie card");
+  if (process.env.CI) expect(address, "the global setup sets an address for links into Toadie").not.toBeNull();
+  test.skip(!address, "This stack has no address for links into Toadie, so the page has no Toadie card");
 
   const shop = await seedShop(request, "toadie");
   try {
@@ -126,8 +126,8 @@ test("a table is said to be the same as an entity of Toadie and used by another,
 
 test("tables are filtered by what is said about Toadie, a reference on a schema counts for its tables, and the choice is in the address", async ({ page, request }) => {
   const address = await toadieAddress(request);
-  if (process.env.CI) expect(address, "CI must run the stack with TOADIE_BROWSER_URL (.github/workflows/e2e.yml sets it)").not.toBeNull();
-  test.skip(!address, "TOADIE_BROWSER_URL is not set on this stack, so the list has no such filter");
+  if (process.env.CI) expect(address, "the global setup sets an address for links into Toadie").not.toBeNull();
+  test.skip(!address, "This stack has no address for links into Toadie, so the list has no such filter");
 
   const linked = await seedShop(request, "toadie-linked");
   const alone = await seedShop(request, "toadie-alone");

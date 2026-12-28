@@ -1,26 +1,32 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { bearer, createRegularUser, deleteUser, seedShop, tableOf, withOwnApi } from "./catalog";
-import { cardOf, expect, login, readyDialog, test, uniqueText, waitForApi } from "./helpers";
+import { apiLogin, bearer, createRegularUser, deleteUser, seedShop, tableOf, withOwnApi } from "./catalog";
+import { cardOf, expect, login, readyDialog, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
 import {
   addToadieEntity,
   awaitInCopy,
   changeToadieEntity,
+  connectionOf,
+  type Connection,
   deleteToadieEntity,
   failToadie,
   lowerToadieRevision,
   needsToadieStub,
   readingOf,
   removeToadieEntities,
+  saveConnection,
   setToadieDown,
   settleReading,
+  TOADIE_STUB_ADDRESS,
+  TOADIE_STUB_KEY,
   toadieStubState,
 } from "./toadieStub";
 
-// The journeys that make the stand-in Toadie fail. Hypatia has ONE reading of Toadie for everybody, so this file is a Playwright
-// project of its own (`toadie-failing` in playwright.config.ts) that runs after every other journey, one test at a time. Owns: per
-// journey one throwaway database (e2e-toadie-fail-…, -held-…) with a source schema of its own, entities of the stand-in under a prefix
-// of its own, a throwaway user in the second, and while it runs the reading itself; in `finally` the stand-in answers again, nothing is
-// held back and all of it is removed.
+// The journeys that make the stand-in Toadie fail or change the connection to it. Hypatia has ONE connection and ONE reading of Toadie
+// for everybody, so this file is a Playwright project of its own (`toadie-failing` in playwright.config.ts) that runs after every other
+// journey, one test at a time. Owns: per journey one throwaway database (e2e-toadie-fail-…, -held-…, -connection-…) with a source
+// schema of its own, entities of the stand-in under a prefix of its own, a throwaway user in the last two, and while it runs the
+// reading and the connection; in `finally` the stand-in answers again, the connection is as it was found, nothing is held back and all
+// of it is removed.
 
 /** Ends every failure and whatever it left in Hypatia, with a client of its own so that it happens also after a timeout. */
 async function restoreToadie(prefix: string): Promise<void> {
@@ -207,6 +213,198 @@ test("an older Toadie is held back until an administrator accepts it, and an ord
     expect((await toadieStubState(request)).violations).toEqual([]);
   } finally {
     await restoreToadie(prefix);
+    await shop.cleanup();
+    if (userId !== undefined) await deleteUser(userId);
+  }
+});
+
+/** The card's "Edit connection", and its dialog once it is at rest. */
+async function editConnection(page: Page) {
+  await cardOf(page, "Reading Toadie").getByRole("button", { name: "Edit connection", exact: true }).click();
+  return readyFormDialog(page, "Connection to Toadie");
+}
+
+type ConnectionDialog = Awaited<ReturnType<typeof editConnection>>;
+
+/** Saves the dialog and answers the body of what the server said. */
+async function saveDialog(page: Page, dialog: ConnectionDialog): Promise<string> {
+  const [saved] = await Promise.all([
+    waitForApi(page, { method: "PUT", path: "/api/v1/toadie/connection" }),
+    dialog.getByRole("button", { name: "Save", exact: true }).click(),
+  ]);
+  expect(saved.status(), "save the connection").toBe(200);
+  const body = await saved.text();
+  await expect(dialog).toBeHidden();
+  return body;
+}
+
+/** Presses "Test connection" and answers the body of the outcome. */
+async function testConnection(page: Page, dialog: ConnectionDialog): Promise<string> {
+  const [tested] = await Promise.all([
+    waitForApi(page, { method: "POST", path: "/api/v1/toadie/connection-test" }),
+    dialog.getByRole("button", { name: "Test connection", exact: true }).click(),
+  ]);
+  expect(tested.status(), "test the connection").toBe(200);
+  return tested.text();
+}
+
+test("an administrator edits the connection to Toadie in the app, where a wrong key fails its test, another address asks for the key and switching reading off and on acts at once, while an ordinary person is refused", async ({
+  page,
+  request,
+}) => {
+  await needsToadieStub(request);
+  const identifier = uniqueText("e2e-connection");
+  const title = `Billing store ${identifier}`;
+  const wrongKey = uniqueText("e2e-wrong-key");
+  const shop = await seedShop(request, "toadie-connection");
+  let userId: number | undefined;
+  let found: Connection | undefined;
+  try {
+    await settleReading(request, shop.token);
+    found = await connectionOf(request, shop.token);
+    expect(found, "the global setup connected the stack").toMatchObject({
+      baseUrl: TOADIE_STUB_ADDRESS,
+      enabled: true,
+      hasApiKey: true,
+      apiKeyUnreadable: false,
+    });
+    await addToadieEntity(request, { blueprint: "resource", identifier, title });
+    await awaitInCopy(request, shop.token, identifier);
+    const table = await tableOf(request, shop, "customers");
+    const said = await request.post(`/api/v1/assets/${table.id}/toadie-references`, {
+      headers: bearer(shop.token),
+      data: { kind: "SAME", blueprint: "resource", identifier },
+    });
+    expect(said.status(), "a reference by API").toBe(201);
+
+    // An ordinary person may neither read the connection, nor set it, nor try one. The bodies are empty: the guard comes first.
+    const person = await createRegularUser(request, shop.token, uniqueText("E2E Toadie Outsider"));
+    userId = person.id;
+    const personToken = await apiLogin(request, person.email, person.password);
+    for (const [method, path] of [
+      ["GET", "/api/v1/toadie/connection"],
+      ["PUT", "/api/v1/toadie/connection"],
+      ["POST", "/api/v1/toadie/connection-test"],
+    ] as const) {
+      const refused = await request.fetch(path, { method, headers: bearer(personToken), data: method === "GET" ? undefined : {} });
+      expect(refused.status(), `${method} ${path} of an ordinary person`).toBe(403);
+    }
+
+    // Every answer of the API the page gets from here on, to look for the keys in at the end.
+    const answers: Promise<string>[] = [];
+    page.on("response", (response) => {
+      if (new URL(response.url()).pathname.startsWith("/api/")) answers.push(response.text().catch(() => ""));
+    });
+    /** The answers the journey waited for, which are surely read. */
+    const waitedFor: string[] = [];
+
+    await login(page);
+    await page.goto(`/assets/${table.id}`);
+    const toadie = cardOf(page, "Toadie");
+    const titled = toadie.getByRole("link", { name: `Open ${title}, resource / ${identifier} in Toadie (Same as)` });
+    const bare = toadie.getByRole("link", { name: `Open resource / ${identifier} in Toadie (Same as)` });
+    await expect(titled).toBeVisible();
+
+    await page.goto("/integration-clients");
+    const card = cardOf(page, "Reading Toadie");
+    await expect(card.getByRole("group", { name: "State of reading Toadie" })).toContainText("Toadie as of ");
+
+    // The form shows the connection, without the key; the stored one can be tried as it is.
+    let dialog = await editConnection(page);
+    const server = dialog.getByRole("textbox", { name: "Server address" });
+    const key = dialog.getByLabel(/^API key/);
+    await expect(server).toHaveValue(TOADIE_STUB_ADDRESS);
+    await expect(dialog.getByRole("textbox", { name: "Address for links" })).toHaveValue(found.browserUrl ?? "");
+    await expect(dialog.getByRole("textbox", { name: "Read every (seconds)" })).toHaveValue(String(found.refreshSeconds));
+    await expect(dialog.getByRole("switch", { name: "Read Toadie" })).toBeChecked();
+    await expect(key).toHaveValue("");
+    waitedFor.push(await testConnection(page, dialog));
+    await expect(dialog.getByText("The connection works", { exact: true })).toBeVisible();
+
+    // A wrong key fails the test in words, and the right one passes.
+    await key.fill(wrongKey);
+    const failed = await testConnection(page, dialog);
+    waitedFor.push(failed);
+    expect(JSON.parse(failed)).toEqual({ ok: false, problem: "AUTHENTICATION_FAILED" });
+    await expect(dialog.getByText("The connection does not work", { exact: true })).toBeVisible();
+    await expect(dialog.getByText(/Toadie refused Hypatia's key\./)).toBeVisible();
+    await key.fill(TOADIE_STUB_KEY);
+    const passed = await testConnection(page, dialog);
+    waitedFor.push(passed);
+    expect(JSON.parse(passed)).toEqual({ ok: true, problem: null });
+    await expect(dialog.getByText("The connection works", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("The connection does not work", { exact: true })).toHaveCount(0);
+
+    // Another server address asks for the key: without one the form can be neither tried nor saved, and the server refuses the same.
+    await key.fill("");
+    await server.fill(`${TOADIE_STUB_ADDRESS}/moved`);
+    await expect(dialog.getByText(/^The server address changed, so enter the key again/)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Test connection", exact: true })).toBeDisabled();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    const moved = await request.put("/api/v1/toadie/connection", {
+      headers: bearer(shop.token),
+      data: {
+        baseUrl: `${TOADIE_STUB_ADDRESS}/moved`,
+        browserUrl: found.browserUrl,
+        enabled: true,
+        refreshSeconds: found.refreshSeconds,
+        revision: found.revision,
+      },
+    });
+    expect(moved.status(), "another address without the key").toBe(400);
+    expect(await moved.text()).toContain("apiKey");
+    const tried = await request.post("/api/v1/toadie/connection-test", {
+      headers: bearer(shop.token),
+      data: { baseUrl: `${TOADIE_STUB_ADDRESS}/moved` },
+    });
+    expect(tried.status(), "the stored key is tried at its own address only").toBe(400);
+    expect((await connectionOf(request, shop.token)).revision, "nothing was saved").toBe(found.revision);
+
+    // Reading switched off, with the key field left blank: the reference loses the entity's title, with no restart of anything.
+    dialog = await editConnection(page);
+    await dialog.getByRole("switch", { name: "Read Toadie" }).uncheck();
+    waitedFor.push(await saveDialog(page, dialog));
+    await expect(card.getByText("Reading Toadie is switched off.", { exact: true })).toBeVisible();
+    await page.goto(`/assets/${table.id}`);
+    await expect(bare).toBeVisible();
+    await expect(toadie.getByText(title)).toHaveCount(0);
+    await expect(toadie.getByRole("group", { name: "State of reading Toadie" })).toHaveCount(0);
+
+    // Switched on again, the stored key still there: the title is back.
+    await page.goto("/integration-clients");
+    dialog = await editConnection(page);
+    await expect(dialog.getByRole("switch", { name: "Read Toadie" })).not.toBeChecked();
+    await expect(key).toHaveValue("");
+    await dialog.getByRole("switch", { name: "Read Toadie" }).check();
+    waitedFor.push(await saveDialog(page, dialog));
+    await expect(card.getByRole("group", { name: "State of reading Toadie" })).toBeVisible();
+    await expect(card.getByText("Reading Toadie is switched off.", { exact: true })).toHaveCount(0);
+    await page.goto(`/assets/${table.id}`);
+    await expect(titled).toBeVisible();
+    await settleReading(request, shop.token);
+
+    // Neither key is in any answer.
+    for (const path of ["/api/v1/toadie/connection", "/api/v1/toadie"]) {
+      const answered = await request.get(path, { headers: bearer(shop.token) });
+      expect(answered.status(), path).toBe(200);
+      waitedFor.push(await answered.text());
+    }
+    for (const answer of [...waitedFor, ...(await Promise.all(answers))]) {
+      expect(answer).not.toContain(TOADIE_STUB_KEY);
+      expect(answer).not.toContain(wrongKey);
+    }
+
+    expect((await toadieStubState(request)).violations).toEqual([]);
+  } finally {
+    if (found) {
+      const { baseUrl, browserUrl, enabled, refreshSeconds } = found;
+      await withOwnApi(async (api, token) => {
+        await saveConnection(api, token, { baseUrl, browserUrl, enabled, refreshSeconds, apiKey: TOADIE_STUB_KEY });
+      });
+    }
+    await restoreToadie(identifier);
     await shop.cleanup();
     if (userId !== undefined) await deleteUser(userId);
   }

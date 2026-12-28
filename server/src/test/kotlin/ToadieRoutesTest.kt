@@ -2,15 +2,15 @@ package ch.nokillswit
 
 import ch.nokillswit.auth.hashPassword
 import ch.nokillswit.catalog.ToadieSettings
+import ch.nokillswit.toadie.ToadieConnectionServiceKey
 import ch.nokillswit.toadie.ToadieProblem
 import ch.nokillswit.toadie.ToadieReadingState
-import ch.nokillswit.toadie.ToadieRefreshKey
 import ch.nokillswit.toadie.ToadieScheduleKey
 import ch.nokillswit.toadie.ToadieSourceKey
+import ch.nokillswit.plugins.ProblemDetail
 import ch.nokillswit.users.User
 import ch.nokillswit.users.UserRole
 import ch.nokillswit.users.UserService
-import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
@@ -25,12 +25,11 @@ import io.ktor.http.content.TextContent
 import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
-import java.net.InetSocketAddress
-import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -39,43 +38,11 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 private const val TOADIE_PATH = "/api/v1/toadie"
 private const val REFRESH_PATH = "/api/v1/toadie/refresh"
 private const val SERVER_ADDRESS = "http://127.0.0.1:1"
 private const val SERVER_KEY = "toadie-test-key-not-a-secret"
-
-/** A Toadie on a loopback port with one blueprint and two services, as far as the real reader asks. */
-private class LoopbackToadie : AutoCloseable {
-    val authorizations = CopyOnWriteArrayList<String>()
-    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-        createContext("/integration/graphql") { exchange ->
-            authorizations += exchange.requestHeaders.getFirst("Authorization").orEmpty()
-            val request = Json.parseToJsonElement(exchange.requestBody.readBytes().decodeToString()).jsonObject
-            val variables = request.getValue("variables").jsonObject
-            fun page(field: String, items: List<String>) = """{"data":{"$field":{"items":[${items.joinToString()}],""" +
-                """"page":${variables.getValue("page").jsonPrimitive.int},""" +
-                """"pageSize":${variables.getValue("pageSize").jsonPrimitive.int},"total":${items.size},"revision":"7"}}}"""
-            fun service(id: Int, identifier: String) =
-                """{"id":"$id","blueprint":"service","identifier":"$identifier","title":"$identifier","team":null,"relations":{}}"""
-            val answer = when (request.getValue("operationName").jsonPrimitive.content) {
-                "HypatiaToadieBlueprints" -> page("blueprints", listOf("""{"identifier":"service","relations":{}}"""))
-                "HypatiaToadieEntities" -> page("entities", listOf(service(1, "checkout"), service(2, "orders")))
-                else -> """{"data":{"blueprints":{"revision":"7"}}}"""
-            }.encodeToByteArray()
-            exchange.sendResponseHeaders(200, answer.size.toLong())
-            exchange.responseBody.use { it.write(answer) }
-        }
-        start()
-    }
-    val base = "http://127.0.0.1:${server.address.port}"
-
-    override fun close() = server.stop(0)
-}
 
 /** `GET /api/v1/toadie` and `POST /api/v1/toadie/refresh`, and the wiring behind them. */
 class ToadieRoutesTest {
@@ -87,19 +54,16 @@ class ToadieRoutesTest {
     /** An application that reads Toadie, over a database of its own. */
     private suspend fun ApplicationTestBuilder.readingToadie(
         source: OneServiceToadie?,
-        refreshSeconds: Int = 0,
         address: String = SERVER_ADDRESS,
     ) {
         configureApp(
             "postgres.jdbcUrl" to ScheduledCopyDatabase.jdbcUrl,
             "postgres.r2dbcUrl" to ScheduledCopyDatabase.r2dbcUrl,
-            "toadie.enabled" to "true",
-            "toadie.baseUrl" to address,
-            "toadie.apiKey" to SERVER_KEY,
-            "toadie.refreshSeconds" to "$refreshSeconds",
         )
         if (source != null) application { attributes.put(ToadieSourceKey, source) }
         startApplication()
+        application.attributes[ToadieConnectionServiceKey].saveForTest(address, SERVER_KEY)
+        ScheduledCopyDatabase.postponeClock()
     }
 
     private suspend fun ApplicationTestBuilder.seedAdmin(): HttpClient = authedClient("admin@hypatia.local", "changeme")
@@ -129,20 +93,20 @@ class ToadieRoutesTest {
     }
 
     @Test
-    fun `a deployment that does not read Toadie says so, has nothing of it and refuses a read now as not enabled`() = testApplication {
+    fun `a server that does not read Toadie says so, has nothing of it and refuses a read now as not enabled`() = testApplication {
         configureApp()
         startApplication()
         val admin = catalogAdmin()
         val user = catalogUser()
 
         assertEquals(ToadieSettings(null, ToadieReadingState()), user.get(TOADIE_PATH).body())
-        assertNull(application.attributes.getOrNull(ToadieRefreshKey))
-        assertNull(application.attributes.getOrNull(ToadieScheduleKey))
+        assertNull(application.attributes[ToadieScheduleKey].refresher())
         assertEquals(HttpStatusCode.Unauthorized, jsonClient().post(REFRESH_PATH).status)
         assertEquals(HttpStatusCode.Forbidden, user.post(REFRESH_PATH).status)
         assertEquals(HttpStatusCode.Forbidden, user.askWith("{").status)
         val refused = admin.post(REFRESH_PATH)
-        assertEquals(HttpStatusCode.ServiceUnavailable, refused.status, refused.bodyAsText())
+        assertEquals(HttpStatusCode.Conflict, refused.status, refused.bodyAsText())
+        assertEquals("urn:hypatia:toadie-not-enabled", refused.body<ProblemDetail>().type)
     }
 
     @Test
@@ -151,9 +115,9 @@ class ToadieRoutesTest {
         readingToadie(toadie)
         val admin = seedAdmin()
         val user = plainUser()
-        assertNotNull(application.attributes.getOrNull(ToadieRefreshKey))
+        assertNotNull(application.attributes[ToadieScheduleKey].refresher())
 
-        assertEquals(ToadieReadingState(enabled = true), user.reading())
+        assertEquals(ToadieReadingState(enabled = true, connectionRevision = 1), user.reading())
 
         assertEquals(HttpStatusCode.Forbidden, user.askWith("{").status)
         assertEquals(HttpStatusCode.Forbidden, user.askWith("""{"accept":"TIMEOUT"}""").status)
@@ -166,7 +130,10 @@ class ToadieRoutesTest {
             setBody(TextContent("""{"accept":"SOURCE_IS_ANOTHER"}""", ContentType.Application.FormUrlEncoded))
         }
         assertTrue(notSaidToBeJson.status.value in listOf(400, 415), "${notSaidToBeJson.status}")
-        assertEquals(HttpStatusCode.Conflict, admin.askWith("""{"accept":"SOURCE_IS_ANOTHER"}""").status, "nothing is held")
+        val unnamed = admin.askWith("""{"accept":"SOURCE_IS_ANOTHER"}""")
+        assertEquals(HttpStatusCode.BadRequest, unnamed.status, unnamed.bodyAsText())
+        assertTrue("connectionRevision" in unnamed.bodyAsText(), unnamed.bodyAsText())
+        assertEquals(HttpStatusCode.Conflict, admin.askWith(accepting("SOURCE_IS_ANOTHER", 1)).status, "nothing is held")
         assertEquals(0, toadie.reads.get())
 
         val gate = CompletableDeferred<Unit>()
@@ -206,7 +173,7 @@ class ToadieRoutesTest {
         val toadie = OneServiceToadie()
         readingToadie(toadie)
         val admin = seedAdmin()
-        val refresh = application.attributes[ToadieRefreshKey]
+        val refresh = assertNotNull(application.attributes[ToadieScheduleKey].refresher())
         refresh.refresh(asked = true)
         toadie.revision = 3
         refresh.refresh(asked = true)
@@ -215,11 +182,11 @@ class ToadieRoutesTest {
         assertEquals(ToadieProblem.REVISION_WENT_BACK, held.heldBack)
         assertEquals(ToadieProblem.REVISION_WENT_BACK, held.problem)
 
-        val other = admin.askWith("""{"accept":"SOURCE_IS_ANOTHER"}""")
+        val other = admin.askWith(accepting("SOURCE_IS_ANOTHER", held.connectionRevision))
         assertEquals(HttpStatusCode.Conflict, other.status, other.bodyAsText())
 
         withAuditCapture { capture ->
-            val accepted = admin.askWith("""{"accept":"REVISION_WENT_BACK"}""")
+            val accepted = admin.askWith(accepting("REVISION_WENT_BACK", held.connectionRevision))
             assertEquals(HttpStatusCode.Accepted, accepted.status, accepted.bodyAsText())
             val after = admin.awaitReading { !it.running }
 
@@ -230,8 +197,54 @@ class ToadieRoutesTest {
             assertTrue(event.keyValuePairs.any { it.key == "byUserId" })
             assertTrue(capture.events.none { it.message == "toadie.refresh_requested" })
         }
-        assertEquals(HttpStatusCode.Conflict, admin.askWith("""{"accept":"REVISION_WENT_BACK"}""").status, "accepted once")
+        val again = admin.askWith(accepting("REVISION_WENT_BACK", held.connectionRevision))
+        assertEquals(HttpStatusCode.Conflict, again.status, "accepted once")
     }
+
+    @Test
+    fun `an acceptance is for the connection the person saw, and publishes nothing once that was saved over`() = testApplication {
+        val toadie = OneServiceToadie()
+        readingToadie(toadie)
+        val admin = seedAdmin()
+        val connections = application.attributes[ToadieConnectionServiceKey]
+        val schedule = application.attributes[ToadieScheduleKey]
+        assertNotNull(schedule.refresher()).refresh(asked = true)
+        connections.saveForTest("http://127.0.0.1:2", SERVER_KEY)
+        ScheduledCopyDatabase.postponeClock()
+        assertNotNull(schedule.refresher()).refresh(asked = true)
+        val seen = admin.reading()
+        assertEquals(ToadieProblem.SOURCE_IS_ANOTHER, seen.heldBack)
+
+        connections.saveForTest("http://127.0.0.1:3", SERVER_KEY)
+        ScheduledCopyDatabase.postponeClock()
+        val copy = copy()
+        val reads = toadie.reads.get()
+
+        val refused = admin.askWith(accepting("SOURCE_IS_ANOTHER", seen.connectionRevision))
+
+        assertEquals(HttpStatusCode.Conflict, refused.status, refused.bodyAsText())
+        assertEquals(copy, copy())
+        assertEquals(reads, toadie.reads.get())
+        val now = admin.reading()
+        assertEquals(seen.connectionRevision + 1, now.connectionRevision)
+        assertEquals(ToadieProblem.SOURCE_IS_ANOTHER, now.heldBack)
+        val accepted = admin.askWith(accepting("SOURCE_IS_ANOTHER", now.connectionRevision))
+        assertEquals(HttpStatusCode.Accepted, accepted.status, accepted.bodyAsText())
+        assertNull(admin.awaitReading { !it.running }.heldBack)
+        assertNotEquals(copy, copy())
+    }
+
+    /** Where the copy came from and as of when. */
+    private fun copy(): String = ScheduledCopyDatabase.connect().use { db ->
+        db.createStatement().use { statement ->
+            statement.executeQuery("SELECT source_address_sha256, last_success_at FROM toadie_status").use {
+                it.next()
+                "${it.getString(1)} ${it.getString(2)}"
+            }
+        }
+    }
+
+    private fun accepting(hold: String, revision: Long) = """{"accept":"$hold","connectionRevision":$revision}"""
 
     @Test
     fun `a reading that fails is shown by its code and the last success stays`() = testApplication {
@@ -249,15 +262,19 @@ class ToadieRoutesTest {
     }
 
     @Test
-    fun `an instance with an interval reads by itself`() = testApplication {
+    fun `a saved connection is read at once, and then by the clock, without a restart`() = testApplication {
         val toadie = OneServiceToadie()
-        readingToadie(toadie, refreshSeconds = 1)
+        readingToadie(toadie)
         val admin = seedAdmin()
+        assertEquals(0, toadie.reads.get())
 
-        val state = admin.awaitReading { it.lastSuccessAt != null }
+        val saved = admin.saveConnection(admin.connection().request(SERVER_ADDRESS, refreshSeconds = 1))
+        assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
 
-        assertTrue(state.scheduled)
-        assertEquals(1, state.entityCount)
+        val first = admin.awaitReading { it.lastSuccessAt != null && !it.running }
+        assertEquals(1, first.entityCount)
+        // Nobody asks: the next one is the clock's, a second later.
+        admin.awaitReading { toadie.probes.get() > 0 }
     }
 
     @Test

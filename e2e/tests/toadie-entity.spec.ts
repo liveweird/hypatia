@@ -77,8 +77,8 @@ test("an entity that tables are linked to opens a page that shows them in two gr
 
 test("an entity with nothing linked says so, and a table is linked to it from there", async ({ page, request }) => {
   const address = await toadieAddress(request);
-  if (process.env.CI) expect(address, "CI must run the stack with TOADIE_BROWSER_URL (.github/workflows/e2e.yml sets it)").not.toBeNull();
-  test.skip(!address, "TOADIE_BROWSER_URL is not set on this stack, so the page cannot link");
+  if (process.env.CI) expect(address, "the global setup sets an address for links into Toadie").not.toBeNull();
+  test.skip(!address, "This stack has no address for links into Toadie, so the page cannot link");
 
   const entity = uniqueText("e2e-link-it");
   const shop = await seedShop(request, "link-it");

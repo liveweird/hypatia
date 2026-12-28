@@ -261,7 +261,7 @@ class LatencyCollectorTest {
                 "/api/v1/assets/{id}/duplicate-candidates", "/api/v1/databases/{id}/connection-test",
                 "/api/v1/databases/{id}/schema-document", "/api/v1/databases/{id}/sync-runs", "/api/v1/duplicate-candidates",
                 "/api/v1/graph", "/api/v1/lineage", "/api/v1/lineage/checks", "/api/v1/lineage/paths", "/api/v1/overview",
-                "/api/v1/query", "/api/v1/query/check",
+                "/api/v1/query", "/api/v1/query/check", "/api/v1/toadie/connection-test",
                 "/integration/mcp",
             ),
             labelled,

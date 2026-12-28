@@ -13,6 +13,7 @@ import { lockfiles } from "./repoLockfiles.js";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const composeSource = readFileSync(resolve(repoRoot, "docker-compose.yaml"), "utf8");
 const ssoOverlaySource = readFileSync(resolve(repoRoot, "e2e/compose.sso.yaml"), "utf8");
+const toadieOverlaySource = readFileSync(resolve(repoRoot, "e2e/compose.toadie.yaml"), "utf8");
 const redisOverlaySource = readFileSync(resolve(repoRoot, "e2e/compose.redis.yaml"), "utf8");
 const pgTlsOverlaySource = readFileSync(resolve(repoRoot, "e2e/compose.pg-tls.yaml"), "utf8");
 const e2eStackSource = readFileSync(resolve(repoRoot, "e2e/stack.ts"), "utf8");
@@ -759,26 +760,15 @@ describe("deployment and verification safety defaults", () => {
     expect(composeSource).not.toContain("SSO_");
   });
 
-  it("keeps reading Toadie opt-in: every key is optional, the API key comes from the Secret, and compose leaves it off", () => {
-    const env = parse(appDeploymentSource).spec.template.spec.containers[0].env;
-    const reading = env.filter((entry) => entry.name.startsWith("TOADIE_"));
-    expect(reading.map((entry) => entry.name).sort()).toEqual([
-      "TOADIE_API_KEY",
-      "TOADIE_BASE_URL",
-      "TOADIE_BROWSER_URL",
-      "TOADIE_ENABLED",
-      "TOADIE_REFRESH_SECONDS",
-    ]);
-    for (const entry of reading) {
-      const ref = entry.valueFrom.secretKeyRef ?? entry.valueFrom.configMapKeyRef;
-      expect(ref.optional, entry.name).toBe(true);
-      expect(ref.key).toBe(entry.name);
-      expect(ref.name).toBe(entry.name === "TOADIE_API_KEY" ? "hypatia-secrets" : "hypatia-config");
+  it("connects Toadie in the app, not in the deployment", () => {
+    // No setting of Toadie in anything a deployment or CI is made of, comments included.
+    for (const source of [composeSource, appDeploymentSource, secretTemplateSource, e2eSource, toadieOverlaySource]) {
+      expect(source).not.toMatch(/(?<!STUB_)TOADIE_(ENABLED|BASE_URL|BROWSER_URL|API_KEY|REFRESH_SECONDS)(?!\w)/);
     }
-    expect(reading.find((entry) => entry.name === "TOADIE_API_KEY").valueFrom).toHaveProperty("secretKeyRef");
-    const compose = parse(composeSource).services.app.environment;
-    expect(compose.TOADIE_ENABLED).toBe("${TOADIE_ENABLED:-false}");
-    expect(compose.TOADIE_API_KEY).toBe("${TOADIE_API_KEY:-}");
+    // The e2e overlay adds the stand-in and gives the app no setting: the suite connects the stack through the API.
+    const overlay = parse(toadieOverlaySource);
+    expect(Object.keys(overlay.services.app)).toEqual(["depends_on"]);
+    expect(overlay.services["stub-toadie"]).not.toHaveProperty("container_name");
   });
 
   it("gives the compose app service a container healthcheck", () => {

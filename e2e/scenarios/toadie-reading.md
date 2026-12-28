@@ -4,8 +4,10 @@
 - **Actors**: the seed administrator, and in the last journey a throwaway user who is no administrator
 - **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-toadie-read-…`, `-gone-…`, `-unknown-…`, `-long-…`)
   with a source schema of its own, entities of the stand-in Toadie whose identifiers start with a prefix of the journey's own, and in the
-  last one a throwaway user; all removed in `finally`. The stack needs the overlay `e2e/compose.toadie.yaml`: locally the journeys skip
-  themselves without it, under `CI` they fail. Each journey also checks that Hypatia asked the stand-in for nothing it never may.
+  last one a throwaway user; all removed in `finally`. The stack needs the overlay `e2e/compose.toadie.yaml`, and `global-setup.ts`
+  connects the app to the stand-in through the API: locally the journeys skip themselves without it, or where the suite was not told
+  which stack to use ([README](../README.md), "Toadie"), under `CI` they fail. Each journey
+  also checks that Hypatia asked the stand-in for nothing it never may.
 
 ## Scenario: an entity found by searching is linked to a table, is followed through a rename in Toadie, and the page Toadie opens finds the table under the new identifier only
 

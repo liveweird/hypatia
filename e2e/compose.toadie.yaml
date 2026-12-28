@@ -7,13 +7,12 @@
 #
 # As in compose.sso.yaml, relative paths resolve against the repository root, so the stub is mounted as ./e2e/stub-toadie.
 #
-# The app already runs with KTOR_DEVELOPMENT=true in docker-compose.yaml, the only mode that accepts the plain-http address
-# below and a refresh of under 60 seconds (server/src/main/kotlin/toadie/ToadieConfig.kt).
+# The app gets no setting for it: Hypatia's connection to Toadie is set in the app. The suite connects the stack through the API
+# in its global setup (e2e/tests/toadieStub.ts `connectToadie`) to http://stub-toadie:${STUB_TOADIE_PORT} with the key below.
+# The app already runs with KTOR_DEVELOPMENT=true in docker-compose.yaml, the only mode that accepts that plain-http address and
+# a refresh of under 60 seconds.
 #
-# The app reaches the stub in-network at http://stub-toadie:${STUB_TOADIE_PORT}; the journeys reach its control endpoints at
-# the published port. The app's settings here are fixed, not taken from the environment, so that a TOADIE_API_KEY or a
-# TOADIE_BASE_URL of your shell is never used with this stack. Only TOADIE_BROWSER_URL (where links start; nothing follows
-# them) can be set.
+# The journeys reach the stub's control endpoints at the published port.
 services:
   stub-toadie:
     # The same image as compose.sso.yaml's stub: tag AND digest pinned, busybox wget for the healthcheck (on 127.0.0.1).
@@ -38,10 +37,3 @@ services:
     depends_on:
       stub-toadie:
         condition: service_healthy
-    environment:
-      TOADIE_ENABLED: "true"
-      TOADIE_BASE_URL: "http://stub-toadie:${STUB_TOADIE_PORT:-18091}"
-      TOADIE_API_KEY: e2e-only-not-a-secret
-      # The shortest a development stack allows.
-      TOADIE_REFRESH_SECONDS: "1"
-      TOADIE_BROWSER_URL: "${TOADIE_BROWSER_URL:-https://toadie.example.test}"

@@ -262,7 +262,7 @@ export async function deleteUser(id: number): Promise<void> {
   });
 }
 
-/** The address the stack gives for links into Toadie (`TOADIE_BROWSER_URL`, set by CI and by a stack the suite starts itself); null when it has none. */
+/** The address the stack gives for links into Toadie (the suite's global setup sets one where the stack has none); null when it has none. */
 export async function toadieAddress(request: APIRequestContext): Promise<string | null> {
   const response = await request.get("/api/v1/toadie", { headers: bearer(await apiLogin(request)) });
   return response.ok() ? ((await response.json()) as { browserUrl: string | null }).browserUrl : null;

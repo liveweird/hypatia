@@ -20,7 +20,7 @@ internal const val MAX_TOADIE_SEARCH_RESULTS = 20
 data class ToadieEntityMatch(val blueprint: String, val identifier: String, val title: String?)
 
 /**
- * [copyRead] false: nothing could be searched, because this deployment does not read Toadie or has not read it yet; [items] is empty
+ * [copyRead] false: nothing could be searched, because the server does not read Toadie or has not read it yet; [items] is empty
  * then, which is not "nothing found". [truncated]: more entities match than the list holds.
  */
 @Serializable
@@ -44,14 +44,14 @@ private fun folded(value: String) = "LOWER(public.unaccent($value))"
  * Searching the entities of Hypatia's copy of Toadie (`.claude/docs/catalog-model.md` "References to Toadie"), which holds at most
  * 10,000: a scan, without a search index (`.claude/docs/persistence.md` "Toadie copy (V27)").
  */
-internal class ToadieSearch(private val database: R2dbcDatabase, private val readsToadie: Boolean) {
+internal class ToadieSearch(private val database: R2dbcDatabase) {
     /**
      * The entities still in Toadie whose title, identifier or blueprint holds the text, without case and diacritics: those whose title
      * or identifier is the text first, then those that start with it, then those that hold it, then those whose blueprint alone does;
      * by title within each. Without a text, the first ones by title.
      */
     suspend fun search(request: ToadieSearchRequest): ToadieEntitySearch = suspendTransaction(database) {
-        val read = readsToadie &&
+        val read = toadieIsRead() &&
             SqlText("SELECT id FROM toadie_status WHERE id = 1 AND last_success_at IS NOT NULL").rows { true }.isNotEmpty()
         if (!read) return@suspendTransaction ToadieEntitySearch(copyRead = false, items = emptyList(), truncated = false)
         val query = SqlText(

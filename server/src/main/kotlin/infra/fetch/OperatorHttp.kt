@@ -96,12 +96,14 @@ class OperatorResponse(
 
 /**
  * An HTTP client for OPERATOR-CONFIGURED endpoints: the SSO issuer's discovery, JWKS and token
- * endpoints (`auth/sso/`), and Toadie (`toadie/`). The address is deployment configuration, like the SMTP host or the
- * PostgreSQL URL, so it may legitimately sit on a private network (the e2e stub IdP lives on a
- * Docker network). This class has no address rule, so it
- * must NEVER be handed a URL taken from a request — only values read from configuration or from
- * the configured issuer's own discovery document. The constructor is confined to `auth/sso/` and
- * [forToadie] to `toadie/` (`.claude/docs/security.md` "Operator-configured outbound HTTP").
+ * endpoints (`auth/sso/`), whose address is deployment configuration like the SMTP host or the
+ * PostgreSQL URL, and Toadie (`toadie/`), whose address an administrator enters in the application.
+ * Either may legitimately sit on a private network (the e2e stub IdP lives on a Docker network).
+ * This class has no address rule, so it must NEVER be handed a URL taken from a request: only values
+ * read from configuration, from the configured issuer's own discovery document, or of the connection
+ * to Toadie, saved or being tested by an administrator, which `toadie/` judges before every use. The
+ * constructor is confined to `auth/sso/` and [forToadie] to `toadie/` (`.claude/docs/security.md`
+ * "Operator-configured outbound HTTP").
  *
  * The hardening: no redirects, no proxy (the physical socket is
  * direct too), no cookie jar, no retries, a fresh zero-idle connection pool per call, the

@@ -31,7 +31,8 @@ import ch.nokillswit.catalog.LinkService
 import ch.nokillswit.catalog.LinkServiceKey
 import ch.nokillswit.catalog.ToadieReferenceService
 import ch.nokillswit.catalog.ToadieReferenceServiceKey
-import ch.nokillswit.toadie.ToadieConfigKey
+import ch.nokillswit.toadie.ToadieConnectionService
+import ch.nokillswit.toadie.ToadieConnectionServiceKey
 import ch.nokillswit.catalog.OwnerService
 import ch.nokillswit.catalog.OwnerServiceKey
 import ch.nokillswit.catalog.OverviewService
@@ -329,8 +330,6 @@ suspend fun Application.configureDatabase() {
 
 private fun Application.publishCatalog(database: R2dbcDatabase) {
     val databases = DatabaseService(database, attributes[FieldCipherKey])
-    // Without the settings (a test that runs this module alone) Toadie is not read.
-    val readsToadie = attributes.getOrNull(ToadieConfigKey)?.connection != null
     val queries = QueryService(database)
     val connectors = listOf(
         PostgresConnector(), ClickHouseConnector(), MySqlConnector(DatabaseEngine.MYSQL), MySqlConnector(DatabaseEngine.MARIADB),
@@ -342,7 +341,8 @@ private fun Application.publishCatalog(database: R2dbcDatabase) {
     attributes.put(DatabaseServiceKey, databases)
     attributes.put(AssetServiceKey, AssetService(database))
     attributes.put(LinkServiceKey, LinkService(database))
-    attributes.put(ToadieReferenceServiceKey, ToadieReferenceService(database, readsToadie))
+    attributes.put(ToadieReferenceServiceKey, ToadieReferenceService(database))
+    attributes.put(ToadieConnectionServiceKey, ToadieConnectionService(database, attributes[FieldCipherKey], developmentMode))
     attributes.put(LineageExemptionServiceKey, LineageExemptionService(database))
     attributes.put(LineageCheckServiceKey, LineageCheckService(database))
     attributes.put(ClassificationServiceKey, ClassificationService(database))

@@ -5,6 +5,7 @@ import ch.nokillswit.auth.passwordValidationError
 import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.infra.crypto.LocalKeysKey
 import ch.nokillswit.sync.SyncServiceKey
+import ch.nokillswit.toadie.settleToadieConnection
 import ch.nokillswit.users.UserServiceKey
 import io.ktor.server.application.*
 
@@ -36,6 +37,7 @@ private fun validateBootstrapPassword(password: String) {
 suspend fun Application.configureBootstrap() {
     val userService = attributes[UserServiceKey]
     settleCatalog()
+    settleToadieConnection()
 
     val adminInitialPassword = environment.config
         .propertyOrNull("bootstrap.adminInitialPassword")?.getString()?.takeIf { it.isNotBlank() }

@@ -14,6 +14,8 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   or pasted names could wait for the next reading.
 - [new] **Two references of one asset that turn out to mean one entity.** The later one reads "No longer in Toadie", though the entity is
   there and the other reference shows it. It deserves words of its own, and could come back as soon as the other one is removed.
+- [new] **"It is the same Toadie at a new address" in the connection's form**, instead of the SQL statement of
+  `.claude/docs/persistence.md` "Toadie copy (V27)": a changed server address is held back as another source today.
 - [new] **The sign-in exchange with the identity provider can be sent twice.** Its HTTP client repeats a POST after a `503` with `Retry-After: 0`, although "no retries" is documented; the same host gets it. `OperatorHttp.postJson` already sends once; `postForm` should too.
 - [parked] **GraphQL API** for other applications, as Toadie has.
 
@@ -57,6 +59,9 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Operations
 
+- [new] **An interrupted browser test run can make the next one stop a stack it did not start.** `e2e/global-teardown.ts` goes by a marker file
+  that an interrupted run leaves behind, and would then run `docker compose down` on whatever is there (the volume of the project
+  `hypatia` is kept). What this run started should decide.
 - [new] **The list of results to check with millions of them.** One classification that reaches 2 million results takes 8 to 12 s to a page and is
   answered `400`.
 - [new] **Pin the memory of four lineage reads at the cap** in the heap tests: the figures behind the limit come from a temporary test.

@@ -49,7 +49,7 @@ export default function AssetFilterPanel({
   const toadieAddress = useToadieAddress();
   const { values, set } = state;
   // Only where there is a Toadie to be linked to, as the card on the asset page is. A filter that is in force is never invisible,
-  // whatever the deployment says (or has not said yet): it shows so that it can be seen and cleared.
+  // whatever the address is (or before it is read): it shows so that it can be seen and cleared.
   const showToadie = Boolean(toadieAddress) || values.toadieReference !== null;
   const active = state.activeCount;
   // A remembered owner that is gone, or not loaded yet, is still the filter in force: it shows as its key.

@@ -30,7 +30,7 @@ const bodyOf = (fetchMock: ReturnType<typeof setup>, method: string, path: strin
 };
 
 describe("The Toadie card", () => {
-  test("is not drawn, and asks for no reference, where the deployment gives no address of Toadie", async () => {
+  test("is not drawn, and asks for no reference, where no address of Toadie is set", async () => {
     const fetchMock = setup({ address: null });
     renderWithProviders(<AssetToadieCard asset={asset()} />);
     await waitFor(() => expect(callsTo(fetchMock, "GET", "/api/v1/toadie")).toHaveLength(1));

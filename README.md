@@ -118,31 +118,32 @@ Every setting is an environment variable with its default and reason in
 [application.yaml](server/src/main/resources/application.yaml). A production deployment (`KTOR_DEVELOPMENT=false`) must set `POSTGRES_PASSWORD`,
 `JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `ADMIN_INITIAL_PASSWORD` and a mail transport, and refuses to start on a blank or demo value. Keep
 `DATA_ENCRYPTION_KEY` with your backups: it encrypts the passwords of the catalogued databases, each sealed with the settings of its
-connection (on a local stack see "Keys" below). On a PostgreSQL of your own set a `temp_file_limit`, so that a heavy query cannot fill
+connection, and the key of Toadie, sealed with its server address (on a local stack see "Keys" below). On a PostgreSQL of your own set a `temp_file_limit`, so that a heavy query cannot fill
 its disk ([persistence.md](.claude/docs/persistence.md) "Temporary files"). Kubernetes manifests are in `k8s/`, single
 sign-on over OpenID Connect is described in [security.md](.claude/docs/security.md).
 
-`TOADIE_BROWSER_URL` is optional: the address of [Toadie](https://github.com/liveweird/toadie) that people's browsers reach, such as
-`https://toadie.example.com` (absolute http or https; a path prefix is fine; no user name, query or fragment; anything else refuses
-to start). Where it is set, an asset page has a Toadie card: "this database, schema or table is the same as, or is used by, that entity of
-Toadie", each a link that opens the entity there. Hypatia only draws the link and never fetches that address. Without
-the address the references are kept and served, and the page shows no card.
+Hypatia works with [Toadie](https://github.com/liveweird/toadie) without any setting of its deployment: an administrator sets the
+connection in the app, under **Integration clients**, on the card **Reading Toadie**, and a change takes effect at once, without a
+restart. Two things can be set there, together or each alone:
 
-Hypatia can also read Toadie and keep its own copy of the names, teams and relations of its entities. It is off by default. To turn it
-on:
+- **Address for links**: the address of Toadie that people's browsers reach, such as `https://toadie.example.com` (absolute http or
+  https; a path prefix is fine; no user name, query or fragment). Where it is set, an asset page has a Toadie card: "this database,
+  schema or table is the same as, or is used by, that entity of Toadie", each a link that opens the entity there. Hypatia only draws
+  the link and never fetches that address. Without it the references are kept and served, and the page shows no card.
+- **Reading Toadie**: Hypatia keeps its own copy of the names, teams and relations of its entities. It is off until connected.
+
+To connect:
 
 1. In Toadie, switch its integration endpoint on (`INTEGRATION_ENABLED=true`) and create an integration key with the scope `read`, for
    Hypatia alone (Toadie limits requests per key).
-2. In Hypatia's deployment, set these four and restart:
+2. In Hypatia, open **Integration clients** and choose **Connect Toadie**. Fill in the **Server address**, which is Toadie as the
+   Hypatia server reaches it (with both in Docker on one machine `http://host.docker.internal:8081`; `https` in production, plain
+   `http` is taken in development mode only), the **Address for links**, the **API key** from step 1, how often to read, and switch
+   **Read Toadie** on.
+3. Press **Test connection**, then **Save**.
 
-| Setting | Value |
-|---|---|
-| `TOADIE_ENABLED` | `true` |
-| `TOADIE_BASE_URL` | Toadie as the Hypatia server reaches it, `https` in production |
-| `TOADIE_API_KEY` | the key from step 1, a secret |
-| `TOADIE_REFRESH_SECONDS` | how often to read, 60 to 3600, by default 300; 0 leaves it to another instance |
-
-An incomplete set refuses to start ([security.md](.claude/docs/security.md) "Reading Toadie"). `GET /api/v1/toadie` then says when Toadie
+The key is stored encrypted with `DATA_ENCRYPTION_KEY` and is never shown again: leave the field blank to keep it. A changed server
+address asks for the key again ([security.md](.claude/docs/security.md) "Reading Toadie"). `GET /api/v1/toadie` then says when Toadie
 was last read and what went wrong, and an administrator can ask for a reading at once (`POST /api/v1/toadie/refresh`). A Toadie at
 another address than the one read before, or one that is older (restored from a backup), is held back until an administrator accepts it:
 Hypatia then takes its data and looks for the entity of every reference again, by its number and the last names it knew. One that cannot
@@ -163,7 +164,7 @@ its owner can read: in the `app-keys` volume of the compose project (`/app/keys`
 for `./gradlew :server:run`. Nothing to set up. A variable you set always wins, and a deployment (production mode) never generates
 anything: it refuses to start without its own keys.
 
-The data key encrypts the passwords of the catalogued databases, so **a backup of the database needs it too**, and the database and its
+The data key encrypts the passwords of the catalogued databases and the key of Toadie, so **a backup of the database needs it too**, and the database and its
 key go together: `docker compose down -v` removes both. Copy the keys out of the volume, and put them back on a new machine
 (before its first start; the volume is named `<project>_app-keys`, `hypatia_app-keys` for a clone called `hypatia`; Compose warns once that
 a volume made with `docker volume create` was not made by Compose, which is harmless):
@@ -175,7 +176,7 @@ docker volume create hypatia_app-keys && docker run --rm -i -v hypatia_app-keys:
 ```
 
 For `./gradlew :server:run` copy `.local/keys`. A restored database with another key keeps everything but the stored connection
-passwords: each is entered again (the first start says which databases, in one warning).
+passwords and the key of Toadie: each is entered again (the first start says which databases, in one warning).
 
 **Two runners, one database.** The compose app and `./gradlew :server:run` each generate their own keys, so `:server:run` against the compose
 PostgreSQL (port 5442) cannot read the connection passwords the app stored, and the other way round. Give `:server:run` the keys of the
@@ -214,6 +215,18 @@ else echo "no old key found in the history: nothing started" >&2; fi; unset old
 
 (For a `./gradlew :server:run` that used the default key, the old key is in the history of `application.yaml` in git, before this change.)
 Everybody is signed out once, because the signing secret is new.
+
+### Upgrading to 0.28.1
+
+- **The connection to Toadie is set in the app.** `TOADIE_BROWSER_URL`, `TOADIE_ENABLED`, `TOADIE_BASE_URL`,
+  `TOADIE_API_KEY` and `TOADIE_REFRESH_SECONDS` are no longer read and can be removed. Until an administrator connects Toadie again
+  (**Integration clients**, **Connect Toadie**), pages show nothing about it and it is not read; the copy and the references stay.
+- **Delete the old key.** Nothing uses `TOADIE_API_KEY` any more: remove it from your `.env`, and on Kubernetes from the Secret
+  `hypatia-secrets` if it is there:
+
+  ```sh
+  kubectl -n hypatia patch secret hypatia-secrets --type json -p '[{"op":"remove","path":"/data/TOADIE_API_KEY"}]'
+  ```
 
 ### Upgrading to 0.25.1
 

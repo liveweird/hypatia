@@ -33,9 +33,12 @@ import {
   OWNER_KEY_MAX,
   OWNER_NAME_MAX,
   SAVED_QUERY_NAME_MAX,
+  TOADIE_ADDRESS_MAX,
+  TOADIE_API_KEY_MAX,
   TOADIE_BLUEPRINT_MAX,
   TOADIE_IDENTIFIER_MAX,
   TOADIE_NOTE_MAX,
+  TOADIE_REFRESH_MAX_SECONDS,
   TOADIE_SEARCH_MAX,
 } from "./limits";
 import { MAX_EMAIL_LENGTH, MAX_PASSWORD_BYTES, MAX_USER_NAME_LENGTH } from "./userForm";
@@ -91,6 +94,13 @@ const LIMITS: ReadonlyArray<readonly [name: string, web: number, contractPaths: 
   ["TOADIE_IDENTIFIER_MAX", TOADIE_IDENTIFIER_MAX, [field("ToadieReferenceRequest", "identifier")]],
   ["TOADIE_NOTE_MAX", TOADIE_NOTE_MAX, [field("ToadieReferenceRequest", "note")]],
   ["TOADIE_SEARCH_MAX", TOADIE_SEARCH_MAX, [parameter("ToadieEntitySearchText")]],
+  [
+    "TOADIE_ADDRESS_MAX",
+    TOADIE_ADDRESS_MAX,
+    [field("ToadieConnectionRequest", "baseUrl"), field("ToadieConnectionRequest", "browserUrl"), field("ToadieConnectionTestRequest", "baseUrl")],
+  ],
+  ["TOADIE_API_KEY_MAX", TOADIE_API_KEY_MAX, [field("ToadieConnectionRequest", "apiKey"), field("ToadieConnectionTestRequest", "apiKey")]],
+  ["TOADIE_REFRESH_MAX_SECONDS", TOADIE_REFRESH_MAX_SECONDS, [field("ToadieConnectionRequest", "refreshSeconds", "maximum")]],
   ["SAVED_QUERY_NAME_MAX", SAVED_QUERY_NAME_MAX, [field("SavedQueryRequest", "name")]],
   ["CLASSIFICATION_KEY_MAX", CLASSIFICATION_KEY_MAX, [field("ClassificationRequest", "key"), "components.parameters.ClassificationFilter.schema.items.maxLength"]],
   ["FILTER_LIST_MAX_ITEMS", FILTER_LIST_MAX_ITEMS, ["components.parameters.ClassificationFilter.schema.maxItems", "components.parameters.OwnerFilter.schema.maxItems"]],

@@ -141,7 +141,7 @@ class ToadieRefreshTest {
     private val toadie = InMemoryToadie()
 
     private fun refresher(source: ToadieSource = toadie, address: String = ADDRESS) =
-        ToadieRefresh(CopyDatabase.database, source, address, INTERVAL_SECONDS) { clock }
+        ToadieRefresh(CopyDatabase.database, source, address, INTERVAL_SECONDS, connectionRevision = 0) { clock }
 
     private val refresh = refresher()
 
@@ -153,6 +153,7 @@ class ToadieRefreshTest {
             "UPDATE toadie_status SET last_success_at = NULL, last_attempt_at = NULL, problem = NULL, revision = NULL, " +
                 "source_address_sha256 = NULL, entity_count = 0, claimed_until = NULL, next_reading_at = 0, held_back = NULL, " +
                 "revision_hold_covered = FALSE",
+            "UPDATE toadie_connection SET base_url = NULL, api_key_enc = NULL, enabled = FALSE",
         )
     }
 
@@ -984,7 +985,9 @@ class ToadieRefreshTest {
         later()
         // Real time, which is what a reference that a person adds is stamped with.
         clock = System.currentTimeMillis()
-        val people = ToadieReferenceService(CopyDatabase.database, readsToadie = true)
+        // Toadie is read, as the row of the connection says.
+        sql("UPDATE toadie_connection SET base_url = '$ADDRESS', api_key_enc = 'never opened here', enabled = TRUE")
+        val people = ToadieReferenceService(CopyDatabase.database)
         val user = rows("SELECT id FROM users LIMIT 1").single().toUInt()
         // The publish stops at the relations, the last thing before it turns to the references.
         val (lock, pid) = holding("LOCK TABLE toadie_relations IN EXCLUSIVE MODE")

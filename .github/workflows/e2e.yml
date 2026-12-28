@@ -64,13 +64,11 @@ jobs:
 
       # Own the stack outside Playwright so failed setup still gets logs and cleanup. The SSO
       # overlay (e2e/compose.sso.yaml) adds the stub identity provider and turns SSO on; the Toadie
-      # overlay (e2e/compose.toadie.yaml) adds the stand-in Toadie and turns reading it on. Every
+      # overlay (e2e/compose.toadie.yaml) adds the stand-in Toadie, which the suite's global setup connects the app to. Every
       # compose call below carries both so the stubs are started, logged and removed. The suite's own setup adds the Redis service of
       # e2e/compose.redis.yaml and the PostgreSQL with TLS of e2e/compose.pg-tls.yaml to this project, so the log and removal calls name
       # those files as well.
       - name: Start isolated stack
-        env:
-          TOADIE_BROWSER_URL: https://toadie.example.test # no such host: the journeys check links into Toadie and follow none
         run: docker compose -p hypatia-ci -f docker-compose.yaml -f e2e/compose.sso.yaml -f e2e/compose.toadie.yaml up -d --build
 
       - name: Wait for the API, mail catcher, stub identity provider and stand-in Toadie

@@ -1,9 +1,7 @@
 package ch.nokillswit.toadie
 
 import ch.nokillswit.infra.catchingFailures
-import ch.nokillswit.infra.crypto.sha256Hex
 import ch.nokillswit.plugins.safeForLog
-import java.net.URI
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -23,13 +21,7 @@ internal val TOADIE_CLAIM_LEASE = 10.minutes
  */
 private val WAIT_AFTER_READING = 15.minutes
 
-/** What an instance that does not read by the clock (`TOADIE_REFRESH_SECONDS=0`) waits between attempts it was asked for. */
-private const val DEFAULT_INTERVAL_SECONDS = 300
-
 private val RELEASE_PATIENCE = 5.seconds
-
-private const val HTTP_PORT = 80
-private const val HTTPS_PORT = 443
 
 /** The state of the copy, as the one row of `toadie_status` says it. */
 data class ToadieStatus(
@@ -54,11 +46,13 @@ data class ToadieStatus(
     val running: Boolean,
     /** No reading by the clock before this. */
     val nextReadingAt: Long,
+    /** `toadie_connection.revision` that may claim a reading, and that [heldBack] is to be accepted for. */
+    val connectionRevision: Long,
 )
 
 /** What one attempt did. */
 sealed interface ToadieAttempt {
-    /** Nothing: it is not time yet, or somebody else is reading. */
+    /** Nothing: it is not time yet, somebody else is reading, or the connection was saved since. */
     data object NotClaimed : ToadieAttempt
 
     /** Toadie's revision is the copy's: only the time of the last success moved. */
@@ -70,7 +64,7 @@ sealed interface ToadieAttempt {
     /** The copy is as it was; [problem] is recorded (a reading that was held back included). */
     data class Failed(val problem: ToadieProblem) : ToadieAttempt
 
-    /** The claim ran out and a later one took over: this attempt changed nothing. */
+    /** A later claim, or a save of the connection, took over: this attempt changed nothing. */
     data object Overtaken : ToadieAttempt
 }
 
@@ -78,20 +72,23 @@ sealed interface ToadieAttempt {
  * Keeps the copy of Toadie (`.claude/docs/persistence.md` "Toadie copy"): one [refresh] claims the reading for this instance, asks
  * Toadie whether anything changed, reads it into the staging tables when it did, publishes, and records what happened. Whatever goes
  * wrong, the copy of the last good reading stays. When to attempt is the caller's clock; several instances may call at once.
+ * One is made for one revision of the connection: after a save that revision can claim nothing any more.
  */
 class ToadieRefresh(
     database: R2dbcDatabase,
     private val source: ToadieSource,
-    /** `TOADIE_BASE_URL` of [source]; only its digest is stored. */
+    /** The server address of [source]; only its digest is stored. */
     baseUrl: String,
     refreshSeconds: Int,
+    /** `toadie_connection.revision` that [source] was built from. */
+    private val connectionRevision: Long,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val logger = LoggerFactory.getLogger(ToadieRefresh::class.java)
     private val store = ToadieStore(database)
     private val publisher = ToadiePublisher(database)
     private val address = toadieSourceDigest(baseUrl)
-    private val intervalMillis = (refreshSeconds.takeIf { it > 0 } ?: DEFAULT_INTERVAL_SECONDS).seconds.inWholeMilliseconds
+    private val intervalMillis = refreshSeconds.seconds.inWholeMilliseconds
 
     suspend fun status(): ToadieStatus = store.status(now())
 
@@ -101,15 +98,29 @@ class ToadieRefresh(
      * another one, is recorded and held back all the same. Neither takes over a reading that is running. An attempt that accepts
      * nothing while a recorded hold stands takes no claim, so that it neither counts as running nor stands in the way of an
      * acceptance. Fails only when the claim, or the look at a standing hold, does; every later failure is the answer and is
-     * recorded.
+     * recorded. [ended] is told the answer before anything else is done, so that a cancellation during what follows does not
+     * lose it.
      */
-    suspend fun refresh(asked: Boolean = false, accept: ToadieProblem? = null): ToadieAttempt {
+    suspend fun refresh(
+        asked: Boolean = false,
+        accept: ToadieProblem? = null,
+        ended: (ToadieAttempt) -> Unit = {},
+    ): ToadieAttempt {
+        val attempt = claimed(asked, accept)
+        ended(attempt)
+        if (attempt is ToadieAttempt.Unchanged || attempt is ToadieAttempt.Published) resolveReferences()
+        return attempt
+    }
+
+    /** The attempt up to what became of it. */
+    private suspend fun claimed(asked: Boolean, accept: ToadieProblem?): ToadieAttempt {
         val at = now()
         if (accept == null) {
-            store.heldStill(at, at + intervalMillis, asked, address)?.let { return ToadieAttempt.Failed(it) }
+            store.heldStill(at, at + intervalMillis, asked, address, connectionRevision)?.let { return ToadieAttempt.Failed(it) }
         }
-        val claim = store.claim(at, at + TOADIE_CLAIM_LEASE.inWholeMilliseconds, asked, address) ?: return ToadieAttempt.NotClaimed
-        val attempt = try {
+        val lease = at + TOADIE_CLAIM_LEASE.inWholeMilliseconds
+        val claim = store.claim(at, lease, asked, address, connectionRevision) ?: return ToadieAttempt.NotClaimed
+        return try {
             catchingFailures({ attempt(claim, accept?.takeIf { it == claim.stored.heldBack }) }) { failure ->
                 record(claim, problemOf(failure))
             }
@@ -117,8 +128,6 @@ class ToadieRefresh(
             withContext(NonCancellable) { release(claim) }
             throw cancelled
         }
-        if (attempt is ToadieAttempt.Unchanged || attempt is ToadieAttempt.Published) resolveReferences()
-        return attempt
     }
 
     private suspend fun attempt(claim: ToadieClaim, accepted: ToadieProblem?): ToadieAttempt =
@@ -145,7 +154,11 @@ class ToadieRefresh(
     }
 
     private suspend fun readAndPublish(claim: ToadieClaim, accepted: ToadieProblem?): ToadieAttempt {
-        val reading = source.read(ToadieStaging(store, claim.number))
+        val reading = try {
+            source.read(ToadieStaging(store, claim.number))
+        } catch (_: ToadieReadingOvertaken) {
+            return overtaken(claim)
+        }
         if (reading.skippedValues > 0) logger.info("Reading Toadie left out {} entities, teams or relation values", reading.skippedValues)
         return when (val published = publisher.publish(claim, reading, address, accepted, now() + intervalMillis)) {
             is ToadiePublished.Done -> ToadieAttempt.Published(reading, published.idsForgotten)
@@ -198,17 +211,4 @@ class ToadieRefresh(
         val safe = failure.safeForLog()
         if (safe !== failure) logger.error(what, safe) else logger.error("{} ({})", what, failure.javaClass.name)
     }
-}
-
-/**
- * What `toadie_status.source_address_sha256` holds. How the address is normalised must not change between versions, or every stored
- * copy reads as another source: the scheme and host in lower case, no default port, no trailing slash.
- */
-internal fun toadieSourceDigest(baseUrl: String): String {
-    val uri = URI(baseUrl)
-    val scheme = uri.scheme.lowercase()
-    val usual = if (scheme == "https") HTTPS_PORT else HTTP_PORT
-    val port = uri.port.takeIf { it != -1 && it != usual }
-    val suffix = port?.let { ":$it" }.orEmpty() + uri.rawPath.orEmpty().trimEnd('/')
-    return sha256Hex("$scheme://${uri.host.lowercase()}$suffix")
 }

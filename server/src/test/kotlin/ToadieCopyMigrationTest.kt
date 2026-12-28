@@ -13,8 +13,8 @@ import org.flywaydb.core.Flyway
 
 /**
  * V27 on a database whose assets already have references to Toadie, in a database of its own: every reference stays as it was, with no
- * `toadie_id`, and the tables of the copy refuse what the copy may not hold. `MigrationChecksumTest` pins the file; this pins what it
- * does to data.
+ * `toadie_id`, and the tables of the copy refuse what the copy may not hold. V28 on a copy that has a state: it stays, and the one
+ * row of the connection refuses what may not be stored. `MigrationChecksumTest` pins the files; this pins what they do to data.
  */
 class ToadieCopyMigrationTest {
     private fun Connection.rows(sql: String): List<List<String?>> = createStatement().use { statement ->
@@ -30,29 +30,84 @@ class ToadieCopyMigrationTest {
     }
 
     @Test
-    fun `V27 keeps every reference and adds the copy of Toadie with its rules`() {
-        // A database of its own: V21 puts a function in `public`, which a second schema of the shared database could not have again.
+    fun `V27 keeps every reference and adds the copy of Toadie with its rules`() = onADatabaseOfItsOwn(::migrateAndCheck)
+
+    @Test
+    fun `V28 keeps the state of the reading and adds one connection with its rules`() = onADatabaseOfItsOwn { db, url ->
+        migrateTo(url, "27")
+        db.createStatement().use { statement ->
+            statement.execute(
+                "UPDATE toadie_status SET last_success_at = 1, last_attempt_at = 2, problem = 'TIMEOUT', " +
+                    "held_back = 'REVISION_WENT_BACK', revision_hold_covered = TRUE, revision = 9, " +
+                    "source_address_sha256 = repeat('a', 64), entity_count = 3, reading = 5, claimed_until = 7, next_reading_at = 8",
+            )
+        }
+        val status = "SELECT id, last_success_at, last_attempt_at, problem, held_back, revision_hold_covered, revision, " +
+            "source_address_sha256, entity_count, reading, claimed_until, next_reading_at FROM toadie_status"
+        val before = db.rows(status)
+
+        migrateTo(url, "28")
+
+        assertEquals(before, db.rows(status))
+        assertEquals(listOf(listOf<String?>("0")), db.rows("SELECT connection_revision FROM toadie_status"))
+        db.createStatement().use { statement -> checkConnection(db, statement) }
+    }
+
+    private fun checkConnection(db: Connection, statement: Statement) {
+        assertEquals(
+            listOf(listOf("1", null, null, null, "f", "300", "0", null, null)),
+            db.rows(
+                "SELECT id, base_url, browser_url, api_key_enc, enabled, refresh_seconds, revision, updated_at, updated_by " +
+                    "FROM toadie_connection",
+            ),
+        )
+        statement.refused("toadie_connection_pkey", "INSERT INTO toadie_connection (id) VALUES (1)")
+        statement.refused("toadie_connection_id_check", "INSERT INTO toadie_connection (id) VALUES (2)")
+        fun set(values: String) = "UPDATE toadie_connection SET $values"
+
+        val enabled = "ck_toadie_connection_enabled"
+        statement.refused(enabled, set("enabled = TRUE"))
+        statement.refused(enabled, set("enabled = TRUE, base_url = 'https://toadie.example'"))
+        statement.refused("ck_toadie_connection_key", set("api_key_enc = 'sealed'"))
+        statement.execute(set("enabled = TRUE, base_url = 'https://toadie.example', api_key_enc = 'sealed'"))
+        statement.execute(set("enabled = FALSE"))
+        statement.refused("ck_toadie_connection_key", set("base_url = NULL"))
+
+        val interval = "toadie_connection_refresh_seconds_check"
+        statement.refused(interval, set("refresh_seconds = 0"))
+        statement.refused(interval, set("refresh_seconds = 3601"))
+        statement.execute(set("refresh_seconds = 1"))
+        statement.execute(set("refresh_seconds = 3600"))
+        statement.refused("toadie_connection_revision_check", set("revision = -1"))
+        statement.refused("toadie_connection_updated_by_fkey", set("updated_by = 999999"))
+        statement.refused("connection_revision", "UPDATE toadie_status SET connection_revision = NULL")
+    }
+
+    /** A database of its own: V21 puts a function in `public`, which a second schema of the shared database could not have again. */
+    private fun onADatabaseOfItsOwn(test: (Connection, String) -> Unit) {
         val name = "toadie_${UUID.randomUUID().toString().replace("-", "").take(10)}"
         val url = PostgresTestSupport.jdbcUrl.replace("/hypatia_test", "/$name")
         DriverManager.getConnection(PostgresTestSupport.jdbcUrl, PostgresTestSupport.user, PostgresTestSupport.password).use { admin ->
             admin.createStatement().use { it.execute("CREATE DATABASE $name") }
             try {
-                DriverManager.getConnection(url, PostgresTestSupport.user,
-                    PostgresTestSupport.password).use { db -> migrateAndCheck(db, url) }
+                DriverManager.getConnection(url, PostgresTestSupport.user, PostgresTestSupport.password).use { db -> test(db, url) }
             } finally {
                 admin.createStatement().use { it.execute("DROP DATABASE $name WITH (FORCE)") }
             }
         }
     }
 
-    private fun migrateAndCheck(db: Connection, url: String) {
-        fun migrateTo(version: String) = Flyway.configure()
+    private fun migrateTo(url: String, version: String) {
+        Flyway.configure()
             .dataSource(url, PostgresTestSupport.user, PostgresTestSupport.password)
             .locations("classpath:db/migration")
             .target(version)
             .load()
             .migrate()
-        migrateTo("26")
+    }
+
+    private fun migrateAndCheck(db: Connection, url: String) {
+        migrateTo(url, "26")
         db.createStatement().use { statement ->
             statement.execute(
                 """INSERT INTO databases (name, engine, created_by, created_at)
@@ -75,7 +130,7 @@ class ToadieCopyMigrationTest {
         val before = db.rows("SELECT $columns FROM asset_toadie_references ORDER BY id")
         assertEquals(2, before.size)
 
-        migrateTo("27")
+        migrateTo(url, "27")
 
         assertEquals(before, db.rows("SELECT $columns FROM asset_toadie_references ORDER BY id"))
         assertEquals(

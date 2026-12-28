@@ -4,8 +4,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ToadieProblem, ToadieReading } from "../api/toadie";
 import i18n from "../i18n";
 import { useToadieAddress } from "../hooks/useToadieAddress";
-import IntegrationClients from "../pages/IntegrationClients";
-import { page, toadieSettings } from "../test/assetFixtures";
+import { toadieSettings } from "../test/assetFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { act, renderWithProviders, screen, waitFor, within } from "../test/render";
 import { formatDateTime } from "../utils/relativeTime";
@@ -38,7 +37,7 @@ const reads = (fetchMock: ReturnType<typeof setup>["fetchMock"]) => fetchMock.mo
 const asks = (fetchMock: ReturnType<typeof setup>["fetchMock"]) =>
   fetchMock.mock.calls.filter(([url]) => url === "/api/v1/toadie/refresh").map(([, init]) => init);
 
-const show = () => renderWithProviders(<ToadieReadingStatus variant="footer" />);
+const show = () => renderWithProviders(<ToadieReadingStatus />);
 const status = () => screen.findByRole("status");
 
 const refreshAnswers = (respond: MockRoute["respond"]): MockRoute => ({ method: "POST", match: "/api/v1/toadie/refresh", respond });
@@ -60,10 +59,10 @@ const PROBLEMS: ReadonlyArray<[ToadieProblem, RegExp]> = [
 ];
 
 describe("The state of reading Toadie", () => {
-  test("is nothing at all where the server does not read Toadie, and is not asked again", async () => {
+  test("is nothing at all while reading Toadie is switched off, and is not polled", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { fetchMock } = setup({ enabled: false, lastSuccessAt: null }, { role: "ADMIN" });
-    const { container } = renderWithProviders(<ToadieReadingStatus variant="card" />);
+    const { container } = renderWithProviders(<ToadieReadingStatus />);
     await waitFor(() => expect(reads(fetchMock)).toHaveLength(1));
     await act(() => vi.advanceTimersByTimeAsync(120_000));
     expect(reads(fetchMock)).toHaveLength(1);
@@ -153,7 +152,7 @@ describe("The state of reading Toadie", () => {
       return (
         <>
           <p>{address}</p>
-          <ToadieReadingStatus variant="footer" />
+          <ToadieReadingStatus />
         </>
       );
     }
@@ -181,7 +180,7 @@ describe("The state of reading Toadie", () => {
   test.each([
     [429, { "Retry-After": "7" }, "A reading of Toadie was asked for a moment ago. Try again in 7 seconds."],
     [429, {}, "A reading of Toadie was asked for a moment ago. Try again in 10 seconds."],
-    [503, {}, "This server does not read Toadie."],
+    [503, {}, "Action failed (503)"],
     [409, {}, "The state has changed since you saw it, so nothing was done."],
     [500, {}, "Action failed (500)"],
   ] as ReadonlyArray<[number, Record<string, string>, string]>)("a refused Read now (%i) is said in words", async (code, headers, words) => {
@@ -192,6 +191,19 @@ describe("The state of reading Toadie", () => {
     await user.click(await screen.findByRole("button", { name: "Read now" }));
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Toadie was not read");
+    expect(alert).toHaveTextContent(words);
+    expect(alert).not.toHaveTextContent("from the server");
+  });
+
+  test.each([
+    ["urn:hypatia:toadie-not-enabled", "Reading Toadie is switched off, so nothing was read."],
+    ["urn:hypatia:toadie-connection-unusable", "The stored connection cannot be used, so nothing was read."],
+  ])("a Read now refused with %s is said in words of its own", async (type, words) => {
+    setup({}, { role: "ADMIN", extra: [refreshAnswers({ status: 409, body: { type, detail: "from the server" } })] });
+    const user = userEvent.setup();
+    show();
+    await user.click(await screen.findByRole("button", { name: "Read now" }));
+    const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(words);
     expect(alert).not.toHaveTextContent("from the server");
   });
@@ -220,7 +232,7 @@ describe("The state of reading Toadie", () => {
     const context = setup({ heldBack: "REVISION_WENT_BACK", problem: "REVISION_WENT_BACK" }, { role: "ADMIN", extra });
     const user = userEvent.setup();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    renderWithProviders(<ToadieReadingStatus variant="footer" />, { queryClient });
+    renderWithProviders(<ToadieReadingStatus />, { queryClient });
     const opener = await screen.findByRole("button", { name: "Accept Toadie's data" });
     expect(screen.queryByRole("button", { name: "Read now" })).not.toBeInTheDocument();
     await user.click(opener);
@@ -228,17 +240,19 @@ describe("The state of reading Toadie", () => {
     return { ...context, user, opener, dialog, queryClient };
   }
 
-  test("accepting is confirmed in a dialog that says what it does, and sends the hold that was seen", async () => {
+  test("accepting is confirmed in a dialog that says what it does, and sends the hold and the connection that were seen", async () => {
     const { fetchMock, state, user, dialog, queryClient } = await openDialog([running({ heldBack: "REVISION_WENT_BACK" })]);
     expect(dialog).toHaveTextContent("looks for every reference to Toadie again by what it last knew of it");
     expect(dialog).toHaveTextContent("no longer in Toadie");
     // The state moves on under the open dialog: what is sent is still what was seen.
-    state.reading = { ...state.reading, heldBack: "SOURCE_IS_ANOTHER", problem: "SOURCE_IS_ANOTHER" };
+    state.reading = { ...state.reading, heldBack: "SOURCE_IS_ANOTHER", problem: "SOURCE_IS_ANOTHER", connectionRevision: 5 };
     await act(() => queryClient.invalidateQueries());
     await waitFor(() => expect(screen.getByRole("note", { hidden: true })).toHaveTextContent("different Toadie"));
     await user.click(within(dialog).getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(asks(fetchMock).map((init) => init?.body)).toEqual([JSON.stringify({ accept: "REVISION_WENT_BACK" })]);
+    expect(asks(fetchMock).map((init) => init?.body)).toEqual([
+      JSON.stringify({ accept: "REVISION_WENT_BACK", connectionRevision: 4 }),
+    ]);
   });
 
   test("cancelling sends nothing and gives the keyboard back to the button", async () => {
@@ -266,6 +280,27 @@ describe("The state of reading Toadie", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("The state has changed since you saw it");
     expect(within(dialog).getByRole("button", { name: "Accept" })).toBeDisabled();
     await waitFor(() => expect(reads(fetchMock).length).toBeGreaterThan(before));
+  });
+
+  test("after a 409 the dialog opened anew sends the connection that is on screen by then", async () => {
+    const { fetchMock, state, user, opener, dialog } = await openDialog([refreshAnswers({ status: 409, body: {} })]);
+    // The connection was saved while the dialog was open.
+    state.reading = { ...state.reading, connectionRevision: 5 };
+    const before = reads(fetchMock).length;
+    await user.click(within(dialog).getByRole("button", { name: "Accept" }));
+    await within(dialog).findByRole("alert");
+    await waitFor(() => expect(reads(fetchMock).length).toBeGreaterThan(before));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    await user.click(opener);
+    const again = await screen.findByRole("dialog", { name: "Take this Toadie's data?" });
+    await user.click(within(again).getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(asks(fetchMock)).toHaveLength(2));
+    expect(asks(fetchMock).map((init) => JSON.parse(String(init?.body)) as unknown)).toEqual([
+      { accept: "REVISION_WENT_BACK", connectionRevision: 4 },
+      { accept: "REVISION_WENT_BACK", connectionRevision: 5 },
+    ]);
   });
 
   test("a 429 says how long to wait and lets the accept be tried again", async () => {
@@ -299,12 +334,5 @@ describe("The state of reading Toadie", () => {
     await act(() => vi.advanceTimersByTimeAsync(2_100));
     await waitFor(() => expect(screen.getByRole("group", { name: "State of reading Toadie" })).toHaveFocus());
     expect(screen.queryByRole("button", { name: "Read now" })).not.toBeInTheDocument();
-  });
-
-  test("an administrator finds it on the page of integration clients, with no asset to open", async () => {
-    setup({}, { role: "ADMIN", extra: [{ match: "/api/v1/integration-clients", respond: () => jsonResponse(200, page([])) }] });
-    renderWithProviders(<IntegrationClients />);
-    expect(await screen.findByRole("heading", { level: 3, name: "Reading Toadie" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Read now" })).toBeInTheDocument();
   });
 });

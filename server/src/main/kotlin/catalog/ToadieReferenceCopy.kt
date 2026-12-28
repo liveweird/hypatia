@@ -8,7 +8,7 @@ import ch.nokillswit.infra.db.textOrNull
 /*
  * How the references to Toadie are read through Hypatia's copy of it (`.claude/docs/catalog-model.md` "References to Toadie"). A
  * reference goes by the names of the entity it was found to mean (`toadie/ToadieReferenceIds.kt`), by the last ones Hypatia knew
- * while it is set aside, and by those a person typed while it was never found: the same names whether or not the deployment still
+ * while it is set aside, and by those a person typed while it was never found: the same names whether or not the server still
  * reads Toadie, since a typed name may by now be another entity's. Only where it reads it does it also say what became of the
  * entity. `x` is `asset_toadie_references` and `e` the entity its id names, throughout.
  */
