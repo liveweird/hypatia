@@ -50,6 +50,9 @@ function serve(row: Suggestion, { waiting = [row], revision = 9, links = [], app
   return fetchMock;
 }
 
+/** What the suggestion says a corrected link says now. */
+const says = (text: string | null, transformation: Suggestion["transformation"]) => ({ text, origin: null, owner: null, transformation });
+
 /** The bodies sent to approve the suggestion. */
 const sentBodies = (fetchMock: ReturnType<typeof serve>) =>
   fetchMock.mock.calls
@@ -180,17 +183,14 @@ describe("what is sent", () => {
       linkId: 3,
       target,
       transformation: "COPY",
+      current: says("As it says today.", "AGGREGATED"),
     });
-    // another link of the same kind to the same column comes first: the correction names its own by id
-    const links = [
-      link({ id: 2, kind: "DERIVED_FROM", target, transformation: "TRANSFORMED", note: "Another link." }),
-      link({ id: 3, kind: "DERIVED_FROM", target, transformation: "AGGREGATED", note: "As it says today." }),
-    ];
-    const fetchMock = serve(row, { links });
+    const fetchMock = serve(row);
     const { user, onClose } = open(row, "edit");
     const dialog = await dialogOf("Edit and approve");
     expect(await within(dialog).findByText("As it says today.")).toBeInTheDocument();
-    expect(within(dialog).queryByText("Another link.")).not.toBeInTheDocument();
+    // the source's list of links ends at 1,000: a correction is never looked for there
+    expect(fetchMock.mock.calls.filter(([url]) => url.includes("/links"))).toHaveLength(0);
     const block = (title: string) => within(dialog).getByText(title).parentElement!;
     // what the link says now, and beside it what would be written
     expect(block("What is there now (read just now)")).toHaveTextContent("What happens to the data:AggregatedNote:As it says today.");
@@ -210,7 +210,7 @@ describe("what is sent", () => {
 
   test("a correction that clears both says so beside what the link says now", async () => {
     const row = suggestion({ id: 9, kind: "LINK", action: "CHANGE", text: null, linkKind: "DERIVED_FROM", linkId: 3, target: ref({ id: 50 }), condition: "CHANGED_SINCE" });
-    serve(row, { links: [link({ id: 3, kind: "DERIVED_FROM", transformation: "COPY", note: "Typed by a person." })] });
+    serve({ ...row, current: says("Typed by a person.", "COPY") });
     open(row, "force");
     const dialog = await dialogOf("Approve anyway");
     expect(await within(dialog).findByText("Typed by a person.")).toBeInTheDocument();
@@ -221,7 +221,7 @@ describe("what is sent", () => {
 
   test("a correction edited back to what the link says tells that approving changes nothing and does not refuse it", async () => {
     const row = suggestion({ id: 9, kind: "LINK", action: "CHANGE", text: "Kept.", linkKind: "DERIVED_FROM", linkId: 3, target: ref({ id: 50 }), transformation: "COPY" });
-    serve(row, { links: [link({ id: 3, kind: "DERIVED_FROM", transformation: "AGGREGATED", note: "Kept." })] });
+    serve({ ...row, current: says("Kept.", "AGGREGATED") });
     const { user } = open(row, "edit");
     const dialog = await dialogOf("Edit and approve");
     await user.click(await within(dialog).findByDisplayValue("Copied as is"));
@@ -252,8 +252,9 @@ describe("what is sent", () => {
 
   test("a forced correction says what the dialog showed as the link, both values also where there is none", async () => {
     const row = suggestion({ ...derived, text: "New words.", transformation: "COPY", condition: "CHANGED_SINCE" });
-    const fetchMock = serve(row, { links: [link({ id: 3, kind: "DERIVED_FROM", note: "Typed by a person.", transformation: null })] });
-    const { user, onClose } = open(row, "force");
+    const current = says("Typed by a person.", null);
+    const fetchMock = serve({ ...row, current });
+    const { user, onClose } = open({ ...row, current }, "force");
     const dialog = await dialogOf("Approve anyway");
     await within(dialog).findByText("Typed by a person.");
     await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
@@ -273,16 +274,16 @@ describe("what is sent", () => {
 
   test("a link written on since is read anew and shown, and nothing is sent again until the person says so", async () => {
     const row = suggestion({ ...derived, text: "New words.", transformation: "COPY", condition: "CHANGED_SINCE" });
-    const links = [link({ id: 3, kind: "DERIVED_FROM", note: "As first shown.", transformation: "COPY" })];
+    const waiting = [{ ...row, current: says("As first shown.", "COPY") }];
     let refuse = true;
     const fetchMock = serve(row, {
-      links,
+      waiting,
       approve: () => (refuse ? problem(409, "urn:hypatia:suggestion-revision-changed") : approvedOk()),
     });
     const { user, onClose } = open(row, "force");
     const dialog = await dialogOf("Approve anyway");
     await within(dialog).findByText("As first shown.");
-    links[0] = link({ id: 3, kind: "DERIVED_FROM", note: "Written meanwhile.", transformation: "AGGREGATED" });
+    waiting[0] = { ...row, current: says("Written meanwhile.", "AGGREGATED") };
     await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
     expect(await within(dialog).findByText(/The link, or the asset it starts at, changed after you opened this/)).toBeInTheDocument();
     refuse = false;
@@ -295,13 +296,29 @@ describe("what is sent", () => {
     expect(sentBodies(fetchMock).at(-1)).toEqual({ revision: 9, force: true, linkSeen: { text: "Written meanwhile.", transformation: "AGGREGATED" } });
   });
 
-  test("a correction cannot be forced over a link that was not read", async () => {
-    const row = suggestion({ ...derived, text: "New words.", condition: "RIVAL" });
-    serve(row, { links: [] });
+  test("a correction of a link beyond what the list of links returns is shown and forced from the suggestion read afresh", async () => {
+    // the list the dialog was opened from is older than the read: what is shown and sent is the read's
+    const stale = suggestion({ ...derived, text: "New words.", transformation: "COPY", condition: "RIVAL", current: says("As the list had it.", null) });
+    const fetchMock = serve(stale, { waiting: [{ ...stale, current: says("As it says now.", "AGGREGATED") }], links: [] });
+    const { user, onClose } = open(stale, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("As it says now.")).toBeInTheDocument();
+    expect(within(dialog).queryByText("As the list had it.")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("No such link")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("This cannot be approved, only rejected.")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true, linkSeen: { text: "As it says now.", transformation: "AGGREGATED" } }]);
+  });
+
+  test("of a correction under a removed end with nothing to read, neither an empty link nor a missing one is claimed", async () => {
+    const row = suggestion({ ...derived, text: "New words.", condition: "ASSET_REMOVED" });
+    serve(row);
     open(row, "force");
     const dialog = await dialogOf("Approve anyway");
-    expect(await within(dialog).findByText("No such link")).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Approve anyway" })).toBeDisabled();
+    expect(await within(dialog).findByText("Nothing entered")).toBeInTheDocument();
+    expect(within(dialog).queryByText("No such link")).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
   });
 
   test("a correction that is already so and edited is refused in words that fit a correction", async () => {

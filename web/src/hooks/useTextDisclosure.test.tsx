@@ -24,6 +24,16 @@ describe("useTextDisclosure", () => {
     expect(result.current.isOpen({ id: 1, text: "Corrected" })).toBe(false);
   });
 
+  test("a correction of a link was not read once the note it replaces was written on; other rows do not mind what is there now", () => {
+    const { result } = renderHook(() => useTextDisclosure());
+    const current = (text: string) => ({ text, origin: null, owner: null, transformation: null });
+    const correction = { id: 1, text: "New", action: "CHANGE" as const, current: current("Old") };
+    const description = { id: 2, text: "New", action: "SET" as const, current: current("Old") };
+    act(() => result.current.openAll([correction, description]));
+    expect(result.current.wasOpened({ ...correction, current: current("Written meanwhile") })).toBe(false);
+    expect(result.current.wasOpened({ ...description, current: current("Written meanwhile") })).toBe(true);
+  });
+
   test("openAll opens the rows it is given and no others", () => {
     const { result } = renderHook(() => useTextDisclosure());
     act(() => result.current.openAll([{ id: 1, text: "a" }, { id: 2, text: "b" }]));

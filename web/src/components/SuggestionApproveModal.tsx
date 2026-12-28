@@ -19,7 +19,7 @@ import { useOwners } from "../hooks/useOwners";
 import { SUGGESTIONS_KEY } from "../hooks/usePendingSuggestionCount";
 import { relationOf, RELATION_LABELS } from "../utils/assetLinks";
 import { ASSET_DESCRIPTION_MAX, ORIGIN_NOTE_MAX } from "../utils/limits";
-import { canForce, changeLabelKey } from "../utils/suggestionRules";
+import { canForce, changeLabelKey, linkAsItIs } from "../utils/suggestionRules";
 import { refreshAfterDecision } from "../utils/suggestionInvalidation";
 import { formatDateTime } from "../utils/relativeTime";
 import { hiddenCharacters, withoutHidden } from "../utils/visibleText";
@@ -61,8 +61,9 @@ async function findWaiting(suggestion: Suggestion): Promise<Suggestion | null> {
 }
 
 /**
- * The link a link suggestion is about, among those of its source: the one it names by id (a correction, a removal; a database may
- * declare the same kind between the same ends), else, for an addition, one of that kind to that target.
+ * The link a suggestion to add or to remove one is about, among those of its source: the one a removal names by id (a database may
+ * declare the same kind between the same ends), else one of that kind to that target. A correction is not looked for here: what
+ * its link says is in the suggestion itself (`current`), also where the source has more links than the list of them returns.
  */
 function linkOf({ linkId, linkKind, target }: Suggestion, links: ReadonlyArray<Link>): Link | null {
   const found = links.find((link) => (linkId === null ? link.kind === linkKind && link.target.id === target?.id : link.id === linkId));
@@ -70,14 +71,15 @@ function linkOf({ linkId, linkKind, target }: Suggestion, links: ReadonlyArray<L
 }
 
 /**
- * What the list does not know any more: the asset as it is now, the suggestion with its condition now, and for a link the link it is
- * about as it is now, which is the one the dialog shows. A suggestion that is not among what waits is `gone`, never the stale row of the list.
+ * What the list does not know any more: the asset as it is now, the suggestion with its condition and `current` now (the server
+ * reads them together, so the link of a correction shown and sent as seen is of one moment), and for a link to add or to remove
+ * that link. A suggestion that is not among what waits is `gone`, never the stale row of the list.
  */
 async function readFresh(suggestion: Suggestion): Promise<Fresh> {
   const [detail, row, links] = await Promise.all([
     getAsset(suggestion.asset.id),
     findWaiting(suggestion),
-    suggestion.kind === "LINK" ? listAssetLinks(suggestion.asset.id) : Promise.resolve(null),
+    suggestion.kind === "LINK" && suggestion.action !== "CHANGE" ? listAssetLinks(suggestion.asset.id) : Promise.resolve(null),
   ]);
   return row ? { gone: false, asset: detail.asset, row, link: links ? linkOf(row, links.items) : null } : { gone: true };
 }
@@ -150,15 +152,22 @@ function Now({ fresh }: { fresh: Extract<Fresh, { gone: false }> }) {
       );
     case "OWNER":
       return asset.owner ? <Text size="sm">{asset.owner.name}</Text> : none;
-    case "LINK":
-      if (!link) return <Text size="sm">{t("suggestions.approve.noSuchLink")}</Text>;
-      if (row.action === "CHANGE") return <LinkValues kind={link.kind} transformation={link.transformation} note={link.note} />;
+    case "LINK": {
+      const noSuchLink = <Text size="sm">{t("suggestions.approve.noSuchLink")}</Text>;
+      if (row.action === "CHANGE") {
+        const before = linkAsItIs(row);
+        if (before) return <LinkValues kind={row.linkKind} transformation={before.transformation} note={before.text} />;
+        // Under a removed end two empty values may be an empty link or none: neither is claimed.
+        return row.condition === "LINK_GONE" ? noSuchLink : none;
+      }
+      if (!link) return noSuchLink;
       return (
         <Text size="sm">
           {t("suggestions.approve.linkExists")}
           {link.transformation ? ` ${t(`catalog.transformation.${link.transformation}`)}` : ""}
         </Text>
       );
+    }
   }
 }
 
@@ -168,16 +177,16 @@ function Now({ fresh }: { fresh: Extract<Fresh, { gone: false }> }) {
  */
 function NothingToWrite({
   suggestion,
-  link,
+  current,
   transformation,
 }: {
   suggestion: Suggestion;
-  link: Link | null;
+  current: Suggestion["current"];
   transformation: LinkTransformation | null;
 }) {
   const { t } = useTranslation();
   const edited = transformation !== suggestion.transformation;
-  if (suggestion.action !== "CHANGE" || !edited || link?.note !== suggestion.text || link.transformation !== transformation) return null;
+  if (suggestion.action !== "CHANGE" || !edited || current.text !== suggestion.text || current.transformation !== transformation) return null;
   return (
     <Alert color="orange" variant="light" py="xs">
       {t("suggestions.approve.editChangesNothing")}
@@ -242,11 +251,8 @@ function OwnerName({ id, fallback }: { id: string | null; fallback: string }) {
   );
 }
 
-/**
- * Whether there is nothing to do but reject: what no `force` passes, and a forced correction whose link was not read, since there
- * is nothing to say was seen.
- */
-function isBlocked(row: Suggestion, force: boolean, link: Link | null): boolean {
+/** Whether there is nothing to do but reject: what no `force` passes. */
+function isBlocked(row: Suggestion): boolean {
   switch (row.condition) {
     case "CLASSIFICATION_GONE":
     case "OWNER_GONE":
@@ -254,25 +260,24 @@ function isBlocked(row: Suggestion, force: boolean, link: Link | null): boolean 
     case null:
       return true;
     default:
-      return (row.condition === "ASSET_REMOVED" && !canForce(row)) || (force && row.action === "CHANGE" && link === null);
+      return row.condition === "ASSET_REMOVED" && !canForce(row);
   }
 }
 
 /**
  * The body of the approval: the person's changes and the revision of the read, `force` when the condition asks for it, and with a
- * forced correction the link as the dialog showed it (`linkSeen`): editing a link moves no revision, so the server compares this
- * with the link and refuses when somebody wrote on it since. It is sent in no other case.
+ * forced correction the link as the dialog showed it (`linkSeen`, from the same `current` of the same read): editing a link moves
+ * no revision, so the server compares this with the link and refuses when somebody wrote on it since. It is sent in no other case.
  */
 function requestOf(
   changes: Partial<SuggestionApproveOneRequest>,
   revision: number,
   force: boolean,
   row: Suggestion,
-  link: Link | null,
 ): Partial<SuggestionApproveOneRequest> {
   if (!force) return { ...changes, revision };
-  if (row.action !== "CHANGE" || !link) return { ...changes, revision, force };
-  return { ...changes, revision, force, linkSeen: { text: link.note, transformation: link.transformation } };
+  if (row.action !== "CHANGE") return { ...changes, revision, force };
+  return { ...changes, revision, force, linkSeen: { text: row.current.text, transformation: row.current.transformation } };
 }
 
 /** What a person changed in the agent's origin, owner or transformation: only what differs from what the agent suggested. */
@@ -426,13 +431,13 @@ export default function SuggestionApproveModal({
   const row = live?.row ?? suggestion;
   // A person approves over what bulk approval skips, and an edit over an agent's value that is already so replaces what somebody typed.
   const force = canForce(row) || (row.condition === "ALREADY_SO" && edited);
-  const blocked = isBlocked(row, force, live?.link ?? null);
+  const blocked = isBlocked(row);
   const blankText = textEdit && text.trim() === "";
 
   const approve = useMutation({
     mutationFn: () => {
       if (!live) throw new Error("unread");
-      return approveSuggestion(suggestion.id, requestOf(changes, live.asset.revision, force, row, live.link));
+      return approveSuggestion(suggestion.id, requestOf(changes, live.asset.revision, force, row));
     },
     onError: (failure) => {
       if (isNoLongerWaiting(failure)) void queryClient.invalidateQueries({ queryKey: [SUGGESTIONS_KEY] });
@@ -511,7 +516,7 @@ export default function SuggestionApproveModal({
                   onChange={(value) => setTransformation(LINK_TRANSFORMATIONS.find((x) => x === value) ?? null)}
                   allowDeselect={false}
                 />
-                <NothingToWrite suggestion={suggestion} link={live.link} transformation={transformation} />
+                <NothingToWrite suggestion={suggestion} current={live.row.current} transformation={transformation} />
               </>
             ) : (
               <Block title={t("suggestions.approve.replacement")}>

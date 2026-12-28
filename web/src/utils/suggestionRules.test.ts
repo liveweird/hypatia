@@ -80,4 +80,10 @@ describe("what a correction is compared with", () => {
     expect(decidingText({ ...row, text: "Old note", condition: "LINK_GONE", current: nothing })).toBe("Old note");
     expect(decidingText({ ...row, action: "ADD", text: "Old note" })).toBe("Old note");
   });
+
+  test("of a suggested and a replaced note, the one that is cut off is what there is to read", () => {
+    const long = "A note somebody wrote by hand. ".repeat(20);
+    expect(decidingText({ ...row, text: "Short.", current: { ...now, text: long } })).toBe(long);
+    expect(decidingText({ ...row, text: `${long}Suggested.` })).toBe(`${long}Suggested.`);
+  });
 });

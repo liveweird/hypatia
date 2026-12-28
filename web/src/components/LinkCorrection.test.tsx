@@ -98,6 +98,16 @@ describe("a correction of a link", () => {
     expect(onOpenChange).toHaveBeenCalledWith(true);
   });
 
+  test("the replaced note opens with the row too, also beside a short new one", async () => {
+    const onOpenChange = vi.fn();
+    const row = correction({ current: is(LONG, "COPY") });
+    const { rerender } = renderWithProviders(<SuggestionChange suggestion={row} disclosure={{ open: false, onOpenChange }} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Show all/ }));
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+    rerender(<SuggestionChange suggestion={row} disclosure={{ open: true, onOpenChange }} />);
+    expect(screen.getByRole("button", { name: "Show less" })).toBeInTheDocument();
+  });
+
   // The link is gone: `current` is empty, and that is not "it had no note".
   test.each<[string, Partial<Suggestion>]>([
     ["a removed link", { condition: "LINK_GONE", current: is(null, null) }],

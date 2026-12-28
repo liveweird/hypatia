@@ -11,7 +11,7 @@ import type { TextDisclosure } from "./SuggestionChange";
  * What a correction would make a link say. While it waits and the link can be read, only what differs: the transformation from one
  * value to the other, the note with the one it replaces beneath. Without that (`linkAsItIs`) the values suggested, and for a decided
  * one, as for a text, what is there now beneath where that is something else; nothing is called the value before. The disclosure is
- * the text that decides the row (`decidingText`): the note suggested, or, for a clearing, the note that would be deleted.
+ * the row's, for what decides it (`decidingText`): the note suggested and the note it replaces or deletes open and close together.
  */
 export default function LinkCorrection({ suggestion, disclosure }: { suggestion: Suggestion; disclosure?: TextDisclosure }) {
   const { t } = useTranslation();
@@ -64,7 +64,7 @@ export default function LinkCorrection({ suggestion, disclosure }: { suggestion:
           </LabelledText>
           {(before !== null || laterNote !== null) && (
             <LabelledText label={t("suggestions.now.label")}>
-              <LinkNoteValue note={noteNow} size="xs" c="dimmed" disclosure={text === null ? disclosure : undefined} />
+              <LinkNoteValue note={noteNow} size="xs" c="dimmed" disclosure={before ? disclosure : undefined} />
             </LabelledText>
           )}
         </>

@@ -1,13 +1,13 @@
 import { useState } from "react";
 import type { Suggestion } from "../api/suggestions";
 
-type Row = Pick<Suggestion, "id" | "text"> & Partial<Pick<Suggestion, "current">>;
+type Row = Pick<Suggestion, "id" | "text"> & Partial<Pick<Suggestion, "action" | "current">>;
 
 /**
- * A row and the text it carries: a suggestion the agent corrected is another text, and was not read in the form it has now. A row
- * without a text of its own may be the clearing of a link's note, whose text to read is the note the link has.
+ * A row and the texts it is read by: a suggestion the agent corrected is another text, and was not read in the form it has now. Of
+ * a correction of a link the note it replaces is one of them, so a note somebody wrote on the link since is unread again.
  */
-const keyOf = (row: Row) => `${row.id}\u0000${row.text ?? row.current?.text ?? ""}`;
+const keyOf = (row: Row) => `${row.id}\u0000${row.text ?? ""}\u0000${row.action === "CHANGE" ? (row.current?.text ?? "") : ""}`;
 
 /**
  * Which cut texts of a list are open, and which have been open at least once, so that a decision can say how many of the rows it
