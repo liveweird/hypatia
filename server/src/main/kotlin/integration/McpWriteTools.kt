@@ -255,7 +255,7 @@ private fun Server.addAddLinks(context: McpToolContext, catalog: KeyCatalog) = a
         "The answer then has mode \"suggested\" and the counts annotate_assets gives. $REFUSED_HELP With a trusted key the links " +
         "are added at once: mode \"applied\", with added and alreadyThere. A key may be allowed to change only some of the " +
         "databases it sees: where a link starts (the source of DERIVED_FROM and REFERENCES, either end of DUPLICATES) must then " +
-        "be one it may change, or the whole call is FORBIDDEN.",
+        "be one it may change, or the whole call is FORBIDDEN. $LINEAGE_METHOD_POINTER",
     inputSchema = objectSchema(
         mapOf(
             "links" to arrayProp(
@@ -321,7 +321,7 @@ private fun Server.addUpdateLinks(context: McpToolContext, catalog: KeyCatalog) 
         "$REFUSED_HELP A correction is refused when a person rejected the same note and transformation for that link. With a " +
         "trusted key the links are changed at once: mode \"applied\", with changed and unchanged. A key may be allowed to change " +
         "only some of the databases it sees: a link that starts outside them (for DUPLICATES: with neither end in them) is then " +
-        "FORBIDDEN.",
+        "FORBIDDEN. $LINEAGE_METHOD_POINTER",
     inputSchema = objectSchema(
         mapOf(
             "links" to arrayProp(

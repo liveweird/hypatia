@@ -11,7 +11,7 @@ internal const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 /** Authentication (and a read tool's own work) must finish within this. */
 internal const val EXECUTION_TIMEOUT_MILLIS = 5_000L
 private const val MAX_CONCURRENT_REQUESTS = 4
-private const val CLIENT_REQUESTS_PER_MINUTE = 120
+internal const val CLIENT_REQUESTS_PER_MINUTE = 120
 private const val CLIENT_BUCKET_CAPACITY = 1_024
 private const val WINDOW_MILLIS = 60_000L
 private const val MILLIS_PER_SECOND = 1_000L

@@ -57,8 +57,11 @@ internal class McpAgent(val http: HttpClient, val key: String, val clientId: UIn
     suspend fun answer(tool: String, arguments: JsonObject = buildJsonObject {}): String =
         rpc("tools/call", buildJsonObject { put("name", tool); put("arguments", arguments) })
 
-    suspend fun toolNames(): Set<String> = Json.parseToJsonElement(rpc("tools/list", buildJsonObject {}))
-        .jsonObject["result"]!!.jsonObject["tools"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet()
+    /** The entries of `tools/list`, each with its `name`, `description` and `inputSchema`. */
+    suspend fun tools(): List<JsonObject> = Json.parseToJsonElement(rpc("tools/list", buildJsonObject {}))
+        .jsonObject["result"]!!.jsonObject["tools"]!!.jsonArray.map { it.jsonObject }
+
+    suspend fun toolNames(): Set<String> = tools().map { it["name"]!!.jsonPrimitive.content }.toSet()
 
     private suspend fun rpc(method: String, params: JsonObject): String {
         val response = http.post("/integration/mcp") {

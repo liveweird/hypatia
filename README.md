@@ -99,6 +99,10 @@ claude mcp add --transport http hypatia http://localhost:8092/integration/mcp --
 
 Then ask, for example: *read the docs in this repository and describe the tables of the shop database in Hypatia*.
 
+Or: *read the code of this repository and record in Hypatia which columns its data comes from*. The agent asks Hypatia for the method
+to follow. With a key that needs approval, what it enters waits until a person approves it. Run it again later and it sends only what
+changed.
+
 A key has one of three scopes:
 
 - **Read**: the agent reads the catalog and changes nothing.

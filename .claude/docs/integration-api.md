@@ -111,7 +111,7 @@ above); a new key reaches everything unless the request says otherwise.
 - `list_duplicate_candidates`: groups, `count`, `total`, `columns` and `unlinked` are judged among the columns the key sees, as if the
   other databases did not exist: a group with one seen column is none, and a link to a column that is not seen, or a way through one,
   makes no seen column linked.
-- `describe_query_language` says nothing of any database: it is one text for every key.
+- `describe_query_language` and `describe_lineage_method` say nothing of any database: each is one text for every key.
 - **The key's own suggestions** (`list_suggestions`; `suggestions`, `suggestionsTruncated` and `suggestionsOfOthers` of `get_asset`;
   `withdraw_suggestions`): a suggestion exists for a key only when the key sees every asset it names, its asset and, for a link to add
   or to remove, the other end too. Any other is in no item, `total` or count, in any status, the count of other keys' included, and
@@ -165,7 +165,7 @@ cases must name every tool of `tools/list`.
 
 ## Tools
 
-Sixteen tools, all registered for every key (`McpReadTools.kt`, `McpWriteTools.kt`). A tool's arguments are decoded through the
+Seventeen tools, all registered for every key (`McpReadTools.kt`, `McpWriteTools.kt`). A tool's arguments are decoded through the
 `arg*` helpers in `McpTools.kt` (a wrong type is `BAD_REQUEST`); lists take `page` (default 1) and `pageSize` (1..100, default 20).
 Paths name an asset from its database down (`shop.sales.customers.email`; a name containing a dot is double-quoted).
 
@@ -184,6 +184,7 @@ and it says why `update_links`, and a `write` key's `remove_link`, refuse it). `
 | `list_links` | read | the links (foreign keys, lineage, duplicates) within a database, schema, table or column (`within`), oldest first, paged; narrowed by `end` (`SOURCE`, `TARGET`, `EITHER`, the default), `kind`, `provenance` and `noteContains` (1 to 200 characters, ignoring case and accents); items as `get_asset` words them, `linksOutside` ("What a key reaches") |
 | `run_query` | read | a read-only graph query over the metadata, paged; it may ask for the references to Toadie in effect (`toadieSameAs`, `toadieUsedBy`), which no tool shows or writes |
 | `describe_query_language` | read | the labels, properties, relationships, syntax and examples `run_query` accepts (the classification keys are in it, the keys of the owners are not: `list_owners` has them) |
+| `describe_lineage_method` | read | no arguments; `{method: [lines]}`, how to record the lineage an application's code makes ("The lineage method") |
 | `list_duplicate_candidates` | read | groups of same-named, same-typed columns, as long as one of them is not linked to another |
 | `list_suggestions` | read | the key's OWN suggestions, waiting (default), approved or rejected, newest first, paged; `within` narrows by place. A `read` or `trusted` key makes none, so it lists only what it made while it was a `write` key |
 | `annotate_assets` | write | set description, origin, classifications and (of a database, schema or table) the owner of up to 100 assets; all or none. A `write` key suggests, a `trusted` key applies |
@@ -194,6 +195,15 @@ and it says why `update_links`, and a `write` key's `remove_link`, refuse it). `
 | `import_schema` | write | import a schema document for a database Hypatia cannot connect to (up to 100 schemas; `preview`, `complete`); creates the database when `engine` is given and it is new. Applies at once and unreviewed for `write` and `trusted` alike; a `write` key's brings the structure and foreign keys only, a `trusted` key's also the comments and `derivedFrom` lineage. The answer has `leftOut` (`comments`, `derivedFrom`) and, when either is above 0, a `message`. Waits up to 5 s for an import or a connection test that is running, then `BUSY`: no run is left and no database is created |
 
 No key reads the list of results to check (`GET /api/v1/lineage/checks`) or those of one column (`GET /api/v1/assets/{id}/lineage-checks`), and no key reads or does anything about the decisions that a result does not need a classification of its source ([catalog-model.md](catalog-model.md) "Results to check"): no tool makes, shows or takes one back, `get_asset` says nothing of them, and the query language has no property for them. A `trusted` key's mark settles a result like any mark; a `write` key's waits, and the result stays to check.
+
+### The lineage method
+
+What an agent does to record, from an application's code, which stored column is copied or computed from which: what counts, the form
+of the note, the tools and their order on a first run and on a later one, and what it reports. It lives in the server, as the text
+`describe_lineage_method` answers (`integration/McpLineageMethod.kt`), so that any agent with a key has it, and it is the **one home
+of these rules**: no document restates them, and the descriptions of `add_links`, `update_links` and `list_links` only point to it.
+Hypatia does not check that a note or a link follows it. `McpLineageMethodTest` holds the tools, arguments, answer fields and numbers
+the text names to what the server has, so a change to one of those changes the text in the same commit.
 
 ### Suggesting and applying
 
@@ -355,7 +365,7 @@ The per-IP bucket sits above the per-key one, so several keys behind one NAT can
 
 ## Tests
 
-`IntegrationMcpTest` (the protocol, body caps, the shared catalogue), `McpToolsTest` (argument decoding, the `guarded` mapper, the ranking of scopes and the refusal, the per-call allowance), `McpSuggestionToolsTest` (what a `write` key's entries do and say), `McpSuggestionReadTest` (what a key reads back, and never of another key), `McpCatalogToolsTest` (a `trusted` key's), `McpLinkCorrectionTest` (`update_links` for both scopes, with held interleavings), `McpBodyScanTest`, `McpSdkSmokeTest`,
+`IntegrationMcpTest` (the protocol, body caps, the shared catalogue), `McpToolsTest` (argument decoding, the `guarded` mapper, the ranking of scopes and the refusal, the per-call allowance), `McpSuggestionToolsTest` (what a `write` key's entries do and say), `McpSuggestionReadTest` (what a key reads back, and never of another key), `McpCatalogToolsTest` (a `trusted` key's), `McpLinkCorrectionTest` (`update_links` for both scopes, with held interleavings), `McpLineageMethodTest` (what the lineage method names exists), `McpBodyScanTest`, `McpSdkSmokeTest`,
 `McpDoorTest` (source pins: the tools name no service, and nothing of `integration/` takes `Reach.EVERYTHING`),
 `McpReachTest` and `ReachTest` (what a key reaches, and that without a chosen list the statements are word for word the same),
 `IntegrationLimitsTest`, `ClientBudgetTest`, `IntegrationClientTest` (key management), `IntegrationClientSecurityTest` (reverse credentials, key

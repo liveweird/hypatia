@@ -296,6 +296,7 @@ class McpReachTest {
             (everywhere + narrowed).map { agent.answer("list_links", it) }
         },
         "describe_query_language" to { agent, _ -> listOf(agent.answer("describe_query_language")) },
+        "describe_lineage_method" to { agent, _ -> listOf(agent.answer("describe_lineage_method")) },
         // It names the seen database: a hidden name would be echoed by its own refusal, which `McpImportReachTest` holds.
         "import_schema" to { agent, b ->
             val document = arrayOf("preview" to true, "complete" to true, "schemas" to listOf(mapOf("name" to "fresh")))
@@ -729,6 +730,7 @@ class McpReachTest {
         /** The cases whose answers hold nothing of the hidden database for any key: only counts and ids, tested elsewhere, or no name. */
         val TELL_NOTHING = setOf(
             "describe_query_language",
+            "describe_lineage_method",
             "annotate_assets",
             "list_classifications",
             "list_owners",
