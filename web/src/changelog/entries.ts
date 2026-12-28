@@ -17,6 +17,32 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.28.1",
+    date: "2026-12-28",
+    en: `- **Connect Toadie in Hypatia itself.** An administrator now sets the connection on the page "Integration clients", under "Reading Toadie": the server address, the address for links, the API key, how often to read, and a switch. It used to take settings on the server and a restart.
+- **Test before you save.** "Test connection" says in words whether Toadie can be reached and accepts the key. Saving takes effect at once.
+
+**Good to know**
+- The key is stored encrypted and is never shown again. It is only ever sent to the address it was saved with, so a new server address needs the key again.
+- You still create the key in Toadie, with the scope "read", for Hypatia alone.
+
+**Before you update**
+- Take a backup of the database first, as always. This update adds one small table to the database when Hypatia starts. Your data stays as it is.
+- Hypatia no longer uses any TOADIE setting, so you can delete them. If you had set the address for links as TOADIE_BROWSER_URL, enter it on the page: until then pages show nothing about Toadie. The links you added are kept and come back with the address. If you had turned reading on, connect Toadie again there too.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Połącz Toadie w samej Hypatii.** Administrator ustawia teraz połączenie na stronie „Klienci integracyjni”, w karcie „Odczyt z Toadie”: adres serwera, adres do linków, klucz API, częstotliwość odczytu i przełącznik. Dotąd wymagało to ustawień na serwerze i ponownego uruchomienia.
+- **Sprawdź, zanim zapiszesz.** „Testuj połączenie” mówi wprost, czy Toadie odpowiada i przyjmuje klucz. Zapisane zmiany działają od razu.
+
+**Warto wiedzieć**
+- Klucz jest przechowywany w postaci zaszyfrowanej i nigdy nie jest ponownie pokazywany. Jest wysyłany wyłącznie pod adres, z którym go zapisano, więc nowy adres serwera wymaga ponownego wpisania klucza.
+- Klucz nadal tworzysz w Toadie, z zakresem „read”, tylko dla Hypatii.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja dodaje do bazy jedną małą tabelę przy starcie Hypatii. Twoje dane pozostają bez zmian.
+- Hypatia nie używa już żadnych ustawień TOADIE, więc możesz je usunąć. Jeśli adres do linków był ustawiony jako TOADIE_BROWSER_URL, wpisz go na tej stronie: do tego czasu strony nie pokazują nic o Toadie. Dodane linki pozostają i wrócą razem z adresem. Jeśli odczyt był włączony, połącz tam Toadie ponownie.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.28.0",
     date: "2026-12-28",
     en: `- **Links to Toadie show names.** When Hypatia may read your Toadie, a link shows the entity's title in place of its blueprint and identifier. When the entity is renamed in Toadie, the link follows it.
