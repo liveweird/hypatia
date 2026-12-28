@@ -3,6 +3,7 @@ package ch.nokillswit
 import ch.nokillswit.catalog.CertificatesUnreadable
 import ch.nokillswit.catalog.DatabaseConnectionRequest
 import ch.nokillswit.catalog.DatabaseEngine
+import ch.nokillswit.catalog.DatabasePage
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.DatabaseServiceKey
@@ -487,6 +488,7 @@ class PasswordSealTest {
 
     @Test
     fun `a row without a password but with a host, and rows with an engine or a TLS mode nobody knows, are unreadable and stop nothing`() {
+        val name = freshName("damaged") // of all four, so that the list can be asked for them among whatever other tests left
         var healthy = 0u
         var nobody = 0u
         var engine = 0u
@@ -497,10 +499,10 @@ class PasswordSealTest {
                 startApplication()
                 clearOthers()
                 val admin = catalogAdmin()
-                healthy = admin.addDatabase(connection = connection(here.port)).id
-                nobody = admin.addDatabase(connection = connection(here.port)).id
-                engine = admin.addDatabase(connection = connection(here.port)).id
-                tls = admin.addDatabase(connection = connection(here.port)).id
+                healthy = admin.addDatabase("$name-healthy", connection = connection(here.port)).id
+                nobody = admin.addDatabase("$name-nobody", connection = connection(here.port)).id
+                engine = admin.addDatabase("$name-engine", connection = connection(here.port)).id
+                tls = admin.addDatabase("$name-tls", connection = connection(here.port)).id
                 set(nobody, "password_enc", null)
                 set(engine, "engine", "NOBODY-KNOWS")
                 set(tls, "tls", "NOBODY-KNOWS")
@@ -514,7 +516,7 @@ class PasswordSealTest {
                 DamagedRows.forget() // what a row's damage says is said once; each start says it again
                 val logs = LogCapture(DamagedRows::class.java.name)
                 val list = try {
-                    admin.get("/api/v1/databases?pageSize=100")
+                    admin.get("/api/v1/databases?q=$name")
                 } finally {
                     logs.detach()
                 }
@@ -522,7 +524,7 @@ class PasswordSealTest {
                 for (id in listOf(engine, tls)) {
                     assertTrue(logs.events.any { "Database $id is left out" in it.formattedMessage }, "the log names $id: ${logs.text()}")
                 }
-                assertTrue("\"id\":$healthy" in list.bodyAsText().replace(" ", ""), "the healthy one is in it")
+                assertEquals(setOf(healthy, nobody), list.body<DatabasePage>().items.map { it.id }.toSet(), "those that can be told")
                 assertFalse(admin.shown(healthy).passwordUnreadable)
                 assertTrue(admin.shown(nobody).passwordUnreadable, "no password at all is a password that cannot be read")
                 admin.assertUnusable(nobody, "without a password")
