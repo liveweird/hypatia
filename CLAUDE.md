@@ -112,7 +112,7 @@ when Hypatia needs something a sister app has, take that implementation.
   `GET /api/v1/graph` knows nothing of; a click leads to the suggestions list narrowed to that line (`linkFromId`, `linkToId`, `linkKind`,
   `linkAction`), whose total equals the number on the line, and nothing is decided on the graph.
   Neither goes through `GET /api/v1/graph`, the query language, a saved query or a key's tools (a key cannot search, filter or enumerate by what waits, nor read the overlay; only the per-asset number `suggestionsOfOthers` of `get_asset` exists).
-  What a `write` key enters through `annotate_assets`, `add_links` and `remove_link` is only suggested; no key of any scope approves.
+  What a `write` key enters through `annotate_assets`, `add_links`, `update_links` and `remove_link` is only suggested; no key of any scope approves.
   `import_schema` applies at once for both and is not reviewed, but what it brings depends on the key: a `trusted` key's brings everything
   (comments, shown as the description where there is none, foreign keys and `derivedFrom` lineage, which nobody can remove by hand), a
   `write` key's only the structure, foreign keys included; its comments and lineage need a person, so the answer counts them as `leftOut`.
