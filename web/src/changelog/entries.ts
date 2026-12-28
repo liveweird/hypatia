@@ -17,6 +17,30 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.27.0",
+    date: "2026-12-28",
+    en: `- **A column shows which results made from it are to check.** Until now a column's page only said whether the column itself may lack a classification of the columns it is made from. Now it also looks the other way: a second card, "Results to check made from this column", lists the columns that are made from this one and may need its classifications. Results in other databases are there too.
+- **You can settle them on the spot.** Mark the result, or say that it does not need the classification, as on the page "Results to check". Below them are the decisions already made and those that no longer apply, and you can take a decision back.
+
+**Good to know**
+- The card appears only when there is something to say.
+- It shows at most 200 rows and says when there are more.
+
+**Before you update**
+- Take a backup of the database first, as always. This update adds one index to the database when Hypatia starts. Your data stays as it is.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Kolumna pokazuje, które wyniki z niej powstające są do sprawdzenia.** Dotąd strona kolumny informowała tylko, czy jej samej może brakować klasyfikacji kolumn, z których powstaje. Teraz widać też drugą stronę: nowa karta „Wyniki do sprawdzenia, które powstają z tej kolumny” wymienia kolumny, które z niej powstają i mogą potrzebować jej klasyfikacji. Są tam też wyniki z innych baz.
+- **Możesz je rozstrzygnąć od razu.** Oznacz wynik albo zdecyduj, że nie potrzebuje klasyfikacji, tak jak na stronie „Wyniki do sprawdzenia”. Niżej są decyzje już podjęte oraz te, które nie mają już zastosowania. Decyzję możesz też cofnąć.
+
+**Warto wiedzieć**
+- Karta pojawia się tylko wtedy, gdy jest co pokazać.
+- Pokazuje najwyżej 200 wierszy i informuje, gdy jest ich więcej.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja dodaje do bazy jeden indeks przy starcie Hypatii. Twoje dane pozostają bez zmian.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.26.1",
     date: "2026-12-28",
     en: `- **The history shows what a link said before.** When somebody changes the note of a link or the answer to "What happens to the data", the history now shows the old and the new text. Until now it only said that the link had changed. Changes made before this update still read as they did.
