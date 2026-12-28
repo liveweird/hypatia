@@ -38,12 +38,14 @@ const CHANGE_LABELS: Partial<Record<`${SuggestionKind}.${SuggestionAction}`, Par
 };
 
 /**
- * The note and the transformation the link of a correction has now, or null where `current` cannot be taken for what the correction
- * would replace: a decided suggestion (the link says what it became, which may be what was suggested), and a link that is gone (both
- * come back empty, which is not "no note"). Under a removed end, which the condition names first, two empty values may be either.
+ * The note and the transformation the link of a correction or a removal has now, or null where `current` cannot be taken for what
+ * would be replaced or deleted: a decided suggestion (the link says what it became, which may be what was suggested), and a link
+ * that is gone (both come back empty, which is not "no note"): of a correction `LINK_GONE`, of a removal `ALREADY_SO`. Under a
+ * removed end, which the condition names first, two empty values may be either.
  */
-export function linkAsItIs({ status, condition, current }: Suggestion): Pick<Suggestion["current"], "text" | "transformation"> | null {
-  if (status !== "PENDING" || condition === "LINK_GONE") return null;
+export function linkAsItIs(suggestion: Suggestion): Pick<Suggestion["current"], "text" | "transformation"> | null {
+  const { action, status, condition, current } = suggestion;
+  if (status !== "PENDING" || condition === "LINK_GONE" || (action === "REMOVE" && condition === "ALREADY_SO")) return null;
   if (condition === "ASSET_REMOVED" && current.text === null && current.transformation === null) return null;
   return current;
 }

@@ -13,6 +13,7 @@ import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkResponse
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.LinkUpdateRequest
+import ch.nokillswit.catalog.MAX_NOTE_LENGTH
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
@@ -230,6 +231,56 @@ class LinkCatalogTest {
             admin.putJson("/api/v1/links/${plain.id}", LinkUpdateRequest(note = "n".repeat(2_001))).status,
         )
         assertEquals(HttpStatusCode.NotFound, admin.putJson("/api/v1/links/999999999", LinkUpdateRequest()).status)
+    }
+
+    /** What the newest history line of [asset] says of the fields that changed: `changed` and every `<field>.from`/`.to`. */
+    private suspend fun HttpClient.changeOf(asset: UInt): Map<String, String> {
+        val event = assetEvents(asset).maxBy { it.id }
+        assertEquals(AssetEventType.LINK_CHANGED, event.type)
+        return event.params.filterKeys { it == "changed" || it.endsWith(".from") || it.endsWith(".to") }
+    }
+
+    @Test
+    fun `a changed link's history says what it said before, only of what changed, on both ends and in full`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val db = admin.shopDatabase()
+        val source = admin.assetAt(db.id, "${db.name}.public.order_totals.total")
+        val target = admin.assetAt(db.id, "${db.name}.public.orders.total")
+        val link = admin.addLink(LinkKind.DERIVED_FROM, source.id, target.id)
+        val long = "a".repeat(MAX_NOTE_LENGTH - 8) + "\n\"end\"\\"
+        assertEquals(MAX_NOTE_LENGTH - 1, long.length)
+        val longest = "b".repeat(MAX_NOTE_LENGTH)
+        suspend fun edit(transformation: LinkTransformation?, note: String?): Map<String, String> {
+            val response = admin.putJson("/api/v1/links/${link.id}", LinkUpdateRequest(transformation, note))
+            assertEquals(HttpStatusCode.NoContent, response.status, response.bodyAsText())
+            val said = admin.changeOf(source.id)
+            assertEquals(said, admin.changeOf(target.id), "the same on both ends")
+            return said
+        }
+
+        // Where there was none there is no `from`.
+        assertEquals(
+            mapOf("changed" to "transformation,note", "transformation.to" to "COPY", "note.to" to long),
+            edit(LinkTransformation.COPY, long),
+        )
+        // The note alone, both sides whole, past the bound that other values are named only beyond.
+        assertEquals(
+            mapOf("changed" to "note", "note.from" to long, "note.to" to longest),
+            edit(LinkTransformation.COPY, longest),
+        )
+        assertEquals(
+            mapOf("changed" to "transformation", "transformation.from" to "COPY", "transformation.to" to "AGGREGATED"),
+            edit(LinkTransformation.AGGREGATED, longest),
+        )
+        assertEquals("AGGREGATED", admin.assetEvents(source.id).maxBy { it.id }.params["transformation"], "as before")
+        // Where it was cleared there is no `to`.
+        assertEquals(
+            mapOf("changed" to "transformation,note", "transformation.from" to "AGGREGATED", "note.from" to longest),
+            edit(null, null),
+        )
+        val added = admin.assetEvents(source.id).minBy { it.id }
+        assertEquals(AssetEventType.LINK_ADDED to null, added.type to added.params["changed"])
     }
 
     @Test

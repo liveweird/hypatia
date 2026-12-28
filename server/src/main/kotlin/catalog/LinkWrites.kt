@@ -3,7 +3,11 @@ package ch.nokillswit.catalog
 import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.infra.db.EventLog
+import ch.nokillswit.infra.db.FieldChange
+import ch.nokillswit.infra.db.Leaf
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.changeFor
+import ch.nokillswit.infra.db.encodeChanges
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.text
 import io.ktor.server.plugins.BadRequestException
@@ -143,10 +147,10 @@ internal suspend fun removeEditableLink(
 
 /**
  * Changes the note and the transformation of a link people or agents entered to what [change] says of the link as read under its
- * lock (a field kept is the one it has), and writes the history of both ends (with [eventParams] added, as [insertLink]). False,
- * with nothing written, when the link says that already. The note is taken as given: the caller has validated it. `404` when there
- * is none, `409` for a database's, what [reach] does not allow as [editableLink] says, and `400` for a transformation that does not
- * fit the link's kind.
+ * lock (a field kept is the one it has), and writes the history of both ends (what changed, [linkChanges], and [eventParams] added,
+ * as [insertLink]). False, with nothing written, when the link says that already. The note is taken as given: the caller has
+ * validated it. `404` when there is none, `409` for a database's, what [reach] does not allow as [editableLink] says, and `400` for
+ * a transformation that does not fit the link's kind.
  */
 internal suspend fun changeEditableLink(
     events: EventLog,
@@ -164,9 +168,25 @@ internal suspend fun changeEditableLink(
         it[note] = after.note
         it[transformation] = after.transformation
     }
-    recordLink(events, AssetEventType.LINK_CHANGED, link.kind, source, target, after.transformation, actingUserId, eventParams)
+    val params = eventParams + encodeChanges(linkChanges(link, after))
+    recordLink(events, AssetEventType.LINK_CHANGED, link.kind, source, target, after.transformation, actingUserId, params)
     return true
 }
+
+/**
+ * What the history says a link said before and says now, of the fields that changed: `from` is absent where there was none, `to`
+ * where it was cleared. The note is stored in FULL on both sides, not named only beyond [MAX_CHANGE_VALUE_LENGTH] as `changeFor`
+ * would: a named exception to "free text is recorded as the fact that it changed" (`.claude/docs/persistence.md` "Event tables"),
+ * because a replaced note could be read nowhere else.
+ */
+private fun linkChanges(before: StoredLink, after: LinkUpdateRequest): List<FieldChange> = listOfNotNull(
+    changeFor(
+        "transformation",
+        before.transformation?.let { Leaf.Scalar(it.name) },
+        after.transformation?.let { Leaf.Scalar(it.name) },
+    ),
+    FieldChange("note", from = before.note, to = after.note).takeIf { before.note != after.note },
+)
 
 /**
  * The link rows [ids], `FOR UPDATE OF l` in id order, those that are there; for a caller that must judge them under the lock before it

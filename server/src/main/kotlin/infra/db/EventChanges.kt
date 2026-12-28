@@ -19,7 +19,8 @@ data class FieldChange(
 
 /**
  * The value ceiling per side. Beyond it a field degrades to name-only rather than being
- * truncated into a misleading diff — and event rows stay small.
+ * truncated into a misleading diff — and event rows stay small. The note of a link is the one
+ * named exception, built without [changeFor] (`linkChanges` in `catalog/LinkWrites.kt`).
  */
 internal const val MAX_CHANGE_VALUE_LENGTH = 200
 

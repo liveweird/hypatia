@@ -28,7 +28,8 @@ import io.ktor.server.plugins.BadRequestException
  * Approving ONE suggestion, in the caller's transaction (`SuggestionService` opens it): what the bulk approval does not do. A person
  * may change the value first, and may approve over a newer value, once, knowingly. The locks and the order are the bulk approval's
  * (`SuggestionApproval.kt`: databases, the row, the asset, the classification, and only THEN the condition, in a statement of its
- * own), and so are its steps, which are reused here. The text of a suggestion or of an edit is never in a message or an event param.
+ * own), and so are its steps, which are reused here. The text of a suggestion or of an edit is never in a message, nor in
+ * an event param but for the note of a corrected link (`.claude/docs/persistence.md` "Event tables").
  *
  * What is refused, with `409` and a problem type that names why (`SuggestionSkipReason.problemType`, the bulk approval's vocabulary),
  * where the bulk approval would have skipped the row and said so: without `force` every condition but `OK` and `ALREADY_SO`; with
@@ -40,7 +41,8 @@ import io.ktor.server.plugins.BadRequestException
  * The order of the answers, every one before the next: `400` for a request wrong on its face (`force` without `revision`, `linkSeen`
  * without `force`, a text that is blank or has a control character), `404` (no such suggestion, one replaced, one that cannot be read
  * because a name of it was damaged outside the app, one whose asset is DELETED: all alike, whatever the body), `409` not pending,
- * `400` for an edit that does not fit the kind (and for a `linkSeen` on what is no correction, or a forced correction without it),
+ * `400` for an edit that does not fit the kind (and for a `linkSeen` on what neither corrects nor removes a link, or such a
+ * forced approval without it),
  * `409` for what `force` cannot pass (as far as it is known before the write; for a link also a link that is there already when the
  * person changed it: its own problem type), `409` for a `revision` that is not the asset's (for a link: its source's, read and not
  * locked) or a `linkSeen` that is not what the link says (the same type; read under the link's lock), and last `409` for the
@@ -48,12 +50,15 @@ import io.ktor.server.plugins.BadRequestException
  *
  * A link (`approveOneLink`) is applied as the bulk approval applies it (`SuggestionLinkApproval.kt`); the one thing a person may
  * change is the transformation of a link to add or to correct. `LINK_GONE` (the link of a correction was removed) is one of what no
- * `force` passes. A forced correction also says what the person saw on the link (`linkSeen`): an edit of a link takes no revision,
- * so the source's revision alone does not show that what `force` overwrites is what they saw.
+ * `force` passes. A forced correction or removal also says what the person saw on the link (`linkSeen`): an edit of a link takes
+ * no revision, so the source's revision alone does not show that what `force` overwrites or deletes is what they saw.
  */
 
 /** The actions of a link suggestion that carry a transformation, which a person may change before approving. */
 private val TRANSFORMED_ACTIONS = setOf(SuggestionAction.ADD, SuggestionAction.CHANGE)
+
+/** The actions of a link suggestion that take words off a link that is there, so a forced one says which words were seen. */
+private val SEEN_ACTIONS = setOf(SuggestionAction.CHANGE, SuggestionAction.REMOVE)
 
 /** The fields of an approval that say something: absent means keep. */
 private class Edit(val text: String?, val origin: DataOrigin?, val transformation: LinkTransformation?, val ownerId: UInt?)
@@ -107,13 +112,16 @@ private fun requireEdit(row: Ready, request: SuggestionApproveOneRequest, text: 
     )
 }
 
-/** `400` for a `linkSeen` on what is no correction of a link, and for a forced correction without it. */
+/**
+ * `400` for a `linkSeen` on what neither corrects nor removes a link, and for a forced correction or removal without it. Judged by
+ * the row alone, so also for a removal whose link is gone already: what a request must say does not depend on what happened since.
+ */
 private fun requireLinkSeen(row: Ready, request: SuggestionApproveOneRequest) {
-    val correction = row.kind == SuggestionKind.LINK && row.action == SuggestionAction.CHANGE
-    if (request.linkSeen != null && !correction) {
+    val seen = row.kind == SuggestionKind.LINK && row.action in SEEN_ACTIONS
+    if (request.linkSeen != null && !seen) {
         throw BadRequestException("linkSeen does not fit a ${row.kind} ${row.action} suggestion")
     }
-    if (request.linkSeen == null && correction && request.force) throw BadRequestException("linkSeen is required with force")
+    if (request.linkSeen == null && seen && request.force) throw BadRequestException("linkSeen is required with force")
 }
 
 private fun Ready.withEdit(edit: Edit) =
@@ -260,18 +268,18 @@ private fun StoredLink.says(note: String?, transformation: LinkTransformation?) 
     this.note == note && this.transformation == transformation
 
 /**
- * [effectiveCondition] for a link, whose [correctedLink] (of a correction only) is read under its lock: a correction that the person
+ * [effectiveCondition] for a link, whose [namedLink] (null for an addition) is read under its lock: a correction that the person
  * changed to what the link says already overwrites nothing, so it is `ALREADY_SO`. Any other edit of a row that is `ALREADY_SO` is
- * refused ([linkAlreadySo]): approving would drop what they asked for.
+ * refused ([linkAlreadySo]): approving would drop what they asked for. A removal cannot be edited.
  */
 private fun effectiveLinkCondition(
     raw: SuggestionCondition,
     applied: Ready,
     edited: Boolean,
-    correctedLink: StoredLink?,
+    namedLink: StoredLink?,
 ): SuggestionCondition = when {
     !edited -> raw
-    correctedLink?.says(applied.text, applied.transformation) == true -> SuggestionCondition.ALREADY_SO
+    namedLink?.says(applied.text, applied.transformation) == true -> SuggestionCondition.ALREADY_SO
     raw == SuggestionCondition.ALREADY_SO -> throw linkAlreadySo()
     else -> raw
 }
@@ -284,9 +292,11 @@ private fun effectiveLinkCondition(
  * is one who adds an edge that somebody entered between the judgement and the insert. A correction whose link is gone is refused as
  * `LINK_GONE`, forced or not; one that the person changed to what the link says already is approved with nothing written, whatever
  * the condition of the agent's row. A `revision` that is sent is the source's, as for any kind (read, not locked). A `linkSeen`
- * (a forced correction has one) is compared with the link under its row's lock, exactly: another note or transformation is the
- * `409` of a stale revision. The person's transformation, if any, is part of the link that is written, so the history line says it
- * was edited (`suggestionEdited`).
+ * (a forced correction or removal has one) is compared with the link under its row's lock, exactly: another note or
+ * transformation is the `409` of a stale revision. A removal whose link is gone already is `ALREADY_SO`: a link's id is never
+ * used again, so nothing can be deleted unseen, its `linkSeen` has nothing to be compared with and the row is approved with
+ * nothing written, forced or not. The person's transformation, if any, is part of the link that is written, so the history line
+ * says it was edited (`suggestionEdited`).
  */
 private suspend fun approveOneLink(
     row: Ready,
@@ -301,13 +311,15 @@ private suspend fun approveOneLink(
         throw TypedConflictException("An end of the link is no longer in its database", SuggestionSkipReason.ASSET_REMOVED.problemType)
     }
     if (raw == SuggestionCondition.LINK_GONE) throw SuggestionSkipReason.LINK_GONE.conflict()
-    // The link a correction names, under the lock `judge` took on its row: it is there, or the condition was `LINK_GONE`.
-    val correctedLink = row.linkId?.takeIf { row.action == SuggestionAction.CHANGE }?.let { checkNotNull(storedLink(it)) }
-    val condition = effectiveLinkCondition(raw, applied, edited, correctedLink)
+    // The link a correction or a removal names, under the lock `judge` took on its row. A correction's is there, or the condition
+    // was `LINK_GONE`; a removal's may be gone, and then there is nothing left to see or to delete.
+    val namedLink = row.linkId?.let { storedLink(it) }
+    val condition = effectiveLinkCondition(raw, applied, edited, namedLink)
     if (request.revision != null && revisionOf(row.assetId) != request.revision) {
         throw TypedConflictException("Somebody changed this asset in the meantime", REVISION_CHANGED_PROBLEM_TYPE)
     }
-    if (request.linkSeen?.let { checkNotNull(correctedLink).says(it.text, it.transformation) } == false) {
+    val seen = request.linkSeen
+    if (seen != null && namedLink != null && !namedLink.says(seen.text, seen.transformation)) {
         throw TypedConflictException("Somebody changed this link in the meantime", REVISION_CHANGED_PROBLEM_TYPE)
     }
     val forced = request.force && condition in LINK_FORCEABLE

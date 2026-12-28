@@ -235,17 +235,52 @@ describe("what is sent", () => {
     expect(within(dialog).queryByText(/approving changes nothing/)).not.toBeInTheDocument();
   });
 
-  test("a removal is shown the link it names, not another of the same kind between the same ends", async () => {
-    const target = ref({ id: 50 });
-    const row = suggestion({ id: 9, kind: "LINK", action: "REMOVE", text: null, linkKind: "DERIVED_FROM", linkId: 3, target });
-    const links = [
-      link({ id: 2, kind: "DERIVED_FROM", target, transformation: "AGGREGATED", provenance: "DATABASE" }),
-      link({ id: 3, kind: "DERIVED_FROM", target, transformation: "COPY" }),
-    ];
-    serve(row, { links });
+  test("a removal shows the note and the transformation it would delete, from the suggestion read afresh", async () => {
+    const stale = suggestion({
+      id: 9,
+      kind: "LINK",
+      action: "REMOVE",
+      text: null,
+      linkKind: "DERIVED_FROM",
+      linkId: 3,
+      target: ref({ id: 50 }),
+      condition: "CHANGED_SINCE",
+      current: says("As the list had it.", "AGGREGATED"),
+    });
+    const fetchMock = serve(stale, { waiting: [{ ...stale, current: says("Joined by hand.\nThen\u200B summed.", "COPY") }] });
+    open(stale, "force");
+    const dialog = await dialogOf("Approve anyway");
+    const now = (await within(dialog).findByText("What is there now (read just now)")).parentElement!;
+    expect(now).toHaveTextContent("What happens to the data:Copied as isNote:Joined by hand.");
+    expect(now).toHaveTextContent("summed.");
+    expect(within(now).getByRole("img", { name: /U\+200B/ })).toBeInTheDocument();
+    expect(within(dialog).queryByText(/As the list had it/)).not.toBeInTheDocument();
+    // the source's list of links ends at 1,000: a removal is never looked for there
+    expect(fetchMock.mock.calls.filter(([url]) => url.includes("/links"))).toHaveLength(0);
+  });
+
+  test.each([
+    ["REMOVE", "ALREADY_SO"],
+    ["CHANGE", "LINK_GONE"],
+  ] as const)("a %s of a link that is gone (%s) claims no link and no note", async (action, condition) => {
+    const row = suggestion({ id: 9, kind: "LINK", action, text: null, linkKind: "DERIVED_FROM", linkId: 3, target: ref({ id: 50 }), condition });
+    serve(row);
     open(row, "force");
     const dialog = await dialogOf("Approve anyway");
-    expect(await within(dialog).findByText("The link exists. Copied as is")).toBeInTheDocument();
+    const now = (await within(dialog).findByText("What is there now (read just now)")).parentElement!;
+    expect(now).toHaveTextContent(/No such link$/);
+    expect(within(now).queryByText("no note")).not.toBeInTheDocument();
+  });
+
+  test("a removal of a link that went meanwhile is approved without force and without a link seen", async () => {
+    const row = suggestion({ id: 9, kind: "LINK", action: "REMOVE", text: null, linkKind: "REFERENCES", linkId: 3, target: ref({ id: 50 }), condition: "ALREADY_SO" });
+    const fetchMock = serve(row);
+    const { user, onClose } = open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    await within(dialog).findByText("No such link");
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9 }]);
   });
 
   const derived = { id: 9, kind: "LINK" as const, action: "CHANGE" as const, linkKind: "DERIVED_FROM" as const, linkId: 3, target: ref({ id: 50 }) };
@@ -262,8 +297,22 @@ describe("what is sent", () => {
     expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true, linkSeen: { text: "Typed by a person.", transformation: null } }]);
   });
 
-  test.each(["ADD", "REMOVE"] as const)("a forced %s of a link says nothing of a link seen", async (action) => {
-    const row = suggestion({ ...derived, action, text: null, linkId: action === "ADD" ? null : 3, condition: "CHANGED_SINCE" });
+  test("a forced removal says what the dialog showed as the link it deletes", async () => {
+    const row = suggestion({ ...derived, action: "REMOVE", text: null, condition: "REJECTED_BEFORE", current: says("Typed by a person.", "COPY") });
+    const fetchMock = serve(row);
+    const { user, onClose } = open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    await within(dialog).findByText("Typed by a person.");
+    await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true, linkSeen: { text: "Typed by a person.", transformation: "COPY" } }]);
+  });
+
+  test.each([
+    ["an addition of a link", { ...derived, linkId: null, action: "ADD" as const, text: null }],
+    ["a removal of a classification", { id: 9, kind: "CLASSIFICATION" as const, action: "REMOVE" as const, text: null }],
+  ])("a forced %s says nothing of a link seen", async (_, overrides) => {
+    const row = suggestion({ ...overrides, condition: "CHANGED_SINCE" });
     const fetchMock = serve(row, { links: [link({ id: 3, kind: "DERIVED_FROM", target: derived.target, note: "A note." })] });
     const { user, onClose } = open(row, "force");
     const dialog = await dialogOf("Approve anyway");
@@ -272,8 +321,11 @@ describe("what is sent", () => {
     expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true }]);
   });
 
-  test("a link written on since is read anew and shown, and nothing is sent again until the person says so", async () => {
-    const row = suggestion({ ...derived, text: "New words.", transformation: "COPY", condition: "CHANGED_SINCE" });
+  test.each([
+    ["CHANGE", "New words.", "COPY"],
+    ["REMOVE", null, null],
+  ] as const)("of a %s, a link written on since is read anew and shown, and nothing is sent again until the person says so", async (action, text, transformation) => {
+    const row = suggestion({ ...derived, action, text, transformation, condition: "CHANGED_SINCE" });
     const waiting = [{ ...row, current: says("As first shown.", "COPY") }];
     let refuse = true;
     const fetchMock = serve(row, {

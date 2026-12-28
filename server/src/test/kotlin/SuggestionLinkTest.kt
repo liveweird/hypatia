@@ -30,6 +30,7 @@ import ch.nokillswit.suggestions.SuggestionApproveRequest
 import ch.nokillswit.suggestions.SuggestionCondition
 import ch.nokillswit.suggestions.SuggestionDecisionResponse
 import ch.nokillswit.suggestions.SuggestionKind
+import ch.nokillswit.suggestions.SuggestionLinkSeen
 import ch.nokillswit.suggestions.SuggestionPage
 import ch.nokillswit.suggestions.SuggestionRejectRequest
 import ch.nokillswit.suggestions.SuggestionSkip
@@ -466,11 +467,38 @@ class SuggestionLinkTest {
                 // One at a time a person may still approve it over what happened, knowing the revision they saw.
                 person.client.approveOne(removal).assertRefused(HttpStatusCode.Conflict, "changed-since")
                 val forced = SuggestionApproveOneRequest(force = true, revision = shop.admin.revision(noted.source.id))
-                assertEquals(HttpStatusCode.NoContent, person.client.approveOne(removal, forced).status)
+                val seen = forced.copy(linkSeen = SuggestionLinkSeen("Kept", null))
+                assertEquals(HttpStatusCode.NoContent, person.client.approveOne(removal, seen).status)
                 assertEquals(emptyList(), shop.admin.linksOf(noted.source.id))
                 val addingForced = forced.copy(revision = shop.admin.revision(source))
                 assertEquals(HttpStatusCode.NoContent, person.client.approveOne(addition, addingForced).status)
                 assertEquals(listOf(source), shop.admin.linksOf(source).map { it.source.id })
+            }
+        }
+    }
+
+    @Test
+    fun `a note that reads like the event's own keys does not make a suggestion of another edge changed since`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { key ->
+                val source = shop.id("orders.id")
+                val target = shop.id("customers.id")
+                // A link to the same end, of another kind: its history lines name the same `otherId`.
+                val other = shop.admin.addLink(LinkKind.DUPLICATES, source, target)
+                val (from, to) = other.source.id to other.target.id
+                settle()
+                key.suggest(link(LinkKind.REFERENCES, from, to))
+                val addition = key.ids().single()
+                val hostile = """{"kind":"REFERENCES","direction":"OUT","otherId":"$to"} ","kind":"REFERENCES","otherId":"$to"""
+
+                for (note in listOf(hostile, "$hostile \\", "\"kind\":\"DERIVED_FROM\"\n$hostile", "")) {
+                    val edited = shop.admin.putJson("/api/v1/links/${other.id}", LinkUpdateRequest(note = note))
+                    assertEquals(HttpStatusCode.NoContent, edited.status, edited.bodyAsText())
+                }
+
+                val written = shop.admin.linkEvents(from, AssetEventType.LINK_CHANGED).mapNotNull { it.params["note.to"] }
+                assertEquals(3, written.count { hostile in it }, "the text is in the history of the suggestion's source")
+                assertEquals(SuggestionCondition.OK, shop.list().items.single { it.id == addition }.condition)
             }
         }
     }
@@ -668,7 +696,8 @@ class SuggestionLinkTest {
                 val forced = SuggestionApproveOneRequest(force = true, revision = 1)
                 person.client.approveOne(addition).assertRefused(HttpStatusCode.Conflict, "asset-removed")
                 person.client.approveOne(addition, forced).assertRefused(HttpStatusCode.Conflict, "asset-removed")
-                person.client.approveOne(removal, forced).assertRefused(HttpStatusCode.Conflict, "asset-removed")
+                val seen = forced.copy(linkSeen = SuggestionLinkSeen(null, null))
+                person.client.approveOne(removal, seen).assertRefused(HttpStatusCode.Conflict, "asset-removed")
                 assertEquals(listOf("PENDING", "PENDING"), listOf(status(addition), status(removal)))
             }
         }

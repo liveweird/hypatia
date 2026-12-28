@@ -62,25 +62,29 @@ async function findWaiting(suggestion: Suggestion): Promise<Suggestion | null> {
 }
 
 /**
- * The link a suggestion to add or to remove one is about, among those of its source: the one a removal names by id (a database may
- * declare the same kind between the same ends), else one of that kind to that target. A correction is not looked for here: what
- * its link says is in the suggestion itself (`current`), also where the source has more links than the list of them returns.
+ * The link a suggestion to add one is about, among those of its source: one of that kind to that target. The link of a correction
+ * or a removal is not looked for here: what it says is in the suggestion itself (`current`), also where the source has more links
+ * than the list of them returns.
  */
-function linkOf({ linkId, linkKind, target }: Suggestion, links: ReadonlyArray<Link>): Link | null {
-  const found = links.find((link) => (linkId === null ? link.kind === linkKind && link.target.id === target?.id : link.id === linkId));
-  return found ?? null;
+function linkOf({ linkKind, target }: Suggestion, links: ReadonlyArray<Link>): Link | null {
+  return links.find((link) => link.kind === linkKind && link.target.id === target?.id) ?? null;
+}
+
+/** Whether a suggestion takes words off a link that is there, a correction or a removal: forcing one says which words were seen. */
+function writesOverLink({ kind, action }: Suggestion): boolean {
+  return kind === "LINK" && action !== "ADD";
 }
 
 /**
  * What the list does not know any more: the asset as it is now, the suggestion with its condition and `current` now (the server
- * reads them together, so the link of a correction shown and sent as seen is of one moment), and for a link to add or to remove
+ * reads them together, so the link of a correction or a removal shown and sent as seen is of one moment), and for a link to add
  * that link. A suggestion that is not among what waits is `gone`, never the stale row of the list.
  */
 async function readFresh(suggestion: Suggestion): Promise<Fresh> {
   const [detail, row, links] = await Promise.all([
     getAsset(suggestion.asset.id),
     findWaiting(suggestion),
-    suggestion.kind === "LINK" && suggestion.action !== "CHANGE" ? listAssetLinks(suggestion.asset.id) : Promise.resolve(null),
+    suggestion.kind === "LINK" && suggestion.action === "ADD" ? listAssetLinks(suggestion.asset.id) : Promise.resolve(null),
   ]);
   return row ? { gone: false, asset: detail.asset, row, link: links ? linkOf(row, links.items) : null } : { gone: true };
 }
@@ -96,7 +100,7 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** What a correction is about, as a link says it or would say it: the transformation (of a derived link only) and the note. */
+/** What a link says or would say, that a correction or a removal is about: the transformation (of a derived link only) and the note. */
 function LinkValues({
   kind,
   transformation,
@@ -155,11 +159,11 @@ function Now({ fresh }: { fresh: Extract<Fresh, { gone: false }> }) {
       return asset.owner ? <Text size="sm">{asset.owner.name}</Text> : none;
     case "LINK": {
       const noSuchLink = <Text size="sm">{t("suggestions.approve.noSuchLink")}</Text>;
-      if (row.action === "CHANGE") {
+      if (writesOverLink(row)) {
         const before = linkAsItIs(row);
         if (before) return <LinkValues kind={row.linkKind} transformation={before.transformation} note={before.text} />;
         // Under a removed end two empty values may be an empty link or none: neither is claimed.
-        return row.condition === "LINK_GONE" ? noSuchLink : none;
+        return row.condition === "ASSET_REMOVED" ? none : noSuchLink;
       }
       if (!link) return noSuchLink;
       return (
@@ -267,8 +271,9 @@ function isBlocked(row: Suggestion): boolean {
 
 /**
  * The body of the approval: the person's changes and the revision of the read, `force` when the condition asks for it, and with a
- * forced correction the link as the dialog showed it (`linkSeen`, from the same `current` of the same read): editing a link moves
- * no revision, so the server compares this with the link and refuses when somebody wrote on it since. It is sent in no other case.
+ * forced correction or removal of a link the link as the dialog showed it (`linkSeen`, from the same `current` of the same read):
+ * editing a link moves no revision, so the server compares this with the link and refuses when somebody wrote on it since. It is
+ * sent in no other case.
  */
 function requestOf(
   changes: Partial<SuggestionApproveOneRequest>,
@@ -277,7 +282,7 @@ function requestOf(
   row: Suggestion,
 ): Partial<SuggestionApproveOneRequest> {
   if (!force) return { ...changes, revision };
-  if (row.action !== "CHANGE") return { ...changes, revision, force };
+  if (!writesOverLink(row)) return { ...changes, revision, force };
   return { ...changes, revision, force, linkSeen: { text: row.current.text, transformation: row.current.transformation } };
 }
 
@@ -578,8 +583,8 @@ function failureText(problem: unknown, suggestion: Suggestion, t: TFunction): st
     if (suggestion.action === "CHANGE" && problem.type === "urn:hypatia:suggestion-already-so") {
       return t("suggestions.approve.error.correctionAlreadySo");
     }
-    // Of a correction the one type says either: the asset it starts at changed, or the link no longer says what was shown.
-    if (suggestion.action === "CHANGE" && problem.type === "urn:hypatia:suggestion-revision-changed") {
+    // Of a correction or a removal the one type says either: the asset it starts at changed, or the link no longer says what was shown.
+    if (writesOverLink(suggestion) && problem.type === "urn:hypatia:suggestion-revision-changed") {
       return t("suggestions.approve.error.linkRevisionChanged");
     }
     if (problem.status === 409) {

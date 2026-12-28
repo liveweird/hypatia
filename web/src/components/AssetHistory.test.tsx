@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import AssetHistory from "./AssetHistory";
 import { event, page } from "../test/assetFixtures";
 import { mockFetch } from "../test/http";
@@ -112,6 +113,56 @@ describe("AssetHistory lines", () => {
     expect(await screen.findByText("Link changed (derives from)")).toBeInTheDocument();
     expect(screen.getByText(/^From a suggestion by/)).toHaveTextContent("From a suggestion by linker");
     expect(screen.getByRole("link", { name: "billing.public.orders.total" })).toHaveAttribute("href", "/assets/50");
+  });
+
+  test("a changed link says what it said before: the transformation in words, the note whole beneath, hidden characters marked", async () => {
+    const long = `First line.\n${"word ".repeat(80)}`;
+    renderHistory([
+      event({
+        id: 1,
+        type: "LINK_CHANGED",
+        params: {
+          kind: "DERIVED_FROM",
+          direction: "OUT",
+          transformation: "AGGREGATED",
+          changed: "transformation,note",
+          "transformation.from": "COPY",
+          "transformation.to": "AGGREGATED",
+          "note.from": long,
+          "note.to": "Summed\u202E per order.",
+        },
+      }),
+    ]);
+    expect(await screen.findByText("What happens to the data: Copied as is → Aggregated")).toBeInTheDocument();
+    expect(screen.getByText("Note")).toBeInTheDocument();
+    const before = screen.getByText("Before:").parentElement!;
+    expect(before).toHaveTextContent("First line.");
+    await userEvent.click(within(before).getByRole("button", { name: /^Show all/ }));
+    expect(before.textContent).toContain(long);
+    const after = screen.getByText("After:").parentElement!;
+    expect(after).toHaveTextContent("Summed per order.");
+    expect(within(after).getByRole("img", { name: /U\+202E/ })).toBeInTheDocument();
+    expect(after.textContent).not.toContain("\u202E");
+  });
+
+  test("a note or a transformation that was cleared still says what it was, and one that was not there says so", async () => {
+    renderHistory([
+      event({ id: 1, type: "LINK_CHANGED", params: { kind: "DERIVED_FROM", direction: "OUT", changed: "transformation,note", "transformation.from": "COPY", "note.from": "Said before." } }),
+      event({ id: 2, type: "LINK_CHANGED", params: { kind: "REFERENCES", direction: "OUT", changed: "note", "note.to": "Said now." } }),
+      event({ id: 3, type: "LINK_CHANGED", params: { kind: "DERIVED_FROM", direction: "OUT", changed: "transformation", "transformation.to": "TRANSFORMED", transformation: "TRANSFORMED" } }),
+    ]);
+    expect(await screen.findByText("What happens to the data: Copied as is → Not stated")).toBeInTheDocument();
+    expect(screen.getByText("What happens to the data: Not stated → Transformed")).toBeInTheDocument();
+    const before = screen.getAllByText("Before:").map((label) => label.parentElement!.textContent);
+    const after = screen.getAllByText("After:").map((label) => label.parentElement!.textContent);
+    expect(before).toEqual(["Before:Said before.", "Before:no note"]);
+    expect(after).toEqual(["After:no note", "After:Said now."]);
+  });
+
+  test("an entry of a changed link from before the history said what changed reads as it did", async () => {
+    renderHistory([event({ id: 1, type: "LINK_CHANGED", params: { kind: "DERIVED_FROM", direction: "OUT", transformation: "COPY" } })]);
+    expect(await screen.findByText("Link changed (derives from)")).toBeInTheDocument();
+    expect(screen.queryByText(/What happens to the data|Note|Before:|After:/)).not.toBeInTheDocument();
   });
 
   test("the keys of a suggestion are shown as they are: a hiding character gets its mark, a comma in a name stays", async () => {

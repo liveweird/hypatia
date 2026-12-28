@@ -332,7 +332,7 @@ Rules for tools:
   JSON-RPC protocol error. Write tools also emit the domain event (`database.created`, `database.schema_import_started`, the
   asset and link events) with `byUserId` = the service account and `clientId`.
 - **A busy database is `BUSY`, not `CONFLICT`.** `annotate_assets`, `add_links`, `update_links`, `remove_link` and
-  `withdraw_suggestions` wait 5 seconds in all for the databases they write about, then store nothing and answer `BUSY` naming the one
+  `withdraw_suggestions` wait about 5 seconds in all for the databases they write about, then store nothing and answer `BUSY` naming the one
   waited for: the same call may be made again shortly (`persistence.md` "Locks and cooperating writers"). The reach is judged first,
   so a key never waits for, or reads the name of, a database it does not see.
 - **Annotations.** Read tools carry `readOnlyHint`; `import_schema` is destructive and idempotent; hints are advice, scope is the guard.
@@ -347,7 +347,8 @@ Rules for tools:
   asks of the catalog is a method of `KeyCatalog` (`KeyCatalog.kt`, made for each request, which takes the key and its service account
   from the request), a new one when none fits. The domain services are private to it, so no tool file names one (`McpDoorTest`).
   The method passes the request's reach to the service, and the tool gets its case in `McpReachTest` ("What a key reaches"). A tool
-  that reads the history of an asset must filter it too: a line about a link holds the path of the other end, in whatever database.
+  that reads the history of an asset must filter it too: a line about a link holds the path of the other end, in whatever database,
+  and a changed link's note in full, before and after. Leave the whole line out, not only the path.
 
 ## Limits
 

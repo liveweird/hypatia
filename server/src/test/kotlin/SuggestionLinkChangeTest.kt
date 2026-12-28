@@ -220,6 +220,10 @@ class SuggestionLinkChangeTest {
                             listOf("direction", "suggestedBy", "transformation").map { event.params[it] },
                         )
                         assertFalse("suggestionEdited" in event.params)
+                        assertEquals(
+                            listOf("transformation,note", "COPY", "TRANSFORMED", "Old words", "New words"),
+                            listOf("changed", "transformation.from", "transformation.to", "note.from", "note.to").map { event.params[it] },
+                        )
                     }
                     assertEquals(revisions, ends.map { shop.admin.revision(it) })
                     assertEquals("APPROVED", status(id))
@@ -244,6 +248,11 @@ class SuggestionLinkChangeTest {
 
                     assertEquals(SuggestionDecisionResponse(1, 2, emptyList()), person.client.approved(key.correct(link, null)))
                     assertEquals(link.copy(note = null, transformation = null), shop.admin.now(link))
+                    val cleared = shop.admin.lastEvent(link.source.id).params
+                    assertEquals(
+                        listOf("transformation,note", "COPY", null, "Old words", null),
+                        listOf("changed", "transformation.from", "transformation.to", "note.from", "note.to").map { cleared[it] },
+                    )
 
                     val same = other.correct(link, null)
                     assertEquals(SuggestionCondition.ALREADY_SO, shop.row(same).condition)
@@ -621,21 +630,95 @@ class SuggestionLinkChangeTest {
     }
 
     @Test
-    fun `linkSeen is required of a forced correction and refused on everything else`() = testApplication {
+    fun `a forced removal deletes only the link the person saw`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { key ->
+                val link = shop.link("orders.total", "order_totals.total")
+                key.suggest(SuggestedLinkRemoval(link.id))
+                val id = key.ids().single()
+                settle()
+                shop.admin.editLink(link, "Written meanwhile")
+                val person = reviewer()
+                val item = shop.row(id)
+                assertEquals(SuggestionCondition.CHANGED_SINCE, item.condition)
+                assertEquals(
+                    SuggestionCurrent("Written meanwhile", null, null, LinkTransformation.COPY),
+                    item.current,
+                    "what the removal would delete",
+                )
+                val events = shop.admin.eventCount(link.source.id)
+
+                // What was read before the edit, and then an edit between the read and the click: the transformation alone.
+                person.client.approveOne(id, shop.admin.forced(link)).assertRefused(HttpStatusCode.Conflict, "revision-changed")
+                val read = shop.admin.forced(shop.admin.now(link))
+                shop.admin.editLink(link, "Written meanwhile", LinkTransformation.AGGREGATED)
+                person.client.approveOne(id, read).assertRefused(HttpStatusCode.Conflict, "revision-changed")
+                // Compared exactly: nothing is trimmed, and none is not an empty text.
+                val now = shop.admin.now(link)
+                for (near in listOf("Written meanwhile ", "written meanwhile", "", null)) {
+                    person.client.approveOne(id, shop.admin.forced(now, near))
+                        .assertRefused(HttpStatusCode.Conflict, "revision-changed")
+                }
+                assertEquals(now, shop.admin.now(link))
+                assertEquals("PENDING", status(id))
+                assertEquals(events + 1, shop.admin.eventCount(link.source.id), "the one edit, and nothing of a refusal")
+
+                assertEquals(HttpStatusCode.NoContent, person.client.approveOne(id, shop.admin.forced(now)).status)
+                assertEquals(emptyList(), shop.admin.linksFrom(link.source.id).filter { it.id == link.id })
+                assertEquals(AssetEventType.LINK_REMOVED, shop.admin.lastEvent(link.source.id).type)
+                assertEquals(SuggestionCurrent(null, null, null, null), shop.row(id, "&status=APPROVED").current)
+            }
+        }
+    }
+
+    @Test
+    fun `a forced removal of a link that went meanwhile is approved with nothing written, and still says what was seen`() =
+        testApplication {
+            shop { shop ->
+                withSuggestingKey { key ->
+                    val link = shop.link("orders.total", "order_totals.total")
+                    key.suggest(SuggestedLinkRemoval(link.id))
+                    val id = key.ids().single()
+                    val person = reviewer()
+                    val seen = shop.admin.forced(link)
+                    assertEquals(HttpStatusCode.NoContent, shop.admin.delete("/api/v1/links/${link.id}").status)
+                    val item = shop.row(id)
+                    assertEquals(SuggestionCondition.ALREADY_SO, item.condition)
+                    assertEquals(SuggestionCurrent(null, null, null, null), item.current)
+                    val events = shop.admin.eventCount(link.source.id)
+
+                    // What a request must say does not depend on what happened to the link since.
+                    person.client.approveOne(id, seen.copy(linkSeen = null)).assertRefused(HttpStatusCode.BadRequest)
+                    assertEquals(HttpStatusCode.NoContent, person.client.approveOne(id, seen).status)
+
+                    assertEquals("APPROVED", status(id))
+                    assertEquals(events, shop.admin.eventCount(link.source.id))
+                }
+            }
+        }
+
+    @Test
+    fun `linkSeen is required of a forced correction or removal and refused on everything else`() = testApplication {
         shop { shop ->
             withSuggestingKey { key ->
                 val link = shop.link("orders.total", "order_totals.total")
                 val removed = shop.link("orders.id", "customers.id")
                 val column = shop.asset("customers.email")
                 val correction = key.correct(link, "New words", LinkTransformation.COPY)
+                val added = LinkRequest(LinkKind.REFERENCES, shop.id("orders.customer_id"), shop.id("order_totals.customer_id"))
                 key.suggest(SuggestedDescription(column.id, "Words"), SuggestedLinkRemoval(removed.id))
                 val (description, removal) = key.ids().takeLast(2)
+                key.suggest(SuggestedLink(added))
+                val addition = key.ids().last()
                 val person = reviewer()
                 val forced = shop.admin.forced(link)
 
                 person.client.approveOne(correction, forced.copy(linkSeen = null)).assertRefused(HttpStatusCode.BadRequest)
                 person.client.approveOne(correction, forced.copy(force = false)).assertRefused(HttpStatusCode.BadRequest)
-                person.client.approveOne(removal, forced.copy(revision = shop.admin.revision(removed.source.id)))
+                val ofRemoved = shop.admin.forced(removed)
+                person.client.approveOne(removal, ofRemoved.copy(linkSeen = null)).assertRefused(HttpStatusCode.BadRequest)
+                person.client.approveOne(removal, ofRemoved.copy(force = false)).assertRefused(HttpStatusCode.BadRequest)
+                person.client.approveOne(addition, forced.copy(revision = shop.admin.revision(added.sourceId)))
                     .assertRefused(HttpStatusCode.BadRequest)
                 person.client.approveOne(description, forced.copy(revision = shop.admin.revision(column.id)))
                     .assertRefused(HttpStatusCode.BadRequest)
@@ -652,7 +735,7 @@ class SuggestionLinkChangeTest {
                 // Without `force` it is wrong on its face: the row is not looked for.
                 person.client.approveOne(2_000_000_000u, forced.copy(force = false)).assertRefused(HttpStatusCode.BadRequest)
 
-                assertEquals(List(3) { "PENDING" }, listOf(correction, description, removal).map { status(it) })
+                assertEquals(List(4) { "PENDING" }, listOf(correction, description, removal, addition).map { status(it) })
                 assertEquals(link, shop.admin.now(link))
                 assertEquals(removed, shop.admin.now(removed))
             }
@@ -739,14 +822,22 @@ class SuggestionLinkChangeTest {
      * (for the source asset, which its history line names) when the approval comes to the same row. The request is made of the link
      * as it was before the edit.
      */
-    private suspend fun ApplicationTestBuilder.approvalBehindHandEdit(force: Boolean): Pair<HttpResponse, String?> {
+    private suspend fun ApplicationTestBuilder.approvalBehindHandEdit(
+        force: Boolean,
+        removal: Boolean = false,
+    ): Pair<HttpResponse, String?> {
         usePostgresTestcontainer()
         val admin = catalogAdmin()
         val shop = Shop(admin, admin.shopDatabase())
         var result: Pair<HttpResponse, String?>? = null
         withSuggestingKey { key ->
             val link = shop.link("orders.total", "order_totals.total")
-            val id = key.correct(link, "The agent's", LinkTransformation.COPY)
+            val id = if (removal) {
+                key.suggest(SuggestedLinkRemoval(link.id))
+                key.ids().single()
+            } else {
+                key.correct(link, "The agent's", LinkTransformation.COPY)
+            }
             settle()
             val person = reviewer()
             val editor = reviewer()
@@ -790,6 +881,20 @@ class SuggestionLinkChangeTest {
     @Test
     fun `a forced approval that waits for a hand edit of the link compares what was seen with what was written`() = testApplication {
         val (answer, note) = approvalBehindHandEdit(force = true)
+        answer.assertRefused(HttpStatusCode.Conflict, "revision-changed")
+        assertEquals("By hand", note)
+    }
+
+    @Test
+    fun `a removal that waits for a hand edit of the link does not delete what was written`() = testApplication {
+        val (answer, note) = approvalBehindHandEdit(force = false, removal = true)
+        answer.assertRefused(HttpStatusCode.Conflict, "changed-since")
+        assertEquals("By hand", note)
+    }
+
+    @Test
+    fun `a forced removal that waits for a hand edit of the link compares what was seen with what was written`() = testApplication {
+        val (answer, note) = approvalBehindHandEdit(force = true, removal = true)
         answer.assertRefused(HttpStatusCode.Conflict, "revision-changed")
         assertEquals("By hand", note)
     }

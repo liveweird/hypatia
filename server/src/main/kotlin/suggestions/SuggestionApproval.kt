@@ -32,7 +32,8 @@ import ch.nokillswit.infra.db.textOrNull
  * row never depends on another row of the request, with three exceptions that are decided here and nowhere else: two rival rows sent
  * together are both rivals of each other, the classifications of one asset that do not fit its limit together are skipped, and rows
  * that make the same link (two keys that suggested the same edge, or the removal or the same correction of one link) make it once.
- * Nothing here puts the text of a suggestion in a message or an event param.
+ * Nothing here puts the text of a suggestion in a message, nor in an event param but for the note of a corrected link
+ * (`.claude/docs/persistence.md` "Event tables").
  */
 
 /**

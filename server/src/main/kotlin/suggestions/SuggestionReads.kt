@@ -189,6 +189,7 @@ private const val HAS_RIVAL = """(EXISTS (SELECT 1 FROM suggestions r
  * The link [link] is one the correction `sg` can be applied to: the link it names is there, a person's or an agent's and not a
  * database's, with the kind and the ends the row says, and of a kind that takes the transformation the row carries. The app writes
  * no correction of any other; a row that says otherwise is `LINK_GONE`, which a bulk approval skips, and has no current value.
+ * The same link is the current value of a removal (which carries no transformation): what a person would delete.
  */
 private fun correctable(link: String): String =
     "$link.id = sg.link_id AND $link.provenance <> 'DATABASE' AND $link.kind = sg.link_kind AND $link.source_id = sg.asset_id " +
@@ -312,7 +313,7 @@ private suspend fun listed(ids: List<UInt>): List<ListedSuggestion> {
                   eb.decided_at AS earlier_at, eb.reason AS earlier_reason, eu.name AS earlier_by_name
              FROM assets a $SUGGESTION_JOINS
              LEFT JOIN owners co ON co.id = CASE WHEN sg.kind = 'OWNER' THEN a.owner_id END
-             LEFT JOIN asset_links cl ON sg.kind = 'LINK' AND sg.action = 'CHANGE' AND ${correctable("cl")}
+             LEFT JOIN asset_links cl ON sg.kind = 'LINK' AND sg.action IN ('CHANGE', 'REMOVE') AND ${correctable("cl")}
              JOIN integration_clients ic ON ic.id = sg.client_id
              LEFT JOIN users du ON du.id = sg.decided_by
              LEFT JOIN LATERAL (SELECT rj.decided_at, rj.reason, rj.decided_by FROM suggestions rj

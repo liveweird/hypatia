@@ -265,26 +265,29 @@ describe("deciding on suggestions", () => {
       expect(screen.getByRole("button", { name: "Show less" })).toBeInTheDocument();
     });
 
-    test("neither the bar nor a key forces a correction: it takes the dialog that shows the link", async () => {
+    test.each([
+      ["CHANGE", "Correct a link", "New words."],
+      ["REMOVE", "Remove a link", null],
+    ] as const)("neither the bar nor a key forces a %s: it takes the dialog that shows the link", async (action, words, text) => {
       const user = userEvent.setup();
       const row = suggestion({
         id: 1,
         kind: "LINK",
-        action: "CHANGE",
+        action,
         linkKind: "REFERENCES",
         linkId: 3,
         target: ref({ id: 50, name: "id" }),
-        text: "New words.",
+        text,
         condition: "CHANGED_SINCE",
         current: { text: "Typed by a person.", origin: null, owner: null, transformation: null },
       });
       const fetchMock = stack({ items: [row] });
       renderWithProviders(<Suggestions />, { route: "/suggestions" });
-      await user.click(await screen.findByRole("checkbox", { name: /^Select: Correct a link/ }));
+      await user.click(await screen.findByRole("checkbox", { name: new RegExp(`^Select: ${words}`) }));
       expect(screen.getByRole("button", { name: "Approve 0" })).toBeDisabled();
       // with the row ticked the key decides on the selection, which sends nothing either
       await user.click(screen.getByRole("button", { name: "Clear selection" }));
-      fireEvent.keyDown(screen.getByRole("row", { name: /^Correct a link/ }), { key: "a" });
+      fireEvent.keyDown(screen.getByRole("row", { name: new RegExp(`^${words}`) }), { key: "a" });
       const dialog = await screen.findByRole("dialog", { name: "Approve anyway" });
       await within(dialog).findByText("Typed by a person.");
       const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");

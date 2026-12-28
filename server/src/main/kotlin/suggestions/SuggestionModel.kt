@@ -149,8 +149,8 @@ enum class SuggestionCondition {
 
 /**
  * The confirmed value of the field a suggestion would replace, as it is now: [text] and [origin] for the text and origin kinds,
- * [owner] (the asset's own, never an inherited one) for an owner suggestion, and for a correction of a link its note ([text]) and
- * [transformation] (all null once the link is gone); null for the others.
+ * [owner] (the asset's own, never an inherited one) for an owner suggestion, and for a correction or a removal of a link its note
+ * ([text]) and [transformation] (all null once the link is gone); null for the others.
  */
 @Serializable
 data class SuggestionCurrent(
@@ -353,7 +353,7 @@ data class SuggestionDecisionResponse(val decided: Int, val changed: Int, val sk
  * `RIVAL` and, for what is not a link, `ASSET_REMOVED`, and needs the asset's [revision] as the person saw it; a [revision] that is
  * sent is checked with or without it, except for a link, which does not change the asset's revision. An edit does not lift
  * `REJECTED_BEFORE`: what was rejected is the agent's content, and approving over that is what [force] says. [linkSeen] belongs to
- * a forced correction of a link, which needs it, and to nothing else.
+ * a forced correction or removal of a link, which needs it, and to nothing else.
  */
 @Serializable
 data class SuggestionApproveOneRequest(
@@ -367,8 +367,8 @@ data class SuggestionApproveOneRequest(
 )
 
 /**
- * The note ([text]) and the [transformation] of a link as the person who forces a correction of it saw them (`current` of the
- * suggestion), null for none. No default: both are said, so a field left out is never read as "none".
+ * The note ([text]) and the [transformation] of a link as the person who forces a correction or a removal of it saw them
+ * (`current` of the suggestion), null for none. No default: both are said, so a field left out is never read as "none".
  */
 @Serializable
 data class SuggestionLinkSeen(val text: String?, val transformation: LinkTransformation?)

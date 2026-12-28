@@ -399,7 +399,8 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   classifications, the removed link of a correction (`LINK_GONE`), an end of a link that has left its database, a suggestion that is not pending, or an asset that is DELETED. Without `force` only `OK` and `ALREADY_SO` go through. **The
   order of the answers**: `400` for a request wrong on its face (`force` without `revision`, `linkSeen` without `force`, a blank or
   malformed `text`; no row is looked at); `404` (never existed, replaced, taken back, or its asset DELETED: all alike, whatever the body); `409` not pending; `400`
-  for an edit that does not fit the kind (and for `linkSeen` on what is no correction, or a forced correction without it); `409` for what `force` cannot pass (classification gone, owner gone, limit; for a link also
+  for an edit that does not fit the kind (and for `linkSeen` on what neither corrects nor removes a link, or a forced correction
+  or removal without it); `409` for what `force` cannot pass (classification gone, owner gone, limit; for a link also
   the removed link of a correction, `link-gone`, and a link that is there already when the person changed its transformation:
   problem type `already-so`, "change it directly", because approving would drop what they asked for); `409` revision
   changed (for a link the source's, read and not locked: a link takes no revision; or `linkSeen`, below); `409` for the conditions `force` passes. Approving one of two rivals leaves the other pending, and it then reads
@@ -426,11 +427,18 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
     newer reading, so it stays `CHANGED_SINCE`, also once the link is changed back, until it is withdrawn. A correction and a
     removal that replace each other take the base of their own reading and keep the date, so a removal that replaces a correction
     reads `CHANGED_SINCE` at once after a hand edit (fails closed). A correction that says what the link says is `unchanged`. A reviewer is shown the link's note and
-    transformation as they are now (`current`).
-  - **Forcing a correction** says what was seen. An edit of a link moves no revision and `LINK_CHANGED` carries no note, so words
-    replaced unseen would be in no history. A forced approval therefore carries `linkSeen` (`{text, transformation}`, the two of
-    `current`; `400` without it, without `force` or on anything else), compared exactly under the link's row lock: a difference is
-    `409` `revision-changed` and changes nothing.
+    transformation as they are now (`current`), for a removal too: they are what it would delete.
+  - **Forcing a correction or a removal** says what was seen. An edit of a link moves no revision, so the source's revision does
+    not show that somebody wrote on the link since the page was read; a person must not replace or delete words they never saw
+    (`LINK_REMOVED` carries no note, so a note deleted unseen could be in no history). A forced approval therefore carries
+    `linkSeen` (`{text, transformation}`, the two of `current`; `400` without it, without `force` or on anything else), compared
+    exactly under the link's row lock: a difference is `409` `revision-changed` and changes nothing. A removal whose link is gone
+    already is `ALREADY_SO` (its id is never used again): nothing can be deleted unseen, so it is approved with nothing written
+    and its `linkSeen` is compared with nothing.
+  - **What a changed link said before** is in the history of both ends: `LINK_CHANGED` names the fields that changed (`changed`:
+    `transformation`, `note`) with `<field>.from`/`.to`, for a person's edit, a `trusted` key's and an approved correction alike
+    (all pass `changeEditableLink`). The note is stored in full (`persistence.md` "Event tables", the named exception). Entries
+    written before have none of these keys.
   - **Validation as a direct write**, all or none, after the databases of EVERY asset the call names (both ends, also of a removal) are
     shared: `400` for what `linkProblem` says (same ends, other kinds, a table with a column, an end that is unknown or not active) and
     for a transformation on anything but DERIVED_FROM; `404` for a link to remove or to correct that
@@ -719,7 +727,8 @@ and never fails (`.claude/docs/persistence.md` "A damaged row"):
   come back with the old numbers.
 - Everything else that writes to assets, their links, their references or the decisions about their results locks the rows of the databases involved `FOR SHARE`, in id order
   (`shareDatabasesOf`). So metadata edits run side by side but never interleave with an import of that database.
-- None of these, nor the save or deletion of a database, waits for that row for more than 5 seconds: it then changes nothing and answers
+- None of these, nor the save or deletion of a database, waits for that row for long: after about 5 seconds, or up to twice that behind somebody else who waits
+  for it, it changes nothing and answers
   `409` `urn:hypatia:database-busy` naming the database (`persistence.md` "Locks and cooperating writers"). An import itself waits.
 - Locked ids are re-read after the lock: what was read before it may be gone.
 - An import settles which links are active, and a deleted database takes its links along, also where the other end is in a database
@@ -731,7 +740,8 @@ other silently. Bulk edits and agents add and remove instead of replacing, so th
 ## History
 
 `asset_events` gets one row per asset and change, in the transaction of the change: who, when, whether an agent, and the fields with
-their old and new values. Long text is recorded as changed, without its content. An asset's first import is not an event, and an import
+their old and new values. Long text is recorded as changed, without its content; the one exception is the note of a changed
+link, kept in full (`persistence.md` "Event tables"). An asset's first import is not an event, and an import
 that changes nothing writes none. What happened to a whole table or schema (removed, restored, moved) is one event on it, not one on each
 thing in it. A foreign key or a view's source that comes or goes is a change of the table that declares it. Deleting a database leaves
 a line at the other end of the links people and agents had drawn to it.

@@ -22,7 +22,8 @@
    - *Expected*: the catalog (API and the Relationships card) still has the old transformation and note.
 6. The administrator goes back to Suggestions and approves the correction.
    - *Expected*: the report says "1 suggestion approved."; the link has the same id, on the column's page with "Aggregated" and the
-     new note, not the old one; the History says "Link changed"; `list_links` gives the same `linkId`.
+     new note, not the old one; the History says "Link changed", "What happens to the data: Copied as is → Aggregated", and the
+     old note under "Before:" and the new one under "After:"; `list_links` gives the same `linkId`.
 7. The key suggests the link's removal with `remove_link`; the administrator rejects it with a reason.
    - *Expected*: `mode: "suggested"`; the report says "1 suggestion rejected." and the row is gone.
 8. The administrator opens the column and the key reads its rejected suggestions.

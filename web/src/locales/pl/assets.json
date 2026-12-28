@@ -323,6 +323,8 @@
     "byAgent": "{{name}} przez agenta",
     "fromSuggestion": "Z propozycji klucza",
     "suggestionEdited": "Osoba zatwierdzająca zmieniła propozycję przed zatwierdzeniem.",
+    "noteBefore": "Przed zmianą:",
+    "noteAfter": "Po zmianie:",
     "deletedUser": "{{name}} (konto usunięte)",
     "field": {
       "comment": "Komentarz w bazie danych",

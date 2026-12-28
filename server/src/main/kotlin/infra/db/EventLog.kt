@@ -28,7 +28,8 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
  * create/list wrappers; the mechanics live once here.
  *
  * Two deliberate choices. Events never store document free text — the diff records the FACT
- * that a free-text field changed, never its value. And [listFor] is PAGED, because a record's
+ * that a free-text field changed, never its value (one named exception, the note of a changed link:
+ * `.claude/docs/persistence.md` "Event tables"). And [listFor] is PAGED, because a record's
  * event count is unbounded and
  * `api-guidelines/API-GUIDELINES.md` admits the unpaged `{items}` wrapper only for an
  * intrinsically tiny set.

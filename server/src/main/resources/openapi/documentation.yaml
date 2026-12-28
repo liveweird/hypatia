@@ -1779,11 +1779,14 @@ paths:
         person approves over `CHANGED_SINCE`, `REJECTED_BEFORE` (a person said no to this content before; approving it is the
         newest decision), `RIVAL` (the other suggestion stays pending and is then judged on its own, usually
         `CHANGED_SINCE`) and, for what is not a link, `ASSET_REMOVED` (the metadata of a removed asset is kept like any other), so
-        a person overwrites only what they have seen. **A forced correction** (`CHANGE`) also needs `linkSeen`, the note and the
-        transformation of the link as the person saw them (`current.text` and `current.transformation` of the suggestion): an edit
-        of a link takes no revision, so `revision` alone would let them overwrite words they never saw. It is compared exactly,
-        under the lock of the link, and a difference is the `409` of a stale `revision` (`revision-changed`). Without it a forced
-        correction is `400`, and so is `linkSeen` without `force` or for any other suggestion. `force` never carries over `CLASSIFICATION_GONE`, `OWNER_GONE`, the limit of 50
+        a person overwrites only what they have seen. **A forced correction or removal of a link** (`CHANGE`, `REMOVE`) also needs
+        `linkSeen`, the note and the transformation of the link as the person saw them (`current.text` and
+        `current.transformation` of the suggestion): an edit of a link takes no revision, so `revision` alone would let them
+        overwrite or delete words they never saw. It is compared exactly, under the lock of the link, and a difference is the `409`
+        of a stale `revision` (`revision-changed`). Without it a forced correction or removal is `400`, and so is `linkSeen` without
+        `force` or for any other suggestion. A removal whose link is gone already is `ALREADY_SO`: there is nothing left that could
+        be deleted unseen, so it is approved with nothing written and its `linkSeen`, still required with `force`, is compared with
+        nothing. `force` never carries over `CLASSIFICATION_GONE`, `OWNER_GONE`, the limit of 50
         classifications of an asset, an end of a link that is no longer in its database (`ASSET_REMOVED` for a link), a suggestion
         that is not pending, or an asset that is DELETED (`404`); nor a correction whose link was removed (`LINK_GONE`). A link is applied as `approveSuggestions` applies it. A `revision` that
         is sent is checked against the link's source like any other (a link takes no revision itself). A link that is `ALREADY_SO`
@@ -1796,7 +1799,7 @@ paths:
         **The order of the answers**, each before the next: `400` for a request wrong on its face (`force` without `revision`,
         `linkSeen` without `force`, a blank or malformed `text`); `404` (no such suggestion, one that was replaced or taken back, or one about an asset that is
         DELETED, all alike whatever the body); `409` not pending (decided already); `400` for an edit that does not fit the kind,
-        for `linkSeen` on what is no correction and for a forced correction without it;
+        for `linkSeen` on what neither corrects nor removes a link and for a forced correction or removal without it;
         `409` for what `force` cannot pass (classification gone, owner gone, limit; for a link also the removed link of a correction,
         `link-gone`, and a link that is there already when the person changed its transformation, `already-so`); `409` revision changed
         (the asset's `revision`, or the link's `linkSeen`); `409` for the conditions `force`
@@ -3795,7 +3798,11 @@ components:
             reads, and its columns' sources as `column → schema.table.column`).
             Metadata fields: `description`, `origin`, `originNote`, `classifications` (by key). `LINK_*`: `kind` (a
             `LinkKind`), `direction` (`OUT` when this asset is the source, else `IN`), `other` and `otherId` (path and
-            id of the other end), `transformation` if set. `REFERENCE_*`: `kind` (a `ToadieReferenceKind`), `blueprint` and `identifier` of the
+            id of the other end), `transformation` if set (the link's after the change, or the one a removed link had). A
+            `LINK_CHANGED` also has `changed`, naming which of `transformation` and `note` changed, and `<field>.from`/`.to` with
+            what each said before and says now: `.from` is absent where there was none, `.to` where it was cleared. Both sides of a
+            `note` are the whole text (at most 2000 characters each), never cut and never named only. An entry written before
+            these keys existed has no `changed`. `REFERENCE_*`: `kind` (a `ToadieReferenceKind`), `blueprint` and `identifier` of the
             entity of Toadie. `EXEMPTION_*` (on the result column): `classification` (its key), `other` and `otherId` (path
             and id of the source column); never the decision's note. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED`,
             `LINK_CHANGED` or `LINK_REMOVED` that applied suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
@@ -4394,17 +4401,17 @@ components:
       type: object
       required: [text, origin, owner, transformation]
       description: |
-        The confirmed value of the field a suggestion would replace, as it is now. All are null for a classification and for a
-        link to add or remove.
+        The confirmed value of the field a suggestion would replace, as it is now; for a removal of a link, what the link that
+        would be deleted says. All are null for a classification and for a link to add.
       properties:
-        text: { type: string, nullable: true, description: 'The description, the origin note, or for a correction of a link its note; null when there is none, or the link is gone.' }
+        text: { type: string, nullable: true, description: 'The description, the origin note, or for a correction or a removal of a link its note; null when there is none, or the link is gone.' }
         origin: { $ref: '#/components/schemas/DataOriginOrNull' }
         owner:
           nullable: true
           description: 'For an owner suggestion, the owner the asset has of its own now (never an inherited one); null when it has none.'
           allOf: [{ $ref: '#/components/schemas/OwnerRef' }]
         transformation:
-          description: 'For a correction of a link, the transformation the link has now; null when it has none or is gone.'
+          description: 'For a correction or a removal of a link, the transformation the link has now; null when it has none or is gone.'
           allOf: [{ $ref: '#/components/schemas/LinkTransformationOrNull' }]
     SuggestionEarlierRejection:
       type: object
@@ -4570,7 +4577,7 @@ components:
           description: 'The asset''s revision as the person saw it; required with `force`, and checked whenever it is sent: `409` when it is not the asset''s any more. For a link it is the source''s, which a link does not change.'
         linkSeen:
           nullable: true
-          description: 'The link of a correction as the person saw it; required with `force` for a correction (`CHANGE`), `400` without `force` and for any other suggestion: `409` (`revision-changed`) when the link says anything else.'
+          description: 'The link of a correction or a removal as the person saw it; required with `force` for a link''s `CHANGE` and `REMOVE`, `400` without `force` and for any other suggestion: `409` (`revision-changed`) when the link says anything else.'
           allOf: [{ $ref: '#/components/schemas/SuggestionLinkSeen' }]
     SuggestionLinkSeen:
       type: object

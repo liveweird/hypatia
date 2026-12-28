@@ -115,7 +115,14 @@ test("lineage an agent read from code is approved, corrected under the same link
     await expect(links).toContainText(newMeaning);
     await expect(links).toContainText(newPlace);
     await expect(links).not.toContainText(oldMeaning);
-    await expect(cardOf(page, "History")).toContainText("Link changed");
+    // The history says what the link said before the correction, and what it says now.
+    const history = cardOf(page, "History");
+    await expect(history).toContainText("Link changed");
+    await expect(history).toContainText("What happens to the data: Copied as is → Aggregated");
+    await expect(history).toContainText(said("Before:", oldMeaning));
+    await expect(history).toContainText(oldPlace);
+    await expect(history).toContainText(said("After:", newMeaning));
+    await expect(history).toContainText(newPlace);
     const reread = await mcpCall(request, writer.apiKey, "list_links", listing);
     expect(reread.data.items).toEqual([expect.objectContaining({ linkId, transformation: "AGGREGATED", note: newNote })]);
 
