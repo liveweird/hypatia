@@ -287,6 +287,14 @@ class McpReachTest {
         "list_databases" to { agent, _ -> listOf(agent.answer("list_databases", mcpArgs("pageSize" to 100))) },
         "search_assets" to { agent, b -> searches(b).map { agent.answer("search_assets", it) } },
         "get_asset" to { agent, b -> b.seenAssets.keys.map { agent.answer("get_asset", mcpArgs("path" to it)) } },
+        "list_links" to { agent, b ->
+            val everywhere = b.seenAssets.keys.map { mcpArgs("within" to it, "pageSize" to 100) }
+            val narrowed = listOf(
+                mcpArgs("within" to b.seen.name, "noteContains" to b.canary),
+                mcpArgs("within" to b.seen.name, "end" to "TARGET", "provenance" to "USER"),
+            )
+            (everywhere + narrowed).map { agent.answer("list_links", it) }
+        },
         "describe_query_language" to { agent, _ -> listOf(agent.answer("describe_query_language")) },
         // It names the seen database: a hidden name would be echoed by its own refusal, which `McpImportReachTest` holds.
         "import_schema" to { agent, b ->
@@ -493,6 +501,8 @@ class McpReachTest {
                     add("search_assets" to mcpArgs("within" to path))
                 }
                 add("list_suggestions" to mcpArgs("within" to exact))
+                // Once for each hidden path: a spelling more for it too would take the key over its 120 calls a minute.
+                add("list_links" to mcpArgs("within" to exact))
                 add("annotate_assets" to mcpArgs("items" to listOf(annotation(visible), annotation(exact))))
                 add("add_links" to mcpArgs("links" to listOf(duplicate(exact, visible))))
                 add("add_links" to mcpArgs("links" to listOf(duplicate(visible, exact))))

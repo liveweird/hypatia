@@ -97,12 +97,15 @@ above); a new key reaches everything unless the request says otherwise.
 - `search_assets`: only their assets, in `items` and `total`.
 - `run_query`: it answers as if the other databases did not exist, in every node, `EXISTS`, chain, link, total and page
   ([query-language.md](query-language.md) "A key that does not see a database").
-- **Every path a tool is given** (`get_asset`, `within` of `search_assets` and `list_suggestions`, `annotate_assets`, `add_links`): a
+- **Every path a tool is given** (`get_asset`, `within` of `search_assets`, `list_links` and `list_suggestions`, `annotate_assets`, `add_links`): a
   path into a database the key does not see is `NOT_FOUND` with the very message of a path that leads nowhere, however it is spelled, so
   the answer does not tell the two apart, and both cost the same two lookups, so its time tells next to nothing. The audit trail does: `integration.limit_denied` ([observability.md](observability.md)).
 - `get_asset`: `links` lists only those with both ends seen, and the cut at 1,000 with `linksTruncated` is made among them;
   `linksOutside` is how many more lead to a database the key does not see, all kinds together, absent when there is none. The number
   is all that is told of them: no path, note or constraint name.
+- `list_links`: `items` and `total` hold only links with both ends seen. `linksOutside` is how many more links within `within`, at the
+  `end` asked for, lead to a database the key does not see, absent when there is none. **`kind`, `provenance` and `noteContains` never
+  narrow it**: a number that did would tell what a hidden link's note says, one guess at a time.
 - `list_classifications` and `list_owners`: both list every entry, for they are the vocabulary an agent takes its keys from (so a
   classification or an owner named after a hidden system is read); `assets` counts only what the key sees.
 - `list_duplicate_candidates`: groups, `count`, `total`, `columns` and `unlinked` are judged among the columns the key sees, as if the
@@ -143,10 +146,12 @@ above); a new key reaches everything unless the request says otherwise.
 
 **What time may still tell**: how long `search_assets` or `list_duplicate_candidates` takes may vary with what a database the key
 does not see holds, for their words (`q`) may be matched against every name before the reach filters what was found; what the time of
-`run_query` may tell: [query-language.md](query-language.md) "A key that does not see a database". `import_schema` answers `BUSY` while
+`run_query` may tell: [query-language.md](query-language.md) "A key that does not see a database". In the same way the time of
+`list_links` with `noteContains` may vary with the notes of hidden links within `within`, which may be matched before the reach filters
+them. `import_schema` answers `BUSY` while
 other imports or connection tests hold every turn, those of a hidden database too; it does not say whose they are.
 
-**What numbers may still tell**: the ids that `run_query`, `get_asset` (`linkId`) and `list_suggestions` answer with are drawn from
+**What numbers may still tell**: the ids that `run_query`, `get_asset` and `list_links` (`linkId`) and `list_suggestions` answer with are drawn from
 sequences of the whole catalog, so the gap between two of them tells that something else was stored in between and how much, never
 what or where. `pending` counts the suggestions about hidden databases too.
 
@@ -160,9 +165,14 @@ cases must name every tool of `tools/list`.
 
 ## Tools
 
-Fourteen tools, all registered for every key (`McpReadTools.kt`, `McpWriteTools.kt`). A tool's arguments are decoded through the
+Fifteen tools, all registered for every key (`McpReadTools.kt`, `McpWriteTools.kt`). A tool's arguments are decoded through the
 `arg*` helpers in `McpTools.kt` (a wrong type is `BAD_REQUEST`); lists take `page` (default 1) and `pageSize` (1..100, default 20).
 Paths name an asset from its database down (`shop.sales.customers.email`; a name containing a dot is double-quoted).
+
+A link is worded by `get_asset` and `list_links` alike: `linkId`, `kind`, `source`, `target`, `provenance` and, when there is one,
+`constraint`, `transformation` and `note`; `inactive: true` only when an end is no longer in its database (both tools list such a link,
+and it says why a `write` key's `remove_link` of it is refused). `list_links` is MCP only: the REST API lists a link by its asset
+(`GET /api/v1/assets/{id}/links`).
 
 | Tool | Scope | What it does |
 |---|---|---|
@@ -171,6 +181,7 @@ Paths name an asset from its database down (`shop.sales.customers.email`; a name
 | `list_owners` | read | the teams that answer for assets, with their contact, paged; other tools take their keys |
 | `search_assets` | read | schemas, tables or columns by words and by what is known about them (the asset list's filters, `owner` and `unowned` among them) |
 | `get_asset` | read | one asset with its keys, links, classifications, children (at most 500 listed), `linksOutside` ("What a key reaches"), and apart from them the key's own waiting suggestions about it (`suggestions`, at most 20, `suggestionsTruncated`) and how many of other keys' (`suggestionsOfOthers`) |
+| `list_links` | read | the links (foreign keys, lineage, duplicates) within a database, schema, table or column (`within`), oldest first, paged; narrowed by `end` (`SOURCE`, `TARGET`, `EITHER`, the default), `kind`, `provenance` and `noteContains` (1 to 200 characters, ignoring case and accents); items as `get_asset` words them, `linksOutside` ("What a key reaches") |
 | `run_query` | read | a read-only graph query over the metadata, paged; it may ask for the references to Toadie in effect (`toadieSameAs`, `toadieUsedBy`), which no tool shows or writes |
 | `describe_query_language` | read | the labels, properties, relationships, syntax and examples `run_query` accepts (the classification keys are in it, the keys of the owners are not: `list_owners` has them) |
 | `list_duplicate_candidates` | read | groups of same-named, same-typed columns, as long as one of them is not linked to another |

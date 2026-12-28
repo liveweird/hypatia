@@ -16,6 +16,8 @@ import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.catalog.DuplicateCandidateServiceKey
+import ch.nokillswit.catalog.LinkFilter
+import ch.nokillswit.catalog.LinkListPage
 import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkResponse
@@ -130,6 +132,8 @@ internal class KeyCatalog private constructor(
     // --- Links -----------------------------------------------------------------------------------------------------------------
 
     suspend fun linksOf(assetId: UInt) = services.links.listFor(assetId, reach)
+
+    suspend fun links(filter: LinkFilter, paging: PageRequest): LinkListPage = services.links.list(filter, paging, reach)
 
     /**
      * The link [id], for a call that removes it: `404` when there is none or the key does not see an end of it, then `403` when

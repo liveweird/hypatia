@@ -40,7 +40,7 @@ data class AssetFilter(
 
 /** As many owner keys as an asset has classifications: more is a request that was not thought through. */
 private const val MAX_OWNER_FILTER_KEYS = 50
-private const val MAX_SEARCH_LENGTH = 200
+internal const val MAX_SEARCH_LENGTH = 200
 private const val MAX_SEARCH_WORDS = 10
 private val WHITESPACE = Regex("\\s+")
 

@@ -12,6 +12,8 @@ import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.optionalEnum
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
+import ch.nokillswit.infra.paging.PageRequest
+import ch.nokillswit.infra.paging.toPage
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.util.AttributeKey
 import io.r2dbc.spi.Row
@@ -49,6 +51,17 @@ class LinkService(private val database: R2dbcDatabase) {
         val links = listedLinks(assetId, asset.kind, reach).rows { it.toLink() }
         val outside = linksOutside(assetId, asset.kind, reach)?.long()?.toInt() ?: 0
         LinkList(links.take(MAX_LISTED_LINKS).toResponses(), truncated = links.size > MAX_LISTED_LINKS, outside = outside)
+    }
+
+    /**
+     * The links of [filter] that have both ends seen by [reach], the page [paging] asks for and how many there are, in id order; and
+     * how many more links of the place lead to a database it does not see ([LinkListPage.outside]).
+     */
+    suspend fun list(filter: LinkFilter, paging: PageRequest, reach: Reach): LinkListPage = suspendTransaction(database) {
+        val total = countedLinks(filter, reach).long()
+        val links = pagedLinks(filter, paging, reach).rows { it.toLink() }
+        val outside = countedOutside(filter, reach)?.long() ?: 0
+        LinkListPage(paging.toPage(links.toResponses(), total), outside)
     }
 
     /**
@@ -150,7 +163,7 @@ class LinkService(private val database: R2dbcDatabase) {
     }
 }
 
-private const val SELECT_LINK = "SELECT l.*, u.name AS created_by_name FROM asset_links l LEFT JOIN users u ON u.id = l.created_by"
+internal const val SELECT_LINK = "SELECT l.*, u.name AS created_by_name FROM asset_links l LEFT JOIN users u ON u.id = l.created_by"
 
 /** The condition on `asset_links l` for the links that touch the asset [assetId], or for a table also one of its columns. */
 private fun linksTouching(assetId: UInt, kind: AssetKind): SqlText {
