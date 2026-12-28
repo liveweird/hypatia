@@ -16,6 +16,7 @@ link's `source`) and `source` is the origin, the column the value came from (the
 ## findings-v*.json
 
 - `application`: the name that goes into every note.
+- `files`: the files of the application the reader found and read. A link's place outside them was not read.
 - `findings`: `result`, `source`, `transformation`, `meaning` (the note's first sentence), `file` (from the application's root) and
   `function` (the one that stores the value). Two entries with the same `result` and `source` are one link found in two places; its note
   names both, in the order of their paths.
@@ -33,6 +34,8 @@ In `expected-v1.json` only:
   first version of the code makes the same flows, so the run adds "Also found in the code of …" below the person's words with
   `update_links` and leaves the transformation; `links` holds the joined note. The second of them is entered as `TRANSFORMED` although
   the code copies the value (the run reports that), and the second version of the code no longer makes it.
+- `mentionOnly`: `result`, `source`, `transformation`, `note`: a link a person entered whose note mentions "Found in the code of
+  shop-api:" inside a sentence. It is nobody's application link: no run touches it or counts it.
 - `rejected`: `result`, `source`, `reason`. The suggestion the person rejects in run 1.
 
 In `expected-v2.json` only, each list but `renamedFiles` of `result` and `source`:

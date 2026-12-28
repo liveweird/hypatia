@@ -1,5 +1,16 @@
 {
   "application": "shop-api",
+  "files": [
+    "backfill_ship_name.py",
+    "checkout.py",
+    "contacts.py",
+    "daily_sales.py",
+    "db.py",
+    "invoicing.py",
+    "nightly_totals.py",
+    "reports.py",
+    "shipping.py"
+  ],
   "findings": [
     {
       "result": "sales.orders.ship_country",

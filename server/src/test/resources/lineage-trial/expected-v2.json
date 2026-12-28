@@ -139,6 +139,12 @@
       "note": "The value of the order, as declared for the parcel.\n\nAlso found in the code of billing-service: src/Customs.kt, declare"
     },
     {
+      "result": "sales.shipments.tracking_number",
+      "source": "sales.orders.id",
+      "transformation": "TRANSFORMED",
+      "note": "The warehouse scanner builds it from the order's id; nothing was Found in the code of shop-api: that does this."
+    },
+    {
       "result": "reporting.customer_totals.lifetime_value",
       "source": "sales.orders.gross_total",
       "transformation": "AGGREGATED",

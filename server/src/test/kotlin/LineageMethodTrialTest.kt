@@ -48,7 +48,8 @@ import kotlinx.serialization.json.jsonPrimitive
  * The trial of the method `describe_lineage_method` gives an agent, on the sample application of `resources/lineage-trial/` (its
  * README): a scripted agent, no language model, follows the method's steps over the real MCP endpoint with a `write` key. What a
  * reader found in the code is given to it (`findings-v*.json`); everything else it decides from what the tools answer. A person
- * imports the schema, enters two links, approves and rejects over REST, and writes another application's line below one link.
+ * imports the schema, enters three links, approves and rejects over REST, and writes another application's line below one link.
+ * Between the two versions, a reader who saw only a part of the repository is stopped before it sends anything (5h).
  */
 class LineageMethodTrialTest {
 
@@ -58,6 +59,7 @@ class LineageMethodTrialTest {
         try {
             firstRun(trial)
             firstApproval(trial)
+            aPartOfTheRepository(trial)
             secondRun(trial)
         } finally {
             trial.key?.let { key -> session { TestIntegrationClients.service.revoke(key.clientId) } }
@@ -75,9 +77,10 @@ class LineageMethodTrialTest {
 
         val report = trial.run(this, "findings-v1.json")
 
-        val new = expected.links.map { it.ends() }.toSet() - byPerson + Ends(rejected.result, rejected.source)
+        val new = expected.flows() - byPerson + Ends(rejected.result, rejected.source)
         assertSent(report, new = new, corrected = byPerson, removed = emptySet())
         assertEquals(otherwise, report.otherTransformation)
+        assertEquals(listOf(checkNotNull(expected.mentionOnly).ends()), report.mentionOnly)
         assertLeftOut(report, "findings-v1.json")
 
         val waiting = trial.suggestions(admin)
@@ -104,13 +107,35 @@ class LineageMethodTrialTest {
         val again = trial.run(this, "findings-v1.json")
         assertSent(again, new = emptySet(), corrected = emptySet(), removed = emptySet())
         assertEquals(mapOf<Ends, String?>(no to rejected.reason), again.rejectedBefore)
-        assertEquals(trial.v1.links.map { it.ends() }.toSet(), again.needNothing.toSet())
+        assertEquals(trial.v1.flows(), again.needNothing.toSet())
         assertEquals(listOf(trial.v1.byPerson.last().ends()), again.otherTransformation)
         assertEquals(before, trial.suggestions(admin), "a run repeated after the approval stores nothing")
 
         trial.addTheLineOfAnotherApplication(admin)
         trial.decideAboutAResultToCheck(admin)
         trial.suggestByAnotherKey(this, checkNotNull(trial.v2.skipped.singleOrNull()).result)
+    }
+
+    /**
+     * 5h. Run 1 is approved, and the next reader has all the files but finds only two flows in them, one new and one wrong, as
+     * a part of the repository would give. 5c alone would let every other link go: the stop sends nothing at all, the two flows
+     * included, and names what had no finding.
+     */
+    private fun aPartOfTheRepository(trial: Trial) = session { admin ->
+        val before = trial.suggestions(admin)
+        val code = resource<Code>("findings-v1.json")
+        val wrong = code.findings.single { it.result == "sales.order_lines.product_name" }
+            .copy(transformation = "TRANSFORMED", meaning = "The product's name, shortened.")
+        val new = trial.v2.new.single().let {
+            Finding(it.result, it.origin, "COPY", "The currency of the order.", "invoicing.py", "save_invoice")
+        }
+        val part = code.copy(findings = listOf(wrong, new), unsure = emptyList(), notInCatalog = emptyList())
+
+        val report = trial.run(this, part)
+
+        assertSent(report, new = emptySet(), corrected = emptySet(), removed = emptySet())
+        assertEquals(trial.v1.flows() - Ends(wrong.result, wrong.origin), report.stopped.toSet())
+        assertEquals(before, trial.suggestions(admin))
     }
 
     /** Run 2 on the next version of the application, its approval, and run 2 again. */
@@ -123,6 +148,7 @@ class LineageMethodTrialTest {
         val corrected = (expected.corrected + expected.lineTakenOut).toSet()
         assertSent(report, expected.new.toSet(), corrected, expected.removed.toSet())
         assertEquals(emptyList(), report.otherTransformation)
+        assertEquals(emptyList(), report.stopped, "three links without a finding are not many")
         assertEquals(expected.skipped, report.skipped)
         assertEquals(expected.notSentAgain, report.rejectedBefore.keys.toList())
         assertLeftOut(report, "findings-v2.json")
@@ -200,7 +226,7 @@ class LineageMethodTrialTest {
             databaseName = database.name
             admin.importDoc(database.id, resource<SchemaDocumentRequest>("schema.json"))
             val assets = assets(admin)
-            for (entered in v1.byPerson) {
+            for (entered in v1.byPerson + checkNotNull(v1.mentionOnly)) {
                 val request = LinkRequest(
                     LinkKind.DERIVED_FROM,
                     assets.getValue(entered.result).id,
@@ -218,11 +244,14 @@ class LineageMethodTrialTest {
             key = AgentKey(created.apiKey, created.id, name, created.serviceUserId)
         }
 
-        suspend fun run(app: ApplicationTestBuilder, findings: String): Report {
+        fun agent(app: ApplicationTestBuilder): McpAgent {
             val key = checkNotNull(key)
-            val mcp = McpAgent(app.jsonClient(), key.apiKey, key.clientId, key.name, key.serviceUserId)
-            return ScriptedAgent(mcp).run(resource<Code>(findings))
+            return McpAgent(app.jsonClient(), key.apiKey, key.clientId, key.name, key.serviceUserId)
         }
+
+        suspend fun run(app: ApplicationTestBuilder, findings: String) = run(app, resource<Code>(findings))
+
+        suspend fun run(app: ApplicationTestBuilder, code: Code) = ScriptedAgent(agent(app)).run(code)
 
         private suspend fun assets(admin: HttpClient): Map<String, AssetResponse> =
             admin.assetsByPath(databaseId).mapKeys { relative(it.key) }
@@ -311,7 +340,7 @@ class LineageMethodTrialTest {
             val places = "[\\w./-]+\\.(py|kt), \\w+(; [\\w./-]+\\.(py|kt), \\w+)*"
             val line = "\\n\\n(Found|Also found) in the code of [a-z-]+: $places"
             val form = Regex("[^\\n]+\\.($line)+")
-            val entered = v1.byPerson.map { it.note }
+            val entered = (v1.byPerson + checkNotNull(v1.mentionOnly)).map { it.note }
             for (note in notes) {
                 assertTrue(form.matches(note) || note in entered, note)
                 assertFalse(Regex(":\\d").containsMatchIn(note), note)
@@ -336,6 +365,10 @@ class LineageMethodTrialTest {
         val notInCatalog = mutableListOf<Ends>()
         val unsure = mutableListOf<Ends>()
         val notRead = mutableListOf<String>()
+        val stopped = mutableListOf<Ends>()
+
+        /** Not for the user: what step 1's search answered and the method does not count, for the test to see. */
+        val mentionOnly = mutableListOf<Ends>()
     }
 
     /**
@@ -374,6 +407,7 @@ class LineageMethodTrialTest {
         private val report = Report()
         private var database = ""
         private var application = ""
+        private var files = emptyList<String>()
         private var pending = emptyList<Own>()
         private var rejected = emptyList<Own>()
         private val adds = mutableListOf<Pair<Ends, Map<String, Any?>>>()
@@ -387,6 +421,7 @@ class LineageMethodTrialTest {
         suspend fun run(code: Code): Report {
             // BEFORE YOU START: the application's name, the database, and what the tables the code uses hold here.
             application = code.application
+            files = code.files
             database = ask("list_databases").items.single().text("path")
             // The reader writes down every flow it sees; which columns the catalog lacks, the catalog says.
             val read = code.findings + code.notInCatalog
@@ -396,13 +431,16 @@ class LineageMethodTrialTest {
                 ask("get_asset", "path" to path(table)).data.getValue("contains").jsonArray.map { relative(it.jsonObject.text("path")) }
             }.toSet()
 
-            // 1. The links with this application's line, "Also found" ones included: noteContains ignores case.
-            val mine = pages(
+            // 1. Links with a line that BEGINS with the words are this application's; "Also found" ones are somebody else's with this
+            // application's line. noteContains ignores case, so it answers those too, and also notes that only mention the words.
+            val (lined, mentioning) = pages(
                 "list_links",
                 "within" to database,
                 "kind" to "DERIVED_FROM",
                 "noteContains" to "Found in the code of $application:",
-            ).map(::link).associateBy { it.ends }
+            ).map(::link).partition { it.places != null }
+            val mine = lined.associateBy { it.ends }
+            report.mentionOnly += mentioning.map { it.ends }
             // 2. What the key has waiting, and what a person said no to.
             pending = own("PENDING")
             rejected = own("REJECTED")
@@ -412,8 +450,13 @@ class LineageMethodTrialTest {
             report.unsure += code.unsure.map { Ends(it.result, it.origin) }
             report.notRead += code.notRead.map { it.what }
             val findings = known.groupBy { Ends(it.result, it.origin) }
-            // 4. get_asset once on each result column of a finding, and of a link of step 1 that may have to go.
+            // 5h, judged here because it needs no answer about a column: much is gone, so nothing at all is sent.
             val gone = mine.filterKeys { it !in findings }.values
+            if (gone.size > MANY && gone.size * 4 > mine.size) {
+                report.stopped += gone.map { it.ends }
+                return report
+            }
+            // 4. get_asset once on each result column of a finding, and of a link of step 1 that may have to go.
             val asked = (findings.keys.map { it.result } + gone.map { it.ends.result }).distinct().associateWith { column(it) }
             // 5. Compare by the pair (result, origin).
             for ((ends, places) in findings) compare(ends, places, asked.getValue(ends.result))
@@ -514,13 +557,16 @@ class LineageMethodTrialTest {
         private fun adding(suggestions: List<Own>, ends: Ends): List<Own> =
             suggestions.filter { it.path == path(ends.result) && it.fact == "link:DERIVED_FROM:${path(ends.origin)}" }
 
-        /** 5c. The code no longer makes it. That counts only if every place its line names was read. */
+        /**
+         * 5c. The code no longer makes it. That counts only if every place its line names was read, and a place that cannot be
+         * found was not. (A renamed or deleted file would need the repository's history, which the findings do not carry.)
+         */
         private fun withoutFinding(link: Link, column: Column) {
             when {
                 column.ofOthers > 0 -> report.skipped += link.ends
                 link.inactive -> report.inactive += link.ends
                 link.ends in report.unsure -> Unit
-                checkNotNull(link.places).any { it.substringBefore(", ") in report.notRead } -> report.unsure += link.ends
+                checkNotNull(link.places).any { it.substringBefore(", ") !in files } -> report.unsure += link.ends
                 // Somebody else's ("Also"), or found by another application too: the link stays, this application's line goes.
                 link.also || othersFoundIt(link) -> takeLineOut(link)
                 else -> remove(link)
@@ -660,6 +706,7 @@ class LineageMethodTrialTest {
     @Serializable
     private data class Code(
         val application: String,
+        val files: List<String>,
         val findings: List<Finding>,
         val unsure: List<Unsure>,
         val notRead: List<NotRead>,
@@ -682,6 +729,7 @@ class LineageMethodTrialTest {
         val application: String,
         val links: List<ExpectedLink>,
         val byPerson: List<ExpectedLink> = emptyList(),
+        val mentionOnly: ExpectedLink? = null,
         val rejected: Rejection? = null,
         val new: List<Ends> = emptyList(),
         val corrected: List<Ends> = emptyList(),
@@ -690,10 +738,16 @@ class LineageMethodTrialTest {
         val byOtherApplication: OtherLine? = null,
         val skipped: List<Ends> = emptyList(),
         val notSentAgain: List<Ends> = emptyList(),
-    )
+    ) {
+        /** The flows of the links that are the application's or carry its line: all but the one that only mentions it. */
+        fun flows() = links.map { it.ends() }.toSet() - listOfNotNull(mentionOnly?.ends()).toSet()
+    }
 
     private companion object {
         const val MAX_IN_A_CALL = 100
+
+        /** 5h: more links than this without a finding, and more than a quarter of all, stop the run. */
+        const val MANY = 5
 
         val lenient = Json { ignoreUnknownKeys = true }
 
