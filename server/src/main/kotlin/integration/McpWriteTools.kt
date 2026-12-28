@@ -8,12 +8,14 @@ import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.KeyKind
+import ch.nokillswit.catalog.LinkChange
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.MAX_DESCRIPTION_LENGTH
 import ch.nokillswit.catalog.MAX_NOTE_LENGTH
 import ch.nokillswit.catalog.MetadataEdit
+import ch.nokillswit.catalog.NewTransformation
 import ch.nokillswit.catalog.OutOfSightException
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.catalog.optionalAgentText
@@ -25,6 +27,7 @@ import ch.nokillswit.suggestions.SuggestedClassification
 import ch.nokillswit.suggestions.SuggestedDescription
 import ch.nokillswit.suggestions.SuggestedFact
 import ch.nokillswit.suggestions.SuggestedLink
+import ch.nokillswit.suggestions.SuggestedLinkChange
 import ch.nokillswit.suggestions.SuggestedLinkRemoval
 import ch.nokillswit.suggestions.SuggestedOrigin
 import ch.nokillswit.suggestions.SuggestedOriginNote
@@ -64,6 +67,7 @@ private const val MAX_SCHEMAS_PER_CALL = 100
 internal fun Server.registerWriteTools(context: McpToolContext, catalog: KeyCatalog) {
     addAnnotateAssets(context, catalog)
     addAddLinks(context, catalog)
+    addUpdateLinks(context, catalog)
     addRemoveLink(context, catalog)
     addWithdrawSuggestions(context, catalog)
     addImportSchema(context, catalog)
@@ -86,6 +90,14 @@ internal data class NewLink(
     val source: String,
     val target: String,
     val transformation: LinkTransformation? = null,
+    val note: String? = null,
+)
+
+/** A correction as sent: a field left out (null) stays as the link has it, an empty text clears it. */
+@Serializable
+internal data class CorrectedLink(
+    val linkId: Long,
+    val transformation: String? = null,
     val note: String? = null,
 )
 
@@ -238,7 +250,8 @@ private fun Server.addAddLinks(context: McpToolContext, catalog: KeyCatalog) = a
     description = "Record how tables or columns relate, up to $MAX_ITEMS links in one call; all are stored or none. " +
         "DERIVED_FROM is lineage, from the copy or result to its source. DUPLICATES says two hold the same data. " +
         "REFERENCES is a relationship the database does not declare itself. A link that is already there, also one the database " +
-        "declares, is left as it is; the same link twice in one call is stored once, the first as you wrote it. $SUGGESTING_HELP " +
+        "declares, is left as it is (to change the note or transformation of one a person or an agent added, use update_links); " +
+        "the same link twice in one call is stored once, the first as you wrote it. $SUGGESTING_HELP " +
         "The answer then has mode \"suggested\" and the counts annotate_assets gives. $REFUSED_HELP With a trusted key the links " +
         "are added at once: mode \"applied\", with added and alreadyThere. A key may be allowed to change only some of the " +
         "databases it sees: where a link starts (the source of DERIVED_FROM and REFERENCES, either end of DUPLICATES) must then " +
@@ -291,10 +304,86 @@ private fun Server.addAddLinks(context: McpToolContext, catalog: KeyCatalog) = a
     }
 }
 
+private fun Server.addUpdateLinks(context: McpToolContext, catalog: KeyCatalog) = addTool(
+    name = "update_links",
+    description = "Correct the note or the transformation of links that a person or an agent added, up to $MAX_ITEMS in one call; " +
+        "all are taken or none. Name each by its linkId (from list_links or get_asset) and give transformation, note or both: a " +
+        "field you leave out stays as it is, an empty text clears it. note is the whole note the link is to have, so keep what in " +
+        "it still holds: a person may have written it. transformation is only for DERIVED_FROM links. Nothing else of a link can " +
+        "be changed: for other ends or another kind, remove_link it and add_links the right one. The same linkId twice in one " +
+        "call counts once, the first as you wrote it. A link the database declares cannot be corrected (CONFLICT), nor can one " +
+        "with inactive: true. $SUGGESTING_HELP The answer then has mode \"suggested\" and the counts annotate_assets gives " +
+        "(unchanged: the link already says that), and the link stays as it is until a person approves. A correction replaces your " +
+        "waiting correction or removal of the same link; one that says what the link says takes it back (withdrawn). " +
+        "The one that replaces it keeps its date: when the link was changed after your waiting one was made (its condition is " +
+        "CHANGED_SINCE in list_suggestions), read the link again, withdraw that one first (withdraw_suggestions) and then send " +
+        "the correction again. " +
+        "$REFUSED_HELP A correction is refused when a person rejected the same note and transformation for that link. With a " +
+        "trusted key the links are changed at once: mode \"applied\", with changed and unchanged. A key may be allowed to change " +
+        "only some of the databases it sees: a link that starts outside them (for DUPLICATES: with neither end in them) is then " +
+        "FORBIDDEN.",
+    inputSchema = objectSchema(
+        mapOf(
+            "links" to arrayProp(
+                "The corrections",
+                objectProp(
+                    mapOf(
+                        "linkId" to intProp("linkId from list_links or get_asset", 1, Int.MAX_VALUE),
+                        "transformation" to stringProp(
+                            "How data changes, for DERIVED_FROM; empty clears it, left out it stays",
+                            LinkTransformation.entries.map { it.name } + "",
+                        ),
+                        "note" to stringProp(
+                            "The whole note (at most $MAX_NOTE_LENGTH characters); empty clears it, left out it stays",
+                        ),
+                    ),
+                    required = listOf("linkId"),
+                ),
+                1,
+                MAX_ITEMS,
+            ),
+        ),
+        required = listOf("links"),
+    ),
+    toolAnnotations = ToolAnnotations(readOnlyHint = false, destructiveHint = true, idempotentHint = true),
+) { request ->
+    context.guarded("update_links", needs = IntegrationScope.WRITE) {
+        // The whole call is read before any link is looked for.
+        val changes = request.items<CorrectedLink>("links", MAX_ITEMS).mapIndexed { index, item -> item.change("links[$index]") }
+        if (context.principal.appliesAtOnce()) {
+            val changed = catalog.updateLinks(changes)
+            changed.forEach { context.auditWrite("link.updated", "linkId" to it.toLong()) }
+            toolResult(
+                buildJsonObject {
+                    put("mode", MODE_APPLIED)
+                    put("changed", changed.size)
+                    put("unchanged", changes.distinctBy { it.linkId }.size - changed.size)
+                },
+            )
+        } else {
+            val links = catalog.linksToChange(changes.map { it.linkId })
+            val paths = links.flatMap { listOf(it.source, it.target) }.associate { it.id to it.path }
+            context.suggest(catalog, changes.map(::SuggestedLinkChange), Names(paths))
+        }
+    }
+}
+
+/** `400` for an id that is none, a transformation that is no name and an item that says nothing to change; [item] names it. */
+private fun CorrectedLink.change(item: String): LinkChange {
+    if (linkId !in 1..Int.MAX_VALUE) throw BadRequestException("$item: linkId must be between 1 and ${Int.MAX_VALUE}")
+    if (transformation == null && note == null) throw BadRequestException("$item: give transformation, note or both")
+    val changed = transformation?.let { name ->
+        NewTransformation(name.takeIf { it.isNotEmpty() }?.let { enumOf<LinkTransformation>(it, "$item.transformation") })
+    }
+    return LinkChange(linkId.toUInt(), changed, note)
+}
+
 private fun Server.addRemoveLink(context: McpToolContext, catalog: KeyCatalog) = addTool(
     name = "remove_link",
-    description = "Remove a link a person or an agent added. Links the database declares itself cannot be removed. $SUGGESTING_HELP " +
-        "The answer then has mode \"suggested\" and the counts annotate_assets gives, and the link stays until a person approves. " +
+    description = "Remove a link a person or an agent added. Links the database declares itself cannot be removed. To change only " +
+        "its note or transformation, use update_links. $SUGGESTING_HELP " +
+        "The answer then has mode \"suggested\" and the counts annotate_assets gives, and the link stays until a person approves; " +
+        "a removal replaces your waiting correction of the same link. " +
         "$REFUSED_HELP With a trusted key the link is removed at once: mode \"applied\" and removed true. A key may be allowed to " +
         "change only some of the databases it sees: a link that starts outside them (for DUPLICATES: with neither end in them) " +
         "is then FORBIDDEN.",
@@ -329,7 +418,8 @@ private fun Server.addWithdrawSuggestions(context: McpToolContext, catalog: KeyC
     description = "Take back YOUR OWN waiting suggestions, by their ids (from list_suggestions or get_asset), up to $MAX_ITEMS in " +
         "a call. A suggestion taken back is deleted: no person sees it any more and nothing in the catalog changes. Use it for " +
         "something you suggested by mistake. To correct a suggestion, send the right value with annotate_assets or add_links " +
-        "instead: that replaces the waiting one. Do not take a suggestion back in order to send the same again. The answer has " +
+        "instead, or with update_links for a correction of a link: that replaces the waiting one. Do not take a suggestion back " +
+        "in order to send the same again, unless the link was changed since (see update_links). The answer has " +
         "withdrawn (how many went), notWaiting (the ids left as they were: not yours, decided or closed by now, about a database " +
         "this key does not see, or never there; it is not said which), pending (those about such a database count too) and " +
         "limit. What a person rejected stays rejected and cannot be taken back. A trusted key makes " +
@@ -570,7 +660,7 @@ private fun SuggestOutcome.message(): String {
             "That is not a failure: do not repeat the call, and tell your user that they wait for approval. " +
             "list_suggestions shows them.").takeIf { waiting > 0 },
         "$unchanged need nothing: the catalog already says it.".takeIf { unchanged > 0 },
-        "Taken back, of your waiting suggestions: $withdrawn; the catalog now says the same.".takeIf { withdrawn > 0 },
+        "Taken back, of your waiting suggestions: $withdrawn; the catalog already says what this call sent.".takeIf { withdrawn > 0 },
         ("Refused: ${refused.size}; a person rejected the same before. Read the reason, and do not send the same again.")
             .takeIf { refused.isNotEmpty() },
     ).joinToString(" ")

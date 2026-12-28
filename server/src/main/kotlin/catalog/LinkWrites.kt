@@ -6,6 +6,7 @@ import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.text
+import io.ktor.server.plugins.BadRequestException
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.statements.UpdateBuilder
 import org.jetbrains.exposed.v1.r2dbc.deleteWhere
@@ -175,6 +176,46 @@ internal suspend fun changeEditableLink(
 internal suspend fun lockLinkRows(ids: Collection<UInt>): Set<UInt> {
     if (ids.isEmpty()) return emptySet()
     return SqlText("SELECT id FROM asset_links WHERE id = ").bindAnyId(ids).sql(" ORDER BY id FOR UPDATE").rows { it.id("id") }.toSet()
+}
+
+/** A link somebody asks to change, with the two assets it joins. */
+internal class AskedLink(val link: StoredLink, val source: AssetRef, val target: AssetRef)
+
+/**
+ * The links [ids], in that order, judged for a key that wants them removed or corrected, all of them by each rule before the next:
+ * `404`, as for no such link, for the first that is not there or has an end [reach] does not see, then `403` for the first it may not
+ * change ([Reach.requireLinkChange]), then `409` for one a database declares. Nothing is locked: before a caller's locks, so that a
+ * key never waits for a database it does not see, and again under them.
+ */
+internal suspend fun askedLinks(ids: List<UInt>, reach: Reach): List<AskedLink> {
+    if (ids.isEmpty()) return emptyList()
+    val links = SqlText("$SELECT_LINK WHERE l.id = ").bindAnyId(ids).rows { it.toLink() }.associateBy { it.id }
+    val ends = assetRefs(links.values.flatMapTo(HashSet()) { listOf(it.sourceId, it.targetId) })
+    val asked = ids.map { id ->
+        val link = links[id] ?: throw NotFoundException("Link not found")
+        reach.requireSeen(listOfNotNull(ends[link.sourceId], ends[link.targetId]), missing = "Link not found")
+        // An end in a database that cannot be told (`DamagedRows`) is not found, so the link is not: as by its asset.
+        val source = ends[link.sourceId] ?: throw NotFoundException("Link not found")
+        val target = ends[link.targetId] ?: throw NotFoundException("Link not found")
+        AskedLink(link, source, target)
+    }
+    asked.forEach { reach.requireLinkChange(it.link.kind, it.source, it.target) }
+    if (asked.any { it.link.provenance == LinkProvenance.DATABASE }) throw ConflictException(LINK_FROM_DATABASE)
+    return asked
+}
+
+/**
+ * What [asked] would say once [change] is made to it: a field the change does not say is the link's own. `400` for what depends on
+ * the link, in this order: a transformation on anything but DERIVED_FROM, an end that is no longer in its database (named by its
+ * path), and a note that hides characters or is too long. Only what the change says is judged: a kept note is the link's already.
+ */
+internal fun correctedLink(change: LinkChange, asked: AskedLink): LinkUpdateRequest {
+    val transformation = change.transformation.let { if (it == null) asked.link.transformation else it.value }
+    requireTransformationFits(asked.link.kind, transformation)
+    listOf(asked.source, asked.target).firstOrNull { it.state != AssetState.ACTIVE }
+        ?.let { throw BadRequestException("${it.path} is no longer in its database") }
+    val note = if (change.note == null) asked.link.note else optionalAgentText(change.note, "note", MAX_NOTE_LENGTH)
+    return LinkUpdateRequest(transformation, note)
 }
 
 /**

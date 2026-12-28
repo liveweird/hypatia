@@ -47,7 +47,7 @@ that order and a scope grants what the ones before it do (`McpToolContext.guarde
 the constants matters). A change of scope touches nothing the key has suggested: it stays waiting for a person ("What a key reads").
 - `read`: the read tools.
 - `write`: additionally the write tools, where what the key enters about assets and links is only **suggested**: `annotate_assets`,
-  `add_links` and `remove_link` store suggestions ([catalog-model.md](catalog-model.md) "Suggestions") that wait for a person to
+  `add_links`, `update_links` and `remove_link` store suggestions ([catalog-model.md](catalog-model.md) "Suggestions") that wait for a person to
   approve them, and the catalog does not change until then. **`import_schema` (and the database it creates) applies at once and
   is not reviewed, but brings the structure only**: names, types, nullability, defaults, allowed values, keys, indexes, checks and
   foreign keys (`references`) enter the catalog at once, from the database's own kind of source, without a person (a foreign key's
@@ -67,7 +67,7 @@ the constants matters). A change of scope touches nothing the key has suggested:
   and `importDocument` have no default for it (the callers that may bring everything say so: a connection, the administrator's
   document over REST, a trusted key).
 - Every tool is listed in `tools/list` for every key. A key whose scope ranks below what a tool needs gets the tool result `FORBIDDEN`
-  (naming both scopes; audited `integration.scope_denied` with the tool and `needs`), never a missing-tool error. All five write tools
+  (naming both scopes; audited `integration.scope_denied` with the tool and `needs`), never a missing-tool error. All six write tools
   need `write`.
 - Every client, whatever its scope, owns a service account (`integration-client-<id>@` plus the reserved
   `SERVICE_ACCOUNT_EMAIL_DOMAIN`), created in the same transaction. Its id is `principal.accountId()`: it is the `created_by` and
@@ -126,7 +126,7 @@ above); a new key reaches everything unless the request says otherwise.
   whole call with `FORBIDDEN`, naming the path as it was given, in words a refused scope does not use; nothing is stored, and
   `integration.limit_denied` records it. Order of answers: a call that cannot be read (`BAD_REQUEST`), a path that leads nowhere or is
   hidden (`NOT_FOUND`), one that may not be changed (`FORBIDDEN`), the values (`BAD_REQUEST`), the state (`CONFLICT`).
-- `add_links` and `remove_link` (`Reach.requireLinkChange`), applied and suggested alike: both ends must be seen; where the link
+- `add_links`, `update_links` and `remove_link` (`Reach.requireLinkChange`), applied and suggested alike: both ends must be seen; where the link
   **starts** must be changeable for `REFERENCES` (the referring side) and `DERIVED_FROM` (the copy or result), the other end only
   seen; `DUPLICATES` has no direction, so either end is enough. One link of a call that fails this refuses the whole call. A `linkId`
   of a link with a hidden end is answered exactly as an id that does not exist (`NOT_FOUND`, also for a link the database declares),
@@ -165,13 +165,13 @@ cases must name every tool of `tools/list`.
 
 ## Tools
 
-Fifteen tools, all registered for every key (`McpReadTools.kt`, `McpWriteTools.kt`). A tool's arguments are decoded through the
+Sixteen tools, all registered for every key (`McpReadTools.kt`, `McpWriteTools.kt`). A tool's arguments are decoded through the
 `arg*` helpers in `McpTools.kt` (a wrong type is `BAD_REQUEST`); lists take `page` (default 1) and `pageSize` (1..100, default 20).
 Paths name an asset from its database down (`shop.sales.customers.email`; a name containing a dot is double-quoted).
 
 A link is worded by `get_asset` and `list_links` alike: `linkId`, `kind`, `source`, `target`, `provenance` and, when there is one,
 `constraint`, `transformation` and `note`; `inactive: true` only when an end is no longer in its database (both tools list such a link,
-and it says why a `write` key's `remove_link` of it is refused). `list_links` is MCP only: the REST API lists a link by its asset
+and it says why `update_links`, and a `write` key's `remove_link`, refuse it). `list_links` is MCP only: the REST API lists a link by its asset
 (`GET /api/v1/assets/{id}/links`).
 
 | Tool | Scope | What it does |
@@ -188,6 +188,7 @@ and it says why a `write` key's `remove_link` of it is refused). `list_links` is
 | `list_suggestions` | read | the key's OWN suggestions, waiting (default), approved or rejected, newest first, paged; `within` narrows by place. A `read` or `trusted` key makes none, so it lists only what it made while it was a `write` key |
 | `annotate_assets` | write | set description, origin, classifications and (of a database, schema or table) the owner of up to 100 assets; all or none. A `write` key suggests, a `trusted` key applies |
 | `add_links` | write | record up to 100 links between tables or columns; all or none. Suggests or applies as `annotate_assets` |
+| `update_links` | write | correct the note or transformation of up to 100 links a person or agent added, by `linkId`; all or none. Suggests or applies ("Correcting a link") |
 | `remove_link` | write | remove a link a person or agent added; a link the database declares is `CONFLICT`. Suggests the removal or applies it |
 | `withdraw_suggestions` | write | takes back up to 100 of the key's OWN waiting suggestions by id; the row is deleted; an id that is not a waiting suggestion of the key is listed in `notWaiting` |
 | `import_schema` | write | import a schema document for a database Hypatia cannot connect to (up to 100 schemas; `preview`, `complete`); creates the database when `engine` is given and it is new. Applies at once and unreviewed for `write` and `trusted` alike; a `write` key's brings the structure and foreign keys only, a `trusted` key's also the comments and `derivedFrom` lineage. The answer has `leftOut` (`comments`, `derivedFrom`) and, when either is above 0, a `message`. Waits up to 5 s for an import or a connection test that is running, then `BUSY`: no run is left and no database is created |
@@ -196,20 +197,40 @@ No key reads the list of results to check (`GET /api/v1/lineage/checks`) or thos
 
 ### Suggesting and applying
 
-Each of the three entry tools says both behaviours in its description, so that an agent tells its user that entries wait and does not
+Each of the four entry tools says both behaviours in its description, so that an agent tells its user that entries wait and does not
 retry: unconfirmed is not failed. Both answers carry `mode`.
 - **`trusted`** (`mode: "applied"`): the answers they always had, plus the mode: `annotate_assets` `{changed, unchanged}`, `add_links`
-  `{added, alreadyThere}`, `remove_link` `{removed: true}`. Their audit events are the ordinary `asset.metadata_bulk_updated`,
-  `link.created` and `link.deleted`, and only for what really applied.
-- **`write`** (`mode: "suggested"`): all three answer `{suggested, alreadyWaiting, unchanged, withdrawn, refused, pending, limit, message}`.
+  `{added, alreadyThere}`, `update_links` `{changed, unchanged}`, `remove_link` `{removed: true}`. Their audit events are the ordinary
+  `asset.metadata_bulk_updated`, `link.created`, `link.updated` and `link.deleted`, and only for what really applied.
+- **`write`** (`mode: "suggested"`): all four answer `{suggested, alreadyWaiting, unchanged, withdrawn, refused, pending, limit, message}`.
   `suggested` counts the facts stored now (a correction counts and replaces the key's row), `alreadyWaiting` the facts whose own
   waiting row of the key is the same (it stays, with its old base), `unchanged` the facts the catalog already says (an edge the database
-  declares is `unchanged` too, never an error), `withdrawn`
+  declares is `unchanged` too, never an error; a correction is `unchanged` when the link has that note and transformation), `withdrawn`
   the key's waiting rows taken back because the catalog now says the same, `pending` what the key has waiting afterwards out of
   `limit` (2,000). `refused` lists what a person rejected before and is not stored again: `{path, fact, action, reason?, rejectedAt}`,
   `reason` being what the person wrote (left out when they wrote nothing; never a `null`); what counts as "the same" is the catalog's
   rule (equal after NFC, white space collapsed, U+200C/U+200D left out). Nothing in the catalog, its history or
   its revisions changes, and nothing waiting is visible to `get_asset` or any other read tool.
+- **Correcting a link: `update_links(links: [{linkId, transformation?, note?}])`**, 1 to 100 items, all or none. A field left out
+  stays as the link has it and an empty text clears it; the two absent is `BAD_REQUEST`. Nothing else of a link can be changed. It
+  is apart from `add_links`, where an edge that is there is `unchanged`, so that a blind rerun never challenges a note a person
+  edited. The same `linkId` twice counts once and the first wins, as the same link does in `add_links`. **The order of answers**,
+  each rule over every link of the call before the next: a call that cannot be read (`BAD_REQUEST`); no such link, or one with a
+  hidden end (`NOT_FOUND` "Link not found", the two alike, also for a link a database declares); one the key may not change
+  (`FORBIDDEN`, naming where the link starts); one a database declares (`CONFLICT`); what depends on the link (`BAD_REQUEST`: a
+  transformation on anything but `DERIVED_FROM`, an end no longer in its database, named by its path, for a `trusted` key too, and a
+  note that hides characters or is too long); the cap of waiting suggestions (`CONFLICT`). The first three and the database's link
+  are judged before any lock and again under the locks.
+  - A `trusted` key's changes apply at once (`LinkService.updateMany`): the edit a person makes, so the link keeps its id,
+    provenance, author and creation time, both ends get a `LINK_CHANGED` history line, and each link that really changed is audited
+    `link.updated`. A field left out is read under the lock on the link's row.
+  - A `write` key's are suggestions with the action `CHANGE` ([catalog-model.md](catalog-model.md) "Links"): the row holds the whole
+    note and transformation the link would have, a field left out as the link has it when the call reads it (the row is dated just
+    before that read, so an edit made meanwhile reads `CHANGED_SINCE`). It replaces the key's waiting correction or removal of the
+    link, a removal replaces it, and one that says what the link says takes the waiting one back. A replacement keeps the date of the
+    row it replaces, so after somebody edited the link it reads `CHANGED_SINCE` at once: the tool tells the agent to read the link
+    again, withdraw the waiting one and send the correction again. A person's rejection covers the same transformation with a note
+    that looks the same.
 - **`withdraw_suggestions(ids)`** (`ids`: 1 to 100 suggestion ids) answers `{withdrawn, notWaiting, pending, limit, message}`, with no
   `mode`: `withdrawn` counts the rows deleted, `notWaiting` lists, once each and in the order sent, the ids left as they were (not a waiting
   suggestion of this key; which way is not said), `pending` is what the key has waiting afterwards. A `trusted` key makes no suggestions, so
@@ -235,9 +256,9 @@ retry: unconfirmed is not failed. Both answers carry `mode`.
 - `owner` of an `annotate_assets` item is the key of an owner from `list_owners`: a database, schema or table only (a column is `BAD_REQUEST` naming the path), an unknown or deleted key is `BAD_REQUEST`, an empty text clears the asset's OWN owner and a field left out leaves it. A `write` key's is suggested (kind OWNER, fact `owner`) and a `trusted` key's is set at once, both also where the asset has another owner, and a `trusted` write goes through the same path as a person's edit (revision, locks, `owner.from`/`owner.to` in the history, `byAgent`). Agents never create or change owners. The tool description says that a suggestion waits.
 - A field left out of an `annotate_assets` item is no fact; an empty text is one that clears. Validation is a direct write's, with
   two exceptions (the limit of 50 classifications on an asset is judged when a person approves, not when the key suggests; and a link to
-  remove whose end has left its database is `BAD_REQUEST` naming the end by its path, since an approval could not apply it),
+  remove or to correct whose end has left its database is `BAD_REQUEST` naming the end by its path, since an approval could not apply it),
   and is all or none (an unknown path is `NOT_FOUND`, an unknown classification, a text over its limit or a link that cannot join its ends
-  `BAD_REQUEST`, a link the database declares as one to remove `CONFLICT`); a call that would leave the key over 2,000 waiting is
+  `BAD_REQUEST`, a link the database declares as one to remove or to correct `CONFLICT`); a call that would leave the key over 2,000 waiting is
   `CONFLICT` and stores nothing. `refused` items are skipped one by one and are no error. The `message` is built from these counts and says only what is true of
   the call: that things wait for a person only when `suggested` or `alreadyWaiting` is above 0, that nothing new was stored when `suggested`
   is 0, what needed nothing, what was refused (read the reason; do not send the same again) and what was taken back. The same link
@@ -266,8 +287,8 @@ waits and what a person decided (`suggestions/SuggestionModel.kt` `OwnSuggestion
   key makes none and a `trusted` key's entries apply at once. A key whose scope was changed keeps what it made while it was a `write`
   key (a `read` key lists it and cannot withdraw it), and no key sees what an earlier key suggested (a rotation starts empty).
 - **An item** has `id`, `status`, `path` (where the asset is now), `fact` (the stored subject in the agent's words, `factName`: `description`,
-  `origin`, `originNote`, `owner`, `classification:<key>`, `link:<KIND>:<path of the other end>`, `unlink:<link id>`, `change:<link id>` (a correction of a link's note and transformation, which
-  no tool makes yet); the same strings as `refused`),
+  `origin`, `originNote`, `owner`, `classification:<key>`, `link:<KIND>:<path of the other end>`, `unlink:<link id>`, `change:<link id>` (a correction of a link's note and transformation); the same
+  strings as `refused`),
   `action` (`SET`, `CLEAR`, `ADD`, `REMOVE`, `CHANGE`), the value it suggested (`text`, `origin`, `owner` (its key), `transformation`; what is null is left out), and
   - for a waiting one the `condition` (`SUGGESTION_CONDITION`, the one definition the list and a decision use): `OK`, `ALREADY_SO`,
     `CHANGED_SINCE`, `REJECTED_BEFORE`, `ASSET_REMOVED`, `CLASSIFICATION_GONE`, `OWNER_GONE`, `LINK_GONE`. The tool description only names them: they tell what a
@@ -334,7 +355,7 @@ The per-IP bucket sits above the per-key one, so several keys behind one NAT can
 
 ## Tests
 
-`IntegrationMcpTest` (the protocol, body caps, the shared catalogue), `McpToolsTest` (argument decoding, the `guarded` mapper, the ranking of scopes and the refusal, the per-call allowance), `McpSuggestionToolsTest` (what a `write` key's entries do and say), `McpSuggestionReadTest` (what a key reads back, and never of another key), `McpCatalogToolsTest` (a `trusted` key's), `McpBodyScanTest`, `McpSdkSmokeTest`,
+`IntegrationMcpTest` (the protocol, body caps, the shared catalogue), `McpToolsTest` (argument decoding, the `guarded` mapper, the ranking of scopes and the refusal, the per-call allowance), `McpSuggestionToolsTest` (what a `write` key's entries do and say), `McpSuggestionReadTest` (what a key reads back, and never of another key), `McpCatalogToolsTest` (a `trusted` key's), `McpLinkCorrectionTest` (`update_links` for both scopes, with held interleavings), `McpBodyScanTest`, `McpSdkSmokeTest`,
 `McpDoorTest` (source pins: the tools name no service, and nothing of `integration/` takes `Reach.EVERYTHING`),
 `McpReachTest` and `ReachTest` (what a key reaches, and that without a chosen list the statements are word for word the same),
 `IntegrationLimitsTest`, `ClientBudgetTest`, `IntegrationClientTest` (key management), `IntegrationClientSecurityTest` (reverse credentials, key

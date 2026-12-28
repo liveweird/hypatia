@@ -16,6 +16,7 @@ import ch.nokillswit.catalog.DatabaseRequest
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.catalog.DuplicateCandidateServiceKey
+import ch.nokillswit.catalog.LinkChange
 import ch.nokillswit.catalog.LinkFilter
 import ch.nokillswit.catalog.LinkListPage
 import ch.nokillswit.catalog.LinkProvenance
@@ -155,6 +156,16 @@ internal class KeyCatalog private constructor(
     suspend fun removeLink(id: UInt) {
         services.links.delete(id, principal.accountId(), reach)
     }
+
+    /**
+     * The links [ids], for a call that suggests corrections of them: `404` for the first that is not there or has an end the key does
+     * not see, then `403` for the first it may not change, then `409` for a database's. Before any value is judged; the write judges
+     * all of it again.
+     */
+    suspend fun linksToChange(ids: List<UInt>): List<LinkResponse> = services.links.linksToChange(ids, reach)
+
+    /** Makes [changes] at once, all or none, and returns the ids of the links that changed. */
+    suspend fun updateLinks(changes: List<LinkChange>): List<UInt> = services.links.updateMany(changes, principal.accountId(), reach)
 
     // --- Registries, duplicates and queries ------------------------------------------------------------------------------------
 

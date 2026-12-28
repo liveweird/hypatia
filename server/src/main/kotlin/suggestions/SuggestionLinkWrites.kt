@@ -2,45 +2,43 @@ package ch.nokillswit.suggestions
 
 import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
+import ch.nokillswit.catalog.AskedLink
 import ch.nokillswit.catalog.AssetRef
 import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.LINK_FROM_DATABASE
+import ch.nokillswit.catalog.LinkChange
 import ch.nokillswit.catalog.LinkProvenance
 import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.StoredLink
+import ch.nokillswit.catalog.askedLinks
+import ch.nokillswit.catalog.correctedLink
 import ch.nokillswit.catalog.existingLinkProvenance
 import ch.nokillswit.catalog.linkProblem
-import ch.nokillswit.catalog.requireLinkInReach
 import ch.nokillswit.catalog.storedLink
 import io.ktor.server.plugins.BadRequestException
 
 /*
- * What `suggest()` does for the facts about links, in the caller's transaction (`SuggestionWrites.kt` calls these in the order its
- * own header gives). A link is judged as when entered by hand: what may be joined (`400`), what can be removed (`404` for no such
- * link, `400` naming an end that left its database, `409` for a database's). A link to add that is there already, whoever entered or
- * declared it, is a fact the catalog already says, so nothing is stored for it, as for a classification the asset has (and the call
- * is not refused for it: the others in it still count). The note of a link is text and is never in a message. What a key's reach
- * does not allow comes before all of that (`Reach.requireLinkChange`): a link with a hidden end is not there for the key.
+ * What `suggest()` does for the facts about links, in the caller's transaction (`SuggestionWrites.kt` calls these in the order
+ * its own header gives). A link is judged as when entered by hand: what may be joined (`400`), what can be removed or corrected
+ * (`404` for no such link, `409` for a database's, `400` naming an end that left its database). A link to add that is there
+ * already, whoever entered or declared it, is a fact the catalog already says, so nothing is stored for it, as for a
+ * classification the asset has (and the call is not refused for it: the others in it still count). The note of a link is text and
+ * is never in a message. What a key's reach does not allow comes before all of that (`Reach.requireLinkChange`): a link with a
+ * hidden end is not there for the key.
  */
 
 /**
- * The links [removals] name, read without a lock: only which databases to share is wanted from this read, and a link never changes
- * its ends. `404` for a link that is not there or that [reach] does not see, `403` for one it may not change
- * ([requireLinkInReach]), then `409` for one a database declares. Before any lock, so a key never waits for a database it does
- * not see.
+ * The links [ids] that a call removes or corrects, read without a lock ([askedLinks]: `404` for a link that is not there or that
+ * [reach] does not see, `403` for one it may not change, `409` for one a database declares): only which databases to share is wanted
+ * from this read, and a link never changes its ends. Before any lock, so a key never waits for a database it does not see.
  */
-internal suspend fun removableLinks(removals: List<SuggestedLinkRemoval>, reach: Reach): List<StoredLink> =
-    removals.map { removal ->
-        val link = storedLink(removal.linkId)
-        if (link != null && !reach.changesEverything) requireLinkInReach(link, reach)
-        requireRemovable(link)
-    }
+internal suspend fun linksAskedFor(ids: List<UInt>, reach: Reach): List<StoredLink> = askedLinks(ids, reach).map { it.link }
 
 /** [links] read again once their databases are shared: one deleted in between is a `404` as well. */
-internal suspend fun stillThere(links: List<StoredLink>): List<StoredLink> = links.map { requireRemovable(storedLink(it.id)) }
+internal suspend fun stillThere(links: List<StoredLink>): List<StoredLink> = links.map { requireEntered(storedLink(it.id)) }
 
-private fun requireRemovable(link: StoredLink?): StoredLink {
+private fun requireEntered(link: StoredLink?): StoredLink {
     if (link == null) throw NotFoundException("Link not found")
     if (link.provenance == LinkProvenance.DATABASE) throw ConflictException(LINK_FROM_DATABASE)
     return link
@@ -77,9 +75,42 @@ internal suspend fun linkProposals(
             assetId = link.sourceId,
             kind = SuggestionKind.LINK,
             action = SuggestionAction.REMOVE,
-            subject = "unlink:${link.id}",
+            subject = linkRowSubject(link.id),
             link = ProposedLink(link.kind, link.targetId, linkId = link.id),
         )
     }
     return added + removed
 }
+
+/**
+ * The proposals for the corrections [changes] of [links] (read again under the shared databases, in the same order). The row holds
+ * what the link would say afterwards, a field the change leaves out as the link has it now; `400` for what a correction may not say
+ * of its link ([correctedLink]), and `saidByCatalog` when the link says all of it already. It has the subject of a removal of the
+ * link, so one key has one waiting row per link. [readAt] is the time taken before the links were read: the row is dated with it,
+ * so that a change made to the link from then on counts as a change since (a field it keeps would otherwise undo that change).
+ */
+internal fun correctionProposals(
+    changes: List<LinkChange>,
+    links: List<StoredLink>,
+    refs: Map<UInt, AssetRef>,
+    readAt: Long,
+): List<Proposal> = changes.zip(links) { change, link ->
+    val asked = AskedLink(link, linkEnd(refs, link.sourceId), linkEnd(refs, link.targetId))
+    val after = correctedLink(change, asked)
+    val said = after.note == link.note && after.transformation == link.transformation
+    Proposal(
+        assetId = link.sourceId,
+        kind = SuggestionKind.LINK,
+        action = SuggestionAction.CHANGE,
+        subject = linkRowSubject(link.id),
+        text = after.note,
+        link = ProposedLink(link.kind, link.targetId, after.transformation, link.id, saidByCatalog = said),
+        seenAt = readAt,
+    )
+}
+
+/** An end in a database that cannot be told is not found, so the link is not. */
+private fun linkEnd(refs: Map<UInt, AssetRef>, id: UInt): AssetRef = refs[id] ?: throw NotFoundException("Link not found")
+
+/** The subject of a row about the link [id]: it names the link, and the action says what happens to it. */
+private fun linkRowSubject(id: UInt) = "unlink:$id"

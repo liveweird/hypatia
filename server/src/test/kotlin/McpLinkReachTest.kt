@@ -5,6 +5,7 @@ import ch.nokillswit.catalog.AssetRef
 import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.DatabaseResponse
+import ch.nokillswit.catalog.LinkChange
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkList
 import ch.nokillswit.catalog.LinkProvenance
@@ -20,6 +21,7 @@ import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.integration.KeyAccess
 import ch.nokillswit.suggestions.SuggestedFact
 import ch.nokillswit.suggestions.SuggestedLink
+import ch.nokillswit.suggestions.SuggestedLinkChange
 import ch.nokillswit.suggestions.SuggestedLinkRemoval
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -38,8 +40,8 @@ import kotlinx.coroutines.withTimeout
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /**
- * What a key may do to links: `add_links`, `remove_link` and the writes under them. Three databases, one of each: hidden from the
- * key, seen only, and changeable.
+ * What a key may do to links: `add_links`, `update_links`, `remove_link` and the writes under them. Three databases, one of each:
+ * hidden from the key, seen only, and changeable.
  */
 class McpLinkReachTest {
 
@@ -110,6 +112,10 @@ class McpLinkReachTest {
     private suspend fun McpAgent.addLinks(vararg links: Map<String, Any?>) = call("add_links", mcpArgs("links" to links.toList()))
 
     private suspend fun McpAgent.removeLink(id: UInt) = call("remove_link", mcpArgs("linkId" to id.toLong()))
+
+    private fun corrections(vararg ids: UInt) = mcpArgs("links" to ids.map { mapOf("linkId" to it.toLong(), "note" to "Corrected") })
+
+    private suspend fun McpAgent.correct(vararg ids: UInt) = call("update_links", corrections(*ids))
 
     private fun McpOutcome.assertOutOfReach(path: String) = assertFailed(
         "FORBIDDEN",
@@ -338,6 +344,76 @@ class McpLinkReachTest {
     }
 
     @Test
+    fun `update_links takes a link by the same rule, and one with a hidden end is one that is not there`() = testApplication {
+        enabled()
+        val three = three()
+        val entered = combinations.associateWith { (kind, source, target) -> three.entered(three.request(kind, source, target)) }
+        val missing = 2_000_000_000u
+        fun lineage(source: At, target: At) = entered.getValue(Triple(LinkKind.DERIVED_FROM, source, target))
+        val changeable = lineage(At.CHANGEABLE, At.SEEN)
+        val forbidden = lineage(At.SEEN, At.CHANGEABLE)
+        val unseen = lineage(At.CHANGEABLE, At.HIDDEN)
+        val declaredHidden = three.declared(At.HIDDEN)
+        val declaredSeen = three.declared(At.SEEN)
+        val declaredOwn = three.declared(At.CHANGEABLE)
+        val allowed = entered.filterKeys { (kind, source, target) -> refusal(kind, source, target) == null }.values.map { it.id }
+        assertEquals(7, allowed.size)
+        for (scope in listOf(IntegrationScope.WRITE, IntegrationScope.TRUSTED)) {
+            val trusted = scope == IntegrationScope.TRUSTED
+            withAuditCapture { capture ->
+                withMcpAgent(three.access(scope)) { agent ->
+                    suspend fun whole(vararg ids: UInt) = agent.answer("update_links", corrections(*ids))
+                    val nothing = whole(missing)
+                    agent.correct(missing).assertFailed("NOT_FOUND", "Link not found")
+                    assertEquals(emptyList(), capture.denials(agent.clientId), "a link that is not there is no denial")
+
+                    val denied = mutableListOf<Pair<Any?, Any?>>()
+                    for ((combination, found) in entered) {
+                        val (kind, source, target) = combination
+                        val starts = At.entries.single { found.source.databaseId == three.database(it).id }
+                        // The changeable ones go in one call, below.
+                        val code = refusal(kind, source, target) ?: continue
+                        if (code == "NOT_FOUND") {
+                            assertEquals(nothing, whole(found.id), "$scope $combination")
+                        } else {
+                            agent.correct(found.id).assertOutOfReach(found.source.path)
+                        }
+                        denied += three.denial(code, starts)
+                    }
+
+                    // One link of a call that may not be changed refuses all of it, and a hidden one is said before it.
+                    assertEquals(nothing, whole(changeable.id, unseen.id))
+                    assertEquals(nothing, whole(forbidden.id, unseen.id))
+                    denied += three.denial("NOT_FOUND", At.CHANGEABLE)
+                    denied += three.denial("NOT_FOUND", At.CHANGEABLE)
+                    agent.correct(changeable.id, forbidden.id).assertOutOfReach(forbidden.source.path)
+                    denied += three.denial("FORBIDDEN", At.SEEN)
+                    // A link a database declares: hidden before all, then what may not be changed, and only then the conflict.
+                    assertEquals(nothing, whole(declaredHidden.id))
+                    denied += three.denial("NOT_FOUND", At.HIDDEN)
+                    agent.correct(declaredSeen.id).assertOutOfReach(declaredSeen.source.path)
+                    denied += three.denial("FORBIDDEN", At.SEEN)
+                    agent.correct(changeable.id, declaredOwn.id).assertFailed("CONFLICT", "The link comes from the database")
+
+                    assertEquals(denied, capture.denials(agent.clientId))
+                    assertEquals(0, suggestionsOf(agent.clientId))
+                    assertEquals(0, capture.of("link.updated", agent.clientId).size)
+
+                    val outcome = agent.correct(*allowed.toUIntArray())
+                    assertFalse(outcome.isError, "$scope: ${outcome.message}")
+                    assertEquals(7, outcome.int(if (trusted) "changed" else "suggested"))
+                    assertEquals(if (trusted) 0 else 7, suggestionsOf(agent.clientId))
+                    assertEquals(if (trusted) 7 else 0, capture.of("link.updated", agent.clientId).size)
+                }
+            }
+        }
+        for (found in entered.values) {
+            val note = three.admin.get("/api/v1/links/${found.id}").body<LinkResponse>().note
+            assertEquals("Corrected".takeIf { found.id in allowed }, note, "${found.source.path} ${found.target.path}")
+        }
+    }
+
+    @Test
     fun `a key that sees everything and changes one database starts links only there`() = testApplication {
         enabled()
         val three = three()
@@ -460,6 +536,14 @@ class McpLinkReachTest {
         assertFailsWith<OutOfReachException> { delete(declared.getValue(At.SEEN).id) }
         assertFailsWith<ConflictException> { delete(declared.getValue(At.CHANGEABLE).id) }
 
+        suspend fun update(vararg ids: UInt) =
+            service.updateMany(ids.map { LinkChange(it, note = "Corrected") }, three.adminId, three.reach)
+        assertUnseen(assertFailsWith<OutOfSightException> { update(seen.id, hidden.id) })
+        assertUnseen(assertFailsWith<OutOfSightException> { update(declared.getValue(At.HIDDEN).id) })
+        assertFailsWith<OutOfReachException> { update(seen.id) }
+        assertFailsWith<OutOfReachException> { update(declared.getValue(At.SEEN).id) }
+        assertFailsWith<ConflictException> { update(declared.getValue(At.CHANGEABLE).id) }
+
         withSuggestingKey { key ->
             suspend fun suggest(vararg of: SuggestedFact) =
                 TestSuggestions.service.suggest(key.clientId, key.serviceUserId, of.toList(), three.reach)
@@ -474,6 +558,12 @@ class McpLinkReachTest {
             assertFailsWith<OutOfReachException> { suggest(SuggestedLinkRemoval(seen.id)) }
             assertFailsWith<OutOfReachException> { suggest(SuggestedLinkRemoval(declared.getValue(At.SEEN).id)) }
             assertFailsWith<ConflictException> { suggest(SuggestedLinkRemoval(declared.getValue(At.CHANGEABLE).id)) }
+            suspend fun correct(id: UInt) = suggest(SuggestedLinkChange(LinkChange(id, note = "Corrected")))
+            assertUnseen(assertFailsWith<OutOfSightException> { correct(hidden.id) })
+            assertUnseen(assertFailsWith<OutOfSightException> { correct(declared.getValue(At.HIDDEN).id) })
+            assertFailsWith<OutOfReachException> { correct(seen.id) }
+            assertFailsWith<OutOfReachException> { correct(declared.getValue(At.SEEN).id) }
+            assertFailsWith<ConflictException> { correct(declared.getValue(At.CHANGEABLE).id) }
             assertEquals(0, suggestionsOf(key.clientId))
 
             // A key never waits for a database it does not see: with that one held, it is refused at once.
@@ -482,9 +572,25 @@ class McpLinkReachTest {
                 withTimeout(10_000) {
                     assertFailsWith<OutOfSightException> { delete(hidden.id) }
                     assertFailsWith<OutOfSightException> { suggest(SuggestedLinkRemoval(hidden.id)) }
+                    assertFailsWith<OutOfSightException> { update(seen.id, hidden.id) }
+                    assertFailsWith<OutOfSightException> { correct(hidden.id) }
                 }
             } finally {
                 held.release()
+            }
+            // Nor for one it may only see, nor for a link it could never change: every link is judged before any lock.
+            val others = holdLocks(
+                "SELECT id FROM databases WHERE id IN (${three.database(At.SEEN).id}, ${three.database(At.CHANGEABLE).id}) FOR UPDATE",
+            )
+            try {
+                withTimeout(10_000) {
+                    assertFailsWith<OutOfReachException> { update(seen.id) }
+                    assertFailsWith<OutOfReachException> { correct(seen.id) }
+                    assertFailsWith<ConflictException> { update(declared.getValue(At.CHANGEABLE).id) }
+                    assertFailsWith<ConflictException> { correct(declared.getValue(At.CHANGEABLE).id) }
+                }
+            } finally {
+                others.release()
             }
         }
         assertEquals(links, three.storedLinks(), "nothing was added or removed")

@@ -332,6 +332,11 @@ class McpReachTest {
         },
         // Every link of the two databases by its id, those across the boundary and the hidden one's own too.
         "remove_link" to { agent, b -> linkIds(b).map { agent.answer("remove_link", mcpArgs("linkId" to it)) } },
+        "update_links" to { agent, b ->
+            linkIds(b).map {
+                agent.answer("update_links", mcpArgs("links" to listOf(mapOf("linkId" to it, "note" to "corrected"))))
+            }
+        },
     )
 
     private fun queries(b: Boundary): List<String> = listOf(
@@ -730,6 +735,7 @@ class McpReachTest {
             "withdraw_suggestions",
             "add_links",
             "remove_link",
+            "update_links",
             "import_schema",
         )
     }

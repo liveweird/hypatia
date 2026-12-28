@@ -138,6 +138,33 @@ class LinkService(private val database: R2dbcDatabase) {
         }
     }
 
+    /**
+     * The links [ids], in that order, for a key about to suggest corrections of them: `404`, `403` and `409` as [askedLinks] says.
+     * Read without a lock; what is stored is judged again by the write.
+     */
+    suspend fun linksToChange(ids: List<UInt>, reach: Reach): List<LinkResponse> = suspendTransaction(database) {
+        askedLinks(ids, reach).map { it.link }.toResponses()
+    }
+
+    /**
+     * Makes every correction of [changes] or none, as [actingUserId], and returns the ids of the links that really changed, in the
+     * order of the changes; a link changed twice takes the first. Each keeps its id, provenance, author and creation time, as under
+     * a person's edit ([changeEditableLink]). `404`, `403` and `409` as [askedLinks] says, judged before any lock is taken and again
+     * under them, then `400` for what a correction may not say of its link ([correctedLink]). Locks: the databases of every end
+     * `FOR SHARE`, then the link rows `FOR UPDATE` in id order (`.claude/docs/persistence.md`).
+     */
+    suspend fun updateMany(changes: List<LinkChange>, actingUserId: UInt, reach: Reach): List<UInt> = suspendTransaction(database) {
+        val wanted = changes.distinctBy { it.linkId }
+        val ids = wanted.map { it.linkId }
+        shareDatabasesOf(askedLinks(ids, reach).flatMap { listOf(it.link.sourceId, it.link.targetId) })
+        lockLinkRows(ids)
+        // Under the locks: what a field keeps is what the link says now.
+        val after = wanted.zip(askedLinks(ids, reach), ::correctedLink)
+        wanted.zip(after)
+            .filter { (change, next) -> changeEditableLink(events, change.linkId, actingUserId, reach) { next } }
+            .map { it.first.linkId }
+    }
+
     suspend fun delete(id: UInt, actingUserId: UInt, reach: Reach) = suspendTransaction(database) {
         removeEditableLink(events, id, actingUserId, reach)
     }
@@ -243,7 +270,7 @@ internal suspend fun removeLinksOfDatabase(databaseId: UInt, actingUserId: UInt)
 
 internal const val DUPLICATE_LINK = "This link already exists"
 
-private fun Row.toLink() = StoredLink(
+internal fun Row.toLink() = StoredLink(
     id = id("id"),
     kind = LinkKind.valueOf(text("kind")),
     sourceId = id("source_id"),

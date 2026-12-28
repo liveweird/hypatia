@@ -16,6 +16,15 @@ data class LinkRequest(
 @Serializable
 data class LinkUpdateRequest(val transformation: LinkTransformation? = null, val note: String? = null)
 
+/**
+ * A correction of the link [linkId] as an agent says it: a field that is null stays as the link has it. A blank [note] clears the
+ * note, and a [transformation] that names none clears the transformation.
+ */
+data class LinkChange(val linkId: UInt, val transformation: NewTransformation? = null, val note: String? = null)
+
+/** The transformation a [LinkChange] gives a link; [value] null is none. */
+data class NewTransformation(val value: LinkTransformation?)
+
 @Serializable
 data class LinkResponse(
     val id: UInt,

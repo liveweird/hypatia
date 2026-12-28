@@ -60,6 +60,8 @@ internal class Proposal(
     val classificationId: UInt? = null,
     val ownerId: UInt? = null,
     val link: ProposedLink? = null,
+    /** For a correction of a link: when what it keeps was read (epoch ms), which dates its row unless it replaces one. */
+    val seenAt: Long? = null,
 ) {
     val fact get() = assetId to subject
     val linkKind get() = link?.kind
@@ -162,19 +164,21 @@ private class Plan(
 )
 
 /**
- * Stores [facts] as suggestions of the key [clientId] (its service account is [suggestedBy]), or refuses the whole call: `404` names
- * an asset that is not active (or a link that is not there), `400` an unknown classification, a link to remove whose end is not
- * active (named by its path), a text that would be refused when typed by hand or a link that cannot join its ends, `409` a link to
- * remove that the database declares and a call that would leave the key with more than [maxPending] suggestions waiting (a call that
- * does not add to what is waiting is never refused, even over the cap). A fact that [reach] may not change refuses the call too:
- * a link's ([Reach.requireLinkChange]: `404` for a hidden end, as for a link that is not there, then `403`) before a database's
- * link is a `409` and before the link's values are judged, an asset's ([Reach.requireChange]) after the `404`s of those facts and
- * before their values are judged against the catalog. A fact that a person rejected before, with the same content,
- * is not stored and comes back in [SuggestOutcome.refused] item by item, never as an error. Two facts about the same thing in one
- * call count as one: the later wins, except for the same link to add, where the first does (`LinkService.create` inserts the first
- * and skips the second). Locks, in this order: the databases of every asset the call names (both ends of a link) `FOR SHARE`, the
- * key's advisory lock, the key's pending rows of the facts in the call `FOR UPDATE` in id order (`.claude/docs/persistence.md`). A
- * link row is never locked: a link to remove is read, its databases shared, and read again.
+ * Stores [facts] as suggestions of the key [clientId] (its service account is [suggestedBy]), or refuses the whole call: `404`
+ * names an asset that is not active (or a link that is not there), `400` an unknown classification, a link to remove or to
+ * correct whose end is not active (named by its path), a text that would be refused when typed by hand, a link that cannot join
+ * its ends or a transformation that does not fit the link, `409` a link to remove or correct that the database declares and a
+ * call that would leave the key with more than [maxPending] suggestions waiting (a call that does not add to what is waiting is
+ * never refused, even over the cap). A fact that [reach] may not change refuses the call too: a link's
+ * ([Reach.requireLinkChange]: `404` for a hidden end, as for a link that is not there, then `403`) before a database's link is a
+ * `409` and before the link's values are judged, an asset's ([Reach.requireChange]) after the `404`s of those facts and before
+ * their values are judged against the catalog. A fact that a person rejected before, with the same content, is not stored and
+ * comes back in [SuggestOutcome.refused] item by item, never as an error. Two facts about the same thing in one call count as
+ * one: the later wins, except for the same link to add or to correct, where the first does (`LinkService.create` inserts the
+ * first and skips the second, and `LinkService.updateMany` takes the first). Locks, in this order: the databases of every asset
+ * the call names (both ends of a link) `FOR SHARE`, the key's advisory lock, the key's pending rows of the facts in the call `FOR
+ * UPDATE` in id order (`.claude/docs/persistence.md`). A link row is never locked: a link to remove or to correct is read, its
+ * databases shared, and read again.
  */
 internal suspend fun storeSuggestions(
     clientId: UInt,
@@ -189,18 +193,24 @@ internal suspend fun storeSuggestions(
         requireNoInvisibleCharacters(suggested.link.note, "note")
         suggested.link.normalized()
     }.distinctBy { Triple(it.kind, it.sourceId, it.targetId) }
-    val removals = removableLinks(facts.filterIsInstance<SuggestedLinkRemoval>(), reach)
+    val corrections = facts.filterIsInstance<SuggestedLinkChange>().map { it.change }.distinctBy { it.linkId }
+    val removals = linksAskedFor(facts.filterIsInstance<SuggestedLinkRemoval>().map { it.linkId }, reach)
+    val corrected = linksAskedFor(corrections.map { it.linkId }, reach)
     val assetIds = LinkedHashSet<UInt>()
     metadata.mapTo(assetIds) { it.assetId }
     additions.forEach { assetIds += listOf(it.sourceId, it.targetId) }
-    removals.forEach { assetIds += listOf(it.sourceId, it.targetId) }
+    (removals + corrected).forEach { assetIds += listOf(it.sourceId, it.targetId) }
     shareDatabasesOf(assetIds)
     val refs = assetRefs(assetIds)
     val present = stillThere(removals)
+    // Taken before the corrected links are read: what they keep is dated with it (`correctionProposals`).
+    val readAt = System.currentTimeMillis()
+    val current = stillThere(corrected)
     // What a key may do to a link turns on both of its ends and its kind: judged again, from what was read under the lock, before
     // the links are judged as links (`linkProposals`).
-    reach.requireLinkChanges(additions + present.map { LinkRequest(it.kind, it.sourceId, it.targetId) }, refs)
-    val wanted = (metadata + linkProposals(additions, present, refs)).associateBy(Proposal::fact).values.toList()
+    reach.requireLinkChanges(additions + (present + current).map { LinkRequest(it.kind, it.sourceId, it.targetId) }, refs)
+    val links = linkProposals(additions, present, refs) + correctionProposals(corrections, current, refs, readAt)
+    val wanted = (metadata + links).associateBy(Proposal::fact).values.toList()
     val paths = activePaths(metadata.mapTo(LinkedHashSet()) { it.assetId }, refs)
     reach.requireChange(metadata.map { refs.getValue(it.assetId) })
     requireOwnable(wanted, refs)
@@ -418,6 +428,6 @@ private suspend fun write(clientId: UInt, suggestedBy: UInt, plan: Plan, paths: 
         this[Suggestions.linkId] = proposal.linkId
         this[Suggestions.baseHash] = baseHash
         this[Suggestions.status] = SuggestionStatus.PENDING
-        this[Suggestions.createdAt] = createdAt ?: now
+        this[Suggestions.createdAt] = createdAt ?: proposal.seenAt ?: now
     }
 }

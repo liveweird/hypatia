@@ -223,7 +223,7 @@ an owner (measured with 100,000 owned tables and 500,000 columns: under 0.1 s). 
 
 ## Suggestions
 
-An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets` (descriptions, origins, classifications and owners), `add_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both, with less for a `write` key (below, and `integration-api.md` "Suggesting and applying"). A suggestion
+An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets` (descriptions, origins, classifications and owners), `add_links`, `update_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both, with less for a `write` key (below, and `integration-api.md` "Suggesting and applying"). A suggestion
 (`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, an owner (of a database, schema or table), one
 classification added or removed, or one link added, removed or corrected (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
 filters, effective classifications, the query language, the graph, the lineage read, the paths read, the overview, duplicate candidates), so an unconfirmed fact never
@@ -417,15 +417,19 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
     **subject of a removal of that link** (`unlink:<link id>`: the subject names the link, the action says what happens to it), the
     link's `link_id`, `link_kind`, `target_id` and `target_path`, and no `base_hash`. So a key has ONE waiting row per link, a
     correction and its removal replace each other, and `factName` words it `change:<link id>`. No migration: the columns are those of
-    V11. No tool stores one yet; everything that reads or decides suggestions knows them. A reviewer is shown the link's note and
+    V11. `update_links` stores one (`SuggestedLinkChange`; `integration-api.md` "Suggesting and applying"): a field the call leaves
+    out is stored as the link has it, and the row is dated just before the link is read, so that an edit made meanwhile reads
+    `CHANGED_SINCE`. A correction that says what the link says is `unchanged`. A reviewer is shown the link's note and
     transformation as they are now (`current`).
   - **Validation as a direct write**, all or none, after the databases of EVERY asset the call names (both ends, also of a removal) are
     shared: `400` for what `linkProblem` says (same ends, other kinds, a table with a column, an end that is unknown or not active) and
-    for a transformation on anything but DERIVED_FROM; `404` for a link to remove that is not
-    there, `400` for one whose end is not active any more (it could not be approved), naming the end by its path and never by an id ("… is no longer in its database"), `409` for one the database declares. An edge that is there, whoever
+    for a transformation on anything but DERIVED_FROM; `404` for a link to remove or to correct that
+    is not there, `409` for one the database declares, then `400` for a transformation on a correction of a link that is not
+    DERIVED_FROM and for one whose end is not active any more (it could not be approved), naming the end by its path and never by an
+    id ("… is no longer in its database"). So no correction is ever stored that an approval could not write. An edge that is there, whoever
     entered it or whether the database declares it, is a fact the catalog already says: nothing is stored for it, as for a
-    classification (`unchanged`, or `withdrawn` when the key had it pending; the same as the key's own waiting row is `alreadyWaiting`). The same link twice in one call is one fact and the first wins; the call is not refused for it. A link row is read
-    and never locked by `suggest()`.
+    classification (`unchanged`, or `withdrawn` when the key had it pending; the same as the key's own waiting row is `alreadyWaiting`). The same link twice in one call, added or corrected, is one fact and the first wins; the call is not refused for it. A link
+    row is read and never locked by `suggest()`.
   - **Condition branches** (the one fragment): `ASSET_REMOVED` as above. `ALREADY_SO`: a link to add whose edge (kind, source, target) is
     there, whoever entered or declared it and whatever its note or transformation say (a suggestion to add never changes a link that
     exists, and it is what `add_links` does with an existing one); a link to remove whose id is gone (link ids

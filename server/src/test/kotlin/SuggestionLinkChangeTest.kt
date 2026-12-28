@@ -63,7 +63,7 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 /**
  * Suggested corrections of a link (`LINK` with the action `CHANGE`): what a reviewer is shown, the conditions such a row can be in,
  * what an approval (in bulk or alone) does to the link and to its history, and what everything else that reads or decides suggestions
- * makes of it. No tool stores one yet, so the rows are inserted by SQL ([correct]); they are decided through the routes.
+ * makes of it. The rows are inserted by SQL ([correct]), apart from the tool that stores them; they are decided through the routes.
  */
 class SuggestionLinkChangeTest {
     private class Shop(val admin: HttpClient, val database: DatabaseResponse) {

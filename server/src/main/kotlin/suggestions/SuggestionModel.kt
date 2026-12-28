@@ -3,6 +3,7 @@ package ch.nokillswit.suggestions
 import ch.nokillswit.catalog.AssetRef
 import ch.nokillswit.catalog.ClassificationRef
 import ch.nokillswit.catalog.DataOrigin
+import ch.nokillswit.catalog.LinkChange
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkTransformation
@@ -69,6 +70,12 @@ data class SuggestedLink(val link: LinkRequest) : SuggestedFact
 
 /** A link people or agents entered, to be removed; one a database declares cannot be (`409`), one that is not there is a `404`. */
 data class SuggestedLinkRemoval(val linkId: UInt) : SuggestedFact
+
+/**
+ * A correction of a link people or agents entered, of its note and transformation; the row holds what the link would say afterwards.
+ * One a database declares cannot be corrected (`409`), one that is not there is a `404`.
+ */
+data class SuggestedLinkChange(val change: LinkChange) : SuggestedFact
 
 /**
  * What one call did, in facts: [suggested] stored (a correction counts, and replaces the key's row), [unchanged] needed nothing

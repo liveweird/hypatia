@@ -51,7 +51,7 @@ internal suspend fun SuggestingKey.suggest(vararg facts: SuggestedFact) =
     TestSuggestions.service.suggest(clientId, serviceUserId, facts.toList(), Reach.EVERYTHING)
 
 /**
- * A correction of [link] as the key has it waiting: no tool stores one yet, so it is inserted by SQL with what such a row carries (a
+ * A correction of [link] as the key has it waiting, inserted by SQL apart from `update_links`, with what such a row carries (a
  * LINK with the action CHANGE, the subject of a removal of the link, and the note and transformation the link would have). Returns its
  * id. Call [settle] first when the link was just written: what touched it at or after the row was made counts as changed since.
  */
