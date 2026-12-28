@@ -61,14 +61,15 @@ private class Edit(val text: String?, val origin: DataOrigin?, val transformatio
 private fun SuggestionSkipReason.conflict() = TypedConflictException(message, problemType)
 
 /**
- * What a request says that no row is needed to judge: `400` for `force` without `revision`, for `linkSeen` without `force`, and for
- * a text that is blank, has a control character or an emoji cut in two (the limit is the description's here; the row's kind may make
- * it shorter, [requireEdit]).
+ * What a request says that no row is needed to judge: `400` for `force` without `revision`, for `linkSeen` without `force` or with
+ * a text longer than a note can be, and for a text that is blank, has a control character or an emoji cut in two (the limit is the
+ * description's here; the row's kind may make it shorter, [requireEdit]).
  * Returns the text as it would be typed by hand.
  */
 private fun requireFace(request: SuggestionApproveOneRequest): String? {
     if (request.force && request.revision == null) throw BadRequestException("revision is required with force")
     if (request.linkSeen != null && !request.force) throw BadRequestException("linkSeen is only sent with force")
+    if ((request.linkSeen?.text?.length ?: 0) > MAX_NOTE_LENGTH) throw BadRequestException("linkSeen.text is longer than a note can be")
     return request.text?.let { optionalText(it, "text", MAX_DESCRIPTION_LENGTH) ?: throw BadRequestException("text must not be blank") }
 }
 

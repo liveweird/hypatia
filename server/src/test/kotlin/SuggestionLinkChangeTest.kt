@@ -13,6 +13,7 @@ import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkResponse
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.LinkUpdateRequest
+import ch.nokillswit.catalog.MAX_NOTE_LENGTH
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.changeEditableLink
 import ch.nokillswit.infra.db.EventLog
@@ -647,6 +648,8 @@ class SuggestionLinkChangeTest {
                     }
                     response.assertRefused(HttpStatusCode.BadRequest)
                 }
+                val tooLong = SuggestionLinkSeen("x".repeat(MAX_NOTE_LENGTH + 1), LinkTransformation.COPY)
+                person.client.approveOne(correction, forced.copy(linkSeen = tooLong)).assertRefused(HttpStatusCode.BadRequest)
                 // Without `force` it is wrong on its face: the row is not looked for.
                 person.client.approveOne(2_000_000_000u, forced.copy(force = false)).assertRefused(HttpStatusCode.BadRequest)
 

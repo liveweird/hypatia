@@ -113,8 +113,8 @@ above); a new key reaches everything unless the request says otherwise.
   makes no seen column linked.
 - `describe_query_language` and `describe_lineage_method` say nothing of any database: each is one text for every key.
 - **The key's own suggestions** (`list_suggestions`; `suggestions`, `suggestionsTruncated` and `suggestionsOfOthers` of `get_asset`;
-  `withdraw_suggestions`): a suggestion exists for a key only when the key sees every asset it names, its asset and, for a link to add
-  or to remove, the other end too. Any other is in no item, `total` or count, in any status, the count of other keys' included, and
+  `withdraw_suggestions`): a suggestion exists for a key only when the key sees every asset it names, its asset and, for a link to add,
+  to correct or to remove, the other end too. Any other is in no item, `total` or count, in any status, the count of other keys' included, and
   `withdraw_suggestions` lists its id in `notWaiting` as it lists one that was never there, leaving it waiting (what the key may change
   plays no part). People see and decide it as ever, and nothing is deleted or closed because a reach changed, so it is back when the
   key sees the database again. A decided link into a database that has left the catalog is gone too for a key with a chosen list,

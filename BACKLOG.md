@@ -43,12 +43,17 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **A path alone in the picture**: "Show in the picture" opens the tables of the path one by one, and not every table within its steps.
 - [new] **The notes of a path on a table with more than 1,000 links**: one may be missing there, and the screen says so. It needs a read of its own.
 - [new] **One picker for the link form and the Toadie dialog**: both carry a copy of what `SearchPicker` does.
-- [next] **Lineage that an application makes.** A database only declares that of its views. An agent reads the application's code and suggests
-  the rest over MCP, starting with Lettuce.
 - [new] **Saved filters with a name**, like Toadie's lenses. Saved queries cover part of it.
 - [new] **Positions on the graph** that a person arranged and that stay.
 - [new] **One list of invisible characters** for the server and the web. It needs a decision on which of them a text may keep, because some
   languages need two of them.
+  Variation selectors (U+FE00 to U+FE0F, U+E0100 to U+E01EF and a few Mongolian ones) belong in that decision: they are neither
+  refused nor marked, so an agent can hide text in a note or send a rejected note again that looks the same; but U+FE0F is part of
+  ordinary emoji.
+- [new] **What a changed link said before, in the history.** It says "Link changed" but not from what to what, so a note that was replaced
+  is nowhere to be read.
+- [new] **Removing a link over a warning** (`force`) checks only that its source has not changed, so a note somebody wrote on the link after
+  the page was read goes unseen. A correction already sends the link as it was seen (`linkSeen`); a removal could do the same.
 
 ## Operations
 
@@ -59,6 +64,8 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Pin the memory of four lineage reads at the cap** in the heap tests: the figures behind the limit come from a temporary test.
 - [blocked] **OpenTelemetry 1.69 with its Ktor instrumentation.** Waits for opentelemetry-java-instrumentation 2.35.0 on Maven Central; then bump the
   SDK, `opentelemetry-ktor` and semconv together and regenerate the locks and checksums. The SDK alone breaks startup (Dependabot #7, closed; #16, open).
+- [new] **A fair share of the agents' requests.** All keys together have four at once, so one busy key can keep the others waiting without
+  passing its own limit. And only `run_query` and `list_links` stop their work in the database when the answer is given up after 5 s.
 - [new] **Remove deleted databases for good** after a time. Their rows stay, and a catalog that lost many large ones gets slower.
 - [new] **Mail settings from the ConfigMap** in Kubernetes. An unset key would fall back to a transport that production refuses, so it
   needs a decision on the default.

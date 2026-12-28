@@ -4552,7 +4552,7 @@ components:
       required: [text, transformation]
       description: The note and the transformation of a link as a person saw them (`current` of the suggestion), null for none.
       properties:
-        text: { type: string, nullable: true, description: 'The link''s note, exactly as it was read.' }
+        text: { type: string, nullable: true, maxLength: 2000, description: 'The link''s note, exactly as it was read.' }
         transformation: { $ref: '#/components/schemas/LinkTransformationOrNull' }
     SuggestionSkipReason:
       type: string
