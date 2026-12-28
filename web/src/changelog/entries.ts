@@ -17,6 +17,32 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.26.1",
+    date: "2026-12-28",
+    en: `- **The history shows what a link said before.** When somebody changes the note of a link or the answer to "What happens to the data", the history now shows the old and the new text. Until now it only said that the link had changed. Changes made before this update still read as they did.
+- **A removal deletes only what you have seen.** When you approve the removal of a link although there is a warning, the dialog now shows the note that would be deleted with it. If somebody changes the link meanwhile, Hypatia removes nothing and shows you the link as it is now.
+- **A clear answer when a database is busy.** While a database was being imported, saving a change to it could take half a minute and end in a general error. Now Hypatia waits about 5 seconds, names the database and asks you to try again. What you typed stays where it is. The same goes for links, for decisions about suggestions and for changing or deleting a database.
+
+**Good to know**
+- The old text of a note now stays in the history, where everybody who is signed in can read it. Do not write passwords or data from your databases in a note.
+- Agents are told that the database is busy too, so they can try again.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Historia pokazuje, co wcześniej zawierało powiązanie.** Gdy ktoś zmieni notatkę powiązania lub odpowiedź na pytanie „Co dzieje się z danymi”, historia pokazuje teraz starą i nową treść. Dotąd informowała tylko, że powiązanie się zmieniło. Zmiany sprzed tej aktualizacji wyglądają jak dawniej.
+- **Usuwasz tylko to, co widzisz.** Gdy mimo ostrzeżenia zatwierdzasz usunięcie powiązania, okno pokazuje teraz notatkę, która zniknie razem z nim. Jeśli ktoś w tym czasie zmieni powiązanie, Hypatia niczego nie usunie i pokaże powiązanie w obecnej postaci.
+- **Jasna odpowiedź, gdy baza jest zajęta.** Podczas importu bazy zapisanie zmiany, która jej dotyczy, mogło trwać pół minuty i skończyć się ogólnym błędem. Teraz Hypatia czeka około 5 sekund, podaje nazwę bazy i prosi o ponowienie próby. Wpisana treść zostaje na miejscu. Tak samo jest z powiązaniami, decyzjami o propozycjach oraz zmianą i usuwaniem bazy.
+
+**Warto wiedzieć**
+- Stara treść notatki zostaje teraz w historii, gdzie może ją przeczytać każda zalogowana osoba. Nie wpisuj do notatek haseł ani danych ze swoich baz.
+- Agenci też dostają informację, że baza jest zajęta, więc mogą spróbować ponownie.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.26.0",
     date: "2026-12-28",
     en: `- **An agent can record where an application's data comes from.** A database only knows the origin of the data in its views. What an application copies or calculates is written in its code. Ask your agent to read that code and to record in Hypatia which columns its data comes from. Hypatia itself gives the agent the method: what counts, how to write the note, and what to leave to people.
