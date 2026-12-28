@@ -240,9 +240,10 @@ retry: unconfirmed is not failed. Both answers carry `mode`.
     what the link said then: once the link says something else, also by an edit that was not yet committed at that reading, the
     row reads `CHANGED_SINCE`. It replaces the key's waiting correction or removal of the
     link, a removal replaces it, and one that says what the link says takes the waiting one back. A correction that replaces a
-    waiting one keeps what that one remembers, so after somebody edited the link it reads `CHANGED_SINCE` at once: the tool tells the agent to read the link
-    again, withdraw the waiting one and send the correction again. A person's rejection covers the same transformation with a note
-    that looks the same.
+    waiting one keeps what that one remembers, so after somebody edited the link it reads `CHANGED_SINCE` at once, and stays so if
+    the link is changed back. A removal that replaces a waiting correction keeps its date and reads the same after an edit. In both
+    cases the tool tells the agent to withdraw the waiting one and send again. A person's rejection covers the same transformation
+    with a note that looks the same.
 - **`withdraw_suggestions(ids)`** (`ids`: 1 to 100 suggestion ids) answers `{withdrawn, notWaiting, pending, limit, message}`, with no
   `mode`: `withdrawn` counts the rows deleted, `notWaiting` lists, once each and in the order sent, the ids left as they were (not a waiting
   suggestion of this key; which way is not said), `pending` is what the key has waiting afterwards. A `trusted` key makes no suggestions, so

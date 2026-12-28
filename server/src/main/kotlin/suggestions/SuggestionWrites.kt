@@ -37,10 +37,9 @@ import kotlinx.serialization.json.put
  * changes: a correction deletes the key's pending row and inserts a new one with a new id, so approving id N always approves what
  * the reviewer saw for id N. The new row INHERITS the base hash and the creation time of the row it replaces (what it would replace,
  * and when the fact was first suggested): a reworded rerun must not renew the protection against what somebody changed since. Only
- * a withdrawal and a new suggestion start again, and so does a suggestion about a link that replaces one with another action (a
- * correction after a removal, or the reverse): it takes the base of its own reading. What an agent wrote is judged like what a
- * person types, and in addition refused when it hides characters (`requireNoInvisibleCharacters`). Nothing here puts the text of a
- * suggestion in a message.
+ * a withdrawal and a new suggestion start again. A row about a link differs in its base, not in its time ([baseHashOf]). What an
+ * agent wrote is judged like what a person types, and in addition refused when it hides characters
+ * (`requireNoInvisibleCharacters`). Nothing here puts the text of a suggestion in a message.
  */
 
 private const val SUBJECT_DESCRIPTION = "description"
@@ -368,7 +367,7 @@ private suspend fun readConfirmed(assetIds: Set<UInt>): Map<UInt, Confirmed> {
  * person rejected before (by any key) is refused with the newest reason, and the key's pending row, if any, stays as it is; the same
  * as the key's pending row is left alone, with its old base (a repeat never renews it: a blind rerun must not hide that the field
  * changed since); anything else replaces that row, with ITS base and creation time (a reworded rerun is no fresh look at the field
- * either; a suggestion about a link takes a base over only from one with the same action), or is new.
+ * either; which base a row about a link gets is [baseHashOf]), or is new.
  */
 private fun plan(
     wanted: List<Proposal>,
@@ -397,15 +396,31 @@ private fun plan(
             waiting != null && waiting.sameAs(proposal) -> alreadyWaiting++
             else -> {
                 waiting?.let { deletes += it.id }
-                // A correction keeps what the row it replaces remembers: what it would replace, and when it was first suggested.
-                // A link's base is taken over only by the same action: a removal and a correction each answer to their own reading.
-                val remembered = waiting != null && (proposal.kind != SuggestionKind.LINK || waiting.action == proposal.action)
-                val base = if (remembered) waiting?.baseHash else proposal.linkBase ?: present.hashes[proposal.kind]
-                inserts += Insert(proposal, base, waiting?.createdAt)
+                // A correction keeps when the row it replaces was first suggested, and what that one remembers ([baseHashOf]).
+                inserts += Insert(proposal, baseHashOf(proposal, waiting, present), waiting?.createdAt)
             }
         }
     }
     return Plan(inserts, deletes, unchanged, alreadyWaiting, withdrawn, refused)
+}
+
+/**
+ * What the row of [proposal] remembers, when it replaces [waiting] or is new. A text's and an owner's base is the replaced row's: the
+ * row holds nothing of a later reading. A row about a link does (a correction keeps fields of the link as just read), so:
+ *
+ * - replacing a row with another action (a removal and a correction of one link), it has the base of its own reading. It keeps the
+ *   date all the same, from which a removal is judged by the history too: a removal that replaces a correction reads
+ *   `CHANGED_SINCE` at once after a hand edit, which fails closed;
+ * - replacing one with the same action, it keeps that base while the link still says what it stands for, and otherwise gets none:
+ *   the old base does not vouch for fields of the newer reading (the link changed back would make the row `OK`, holding what nobody
+ *   suggested), and the newer one would renew the protection. A correction without a base reads `CHANGED_SINCE` until it is
+ *   withdrawn.
+ */
+private fun baseHashOf(proposal: Proposal, waiting: PendingRow?, confirmed: Confirmed): String? = when {
+    waiting == null -> proposal.linkBase ?: confirmed.hashes[proposal.kind]
+    proposal.kind != SuggestionKind.LINK -> waiting.baseHash
+    waiting.action != proposal.action -> proposal.linkBase
+    else -> waiting.baseHash.takeIf { it == proposal.linkBase }
 }
 
 private suspend fun write(clientId: UInt, suggestedBy: UInt, plan: Plan, paths: Map<UInt, String>) {

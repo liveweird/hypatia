@@ -273,7 +273,8 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   the reviewer saw for id N) that **inherits the base hash AND `created_at` of the row it replaces**: a reworded nightly rerun after a
   person edited the field must not renew the "changed since" protection, so it stays `CHANGED_SINCE`. `createdAt` therefore means
   "first suggested" (list sort, the windows of `CLASSIFICATION_TOUCHED` and the link checks all start there: a touch between the first
-  suggestion and its correction still counts). Only a **withdrawal** (the catalog now says the same, or the opposite of a classification)
+  suggestion and its correction still counts). The base of a row about a link follows its own rule (`baseHashOf`; "A correction"
+  below), its `created_at` does not. Otherwise only a **withdrawal** (the catalog now says the same, or the opposite of a classification)
   and then suggesting again start afresh, with a new base and a new `created_at`. A fact the catalog already says is not stored and takes the key's pending row back, so
   the opposite of a pending classification suggestion withdraws it. Another key may have the same fact pending beside it.
 - **A key takes back its own waiting suggestions** (MCP `withdraw_suggestions`, `SuggestionTakeBack.kt`, up to 100 ids): its own is the
@@ -421,7 +422,10 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
     V11. `update_links` stores one (`SuggestedLinkChange`; `integration-api.md` "Suggesting and applying"): a field the call leaves
     out is stored as the link has it. The row's `base_hash` belongs to that same reading, so that any other edit, one not yet
     committed at the reading too, makes it read `CHANGED_SINCE`. One that replaces the key's waiting correction keeps that row's
-    base, as a text does; one that replaces a waiting removal takes its own. A correction that says what the link says is `unchanged`. A reviewer is shown the link's note and
+    base while the link still says what it stands for, and gets none when it says something else: the fields it keeps are of the
+    newer reading, so it stays `CHANGED_SINCE`, also once the link is changed back, until it is withdrawn. A correction and a
+    removal that replace each other take the base of their own reading and keep the date, so a removal that replaces a correction
+    reads `CHANGED_SINCE` at once after a hand edit (fails closed). A correction that says what the link says is `unchanged`. A reviewer is shown the link's note and
     transformation as they are now (`current`).
   - **Forcing a correction** says what was seen. An edit of a link moves no revision and `LINK_CHANGED` carries no note, so words
     replaced unseen would be in no history. A forced approval therefore carries `linkSeen` (`{text, transformation}`, the two of

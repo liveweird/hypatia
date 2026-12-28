@@ -383,7 +383,9 @@ private fun Server.addRemoveLink(context: McpToolContext, catalog: KeyCatalog) =
     description = "Remove a link a person or an agent added. Links the database declares itself cannot be removed. To change only " +
         "its note or transformation, use update_links. $SUGGESTING_HELP " +
         "The answer then has mode \"suggested\" and the counts annotate_assets gives, and the link stays until a person approves; " +
-        "a removal replaces your waiting correction of the same link. " +
+        "a removal replaces your waiting correction of the same link and keeps its date: when the link was changed after that one " +
+        "was made, the removal reads CHANGED_SINCE in list_suggestions, so withdraw the correction first (withdraw_suggestions) " +
+        "and then remove the link. " +
         "$REFUSED_HELP With a trusted key the link is removed at once: mode \"applied\" and removed true. A key may be allowed to " +
         "change only some of the databases it sees: a link that starts outside them (for DUPLICATES: with neither end in them) " +
         "is then FORBIDDEN.",

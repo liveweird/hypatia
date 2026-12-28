@@ -701,6 +701,54 @@ class McpLinkCorrectionTest {
         }
 
     @Test
+    fun `a replacement made while the link said something else stays changed since, also once the link is changed back`() =
+        testApplication {
+            val shop = shop()
+            val link = shop.link()
+            val other = shop.link("order_totals.customer_id", "orders.customer_id")
+            writer { agent ->
+                suspend fun row(of: LinkResponse) = shop.rows(agent).single { it.linkId == of.id }
+                // The replacement keeps the transformation of the one and the note of the other from a newer reading.
+                agent.update(change(link, "note" to "Better"), change(other, "transformation" to "AGGREGATED")).assertOk()
+                shop.edit(link, OLD, LinkTransformation.AGGREGATED)
+                shop.edit(other, "By a person")
+                agent.update(change(link, "note" to "Better still"), change(other, "transformation" to "TRANSFORMED")).assertOk()
+                shop.edit(link, OLD, LinkTransformation.COPY)
+                shop.edit(other, OLD)
+
+                for (of in listOf(link, other)) {
+                    assertEquals(SuggestionCondition.CHANGED_SINCE, row(of).condition)
+                    assertEquals(0, shop.approve(row(of).id).decided)
+                    assertEquals(OLD to LinkTransformation.COPY, shop.now(of).let { it.note to it.transformation })
+                }
+
+                // Taken back and sent again, it is a judgement of the link as it is.
+                agent.withdraw(row(link).id).assertOk()
+                agent.update(change(link, "note" to "Better still")).assertOk()
+                assertEquals(SuggestionCondition.OK, row(link).condition)
+                assertEquals(LinkTransformation.COPY, row(link).transformation)
+            }
+        }
+
+    @Test
+    fun `a removal stored without a hash is judged by the history alone`() = testApplication {
+        val shop = shop()
+        val link = shop.link()
+        writer { agent ->
+            agent.remove(link).assertOk()
+            // As 0.25.2 stored it.
+            executeSql("UPDATE suggestions SET base_hash = NULL WHERE client_id = ${agent.clientId}")
+            executeSql("UPDATE asset_links SET note = 'Changed past the history' WHERE id = ${link.id}")
+            assertEquals(SuggestionCondition.OK, shop.rows(agent).single().condition)
+
+            settle()
+            shop.edit(link, "Edited by hand")
+
+            assertEquals(SuggestionCondition.CHANGED_SINCE, shop.rows(agent).single().condition)
+        }
+    }
+
+    @Test
     fun `an approval of the key's waiting correction and the call that replaces it wait for each other in either order`() =
         testApplication {
             val shop = shop()

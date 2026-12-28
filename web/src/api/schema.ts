@@ -3371,7 +3371,8 @@ export interface components {
          *     owner, the asset's own owner is not the one it had when the suggestion was made (the same owner under another key or name is
          *     the same owner; having had none is told from no record, which counts as changed); for a
          *     correction of a link, the link says another note or transformation than when the correction was made (one changed and
-         *     changed back is as it was, as for a text); for a link to add or to remove, the history of its source shows that somebody
+         *     changed back is as it was, as for a text; a correction that replaced the key's waiting one while the link said something
+         *     else stays changed); for a link to add or to remove, the history of its source shows that somebody
          *     added, changed or removed this very edge since (a link added and taken back again, or one to remove that was changed),
          *     or, for a removal, the link says another note or transformation than when the removal was made, or the database declared
          *     the same edge since.
@@ -3586,7 +3587,8 @@ export interface components {
          * @description Why a suggestion of a decision was left as it was (pending ones stay pending). `NOT_PENDING`: it is not waiting
          *     (decided, taken back, replaced or closed, its asset left the catalog with its database, or there is no such
          *     suggestion). The others are the `condition` of an approval that did not apply it: `CHANGED_SINCE` (the text or
-         *     origin it would replace is no longer what it was, or the classification was given or taken since), `REJECTED_BEFORE`
+         *     origin it would replace is no longer what it was, the asset's own owner is not the one it had, the classification was
+         *     given or taken since, or the link was changed since, as `SuggestionCondition` says), `REJECTED_BEFORE`
          *     (a person rejected the same content, by any key, and has not approved it since), `RIVAL` (another
          *     pending suggestion says something else about the same fact),
          *     `ASSET_REMOVED` (the asset is no longer in its database), `CLASSIFICATION_GONE` (the classification was deleted),
