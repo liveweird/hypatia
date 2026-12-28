@@ -166,6 +166,15 @@ private const val HAS_RIVAL = """(EXISTS (SELECT 1 FROM suggestions r
           AND (r.action = 'ADD' OR EXISTS (SELECT 1 FROM asset_links rl WHERE rl.id = r.link_id)))))"""
 
 /**
+ * The link [link] is one the correction `sg` can be applied to: the link it names is there, a person's or an agent's and not a
+ * database's, with the kind and the ends the row says, and of a kind that takes the transformation the row carries. The app writes
+ * no correction of any other; a row that says otherwise is `LINK_GONE`, which a bulk approval skips, and has no current value.
+ */
+private fun correctable(link: String): String =
+    "$link.id = sg.link_id AND $link.provenance <> 'DATABASE' AND $link.kind = sg.link_kind AND $link.source_id = sg.asset_id " +
+        "AND $link.target_id = sg.target_id AND (sg.transformation IS NULL OR $link.kind = 'DERIVED_FROM')"
+
+/**
  * THE definition of a pending suggestion's [SuggestionCondition], as a SQL expression over the joins of [SUGGESTION_JOINS]: the
  * first that holds wins. The list filters and shows with it, and a decision judges with the same text, so a suggestion shown as
  * ready is the one a decision finds ready. A decision evaluates it in its own transaction in a SEPARATE statement AFTER it took its
@@ -179,7 +188,7 @@ internal val SUGGESTION_CONDITION = """CASE
     WHEN sg.kind = 'CLASSIFICATION' AND c.marked_as_deleted THEN 'CLASSIFICATION_GONE'
     WHEN sg.kind = 'OWNER' AND sg.owner_id IS NOT NULL AND COALESCE(so.marked_as_deleted, TRUE) THEN 'OWNER_GONE'
     WHEN sg.kind = 'LINK' AND sg.action = 'CHANGE'
-        AND NOT EXISTS (SELECT 1 FROM asset_links gl WHERE gl.id = sg.link_id) THEN 'LINK_GONE'
+        AND NOT EXISTS (SELECT 1 FROM asset_links gl WHERE ${correctable("gl")}) THEN 'LINK_GONE'
     WHEN ($SAYS_ALREADY) THEN 'ALREADY_SO'
     WHEN ($CHANGED) THEN 'CHANGED_SINCE'
     WHEN ($REJECTED_BEFORE) THEN 'REJECTED_BEFORE'
@@ -283,7 +292,7 @@ private suspend fun listed(ids: List<UInt>): List<ListedSuggestion> {
                   eb.decided_at AS earlier_at, eb.reason AS earlier_reason, eu.name AS earlier_by_name
              FROM assets a $SUGGESTION_JOINS
              LEFT JOIN owners co ON co.id = CASE WHEN sg.kind = 'OWNER' THEN a.owner_id END
-             LEFT JOIN asset_links cl ON sg.kind = 'LINK' AND sg.action = 'CHANGE' AND cl.id = sg.link_id
+             LEFT JOIN asset_links cl ON sg.kind = 'LINK' AND sg.action = 'CHANGE' AND ${correctable("cl")}
              JOIN integration_clients ic ON ic.id = sg.client_id
              LEFT JOIN users du ON du.id = sg.decided_by
              LEFT JOIN LATERAL (SELECT rj.decided_at, rj.reason, rj.decided_by FROM suggestions rj

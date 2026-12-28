@@ -1,7 +1,7 @@
 package ch.nokillswit
 
-import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.catalog.AssetEventType
+import ch.nokillswit.catalog.AssetEvents
 import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.LineageExemptionRequest
@@ -14,6 +14,8 @@ import ch.nokillswit.catalog.LinkResponse
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.LinkUpdateRequest
 import ch.nokillswit.catalog.Reach
+import ch.nokillswit.catalog.changeEditableLink
+import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.id
@@ -24,6 +26,7 @@ import ch.nokillswit.infra.paging.SortField
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.integration.KeyAccess
 import ch.nokillswit.plugins.ProblemDetail
+import ch.nokillswit.suggestions.SuggestedDescription
 import ch.nokillswit.suggestions.SuggestedLink
 import ch.nokillswit.suggestions.SuggestedLinkRemoval
 import ch.nokillswit.suggestions.SuggestionAction
@@ -34,6 +37,7 @@ import ch.nokillswit.suggestions.SuggestionCurrent
 import ch.nokillswit.suggestions.SuggestionDecisionResponse
 import ch.nokillswit.suggestions.SuggestionFilter
 import ch.nokillswit.suggestions.SuggestionKind
+import ch.nokillswit.suggestions.SuggestionLinkSeen
 import ch.nokillswit.suggestions.SuggestionMailStore
 import ch.nokillswit.suggestions.SuggestionPage
 import ch.nokillswit.suggestions.SuggestionRejectRequest
@@ -45,19 +49,25 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /**
@@ -151,6 +161,13 @@ class SuggestionLinkChangeTest {
         val response = putJson("/api/v1/links/${link.id}", LinkUpdateRequest(transformation, note))
         assertEquals(HttpStatusCode.NoContent, response.status, response.bodyAsText())
     }
+
+    /** A forced approval as a page that shows the link as [seen] sends it. */
+    private suspend fun HttpClient.forced(seen: LinkResponse, note: String? = seen.note) = SuggestionApproveOneRequest(
+        force = true,
+        revision = revision(seen.source.id),
+        linkSeen = SuggestionLinkSeen(note, seen.transformation),
+    )
 
     private fun skipped(vararg skips: Pair<UInt, SuggestionSkipReason>) = skips.map { SuggestionSkip(it.first, it.second) }
 
@@ -265,7 +282,7 @@ class SuggestionLinkChangeTest {
                         person.client.approved(id, backAgain),
                     )
                     person.client.approveOne(id).assertRefused(HttpStatusCode.Conflict, "changed-since")
-                    val forced = SuggestionApproveOneRequest(force = true, revision = shop.admin.revision(link.source.id))
+                    val forced = shop.admin.forced(shop.admin.now(link))
                     assertEquals(HttpStatusCode.NoContent, person.client.approveOne(id, forced).status)
                     assertEquals("The agent's", shop.admin.now(link).note)
 
@@ -297,10 +314,11 @@ class SuggestionLinkChangeTest {
                 )
                 val revision = shop.admin.revision(link.source.id)
                 person.client.approveOne(id).assertRefused(HttpStatusCode.Conflict, "link-gone")
-                person.client.approveOne(id, SuggestionApproveOneRequest(force = true, revision = revision))
+                val nothing = SuggestionLinkSeen(null, null)
+                person.client.approveOne(id, SuggestionApproveOneRequest(force = true, revision = revision, linkSeen = nothing))
                     .assertRefused(HttpStatusCode.Conflict, "link-gone")
                 // What `force` cannot pass is said before a revision that is not the asset's any more.
-                person.client.approveOne(id, SuggestionApproveOneRequest(force = true, revision = revision + 1))
+                person.client.approveOne(id, SuggestionApproveOneRequest(force = true, revision = revision + 1, linkSeen = nothing))
                     .assertRefused(HttpStatusCode.Conflict, "link-gone")
                 person.client.approveOne(id, SuggestionApproveOneRequest(transformation = LinkTransformation.AGGREGATED))
                     .assertRefused(HttpStatusCode.Conflict, "link-gone")
@@ -470,23 +488,47 @@ class SuggestionLinkChangeTest {
     }
 
     @Test
-    fun `an edge the database declares cannot be corrected`() = testApplication {
+    fun `a correction the app does not write is LINK_GONE, which a bulk approval skips and nothing applies`() = testApplication {
         shop { shop ->
             withSuggestingKey { key ->
                 val source = shop.id("orders.customer_id")
                 val declared = shop.admin.linksFrom(source).single { it.provenance == LinkProvenance.DATABASE }
-                settle()
-                val id = key.correct(declared, "Not the database's words")
+                val withoutId = shop.link("orders.total", "order_totals.total")
+                val otherId = shop.link("orders.id", "customers.id")
+                val otherKind = shop.link("order_totals.customer_id", "customers.id")
+                val sameEnds = shop.link("order_totals.customer_id", "customers.id", LinkKind.REFERENCES)
+                val reference = shop.link("customers.email", "customers.name", LinkKind.REFERENCES)
+                val sound = shop.link("orders.customer_id", "order_totals.customer_id")
+                val rows = listOf(
+                    key.correct(declared, "Not the database's words"),
+                    key.correct(withoutId, "No link named", LinkTransformation.COPY),
+                    key.correct(otherId, "Another link named", LinkTransformation.COPY),
+                    key.correct(otherKind, "A link of another kind named", LinkTransformation.COPY),
+                    key.correct(reference, "A transformation on a reference", LinkTransformation.COPY),
+                )
+                val (nulled, moved, mistaken) = rows.drop(1)
+                executeSql("UPDATE suggestions SET link_id = NULL WHERE id = $nulled")
+                executeSql("UPDATE suggestions SET link_id = ${withoutId.id} WHERE id = $moved")
+                executeSql("UPDATE suggestions SET link_id = ${sameEnds.id} WHERE id = $mistaken")
+                val good = key.correct(sound, "A sound one", LinkTransformation.COPY)
                 val person = reviewer()
-                val events = shop.admin.eventCount(source)
+                val before = listOf(declared, withoutId, otherId, otherKind, sameEnds, reference)
+                val links = before.map { link -> shop.admin.linksFrom(link.source.id).single { it.id == link.id } }
 
-                person.client.approveOne(id).assertRefused(HttpStatusCode.Conflict)
-                // No tool stores such a row, so the bulk route declares no `409`: the service is asked, and refuses the whole batch.
-                assertFailsWith<ConflictException> { TestSuggestions.service.approve(listOf(id), person.id) }
+                for (id in rows) {
+                    val item = shop.row(id)
+                    assertEquals(SuggestionCondition.LINK_GONE, item.condition, item.text)
+                    assertEquals(SuggestionCurrent(null, null, null, null), item.current, item.text)
+                    person.client.approveOne(id).assertRefused(HttpStatusCode.Conflict, "link-gone")
+                }
+                assertEquals(
+                    SuggestionDecisionResponse(1, 2, skipped(*rows.map { it to SuggestionSkipReason.LINK_GONE }.toTypedArray())),
+                    person.client.approved(*(rows + good).toUIntArray()),
+                )
 
-                assertEquals(declared, shop.admin.linksFrom(source).single { it.id == declared.id })
-                assertEquals(events, shop.admin.eventCount(source))
-                assertEquals("PENDING", status(id))
+                assertEquals("A sound one", shop.admin.now(sound).note)
+                assertEquals(links, before.map { link -> shop.admin.linksFrom(link.source.id).single { it.id == link.id } })
+                assertEquals(List(rows.size) { "PENDING" }, rows.map { status(it) })
             }
         }
     }
@@ -527,6 +569,227 @@ class SuggestionLinkChangeTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `a forced correction overwrites only the link the person saw`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { first ->
+                withSuggestingKey { second ->
+                    val link = shop.link("orders.total", "order_totals.total")
+                    val mine = first.correct(link, "Mine", LinkTransformation.COPY)
+                    val theirs = second.correct(link, "Theirs", LinkTransformation.COPY)
+                    val one = reviewer()
+                    val two = reviewer()
+                    // Both reviewers look now.
+                    val seen = shop.row(theirs)
+                    assertEquals(SuggestionCondition.RIVAL, seen.condition)
+                    val stale = shop.admin.forced(link)
+
+                    assertEquals(HttpStatusCode.NoContent, one.client.approveOne(mine, stale).status)
+                    val events = shop.admin.eventCount(link.source.id)
+
+                    // The edit moved no revision, so the revision the second saw is still the asset's.
+                    assertEquals(stale.revision, shop.admin.revision(link.source.id))
+                    two.client.approveOne(theirs, stale).assertRefused(HttpStatusCode.Conflict, "revision-changed")
+                    assertEquals("Mine", shop.admin.now(link).note)
+                    assertEquals("PENDING", status(theirs))
+                    assertEquals(events, shop.admin.eventCount(link.source.id))
+
+                    // A hand edit between the read and the click, of the note and of the transformation alone.
+                    for ((note, transformation) in listOf(
+                        "By hand" to LinkTransformation.COPY,
+                        "By hand" to LinkTransformation.AGGREGATED,
+                    )) {
+                        val read = shop.admin.forced(shop.admin.now(link))
+                        shop.admin.editLink(link, note, transformation)
+                        two.client.approveOne(theirs, read).assertRefused(HttpStatusCode.Conflict, "revision-changed")
+                        assertEquals(note to transformation, shop.admin.now(link).let { it.note to it.transformation })
+                    }
+
+                    // Compared exactly: nothing is trimmed, and none is not an empty text.
+                    val now = shop.admin.now(link)
+                    for (near in listOf("By hand ", "by hand", "", null)) {
+                        two.client.approveOne(theirs, shop.admin.forced(now, near))
+                            .assertRefused(HttpStatusCode.Conflict, "revision-changed")
+                    }
+                    assertEquals(HttpStatusCode.NoContent, two.client.approveOne(theirs, shop.admin.forced(now)).status)
+                    assertEquals("Theirs", shop.admin.now(link).note)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `linkSeen is required of a forced correction and refused on everything else`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { key ->
+                val link = shop.link("orders.total", "order_totals.total")
+                val removed = shop.link("orders.id", "customers.id")
+                val column = shop.asset("customers.email")
+                val correction = key.correct(link, "New words", LinkTransformation.COPY)
+                key.suggest(SuggestedDescription(column.id, "Words"), SuggestedLinkRemoval(removed.id))
+                val (description, removal) = key.ids().takeLast(2)
+                val person = reviewer()
+                val forced = shop.admin.forced(link)
+
+                person.client.approveOne(correction, forced.copy(linkSeen = null)).assertRefused(HttpStatusCode.BadRequest)
+                person.client.approveOne(correction, forced.copy(force = false)).assertRefused(HttpStatusCode.BadRequest)
+                person.client.approveOne(removal, forced.copy(revision = shop.admin.revision(removed.source.id)))
+                    .assertRefused(HttpStatusCode.BadRequest)
+                person.client.approveOne(description, forced.copy(revision = shop.admin.revision(column.id)))
+                    .assertRefused(HttpStatusCode.BadRequest)
+                // A field left out is not "none": both are said.
+                for (half in listOf("""{"text":"Old words"}""", """{"transformation":"COPY"}""", "{}")) {
+                    val response = person.client.post("/api/v1/suggestions/$correction/approve") {
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"force":true,"revision":${forced.revision},"linkSeen":$half}""")
+                    }
+                    response.assertRefused(HttpStatusCode.BadRequest)
+                }
+                // Without `force` it is wrong on its face: the row is not looked for.
+                person.client.approveOne(2_000_000_000u, forced.copy(force = false)).assertRefused(HttpStatusCode.BadRequest)
+
+                assertEquals(List(3) { "PENDING" }, listOf(correction, description, removal).map { status(it) })
+                assertEquals(link, shop.admin.now(link))
+                assertEquals(removed, shop.admin.now(removed))
+            }
+        }
+    }
+
+    @Test
+    fun `a correction edited to what the link already says is approved without force, whatever its condition`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { key ->
+                withSuggestingKey { other ->
+                    val changed = shop.link("orders.total", "order_totals.total")
+                    val rivalled = shop.link("orders.id", "customers.id")
+                    val refused = shop.link("orders.customer_id", "order_totals.customer_id")
+                    val person = reviewer()
+                    val since = key.correct(changed, "Old words", LinkTransformation.TRANSFORMED)
+                    val rival = key.correct(rivalled, "Old words", LinkTransformation.TRANSFORMED)
+                    other.correct(rivalled, "Other words", LinkTransformation.COPY)
+                    person.client.rejected(key.correct(refused, "Old words", LinkTransformation.TRANSFORMED))
+                    val again = key.correct(refused, "Old words", LinkTransformation.TRANSFORMED)
+                    settle()
+                    shop.admin.editLink(changed, "Old words", LinkTransformation.AGGREGATED)
+                    assertEquals(
+                        listOf(SuggestionCondition.CHANGED_SINCE, SuggestionCondition.RIVAL, SuggestionCondition.REJECTED_BEFORE),
+                        listOf(since, rival, again).map { shop.row(it).condition },
+                    )
+
+                    val asTheLinkSays = listOf(
+                        since to (changed to LinkTransformation.AGGREGATED),
+                        rival to (rivalled to LinkTransformation.COPY),
+                        again to (refused to LinkTransformation.COPY),
+                    )
+                    for ((id, said) in asTheLinkSays) {
+                        val (link, transformation) = said
+                        val events = shop.admin.eventCount(link.source.id)
+                        val edit = SuggestionApproveOneRequest(transformation = transformation)
+                        assertEquals(HttpStatusCode.NoContent, person.client.approveOne(id, edit).status, "$transformation")
+                        assertEquals(events, shop.admin.eventCount(link.source.id))
+                        val row = assertNotNull(stored(id))
+                        assertEquals("APPROVED" to true, row.status to row.edited)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `an addition, a removal and a correction of one link in one call leave the link as it is`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { adder ->
+                withSuggestingKey { remover ->
+                    withSuggestingKey { corrector ->
+                        val source = shop.id("orders.total")
+                        val target = shop.id("order_totals.total")
+                        val edge = LinkRequest(LinkKind.DERIVED_FROM, source, target, LinkTransformation.COPY, "Added words")
+                        adder.suggest(SuggestedLink(edge))
+                        val addition = adder.ids().single()
+                        val link = shop.link("orders.total", "order_totals.total")
+                        val correction = corrector.correct(link, "Corrected words", LinkTransformation.COPY)
+                        remover.suggest(SuggestedLinkRemoval(link.id))
+                        val removal = remover.ids().single()
+                        val person = reviewer()
+
+                        assertEquals(
+                            SuggestionDecisionResponse(
+                                1, 0, skipped(removal to SuggestionSkipReason.RIVAL, correction to SuggestionSkipReason.RIVAL),
+                            ),
+                            person.client.approved(addition, removal, correction),
+                        )
+                        assertEquals(link, shop.admin.now(link))
+
+                        // The addition disputes no correction: with the removal gone, the correction is what is left.
+                        person.client.rejected(removal)
+                        assertEquals(SuggestionDecisionResponse(1, 2, emptyList()), person.client.approved(correction))
+                        assertEquals(link.copy(note = "Corrected words"), shop.admin.now(link))
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * A correction approved while a hand edit of its link is under way: the edit has the link's row and has changed it, and waits
+     * (for the source asset, which its history line names) when the approval comes to the same row. The request is made of the link
+     * as it was before the edit.
+     */
+    private suspend fun ApplicationTestBuilder.approvalBehindHandEdit(force: Boolean): Pair<HttpResponse, String?> {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val shop = Shop(admin, admin.shopDatabase())
+        var result: Pair<HttpResponse, String?>? = null
+        withSuggestingKey { key ->
+            val link = shop.link("orders.total", "order_totals.total")
+            val id = key.correct(link, "The agent's", LinkTransformation.COPY)
+            settle()
+            val person = reviewer()
+            val editor = reviewer()
+            val request = if (force) admin.forced(link) else SuggestionApproveOneRequest()
+            val holder = holdLocks("SELECT id FROM assets WHERE id = ${link.source.id} FOR UPDATE")
+            try {
+                coroutineScope {
+                    val handEdit = async(Dispatchers.IO) {
+                        val database = sharedDatabaseForTests()
+                        suspendTransaction(database) {
+                            changeEditableLink(EventLog(database, AssetEvents), link.id, editor.id, Reach.EVERYTHING) {
+                                LinkUpdateRequest(it.transformation, "By hand")
+                            }
+                        }
+                    }
+                    awaitBlockedBy(holder.pid)
+                    val approving = async(Dispatchers.IO) { person.client.approveOne(id, request) }
+                    try {
+                        awaitBlockedBehindWaiterOf(holder.pid)
+                    } finally {
+                        holder.release()
+                    }
+                    assertTrue(handEdit.await())
+                    result = approving.await() to admin.now(link).note
+                    assertEquals("PENDING", status(id))
+                }
+            } finally {
+                holder.release()
+            }
+        }
+        return checkNotNull(result)
+    }
+
+    @Test
+    fun `a hand edit that commits while an approval waits for the link is not overwritten`() = testApplication {
+        val (answer, note) = approvalBehindHandEdit(force = false)
+        answer.assertRefused(HttpStatusCode.Conflict, "changed-since")
+        assertEquals("By hand", note)
+    }
+
+    @Test
+    fun `a forced approval that waits for a hand edit of the link compares what was seen with what was written`() = testApplication {
+        val (answer, note) = approvalBehindHandEdit(force = true)
+        answer.assertRefused(HttpStatusCode.Conflict, "revision-changed")
+        assertEquals("By hand", note)
     }
 
     @Test

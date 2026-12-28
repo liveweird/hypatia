@@ -115,7 +115,9 @@ data class SuggestionRefusal(
  * - [ASSET_REMOVED] the asset (for a link, either end, also of a removal) is no longer active;
  * - [CLASSIFICATION_GONE] the classification was deleted;
  * - [OWNER_GONE] the owner was deleted;
- * - [LINK_GONE] the link a correction names was deleted: there is nothing to change (a removal of it is [ALREADY_SO]);
+ * - [LINK_GONE] the link a correction names was deleted: there is nothing to change (a removal of it is [ALREADY_SO]). So is a
+ *   correction row the app does not write: of a database's link, of a link of another kind or ends than the row says, or with a
+ *   transformation on a kind that takes none;
  * - [ALREADY_SO] the catalog already says it (an owner is judged by the asset's OWN owner, never an inherited one; for a link: an edge to
  * add is there, whoever entered it and whatever its note or
  *   transformation say; a link to remove is gone; a link to change has this note and transformation);
@@ -335,7 +337,8 @@ data class SuggestionSkip(val id: UInt, val why: SuggestionSkipReason)
 /**
  * What a decision did: how many suggestions it [decided], how many assets it [changed] (always 0 for a rejection) and the ids it
  * [skipped], each once, in the order they were sent. An asset counts once as changed when it got a history line from the decision:
- * its metadata changed (one line, one revision), or it is an end of a link that was added or removed (one line per link, both ends,
+ * its metadata changed (one line, one revision), or it is an end of a link that was added, removed or changed (one line per link,
+ * both ends,
  * no revision). A partial outcome is a `200`.
  */
 @Serializable
@@ -349,7 +352,8 @@ data class SuggestionDecisionResponse(val decided: Int, val changed: Int, val sk
  * suggest, a person rejects that. A value equal to the agent's is no edit. [force] approves over `CHANGED_SINCE`, `REJECTED_BEFORE`,
  * `RIVAL` and, for what is not a link, `ASSET_REMOVED`, and needs the asset's [revision] as the person saw it; a [revision] that is
  * sent is checked with or without it, except for a link, which does not change the asset's revision. An edit does not lift
- * `REJECTED_BEFORE`: what was rejected is the agent's content, and approving over that is what [force] says.
+ * `REJECTED_BEFORE`: what was rejected is the agent's content, and approving over that is what [force] says. [linkSeen] belongs to
+ * a forced correction of a link, which needs it, and to nothing else.
  */
 @Serializable
 data class SuggestionApproveOneRequest(
@@ -359,7 +363,15 @@ data class SuggestionApproveOneRequest(
     val ownerId: UInt? = null,
     val force: Boolean = false,
     val revision: Long? = null,
+    val linkSeen: SuggestionLinkSeen? = null,
 )
+
+/**
+ * The note ([text]) and the [transformation] of a link as the person who forces a correction of it saw them (`current` of the
+ * suggestion), null for none. No default: both are said, so a field left out is never read as "none".
+ */
+@Serializable
+data class SuggestionLinkSeen(val text: String?, val transformation: LinkTransformation?)
 
 /**
  * What approving one suggestion did, for its audit events: whether anything [changed] (the asset's metadata, or a link), whether the

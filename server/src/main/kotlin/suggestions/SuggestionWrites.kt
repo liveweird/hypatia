@@ -71,9 +71,9 @@ internal class Proposal(
 }
 
 /**
- * What a link suggestion says besides its source: the edge's [kind] and [targetId], the [transformation] of a link to add, the
- * [linkId] of a link to remove (which carries neither text nor transformation), and whether the catalog already says it
- * ([saidByCatalog]: a link to add that people or agents entered).
+ * What a link to add or to remove says besides its source (nothing here stores a correction): the edge's [kind] and [targetId], the
+ * [transformation] of a link to add, the [linkId] of a link to remove (which carries neither text nor transformation), and whether
+ * the catalog already says it ([saidByCatalog]: a link to add that people or agents entered).
  */
 internal class ProposedLink(
     val kind: LinkKind,

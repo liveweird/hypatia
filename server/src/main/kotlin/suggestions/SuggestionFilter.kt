@@ -66,7 +66,7 @@ fun Parameters.suggestionFilter(): SuggestionFilter {
  * The filter as conditions over the joins of `SUGGESTION_JOINS`: `sg` the suggestion, `a` its asset, `ta` the other end, `c` the
  * classification. The text searched is the asset's name and the suggested text; LIKE wildcards in it are escaped
  * (`SqlText.containsNormalized`). A suggestion exists for [reach] only when it sees every asset the suggestion names: its own and,
- * for a link to add or to remove, the other end. A person sees everything, and nothing is then added to the text.
+ * for a link, the other end. A person sees everything, and nothing is then added to the text.
  */
 internal fun SuggestionFilter.conditions(reach: Reach): List<SqlText> = buildList {
     add(SqlText("a.state <> 'DELETED'"))

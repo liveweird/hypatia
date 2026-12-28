@@ -1774,20 +1774,27 @@ paths:
         person approves over `CHANGED_SINCE`, `REJECTED_BEFORE` (a person said no to this content before; approving it is the
         newest decision), `RIVAL` (the other suggestion stays pending and is then judged on its own, usually
         `CHANGED_SINCE`) and, for what is not a link, `ASSET_REMOVED` (the metadata of a removed asset is kept like any other), so
-        a person overwrites only what they have seen. `force` never carries over `CLASSIFICATION_GONE`, `OWNER_GONE`, the limit of 50
+        a person overwrites only what they have seen. **A forced correction** (`CHANGE`) also needs `linkSeen`, the note and the
+        transformation of the link as the person saw them (`current.text` and `current.transformation` of the suggestion): an edit
+        of a link takes no revision, so `revision` alone would let them overwrite words they never saw. It is compared exactly,
+        under the lock of the link, and a difference is the `409` of a stale `revision` (`revision-changed`). Without it a forced
+        correction is `400`, and so is `linkSeen` without `force` or for any other suggestion. `force` never carries over `CLASSIFICATION_GONE`, `OWNER_GONE`, the limit of 50
         classifications of an asset, an end of a link that is no longer in its database (`ASSET_REMOVED` for a link), a suggestion
         that is not pending, or an asset that is DELETED (`404`); nor a correction whose link was removed (`LINK_GONE`). A link is applied as `approveSuggestions` applies it. A `revision` that
         is sent is checked against the link's source like any other (a link takes no revision itself). A link that is `ALREADY_SO`
         is approved with nothing written and without `edited`; one whose transformation the person changed is `409`
         (`already-so`) instead, because approving would drop what they asked for: change the link itself. The same holds when
         somebody entered the edge of a link to add between the check and the write. A correction that the person changed to what
-        the link says already (and that was not `ALREADY_SO` as the agent made it) is approved with nothing written.
+        the link says already (and that was not `ALREADY_SO` as the agent made it) is approved with nothing written, without
+        `force`, whatever its condition.
 
-        **The order of the answers**, each before the next: `400` for a request wrong on its face (`force` without `revision`, a
-        blank or malformed `text`); `404` (no such suggestion, one that was replaced or taken back, or one about an asset that is
-        DELETED, all alike whatever the body); `409` not pending (decided already); `400` for an edit that does not fit the kind;
+        **The order of the answers**, each before the next: `400` for a request wrong on its face (`force` without `revision`,
+        `linkSeen` without `force`, a blank or malformed `text`); `404` (no such suggestion, one that was replaced or taken back, or one about an asset that is
+        DELETED, all alike whatever the body); `409` not pending (decided already); `400` for an edit that does not fit the kind,
+        for `linkSeen` on what is no correction and for a forced correction without it;
         `409` for what `force` cannot pass (classification gone, owner gone, limit; for a link also the removed link of a correction,
-        `link-gone`, and a link that is there already when the person changed its transformation, `already-so`); `409` revision changed; `409` for the conditions `force`
+        `link-gone`, and a link that is there already when the person changed its transformation, `already-so`); `409` revision changed
+        (the asset's `revision`, or the link's `linkSeen`); `409` for the conditions `force`
         passes (for a link: `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL`; `ASSET_REMOVED` it cannot pass). An edit of the
         person does not lift `REJECTED_BEFORE`: what was rejected is the agent's content. The problem `type` of a `409` names which, see the response.
       requestBody:
@@ -1811,7 +1818,8 @@ paths:
             `urn:hypatia:suggestion-link-gone` (the link a correction names was removed), `urn:hypatia:suggestion-limit` (the asset would have more than 50
             classifications), `urn:hypatia:suggestion-already-so` (a link that is there already, approved with another
             transformation: change the link directly) or
-            `urn:hypatia:suggestion-revision-changed` (a `revision` that is not the asset's any more).
+            `urn:hypatia:suggestion-revision-changed` (a `revision` that is not the asset's any more, or a `linkSeen` that is not
+            what the link says any more).
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/ProblemDetail' }
@@ -4320,7 +4328,8 @@ components:
         Whether a pending suggestion could be approved now; the first that holds in this order. `ASSET_REMOVED`: the
         asset (for a link, either end, also of one to remove) is no longer in its database. `CLASSIFICATION_GONE`: the
         classification was deleted. `OWNER_GONE`: the owner suggested was deleted (it cannot be approved, not even with `force`).
-        `LINK_GONE`: the link a correction (`CHANGE`) names was removed (it cannot be approved, not even with `force`; a removal
+        `LINK_GONE`: the link a correction (`CHANGE`) names was removed, or the correction does not fit it (a database's link,
+        other ends or another kind, a transformation on a link that takes none) (it cannot be approved, not even with `force`; a removal
         of a link that is gone is `ALREADY_SO`).
         `ALREADY_SO`: the catalog already says it (a classification is judged by the asset's own,
         never by inherited ones, and so is an owner: the asset's own owner is the one suggested, or there is none and the suggestion
@@ -4534,6 +4543,17 @@ components:
           format: int64
           nullable: true
           description: 'The asset''s revision as the person saw it; required with `force`, and checked whenever it is sent: `409` when it is not the asset''s any more. For a link it is the source''s, which a link does not change.'
+        linkSeen:
+          nullable: true
+          description: 'The link of a correction as the person saw it; required with `force` for a correction (`CHANGE`), `400` without `force` and for any other suggestion: `409` (`revision-changed`) when the link says anything else.'
+          allOf: [{ $ref: '#/components/schemas/SuggestionLinkSeen' }]
+    SuggestionLinkSeen:
+      type: object
+      required: [text, transformation]
+      description: The note and the transformation of a link as a person saw them (`current` of the suggestion), null for none.
+      properties:
+        text: { type: string, nullable: true, description: 'The link''s note, exactly as it was read.' }
+        transformation: { $ref: '#/components/schemas/LinkTransformationOrNull' }
     SuggestionSkipReason:
       type: string
       description: |
@@ -4558,7 +4578,7 @@ components:
       required: [decided, changed, skipped]
       properties:
         decided: { type: integer, description: 'How many suggestions were decided (an approval counts those marked approved, `ALREADY_SO` ones included).' }
-        changed: { type: integer, description: 'How many assets an approval gave a history line: those whose metadata changed (one event and one revision each) and both ends of each link it added or removed (one event per link, no revision), each asset once; 0 for a rejection and for suggestions that said what the catalog already did.' }
+        changed: { type: integer, description: 'How many assets an approval gave a history line: those whose metadata changed (one event and one revision each) and both ends of each link it added, removed or changed (one event per link, no revision), each asset once; 0 for a rejection and for suggestions that said what the catalog already did.' }
         skipped:
           type: array
           description: The ids left as they were, in the order they were sent, each once.
