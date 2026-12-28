@@ -9,7 +9,7 @@ def ship_order(order_id):
     with connect() as conn:
         order = one(
             conn,
-            "SELECT id, ship_name, ship_country FROM sales.orders WHERE id = %s AND status = 'paid'",
+            "SELECT id, ship_name, ship_country, gross_total FROM sales.orders WHERE id = %s AND status = 'paid'",
             order_id,
         )
         label = carrier_client.create_label(order["ship_name"], order["ship_country"])
@@ -21,8 +21,8 @@ def record_shipment(conn, order, label):
     conn.execute(
         """
         INSERT INTO sales.shipments
-            (id, order_id, recipient, country_code, carrier_country, tracking_number, shipped_at)
-        VALUES (%s, %s, %s, %s, %s, %s, now())
+            (id, order_id, recipient, country_code, carrier_country, declared_value, tracking_number, shipped_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, now())
         """,
         (
             uuid4(),
@@ -30,6 +30,7 @@ def record_shipment(conn, order, label):
             order["ship_name"],
             order["ship_country"],
             label["country"],
+            order["gross_total"],
             label["tracking_number"],
         ),
     )

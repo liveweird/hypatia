@@ -122,6 +122,14 @@
       "function": "save_invoice"
     },
     {
+      "result": "sales.invoices.billing_country",
+      "source": "sales.customers.country_code",
+      "transformation": "COPY",
+      "meaning": "The customer's country at the time of invoicing.",
+      "file": "invoicing.py",
+      "function": "save_invoice"
+    },
+    {
       "result": "sales.invoices.amount_due",
       "source": "sales.orders.gross_total",
       "transformation": "COPY",
@@ -142,6 +150,14 @@
       "source": "sales.orders.ship_country",
       "transformation": "COPY",
       "meaning": "The country to ship to, as the order has it.",
+      "file": "shipping.py",
+      "function": "record_shipment"
+    },
+    {
+      "result": "sales.shipments.declared_value",
+      "source": "sales.orders.gross_total",
+      "transformation": "COPY",
+      "meaning": "The value of the order, as declared for the parcel.",
       "file": "shipping.py",
       "function": "record_shipment"
     },

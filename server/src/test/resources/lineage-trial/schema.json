@@ -261,6 +261,10 @@
               "dataType": "text"
             },
             {
+              "name": "billing_country",
+              "dataType": "character(2)"
+            },
+            {
               "name": "amount_due",
               "dataType": "numeric(12,2)"
             },
@@ -331,6 +335,10 @@
             {
               "name": "carrier_country",
               "dataType": "text"
+            },
+            {
+              "name": "declared_value",
+              "dataType": "numeric(12,2)"
             },
             {
               "name": "tracking_number",

@@ -1,5 +1,10 @@
 {
   "application": "shop-api",
+  "byOtherApplication": {
+    "result": "sales.shipments.declared_value",
+    "source": "sales.orders.gross_total",
+    "line": "Also found in the code of billing-service: src/Customs.kt, declare"
+  },
   "renamedFiles": [
     {
       "from": "nightly_totals.py",
@@ -23,7 +28,7 @@
       "result": "sales.order_lines.unit_price",
       "source": "sales.products.unit_price",
       "transformation": "COPY",
-      "note": "The price the customer agreed to; a later change of the price list does not touch it.\n\nFound in the code of shop-api: checkout.py, add_line"
+      "note": "The price the customer agreed to; a later change of the price list does not touch it.\n\nAlso found in the code of shop-api: checkout.py, add_line"
     },
     {
       "result": "sales.order_lines.line_total",
@@ -98,6 +103,12 @@
       "note": "The customer's email address, trimmed and in lower case.\n\nFound in the code of shop-api: invoicing.py, save_invoice"
     },
     {
+      "result": "sales.invoices.billing_country",
+      "source": "sales.customers.country_code",
+      "transformation": "TRANSFORMED",
+      "note": "The country the tax office is told about, as a two-letter code."
+    },
+    {
       "result": "sales.invoices.amount_due",
       "source": "sales.orders.gross_total",
       "transformation": "COPY",
@@ -120,6 +131,12 @@
       "source": "sales.orders.ship_country",
       "transformation": "COPY",
       "note": "The country to ship to, as the order has it.\n\nFound in the code of shop-api: shipping.py, record_shipment"
+    },
+    {
+      "result": "sales.shipments.declared_value",
+      "source": "sales.orders.gross_total",
+      "transformation": "COPY",
+      "note": "The value of the order, as declared for the parcel.\n\nAlso found in the code of billing-service: src/Customs.kt, declare"
     },
     {
       "result": "reporting.customer_totals.lifetime_value",
@@ -204,6 +221,16 @@
     {
       "result": "reporting.daily_sales.units_sold",
       "source": "sales.order_lines.quantity"
+    }
+  ],
+  "lineTakenOut": [
+    {
+      "result": "sales.invoices.billing_country",
+      "source": "sales.customers.country_code"
+    },
+    {
+      "result": "sales.shipments.declared_value",
+      "source": "sales.orders.gross_total"
     }
   ],
   "skipped": [
