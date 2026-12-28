@@ -231,6 +231,26 @@ class McpSuggestionReadTest {
         }
 
     @Test
+    fun `no tool tells a key that its access was narrowed since it suggested`() = testApplication {
+        enabled()
+        val admin = catalogAdmin()
+        val db = admin.shopDatabase()
+        val email = admin.assetAt(db.id, "${db.name}.public.customers.email")
+        writer { agent ->
+            agent.describe(email, "The login address")
+            val lowered = TestIntegrationClients.service.setAccess(agent.clientId, KeyAccess.toEverything(IntegrationScope.READ), 0)
+            assertEquals(AccessOutcome.CHANGED, lowered.outcome)
+            assertTrue(admin.suggestionsOf(agent.clientId).single().keyNarrowed, "the person's list says it")
+
+            val own = agent.asset(email.path).data["suggestions"]!!.jsonArray.single().jsonObject
+            for (item in listOf(agent.listed().items.single(), own)) {
+                assertEquals("description", item.str("fact"))
+                assertEquals(setOf("id", "status", "path", "fact", "action", "text", "condition"), item.keys)
+            }
+        }
+    }
+
+    @Test
     fun `list_suggestions pages, narrows by place and refuses what it cannot take`() = testApplication {
         enabled()
         val admin = catalogAdmin()
@@ -682,7 +702,11 @@ class McpSuggestionReadTest {
                     for (answer in allStatuses.map { agent.listed("status" to it) } + limited + agent.asset(email.path)) {
                         assertFalse(hidden.name in answer.data.toString(), answer.data.toString())
                     }
-                    assertEquals(persons, admin.suggestionsOf(agent.clientId), "people see them all as before: nothing was closed")
+                    assertEquals(
+                        persons,
+                        admin.suggestionsOf(agent.clientId).map { it.copy(keyNarrowed = false) },
+                        "people see them all as before, but for the key's state: nothing was closed",
+                    )
 
                     agent.reaches(only(), revision = 1)
                     assertEquals(listOf(0, 0, 0), totals(), "a list that was emptied is none, never all")
@@ -810,7 +834,7 @@ class McpSuggestionReadTest {
                         assertEquals(unknown.data - "notWaiting", answer.data - "notWaiting", "told as one that never was")
                     }
                     assertEquals(emptyList(), withdrawals())
-                    assertEquals(rows, admin.suggestionsOf(agent.clientId), "all of them still wait")
+                    assertEquals(rows, admin.suggestionsOf(agent.clientId).map { it.copy(keyNarrowed = false) }, "all of them still wait")
 
                     val mixed = agent.withdraw(hiddenIds + seenId + never)
                     assertEquals(1, mixed.int("withdrawn"))

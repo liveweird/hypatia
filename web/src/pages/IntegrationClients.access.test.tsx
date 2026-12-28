@@ -31,6 +31,7 @@ function key(over: Partial<IntegrationClient> = {}): IntegrationClient {
 }
 
 const CHANGED = { type: "urn:hypatia:access-changed", title: "Conflict", status: 409 };
+const busy = (databases: string[]) => ({ type: "urn:hypatia:database-busy", title: "Conflict", status: 409, databases });
 
 /** The server as these tests need it: the keys, the databases (paged), and what the next writes are answered with. */
 function serve({
@@ -424,6 +425,58 @@ describe("what a key sees and changes", () => {
     await save(user, dialog);
     await waitFor(() => expect(server.writes).toHaveLength(2));
     expect(server.writes[1].body).toMatchObject({ seesDatabaseIds: [1], changesDatabaseIds: [] });
+  });
+
+  test.each([
+    {
+      held: ["billing"],
+      text: "The access was not changed: the database “billing” is being imported or deleted. Try again in a moment. Revoking the key does not wait: it works at once.",
+    },
+    {
+      held: ["billing", "crm"],
+      text: "The access was not changed: the databases “billing”, “crm” are being imported or deleted. Try again in a moment. Revoking the key does not wait: it works at once.",
+    },
+    {
+      held: [],
+      text: "The access was not changed: a database on the list was being imported or deleted. Try again in a moment. Revoking the key does not wait: it works at once.",
+    },
+  ])("databases held ($held): the key is not taken for revoked, and the form as typed is saved again", async ({ held, text }) => {
+    const server = serve({ answers: [{ status: 409, body: busy(held) }] });
+    const user = userEvent.setup();
+    renderWithProviders(<IntegrationClients />);
+    const dialog = await openEdit(user);
+    await waitFor(() => expect(chosen(dialog, "Databases it sees")).toEqual(["billing", "crm"]));
+    await pick(user, pickerOf(dialog, "Databases it sees"), "dwh");
+    await save(user, dialog);
+
+    expect(await within(dialog).findByText(text)).toBeInTheDocument();
+    expect(chosen(dialog, "Databases it sees")).toEqual(["billing", "crm", "dwh"]);
+    await save(user, dialog);
+    await waitFor(() => expect(server.writes).toHaveLength(2));
+    expect(server.writes[1].body).toEqual(server.writes[0].body);
+    expect(server.writes[1].body).toMatchObject({ seesDatabaseIds: [1, 2, 3], revision: 3 });
+  });
+
+  test.each([
+    { held: ["crm"], text: "The key was not created: the database “crm” is being imported or deleted. Try again in a moment." },
+    { held: [], text: "The key was not created: a database on the list was being imported or deleted. Try again in a moment." },
+  ])("a new key for databases held ($held) keeps the form and can be added again", async ({ held, text }) => {
+    const server = serve({ answers: [{ status: 409, body: busy(held) }] });
+    const user = userEvent.setup();
+    renderWithProviders(<IntegrationClients />);
+    await screen.findByText("agent");
+    const form = createForm();
+    await user.type(within(form).getByLabelText("Client name"), "new");
+    await user.click(within(reach(form, "Sees")).getByRole("radio", { name: "Only the chosen databases" }));
+    await pick(user, pickerOf(form, "Databases it sees"), "crm");
+    await user.click(within(form).getByRole("button", { name: "Add client" }));
+
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(within(form).getByLabelText("Client name")).toHaveValue("new");
+    expect(chosen(form, "Databases it sees")).toEqual(["crm"]);
+    await user.click(within(form).getByRole("button", { name: "Add client" }));
+    await screen.findByText("API key for “new” — shown only once");
+    expect(server.writes[1].body).toEqual(server.writes[0].body);
   });
 
   test.each([

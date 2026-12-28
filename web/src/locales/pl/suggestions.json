@@ -81,6 +81,10 @@
     "label": "Unieważniony klucz",
     "hint": "Ten klucz został unieważniony. To, co zaproponował, zostaje tutaj, dopóki osoba tego nie rozstrzygnie."
   },
+  "narrowed": {
+    "label": "Dostęp klucza zawężono",
+    "hint": "Ten klucz nie mógłby już tego zaproponować: później zawężono jego dostęp. Propozycja zostaje tutaj, dopóki osoba jej nie rozstrzygnie."
+  },
   "pin": {
     "table": "Tabela:",
     "asset": "Zasób:",

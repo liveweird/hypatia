@@ -2,6 +2,7 @@ package ch.nokillswit.plugins
 
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.ConflictException
+import ch.nokillswit.authz.DatabaseBusyException
 import ch.nokillswit.authz.ForbiddenException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.PasswordNotSetException
@@ -58,6 +59,8 @@ data class ProblemDetail(
     val status: Int,
     val detail: String? = null,
     val instance: String? = null,
+    /** An extension member of `urn:hypatia:database-busy` alone: absent from every other problem, as a null is not written. */
+    val databases: List<String>? = null,
 )
 
 /** RFC 7807 media type for error bodies. */
@@ -76,8 +79,9 @@ suspend fun ApplicationCall.respondProblem(
     title: String = status.description,
     instance: String? = null,
     type: String = "about:blank",
+    databases: List<String>? = null,
 ) {
-    val problem = ProblemDetail(type = type, title = title, status = status.value, detail = detail, instance = instance)
+    val problem = ProblemDetail(type, title, status.value, detail, instance, databases)
     respond(
         TextContent(
             problemSerializer.encodeToString(ProblemDetail.serializer(), problem),
@@ -99,6 +103,9 @@ private const val PG_UNTRANSLATABLE_CHARACTER = "22P05"
 // query_canceled: the server ended a statement that ran past its timeout.
 private const val PG_QUERY_CANCELED = "57014"
 private const val PG_INVALID_REGULAR_EXPRESSION = "2201B"
+
+// lock_not_available: a lock was waited for longer than `lock_timeout`, or asked for with NOWAIT.
+private const val PG_LOCK_NOT_AVAILABLE = "55P03"
 
 // configuration_limit_exceeded: a statement wrote more temporary files than `temp_file_limit` lets one process have.
 private const val PG_CONFIGURATION_LIMIT_EXCEEDED = "53400"
@@ -170,6 +177,8 @@ internal fun Throwable.isCharacterNotInRepertoire(): Boolean =
     hasSqlState(PG_CHARACTER_NOT_IN_REPERTOIRE) || hasSqlState(PG_UNTRANSLATABLE_CHARACTER)
 
 internal fun Throwable.isQueryCanceled(): Boolean = hasSqlState(PG_QUERY_CANCELED)
+
+internal fun Throwable.isLockNotAvailable(): Boolean = hasSqlState(PG_LOCK_NOT_AVAILABLE)
 
 /** Whether a READ found no more room for its temporary files. A write can fill the disk with what it stores: do not ask it there. */
 internal fun Throwable.isOutOfTemporarySpace(): Boolean =
@@ -413,6 +422,9 @@ fun Application.configureErrorHandling() {
         }
         exception<TypedConflictException> { call, cause ->
             call.respondProblem(HttpStatusCode.Conflict, cause.message, type = cause.problemType)
+        }
+        exception<DatabaseBusyException> { call, cause ->
+            call.respondProblem(HttpStatusCode.Conflict, cause.message, type = cause.problemType, databases = cause.databases)
         }
         exception<PasswordNotSetException> { call, cause ->
             call.respondProblem(

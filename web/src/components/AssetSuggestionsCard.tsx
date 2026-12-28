@@ -9,12 +9,12 @@ import { useReturnFocus } from "../hooks/useReturnFocus";
 import { useSuggestionDecisions } from "../hooks/useSuggestionDecisions";
 import { suggestionsOfAssetLink } from "../utils/viewLinks";
 import { saveErrorMessage } from "../utils/saveError";
-import HintedBadge from "./HintedBadge";
 import LabelledText from "./LabelledText";
 import MarkedName from "./MarkedName";
 import SuggestionChange from "./SuggestionChange";
 import SuggestionDecisionModal, { type DecisionModal } from "./SuggestionDecisionModal";
 import SuggestionDecisionReport from "./SuggestionDecisionReport";
+import SuggestionKeyState from "./SuggestionKeyState";
 import SuggestionRowActions from "./SuggestionRowActions";
 import SuggestionStatusCell from "./SuggestionStatusCell";
 import type { SuggestionRowCommand } from "./SuggestionsTable";
@@ -46,7 +46,7 @@ function Item({
               <MarkedName text={row.client.name} />
             </Text>
           </LabelledText>
-          {row.client.revoked && <HintedBadge color="gray" label={t("suggestions.revoked.label")} hint={t("suggestions.revoked.hint")} />}
+          <SuggestionKeyState suggestion={row} />
         </Group>
         <LabelledText label={t("suggestions.column.firstSuggested")}>
           <TimeAgo at={row.createdAt} size="xs" />

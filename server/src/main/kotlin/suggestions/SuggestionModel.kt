@@ -146,7 +146,8 @@ data class SuggestionClient(val id: UInt, val name: String, val revoked: Boolean
  * column's table, for grouping, null for a table or a schema. The link fields are null for every other kind. [createdAt] is when
  * the fact was FIRST suggested: a correction of the key's own pending row keeps it (and its base), only a withdrawal and a new
  * suggestion start again. [earlierRejection] is, for a pending suggestion, the newest rejection of its content that still stands,
- * whatever the condition says; null for a decided one and for one nobody rejected.
+ * whatever the condition says; null for a decided one and for one nobody rejected. [keyNarrowed] is true for a pending suggestion
+ * whose key, not revoked, could not make it today (`markNarrowedKeys`); it is for people, and `OwnSuggestion` has no such field.
  */
 @Serializable
 data class SuggestionResponse(
@@ -170,6 +171,7 @@ data class SuggestionResponse(
     val condition: SuggestionCondition?,
     val assetRevision: Long,
     val client: SuggestionClient,
+    val keyNarrowed: Boolean,
     val createdAt: Long,
     val earlierRejection: EarlierRejection?,
     val decidedByName: String?,

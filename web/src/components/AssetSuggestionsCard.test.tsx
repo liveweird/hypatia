@@ -66,6 +66,19 @@ describe("AssetSuggestionsCard", () => {
     expect(screen.getAllByText("Set the owner").length).toBeGreaterThan(0);
   });
 
+  test("a suggestion of a key that was narrowed since says so beside the key, a revoked one only that it is revoked", async () => {
+    const gone = suggestion({ id: 3, client: { id: 9, name: "old-agent", revoked: true } });
+    setup([suggestion({ id: 1, keyNarrowed: true }), rival, gone]);
+    renderWithProviders(<AssetSuggestionsCard asset={subject} />);
+    const [narrowed, untouched, revoked] = await screen.findAllByRole("listitem");
+    const badge = within(narrowed!).getByText("Key narrowed since").closest("[aria-describedby]");
+    expect(badge).toHaveAccessibleDescription(/an administrator has narrowed its access since/);
+    expect(within(narrowed!).queryByText("Revoked key")).not.toBeInTheDocument();
+    expect(within(untouched!).queryByText("Key narrowed since")).not.toBeInTheDocument();
+    expect(within(revoked!).getByText("Revoked key")).toBeInTheDocument();
+    expect(within(revoked!).queryByText("Key narrowed since")).not.toBeInTheDocument();
+  });
+
   test("asks for what waits about this asset, at most 20, and shows each suggestion with its key, age and condition", async () => {
     const fetchMock = setup([mine, rival]);
     renderWithProviders(<AssetSuggestionsCard asset={subject} />);

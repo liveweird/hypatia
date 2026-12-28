@@ -81,6 +81,10 @@
     "label": "Revoked key",
     "hint": "This key has been revoked. What it suggested stays here until a person decides it."
   },
+  "narrowed": {
+    "label": "Key narrowed since",
+    "hint": "This key could not suggest this today: an administrator has narrowed its access since. It stays here until a person decides it."
+  },
   "pin": {
     "table": "Table:",
     "asset": "Asset:",

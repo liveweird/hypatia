@@ -62,18 +62,25 @@ class Reach private constructor(
     }
 
     /**
-     * Judges a link a call is about to add or remove, or to suggest so: an [OutOfSightException] unless both ends are seen, then
-     * an [OutOfReachException] unless the end that counts may be changed. The one home of that rule.
+     * Whether a link may be added or removed, or suggested so: both ends are seen and the end that counts may be changed. The
+     * one home of that rule.
      *
      * For REFERENCES and DERIVED_FROM the end that counts is [source], where the link starts (`asset_links.source_id`): the
      * referring column of a REFERENCES, the copy or result of a DERIVED_FROM. [target] only has to be seen, so that lineage from
      * one's own database into another one can be said. A DUPLICATES has no direction (it is stored smaller id first), so either
-     * end is enough; refused, the exception names [source].
+     * end is enough.
+     */
+    fun changesLink(kind: LinkKind, source: AssetRef, target: AssetRef): Boolean =
+        sees(source.databaseId) && sees(target.databaseId) &&
+            (changes(source.databaseId) || (kind == LinkKind.DUPLICATES && changes(target.databaseId)))
+
+    /**
+     * Judges a link a call is about to add or remove, or to suggest so, by [changesLink]: an [OutOfSightException] unless both
+     * ends are seen, then an [OutOfReachException], which names [source], unless the end that counts may be changed.
      */
     fun requireLinkChange(kind: LinkKind, source: AssetRef, target: AssetRef) {
         requireSeen(listOf(source, target))
-        if (changes(source.databaseId) || (kind == LinkKind.DUPLICATES && changes(target.databaseId))) return
-        throw OutOfReachException(source.path, source.databaseId)
+        if (!changesLink(kind, source, target)) throw OutOfReachException(source.path, source.databaseId)
     }
 
     /**

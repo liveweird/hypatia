@@ -3,6 +3,8 @@ package ch.nokillswit
 import ch.nokillswit.catalog.ASSET_WITH_PARENTS
 import ch.nokillswit.catalog.AssetFilter
 import ch.nokillswit.catalog.AssetKind
+import ch.nokillswit.catalog.AssetRef
+import ch.nokillswit.catalog.AssetState
 import ch.nokillswit.catalog.BY_PATH
 import ch.nokillswit.catalog.DatabaseEngine
 import ch.nokillswit.catalog.DuplicateCandidateService
@@ -92,6 +94,23 @@ class ReachTest {
             }
         }
         assertSame(Reach.EVERYTHING, Reach.EVERYTHING.joined(9u))
+    }
+
+    @Test
+    fun `a link needs both ends seen and its start changeable, and a duplicate either end`() {
+        fun end(databaseId: UInt) = AssetRef(databaseId, AssetKind.COLUMN, "c", "d.s.t.c", AssetState.ACTIVE, databaseId, null, null)
+        // 1 is changeable, 2 only seen, 3 hidden.
+        val reach = Reach.of(seesAll = false, changesAll = false, listed = mapOf(1u to true, 2u to false))
+        for (kind in LinkKind.entries) {
+            val either = kind == LinkKind.DUPLICATES
+            assertTrue(reach.changesLink(kind, end(1u), end(1u)), "$kind")
+            assertTrue(reach.changesLink(kind, end(1u), end(2u)), "$kind: the other end only has to be seen")
+            assertEquals(either, reach.changesLink(kind, end(2u), end(1u)), "$kind")
+            assertFalse(reach.changesLink(kind, end(2u), end(2u)), "$kind")
+            assertFalse(reach.changesLink(kind, end(1u), end(3u)), "$kind: a hidden end")
+            assertFalse(reach.changesLink(kind, end(3u), end(1u)), "$kind: a hidden start")
+            assertTrue(Reach.EVERYTHING.changesLink(kind, end(3u), end(2u)), "$kind")
+        }
     }
 
     @Test

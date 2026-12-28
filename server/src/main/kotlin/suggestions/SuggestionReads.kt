@@ -200,7 +200,8 @@ private fun orderBy(sort: List<SortField>): String = sort.joinToString(", ") { f
 /** One page of the suggestions matching [filter], and how many match. */
 internal suspend fun suggestionPage(filter: SuggestionFilter, paging: PageRequest): Pair<List<SuggestionResponse>, Long> {
     val (rows, total) = listedPage(filter, paging, Reach.EVERYTHING)
-    return rows.map { it.response } to total
+    // Asked here and not of every listed row: it is told to people only.
+    return markNarrowedKeys(rows.map { it.response }) to total
 }
 
 /**
@@ -318,6 +319,7 @@ private fun Row.toResponse(refs: Map<UInt, AssetRef>, classifications: Map<UInt,
     condition = textOrNull("suggestion_condition")?.let(SuggestionCondition::valueOf),
     assetRevision = long("asset_revision"),
     client = SuggestionClient(id("client_id"), text("client_name"), bool("client_revoked")),
+    keyNarrowed = false,
     createdAt = long("created_at"),
     earlierRejection = longOrNull("earlier_at")?.let { EarlierRejection(textOrNull("earlier_reason"), it, text("earlier_by_name")) },
     decidedByName = textOrNull("decided_by_name"),

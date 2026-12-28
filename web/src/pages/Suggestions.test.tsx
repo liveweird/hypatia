@@ -163,6 +163,21 @@ describe("Suggestions page", () => {
     expect(screen.getAllByText("Revoked key")).toHaveLength(1);
   });
 
+  test("a row of a key that was narrowed since says so, and a revoked key says only that it is revoked", async () => {
+    setup([
+      suggestion({ client: { id: 8, name: "lowered-agent", revoked: false }, keyNarrowed: true }),
+      suggestion({ id: 2, asset: ref({ id: 32, name: "zip" }) }),
+      suggestion({ id: 3, asset: ref({ id: 33, name: "city" }), client: { id: 9, name: "old-agent", revoked: true }, keyNarrowed: true }),
+    ]);
+    renderWithProviders(<Suggestions />, { route: "/suggestions" });
+    const row = (await screen.findByRole("button", { name: "Only suggestions of lowered-agent" })).closest("tr")!;
+    expect(within(row).getByText("Key narrowed since").closest("[aria-describedby]")).toHaveAccessibleDescription(
+      "This key could not suggest this today: an administrator has narrowed its access since. It stays here until a person decides it.",
+    );
+    expect(screen.getAllByText("Key narrowed since")).toHaveLength(1);
+    expect(screen.getAllByText("Revoked key")).toHaveLength(1);
+  });
+
   test("the agent's text is shown as it is: no Markdown, hidden characters marked, a long one clamped and opened in place", async () => {
     const user = userEvent.setup();
     const text = `[x]: https://example.com/phish\n[Click here][x] pay\u200Cment ${"long ".repeat(120)}THE-END`;

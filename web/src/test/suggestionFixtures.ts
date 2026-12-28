@@ -26,6 +26,7 @@ export function suggestion(overrides: Partial<Suggestion> = {}): Suggestion {
     condition: "OK",
     assetRevision: 4,
     client: { id: 7, name: "profiler", revoked: false },
+    keyNarrowed: false,
     createdAt: Date.now() - 3 * DAY,
     earlierRejection: null,
     decidedByName: null,

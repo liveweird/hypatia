@@ -26,10 +26,9 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   that was pasted and is the one presented could do without the check of the name.
 - [new] **A CA bundle for the deployment**, ported from Flow's `CaBundle.kt`, for an authority that many connections share. Today it is the
   trust store of the JVM, or the certificate pasted into each connection.
-- [new] **Say on a waiting suggestion that its key was narrowed since**, so that whoever decides knows that the key could not suggest it
-  today. A revoked key is marked already.
-- [new] **A clear answer when a key's access cannot be changed because of an import.** The change waits 30 seconds for a listed database
-  that is being imported and then fails with a general error. Say what it waits for, and that revoking works at once.
+- [new] **A clear answer when an edit cannot be saved because of an import.** Editing metadata and links, deciding about suggestions and
+  saving or deleting a database wait up to 30 seconds for a database that is being imported and then fail with a general error. Changing
+  a key's access already answers after 5 seconds and names the database.
 - [new] **Remove old decided suggestions** after a time. They all stay, because a rejected one must not come back.
 
 ## Finding things
@@ -44,7 +43,7 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **A path alone in the picture**: "Show in the picture" opens the tables of the path one by one, and not every table within its steps.
 - [new] **The notes of a path on a table with more than 1,000 links**: one may be missing there, and the screen says so. It needs a read of its own.
 - [new] **One picker for the link form and the Toadie dialog**: both carry a copy of what `SearchPicker` does.
-- [new] **Lineage that an application makes.** A database only declares that of its views. An agent reads the application's code and suggests
+- [next] **Lineage that an application makes.** A database only declares that of its views. An agent reads the application's code and suggests
   the rest over MCP, starting with Lettuce.
 - [new] **Saved filters with a name**, like Toadie's lenses. Saved queries cover part of it.
 - [new] **Positions on the graph** that a person arranged and that stay.

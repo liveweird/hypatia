@@ -344,7 +344,10 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   any status, in the count and the page alike; a link whose other end is gone has a null `target` and the remembered path says where
   it was. `databaseId`, `schemaId` and `tableId` judge the asset (a link's source); only `assetId` finds either end. Paths sort with
   the asset's id before the suggestion's, in both directions, so one asset's suggestions stay together. A revoked key's suggestions
-  stay and are flagged (`client.revoked`). A pending row also carries `earlierRejection` (reason, when, by whom): the newest rejection of
+  stay and are flagged (`client.revoked`). So is, for people only, a pending one that its key, not revoked, could not suggest today
+  because an administrator narrowed its access since (`keyNarrowed`: a scope below `write`, or a reach that no longer allows it, judged
+  by `catalog/Reach.kt` in `SuggestionKeyAccess.kt`); it changes neither the condition, nor what can be approved, nor a filter or
+  count. A pending row also carries `earlierRejection` (reason, when, by whom): the newest rejection of
   its content that still stands, whatever its condition says (`LEFT JOIN LATERAL` in the page query, so the count and the ids cost
   nothing for it).
 - `suggest()` (`SuggestionService`) refuses an asset that is not ACTIVE with `404`, and locks like every other writer to the catalog:

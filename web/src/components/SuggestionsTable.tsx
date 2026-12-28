@@ -17,7 +17,7 @@ import { refPlace } from "../utils/assetPlace";
 import AssetName from "./AssetName";
 import DataTable from "./DataTable";
 import EmptyState from "./EmptyState";
-import HintedBadge from "./HintedBadge";
+import SuggestionKeyState from "./SuggestionKeyState";
 import LoadingBlock from "./LoadingBlock";
 import MarkedName from "./MarkedName";
 import SortHeader, { type SortDir } from "./SortHeader";
@@ -245,11 +245,7 @@ export default function SuggestionsTable({
           >
             <MarkedName text={row.client.name} />
           </Anchor>
-          {row.client.revoked && (
-            <div>
-              <HintedBadge color="gray" label={t("suggestions.revoked.label")} hint={t("suggestions.revoked.hint")} />
-            </div>
-          )}
+          <SuggestionKeyState suggestion={row} />
         </Table.Td>
         <Table.Td role="cell" style={TOP}>
           <TimeAgo at={row.createdAt} />

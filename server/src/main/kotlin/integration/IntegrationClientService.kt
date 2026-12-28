@@ -1,5 +1,6 @@
 package ch.nokillswit.integration
 
+import ch.nokillswit.authz.DatabaseBusyException
 import ch.nokillswit.catalog.Databases
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.db.lockingTransaction
@@ -75,6 +76,9 @@ data class AccessChange(
     val unknownDatabaseIds: List<UInt> = emptyList(),
 )
 
+/** What only a change of access adds to a refusal for a held database: the other way to stop a key waits for none. */
+private const val REVOKE_ADVICE = ". To stop the key, revoke it: that does not wait and works at once"
+
 /** SHA-256 hex digest — the at-rest form of every API key. No bcrypt work factor needed:
  *  keys contain 256 bits of server-generated randomness, not human-chosen secrets. */
 internal fun apiKeyHash(rawKey: String): String =
@@ -124,38 +128,41 @@ class IntegrationClientService(val database: R2dbcDatabase) {
      * so the CPU-bound hash never runs while this create holds a pooled connection.
      *
      * The databases [access] names are shared before the client's row is made, so none leaves the catalog between the check that
-     * it is there (a `400` otherwise) and its row in the list.
+     * it is there (a `400` otherwise) and its row in the list. A database that stays held makes no client: a `409`
+     * ([refusingWhenHeld]).
      */
     suspend fun create(name: String, createdBy: UInt, access: KeyAccess): IntegrationClientCreated {
         validateIntegrationClientName(name)
         val wanted = access.normalized()
         wanted.requireValid()
         val serviceAccountPasswordHash = discardedServiceAccountPasswordHash()
-        return suspendTransaction(database) {
-            val unknown = wanted.databaseIds() - shareCatalogedDatabases(wanted.databaseIds())
-            if (unknown.isNotEmpty()) throw BadRequestException("Unknown database: ${unknown.sorted().joinToString()}")
-            val rawKey = generateApiKey()
-            val record = IntegrationClients.insert {
-                it[IntegrationClients.name] = name
-                it[keyHash] = apiKeyHash(rawKey)
-                it[IntegrationClients.createdBy] = createdBy
-                it[createdAt] = System.currentTimeMillis()
-                it[IntegrationClients.scope] = IntegrationScope.READ.name.lowercase()
+        return refusingWhenHeld {
+            suspendTransaction(database) {
+                val unknown = wanted.databaseIds() - shareCatalogedDatabases(wanted.databaseIds())
+                if (unknown.isNotEmpty()) throw BadRequestException("Unknown database: ${unknown.sorted().joinToString()}")
+                val rawKey = generateApiKey()
+                val record = IntegrationClients.insert {
+                    it[IntegrationClients.name] = name
+                    it[keyHash] = apiKeyHash(rawKey)
+                    it[IntegrationClients.createdBy] = createdBy
+                    it[createdAt] = System.currentTimeMillis()
+                    it[IntegrationClients.scope] = IntegrationScope.READ.name.lowercase()
+                }
+                val clientId = record[IntegrationClients.id].value
+                val serviceUserId = insertServiceAccountInTransaction(
+                    name = name.take(MAX_NAME_LENGTH),
+                    email = "integration-client-$clientId@$SERVICE_ACCOUNT_EMAIL_DOMAIN",
+                    passwordHash = serviceAccountPasswordHash,
+                )
+                IntegrationClients.update({ IntegrationClients.id eq clientId }) {
+                    it[IntegrationClients.scope] = wanted.scope.name.lowercase()
+                    it[IntegrationClients.serviceUserId] = serviceUserId
+                    it[seesAll] = wanted.seesAll
+                    it[changesAll] = wanted.changesAll
+                }
+                insertKeyReachRows(clientId, wanted)
+                IntegrationClientCreated(id = clientId, apiKey = rawKey, serviceUserId = serviceUserId)
             }
-            val clientId = record[IntegrationClients.id].value
-            val serviceUserId = insertServiceAccountInTransaction(
-                name = name.take(MAX_NAME_LENGTH),
-                email = "integration-client-$clientId@$SERVICE_ACCOUNT_EMAIL_DOMAIN",
-                passwordHash = serviceAccountPasswordHash,
-            )
-            IntegrationClients.update({ IntegrationClients.id eq clientId }) {
-                it[IntegrationClients.scope] = wanted.scope.name.lowercase()
-                it[IntegrationClients.serviceUserId] = serviceUserId
-                it[seesAll] = wanted.seesAll
-                it[changesAll] = wanted.changesAll
-            }
-            insertKeyReachRows(clientId, wanted)
-            IntegrationClientCreated(id = clientId, apiKey = rawKey, serviceUserId = serviceUserId)
         }
     }
 
@@ -208,36 +215,60 @@ class IntegrationClientService(val database: R2dbcDatabase) {
      * read for that without a lock. It can only have grown by the time the row is held if the revision moved too, and can only
      * have shrunk by a database that left the catalog.
      *
+     * A database that stays held changes nothing: a `409` ([refusingWhenHeld]), before anything of the client is told.
+     *
      * The lists are judged (a `400`) after the client: a missing, revoked or stale one is told first. Their length alone is judged
      * before everything, since it bounds what is shared.
      */
     suspend fun setAccess(id: UInt, access: KeyAccess, revision: Long): AccessChange {
         val after = access.normalized()
         after.requireListLengths()
-        return lockingTransaction(database) {
-            val cataloged = shareCatalogedDatabases(keyReachRows(id).keys + after.databaseIds())
-            val row = lockKeyClient(id)
-                ?: return@lockingTransaction AccessChange(AccessOutcome.NOT_FOUND)
-            if (row[IntegrationClients.revokedAt] != null) return@lockingTransaction AccessChange(AccessOutcome.REVOKED)
-            if (row[IntegrationClients.accessRevision] != revision) {
-                return@lockingTransaction AccessChange(AccessOutcome.STALE_REVISION)
+        return refusingWhenHeld(advice = REVOKE_ADVICE) {
+            lockingTransaction(database) {
+                val cataloged = shareCatalogedDatabases(keyReachRows(id).keys + after.databaseIds())
+                val row = lockKeyClient(id)
+                    ?: return@lockingTransaction AccessChange(AccessOutcome.NOT_FOUND)
+                if (row[IntegrationClients.revokedAt] != null) return@lockingTransaction AccessChange(AccessOutcome.REVOKED)
+                if (row[IntegrationClients.accessRevision] != revision) {
+                    return@lockingTransaction AccessChange(AccessOutcome.STALE_REVISION)
+                }
+                after.requireValid()
+                val unknown = after.databaseIds() - cataloged
+                if (unknown.isNotEmpty()) {
+                    return@lockingTransaction AccessChange(AccessOutcome.UNKNOWN_DATABASE, unknownDatabaseIds = unknown.sorted())
+                }
+                val before = storedAccess(row, keyReachRows(id))
+                if (before == after) return@lockingTransaction AccessChange(AccessOutcome.UNCHANGED, before, after)
+                deleteKeyReachRows(id)
+                insertKeyReachRows(id, after)
+                IntegrationClients.update({ IntegrationClients.id eq id }) {
+                    it[scope] = after.scope.name.lowercase()
+                    it[seesAll] = after.seesAll
+                    it[changesAll] = after.changesAll
+                    it[accessRevision] = revision + 1
+                }
+                AccessChange(AccessOutcome.CHANGED, before, after)
             }
-            after.requireValid()
-            val unknown = after.databaseIds() - cataloged
-            if (unknown.isNotEmpty()) {
-                return@lockingTransaction AccessChange(AccessOutcome.UNKNOWN_DATABASE, unknownDatabaseIds = unknown.sorted())
-            }
-            val before = storedAccess(row, keyReachRows(id))
-            if (before == after) return@lockingTransaction AccessChange(AccessOutcome.UNCHANGED, before, after)
-            deleteKeyReachRows(id)
-            insertKeyReachRows(id, after)
-            IntegrationClients.update({ IntegrationClients.id eq id }) {
-                it[scope] = after.scope.name.lowercase()
-                it[seesAll] = after.seesAll
-                it[changesAll] = after.changesAll
-                it[accessRevision] = revision + 1
-            }
-            AccessChange(AccessOutcome.CHANGED, before, after)
+        }
+    }
+
+    /**
+     * Runs [change], which shares databases before it writes anything. One that stayed held is the `409`
+     * `urn:hypatia:database-busy`, which names those that are held once the failed transaction is over.
+     */
+    private suspend fun <T> refusingWhenHeld(advice: String = "", change: suspend () -> T): T = try {
+        change()
+    } catch (held: DatabaseStillHeldException) {
+        val names = suspendTransaction(database) { heldCatalogedDatabaseNames(held.databaseIds) }
+        throw DatabaseBusyException("${busyDetail(names)}. Nothing was changed; try again when that is done$advice", names)
+    }
+
+    private fun busyDetail(names: List<String>): String {
+        val quoted = names.joinToString { "\"$it\"" }
+        return when (names.size) {
+            0 -> "A database on the list was being imported or deleted"
+            1 -> "The database $quoted is being imported or deleted"
+            else -> "The databases $quoted are being imported or deleted"
         }
     }
 

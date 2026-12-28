@@ -38,6 +38,9 @@ changesDatabaseIds, revision}`, every field required, `204`. The key stays the s
 `revision` is the `accessRevision` that was read: a stale one is `409` `urn:hypatia:access-changed`, so a form never writes over a
 change it has not seen. The order of answers is in the contract (`documentation.yaml`). An access the client already has writes
 nothing; a real change is audited `integration_client.access_changed` ([observability.md](observability.md)).
+Create and this wait about 5 seconds for the databases of the lists while an import or a deletion holds one
+([persistence.md](persistence.md) "Locks and cooperating writers"); then they change nothing and answer `409`
+`urn:hypatia:database-busy`, naming those still held in `databases`. Revoke waits for none.
 
 **Scopes.** A key has a scope, `read`, `write` or `trusted` (`IntegrationScope`), which an administrator may change. They rank in
 that order and a scope grants what the ones before it do (`McpToolContext.guarded(tool, needs)` compares the ranks, so the order of
@@ -150,6 +153,7 @@ what or where. `pending` counts the suggestions about hidden databases too.
 **What a change by a key does elsewhere**: an import that removes a table makes the links into it inactive, those that start in a
 database the key does not see or may not change included, as any import does; and a link that is added stands in the history of both its ends.
 What a key suggested before an administrator narrowed it still waits, and a person's approval applies it: reject what is unwanted.
+The reviewer sees which those are (`keyNarrowed`, [catalog-model.md](catalog-model.md) "Suggestions").
 
 `McpReachTest` calls every tool with a key that does not see a database whose texts all carry a marker, and no answer may hold it; its
 cases must name every tool of `tools/list`.

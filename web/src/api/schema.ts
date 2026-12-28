@@ -1313,6 +1313,10 @@ export interface paths {
          *     changed later (`PUT /api/v1/integration-clients/{id}/access`); the name and the key cannot. Every client, regardless of scope, is also
          *     given its own service account (never listed under `/users`) so a write made
          *     through the client carries an ordinary `created_by`.
+         *
+         *     The call waits about 5 seconds in all while an import is writing, or a delete removing, a database on either list (longer when
+         *     the database passes from one of them to the next meanwhile). After that it is a `409` of type `urn:hypatia:database-busy`,
+         *     whose `databases` names those still held, and no client is made: try again when the import or the deletion is done.
          */
         post: operations["createIntegrationClient"];
         delete?: never;
@@ -1362,16 +1366,19 @@ export interface paths {
          *     databases to change, which counts once its scope is raised. A list names at most 1,000 ids as sent; an id named twice is stored
          *     once.
          *
-         *     The change waits while an import is writing, or a delete removing, a database on a list the key has or is to have. Past the
-         *     server's statement timeout it fails with `500` and changes nothing. Revoking waits for no database, so it stops a key at once.
+         *     The change waits about 5 seconds in all while an import is writing, or a delete removing, a database on a list the key has or
+         *     is to have (longer when the database passes from one of them to the next meanwhile). After that it is a `409` of type `urn:hypatia:database-busy`, whose `databases` names those still held, and
+         *     nothing is changed: try again when the import or the deletion is done. Revoking waits for no database, so it stops a key at
+         *     once.
          *
          *     `revision` is the client's `accessRevision` as it was read. It moves with every real change of the access, also when the key
          *     itself adds a database it has just created to its lists. A stale one is a `409` of type `urn:hypatia:access-changed` and changes
          *     nothing: read the client again. A call that asks for the access the client already has is a `204` that writes and audits
          *     nothing; a real change is audited as `integration_client.access_changed`.
          *
-         *     Order of answers: `401`, `403`, `400` (the body does not have the shape, or a list names more than 1,000 ids), `404`, `409` (revoked),
-         *     `409` (stale `revision`), `400` (the lists break a rule or name a database that is unknown or deleted).
+         *     Order of answers: `401`, `403`, `400` (the body does not have the shape, or a list names more than 1,000 ids), `409` (a
+         *     database stays held), `404`, `409` (revoked), `409` (stale `revision`), `400` (the lists break a rule or name a database that
+         *     is unknown or deleted).
          */
         put: operations["setIntegrationClientAccess"];
         post?: never;
@@ -3431,6 +3438,8 @@ export interface components {
              */
             assetRevision: number;
             client: components["schemas"]["SuggestionClient"];
+            /** @description True for a waiting suggestion whose key, not revoked, could not make it today: its scope is below `write`, or what it reaches no longer allows it (a link to add or remove needs both ends seen and its start, or either end of a duplicate, changeable; a link whose other end left the catalog is judged by its start; any other fact needs its asset's database changeable). False for a decided one and for a revoked key (`client.revoked`). It changes neither `condition` nor what can be approved. */
+            keyNarrowed: boolean;
             /**
              * Format: int64
              * @description When the fact was first suggested: a correction of the key's own waiting suggestion keeps it (and what it would replace), only taking one back and suggesting again starts afresh.
@@ -4170,6 +4179,17 @@ export interface components {
             avg: number;
             /** Format: double */
             max: number;
+        };
+        /** @description A `ProblemDetail`, with `databases` when its `type` is `urn:hypatia:database-busy`. */
+        DatabaseBusyProblem: {
+            /** @default about:blank */
+            type: string;
+            title: string;
+            status: number;
+            detail?: string;
+            instance?: string;
+            /** @description Only with `urn:hypatia:database-busy`, and then always: the names of the databases on the lists that an import or a deletion still held when the request gave up; empty when they were free again by the time they were looked for. */
+            databases?: string[];
         };
         /** @description RFC 7807 problem detail. Served as `application/problem+json`. */
         ProblemDetail: {
@@ -6386,6 +6406,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+            /** @description A database on a list stayed held by an import or a deletion for about 5 seconds (problem type `urn:hypatia:database-busy`); no client was made. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
+                };
+            };
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -6466,13 +6495,13 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description The client is revoked; or its access was changed since `revision` was read (problem type `urn:hypatia:access-changed`). */
+            /** @description The client is revoked; or its access was changed since `revision` was read (problem type `urn:hypatia:access-changed`); or a database on a list stayed held by an import or a deletion for about 5 seconds (problem type `urn:hypatia:database-busy`, with `databases`). Nothing was changed. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                    "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
                 };
             };
             500: components["responses"]["InternalServerError"];

@@ -39,7 +39,7 @@ import RevealablePassword from "../components/RevealablePassword";
 import TableLoadingRow from "../components/TableLoadingRow";
 import { charCountDescription } from "../utils/charCount";
 import { accessBody, accessSummary, NEW_KEY_ACCESS, SCOPE_BADGES } from "../utils/keyAccess";
-import { dropDeletedDatabases } from "../utils/keyAccessErrors";
+import { busyDatabases, createBusyMessage, dropDeletedDatabases } from "../utils/keyAccessErrors";
 import { keyboardScroll } from "../utils/keyboardScroll";
 import { FORM_MAX_WIDTH } from "../utils/layout";
 import { INTEGRATION_CLIENT_NAME_MAX } from "../utils/limits";
@@ -115,6 +115,11 @@ export default function IntegrationClients() {
       void queryClient.invalidateQueries({ queryKey: ["integrationClients"] });
     } catch (err) {
       if (!ownsCurrentSession(owner)) return;
+      const busy = busyDatabases(err);
+      if (busy) {
+        setCreateError(createBusyMessage(busy, t));
+        return;
+      }
       // A database chosen in the form may have been deleted meanwhile: it is taken off, and nothing is created by itself.
       if (err instanceof ApiError && err.status === 400) {
         const left = await dropDeletedDatabases(queryClient, access);

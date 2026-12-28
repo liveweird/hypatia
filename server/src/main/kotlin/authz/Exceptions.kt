@@ -37,6 +37,12 @@ open class ConflictException(message: String = "Conflict") : RuntimeException(me
 open class TypedConflictException(message: String, val problemType: String) : ConflictException(message)
 
 /**
+ * A change that gave up waiting for a database that an import or a deletion holds, having changed nothing → typed 409
+ * (`urn:hypatia:database-busy`) whose body also names, in `databases`, those that were still held; none when they were free again.
+ */
+class DatabaseBusyException(message: String, val databases: List<String>) : TypedConflictException(message, "urn:hypatia:database-busy")
+
+/**
  * A passwordless account (SSO-only) asked to change its own password, which presupposes a
  * current one → typed 409 (`urn:hypatia:password-not-set`, `plugins/ErrorHandling.kt`). A
  * [ConflictException] subclass, so an unregistered handler would still render a plain 409.

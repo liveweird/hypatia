@@ -7,7 +7,7 @@ import { ApiError, ownsCurrentSession, sessionBoundary } from "../api/http";
 import { getIntegrationClient, type IntegrationClient, setIntegrationClientAccess } from "../api/integrationClients";
 import { useFocusAfterFailure } from "../hooks/useFocusAfterRemoval";
 import { accessBody, type AccessDraft, accessOf } from "../utils/keyAccess";
-import { dropDeletedDatabases } from "../utils/keyAccessErrors";
+import { accessBusyMessage, busyDatabases, dropDeletedDatabases } from "../utils/keyAccessErrors";
 import { saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 import KeyAccessFields from "./KeyAccessFields";
@@ -172,6 +172,9 @@ function KeyAccessForm({
 
 /** Why the save was refused, and what has been read anew because of it. Nothing is saved by itself. */
 async function explain(err: unknown, edit: Edit, cache: QueryClient, t: TFunction): Promise<Refusal> {
+  // Before the other 409s: the key is as it was, and the form as typed can be saved again.
+  const busy = busyDatabases(err);
+  if (busy) return { message: accessBusyMessage(busy, t) };
   if (err instanceof ApiError && err.status === 409) {
     if (err.type !== ACCESS_CHANGED) return { message: t("integration.error.alreadyRevoked"), dead: true };
     return readAnew(edit, cache, t);
