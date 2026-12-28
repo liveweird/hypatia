@@ -242,6 +242,39 @@ function OwnerName({ id, fallback }: { id: string | null; fallback: string }) {
   );
 }
 
+/**
+ * Whether there is nothing to do but reject: what no `force` passes, and a forced correction whose link was not read, since there
+ * is nothing to say was seen.
+ */
+function isBlocked(row: Suggestion, force: boolean, link: Link | null): boolean {
+  switch (row.condition) {
+    case "CLASSIFICATION_GONE":
+    case "OWNER_GONE":
+    case "LINK_GONE":
+    case null:
+      return true;
+    default:
+      return (row.condition === "ASSET_REMOVED" && !canForce(row)) || (force && row.action === "CHANGE" && link === null);
+  }
+}
+
+/**
+ * The body of the approval: the person's changes and the revision of the read, `force` when the condition asks for it, and with a
+ * forced correction the link as the dialog showed it (`linkSeen`): editing a link moves no revision, so the server compares this
+ * with the link and refuses when somebody wrote on it since. It is sent in no other case.
+ */
+function requestOf(
+  changes: Partial<SuggestionApproveOneRequest>,
+  revision: number,
+  force: boolean,
+  row: Suggestion,
+  link: Link | null,
+): Partial<SuggestionApproveOneRequest> {
+  if (!force) return { ...changes, revision };
+  if (row.action !== "CHANGE" || !link) return { ...changes, revision, force };
+  return { ...changes, revision, force, linkSeen: { text: link.note, transformation: link.transformation } };
+}
+
 /** What a person changed in the agent's origin, owner or transformation: only what differs from what the agent suggested. */
 function changesOf(
   suggestion: Suggestion,
@@ -393,19 +426,13 @@ export default function SuggestionApproveModal({
   const row = live?.row ?? suggestion;
   // A person approves over what bulk approval skips, and an edit over an agent's value that is already so replaces what somebody typed.
   const force = canForce(row) || (row.condition === "ALREADY_SO" && edited);
-  const blocked =
-    row.condition === "CLASSIFICATION_GONE" ||
-    row.condition === "OWNER_GONE" ||
-    row.condition === "LINK_GONE" ||
-    (row.condition === "ASSET_REMOVED" && !canForce(row)) ||
-    row.condition === null;
+  const blocked = isBlocked(row, force, live?.link ?? null);
   const blankText = textEdit && text.trim() === "";
 
   const approve = useMutation({
     mutationFn: () => {
-      const revision = live?.asset.revision;
-      if (revision === undefined) throw new Error("unread");
-      return approveSuggestion(suggestion.id, { ...changes, revision, ...(force ? { force: true } : {}) });
+      if (!live) throw new Error("unread");
+      return approveSuggestion(suggestion.id, requestOf(changes, live.asset.revision, force, row, live.link));
     },
     onError: (failure) => {
       if (isNoLongerWaiting(failure)) void queryClient.invalidateQueries({ queryKey: [SUGGESTIONS_KEY] });
@@ -520,7 +547,8 @@ export default function SuggestionApproveModal({
             <Button
               color={force ? "orange" : "teal"}
               loading={busy}
-              disabled={!live || blocked || blankText || conflict}
+              // Not while it is read anew: what would be sent is what is still on the screen, which the server has just refused.
+              disabled={!live || fresh.isFetching || blocked || blankText || conflict}
               onClick={() => approve.mutate()}
             >
               {t(force ? "suggestions.approve.anyway" : "suggestions.approve.submit")}
@@ -542,6 +570,10 @@ function failureText(problem: unknown, suggestion: Suggestion, t: TFunction): st
     // The server's one type for both: for a correction the link was there from the start, and what it says already is the change.
     if (suggestion.action === "CHANGE" && problem.type === "urn:hypatia:suggestion-already-so") {
       return t("suggestions.approve.error.correctionAlreadySo");
+    }
+    // Of a correction the one type says either: the asset it starts at changed, or the link no longer says what was shown.
+    if (suggestion.action === "CHANGE" && problem.type === "urn:hypatia:suggestion-revision-changed") {
+      return t("suggestions.approve.error.linkRevisionChanged");
     }
     if (problem.status === 409) {
       const key = problem.type ? CONFLICTS[problem.type] : undefined;

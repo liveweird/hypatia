@@ -317,6 +317,7 @@
       "limit": "The asset would have more than 50 classifications.",
       "alreadySo": "The link is there already. To change it, edit the link itself.",
       "correctionAlreadySo": "The link already says this. To change it, edit the link itself.",
+      "linkRevisionChanged": "The link, or the asset it starts at, changed after you opened this. Nothing was changed; look again to see what is there now.",
       "conflict": "It changed in the meantime. Nothing was changed; look again.",
       "gone": "This suggestion no longer exists."
     },

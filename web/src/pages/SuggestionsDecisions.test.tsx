@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import Suggestions from "./Suggestions";
 import type { Suggestion, SuggestionSkipReason } from "../api/suggestions";
-import { asset, page, ref } from "../test/assetFixtures";
+import { asset, link, page, ref } from "../test/assetFixtures";
 import { database } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
@@ -242,6 +242,40 @@ describe("deciding on suggestions", () => {
       await user.click(screen.getByRole("button", { name: "Open it" }));
       expect(screen.queryByText(/that is cut and that you have not opened/)).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Show less" })).toBeInTheDocument();
+    });
+
+    test("neither the bar nor a key forces a correction: it takes the dialog that shows the link", async () => {
+      const user = userEvent.setup();
+      const row = suggestion({
+        id: 1,
+        kind: "LINK",
+        action: "CHANGE",
+        linkKind: "REFERENCES",
+        linkId: 3,
+        target: ref({ id: 50, name: "id" }),
+        text: "New words.",
+        condition: "CHANGED_SINCE",
+      });
+      const links = { items: [link({ id: 3, note: "Typed by a person." })], total: 1 };
+      const fetchMock = stack({ items: [row], extra: [{ match: /\/api\/v1\/assets\/\d+\/links$/, respond: () => jsonResponse(200, links) }] });
+      renderWithProviders(<Suggestions />, { route: "/suggestions" });
+      await user.click(await screen.findByRole("checkbox", { name: /^Select: Correct a link/ }));
+      expect(screen.getByRole("button", { name: "Approve 0" })).toBeDisabled();
+      // with the row ticked the key decides on the selection, which sends nothing either
+      await user.click(screen.getByRole("button", { name: "Clear selection" }));
+      fireEvent.keyDown(screen.getByRole("row", { name: /^Correct a link/ }), { key: "a" });
+      const dialog = await screen.findByRole("dialog", { name: "Approve anyway" });
+      await within(dialog).findByText("Typed by a person.");
+      const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+      expect(posts()).toHaveLength(0);
+      await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
+      await waitFor(() => expect(posts()).toHaveLength(1));
+      expect(String(posts()[0]![0])).toMatch(/\/suggestions\/1\/approve$/);
+      expect(JSON.parse(String(posts()[0]![1]?.body))).toEqual({
+        revision: 9,
+        force: true,
+        linkSeen: { text: "Typed by a person.", transformation: null },
+      });
     });
 
     test("the bar says when 500 are selected, the most one decision takes", async () => {

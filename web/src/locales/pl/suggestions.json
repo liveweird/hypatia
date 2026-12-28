@@ -377,6 +377,7 @@
       "limit": "Zasób miałby więcej niż 50 klasyfikacji.",
       "alreadySo": "Takie powiązanie już istnieje. Aby je zmienić, edytuj samo powiązanie.",
       "correctionAlreadySo": "Powiązanie ma już taką treść. Aby je zmienić, edytuj samo powiązanie.",
+      "linkRevisionChanged": "Po otwarciu tego okna zmieniło się powiązanie albo zasób, od którego ono wychodzi. Nic nie zmieniono; sprawdź jeszcze raz, co jest teraz.",
       "conflict": "Zmieniło się w międzyczasie. Nic nie zmieniono; sprawdź jeszcze raz.",
       "gone": "Ta propozycja już nie istnieje."
     },

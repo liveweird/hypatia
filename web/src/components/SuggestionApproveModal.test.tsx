@@ -248,6 +248,62 @@ describe("what is sent", () => {
     expect(await within(dialog).findByText("The link exists. Copied as is")).toBeInTheDocument();
   });
 
+  const derived = { id: 9, kind: "LINK" as const, action: "CHANGE" as const, linkKind: "DERIVED_FROM" as const, linkId: 3, target: ref({ id: 50 }) };
+
+  test("a forced correction says what the dialog showed as the link, both values also where there is none", async () => {
+    const row = suggestion({ ...derived, text: "New words.", transformation: "COPY", condition: "CHANGED_SINCE" });
+    const fetchMock = serve(row, { links: [link({ id: 3, kind: "DERIVED_FROM", note: "Typed by a person.", transformation: null })] });
+    const { user, onClose } = open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    await within(dialog).findByText("Typed by a person.");
+    await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true, linkSeen: { text: "Typed by a person.", transformation: null } }]);
+  });
+
+  test.each(["ADD", "REMOVE"] as const)("a forced %s of a link says nothing of a link seen", async (action) => {
+    const row = suggestion({ ...derived, action, text: null, linkId: action === "ADD" ? null : 3, condition: "CHANGED_SINCE" });
+    const fetchMock = serve(row, { links: [link({ id: 3, kind: "DERIVED_FROM", target: derived.target, note: "A note." })] });
+    const { user, onClose } = open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    await user.click(await within(dialog).findByRole("button", { name: "Approve anyway" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true }]);
+  });
+
+  test("a link written on since is read anew and shown, and nothing is sent again until the person says so", async () => {
+    const row = suggestion({ ...derived, text: "New words.", transformation: "COPY", condition: "CHANGED_SINCE" });
+    const links = [link({ id: 3, kind: "DERIVED_FROM", note: "As first shown.", transformation: "COPY" })];
+    let refuse = true;
+    const fetchMock = serve(row, {
+      links,
+      approve: () => (refuse ? problem(409, "urn:hypatia:suggestion-revision-changed") : approvedOk()),
+    });
+    const { user, onClose } = open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    await within(dialog).findByText("As first shown.");
+    links[0] = link({ id: 3, kind: "DERIVED_FROM", note: "Written meanwhile.", transformation: "AGGREGATED" });
+    await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
+    expect(await within(dialog).findByText(/The link, or the asset it starts at, changed after you opened this/)).toBeInTheDocument();
+    refuse = false;
+    expect(within(dialog).getByRole("button", { name: "Approve anyway" })).toBeDisabled();
+    await user.click(within(dialog).getByRole("button", { name: "Look again" }));
+    expect(await within(dialog).findByText("Written meanwhile.")).toBeInTheDocument();
+    expect(sentBodies(fetchMock)).toHaveLength(1);
+    await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock).at(-1)).toEqual({ revision: 9, force: true, linkSeen: { text: "Written meanwhile.", transformation: "AGGREGATED" } });
+  });
+
+  test("a correction cannot be forced over a link that was not read", async () => {
+    const row = suggestion({ ...derived, text: "New words.", condition: "RIVAL" });
+    serve(row, { links: [] });
+    open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("No such link")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Approve anyway" })).toBeDisabled();
+  });
+
   test("a correction that is already so and edited is refused in words that fit a correction", async () => {
     const row = suggestion({ id: 9, kind: "LINK", action: "CHANGE", linkKind: "DERIVED_FROM", linkId: 3, target: ref({ id: 50 }), transformation: "COPY", condition: "ALREADY_SO" });
     serve(row, { links: [link({ id: 3, kind: "DERIVED_FROM" })], approve: () => problem(409, "urn:hypatia:suggestion-already-so") });
