@@ -46,6 +46,9 @@ data class SuggestedGraphLine(
 @Serializable
 data class SuggestedGraphLinks(val level: GraphLevel, val lines: List<SuggestedGraphLine>, val truncated: Boolean)
 
+/** SQL: the actions a line can stand for, as a list of literals. */
+private val LINE_ACTIONS = SuggestedLinkAction.entries.joinToString { "'${it.action.name}'" }
+
 /** The ids of the request: one to [MAX_GRAPH_NODES], each once. */
 internal fun SuggestedGraphLinksRequest.distinctNodeIds(): List<UInt> {
     if (nodeIds.isEmpty()) throw BadRequestException("nodeIds is required: at least one, at most $MAX_GRAPH_NODES")
@@ -57,6 +60,7 @@ internal fun SuggestedGraphLinksRequest.distinctNodeIds(): List<UInt> {
  * The lines the waiting link suggestions make between [nodeIds] at [level], as the graph rolls up the confirmed links: a schema stands
  * for its tables' and columns' links, a table for its columns', and inside one node there is nothing to draw. Waiting is the list's
  * own notion (`SuggestionFilter().conditions(Reach.EVERYTHING)`, which the counts use too): no DELETED asset, no damaged database or row.
+ * Of those only what a line can say ([SuggestedLinkAction]): a correction of a link neither adds nor removes one, and draws none.
  */
 internal suspend fun suggestedGraphLinks(
     level: GraphLevel,
@@ -68,7 +72,7 @@ internal suspend fun suggestedGraphLinks(
     val ends = SqlText(
         "SELECT ${liftedEnds(level, "a")} AS s, ${liftedEnds(level, "ta")} AS t, sg.link_kind AS kind, sg.action AS action " +
             "FROM assets a $SUGGESTION_JOINS WHERE ",
-    ).add(waiting)
+    ).add(waiting).sql(" AND sg.action IN ($LINE_ACTIONS)")
     // The nodes are a relation to join, not an array to test every row against: `x = ANY(CAST($1 AS bigint[]))` parses the array again
     // for every row it is asked of (1.5 s for 500 nodes and 9,000 waiting suggestions, against 35 ms joined). And the plan is made for
     // THESE nodes: after five executions PostgreSQL may keep one plan for any parameter, which takes `unnest($1)` for ten rows, joins

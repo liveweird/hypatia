@@ -266,10 +266,11 @@ waits and what a person decided (`suggestions/SuggestionModel.kt` `OwnSuggestion
   key makes none and a `trusted` key's entries apply at once. A key whose scope was changed keeps what it made while it was a `write`
   key (a `read` key lists it and cannot withdraw it), and no key sees what an earlier key suggested (a rotation starts empty).
 - **An item** has `id`, `status`, `path` (where the asset is now), `fact` (the stored subject in the agent's words, `factName`: `description`,
-  `origin`, `originNote`, `owner`, `classification:<key>`, `link:<KIND>:<path of the other end>`, `unlink:<link id>`; the same strings as `refused`),
-  `action` (`SET`, `CLEAR`, `ADD`, `REMOVE`), the value it suggested (`text`, `origin`, `owner` (its key), `transformation`; what is null is left out), and
+  `origin`, `originNote`, `owner`, `classification:<key>`, `link:<KIND>:<path of the other end>`, `unlink:<link id>`, `change:<link id>` (a correction of a link's note and transformation, which
+  no tool makes yet); the same strings as `refused`),
+  `action` (`SET`, `CLEAR`, `ADD`, `REMOVE`, `CHANGE`), the value it suggested (`text`, `origin`, `owner` (its key), `transformation`; what is null is left out), and
   - for a waiting one the `condition` (`SUGGESTION_CONDITION`, the one definition the list and a decision use): `OK`, `ALREADY_SO`,
-    `CHANGED_SINCE`, `REJECTED_BEFORE`, `ASSET_REMOVED`, `CLASSIFICATION_GONE`, `OWNER_GONE`. The tool description only names them: they tell what a
+    `CHANGED_SINCE`, `REJECTED_BEFORE`, `ASSET_REMOVED`, `CLASSIFICATION_GONE`, `OWNER_GONE`, `LINK_GONE`. The tool description only names them: they tell what a
     person will see, and the agent need do nothing about any of them. **`RIVAL` is withheld**: a row that is one reads `OK`
     (`toOwn` in `SuggestionService.kt`, the one place). Otherwise a key could change its own value and see from `RIVAL` or `OK` what
     another key has waiting about the same fact, which is another key's content. `REJECTED_BEFORE` only says that a person rejected

@@ -11,6 +11,8 @@ import ch.nokillswit.catalog.LineageCheckPage
 import ch.nokillswit.catalog.LineagePathsResponse
 import ch.nokillswit.catalog.LineageResponse
 import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.LinkList
+import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.OverviewResponse
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
@@ -45,6 +47,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -324,6 +327,44 @@ class SuggestionSeparationTest {
                 assertFalse("suggestions" in approved.getAssetKeys, "nothing waits any more")
                 val after = admin.get("/api/v1/assets?kind=COLUMN&databaseId=${db.id}&hasWaitingSuggestions=true&pageSize=100")
                 assertEquals(emptyList(), after.body<AssetPage>().items, "decided, so nothing waits any more")
+            }
+        }
+
+    @Test
+    fun `a waiting correction of a link shows on no surface of the confirmed catalog, and on all once a person approves`() =
+        testApplication {
+            configureApp("integration.enabled" to "true")
+            startApplication()
+            val admin = catalogAdmin()
+            val db = admin.addDatabase()
+            fun table(name: String) = TableSnapshot(name, columns = listOf(columnOf("id", "integer", nullable = false)))
+            admin.importSchemas(db.id, SchemaSnapshot("public", null, listOf("a", "b").map(::table)))
+            val a = admin.assetAt(db.id, "${db.name}.public.a.id")
+            val b = admin.assetAt(db.id, "${db.name}.public.b.id")
+            val linkId = admin.link(LinkKind.DERIVED_FROM, a.id, b.id)
+            val link = admin.get("/api/v1/assets/${a.id}/links").body<LinkList>().items.single { it.id == linkId }
+            settle()
+            val word = "zz${UUID.randomUUID().toString().take(8).filter { it.isLetterOrDigit() }.lowercase()}"
+            withMcpAgent(IntegrationScope.WRITE) { agent ->
+                suspend fun surfaces(): List<String> = listOf(
+                    admin.get("/api/v1/assets/${a.id}/links").bodyAsText(),
+                    admin.get("/api/v1/graph?databaseId=${db.id}&level=COLUMN").bodyAsText(),
+                    admin.get("/api/v1/lineage?databaseId=${db.id}").bodyAsText(),
+                    // Without the key's own suggestions, which are told apart under their own key.
+                    JsonObject(agent.call("get_asset", mcpArgs("path" to a.path)).data - "suggestions").toString(),
+                )
+                val before = surfaces()
+                withSuggestingKey { key ->
+                    val id = key.correct(link, "The $word words", LinkTransformation.AGGREGATED)
+
+                    assertEquals(before, surfaces().map { it.replace(Regex(""",?"suggestionsOfOthers":1"""), "") })
+
+                    val decision = admin.postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(listOf(id)))
+                    assertEquals(HttpStatusCode.OK, decision.status, decision.bodyAsText())
+                    val after = surfaces()
+                    assertTrue(listOf(0, 3).all { word in after[it] }, "the link's note, to a person and to a key")
+                    assertTrue(listOf(0, 3).all { "AGGREGATED" in after[it] })
+                }
             }
         }
 

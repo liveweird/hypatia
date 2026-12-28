@@ -1,5 +1,7 @@
 package ch.nokillswit
 
+import ch.nokillswit.catalog.LinkResponse
+import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
@@ -47,6 +49,26 @@ internal suspend fun ApplicationTestBuilder.reviewer(): ReviewerUser {
 
 internal suspend fun SuggestingKey.suggest(vararg facts: SuggestedFact) =
     TestSuggestions.service.suggest(clientId, serviceUserId, facts.toList(), Reach.EVERYTHING)
+
+/**
+ * A correction of [link] as the key has it waiting: no tool stores one yet, so it is inserted by SQL with what such a row carries (a
+ * LINK with the action CHANGE, the subject of a removal of the link, and the note and transformation the link would have). Returns its
+ * id. Call [settle] first when the link was just written: what touched it at or after the row was made counts as changed since.
+ */
+internal suspend fun SuggestingKey.correct(link: LinkResponse, note: String?, transformation: LinkTransformation? = null): UInt =
+    suspendTransaction(sharedDatabaseForTests()) {
+        val sql = SqlText(
+            "INSERT INTO suggestions (client_id, suggested_by, asset_id, asset_path, kind, action, subject, link_id, link_kind, " +
+                "target_id, target_path, status, created_at, text_value, transformation) VALUES (",
+        ).bind(clientId).sql(", ").bind(serviceUserId).sql(", ").bind(link.source.id).sql(", ").bind(link.source.path)
+            .sql(", 'LINK', 'CHANGE', ").bind("unlink:${link.id}").sql(", ").bind(link.id).sql(", ").bind(link.kind.name)
+            .sql(", ").bind(link.target.id).sql(", ").bind(link.target.path).sql(", 'PENDING', ").bind(System.currentTimeMillis())
+            .sql(", ")
+        note?.let { sql.bind(it) } ?: sql.sql("NULL")
+        sql.sql(", ")
+        transformation?.let { sql.bind(it.name) } ?: sql.sql("NULL")
+        sql.sql(") RETURNING id").rows { it.id("id") }.single()
+    }
 
 /** The ids of the key's suggestions, oldest first, whatever their status. */
 internal suspend fun SuggestingKey.ids(): List<UInt> = suspendTransaction(sharedDatabaseForTests()) {

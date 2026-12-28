@@ -102,6 +102,24 @@ class SuggestionCountsTest {
     }
 
     @Test
+    fun `a waiting correction of a link counts at both its ends, as the list counts it`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { key ->
+                val link = shop.admin.addLink(LinkKind.REFERENCES, shop.asset("orders.total").id, shop.asset("customers.name").id)
+                settle()
+                key.correct(link, "Words")
+                val source = shop.asset("orders.total")
+                val target = shop.asset("customers.name")
+
+                assertEquals(mapOf(source.id to 1, target.id to 1), shop.countsOf(source, target))
+                assertEquals(1, shop.countsOf(shop.asset("orders"))[shop.asset("orders").id])
+                assertEquals(0, shop.countsOf(shop.asset("customers"))[shop.asset("customers").id], "a table counts a link at its source")
+                shop.assertAgreement("a correction")
+            }
+        }
+    }
+
+    @Test
     fun `the number is the total of the list it leads to, for every table and column, with a link counted at both its ends`() =
         testApplication {
             shop { shop ->

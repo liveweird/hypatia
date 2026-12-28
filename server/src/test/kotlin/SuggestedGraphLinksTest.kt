@@ -7,6 +7,7 @@ import ch.nokillswit.catalog.GraphLevel
 import ch.nokillswit.catalog.GraphResponse
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkRequest
+import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.MAX_GRAPH_NODES
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.suggestions.MAX_SUGGESTED_GRAPH_LINES
@@ -160,6 +161,32 @@ class SuggestedGraphLinksTest {
         line(LinkKind.DUPLICATES, "archive", "public", SuggestedLinkAction.ADD, 2),
         line(LinkKind.DERIVED_FROM, "public", "archive", SuggestedLinkAction.ADD, 1),
     )
+
+    @Test
+    fun `a waiting correction of a link draws no line, breaks no answer, and is found by the list of links and not by an action`() =
+        testApplication {
+            shop { shop ->
+                val link = shop.admin.addLink(LinkKind.DERIVED_FROM, shop.id("archive.orders.total"), shop.id("public.orders.total"))
+                settle()
+                val id = shop.key.correct(link, "SECRET-NOTE", LinkTransformation.COPY)
+                for (level in GraphLevel.entries) {
+                    assertEquals(emptySet(), shop.everyLine(level), "a correction neither adds nor removes: $level")
+                }
+
+                // Beside one that does draw a line, the number is that one's alone, and so is the list the line leads to.
+                shop.other.suggest(SuggestedLinkRemoval(link.id))
+                val line = shop.line(
+                    LinkKind.DERIVED_FROM, "archive.orders.total", "public.orders.total", SuggestedLinkAction.REMOVE, 1,
+                )
+                assertEquals(setOf(line), shop.everyLine(GraphLevel.COLUMN))
+                shop.assertAgreement("beside a correction")
+
+                val links = shop.admin.get("/api/v1/suggestions?linkFromId=${line.source}&linkToId=${line.target}")
+                assertEquals(HttpStatusCode.OK, links.status, links.bodyAsText())
+                assertEquals(2L, links.body<SuggestionPage>().total, "without an action, every suggestion about the link")
+                assertTrue(links.body<SuggestionPage>().items.any { it.id == id })
+            }
+        }
 
     @Test
     fun `a line is rolled up as the graph rolls up links, and its number is the total of the list it leads to, at every level`() =

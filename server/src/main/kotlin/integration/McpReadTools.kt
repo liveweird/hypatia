@@ -397,7 +397,7 @@ private fun Server.addListDuplicateCandidates(context: McpToolContext, catalog: 
 }
 
 private const val SUGGESTION_CONDITIONS =
-    "OK, ALREADY_SO, CHANGED_SINCE, REJECTED_BEFORE, ASSET_REMOVED, CLASSIFICATION_GONE, OWNER_GONE: " +
+    "OK, ALREADY_SO, CHANGED_SINCE, REJECTED_BEFORE, ASSET_REMOVED, CLASSIFICATION_GONE, OWNER_GONE, LINK_GONE: " +
         "what a person will see; nothing for you to do."
 
 /** What `get_asset` says of a key's own suggestions: apart from the confirmed fields, and only a count of the others'. */
@@ -413,7 +413,8 @@ private fun Server.addListSuggestions(context: McpToolContext, catalog: KeyCatal
         "still lists what it made then. Nothing is listed that names a database this key does not see. " +
         "These are suggestions, not facts of the catalog, and not part of the confirmed fields get_asset and search_assets show. " +
         "Each item has id, status, path (where the asset is now), fact (as in refused: description, origin, originNote, " +
-        "classification:<key>, owner, link:<KIND>:<path of the other end> or unlink:<link id>), action (SET, CLEAR, ADD or REMOVE) " +
+        "classification:<key>, owner, link:<KIND>:<path of the other end>, unlink:<link id> or change:<link id>), " +
+        "action (SET, CLEAR, ADD, REMOVE or CHANGE) " +
         "and what you suggested (text, origin, transformation, owner as its key). A waiting one has a condition; a decided one has " +
         "decidedAt (milliseconds " +
         "since 1970), reason (only when a person rejected it and wrote one) and edited (true: the person approved another value " +

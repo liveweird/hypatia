@@ -23,15 +23,15 @@ import ch.nokillswit.infra.db.textOrNull
  * the classifications `FOR SHARE` in id order, the owners they set `FOR SHARE` in id order (last, as `changeMetadata` takes them: a
  * deletion
  * of an owner that came first is `OWNER_GONE`, one that comes later waits and then finds the owner in use), the rows of the links to
- * remove `FOR UPDATE` in id order. Only THEN, in a statement of
+ * remove or change `FOR UPDATE` in id order. Only THEN, in a statement of
  * its own, is the condition of every row read; a condition read earlier could be overtaken by a hand edit that commits while this
  * waits for the asset row. Then ONE `changeMetadata` call writes all that was ready (one history event per asset), the links are
- * removed and added (`SuggestionLinkApproval.kt`), and the rows are marked in the same transaction.
+ * removed, changed and added (`SuggestionLinkApproval.kt`), and the rows are marked in the same transaction.
  *
  * Every row of a request is judged against the catalog as it is when the locks are held, never as the request would leave it, so a
  * row never depends on another row of the request, with three exceptions that are decided here and nowhere else: two rival rows sent
  * together are both rivals of each other, the classifications of one asset that do not fit its limit together are skipped, and rows
- * that make the same link (two keys that suggested the same edge, or the removal of the same link) make it once.
+ * that make the same link (two keys that suggested the same edge, or the removal or the same correction of one link) make it once.
  * Nothing here puts the text of a suggestion in a message or an event param.
  */
 
@@ -80,7 +80,7 @@ internal suspend fun readRows(ids: Collection<UInt>): List<Ready> = SqlText(
 }
 
 /**
- * The condition of [rows], read after the asset rows and the classifications they name, and the links to remove, are locked, in a
+ * The condition of [rows], read after the asset rows and the classifications they name, and the links to remove or change, are locked, in a
  * statement of its own: this is what makes the answer hold for the write that follows. All rows are read in this ONE statement,
  * before any is marked, so two rival rows of one request see each other pending. The assets of a link are not locked: what it needs
  * of them (that they are active) cannot change while their databases are shared, and a link takes no revision.
@@ -167,6 +167,7 @@ internal fun SuggestionCondition.skipReason(): SuggestionSkipReason? = when (thi
     SuggestionCondition.ASSET_REMOVED -> SuggestionSkipReason.ASSET_REMOVED
     SuggestionCondition.CLASSIFICATION_GONE -> SuggestionSkipReason.CLASSIFICATION_GONE
     SuggestionCondition.OWNER_GONE -> SuggestionSkipReason.OWNER_GONE
+    SuggestionCondition.LINK_GONE -> SuggestionSkipReason.LINK_GONE
     SuggestionCondition.CHANGED_SINCE -> SuggestionSkipReason.CHANGED_SINCE
     SuggestionCondition.REJECTED_BEFORE -> SuggestionSkipReason.REJECTED_BEFORE
     SuggestionCondition.RIVAL -> SuggestionSkipReason.RIVAL
@@ -177,7 +178,7 @@ internal fun SuggestionCondition.skipReason(): SuggestionSkipReason? = when (thi
  * says. A row is applied only when its condition is `OK`; one the catalog already says is marked approved and changes nothing (no
  * history, no revision); every other is left pending and reported with its reason, so a bulk approval never overwrites what somebody
  * changed since, never overrides what a person rejected before and never picks between rivals. The answer counts an asset once when
- * it got a history line: its metadata changed, or it is an end of a link that was added or removed.
+ * it got a history line: its metadata changed, or it is an end of a link that was added, removed or changed.
  */
 internal suspend fun approveSuggestions(ids: List<UInt>, actingUserId: UInt, events: EventLog): Approval {
     requireHumanDecider(actingUserId)
@@ -202,5 +203,5 @@ internal suspend fun approveSuggestions(ids: List<UInt>, actingUserId: UInt, eve
     }
     val response = SuggestionDecisionResponse(approved.size, (written.changed + links.changed).size, skips)
     val clientIds = rows.filter { it.id in approved }.map { it.clientId }.distinct().sorted()
-    return Approval(response, written.changed.size, links.created, links.removed, clientIds)
+    return Approval(response, written.changed.size, links.created, links.removed, links.updated, clientIds)
 }

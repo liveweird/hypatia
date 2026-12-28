@@ -1480,7 +1480,7 @@ paths:
       summary: List what agents suggested
       description: |
         A page of suggestions, any signed-in person may read it. A suggestion is one proposed fact about one asset (a
-        description, an origin, an origin note, a classification added or removed, a link added or removed); it is not part
+        description, an origin, an origin note, a classification added or removed, a link added, removed or corrected); it is not part
         of the asset's metadata until a person approves it, and nothing else in the API shows it. Integration keys cannot
         call this endpoint.
 
@@ -1578,7 +1578,8 @@ paths:
         schemas (what lies inside one schema is not drawn), at `TABLE` between tables (a suggested link of two columns is a line
         between their tables), at `COLUMN` between columns. One line is one kind, one direction (`DUPLICATES` has none: the
         smaller id first) and one action, `ADD` or `REMOVE`, and its `count` is the `total` of `GET /api/v1/suggestions` with
-        `linkFromId`, `linkToId`, `linkKind` and `linkAction` of the line. Waiting is the list's notion (a deleted asset, a
+        `linkFromId`, `linkToId`, `linkKind` and `linkAction` of the line. A waiting correction of a link (`CHANGE`) adds and
+        removes nothing, so it draws no line and counts on none. Waiting is the list's notion (a deleted asset, a
         damaged database or row are out). It never adds a node, and it is not part of `GET /api/v1/graph`, whose answer does
         not change with what waits.
 
@@ -1649,7 +1650,8 @@ paths:
         transaction with one optional reason. Rejecting changes nothing in the catalog: no metadata, no revision, no
         history. The agent that suggested the same thing again is refused with this reason (the same asset, the same fact
         and the same content, whichever key suggests it; the content of a link is its kind, ends, action and transformation,
-        never its note), unless a person approved that content after this rejection or reopens the rejected suggestion: the
+        never its note, except for a correction (`CHANGE`), whose note is what it proposes and so is part of its content), unless
+        a person approved that content after this rejection or reopens the rejected suggestion: the
         newest decision wins. Two texts are
         the same content when they look the same: equal after Unicode normalization (NFC), with every run of white space
         taken as one space and U+200C and U+200D left out.
@@ -1693,8 +1695,11 @@ paths:
         `METADATA_CHANGED` event carries `suggestedBy`, display text naming the keys whose suggestions it applied. Suggestions about one asset are applied together, as one change with one history event and one revision.
         A suggested link is entered as if the approver had entered it (`createdByName`, provenance `USER`, never the agent's), or
         taken away as if they had deleted it; both of its ends get the `LINK_ADDED` or `LINK_REMOVED` event, which also carries
-        `suggestedBy`, and no revision changes. Suggestions that make the same link (two keys that suggested the same edge, or the
-        removal of the same link) make it once, and all of them are approved. An edge that somebody entered between the check and the
+        `suggestedBy`, and no revision changes. A correction of a link (`CHANGE`) is applied as if the approver had edited it:
+        its note and transformation change and nothing else (its id, `provenance`, `createdByName` and `createdAt` stay, and so
+        do the decisions about results to check on its columns), with a `LINK_CHANGED` event on both ends that carries
+        `suggestedBy`. Suggestions that make the same link (two keys that suggested the same edge, or the
+        removal or the same correction of one link) make it once, and all of them are approved. An edge that somebody entered between the check and the
         write (another approval of it, a link made by hand) is not an error: its rows are approved, nothing is written for it, and it
         is not counted in `changed`.
 
@@ -1711,8 +1716,8 @@ paths:
         pending, is judged on its own; `CHANGED_SINCE` and `REJECTED_BEFORE` are judged before `RIVAL`; two classifications that together would pass the limit of 50
         per asset are applied one by one, removals first and then additions in the order of their ids, and the ones that
         do not fit are `LIMIT`. Each id counts once. `changed` counts an asset once when the approval gave it a history line:
-        its metadata changed (one event, one revision), or it is an end of a link that was added or removed (one event per link
-        and no revision), so a link counts for both of its ends.
+        its metadata changed (one event, one revision), or it is an end of a link that was added, removed or changed (one event
+        per link and no revision), so a link counts for both of its ends.
 
         A partial outcome is a `200` that lists what was skipped, never an error. `NOT_PENDING` covers a suggestion that
         was decided, taken back, replaced or closed, one whose asset left the catalog with its database, and an id that
@@ -1752,8 +1757,9 @@ paths:
         **The edit.** An absent field keeps what the agent suggested, and so does `null`. `text` is for a description or an origin
         note and is judged as when typed by hand (the limits, no control characters); a blank `text` is `400`, because clearing
         a field is for an agent to suggest and for a person to reject. `origin` is for an origin. A field that does not fit the
-        suggestion's kind is `400`: a classification takes none, a link takes only a `transformation`, and only a link to add of
-        kind `DERIVED_FROM` (its note, and a link to remove, take none). `ownerId` is for an owner suggestion that sets one (not for one
+        suggestion's kind is `400`: a classification takes none, a link takes only a `transformation`, and only a link to add or
+        to correct (`CHANGE`) of kind `DERIVED_FROM` (the note of a link, also of a corrected one, and a link to remove, take
+        none). `ownerId` is for an owner suggestion that sets one (not for one
         that takes the owner away) and names another owner than the agent's: one that does not exist or was deleted is `400`. An
         owner suggestion whose owner was deleted meanwhile is `OWNER_GONE` whatever the person picks: it is not approved, they set
         the owner by hand. A value equal to the agent's is no edit. The suggestion keeps what the agent suggested and its `edited`
@@ -1770,17 +1776,18 @@ paths:
         `CHANGED_SINCE`) and, for what is not a link, `ASSET_REMOVED` (the metadata of a removed asset is kept like any other), so
         a person overwrites only what they have seen. `force` never carries over `CLASSIFICATION_GONE`, `OWNER_GONE`, the limit of 50
         classifications of an asset, an end of a link that is no longer in its database (`ASSET_REMOVED` for a link), a suggestion
-        that is not pending, or an asset that is DELETED (`404`). A link is applied as `approveSuggestions` applies it. A `revision` that
+        that is not pending, or an asset that is DELETED (`404`); nor a correction whose link was removed (`LINK_GONE`). A link is applied as `approveSuggestions` applies it. A `revision` that
         is sent is checked against the link's source like any other (a link takes no revision itself). A link that is `ALREADY_SO`
         is approved with nothing written and without `edited`; one whose transformation the person changed is `409`
-        (`already-so`) instead, because a suggestion never changes a link that exists and approving would drop what they asked
-        for. The same holds when somebody entered the edge between the check and the write.
+        (`already-so`) instead, because approving would drop what they asked for: change the link itself. The same holds when
+        somebody entered the edge of a link to add between the check and the write. A correction that the person changed to what
+        the link says already (and that was not `ALREADY_SO` as the agent made it) is approved with nothing written.
 
         **The order of the answers**, each before the next: `400` for a request wrong on its face (`force` without `revision`, a
         blank or malformed `text`); `404` (no such suggestion, one that was replaced or taken back, or one about an asset that is
         DELETED, all alike whatever the body); `409` not pending (decided already); `400` for an edit that does not fit the kind;
-        `409` for what `force` cannot pass (classification gone, owner gone, limit; for a link also a link that is there already when the
-        person changed its transformation, `already-so`); `409` revision changed; `409` for the conditions `force`
+        `409` for what `force` cannot pass (classification gone, owner gone, limit; for a link also the removed link of a correction,
+        `link-gone`, and a link that is there already when the person changed its transformation, `already-so`); `409` revision changed; `409` for the conditions `force`
         passes (for a link: `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL`; `ASSET_REMOVED` it cannot pass). An edit of the
         person does not lift `REJECTED_BEFORE`: what was rejected is the agent's content. The problem `type` of a `409` names which, see the response.
       requestBody:
@@ -1800,7 +1807,8 @@ paths:
             `urn:hypatia:suggestion-not-pending` (decided already), `urn:hypatia:suggestion-changed-since`,
             `urn:hypatia:suggestion-rejected-before`, `urn:hypatia:suggestion-rival`, `urn:hypatia:suggestion-asset-removed` (these
             four can be approved with `force`, the last not for a link),
-            `urn:hypatia:suggestion-classification-gone`, `urn:hypatia:suggestion-owner-gone` (the owner was deleted), `urn:hypatia:suggestion-limit` (the asset would have more than 50
+            `urn:hypatia:suggestion-classification-gone`, `urn:hypatia:suggestion-owner-gone` (the owner was deleted),
+            `urn:hypatia:suggestion-link-gone` (the link a correction names was removed), `urn:hypatia:suggestion-limit` (the asset would have more than 50
             classifications), `urn:hypatia:suggestion-already-so` (a link that is there already, approved with another
             transformation: change the link directly) or
             `urn:hypatia:suggestion-revision-changed` (a `revision` that is not the asset's any more).
@@ -3759,8 +3767,8 @@ components:
             `LinkKind`), `direction` (`OUT` when this asset is the source, else `IN`), `other` and `otherId` (path and
             id of the other end), `transformation` if set. `REFERENCE_*`: `kind` (a `ToadieReferenceKind`), `blueprint` and `identifier` of the
             entity of Toadie. `EXEMPTION_*` (on the result column): `classification` (its key), `other` and `otherId` (path
-            and id of the source column); never the decision's note. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED` or
-            `LINK_REMOVED` that applied suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
+            and id of the source column); never the decision's note. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED`,
+            `LINK_CHANGED` or `LINK_REMOVED` that applied suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
             once, in the order of their suggestions, joined with a comma and a space; a key's name may itself contain
             commas, so it is not a list to split); the event's user is the person who approved them. When that person
             changed the value of a suggestion first (`approveSuggestion`; for a link its transformation), the event also has
@@ -4301,41 +4309,48 @@ components:
       type: string
       description: |
         `SET` a description, origin, origin note or owner; `CLEAR` it (the suggestion has no text, origin or owner); `ADD` or `REMOVE` a
-        classification, or `ADD` or `REMOVE` a link (a link to remove is one that people or agents entered; one a database
-        declares cannot be suggested for removal).
-      enum: [SET, CLEAR, ADD, REMOVE]
+        classification, or `ADD`, `REMOVE` or `CHANGE` a link (a link to remove or to change is one that people or agents
+        entered; one a database declares cannot be suggested for removal or correction). `CHANGE` is a correction of the note
+        and the transformation of the link `linkId`: the suggestion carries what both would be afterwards, `text` and
+        `transformation`, where null means none.
+      enum: [SET, CLEAR, ADD, REMOVE, CHANGE]
     SuggestionCondition:
       type: string
       description: |
         Whether a pending suggestion could be approved now; the first that holds in this order. `ASSET_REMOVED`: the
         asset (for a link, either end, also of one to remove) is no longer in its database. `CLASSIFICATION_GONE`: the
         classification was deleted. `OWNER_GONE`: the owner suggested was deleted (it cannot be approved, not even with `force`).
+        `LINK_GONE`: the link a correction (`CHANGE`) names was removed (it cannot be approved, not even with `force`; a removal
+        of a link that is gone is `ALREADY_SO`).
         `ALREADY_SO`: the catalog already says it (a classification is judged by the asset's own,
         never by inherited ones, and so is an owner: the asset's own owner is the one suggested, or there is none and the suggestion
         takes it away, whatever the nearest owner above says; a link to add is so when the edge, its kind with its source and target, is there, entered by
         anybody or declared by the database, whatever its note and transformation say, because a suggestion never changes a link
-        that exists; a link to remove is so when the link is gone). `CHANGED_SINCE`: a description, origin or origin note was
+        that exists; a link to remove is so when the link is gone; a correction is so when the link has that note and that
+        transformation). `CHANGED_SINCE`: a description, origin or origin note was
         changed after the suggestion was made, or, for a classification, the asset's history shows that somebody gave or took that
         very classification since (even if the asset is as it was; another classification's change does not count), or, for an
         owner, the asset's own owner is not the one it had when the suggestion was made (the same owner under another key or name is
         the same owner; having had none is told from no record, which counts as changed); for a link,
         the history of its source shows that somebody added, changed or removed this very edge since (a link added and taken back
-        again, or one whose note or transformation was changed), or, for a removal, the database declared the same edge since.
+        again, or one whose note or transformation was changed, for a removal and for a correction alike), or, for a removal, the
+        database declared the same edge since.
         `REJECTED_BEFORE`: a person rejected the same content (the same fact of the same asset, action, origin and
         transformation, and a text that looks the same: equal after NFC and white space collapsed, U+200C and U+200D left out;
-        never a link's note), whichever key suggested it, and no person approved that content, unedited, after that: what was
+        never the note of a link to add or remove; the note of a correction is compared like any text), whichever key suggested it, and no person approved that content, unedited, after that: what was
         said no to stays refused until a person says yes to it or reopens the rejected suggestion. `earlierRejection` of the
         suggestion is the newest such rejection. `RIVAL`: another key's pending suggestion is about the same fact of the same asset and says something else (two keys
         that say the same are no rivals; a revoked key's counts); for a link also a pending suggestion to add the edge that a
         pending one to remove a link would take away, or the reverse, by whichever key (a removal counts only while its link is
-        still there).
+        still there). A correction is not among these last: it and a removal of the same link, or two corrections of it that say
+        different things, are about the same fact.
         `OK`: none of those.
-      enum: [OK, ASSET_REMOVED, CLASSIFICATION_GONE, OWNER_GONE, ALREADY_SO, CHANGED_SINCE, REJECTED_BEFORE, RIVAL]
+      enum: [OK, ASSET_REMOVED, CLASSIFICATION_GONE, OWNER_GONE, LINK_GONE, ALREADY_SO, CHANGED_SINCE, REJECTED_BEFORE, RIVAL]
     SuggestionConditionOrNull:
       type: string
       nullable: true
       description: '`SuggestionCondition`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.'
-      enum: [OK, ASSET_REMOVED, CLASSIFICATION_GONE, OWNER_GONE, ALREADY_SO, CHANGED_SINCE, REJECTED_BEFORE, RIVAL, null]
+      enum: [OK, ASSET_REMOVED, CLASSIFICATION_GONE, OWNER_GONE, LINK_GONE, ALREADY_SO, CHANGED_SINCE, REJECTED_BEFORE, RIVAL, null]
     LinkKindOrNull:
       type: string
       nullable: true
@@ -4343,15 +4358,20 @@ components:
       enum: [REFERENCES, DERIVED_FROM, DUPLICATES, null]
     SuggestionCurrent:
       type: object
-      required: [text, origin, owner]
-      description: The confirmed value of the field a suggestion would replace, as it is now. All are null for a classification or a link.
+      required: [text, origin, owner, transformation]
+      description: |
+        The confirmed value of the field a suggestion would replace, as it is now. All are null for a classification and for a
+        link to add or remove.
       properties:
-        text: { type: string, nullable: true, description: The description or the origin note. }
+        text: { type: string, nullable: true, description: 'The description, the origin note, or for a correction of a link its note; null when there is none, or the link is gone.' }
         origin: { $ref: '#/components/schemas/DataOriginOrNull' }
         owner:
           nullable: true
           description: 'For an owner suggestion, the owner the asset has of its own now (never an inherited one); null when it has none.'
           allOf: [{ $ref: '#/components/schemas/OwnerRef' }]
+        transformation:
+          description: 'For a correction of a link, the transformation the link has now; null when it has none or is gone.'
+          allOf: [{ $ref: '#/components/schemas/LinkTransformationOrNull' }]
     SuggestionEarlierRejection:
       type: object
       required: [reason, rejectedAt, rejectedByName]
@@ -4384,7 +4404,7 @@ components:
           allOf: [{ $ref: '#/components/schemas/AssetRef' }]
         suggestedPath: { type: string, description: 'Where the asset was when this was suggested; always set.' }
         suggestedTargetPath: { type: string, nullable: true, description: 'For a link, where its other end was when this was suggested.' }
-        text: { type: string, nullable: true, description: 'The suggested description or origin note, or a link''s note. Null when the suggestion clears the field.' }
+        text: { type: string, nullable: true, description: 'The suggested description or origin note, or a link''s note (for a correction, the note the link would have). Null when the suggestion clears the field.' }
         origin: { $ref: '#/components/schemas/DataOriginOrNull' }
         classification:
           nullable: true
@@ -4397,10 +4417,10 @@ components:
         linkKind: { $ref: '#/components/schemas/LinkKindOrNull' }
         target:
           nullable: true
-          description: 'For a link (to add or to remove), its other end as it is now; null when it left the catalog with its database, then `suggestedTargetPath` says where it was.'
+          description: 'For a link (to add, to remove or to change), its other end as it is now; null when it left the catalog with its database, then `suggestedTargetPath` says where it was.'
           allOf: [{ $ref: '#/components/schemas/AssetRef' }]
         transformation: { $ref: '#/components/schemas/LinkTransformationOrNull' }
-        linkId: { type: integer, format: int32, nullable: true, description: 'The link a suggestion to remove one is about; the link is deleted for good when it is approved, so the id then names nothing.' }
+        linkId: { type: integer, format: int32, nullable: true, description: 'The link a suggestion to remove or to change one is about. An approved removal deletes the link for good, so the id then names nothing; an approved correction keeps it.' }
         current: { $ref: '#/components/schemas/SuggestionCurrent' }
         condition: { $ref: '#/components/schemas/SuggestionConditionOrNull' }
         assetRevision: { type: integer, format: int64, description: 'The asset''s revision now: what approving this one suggestion with `force` sends back. Whether it is stale is `condition`, not this.' }
@@ -4425,7 +4445,7 @@ components:
         total: { type: integer, format: int64 }
     SuggestedLinkAction:
       type: string
-      description: Whether a suggestion proposes to add a link or to remove one.
+      description: Whether a suggestion proposes to add a link or to remove one. A correction of a link (`CHANGE`) is neither, so no line or filter of this kind finds it.
       enum: [ADD, REMOVE]
     SuggestedGraphLinksRequest:
       type: object
@@ -4524,8 +4544,9 @@ components:
         (a person rejected the same content, by any key, and has not approved it since), `RIVAL` (another
         pending suggestion says something else about the same fact),
         `ASSET_REMOVED` (the asset is no longer in its database), `CLASSIFICATION_GONE` (the classification was deleted),
-        `OWNER_GONE` (the owner was deleted); `LIMIT` (the asset would have more than 50 classifications).
-      enum: [NOT_PENDING, CHANGED_SINCE, REJECTED_BEFORE, RIVAL, ASSET_REMOVED, CLASSIFICATION_GONE, OWNER_GONE, LIMIT]
+        `OWNER_GONE` (the owner was deleted), `LINK_GONE` (the link a correction names was removed); `LIMIT` (the asset would have
+        more than 50 classifications).
+      enum: [NOT_PENDING, CHANGED_SINCE, REJECTED_BEFORE, RIVAL, ASSET_REMOVED, CLASSIFICATION_GONE, OWNER_GONE, LINK_GONE, LIMIT]
     SuggestionSkip:
       type: object
       required: [id, why]

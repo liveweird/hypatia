@@ -169,6 +169,30 @@ describe("what is sent", () => {
     expect(sentBodies(fetchMock)).toEqual([{ transformation: "TRANSFORMED", revision: 9 }]);
   });
 
+  test("a correction of a link is worded as one, never as a removal, and takes another transformation", async () => {
+    const target = ref({ id: 50, kind: "COLUMN", name: "total", path: "billing.public.orders.total" });
+    const row = suggestion({
+      id: 9,
+      kind: "LINK",
+      action: "CHANGE",
+      text: "Summed per customer.",
+      linkKind: "DERIVED_FROM",
+      linkId: 3,
+      target,
+      transformation: "COPY",
+    });
+    const fetchMock = serve(row, { links: [link({ kind: "DERIVED_FROM", target, transformation: "AGGREGATED" })] });
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    expect(await within(dialog).findByText(/Correct a link:/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Remove/)).not.toBeInTheDocument();
+    await user.click(within(dialog).getByDisplayValue("Copied as is"));
+    await user.click(await screen.findByRole("option", { name: "Transformed" }));
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ transformation: "TRANSFORMED", revision: 9 }]);
+  });
+
   test("a link that is not there yet says so", async () => {
     const row = suggestion({ id: 8, kind: "LINK", action: "ADD", text: null, linkKind: "REFERENCES", target: ref({ id: 50, name: "id" }) });
     serve(row, { links: [] });
@@ -180,7 +204,7 @@ describe("what is sent", () => {
 
 describe("an owner", () => {
   const owner = (overrides: Partial<Suggestion> = {}) =>
-    suggestion({ id: 30, kind: "OWNER", action: "SET", text: null, owner: ownerRef(), current: { text: null, origin: null, owner: null }, ...overrides });
+    suggestion({ id: 30, kind: "OWNER", action: "SET", text: null, owner: ownerRef(), current: { text: null, origin: null, owner: null, transformation: null }, ...overrides });
 
   test("a suggested owner is approved as it is, with only the revision", async () => {
     const row = owner();
@@ -500,6 +524,16 @@ describe("what cannot be approved", () => {
     expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
     await first.user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(first.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test("a correction of a link that was removed can only be rejected", async () => {
+    const gone = suggestion({ id: 23, kind: "LINK", action: "CHANGE", linkKind: "REFERENCES", linkId: 3, target: ref({ id: 50 }), condition: "LINK_GONE" });
+    serve(gone);
+    open(gone, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("This cannot be approved, only rejected.")).toBeInTheDocument();
+    expect(within(dialog).getAllByText(/The link this correction is about has been removed/).length).toBeGreaterThan(0);
+    expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
   });
 
   test("a suggestion whose condition the server did not judge cannot be approved", async () => {

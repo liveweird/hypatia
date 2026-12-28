@@ -35,6 +35,7 @@
     "ASSET_REMOVED": "Asset gone",
     "CLASSIFICATION_GONE": "Classification deleted",
     "OWNER_GONE": "Owner deleted",
+    "LINK_GONE": "Link removed",
     "ALREADY_SO": "Already so",
     "CHANGED_SINCE": "Changed since",
     "REJECTED_BEFORE": "Rejected before",
@@ -45,6 +46,7 @@
     "ASSET_REMOVED": "The table or column, or an end of the link, is no longer in its database. It keeps what is known about it, so check that the suggestion still makes sense.",
     "CLASSIFICATION_GONE": "This classification has been deleted, so the suggestion cannot be approved.",
     "OWNER_GONE": "This owner has been deleted, so the suggestion cannot be approved. Reject it.",
+    "LINK_GONE": "The link this correction is about has been removed, so the suggestion cannot be approved. Reject it.",
     "ALREADY_SO": "The catalog already says this. Approving only closes the suggestion and changes nothing.",
     "CHANGED_SINCE": "Somebody changed this after the agent made its suggestion, so the agent suggested it against something else. Look at what is there now.",
     "REJECTED_BEFORE": "A person rejected this same suggestion before, from this key or another. It stays refused until a person approves it or reopens the rejected one.",
@@ -61,6 +63,7 @@
     "classificationRemove": "Remove the classification",
     "linkAdd": "Add a link",
     "linkRemove": "Remove a link",
+    "linkChange": "Correct a link",
     "ownerSet": "Set the owner",
     "ownerClear": "Remove the owner"
   },
@@ -253,6 +256,7 @@
     "ASSET_REMOVED": "The asset is gone from its database.",
     "CLASSIFICATION_GONE": "The classification was deleted.",
     "OWNER_GONE": "The owner was deleted.",
+    "LINK_GONE": "The link was removed.",
     "LIMIT": "The asset would have more than 50 classifications.",
     "NEEDS_LOOK": "It needs a closer look, so it was not sent. Approve it on its own."
   },

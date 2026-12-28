@@ -225,7 +225,7 @@ an owner (measured with 100,000 owned tables and 500,000 columns: under 0.1 s). 
 
 An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets` (descriptions, origins, classifications and owners), `add_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both, with less for a `write` key (below, and `integration-api.md` "Suggesting and applying"). A suggestion
 (`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, an owner (of a database, schema or table), one
-classification added or removed, or one link added or removed (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
+classification added or removed, or one link added, removed or corrected (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
 filters, effective classifications, the query language, the graph, the lineage read, the paths read, the overview, duplicate candidates), so an unconfirmed fact never
 looks confirmed. There are TWO exceptions, both for people and neither for a key: the lists of tables and columns can be told
 which rows have something waiting, and how many, and are never told what (below, "Waiting suggestions in the lists"); and the graph can draw, behind a switch, the lines that waiting link suggestions make between the nodes on screen (below, "Suggested links on the graph"), told where they run, of what kind, add or remove, and how many, never what. `SuggestionSeparationTest` keeps the table out of all other code (part 1, source patterns) and asks every surface that shows the
@@ -249,7 +249,7 @@ answer: `SuggestionSeparationTest` pins all of it, and `SuggestionCountsTest` th
 takes the level and the ids of the nodes on screen (1 to 500, the graph's own cap; a read sent as a POST because 500 ids do not fit in an address,
 as `POST /query` is) and answers the lines that waiting (`PENDING`) LINK suggestions stand for between those nodes, rolled up as the graph rolls up
 confirmed links (schema, table or column of each end; a line from a node to itself is left out; `DUPLICATES` has no direction), with the link kind,
-`ADD` or `REMOVE`, and `count`; at most 1,000 lines, the busiest first, `truncated` when there were more. It is a read of its own that lives in `suggestions/`
+`ADD` or `REMOVE` (a waiting correction of a link changes no line and is left out in SQL), and `count`; at most 1,000 lines, the busiest first, `truncated` when there were more. It is a read of its own that lives in `suggestions/`
 (`GET /graph` and `catalog/Graph*.kt` contain no mention of suggestions: `SuggestionSeparationTest` pins both, and that `/graph` is byte-identical with and without waiting
 suggestions), it reads through the one definition of "waiting" (`SuggestionFilter().conditions(Reach.EVERYTHING)`, the same as the counts), and the answer has no field for a text, a note, a
 key or a person. Its statement joins the nodes as a `MATERIALIZED` CTE of `unnest` and runs under `SET LOCAL plan_cache_mode = force_custom_plan`: `= ANY(CAST($1 AS bigint[]))` re-parsed
@@ -293,7 +293,7 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   `suggestion-not-rejected`; `409` `suggestion-decided-again` (the rejection is not the one that was seen; the answer says neither who
   nor why); `409` `suggestion-end-gone` (the other end of a link has left the catalog); `409` `suggestion-fact-waiting` (the same key
   has another suggestion waiting about the same fact: decide that one first). Its condition is then judged like any waiting row's: `CHANGED_SINCE` when the catalog changed since it was made, `ASSET_REMOVED`, `ALREADY_SO`,
-  `CLASSIFICATION_GONE` and `OWNER_GONE` for what left (none of these stops the reopening; such a row can be rejected again), and
+  `CLASSIFICATION_GONE`, `OWNER_GONE` and `LINK_GONE` for what left (none of these stops the reopening; such a row can be rejected again), and
   `REJECTED_BEFORE` while another rejection of the same content stands. The mail goes by the first date, which a reopen keeps,
   so the row is news only to a person who has had no mail since it was first made (or has turned the mail off and on again). It is not
   held against the key's cap when it is reopened (the key's next call that adds is). For its key it is a waiting row like any other:
@@ -324,7 +324,7 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   first takes its locks (the databases `FOR SHARE`, the suggestion rows, the asset rows, the classifications) and evaluates the
   condition in a SEPARATE, later statement of its transaction, which is what makes the answer hold for the write; the rival check
   and the rejection check read rows nobody locked, so they are advisory. The first that holds wins: `ASSET_REMOVED` (the asset, or for a link either end, also
-  of a removal, is not ACTIVE), `CLASSIFICATION_GONE` (soft-deleted), `OWNER_GONE` (the suggested owner is soft-deleted), `ALREADY_SO` (the catalog already says it, which also settles a text that was
+  of a removal, is not ACTIVE), `CLASSIFICATION_GONE` (soft-deleted), `OWNER_GONE` (the suggested owner is soft-deleted), `LINK_GONE` (the link a correction names was deleted), `ALREADY_SO` (the catalog already says it, which also settles a text that was
   edited to the suggested one meanwhile; a classification ADD or REMOVE is judged by the asset's OWN marks, never by inherited
   ones; the LINK branches are in "Links" below), `CHANGED_SINCE` (a text or origin whose md5 is no longer `base_hash`; **fails closed**: a text or origin suggestion with no
   `base_hash` counts as changed. A classification row is changed when the asset has a `METADATA_CHANGED` event at or after the
@@ -374,8 +374,8 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   classifications of one asset that pass the limit of 50 only together are applied removals first, then additions in id order, and the
   one that does not fit is `LIMIT` (the asset's other facts still go in); the same id twice is one. A suggested link is applied as
   "Links" below says. `decided` counts the rows marked approved; `changed` counts an asset once when the approval gave it a history
-  line: its metadata changed (one event, one revision) or it is an end of a link that was added or removed (one event per link,
-  both ends, no revision), so one link is two. The audit event `asset.metadata_bulk_updated` counts only the first sort. An
+  line: its metadata changed (one event, one revision) or it is an end of a link that was added, removed or changed (one event per
+  link, both ends, no revision), so one link is two. The audit event `asset.metadata_bulk_updated` counts only the first sort. An
   approval and a hand edit of one field meet at the asset row lock: whoever is second sees the other (the approval then finds
   `CHANGED_SINCE`; the hand edit with the revision it read gets `409`).
 - **Approving one** (`POST /api/v1/suggestions/{id}/approve`, `SuggestionService.approveOne`, `SuggestionApproveOne.kt`; any signed-in person):
@@ -388,28 +388,37 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   then approve the identical row of another key: one at a time, knowingly, never in bulk. **The edit**: `text`
   (a description or an origin note, judged as when typed by hand, never blank), `origin` (an origin) or `ownerId` (an owner suggestion that sets one) replaces the agent's value; an
   absent or null field keeps it; a field that does not fit the kind is `400` (a classification takes none; a link takes only a
-  `transformation`, and only a link to add that is DERIVED_FROM). A value equal to the agent's is no edit. The row keeps the agent's content; `edited` is
+  `transformation`, and only a link to add or to correct that is DERIVED_FROM). A value equal to the agent's is no edit. The row keeps the agent's content; `edited` is
   true only when the applied value differs, and then the history line also has `suggestionEdited` = `true` beside `suggestedBy` (the
   words are the person's). An edited value the catalog already says is approved and changes nothing, whatever the condition of the
   agent's row (a rival is not picked, nothing is overwritten); an agent's value that is already so, replaced by an edit, counts as
   `CHANGED_SINCE` (the person replaces what somebody typed). **`revision`**, the asset's as the person saw it, is checked whenever it
   is sent, for a link too (`409` `revision-changed`); **`force`** needs it (`400` otherwise) and carries over `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL` and
   `ASSET_REMOVED` (not for a link) and nothing else: never `CLASSIFICATION_GONE` (also under a removed asset), `OWNER_GONE`, the limit of 50
-  classifications, an end of a link that has left its database, a suggestion that is not pending, or an asset that is DELETED. Without `force` only `OK` and `ALREADY_SO` go through. **The
+  classifications, the removed link of a correction (`LINK_GONE`), an end of a link that has left its database, a suggestion that is not pending, or an asset that is DELETED. Without `force` only `OK` and `ALREADY_SO` go through. **The
   order of the answers**: `400` for a request wrong on its face (`force` without `revision`, a blank or malformed `text`; no row is
   looked at); `404` (never existed, replaced, taken back, or its asset DELETED: all alike, whatever the body); `409` not pending; `400`
-  for an edit that does not fit the kind; `409` for what `force` cannot pass (classification gone, owner gone, limit; for a link also a link that
-  is there already when the person changed its transformation: problem type `already-so`, "change it directly", because a suggestion
-  never changes a link that exists and approving would drop what they asked for); `409` revision
+  for an edit that does not fit the kind; `409` for what `force` cannot pass (classification gone, owner gone, limit; for a link also
+  the removed link of a correction, `link-gone`, and a link that is there already when the person changed its transformation:
+  problem type `already-so`, "change it directly", because approving would drop what they asked for); `409` revision
   changed (for a link the source's, read and not locked: a link takes no revision); `409` for the conditions `force` passes. Approving one of two rivals leaves the other pending, and it then reads
   `CHANGED_SINCE` (the field it would replace is another now). An approval with `edited = true` is not an approval of the agent's
   content for what was rejected (below).
-- **Links** (`SuggestedLink`, `SuggestedLinkRemoval`; `SuggestionLinkWrites.kt`, `SuggestionLinkApproval.kt`). A link is a fact about its
+- **Links** (`SuggestedLink`, `SuggestedLinkRemoval`; `SuggestionLinkWrites.kt`, `SuggestionLinkApproval.kt`). A link is added,
+  removed, or corrected (below, "A correction"). A link is a fact about its
   SOURCE asset and names its other end (`target_id`, and `target_path` as it was). **Subject**: `link:<KIND>:<target id>` to add,
   `unlink:<link id>` to remove (V11's comment). A symmetric link (DUPLICATES) is stored in one direction, lower id first, by the same
   `LinkRequest.normalized()` a direct write uses, so it is ONE fact whichever end an agent names first. A removal names the stored
   link, whose kind, source and target are copied into the row. The note of a link is text: it is the row's `text_value`, judged
   like any note, and never in a log, an audit event, an error or a condition.
+  - **A correction** (`kind` LINK, `action` CHANGE) changes the note and the transformation of a link people or agents entered; one
+    the database declares cannot be corrected (the write is `changeEditableLink`, which refuses it, `409`). The row carries the FULL
+    after-state: `text_value` is the note and `transformation` the transformation the link would have, NULL for none. It has the
+    **subject of a removal of that link** (`unlink:<link id>`: the subject names the link, the action says what happens to it), the
+    link's `link_id`, `link_kind`, `target_id` and `target_path`, and no `base_hash`. So a key has ONE waiting row per link, a
+    correction and its removal replace each other, and `factName` words it `change:<link id>`. No migration: the columns are those of
+    V11. No tool stores one yet; everything that reads or decides suggestions knows them. A reviewer is shown the link's note and
+    transformation as they are now (`current`).
   - **Validation as a direct write**, all or none, after the databases of EVERY asset the call names (both ends, also of a removal) are
     shared: `400` for what `linkProblem` says (same ends, other kinds, a table with a column, an end that is unknown or not active) and
     for a transformation on anything but DERIVED_FROM; `404` for a link to remove that is not
@@ -418,30 +427,37 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
     classification (`unchanged`, or `withdrawn` when the key had it pending; the same as the key's own waiting row is `alreadyWaiting`). The same link twice in one call is one fact and the first wins; the call is not refused for it. A link row is read
     and never locked by `suggest()`.
   - **Condition branches** (the one fragment): `ASSET_REMOVED` as above. `ALREADY_SO`: a link to add whose edge (kind, source, target) is
-    there, whoever entered or declared it and whatever its note or transformation say (a suggestion never changes a link that exists:
-    that is what editing it is for, and it is what `add_links` does with an existing one); a link to remove whose id is gone (link ids
-    are never reused). `CHANGED_SINCE` (fails closed, the same millisecond counts): the history of the source has a `LINK_ADDED`,
+    there, whoever entered or declared it and whatever its note or transformation say (a suggestion to add never changes a link that
+    exists, and it is what `add_links` does with an existing one); a link to remove whose id is gone (link ids
+    are never reused); a correction whose link has that note and that transformation. A correction of a link that is gone is
+    `LINK_GONE`, judged before `ALREADY_SO` (which names every link action: an `ELSE` there would read such a row as already so). `CHANGED_SINCE` (fails closed, the same millisecond counts): the history of the source has a `LINK_ADDED`,
     `LINK_REMOVED` or `LINK_CHANGED` event at or after the suggestion for this kind, `direction` `OUT` and `otherId`: somebody added
-    and took back the edge, or changed the note or transformation of the link the agent judged; and, for a removal, the database
+    and took back the edge, or changed the note or transformation of the link the agent judged (of a removal and of a correction
+    alike); and, for a removal only, the database
     declared the same edge since (a `DATABASE` link created at or after the suggestion: removing the person's row would not make the
     edge go; a link that was declared before is a known state and does not count). This reads the event encoding (`linkEventParams`),
     and `SuggestionLinkTest` pins it through the real write path. `RIVAL`, besides a row of the same subject that says something else
     (another note or transformation): a pending addition of an edge and a pending removal of a link of that edge, of any keys,
     because their subjects differ and they contradict, the removal counting only while its link still exists (once it is gone the
     removal is `ALREADY_SO` and an addition of the edge is nobody's rival; the edge's own addition is `ALREADY_SO` whenever the link
-    exists, so it is approved as so and the removal is judged on its own afterwards). A database-owned link never changes owner, so no condition
-    names that case; no new condition was needed.
+    exists, so it is approved as so and the removal is judged on its own afterwards). A correction is no part of this second kind (a
+    waiting addition of the edge it corrects is already so and disputes nothing); it rivals a removal of its link, and another
+    correction that says something else, because they share the subject. A database-owned link never changes owner, so no condition
+    names that case.
   - **Approving** a link (bulk and single) enters it as a person's: `insertLink` / `removeEditableLink` in the same transaction, the
     approver as author, provenance `USER`, both ends get `LINK_ADDED` / `LINK_REMOVED` with `suggestedBy` (and `suggestionEdited`
     when the person changed the transformation, single approval only). Rows of one request that make the same link (two keys that
     suggested the same edge, with the same note and transformation, or the removal of one link) make it ONCE and every one of them is
-    approved. Removals first in the order of the link ids, then additions in the order of their edges, whatever the order of the
-    suggestions: see the lock order in `persistence.md`. An approved link takes no revision (a `revision` that is sent is still
+    approved. A correction is applied with `changeEditableLink`, the write of a person's edit: the link keeps its id, provenance,
+    author and creation time (so the decisions about results to check on its columns stay, being about columns and a
+    classification), and both ends get `LINK_CHANGED` with `suggestedBy` (and `suggestionEdited`); two rows that say the same are
+    applied once. Removals first in the order of the link ids, then corrections in that order, then additions in the order of their
+    edges, whatever the order of the suggestions: see the lock order in `persistence.md`. An approved link takes no revision (a `revision` that is sent is still
     checked against the source's). Insertion is `ON CONFLICT DO NOTHING`: when somebody entered the edge between the judgement and
     the insert (another approval, a hand-made link), the rows are approved, nothing is written and nothing is counted. A pending
     removal and a pending addition of one edge in one request: the one that is already so is approved and the other is skipped
     `RIVAL` (see `RIVAL`; judged on its own next time); of two unrelated ones both are applied.
-  - **Audit**: approving emits `link.created` / `link.deleted` per link with the ids `LinkRoutes` emits them with, besides
+  - **Audit**: approving emits `link.created` / `link.deleted` / `link.updated` per link with the ids `LinkRoutes` emits them with, besides
     `suggestion.approved`; `asset.metadata_bulk_updated` and `asset.metadata_updated` only for metadata.
   - **Closure**: `closeSuggestionsOfDatabase` covers the target's database as well as the source's; what remains of a link whose other
     end is gone is listed closed, with a null `target` and the remembered `suggestedTargetPath`.
@@ -451,8 +467,9 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   route a key can reach calls it).
 - **What was rejected stays refused, until a person approves it** (or reopens that row: its own rejection then no longer stands,
   while every other rejection of the same content does). `suggest()` compares each fact with the REJECTED rows of the same asset
-  and fact (`subject`), of any key, with the same action and value (for a link: its transformation, never its note, which is words
-  about the link and not part of what was said no to; a key's own pending row with another note is still a correction). **Two texts
+  and fact (`subject`), of any key, with the same action and value (for a link to add or remove: its transformation, never its note,
+  which is words about the link and not part of what was said no to; a key's own pending row with another note is still a
+  correction of that row. For a correction of a link the note IS what was proposed and is compared like any text). **Two texts
   are the same when they look the same**: equal after removing U+200C and U+200D, Unicode normalization form C and collapsing every run
   of white space to one space (so a reworded-by-whitespace or re-accented text is no new content). This is ONE SQL definition
   (`lookAlike`, `sameContent` and `standingRejection` in `suggestions/SuggestionMemory.kt`) applied to both sides in the database, for

@@ -26,14 +26,16 @@ internal fun lookAlike(column: String): String =
 /**
  * Whether the suggestion rows [left] and [right] (SQL aliases of `suggestions`, or of a recordset with the same column names and
  * `kind`) are the same CONTENT: the same fact of the same asset (asset and subject), the same action, origin, owner and transformation,
- * and a text that looks the same ([lookAlike]). Never who suggested it. The note of a link is no part of it: a link that was said
- * no to does not come back with other words.
+ * and a text that looks the same ([lookAlike]). Never who suggested it. The note of a link to add or to remove is no part of it: a
+ * link that was said no to does not come back with other words. The note of a correction (`CHANGE`) IS its content: what was said
+ * no to is those words, and other words are another suggestion.
  */
 internal fun sameContent(left: String, right: String): String =
     "$left.asset_id = $right.asset_id AND $left.subject = $right.subject AND $left.action = $right.action " +
         "AND $left.origin IS NOT DISTINCT FROM $right.origin AND $left.transformation IS NOT DISTINCT FROM $right.transformation " +
         "AND $left.owner_id IS NOT DISTINCT FROM $right.owner_id " +
-        "AND ($left.kind = 'LINK' OR ${lookAlike("$left.text_value")} IS NOT DISTINCT FROM ${lookAlike("$right.text_value")})"
+        "AND (($left.kind = 'LINK' AND $left.action <> 'CHANGE') " +
+        "OR ${lookAlike("$left.text_value")} IS NOT DISTINCT FROM ${lookAlike("$right.text_value")})"
 
 /**
  * A person's approval, unedited, of the same content AFTER the rejection [rejected]: the newest decision wins, so the rejection no

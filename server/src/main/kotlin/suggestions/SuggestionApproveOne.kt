@@ -43,8 +43,12 @@ import io.ktor.server.plugins.BadRequestException
  * source's, read and not locked), and last `409` for the conditions `force` passes.
  *
  * A link (`approveOneLink`) is applied as the bulk approval applies it (`SuggestionLinkApproval.kt`); the one thing a person may
- * change is the transformation of a link to add.
+ * change is the transformation of a link to add or to correct. `LINK_GONE` (the link of a correction was removed) is one of what no
+ * `force` passes.
  */
+
+/** The actions of a link suggestion that carry a transformation, which a person may change before approving. */
+private val TRANSFORMED_ACTIONS = setOf(SuggestionAction.ADD, SuggestionAction.CHANGE)
 
 /** The fields of an approval that say something: absent means keep. */
 private class Edit(val text: String?, val origin: DataOrigin?, val transformation: LinkTransformation?, val ownerId: UInt?)
@@ -63,12 +67,12 @@ private fun requireFace(request: SuggestionApproveOneRequest): String? {
 
 /**
  * What the person said, judged for the kind of [row] as it would be when typed by hand: a text ([text], from [requireFace]) fits a
- * description or an origin note (its limit), an origin fits an origin, a transformation fits a link to add that is DERIVED_FROM,
- * and nothing fits a classification. A value that is the agent's own is no edit, and is dropped here.
+ * description or an origin note (its limit), an origin fits an origin, a transformation fits a link to add or to change that is
+ * DERIVED_FROM, and nothing fits a classification. A value that is the agent's own is no edit, and is dropped here.
  */
 private fun requireEdit(row: Ready, request: SuggestionApproveOneRequest, text: String?): Edit {
     if (request.transformation != null) {
-        if (row.kind != SuggestionKind.LINK || row.action != SuggestionAction.ADD) {
+        if (row.kind != SuggestionKind.LINK || row.action !in TRANSFORMED_ACTIONS) {
             throw BadRequestException("transformation does not fit a ${row.kind} ${row.action} suggestion")
         }
         requireTransformationFits(checkNotNull(row.linkKind), request.transformation)
@@ -237,10 +241,12 @@ private suspend fun revisionOf(id: UInt): Long =
 /**
  * Approves one link suggestion whose condition [condition] was read under the locks. The `409`s are the conditions' (the bulk
  * approval's vocabulary), `force` passes only [LINK_FORCEABLE], and an `ALREADY_SO` row is approved with nothing written and no edit
- * recorded: the link that is there is not changed by a suggestion. A person who changed the transformation of a link that is there
- * already is refused instead ([linkAlreadySo]): approving would drop what they asked for. So is one whose edge somebody entered
- * between the judgement and the insert. A `revision` that is sent is the source's, as for any kind (read, not locked). The person's
- * transformation, if any, is part of the link that is added, so the history line says it was edited (`suggestionEdited`).
+ * recorded: the link that is there is not changed by an addition. A person who changed the transformation of a link that is there
+ * already (or of a correction that is already so) is refused instead ([linkAlreadySo]): approving would drop what they asked for. So
+ * is one who adds an edge that somebody entered between the judgement and the insert. A correction whose link is gone is refused as
+ * `LINK_GONE`, forced or not; one that the person changed to what the link says already is approved with nothing written. A
+ * `revision` that is sent is the source's, as for any kind (read, not locked). The person's transformation, if any, is part of the
+ * link that is written, so the history line says it was edited (`suggestionEdited`).
  */
 private suspend fun approveOneLink(
     row: Ready,
@@ -254,6 +260,7 @@ private suspend fun approveOneLink(
     if (condition == SuggestionCondition.ASSET_REMOVED) {
         throw TypedConflictException("An end of the link is no longer in its database", SuggestionSkipReason.ASSET_REMOVED.problemType)
     }
+    if (condition == SuggestionCondition.LINK_GONE) throw SuggestionSkipReason.LINK_GONE.conflict()
     if (condition == SuggestionCondition.ALREADY_SO && edited) throw linkAlreadySo()
     if (request.revision != null && revisionOf(row.assetId) != request.revision) {
         throw TypedConflictException("Somebody changed this asset in the meantime", REVISION_CHANGED_PROBLEM_TYPE)
@@ -261,7 +268,8 @@ private suspend fun approveOneLink(
     val forced = request.force && condition in LINK_FORCEABLE
     if (!forced) condition.skipReason()?.let { throw it.conflict() }
     val result = if (condition == SuggestionCondition.ALREADY_SO) null else applyLinks(events, listOf(applied), actingUserId, edited)
-    if (edited && result != null && result.created.isEmpty()) throw linkAlreadySo()
+    // Of an addition only: a correction creates no link.
+    if (edited && row.action == SuggestionAction.ADD && result != null && result.created.isEmpty()) throw linkAlreadySo()
     markDecided(setOf(row.id), SuggestionStatus.APPROVED, actingUserId, reason = null, edited = edited)
     return SingleApproval(
         assetId = row.assetId,
@@ -272,6 +280,7 @@ private suspend fun approveOneLink(
         metadataChanged = false,
         linkCreated = result?.created?.singleOrNull(),
         linkRemoved = result?.removed?.singleOrNull(),
+        linkUpdated = result?.updated?.singleOrNull(),
     )
 }
 

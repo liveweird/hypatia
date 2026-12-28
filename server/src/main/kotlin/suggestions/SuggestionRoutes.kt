@@ -109,6 +109,7 @@ fun Application.configureSuggestionRoutes() {
                 // The events `LinkRoutes` emits for the same writes.
                 approval.linksCreated.forEach { audit("link.created", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
                 approval.linksRemoved.forEach { audit("link.deleted", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
+                approval.linksUpdated.forEach { audit("link.updated", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
                 call.respond(response)
             }
             post<SuggestionsResource.Id.Approve> { route ->
@@ -132,6 +133,7 @@ fun Application.configureSuggestionRoutes() {
                 }
                 approval.linkCreated?.let { audit("link.created", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
                 approval.linkRemoved?.let { audit("link.deleted", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
+                approval.linkUpdated?.let { audit("link.updated", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
                 call.respond(HttpStatusCode.NoContent)
             }
             post<SuggestionsResource.Id.Reopen> { route ->

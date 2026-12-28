@@ -117,6 +117,7 @@ private fun ListedSuggestion.toOwn(): OwnSuggestion {
         path = row.asset.path,
         fact = factName(
             row.kind,
+            row.action,
             subject,
             classificationKey = { id -> row.classification?.takeIf { it.id == id }?.key },
             pathOf = { id -> row.target?.takeIf { it.id == id }?.path ?: row.suggestedTargetPath },

@@ -44,6 +44,7 @@ export const SUGGESTION_CONDITIONS: ReadonlyArray<SuggestionCondition> = [
   "ASSET_REMOVED",
   "CLASSIFICATION_GONE",
   "OWNER_GONE",
+  "LINK_GONE",
   "ALREADY_SO",
   "CHANGED_SINCE",
   "REJECTED_BEFORE",
@@ -131,7 +132,7 @@ export function reopenSuggestion(id: number, decidedAt: number): Promise<void> {
 
 /**
  * The text of a suggestion that a reviewer has to read to decide on it: the description or origin note it would set, or the note of
- * a link it would add. Null when it carries none (a classification, an origin, a clearing).
+ * a link it would add or correct. Null when it carries none (a classification, an origin, a clearing).
  */
 export function decidingText(suggestion: Suggestion): string | null {
   const { kind, action, text } = suggestion;

@@ -35,6 +35,7 @@ const CONFLICTS: Record<string, ParseKeys> = {
   "urn:hypatia:suggestion-revision-changed": "suggestions.approve.error.revisionChanged",
   "urn:hypatia:suggestion-classification-gone": "suggestions.approve.error.classificationGone",
   "urn:hypatia:suggestion-owner-gone": "suggestions.approve.error.ownerGone",
+  "urn:hypatia:suggestion-link-gone": "suggestions.conditionHint.LINK_GONE",
   "urn:hypatia:suggestion-limit": "suggestions.approve.error.limit",
   "urn:hypatia:suggestion-already-so": "suggestions.approve.error.alreadySo",
   "urn:hypatia:suggestion-changed-since": "suggestions.conditionHint.CHANGED_SINCE",
@@ -329,7 +330,12 @@ export default function SuggestionApproveModal({
   const row = live?.row ?? suggestion;
   // A person approves over what bulk approval skips, and an edit over an agent's value that is already so replaces what somebody typed.
   const force = canForce(row) || (row.condition === "ALREADY_SO" && edited);
-  const blocked = row.condition === "CLASSIFICATION_GONE" || row.condition === "OWNER_GONE" || (row.condition === "ASSET_REMOVED" && !canForce(row)) || row.condition === null;
+  const blocked =
+    row.condition === "CLASSIFICATION_GONE" ||
+    row.condition === "OWNER_GONE" ||
+    row.condition === "LINK_GONE" ||
+    (row.condition === "ASSET_REMOVED" && !canForce(row)) ||
+    row.condition === null;
   const blankText = textEdit && text.trim() === "";
 
   const approve = useMutation({

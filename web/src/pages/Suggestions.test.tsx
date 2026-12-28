@@ -17,7 +17,7 @@ const phone = suggestion({
   kind: "ORIGIN",
   origin: "API_IMPORT",
   text: null,
-  current: { text: null, origin: "MANUAL_INPUT", owner: null },
+  current: { text: null, origin: "MANUAL_INPUT", owner: null, transformation: null },
   condition: "CHANGED_SINCE",
 });
 const total = suggestion({
@@ -76,7 +76,7 @@ describe("Suggestions page", () => {
   });
 
   test("a row says what is suggested, on what, what is there now, by which key and since when", async () => {
-    setup([suggestion({ current: { text: "Old words", origin: null, owner: null } })]);
+    setup([suggestion({ current: { text: "Old words", origin: null, owner: null, transformation: null } })]);
     renderWithProviders(<Suggestions />, { route: "/suggestions" });
     const row = (await screen.findByText("The address invoices are sent to.")).closest("tr")!;
     expect(within(row).getByRole("link", { name: "email" })).toHaveAttribute("href", "/assets/30");
@@ -231,7 +231,7 @@ describe("Suggestions page", () => {
   });
 
   test("a suggestion that clears a field says what is cleared and what is there now", async () => {
-    setup([suggestion({ action: "CLEAR", text: null, current: { text: "Old words", origin: null, owner: null } })]);
+    setup([suggestion({ action: "CLEAR", text: null, current: { text: "Old words", origin: null, owner: null, transformation: null } })]);
     renderWithProviders(<Suggestions />, { route: "/suggestions" });
     expect(await screen.findByText("Clear the description")).toBeInTheDocument();
     expect(screen.getByText("Old words")).toBeInTheDocument();
@@ -631,9 +631,9 @@ describe("Suggestions page", () => {
       action: "SET",
       text: null,
       owner: ownerRef({ id: 3, name: "Payments squad", contact: "#payments" }),
-      current: { text: null, origin: null, owner: ownerRef({ id: 4, name: "Data platform" }) },
+      current: { text: null, origin: null, owner: ownerRef({ id: 4, name: "Data platform" }), transformation: null },
     });
-    const cleared = suggestion({ id: 2, status: "APPROVED", condition: null, kind: "OWNER", action: "CLEAR", text: null, owner: null, current: { text: null, origin: null, owner: null } });
+    const cleared = suggestion({ id: 2, status: "APPROVED", condition: null, kind: "OWNER", action: "CLEAR", text: null, owner: null, current: { text: null, origin: null, owner: null, transformation: null } });
     setup([approved, cleared]);
     renderWithProviders(<Suggestions />, { route: "/suggestions" });
     expect(await screen.findByText("Payments squad")).toBeInTheDocument();

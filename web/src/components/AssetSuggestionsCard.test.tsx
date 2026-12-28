@@ -53,10 +53,10 @@ describe("AssetSuggestionsCard", () => {
       action: "SET",
       text: null,
       owner: ownerRef({ name: "<i>Data platform</i>", contact: "#data" }),
-      current: { text: null, origin: null, owner: ownerRef({ id: 9, name: "Payments squad" }) },
+      current: { text: null, origin: null, owner: ownerRef({ id: 9, name: "Payments squad" }), transformation: null },
     });
-    const taking = suggestion({ id: 6, kind: "OWNER", action: "CLEAR", text: null, owner: null, current: { text: null, origin: null, owner: ownerRef() } });
-    const adding = suggestion({ id: 7, kind: "OWNER", action: "SET", text: null, owner: ownerRef({ id: 4, name: "Core" }), current: { text: null, origin: null, owner: null } });
+    const taking = suggestion({ id: 6, kind: "OWNER", action: "CLEAR", text: null, owner: null, current: { text: null, origin: null, owner: ownerRef(), transformation: null } });
+    const adding = suggestion({ id: 7, kind: "OWNER", action: "SET", text: null, owner: ownerRef({ id: 4, name: "Core" }), current: { text: null, origin: null, owner: null, transformation: null } });
     setup([suggested, taking, adding]);
     renderWithProviders(<AssetSuggestionsCard asset={subject} />);
     expect(await screen.findByText("From Payments squad to <i>Data platform</i>")).toBeInTheDocument();

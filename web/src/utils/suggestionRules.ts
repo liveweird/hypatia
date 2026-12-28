@@ -14,11 +14,11 @@ export function canForce(suggestion: Suggestion): boolean {
   return condition !== null && FORCEABLE.includes(condition) && !(condition === "ASSET_REMOVED" && kind === "LINK");
 }
 
-/** Whether the person may change the value before approving: a description, an origin note, an origin or an owner to set, or the transformation of a derived link. */
+/** Whether the person may change the value before approving: a description, an origin note, an origin or an owner to set, or the transformation of a derived link to add or to correct. */
 export function canEdit(suggestion: Suggestion): boolean {
   const { kind, action, linkKind } = suggestion;
   if (action === "SET") return kind === "DESCRIPTION" || kind === "ORIGIN_NOTE" || kind === "ORIGIN" || kind === "OWNER";
-  return kind === "LINK" && action === "ADD" && linkKind === "DERIVED_FROM";
+  return kind === "LINK" && (action === "ADD" || action === "CHANGE") && linkKind === "DERIVED_FROM";
 }
 
 const CHANGE_LABELS: Partial<Record<`${SuggestionKind}.${SuggestionAction}`, ParseKeys>> = {
@@ -32,6 +32,7 @@ const CHANGE_LABELS: Partial<Record<`${SuggestionKind}.${SuggestionAction}`, Par
   "CLASSIFICATION.REMOVE": "suggestions.change.classificationRemove",
   "LINK.ADD": "suggestions.change.linkAdd",
   "LINK.REMOVE": "suggestions.change.linkRemove",
+  "LINK.CHANGE": "suggestions.change.linkChange",
   "OWNER.SET": "suggestions.change.ownerSet",
   "OWNER.CLEAR": "suggestions.change.ownerClear",
 };

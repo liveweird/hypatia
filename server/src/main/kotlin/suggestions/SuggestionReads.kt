@@ -50,8 +50,10 @@ internal const val SUGGESTION_JOINS =
  * never by those it inherits, and an owner by the asset's OWN owner (`a.owner_id`), never the inherited one; a NULL on both sides is
  * the same ("it has none" and "take it away"), hence IS NOT DISTINCT FROM. A link to add is already so when the edge (kind, source,
  * target) is there, whoever entered or declared
- * it and whatever its note or transformation say: a suggestion never changes a link that exists, that is what editing it is for. A
- * link to remove is already so when the link (by its id, which is never used again) is gone.
+ * it and whatever its note or transformation say: a suggestion to add never changes a link that exists. A link to remove is already
+ * so when the link (by its id, which is never used again) is gone; a correction when the link has the note and the transformation the
+ * row carries (a correction of a link that is gone is `LINK_GONE`, which is judged first). Every action of a link is named: an
+ * `ELSE` would read a new one as one of them.
  */
 private const val SAYS_ALREADY = """CASE sg.kind
     WHEN 'DESCRIPTION' THEN a.description IS NOT DISTINCT FROM sg.text_value
@@ -63,7 +65,10 @@ private const val SAYS_ALREADY = """CASE sg.kind
     WHEN 'LINK' THEN CASE sg.action
         WHEN 'ADD' THEN EXISTS (SELECT 1 FROM asset_links al
             WHERE al.kind = sg.link_kind AND al.source_id = sg.asset_id AND al.target_id = sg.target_id)
-        ELSE NOT EXISTS (SELECT 1 FROM asset_links al WHERE al.id = sg.link_id)
+        WHEN 'REMOVE' THEN NOT EXISTS (SELECT 1 FROM asset_links al WHERE al.id = sg.link_id)
+        WHEN 'CHANGE' THEN EXISTS (SELECT 1 FROM asset_links al WHERE al.id = sg.link_id
+            AND al.note IS NOT DISTINCT FROM sg.text_value AND al.transformation IS NOT DISTINCT FROM sg.transformation)
+        ELSE FALSE
     END
     ELSE FALSE
 END"""
@@ -96,9 +101,9 @@ private const val CLASSIFICATION_TOUCHED = """sg.kind = 'CLASSIFICATION' AND EXI
  * Somebody did something to this very link after `sg` was suggested, even if it is as it was now: the history of the link's source
  * (`direction` OUT) has a `LINK_ADDED`, `LINK_REMOVED` or `LINK_CHANGED` event, at or after `sg.created_at`, for the same kind and
  * the same other end (`otherId`). So an addition that somebody made and took back again is not carried out in bulk, and a removal
- * of a link whose note or transformation somebody changed (the agent judged another link) is not either. For a removal also: the
- * database declared the same edge since (a `DATABASE` link created at or after `sg.created_at`), so taking the person's link away
- * would not make the edge go. Fail closed, as [CLASSIFICATION_TOUCHED]: the same millisecond counts.
+ * of a link whose note or transformation somebody changed (the agent judged another link) is not either, nor a correction of it. For
+ * a removal also: the database declared the same edge since (a `DATABASE` link created at or after `sg.created_at`), so taking the
+ * person's link away would not make the edge go. Fail closed, as [CLASSIFICATION_TOUCHED]: the same millisecond counts.
  *
  * COUPLED TO THE EVENT ENCODING: the params `kind`, `direction` and `otherId` are `linkEventParams` in `catalog/LinkService.kt`, the
  * events are written by `recordLink` in `catalog/LinkWrites.kt`, and `SuggestionLinkTest` pins both through the real write path. An
@@ -146,7 +151,9 @@ private val REJECTED_BEFORE = "EXISTS (SELECT 1 FROM suggestions rj WHERE ${stan
  * revoked key's row counts. A link has a second kind of rival, because "add this edge" and "remove that link" have different subjects:
  * a pending suggestion to add the edge (kind, source, target) that a pending one to remove a link of that edge would take away, or
  * the reverse, whatever key made it (a key may hold both, once somebody entered the link in between). A pending removal counts only
- * while its link is still there: once it is gone the removal is already so, and an addition of the edge is nobody's rival.
+ * while its link is still there: once it is gone the removal is already so, and an addition of the edge is nobody's rival. A
+ * correction is no part of this second kind (an addition of its edge is already so, and must not dispute it); it shares the subject of
+ * a removal of its link, so the two, and two corrections that say different things, are rivals of the first kind.
  */
 private const val HAS_RIVAL = """(EXISTS (SELECT 1 FROM suggestions r
     WHERE r.status = 'PENDING' AND r.asset_id = sg.asset_id AND r.subject = sg.subject AND r.id <> sg.id
@@ -155,7 +162,7 @@ private const val HAS_RIVAL = """(EXISTS (SELECT 1 FROM suggestions r
         AND r.owner_id IS NOT DISTINCT FROM sg.owner_id AND r.transformation IS NOT DISTINCT FROM sg.transformation AND r.link_id IS NOT DISTINCT FROM sg.link_id))
     OR (sg.kind = 'LINK' AND EXISTS (SELECT 1 FROM suggestions r
         WHERE r.status = 'PENDING' AND r.kind = 'LINK' AND r.asset_id = sg.asset_id AND r.target_id = sg.target_id
-          AND r.link_kind = sg.link_kind AND r.action <> sg.action
+          AND r.link_kind = sg.link_kind AND r.action <> sg.action AND 'CHANGE' NOT IN (sg.action, r.action)
           AND (r.action = 'ADD' OR EXISTS (SELECT 1 FROM asset_links rl WHERE rl.id = r.link_id)))))"""
 
 /**
@@ -171,6 +178,8 @@ internal val SUGGESTION_CONDITION = """CASE
         OR (sg.target_id IS NOT NULL AND (ta.state <> 'ACTIVE' OR NOT ${inSoundDatabase("ta")})) THEN 'ASSET_REMOVED'
     WHEN sg.kind = 'CLASSIFICATION' AND c.marked_as_deleted THEN 'CLASSIFICATION_GONE'
     WHEN sg.kind = 'OWNER' AND sg.owner_id IS NOT NULL AND COALESCE(so.marked_as_deleted, TRUE) THEN 'OWNER_GONE'
+    WHEN sg.kind = 'LINK' AND sg.action = 'CHANGE'
+        AND NOT EXISTS (SELECT 1 FROM asset_links gl WHERE gl.id = sg.link_id) THEN 'LINK_GONE'
     WHEN ($SAYS_ALREADY) THEN 'ALREADY_SO'
     WHEN ($CHANGED) THEN 'CHANGED_SINCE'
     WHEN ($REJECTED_BEFORE) THEN 'REJECTED_BEFORE'
@@ -265,13 +274,16 @@ private suspend fun listed(ids: List<UInt>): List<ListedSuggestion> {
                   sg.decided_at, sg.reason, sg.edited, a.table_id AS asset_table_id, a.revision AS asset_revision,
                   so.id AS so_id, so.key AS so_key, so.name AS so_name, so.contact AS so_contact,
                   co.id AS co_id, co.key AS co_key, co.name AS co_name, co.contact AS co_contact,
-                  CASE sg.kind WHEN 'DESCRIPTION' THEN a.description WHEN 'ORIGIN_NOTE' THEN a.origin_note END AS current_text,
+                  CASE sg.kind WHEN 'DESCRIPTION' THEN a.description WHEN 'ORIGIN_NOTE' THEN a.origin_note
+                      WHEN 'LINK' THEN cl.note END AS current_text,
+                  cl.id AS current_link_id, cl.transformation AS current_transformation,
                   CASE WHEN sg.kind = 'ORIGIN' THEN a.origin END AS current_origin,
                   CASE WHEN sg.status = 'PENDING' THEN $SUGGESTION_CONDITION END AS suggestion_condition,
                   ic.name AS client_name, ic.revoked_at IS NOT NULL AS client_revoked, du.name AS decided_by_name,
                   eb.decided_at AS earlier_at, eb.reason AS earlier_reason, eu.name AS earlier_by_name
              FROM assets a $SUGGESTION_JOINS
              LEFT JOIN owners co ON co.id = CASE WHEN sg.kind = 'OWNER' THEN a.owner_id END
+             LEFT JOIN asset_links cl ON sg.kind = 'LINK' AND sg.action = 'CHANGE' AND cl.id = sg.link_id
              JOIN integration_clients ic ON ic.id = sg.client_id
              LEFT JOIN users du ON du.id = sg.decided_by
              LEFT JOIN LATERAL (SELECT rj.decided_at, rj.reason, rj.decided_by FROM suggestions rj
@@ -315,6 +327,7 @@ private fun Row.toResponse(refs: Map<UInt, AssetRef>, classifications: Map<UInt,
         textOrNull("current_text"),
         optionalEnum<DataOrigin>("current_origin", StoredRow("Asset", id("asset_id"))),
         ownerRef("co"),
+        idOrNull("current_link_id")?.let { optionalEnum<LinkTransformation>("current_transformation", StoredRow("Link", it)) },
     ),
     condition = textOrNull("suggestion_condition")?.let(SuggestionCondition::valueOf),
     assetRevision = long("asset_revision"),

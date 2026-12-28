@@ -35,6 +35,7 @@
     "ASSET_REMOVED": "Zasób usunięty",
     "CLASSIFICATION_GONE": "Klasyfikacja usunięta",
     "OWNER_GONE": "Właściciel usunięty",
+    "LINK_GONE": "Powiązanie usunięte",
     "ALREADY_SO": "Już tak jest",
     "CHANGED_SINCE": "Zmieniona w międzyczasie",
     "REJECTED_BEFORE": "Odrzucona wcześniej",
@@ -45,6 +46,7 @@
     "ASSET_REMOVED": "Tabeli lub kolumny albo końca powiązania nie ma już w bazie danych. Katalog zachowuje to, co o tym wiadomo, więc sprawdź, czy propozycja nadal ma sens.",
     "CLASSIFICATION_GONE": "Ta klasyfikacja została usunięta, więc propozycji nie można zatwierdzić.",
     "OWNER_GONE": "Ten właściciel został usunięty, więc propozycji nie można zatwierdzić. Odrzuć ją.",
+    "LINK_GONE": "Powiązanie, którego dotyczy ta poprawka, zostało usunięte, więc propozycji nie można zatwierdzić. Odrzuć ją.",
     "ALREADY_SO": "Katalog już to mówi. Zatwierdzenie tylko zamknie propozycję i niczego nie zmieni.",
     "CHANGED_SINCE": "Ktoś zmienił to po zgłoszeniu propozycji, więc agent proponował to na podstawie czegoś innego. Zobacz, co jest teraz.",
     "REJECTED_BEFORE": "Osoba odrzuciła już tę samą propozycję, z tego klucza lub z innego. Pozostaje odrzucona, dopóki osoba jej nie zatwierdzi albo nie otworzy ponownie tej odrzuconej.",
@@ -61,6 +63,7 @@
     "classificationRemove": "Usuń klasyfikację",
     "linkAdd": "Dodaj powiązanie",
     "linkRemove": "Usuń powiązanie",
+    "linkChange": "Popraw powiązanie",
     "ownerSet": "Ustaw właściciela",
     "ownerClear": "Usuń właściciela"
   },
@@ -303,6 +306,7 @@
     "ASSET_REMOVED": "Zasobu nie ma już w bazie danych.",
     "CLASSIFICATION_GONE": "Klasyfikacja została usunięta.",
     "OWNER_GONE": "Właściciel został usunięty.",
+    "LINK_GONE": "Powiązanie zostało usunięte.",
     "LIMIT": "Zasób miałby więcej niż 50 klasyfikacji.",
     "NEEDS_LOOK": "Wymaga dokładniejszego przejrzenia, więc nie została wysłana. Zatwierdź ją osobno."
   },

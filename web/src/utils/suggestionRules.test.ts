@@ -40,11 +40,14 @@ describe("what a person may do with a suggestion", () => {
     expect(canEdit(suggestion({ kind: "LINK", action: "ADD", linkKind: "DERIVED_FROM" }))).toBe(true);
     expect(canEdit(suggestion({ kind: "LINK", action: "ADD", linkKind: "REFERENCES" }))).toBe(false);
     expect(canEdit(suggestion({ kind: "LINK", action: "REMOVE", linkKind: "DERIVED_FROM" }))).toBe(false);
+    expect(canEdit(suggestion({ kind: "LINK", action: "CHANGE", linkKind: "DERIVED_FROM" }))).toBe(true);
+    expect(canEdit(suggestion({ kind: "LINK", action: "CHANGE", linkKind: "REFERENCES" }))).toBe(false);
   });
 
   test("a change has its words, and a column is named with its table", () => {
     expect(changeLabelKey({ kind: "DESCRIPTION", action: "SET" })).toBe("suggestions.change.descriptionSet");
     expect(changeLabelKey({ kind: "LINK", action: "REMOVE" })).toBe("suggestions.change.linkRemove");
+    expect(changeLabelKey({ kind: "LINK", action: "CHANGE" })).toBe("suggestions.change.linkChange");
     expect(changeLabelKey({ kind: "OWNER", action: "SET" })).toBe("suggestions.change.ownerSet");
     expect(changeLabelKey({ kind: "OWNER", action: "CLEAR" })).toBe("suggestions.change.ownerClear");
     expect(qualifiedName(suggestion())).toBe("customers.email");
