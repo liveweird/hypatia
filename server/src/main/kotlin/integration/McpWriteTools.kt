@@ -315,10 +315,10 @@ private fun Server.addUpdateLinks(context: McpToolContext, catalog: KeyCatalog) 
         "with inactive: true. $SUGGESTING_HELP The answer then has mode \"suggested\" and the counts annotate_assets gives " +
         "(unchanged: the link already says that), and the link stays as it is until a person approves. A correction replaces your " +
         "waiting correction or removal of the same link; one that says what the link says takes it back (withdrawn). " +
-        "The one that replaces it keeps its date: when the link was changed after your waiting one was made (its condition is " +
-        "CHANGED_SINCE in list_suggestions), read the link again, withdraw that one first (withdraw_suggestions) and then send " +
-        "the correction again. " +
-        "$REFUSED_HELP A correction is refused when a person rejected the same note and transformation for that link. With a " +
+        "One that replaces your waiting correction still answers to the link as that one saw it: when the link says something else " +
+        "since (its condition is CHANGED_SINCE in list_suggestions), read the link again, withdraw that one first " +
+        "(withdraw_suggestions) and then send the correction again. " +
+        "$REFUSED_HELP A rejection covers the link's whole note and transformation as suggested, fields you left out included. With a " +
         "trusted key the links are changed at once: mode \"applied\", with changed and unchanged. A key may be allowed to change " +
         "only some of the databases it sees: a link that starts outside them (for DUPLICATES: with neither end in them) is then " +
         "FORBIDDEN. $LINEAGE_METHOD_POINTER",

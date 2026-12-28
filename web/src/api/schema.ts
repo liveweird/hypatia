@@ -3369,10 +3369,12 @@ export interface components {
          *     changed after the suggestion was made, or, for a classification, the asset's history shows that somebody gave or took that
          *     very classification since (even if the asset is as it was; another classification's change does not count), or, for an
          *     owner, the asset's own owner is not the one it had when the suggestion was made (the same owner under another key or name is
-         *     the same owner; having had none is told from no record, which counts as changed); for a link,
-         *     the history of its source shows that somebody added, changed or removed this very edge since (a link added and taken back
-         *     again, or one whose note or transformation was changed, for a removal and for a correction alike), or, for a removal, the
-         *     database declared the same edge since.
+         *     the same owner; having had none is told from no record, which counts as changed); for a
+         *     correction of a link, the link says another note or transformation than when the correction was made (one changed and
+         *     changed back is as it was, as for a text); for a link to add or to remove, the history of its source shows that somebody
+         *     added, changed or removed this very edge since (a link added and taken back again, or one to remove that was changed),
+         *     or, for a removal, the link says another note or transformation than when the removal was made, or the database declared
+         *     the same edge since.
          *     `REJECTED_BEFORE`: a person rejected the same content (the same fact of the same asset, action, origin and
          *     transformation, and a text that looks the same: equal after NFC and white space collapsed, U+200C and U+200D left out;
          *     never the note of a link to add or remove; the note of a correction is compared like any text), whichever key suggested it, and no person approved that content, unedited, after that: what was

@@ -236,10 +236,11 @@ retry: unconfirmed is not failed. Both answers carry `mode`.
     provenance, author and creation time, both ends get a `LINK_CHANGED` history line, and each link that really changed is audited
     `link.updated`. A field left out is read under the lock on the link's row.
   - A `write` key's are suggestions with the action `CHANGE` ([catalog-model.md](catalog-model.md) "Links"): the row holds the whole
-    note and transformation the link would have, a field left out as the link has it when the call reads it (the row is dated just
-    before that read, so an edit made meanwhile reads `CHANGED_SINCE`). It replaces the key's waiting correction or removal of the
-    link, a removal replaces it, and one that says what the link says takes the waiting one back. A replacement keeps the date of the
-    row it replaces, so after somebody edited the link it reads `CHANGED_SINCE` at once: the tool tells the agent to read the link
+    note and transformation the link would have, a field left out as the link has it when the call reads it. The row remembers
+    what the link said then: once the link says something else, also by an edit that was not yet committed at that reading, the
+    row reads `CHANGED_SINCE`. It replaces the key's waiting correction or removal of the
+    link, a removal replaces it, and one that says what the link says takes the waiting one back. A correction that replaces a
+    waiting one keeps what that one remembers, so after somebody edited the link it reads `CHANGED_SINCE` at once: the tool tells the agent to read the link
     again, withdraw the waiting one and send the correction again. A person's rejection covers the same transformation with a note
     that looks the same.
 - **`withdraw_suggestions(ids)`** (`ids`: 1 to 100 suggestion ids) answers `{withdrawn, notWaiting, pending, limit, message}`, with no

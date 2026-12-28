@@ -9,6 +9,7 @@ import ch.nokillswit.infra.db.long
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.suggestions.SuggestedFact
 import ch.nokillswit.suggestions.SuggestionReopenRequest
+import ch.nokillswit.suggestions.linkContentHash
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.client.statement.HttpResponse
@@ -53,17 +54,18 @@ internal suspend fun SuggestingKey.suggest(vararg facts: SuggestedFact) =
 /**
  * A correction of [link] as the key has it waiting, inserted by SQL apart from `update_links`, with what such a row carries (a
  * LINK with the action CHANGE, the subject of a removal of the link, and the note and transformation the link would have). Returns its
- * id. Call [settle] first when the link was just written: what touched it at or after the row was made counts as changed since.
+ * id. It remembers what the link says now (`base_hash`), so it reads as changed once the link says something else.
  */
 internal suspend fun SuggestingKey.correct(link: LinkResponse, note: String?, transformation: LinkTransformation? = null): UInt =
     suspendTransaction(sharedDatabaseForTests()) {
         val sql = SqlText(
             "INSERT INTO suggestions (client_id, suggested_by, asset_id, asset_path, kind, action, subject, link_id, link_kind, " +
-                "target_id, target_path, status, created_at, text_value, transformation) VALUES (",
+                "target_id, target_path, status, created_at, base_hash, text_value, transformation) VALUES (",
         ).bind(clientId).sql(", ").bind(serviceUserId).sql(", ").bind(link.source.id).sql(", ").bind(link.source.path)
             .sql(", 'LINK', 'CHANGE', ").bind("unlink:${link.id}").sql(", ").bind(link.id).sql(", ").bind(link.kind.name)
             .sql(", ").bind(link.target.id).sql(", ").bind(link.target.path).sql(", 'PENDING', ").bind(System.currentTimeMillis())
-            .sql(", ")
+            // What the link says now, as the app remembers it of the reading its correction is made of.
+            .sql(", (SELECT ${linkContentHash("l")} FROM asset_links l WHERE l.id = ").bind(link.id).sql("), ")
         note?.let { sql.bind(it) } ?: sql.sql("NULL")
         sql.sql(", ")
         transformation?.let { sql.bind(it.name) } ?: sql.sql("NULL")

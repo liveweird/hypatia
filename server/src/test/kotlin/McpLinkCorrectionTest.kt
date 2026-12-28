@@ -21,6 +21,7 @@ import ch.nokillswit.suggestions.SuggestionResponse
 import ch.nokillswit.suggestions.SuggestionStatus
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -38,7 +39,9 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -91,6 +94,18 @@ class McpLinkCorrectionTest {
             )
             assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
             return response.body<SuggestionPage>().items
+        }
+
+        /** A person's bulk approval of the suggestion [id]. */
+        suspend fun approve(id: UInt): SuggestionDecisionResponse {
+            val response = admin.postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(listOf(id)))
+            assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+            return response.body()
+        }
+
+        suspend fun delete(link: LinkResponse) {
+            val response = admin.delete("/api/v1/links/${link.id}")
+            assertEquals(HttpStatusCode.NoContent, response.status, response.bodyAsText())
         }
 
         suspend fun edit(link: LinkResponse, note: String?, transformation: LinkTransformation? = link.transformation) {
@@ -578,6 +593,201 @@ class McpLinkCorrectionTest {
                 }
             } finally {
                 held.release()
+            }
+        }
+    }
+
+    @Test
+    fun `an edit that is not committed yet when a correction is read counts as a change, so approving cannot undo it`() =
+        testApplication {
+            val shop = shop()
+            val link = shop.link()
+            writer { agent ->
+                whileHeld(link.target.id, { shop.edit(link, OLD, LinkTransformation.AGGREGATED) }) {
+                    agent.update(change(link, "note" to "Better")).assertOk()
+                }
+                val row = shop.rows(agent).single()
+                assertEquals(0, shop.approve(row.id).decided)
+                val now = shop.now(link)
+                assertEquals(OLD to LinkTransformation.AGGREGATED, now.note to now.transformation, "the edit is not undone")
+                assertEquals(SuggestionCondition.CHANGED_SINCE, shop.rows(agent).single().condition)
+            }
+        }
+
+    @Test
+    fun `another key's correction that is being approved counts as a change, so approving the next one cannot undo it`() =
+        testApplication {
+            val shop = shop()
+            val link = shop.link()
+            writer { first ->
+                writer { second ->
+                    first.update(change(link, "transformation" to "AGGREGATED")).assertOk()
+                    val earlier = shop.rows(first).single()
+                    whileHeld(link.target.id, { assertEquals(1, shop.approve(earlier.id).decided) }) {
+                        second.update(change(link, "note" to "Better")).assertOk()
+                    }
+                    val row = shop.rows(second).single()
+                    assertEquals(0, shop.approve(row.id).decided)
+                    val now = shop.now(link)
+                    assertEquals(OLD to LinkTransformation.AGGREGATED, now.note to now.transformation, "nothing is undone")
+                    assertEquals(SuggestionCondition.CHANGED_SINCE, shop.rows(second).single().condition)
+                }
+            }
+        }
+
+    @Test
+    fun `a correction is judged by what its link says, whatever the clock of whoever wrote the history said`() = testApplication {
+        val shop = shop()
+        val link = shop.link()
+        writer { agent ->
+            agent.update(change(link, "note" to "Better")).assertOk()
+            val row = shop.rows(agent).single()
+            settle()
+            shop.edit(link, OLD, LinkTransformation.AGGREGATED)
+            // As an instance with a clock behind would have written it: the edit reads as older than the suggestion.
+            executeSql("UPDATE asset_events SET created_at = ${row.createdAt - 1_000} WHERE event_type = 'LINK_CHANGED' " +
+                "AND asset_id IN (${link.source.id}, ${link.target.id})")
+
+            assertEquals(SuggestionCondition.CHANGED_SINCE, shop.rows(agent).single().condition)
+            assertEquals(0, shop.approve(row.id).decided)
+
+            // Changed back, the link is what the correction saw.
+            shop.edit(link, OLD, LinkTransformation.COPY)
+            assertEquals(SuggestionCondition.OK, shop.rows(agent).single().condition)
+        }
+    }
+
+    @Test
+    fun `no note and an empty one are not the same to a waiting correction`() = testApplication {
+        val shop = shop()
+        val link = shop.link(note = null)
+        writer { agent ->
+            agent.update(change(link, "note" to "Better")).assertOk()
+            executeSql("UPDATE asset_links SET note = '' WHERE id = ${link.id}")
+
+            assertEquals(SuggestionCondition.CHANGED_SINCE, shop.rows(agent).single().condition)
+        }
+    }
+
+    @Test
+    fun `a correction that replaces a waiting removal remembers the link as it reads it, not as the removal saw it`() =
+        testApplication {
+            val shop = shop()
+            val link = shop.link()
+            writer { agent ->
+                agent.remove(link).assertOk()
+                settle()
+                shop.edit(link, "Edited by hand")
+
+                agent.update(change(link, "note" to "Better")).assertOk()
+
+                assertEquals(SuggestionCondition.OK, shop.rows(agent).single().condition)
+            }
+        }
+
+    @Test
+    fun `an edit that is not committed yet when a removal is suggested counts as a change, so approving cannot remove it`() =
+        testApplication {
+            val shop = shop()
+            val link = shop.link()
+            writer { agent ->
+                whileHeld(link.target.id, { shop.edit(link, "Edited by hand") }) { agent.remove(link).assertOk() }
+
+                val row = shop.rows(agent).single()
+                assertEquals(0, shop.approve(row.id).decided)
+                assertEquals("Edited by hand", shop.now(link).note, "the edited link is not removed")
+                assertEquals(SuggestionCondition.CHANGED_SINCE, shop.rows(agent).single().condition)
+            }
+        }
+
+    @Test
+    fun `an approval of the key's waiting correction and the call that replaces it wait for each other in either order`() =
+        testApplication {
+            val shop = shop()
+            val link = shop.link()
+            writer { agent ->
+                agent.update(change(link, "note" to "First")).assertOk()
+                val first = shop.rows(agent).single()
+                // The call holds its waiting row, and the approval queues behind it.
+                whileHeld(link.target.id, { agent.update(change(link, "note" to "Second")).assertOk() }) {
+                    assertEquals(0, shop.approve(first.id).decided, "replaced while the approval waited")
+                }
+                val second = shop.rows(agent).single()
+                // The approval holds the row and waits for the link, and the call queues behind it for the row.
+                val held = holdLocks("SELECT id FROM asset_links WHERE id = ${link.id} FOR UPDATE")
+                try {
+                    coroutineScope {
+                        val approving = async(Dispatchers.IO) { shop.approve(second.id) }
+                        awaitBlockedBy(held.pid)
+                        val call = async(Dispatchers.IO) { agent.update(change(link, "note" to "Third")) }
+                        awaitBlockedBehindWaiterOf(held.pid)
+                        held.release()
+                        assertEquals(1, approving.await().decided)
+                        call.await().assertOk()
+                    }
+                } finally {
+                    held.release()
+                }
+                assertEquals("Second", shop.now(link).note)
+                assertEquals("Third", shop.rows(agent).single().text)
+            }
+        }
+
+    @Test
+    fun `an import and a deletion that meet a correction being stored end, and so does it`() = testApplication {
+        val shop = shop()
+        val link = shop.link()
+        writer { agent ->
+            // The import waits for the call's hold on the database.
+            whileHeld(link.target.id, { agent.update(change(link, "note" to "Better")).assertOk() }) {
+                shop.admin.importSchemas(shop.database.id, shopSchema())
+            }
+            assertEquals(SuggestionCondition.OK, shop.rows(agent).single().condition)
+            // A deletion that is not committed yet: the call reads the link as it was, and the row then says it is gone.
+            whileHeld(link.target.id, { shop.delete(link) }) { agent.update(change(link, "note" to "Still better")).assertOk() }
+            assertEquals(SuggestionCondition.LINK_GONE, shop.rows(agent).single().condition)
+        }
+    }
+
+    /**
+     * Runs [first] until it needs the row of the asset [assetId], which is held: an edit of a link stops after the history line of
+     * the other end, a suggestion at its insert. Then starts [second], and lets both go once it waits too, for the held row or for
+     * [first].
+     */
+    private suspend fun whileHeld(assetId: UInt, first: suspend () -> Unit, second: suspend () -> Unit) {
+        val held = holdLocks("SELECT id FROM assets WHERE id = $assetId FOR UPDATE")
+        try {
+            coroutineScope {
+                val one = async(Dispatchers.IO) { first() }
+                awaitBlockedBy(held.pid)
+                val two = async(Dispatchers.IO) { second() }
+                awaitTwoWaiting(held.pid)
+                held.release()
+                one.await()
+                two.await()
+            }
+        } finally {
+            held.release()
+        }
+    }
+
+    /** Waits until two backends wait for the holder [holderPid], directly or behind one that does. */
+    private suspend fun awaitTwoWaiting(holderPid: Int) = withContext(Dispatchers.IO) {
+        holdLocks().let { observer ->
+            try {
+                withTimeout(15_000) {
+                    observer.connection.prepareStatement(
+                        """WITH first AS (SELECT pid FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))
+                           SELECT count(*) FROM pg_stat_activity w
+                            WHERE ? = ANY(pg_blocking_pids(w.pid)) OR pg_blocking_pids(w.pid) && ARRAY(SELECT pid FROM first)""",
+                    ).use { query ->
+                        query.setInt(1, holderPid)
+                        query.setInt(2, holderPid)
+                        while (query.executeQuery().use { it.next(); it.getInt(1) } < 2) delay(25)
+                    }
+                }
+            } finally {
+                observer.release()
             }
         }
     }

@@ -101,9 +101,10 @@ private const val CLASSIFICATION_TOUCHED = """sg.kind = 'CLASSIFICATION' AND EXI
  * Somebody did something to this very link after `sg` was suggested, even if it is as it was now: the history of the link's source
  * (`direction` OUT) has a `LINK_ADDED`, `LINK_REMOVED` or `LINK_CHANGED` event, at or after `sg.created_at`, for the same kind and
  * the same other end (`otherId`). So an addition that somebody made and took back again is not carried out in bulk, and a removal
- * of a link whose note or transformation somebody changed (the agent judged another link) is not either, nor a correction of it. For
+ * of a link whose note or transformation somebody changed (the agent judged another link) is not either. For
  * a removal also: the database declared the same edge since (a `DATABASE` link created at or after `sg.created_at`), so taking the
  * person's link away would not make the edge go. Fail closed, as [CLASSIFICATION_TOUCHED]: the same millisecond counts.
+ * A correction is not judged by the history but by what its link says, and a removal by both ([LINK_REWRITTEN]).
  *
  * COUPLED TO THE EVENT ENCODING: the params `kind`, `direction` and `otherId` are `linkEventParams` in `catalog/LinkService.kt`, the
  * events are written by `recordLink` in `catalog/LinkWrites.kt`, and `SuggestionLinkTest` pins both through the real write path. An
@@ -114,7 +115,7 @@ private const val CLASSIFICATION_TOUCHED = """sg.kind = 'CLASSIFICATION' AND EXI
  * encoding, so a change of it (the quoting of the id, a space after the colon) turns every link suggestion into one that is never
  * changed since: `SuggestionLinkTest` ("a link added and taken back ...") fails then.
  */
-private const val LINK_TOUCHED = """sg.kind = 'LINK' AND (
+private const val LINK_TOUCHED = """sg.kind = 'LINK' AND sg.action <> 'CHANGE' AND (
     EXISTS (SELECT 1 FROM asset_events ev CROSS JOIN LATERAL (SELECT CAST(ev.params AS jsonb) AS p) j
         WHERE ev.asset_id = sg.asset_id AND ev.event_type IN ('LINK_ADDED', 'LINK_REMOVED', 'LINK_CHANGED')
           AND ev.created_at >= sg.created_at AND position('"otherId":"' || sg.target_id || '"' IN ev.params) > 0
@@ -125,16 +126,35 @@ private const val LINK_TOUCHED = """sg.kind = 'LINK' AND (
           AND dl.created_at >= sg.created_at)))"""
 
 /**
+ * What the link [link] says, as one hash: of the note and the transformation together, as a JSON array, so that no note and an
+ * empty one, and where the one ends and the other starts, are told apart. `md5` is PostgreSQL's own, as for a text.
+ */
+internal fun linkContentHash(link: String): String = "md5(CAST(jsonb_build_array($link.note, $link.transformation) AS text))"
+
+/**
+ * The link `sg` would correct or remove no longer says what it said when it was read for it (`base_hash`, [linkContentHash]),
+ * judged as a text is: by content and not by a date, so neither an edit that was not committed at that reading nor the clocks of two
+ * instances can hide one. A correction without a base counts as changed (fails closed); a removal without one, as stored before
+ * removals remembered it, is judged by the history alone ([LINK_TOUCHED], which judges every removal too).
+ */
+private val LINK_REWRITTEN = """sg.kind = 'LINK' AND (
+    (sg.action = 'CHANGE' AND NOT EXISTS (SELECT 1 FROM asset_links cl
+        WHERE cl.id = sg.link_id AND ${linkContentHash("cl")} = sg.base_hash))
+    OR (sg.action = 'REMOVE' AND EXISTS (SELECT 1 FROM asset_links cl
+        WHERE cl.id = sg.link_id AND ${linkContentHash("cl")} <> sg.base_hash)))"""
+
+/**
  * Whether what `sg` would change is no longer what it was when it was suggested. A text or origin: its md5 is not `base_hash` (fails
  * closed: one without a base, which no step stores, counts as changed). An owner: the base is md5 of the id of the asset's own owner
  * when the suggestion was made (md5 of the empty text when it had none, which is not the same as no base: NULL), compared with the
  * same of the owner it has now, so the IDENTITY is compared and a renamed key changes nothing; fails closed like a text. A
- * classification has no base; it is judged by the asset's history, [CLASSIFICATION_TOUCHED]. A link has none either: [LINK_TOUCHED].
+ * classification has no base; it is judged by the asset's history, [CLASSIFICATION_TOUCHED]. A link to add has none either:
+ * [LINK_TOUCHED]. A link to correct or to remove has one: [LINK_REWRITTEN].
  */
-private const val CHANGED = """(sg.kind IN ('DESCRIPTION', 'ORIGIN', 'ORIGIN_NOTE') AND (sg.base_hash IS NULL OR sg.base_hash <> md5(COALESCE(
+private val CHANGED = """(sg.kind IN ('DESCRIPTION', 'ORIGIN', 'ORIGIN_NOTE') AND (sg.base_hash IS NULL OR sg.base_hash <> md5(COALESCE(
     CASE sg.kind WHEN 'DESCRIPTION' THEN a.description WHEN 'ORIGIN_NOTE' THEN a.origin_note WHEN 'ORIGIN' THEN a.origin END, ''))))
     OR (sg.kind = 'OWNER' AND (sg.base_hash IS NULL OR sg.base_hash <> md5(COALESCE(CAST(a.owner_id AS text), ''))))
-    OR ($CLASSIFICATION_TOUCHED) OR ($LINK_TOUCHED)"""
+    OR ($CLASSIFICATION_TOUCHED) OR ($LINK_TOUCHED) OR ($LINK_REWRITTEN)"""
 
 /**
  * A person rejected the same CONTENT as `sg` (the same fact of the same asset, action, origin, transformation and a text that looks

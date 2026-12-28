@@ -266,22 +266,21 @@ class SuggestionLinkChangeTest {
                     val backAgain = key.correct(edited, "The agent's")
                     settle()
                     shop.admin.editLink(link, "By a person")
-                    // Changed and changed back: the link says what it did, and is not as the agent saw it.
+                    // Changed and changed back: the link says what it did, so a correction of it is as good as before, as for a text.
                     shop.admin.editLink(edited, "For a moment")
                     shop.admin.editLink(edited, "Old words")
 
                     assertEquals(
-                        List(2) { SuggestionCondition.CHANGED_SINCE },
+                        listOf(SuggestionCondition.CHANGED_SINCE, SuggestionCondition.OK),
                         listOf(id, backAgain).map { shop.row(it).condition },
                     )
                     assertEquals("By a person", shop.row(id).current.text)
                     val person = reviewer()
                     assertEquals(
-                        SuggestionDecisionResponse(
-                            0, 0, skipped(id to SuggestionSkipReason.CHANGED_SINCE, backAgain to SuggestionSkipReason.CHANGED_SINCE),
-                        ),
+                        SuggestionDecisionResponse(1, 2, skipped(id to SuggestionSkipReason.CHANGED_SINCE)),
                         person.client.approved(id, backAgain),
                     )
+                    assertEquals("The agent's", shop.admin.now(edited).note)
                     person.client.approveOne(id).assertRefused(HttpStatusCode.Conflict, "changed-since")
                     val forced = shop.admin.forced(shop.admin.now(link))
                     assertEquals(HttpStatusCode.NoContent, person.client.approveOne(id, forced).status)

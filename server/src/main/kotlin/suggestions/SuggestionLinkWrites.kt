@@ -16,7 +16,13 @@ import ch.nokillswit.catalog.correctedLink
 import ch.nokillswit.catalog.existingLinkProvenance
 import ch.nokillswit.catalog.linkProblem
 import ch.nokillswit.catalog.storedLink
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.text
 import io.ktor.server.plugins.BadRequestException
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /*
  * What `suggest()` does for the facts about links, in the caller's transaction (`SuggestionWrites.kt` calls these in the order
@@ -46,16 +52,18 @@ private fun requireEntered(link: StoredLink?): StoredLink {
 
 /**
  * The proposals for the links to add ([additions], already normalized) and to remove ([removals], read again under the shared
- * databases). [refs] holds every end. A link to add: `400` when it cannot join its ends (the reasons of the direct write), and
- * `saidByCatalog` when the edge is there, entered by a person or an agent or declared by the database. A link to remove: `400`
- * naming the end by its path when an end is not active any more (it could not be approved, so it is not suggested; the words are
- * `linkProblem`'s). The subject is `link:<KIND>:<target id>` for an addition and `unlink:<link id>` for a removal; a symmetric link
- * is stored in one direction, so it is one subject whichever end was named first.
+ * databases; [contents] holds the hash of what each said there, which its row remembers). [refs] holds every end. A link to add:
+ * `400` when it cannot join its ends (the reasons of the direct write), and `saidByCatalog` when the edge is there, entered by a
+ * person or an agent or declared by the database. A link to remove: `400` naming the end by its path when an end is not active any
+ * more (it could not be approved, so it is not suggested; the words are `linkProblem`'s). The subject is `link:<KIND>:<target id>`
+ * for an addition and `unlink:<link id>` for a removal; a symmetric link is stored in one direction, so it is one subject whichever
+ * end was named first.
  */
 internal suspend fun linkProposals(
     additions: List<LinkRequest>,
     removals: List<StoredLink>,
     refs: Map<UInt, AssetRef>,
+    contents: Map<UInt, String>,
 ): List<Proposal> {
     val added = additions.map { link ->
         linkProblem(link, refs)?.let { throw BadRequestException(it) }
@@ -77,6 +85,7 @@ internal suspend fun linkProposals(
             action = SuggestionAction.REMOVE,
             subject = linkRowSubject(link.id),
             link = ProposedLink(link.kind, link.targetId, linkId = link.id),
+            linkBase = contents.getValue(link.id),
         )
     }
     return added + removed
@@ -86,14 +95,14 @@ internal suspend fun linkProposals(
  * The proposals for the corrections [changes] of [links] (read again under the shared databases, in the same order). The row holds
  * what the link would say afterwards, a field the change leaves out as the link has it now; `400` for what a correction may not say
  * of its link ([correctedLink]), and `saidByCatalog` when the link says all of it already. It has the subject of a removal of the
- * link, so one key has one waiting row per link. [readAt] is the time taken before the links were read: the row is dated with it,
- * so that a change made to the link from then on counts as a change since (a field it keeps would otherwise undo that change).
+ * link, so one key has one waiting row per link. [contents] holds the hash of what each of [links] said, as read there: the row
+ * remembers it, and reads `CHANGED_SINCE` when the link says something else, so a field it keeps cannot undo a change.
  */
 internal fun correctionProposals(
     changes: List<LinkChange>,
     links: List<StoredLink>,
     refs: Map<UInt, AssetRef>,
-    readAt: Long,
+    contents: Map<UInt, String>,
 ): List<Proposal> = changes.zip(links) { change, link ->
     val asked = AskedLink(link, linkEnd(refs, link.sourceId), linkEnd(refs, link.targetId))
     val after = correctedLink(change, asked)
@@ -105,8 +114,28 @@ internal fun correctionProposals(
         subject = linkRowSubject(link.id),
         text = after.note,
         link = ProposedLink(link.kind, link.targetId, after.transformation, link.id, saidByCatalog = said),
-        seenAt = readAt,
+        linkBase = contents.getValue(link.id),
     )
+}
+
+/**
+ * The hash of what each of [links] says ([linkContentHash], PostgreSQL's own), of the note and the transformation exactly as they are
+ * in [links]: not read again, so the hash belongs to the link as it was judged, whatever is committed meanwhile.
+ */
+internal suspend fun linkContents(links: List<StoredLink>): Map<UInt, String> {
+    if (links.isEmpty()) return emptyMap()
+    val read = JsonArray(
+        links.map {
+            buildJsonObject {
+                put("id", it.id.toLong())
+                put("note", it.note)
+                put("transformation", it.transformation?.name)
+            }
+        },
+    )
+    return SqlText("SELECT f.id, ${linkContentHash("f")} AS content FROM jsonb_to_recordset(CAST(").bind(read.toString())
+        .sql(" AS jsonb)) AS f(id bigint, note text, transformation text)")
+        .rows { it.id("id") to it.text("content") }.toMap()
 }
 
 /** An end in a database that cannot be told is not found, so the link is not. */

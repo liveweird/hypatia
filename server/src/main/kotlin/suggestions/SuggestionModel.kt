@@ -123,9 +123,9 @@ data class SuggestionRefusal(
  *   transformation say; a link to remove is gone; a link to change has this note and transformation);
  * - [CHANGED_SINCE] a text or an origin changed after the suggestion was made, so it would replace something else; or the asset's
  *   history says somebody gave or took this very classification since, even if it is as it was now; or the asset's own owner is
- *   no longer the one it had (by identity: a renamed key is the same owner; fails closed without a recorded base); or, for a link,
- * somebody added,
- *   changed or removed this very edge since, or (for a removal) the database has declared it since;
+ *   no longer the one it had (by identity: a renamed key is the same owner; fails closed without a recorded base); or the link to
+ *   correct or to remove says another note or transformation than when it was read for it; or, for a link to add or to remove,
+ *   somebody added, changed or removed this very edge since, or (for a removal) the database has declared it since;
  * - [REJECTED_BEFORE] a person rejected the same content, whichever key suggested it, and no person approved that content (unedited)
  *   after that: what was said no to stays refused until a person says yes to it or reopens the rejected suggestion. Two texts are
  *   the same content when they look the same (`lookAlike` in `SuggestionMemory.kt`); the note of a link to add is no part of it,

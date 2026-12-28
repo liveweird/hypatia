@@ -415,11 +415,13 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
     the database declares cannot be corrected (such a row is `LINK_GONE`, below). The row carries the FULL
     after-state: `text_value` is the note and `transformation` the transformation the link would have, NULL for none. It has the
     **subject of a removal of that link** (`unlink:<link id>`: the subject names the link, the action says what happens to it), the
-    link's `link_id`, `link_kind`, `target_id` and `target_path`, and no `base_hash`. So a key has ONE waiting row per link, a
+    link's `link_id`, `link_kind`, `target_id` and `target_path`; an addition has no `base_hash`; a correction and a removal have
+    the hash of the note and transformation their link said when the call read it (`linkContentHash`). So a key has ONE waiting row per link, a
     correction and its removal replace each other, and `factName` words it `change:<link id>`. No migration: the columns are those of
     V11. `update_links` stores one (`SuggestedLinkChange`; `integration-api.md` "Suggesting and applying"): a field the call leaves
-    out is stored as the link has it, and the row is dated just before the link is read, so that an edit made meanwhile reads
-    `CHANGED_SINCE`. A correction that says what the link says is `unchanged`. A reviewer is shown the link's note and
+    out is stored as the link has it. The row's `base_hash` belongs to that same reading, so that any other edit, one not yet
+    committed at the reading too, makes it read `CHANGED_SINCE`. One that replaces the key's waiting correction keeps that row's
+    base, as a text does; one that replaces a waiting removal takes its own. A correction that says what the link says is `unchanged`. A reviewer is shown the link's note and
     transformation as they are now (`current`).
   - **Forcing a correction** says what was seen. An edit of a link moves no revision and `LINK_CHANGED` carries no note, so words
     replaced unseen would be in no history. A forced approval therefore carries `linkSeen` (`{text, transformation}`, the two of
@@ -441,10 +443,13 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
     `LINK_GONE`, judged before `ALREADY_SO` (which names every link action: an `ELSE` there would read such a row as already so).
     So is a correction the app does not write, which a bulk approval therefore skips and does not fail on: the link of its id is
     there but is a database's, has another kind or other ends than the row, or takes no transformation and the row has one (its
-    `current` is then null too). `CHANGED_SINCE` (fails closed, the same millisecond counts): the history of the source has a `LINK_ADDED`,
+    `current` is then null too). `CHANGED_SINCE` of a correction is judged by content, as a text is: the link of its id no longer says what `base_hash`
+    remembers (no note and an empty one are told apart; a row without a base counts as changed), whatever the history says, so a
+    link changed and changed back reads as before. A removal is judged by the same hash (one stored before
+    removals had it has none and is judged by the history alone) and, like an addition, by the history (fails closed, the same
+    millisecond counts, and two application clocks are compared): the history of the source has a `LINK_ADDED`,
     `LINK_REMOVED` or `LINK_CHANGED` event at or after the suggestion for this kind, `direction` `OUT` and `otherId`: somebody added
-    and took back the edge, or changed the note or transformation of the link the agent judged (of a removal and of a correction
-    alike); and, for a removal only, the database
+    and took back the edge, or changed the note or transformation of the link the agent judged to be removed; and, for a removal only, the database
     declared the same edge since (a `DATABASE` link created at or after the suggestion: removing the person's row would not make the
     edge go; a link that was declared before is a known state and does not count). This reads the event encoding (`linkEventParams`),
     and `SuggestionLinkTest` pins it through the real write path. `RIVAL`, besides a row of the same subject that says something else

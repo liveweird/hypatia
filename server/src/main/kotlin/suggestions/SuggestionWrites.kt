@@ -37,8 +37,10 @@ import kotlinx.serialization.json.put
  * changes: a correction deletes the key's pending row and inserts a new one with a new id, so approving id N always approves what
  * the reviewer saw for id N. The new row INHERITS the base hash and the creation time of the row it replaces (what it would replace,
  * and when the fact was first suggested): a reworded rerun must not renew the protection against what somebody changed since. Only
- * a withdrawal and a new suggestion start again. What an agent wrote is judged like what a person types, and in addition refused
- * when it hides characters (`requireNoInvisibleCharacters`). Nothing here puts the text of a suggestion in a message.
+ * a withdrawal and a new suggestion start again, and so does a suggestion about a link that replaces one with another action (a
+ * correction after a removal, or the reverse): it takes the base of its own reading. What an agent wrote is judged like what a
+ * person types, and in addition refused when it hides characters (`requireNoInvisibleCharacters`). Nothing here puts the text of a
+ * suggestion in a message.
  */
 
 private const val SUBJECT_DESCRIPTION = "description"
@@ -60,8 +62,8 @@ internal class Proposal(
     val classificationId: UInt? = null,
     val ownerId: UInt? = null,
     val link: ProposedLink? = null,
-    /** For a correction of a link: when what it keeps was read (epoch ms), which dates its row unless it replaces one. */
-    val seenAt: Long? = null,
+    /** For a link to remove or correct: the hash of what it said when read ([linkContents]); a text's or an owner's is its asset's. */
+    val linkBase: String? = null,
 ) {
     val fact get() = assetId to subject
     val linkKind get() = link?.kind
@@ -71,9 +73,10 @@ internal class Proposal(
 }
 
 /**
- * What a link to add or to remove says besides its source (nothing here stores a correction): the edge's [kind] and [targetId], the
- * [transformation] of a link to add, the [linkId] of a link to remove (which carries neither text nor transformation), and whether
- * the catalog already says it ([saidByCatalog]: a link to add that people or agents entered).
+ * What a link to add, to remove or to correct says besides its source: the edge's [kind] and [targetId], the [transformation] the
+ * link is to have (one to add or to correct), the [linkId] of a link to remove or to correct (a removal carries neither text nor
+ * transformation), and whether the catalog already says it ([saidByCatalog]: a link to add that is there, or a correction that says
+ * what the link says).
  */
 internal class ProposedLink(
     val kind: LinkKind,
@@ -150,7 +153,7 @@ private class Rejection(val reason: String?, val rejectedAt: Long)
 private fun Proposal.refusedBy(rejection: Rejection) =
     SuggestionRefusal(assetId, kind, action, subject, rejection.reason, rejection.rejectedAt)
 
-/** A row to store: [baseHash] and [createdAt] are the replaced row's when this is a correction; [createdAt] null is now. */
+/** A row to store: [baseHash] and [createdAt] are the replaced row's where it keeps them ([plan]); [createdAt] null is now. */
 private data class Insert(val proposal: Proposal, val baseHash: String?, val createdAt: Long?)
 
 /** What one call will do, worked out before anything is written, so the cap can refuse the whole call. */
@@ -203,13 +206,13 @@ internal suspend fun storeSuggestions(
     shareDatabasesOf(assetIds)
     val refs = assetRefs(assetIds)
     val present = stillThere(removals)
-    // Taken before the corrected links are read: what they keep is dated with it (`correctionProposals`).
-    val readAt = System.currentTimeMillis()
     val current = stillThere(corrected)
     // What a key may do to a link turns on both of its ends and its kind: judged again, from what was read under the lock, before
     // the links are judged as links (`linkProposals`).
     reach.requireLinkChanges(additions + (present + current).map { LinkRequest(it.kind, it.sourceId, it.targetId) }, refs)
-    val links = linkProposals(additions, present, refs) + correctionProposals(corrections, current, refs, readAt)
+    // Each of the very reading it was made of: no lock holds a link, so no second reading may be trusted.
+    val links = linkProposals(additions, present, refs, linkContents(present)) +
+        correctionProposals(corrections, current, refs, linkContents(current))
     val wanted = (metadata + links).associateBy(Proposal::fact).values.toList()
     val paths = activePaths(metadata.mapTo(LinkedHashSet()) { it.assetId }, refs)
     reach.requireChange(metadata.map { refs.getValue(it.assetId) })
@@ -365,7 +368,7 @@ private suspend fun readConfirmed(assetIds: Set<UInt>): Map<UInt, Confirmed> {
  * person rejected before (by any key) is refused with the newest reason, and the key's pending row, if any, stays as it is; the same
  * as the key's pending row is left alone, with its old base (a repeat never renews it: a blind rerun must not hide that the field
  * changed since); anything else replaces that row, with ITS base and creation time (a reworded rerun is no fresh look at the field
- * either), or is new.
+ * either; a suggestion about a link takes a base over only from one with the same action), or is new.
  */
 private fun plan(
     wanted: List<Proposal>,
@@ -395,11 +398,10 @@ private fun plan(
             else -> {
                 waiting?.let { deletes += it.id }
                 // A correction keeps what the row it replaces remembers: what it would replace, and when it was first suggested.
-                inserts += if (waiting != null) {
-                    Insert(proposal, waiting.baseHash, waiting.createdAt)
-                } else {
-                    Insert(proposal, present.hashes[proposal.kind], null)
-                }
+                // A link's base is taken over only by the same action: a removal and a correction each answer to their own reading.
+                val remembered = waiting != null && (proposal.kind != SuggestionKind.LINK || waiting.action == proposal.action)
+                val base = if (remembered) waiting?.baseHash else proposal.linkBase ?: present.hashes[proposal.kind]
+                inserts += Insert(proposal, base, waiting?.createdAt)
             }
         }
     }
@@ -428,6 +430,6 @@ private suspend fun write(clientId: UInt, suggestedBy: UInt, plan: Plan, paths: 
         this[Suggestions.linkId] = proposal.linkId
         this[Suggestions.baseHash] = baseHash
         this[Suggestions.status] = SuggestionStatus.PENDING
-        this[Suggestions.createdAt] = createdAt ?: proposal.seenAt ?: now
+        this[Suggestions.createdAt] = createdAt ?: now
     }
 }
