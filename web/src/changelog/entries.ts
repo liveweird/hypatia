@@ -17,6 +17,34 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.29.0",
+    date: "2026-12-28",
+    en: `- **See who uses a database.** When a database, schema or table is linked to its entity in Toadie, its page shows who uses it according to Toadie, with their teams. Tables and columns below show it too.
+- **Nobody is an answer too.** When Toadie knows the entity and names nobody who uses it, the page says so.
+- **You decide what counts as use.** In the connection to Toadie, an administrator picks the relations that mean use. Hypatia suggests the ones it finds in your Toadie, and a change counts at once.
+- **Ask for it in a query.** The new list \`toadieUsers\` finds, for example, every database that one service uses: \`MATCH (d:Database) WHERE 'service checkout' IN d.toadieUsers RETURN d\`.
+
+**Good to know**
+- This needs a connected Toadie, its address for links and a "Same as" link. "Used by" links that people add stay as they are.
+- Only direct use is shown. A service that uses a dataset stored in a database is not listed at the database.
+
+**Before you update**
+- Take a backup of the database first, as always. This update adds one column to a small table when Hypatia starts. Your data stays as it is.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Zobacz, kto używa bazy.** Gdy baza, schemat lub tabela jest powiązana ze swoją encją w Toadie, jej strona pokazuje, kto jej używa według Toadie, razem z zespołami. Widać to też na stronach tabel i kolumn poniżej.
+- **„Nikt” to też odpowiedź.** Gdy Toadie zna encję i nie wskazuje nikogo, kto jej używa, strona o tym mówi.
+- **Ty decydujesz, co oznacza używanie.** W połączeniu z Toadie administrator wybiera relacje, które oznaczają używanie. Hypatia podpowiada te, które znajduje w Twoim Toadie, a zmiana działa od razu.
+- **Zapytaj o to w zapytaniu.** Nowa lista \`toadieUsers\` znajduje na przykład wszystkie bazy, których używa jeden serwis: \`MATCH (d:Database) WHERE 'service checkout' IN d.toadieUsers RETURN d\`.
+
+**Warto wiedzieć**
+- Potrzebne jest połączenie z Toadie, adres do linków i link „To samo co”. Linki „Używane przez”, które dodają ludzie, pozostają bez zmian.
+- Widać tylko bezpośrednie używanie. Serwis, który używa zbioru danych przechowywanego w bazie, nie pojawia się przy tej bazie.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja dodaje jedną kolumnę do małej tabeli przy starcie Hypatii. Twoje dane pozostają bez zmian.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.28.1",
     date: "2026-12-28",
     en: `- **Connect Toadie in Hypatia itself.** An administrator now sets the connection on the page "Integration clients", under "Reading Toadie": the server address, the address for links, the API key, how often to read, and a switch. It used to take settings on the server and a restart.
