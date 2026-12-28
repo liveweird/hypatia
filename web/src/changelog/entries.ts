@@ -17,6 +17,24 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.25.2",
+    date: "2026-12-28",
+    en: `- **You see when a key could no longer suggest something.** If you narrow what an API key may do, its earlier suggestions still wait for you. Those it could not make today are now marked "Key narrowed since", on the Suggestions page and on the page of a table or column. You decide about them as before.
+- **A clear answer when a database is busy.** While a database is being imported or deleted, the access of a key that lists it cannot be changed. Hypatia used to wait half a minute and then show a general error. Now it waits about 5 seconds, names the database and asks you to try again. The same goes for creating a key.
+- **To stop a key at once, revoke it.** That never waits for an import, and the message now says so.
+
+**Before you update**
+- Take a backup of the database first, as always. This update does not change the database's structure.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Widać, że klucz nie mógłby już czegoś zaproponować.** Gdy zawęzisz dostęp klucza API, jego wcześniejsze propozycje nadal czekają na decyzję. Te, których dziś nie mógłby już złożyć, mają teraz oznaczenie „Dostęp klucza zawężono” na stronie „Propozycje” oraz na stronie tabeli lub kolumny. Decyzje podejmujesz jak dotąd.
+- **Jasna odpowiedź, gdy baza jest zajęta.** Podczas importu lub usuwania bazy nie można zmienić dostępu klucza, który ma ją na liście. Dotąd Hypatia czekała pół minuty i pokazywała ogólny błąd. Teraz czeka około 5 sekund, podaje nazwę bazy i prosi o ponowienie próby. Tak samo działa tworzenie klucza.
+- **Aby od razu zatrzymać klucz, unieważnij go.** Unieważnienie nigdy nie czeka na import, a komunikat teraz o tym mówi.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja nie zmienia struktury bazy danych.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.25.1",
     date: "2026-12-28",
     en: `- **A very heavy query can no longer take all the disk space it wants.** In a large catalog, one extreme query could write several gigabytes of temporary files to the database's disk. Hypatia's database now stops such a query early.
