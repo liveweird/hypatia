@@ -1,10 +1,10 @@
 import type { APIRequestContext } from "@playwright/test";
 import { apiLogin, bearer, createClient, createOwner, deleteOwner, mcpCall, revokeClient, seedShop, tableOf, withOwnApi } from "./catalog";
-import { cardOf, expect, login, openSuggestionsOf, test, uniqueText, waitForApi } from "./helpers";
+import { cardOf, expect, login, openSuggestionsOf, pickOption, test, uniqueText, waitForApi } from "./helpers";
 import { addToadieEntity, awaitInCopy, needsToadieStub, removeToadieEntities } from "./toadieStub";
 
-// Owns, per journey: one throwaway database (e2e-agentref-…, e2e-agentref-now-…) with a source schema of its own, one key (revoked in
-// `finally`), one owner (key e2e-own-agentref-…) and a team of the stand-in Toadie (identifier e2e-agentref-…) with entities of it.
+// Owns, per journey: one throwaway database (e2e-agentref-…, e2e-agentref-now-…, e2e-agentref-edit-…) with a source schema of its own, one key
+// (revoked in `finally`), one owner (key e2e-own-agentref-…; the journey that edits has a second, e2e-own-agentother-…) and a team of the stand-in Toadie (identifier e2e-agentref-…) with entities of it.
 
 /** A team with an owner tied to it and one entity of the team, all read by Hypatia; `undo` takes them away, also after a timeout. */
 async function ownedEntity(request: APIRequestContext, token: string) {
@@ -32,6 +32,14 @@ async function ownedEntity(request: APIRequestContext, token: string) {
     throw error;
   }
   return { team, teamIdentifier: identifier, entity, undo };
+}
+
+/** The path of the request that approves the one suggestion of the key that waits about an asset. */
+async function approvePath(request: APIRequestContext, apiKey: string, assetPath: string): Promise<string> {
+  const listed = await mcpCall(request, apiKey, "list_suggestions", { within: assetPath, status: "PENDING" });
+  const own = (listed.data.items as Array<{ id: number; path: string }>).filter((item) => item.path === assetPath);
+  expect(own, `one suggestion waits about ${assetPath}`).toHaveLength(1);
+  return `/api/v1/suggestions/${own[0].id}/approve`;
 }
 
 test("an agent with a write key says which entity of Toadie a table is, and a person sees the owner that follows before approving it", async ({
@@ -103,6 +111,80 @@ test("an agent with a write key says which entity of Toadie a table is, and a pe
   } finally {
     await withOwnApi((api, own) => revokeClient(api, own, writer.id));
     await shop.cleanup();
+    await undo();
+  }
+});
+
+test("a person rewrites the note of a suggested reference while approving it, and is told that a suggested owner is not the one Toadie names", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  await needsToadieStub(request);
+  const token = await apiLogin(request);
+  const { team, entity, undo } = await ownedEntity(request, token);
+  const key = uniqueText("e2e-own-agentother");
+  const other = await createOwner(request, token, { key, name: `E2E other owner ${key}` });
+  const shop = await seedShop(request, "agentref-edit");
+  const agent = uniqueText("e2e-agentref-editor");
+  const writer = await createClient(request, token, agent, "write");
+  try {
+    const table = await tableOf(request, shop, "customers");
+    const note = "The agent guessed this from the name";
+    const rewritten = "Checked with the squad: this is their customer store";
+    const reference = { path: table.path, kind: "SAME", blueprint: entity.blueprint, identifier: entity.identifier, note };
+    const suggested = await mcpCall(request, writer.apiKey, "add_toadie_references", { items: [reference] });
+    expect(suggested.data).toMatchObject({ mode: "suggested", suggested: 1 });
+
+    // The note is edited in the dialog, and the reference carries the person's words.
+    await login(page);
+    const list = await openSuggestionsOf(page, shop);
+    await list.getByRole("button", { name: "More for: Add a Toadie reference, customers", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Edit and approve…", exact: true }).click();
+    const edit = page.getByRole("dialog", { name: "Edit and approve", exact: true });
+    const field = edit.getByRole("textbox", { name: "Note on the reference", exact: true });
+    await expect(field).toHaveValue(note);
+    await field.fill(rewritten);
+    const [approved] = await Promise.all([
+      waitForApi(page, { method: "POST", path: await approvePath(request, writer.apiKey, table.path) }),
+      edit.getByRole("button", { name: "Approve", exact: true }).click(),
+    ]);
+    expect(approved.status()).toBe(204);
+    await page.goto(`/assets/${table.id}`);
+    await expect(cardOf(page, "Toadie")).toContainText(rewritten);
+    await expect(cardOf(page, "Toadie")).not.toContainText(note);
+    await expect(cardOf(page, "History")).toContainText("The approver changed the suggestion before approving it.");
+
+    // Toadie names the team's owner now, and the agent suggests another: said on the row and in the dialog, for the owner picked there.
+    const owned = await mcpCall(request, writer.apiKey, "annotate_assets", { items: [{ path: table.path, owner: key }] });
+    expect(owned.data).toMatchObject({ mode: "suggested", suggested: 1 });
+    // The list opens narrowed to the database again: the filter is remembered.
+    await page.goto("/suggestions");
+    const warning = `Toadie names ${team} for this asset, so once this is approved the asset waits under Owners to decide`;
+    const row = list.getByRole("row", { name: `Set the owner: customers, key ${agent}` });
+    await expect(row).toContainText(warning);
+    await row.getByRole("button", { name: "More for: Set the owner, customers", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Edit and approve…", exact: true }).click();
+    await expect(edit).toContainText(warning);
+    await pickOption(page, edit.getByRole("combobox", { name: "Owner", exact: true }), team, { type: true });
+    await expect(edit).not.toContainText(warning);
+    await pickOption(page, edit.getByRole("combobox", { name: "Owner", exact: true }), `E2E other owner ${key}`, { type: true });
+    await expect(edit).toContainText(warning);
+    const [set] = await Promise.all([
+      waitForApi(page, { method: "POST", path: await approvePath(request, writer.apiKey, table.path) }),
+      edit.getByRole("button", { name: "Approve", exact: true }).click(),
+    ]);
+    expect(set.status()).toBe(204);
+
+    // What was said is what happens: the question is there, on the page of the table and as a number in the menu.
+    await page.goto(`/assets/${table.id}`);
+    await expect(cardOf(page, "Metadata")).toContainText(`Toadie says ${team}.`);
+    await expect(cardOf(page, "Metadata").getByRole("button", { name: "Follow Toadie", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: /^Owners to decide \d+\+? waiting for a decision$/ })).toBeVisible();
+  } finally {
+    await withOwnApi((api, own) => revokeClient(api, own, writer.id));
+    await shop.cleanup();
+    await deleteOwner(other.id);
     await undo();
   }
 });

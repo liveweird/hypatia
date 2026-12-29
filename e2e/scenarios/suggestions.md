@@ -4,9 +4,9 @@
 - **Actors**: the seed administrator, write-scope and trusted-scope integration keys (always more than one in the second journey),
   and in the fourth journey a throwaway regular user; the owner journey has three owners of its own (`e2e-sug-own-…`, deleted in `finally`)
 - **Owns** (exclusive server-side state): one throwaway database per journey (`e2e-suggest-…`, `e2e-suggest-no-…`,
-  `e2e-suggest-edit-…`, `e2e-suggest-user-…`, `e2e-suggest-all-…`, `e2e-suggest-trusted-…`, `e2e-suggest-badge-…`, `e2e-suggest-owner-…`, `e2e-suggest-back-…`, `e2e-suggest-again-…`, each from a source schema of its own; `e2e-suggest-doc-…`
+  `e2e-suggest-edit-…`, `e2e-suggest-seen-…`, `e2e-suggest-user-…`, `e2e-suggest-all-…`, `e2e-suggest-trusted-…`, `e2e-suggest-badge-…`, `e2e-suggest-owner-…`, `e2e-suggest-back-…`, `e2e-suggest-again-…`, each from a source schema of its own; `e2e-suggest-doc-…`
   for the import, which has no source), the keys (revoked in `finally`), in the first journey one classification of its own
-  (`e2e-sug-…`, deleted after its database) and in the fourth the regular user (deleted in `finally`). The Suggestions page and the
+  (`e2e-sug-…`, deleted after its database) and in the fifth the regular user (deleted in `finally`). The Suggestions page and the
   badge of the navigation are workspace-wide and other files keep suggestions of their own, so every journey narrows the page to
   its own database and none asserts the number on the badge.
 
@@ -65,6 +65,17 @@
 5. The administrator opens both columns.
    - *Expected*: both histories say "From a suggestion by <key>" and "Admin", neither "via an agent"; only the edited one says "The
      approver changed the suggestion before approving it." and its description is the changed words.
+
+## Scenario: a person who approves over a change is stopped when another reason came up while the dialog was open, and approves after looking again
+
+1. A write key proposes the description of a column; a person describes it by hand afterwards. The administrator presses "Approve
+   anyway…" on the row.
+   - *Expected*: the dialog says "Changed since" and shows the person's text.
+2. While it is open a second write key proposes another description of the same column (through MCP). The administrator approves.
+   - *Expected*: `409` of type `suggestion-condition-changed`; the dialog says that what stands in the way changed after it was
+     opened, the button is disabled, and the column still has the person's text.
+3. They press "Look again" and approve.
+   - *Expected*: `204`; the dialog closes and the column has the first agent's text.
 
 ## Scenario: a person who is not an administrator approves and rejects suggestions too
 

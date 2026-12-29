@@ -16,10 +16,10 @@ import {
 } from "./catalog";
 import { badgeIn, cardOf, expect, login, openFilters, openSuggestionsOf, pickOption, readyDialog, readyFormDialog, test, uniqueText, waitForApi } from "./helpers";
 
-// Owns: one throwaway database per journey (e2e-suggest-…, e2e-suggest-no-…, e2e-suggest-edit-…, e2e-suggest-user-…,
+// Owns: one throwaway database per journey (e2e-suggest-…, e2e-suggest-no-…, e2e-suggest-edit-…, e2e-suggest-seen-…, e2e-suggest-user-…,
 // e2e-suggest-trusted-…, e2e-suggest-all-…, e2e-suggest-badge-… for the lists, e2e-suggest-owner-… for the owners,
 // e2e-suggest-back-… for taking a decision back, e2e-suggest-again-… for a rejection made again and e2e-suggest-doc-… for the import) with its own source
-// schema, the keys (revoked in `finally`), in the first journey one classification of its own, in the fourth one throwaway regular user
+// schema, the keys (revoked in `finally`), in the first journey one classification of its own, in the fifth one throwaway regular user
 // and in the owner journey three owners of its own (deleted in `finally`). Every journey narrows the Suggestions page to
 // its own database: the list and the badge of the navigation are workspace-wide and other journeys keep suggestions of their own.
 
@@ -360,6 +360,63 @@ test("a description somebody changed meanwhile is left out of bulk approval, app
   } finally {
     await withOwnApi(async (api, token) => {
       await revokeClient(api, token, writer.id);
+    });
+    await shop.cleanup();
+  }
+});
+
+test("a person who approves over a change is stopped when another reason came up while the dialog was open, and approves after looking again", async ({
+  page,
+  request,
+}) => {
+  const shop = await seedShop(request, "suggest-seen");
+  const agentA = uniqueText("e2e-suggest-seen-a");
+  const agentB = uniqueText("e2e-suggest-seen-b");
+  const keyA = await createClient(request, shop.token, agentA, "write");
+  const keyB = await createClient(request, shop.token, agentB, "write");
+  const suggested = "The customer's address for invoices, as the first agent wrote it";
+  const typed = "Typed by a person: where the invoices go";
+  try {
+    const column = await columnOf(request, shop, "customers", "email");
+    const first = await mcpCall(request, keyA.apiKey, "annotate_assets", { items: [{ path: column.path, description: suggested }] });
+    expect(first.data).toMatchObject({ mode: "suggested", suggested: 1 });
+    await annotate(request, shop.token, column, { description: typed });
+    const approve = await approvePath(request, keyA.apiKey, column.path);
+
+    await login(page);
+    const table = await openSuggestionsOf(page, shop);
+    await rowOf(table, "Set the description", "customers.email", agentA)
+      .getByRole("button", { name: "Approve anyway: Set the description, customers.email", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Approve anyway", exact: true });
+    await expect(dialog).toContainText("Changed since");
+    await expect(dialog).toContainText(typed);
+
+    // Another agent disagrees meanwhile. The suggestion still reads "Changed since", the first reason there is, and nothing on the
+    // asset moved, so only what the dialog was opened for tells that this one was not seen.
+    const other = { path: column.path, description: "Another agent's words for the same column" };
+    const second = await mcpCall(request, keyB.apiKey, "annotate_assets", { items: [other] });
+    expect(second.data).toMatchObject({ mode: "suggested", suggested: 1 });
+    const submit = dialog.getByRole("button", { name: "Approve anyway", exact: true });
+    const [refused] = await Promise.all([waitForApi(page, { method: "POST", path: approve }), submit.click()]);
+    expect(refused.status()).toBe(409);
+    expect(((await refused.json()) as { type: string }).type).toBe("urn:hypatia:suggestion-condition-changed");
+    await expect(dialog).toContainText("What stands in the way of this suggestion changed after you opened this.");
+    await expect(submit).toBeDisabled();
+    const unchanged = await request.get(`/api/v1/assets/${column.id}`, { headers: bearer(shop.token) });
+    expect(((await unchanged.json()) as { asset: { description: string } }).asset.description).toBe(typed);
+
+    await dialog.getByRole("button", { name: "Look again", exact: true }).click();
+    await expect(submit).toBeEnabled();
+    const [approved] = await Promise.all([waitForApi(page, { method: "POST", path: approve }), submit.click()]);
+    expect(approved.status()).toBe(204);
+    await expect(dialog).toHaveCount(0);
+    const replaced = await request.get(`/api/v1/assets/${column.id}`, { headers: bearer(shop.token) });
+    expect(((await replaced.json()) as { asset: { description: string } }).asset.description).toBe(suggested);
+  } finally {
+    await withOwnApi(async (api, token) => {
+      await revokeClient(api, token, keyA.id);
+      await revokeClient(api, token, keyB.id);
     });
     await shop.cleanup();
   }
