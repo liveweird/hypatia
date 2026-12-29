@@ -99,6 +99,7 @@ when Hypatia needs something a sister app has, take that implementation.
   comes from Flyway only.
 - **An import owns structure, people and agents own metadata.** An import never touches descriptions, origins, classifications, owners,
   references to Toadie, links somebody added or decisions about results to check, and nothing else writes names, types or foreign keys.
+  The owner that a team of Toadie gives is worked out when it is read and never written (`.claude/docs/catalog-model.md` "Owners").
 - **Nothing known is thrown away because a database changed.** What disappears from a database becomes REMOVED and keeps its metadata;
   what is renamed keeps its identity.
 - **Every change goes through the lock on its database** (`.claude/docs/catalog-model.md` "Locks") and writes its history in the same
