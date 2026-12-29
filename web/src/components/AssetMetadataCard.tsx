@@ -12,6 +12,7 @@ import {
 } from "../api/assets";
 import { ApiError } from "../api/http";
 import { CLASSIFICATIONS_KEY, listClassifications } from "../api/classifications";
+import { useOwnerAnswer } from "../hooks/useOwnerAnswer";
 import { invalidateAfterAssetChange } from "../utils/assetInvalidation";
 import { ASSET_DESCRIPTION_MAX, ORIGIN_NOTE_MAX } from "../utils/limits";
 import { changed, draftOf, rebase, type Draft } from "../utils/metadataDraft";
@@ -41,6 +42,10 @@ export default function AssetMetadataCard({ asset }: { asset: Asset }) {
     queryFn: listClassifications,
     enabled: draft !== null,
   });
+
+  // Held here and not by the owner's view, which the form takes the place of. Nothing is edited while an answer is under way: it may
+  // move the revision that the draft would be saved with.
+  const answering = useOwnerAnswer();
 
   const save = useMutation({
     mutationFn: (current: Draft) => {
@@ -75,6 +80,7 @@ export default function AssetMetadataCard({ asset }: { asset: Asset }) {
   });
 
   function startEdit() {
+    answering.reset();
     save.reset();
     reload.reset();
     setLatest(null);
@@ -99,7 +105,7 @@ export default function AssetMetadataCard({ asset }: { asset: Asset }) {
             {t("assets.metadata.title")}
           </Title>
           {draft === null && (
-            <Button size="xs" variant="default" leftSection={<IconPencil size={14} />} onClick={startEdit}>
+            <Button size="xs" variant="default" leftSection={<IconPencil size={14} />} disabled={answering.isPending} onClick={startEdit}>
               {t("common.action.edit")}
             </Button>
           )}
@@ -140,7 +146,7 @@ export default function AssetMetadataCard({ asset }: { asset: Asset }) {
                 />
               )}
             </Stack>
-            <AssetOwnerView asset={asset} />
+            <AssetOwnerView asset={asset} answering={answering} />
             <Stack gap={2}>
               <Text size="sm" fw={600}>
                 {t("assets.field.origin")}

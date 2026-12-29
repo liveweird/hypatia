@@ -87,6 +87,17 @@ describe("AssetHistory lines", () => {
     expect(screen.getAllByText("Metadata changed: Owner")).toHaveLength(3);
   });
 
+  test("an owner kept against Toadie and one removed to follow it each read as one sentence", async () => {
+    renderHistory([
+      event({ id: 1, type: "OWNER_KEPT", params: { owner: "payments", toadieOwner: "retail" } }),
+      event({ id: 2, type: "METADATA_CHANGED", params: { changed: "owner", "owner.from": "billing", followedToadie: "retail" } }),
+    ]);
+    expect(await screen.findByText("Owner kept: payments, although Toadie says retail")).toBeInTheDocument();
+    expect(screen.getByText("Owner billing removed: Toadie decides (retail)")).toBeInTheDocument();
+    expect(screen.queryByText("Owner: cleared")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Metadata changed/)).not.toBeInTheDocument();
+  });
+
   test("an entry that applied a suggestion says by which key, and that the approver changed it first", async () => {
     renderHistory([
       event({ id: 1, type: "METADATA_CHANGED", params: { changed: "description", suggestedBy: "profiler" } }),

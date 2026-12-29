@@ -27,6 +27,14 @@ export function useToadieReading(): ToadieReading | undefined {
 }
 
 /**
+ * Whether the server reads Toadie, `undefined` while that is being asked: what only a reading fills (the owners to decide) is offered
+ * only then. Not polled, unlike `useToadieReading`: the shell asks it on every page.
+ */
+export function useToadieRead(): boolean | undefined {
+  return useQuery({ queryKey: TOADIE_KEY, queryFn: getToadie, staleTime: IDLE_POLL_MS, select: (settings) => settings.reading.enabled }).data;
+}
+
+/**
  * What is worked out from the server's copy of Toadie: the names in the references of assets and on the page of an entity, the owner
  * that Toadie's teams give an asset, which any view of assets can show, and the search.
  */

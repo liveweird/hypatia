@@ -1,11 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Alert, Box, Button, Checkbox, Group, SegmentedControl, Select, Stack, Table } from "@mantine/core";
 import { IconChecks } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { CLASSIFICATIONS_KEY, listClassifications } from "../api/classifications";
-import { listDatabases } from "../api/databases";
 import { ApiError } from "../api/http";
 import { LINEAGE_CHECK_STATES, listLineageChecks, type LineageCheck, type LineageCheckParams } from "../api/lineageChecks";
 import DataTable from "../components/DataTable";
@@ -20,12 +19,14 @@ import ResultCheckRow from "../components/ResultCheckRow";
 import ResultsBulkBar from "../components/ResultsBulkBar";
 import TakeBackDecisionModal from "../components/TakeBackDecisionModal";
 import { useAskedWithFilter } from "../hooks/useAskedWithFilter";
+import { useDatabaseFilter, useDropGone } from "../hooks/useDatabaseFilter";
 import { useRowFailures } from "../hooks/useDecisionFailure";
-import { focusIsLost, useFocusAfterRemoval } from "../hooks/useFocusAfterRemoval";
+import { useFocusAfterRemoval } from "../hooks/useFocusAfterRemoval";
 import { useCreateLineageExemption, useTakeBackLineageExemption } from "../hooks/useLineageExemptions";
 import { useModalTarget } from "../hooks/useModalTarget";
 import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
 import { rowsOfMarked, useResultsBulk, useResultsSelection, type PickedResult } from "../hooks/useResultsBulk";
+import { useFocusAfterRowLeft, useRowFocus } from "../hooks/useRowFocus";
 import { useSettledData } from "../hooks/useSettledData";
 import { useViewFilters, type ViewFilters } from "../hooks/useViewFilters";
 import { decisionRefusal, type Decided } from "../utils/decisionRefusal";
@@ -41,81 +42,16 @@ type Asked = { check: LineageCheck; was: ReadonlyArray<string>; opener: HTMLElem
 /** The filters that narrow the list, as far as they are chosen. */
 type Narrowed = { classification: string | null; databaseId: number | null };
 
-const rowsOf = (list: RefObject<HTMLElement | null>) => [...(list.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])];
-
-/**
- * Where the keyboard goes as rows leave [list]: it never stays nowhere. From a row that has left it goes to the first row that was
- * after it and is still there, else to the last that was before it (on the link of its result, where a key press decides
- * nothing), and to the list itself when there is no row. Several rows may leave at once, so the order is remembered by the rows'
- * keys and not by places.
- */
-function useRowFocus(list: RefObject<HTMLElement | null>) {
-  /** What last had the keyboard in a row, the key of that row and the rows as they were in order. */
-  const held = useRef<{ element: Element; key: string; was: ReadonlyArray<string> } | null>(null);
-  const order = () => rowsOf(list).map((row) => row.dataset.row!);
-  return {
-    order,
-    onFocus: (event: { target: Element }) => {
-      const key = event.target.closest<HTMLElement>("[data-row]")?.dataset.row;
-      held.current = key === undefined ? null : { element: event.target, key, was: order() };
-    },
-    /** To the row [key], or from where it was in the order [was] if it is not there. The rows of [leaving] are about to go. */
-    focusFrom: (was: ReadonlyArray<string>, key: string, leaving: ReadonlyArray<string> = []) => {
-      const there = new Map(rowsOf(list).filter((row) => !leaving.includes(row.dataset.row!)).map((row) => [row.dataset.row!, row]));
-      const at = was.indexOf(key);
-      const near = [...was.slice(at), ...was.slice(0, at).reverse()].find((other) => there.has(other));
-      const row = near === undefined ? undefined : there.get(near);
-      (row?.querySelector<HTMLElement>("a") ?? list.current)?.focus();
-    },
-    /** The row the keyboard was in, told once when what had it has left the page; until then the order is kept up with the list. */
-    takeLeft: () => {
-      const last = held.current;
-      if (!last) return null;
-      if (last.element.isConnected) {
-        last.was = order();
-        return null;
-      }
-      held.current = null;
-      return last;
-    },
-  };
-}
-
-/** A row may leave with any new answer. Not while [dialogOpen]: the dialog has the keyboard, and whoever closes it says where it goes. */
-function useFocusAfterRowLeft(rows: ReturnType<typeof useRowFocus>, dialogOpen: boolean) {
-  useLayoutEffect(() => {
-    if (dialogOpen) return;
-    const left = rows.takeLeft();
-    if (left && focusIsLost()) rows.focusFrom(left.was, left.key);
-  });
-}
-
-/** What a filter of the address or of memory names and the catalog no longer has is dropped: nobody could see or undo it. */
-function useDropGone(gone: boolean, drop: () => void) {
-  useEffect(() => {
-    if (gone) drop();
-    // drop is a new function at every render; what decides is whether the value is gone.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gone]);
-}
-
 /** Which of the three lists, and what narrows it. */
 function CheckFilters({ state }: { state: ViewFilters<typeof CHECK_FIELDS> }) {
   const { t } = useTranslation();
   const { values, applied, set, drop } = state;
   const { classification, databaseId } = applied;
   const classifications = useQuery({ queryKey: CLASSIFICATIONS_KEY, queryFn: listClassifications });
-  const databases = useQuery({
-    queryKey: ["databases", "options"],
-    queryFn: () => listDatabases({ page: 1, pageSize: 100, sort: "name" }),
-  });
   const registry = useSettledData(classifications, classification ?? "", (list) => list.some((c) => c.key === classification));
   useDropGone(classification !== null && registry?.every((c) => c.key !== classification) === true, () => drop({ classification: null }));
-  const catalog = useSettledData(databases, databaseId === null ? "" : String(databaseId), (list) => list.items.some((d) => d.id === databaseId));
-  // Only the whole list says that a database is not in it.
-  const databaseGone =
-    databaseId !== null && catalog !== undefined && catalog.total <= catalog.items.length && catalog.items.every((d) => d.id !== databaseId);
-  useDropGone(databaseGone, () => drop({ databaseId: null }));
+  // Asked here and not by the control: the drawer may be closed, and what is gone is dropped all the same.
+  const databaseOptions = useDatabaseFilter(databaseId, () => drop({ databaseId: null }));
 
   return (
     <>
@@ -145,7 +81,7 @@ function CheckFilters({ state }: { state: ViewFilters<typeof CHECK_FIELDS> }) {
         <Select
           label={t("lineage.results.database")}
           placeholder={t("common.state.any")}
-          data={(databases.data?.items ?? []).map((d) => ({ value: String(d.id), label: d.name }))}
+          data={databaseOptions}
           value={values.databaseId === null ? null : String(values.databaseId)}
           onChange={(value) => set({ databaseId: value === null ? null : Number(value) })}
           searchable

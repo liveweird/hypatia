@@ -8,6 +8,8 @@ import { classification, classificationRef } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
 import { QueryClient } from "@tanstack/react-query";
+import { notifications } from "@mantine/notifications";
+import { OWNER_QUESTIONS_KEY } from "../hooks/useOwnerAnswer";
 import { suggestion } from "../test/suggestionFixtures";
 import type { Suggestion } from "../api/suggestions";
 
@@ -49,12 +51,12 @@ function setup({ subject = asset(), suggestions = [], links = [], events = [], e
   return fetchMock;
 }
 
-function renderPage(id = 10) {
+function renderPage(id = 10, queryClient?: QueryClient) {
   return renderWithProviders(
     <Routes>
       <Route path="/assets/:id" element={<AssetPage />} />
     </Routes>,
-    { route: `/assets/${id}` },
+    { route: `/assets/${id}`, queryClient },
   );
 }
 const bodyOf = (fetchMock: ReturnType<typeof setup>, method: string, path: string) => {
@@ -793,6 +795,212 @@ describe("Asset page: the owner", () => {
     const card = await metadata();
     expect(card.getByText("Payments squad")).toBeInTheDocument();
     expect(card.queryByText(/Toadie/)).not.toBeInTheDocument();
+  });
+
+  describe("which of the two counts", () => {
+    const open = { state: "OPEN" as const, keptAt: null, keptByName: null };
+    const kept = { state: "KEPT" as const, keptAt: 1_700_000_000_000, keptByName: "Alice Admin" };
+    const asked = () => asset({ owner: ownerRef(), toadieOwner: toadieOwner(), ownerQuestion: open });
+    const CHANGED = "The question is no longer as shown. Nothing was changed.";
+
+    /** The page of an asset that is read as `subject` gives it, and what its answers are answered with. */
+    function answering(subject: () => ReturnType<typeof asset>, answer: "keep" | "follow", respond: () => Response | Promise<Response>) {
+      return setup({
+        extra: [
+          { match: "/api/v1/assets/10", respond: () => detail(subject()) },
+          { method: "POST", match: `/api/v1/assets/10/owner-question/${answer}`, respond },
+        ],
+      });
+    }
+    const reads = (fetchMock: ReturnType<typeof setup>, path: string) =>
+      fetchMock.mock.calls.filter(([url, init]) => String(url).split("?")[0] === path && (init?.method ?? "GET") === "GET").length;
+    const whole = async () => (await metadata()).getByRole("group", { name: "Owner" });
+
+    test("asks nothing where there is no question", async () => {
+      setup({ subject: asset({ owner: ownerRef(), toadieOwner: toadieOwner() }) });
+      renderPage();
+      const card = await metadata();
+      expect(card.getByText("Toadie says Retail tribe.")).toBeInTheDocument();
+      expect(card.queryByRole("button", { name: /^Keep|^Follow Toadie/ })).not.toBeInTheDocument();
+    });
+
+    test("keeping sends the two owners as shown, reads everything again and leaves the way to follow", async () => {
+      const user = userEvent.setup();
+      const toast = vi.spyOn(notifications, "show");
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      queryClient.setQueryData([...OWNER_QUESTIONS_KEY, "OPEN"], page([]));
+      let subject = asked();
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const fetchMock = answering(() => subject, "keep", async () => {
+        await gate;
+        subject = asset({ owner: ownerRef(), toadieOwner: toadieOwner(), ownerQuestion: kept });
+        return new Response(null, { status: 204 });
+      });
+      renderPage(10, queryClient);
+      const card = await metadata();
+      const history = reads(fetchMock, "/api/v1/assets/10/events");
+
+      await user.click(card.getByRole("button", { name: "Keep Payments squad" }));
+      expect(card.getByRole("button", { name: "Keep Payments squad" })).toBeDisabled();
+      expect(card.getByRole("button", { name: "Follow Toadie" })).toBeDisabled();
+      release();
+
+      expect(await card.findByText("Kept by Alice Admin. Asked again when either owner changes.")).toBeInTheDocument();
+      expect(bodyOf(fetchMock, "POST", "/api/v1/assets/10/owner-question/keep")).toEqual({ ownerId: 3, toadieOwnerId: 4 });
+      expect(card.queryByRole("button", { name: "Keep Payments squad" })).not.toBeInTheDocument();
+      await waitFor(() => expect(card.getByRole("button", { name: "Follow Toadie" })).toBeEnabled());
+      expect(await whole()).toHaveFocus();
+      expect(reads(fetchMock, "/api/v1/assets/10/events")).toBeGreaterThan(history);
+      expect(queryClient.getQueryState([...OWNER_QUESTIONS_KEY, "OPEN"])?.isInvalidated).toBe(true);
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ message: "Owner kept" }));
+      toast.mockRestore();
+    });
+
+    test("following, also a kept one, takes the hand-set owner away and nothing is asked", async () => {
+      const user = userEvent.setup();
+      const toast = vi.spyOn(notifications, "show");
+      let subject = asset({ owner: ownerRef(), toadieOwner: toadieOwner(), ownerQuestion: kept });
+      const fetchMock = answering(() => subject, "follow", () => {
+        subject = asset({ revision: 5, toadieOwner: toadieOwner() });
+        return new Response(null, { status: 204 });
+      });
+      renderPage();
+      const card = await metadata();
+      expect(card.queryByRole("button", { name: /^Keep/ })).not.toBeInTheDocument();
+
+      await user.click(card.getByRole("button", { name: "Follow Toadie" }));
+      expect(await card.findByText("From Toadie: team Retail Tribe of Toadie")).toBeInTheDocument();
+      expect(bodyOf(fetchMock, "POST", "/api/v1/assets/10/owner-question/follow")).toEqual({ ownerId: 3, toadieOwnerId: 4 });
+      expect(card.queryByRole("button", { name: "Follow Toadie" })).not.toBeInTheDocument();
+      expect(card.queryByText(/^Toadie says|^Kept by/)).not.toBeInTheDocument();
+      expect(await whole()).toHaveFocus();
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ message: "The owner from Toadie now counts" }));
+      toast.mockRestore();
+    });
+
+    test("a question that is another by now is said, by the type of the refusal, and read again", async () => {
+      const user = userEvent.setup();
+      let subject = asked();
+      answering(() => subject, "follow", () => {
+        subject = asset({ owner: ownerRef({ id: 4, key: "retail", name: "Retail tribe" }), toadieOwner: toadieOwner() });
+        return jsonResponse(409, { type: "urn:hypatia:owner-question-changed", status: 409, detail: "words that are never shown" });
+      });
+      renderPage();
+      const card = await metadata();
+
+      await user.click(card.getByRole("button", { name: "Follow Toadie" }));
+      expect(await card.findByRole("alert")).toHaveTextContent(CHANGED);
+      await waitFor(() => expect(card.queryByText(/^Toadie says/)).not.toBeInTheDocument());
+      expect(card.queryByRole("button", { name: "Follow Toadie" })).not.toBeInTheDocument();
+      expect(await whole()).toHaveFocus();
+    });
+
+    /** An answer that is held until it is let go, so that the page can be seen while it is under way. */
+    function held(respond: () => Response) {
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return {
+        release: () => release(),
+        respond: async () => {
+          await gate;
+          return respond();
+        },
+      };
+    }
+
+    test("another failure is said as elsewhere, reads nothing again and gives the keyboard back to the button", async () => {
+      const user = userEvent.setup();
+      const refusal = held(() => jsonResponse(500, { title: "Boom", status: 500 }));
+      const fetchMock = answering(asked, "keep", refusal.respond);
+      renderPage();
+      const card = await metadata();
+      const before = reads(fetchMock, "/api/v1/assets/10");
+      const keep = card.getByRole("button", { name: "Keep Payments squad" });
+
+      await user.click(keep);
+      // A browser takes the keyboard from a button that is turned off. The test's DOM does not, nor can such a button be blurred:
+      // the keyboard is put on something else and taken from that.
+      const elsewhere = card.getByRole("group", { name: "Owner" });
+      elsewhere.focus();
+      elsewhere.blur();
+      expect(document.body).toHaveFocus();
+      refusal.release();
+
+      expect(await card.findByRole("alert")).toHaveTextContent("Save failed (500)");
+      expect(card.queryByText(CHANGED)).not.toBeInTheDocument();
+      expect(keep).toBeEnabled();
+      await waitFor(() => expect(keep).toHaveFocus());
+      expect(reads(fetchMock, "/api/v1/assets/10")).toBe(before);
+    });
+
+    test("a busy database, a conflict of another type, is named as such and reads nothing again", async () => {
+      const user = userEvent.setup();
+      const fetchMock = answering(asked, "keep", () =>
+        jsonResponse(409, { type: "urn:hypatia:database-busy", status: 409, databases: ["billing"] }),
+      );
+      renderPage();
+      const card = await metadata();
+      const before = reads(fetchMock, "/api/v1/assets/10");
+
+      await user.click(card.getByRole("button", { name: "Keep Payments squad" }));
+      expect(await card.findByRole("alert")).toHaveTextContent(
+        "The database “billing” is being imported or changed, so this request changed nothing. Try again shortly.",
+      );
+      expect(card.queryByText(CHANGED)).not.toBeInTheDocument();
+      expect(reads(fetchMock, "/api/v1/assets/10")).toBe(before);
+    });
+
+    test("nothing is edited while an answer is under way, and its failure is still said after that", async () => {
+      const user = userEvent.setup();
+      const refusal = held(() => jsonResponse(500, { title: "Boom", status: 500 }));
+      answering(asked, "keep", refusal.respond);
+      renderPage();
+      const card = await metadata();
+
+      await user.click(card.getByRole("button", { name: "Keep Payments squad" }));
+      expect(card.getByRole("button", { name: "Edit" })).toBeDisabled();
+      refusal.release();
+
+      expect(await card.findByRole("alert")).toHaveTextContent("Save failed (500)");
+      // Editing starts afresh: the failure is not said again, nor the keyboard taken, when the form is left.
+      await user.click(card.getByRole("button", { name: "Edit" }));
+      await user.click(card.getByRole("button", { name: "Cancel" }));
+      expect(card.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    test("a draft made after following is saved with the revision that following gave", async () => {
+      const user = userEvent.setup();
+      let subject = asked();
+      const following = held(() => {
+        subject = asset({ revision: 5, toadieOwner: toadieOwner() });
+        return new Response(null, { status: 204 });
+      });
+      const fetchMock = setup({
+        extra: [
+          { match: "/api/v1/assets/10", respond: () => detail(subject) },
+          { method: "POST", match: "/api/v1/assets/10/owner-question/follow", respond: following.respond },
+          { method: "PUT", match: "/api/v1/assets/10/metadata", respond: new Response(null, { status: 204 }) },
+        ],
+      });
+      renderPage();
+      const card = await metadata();
+
+      await user.click(card.getByRole("button", { name: "Follow Toadie" }));
+      expect(card.getByRole("button", { name: "Edit" })).toBeDisabled();
+      following.release();
+      await waitFor(() => expect(card.getByRole("button", { name: "Edit" })).toBeEnabled());
+
+      await user.click(card.getByRole("button", { name: "Edit" }));
+      await user.type(screen.getByRole("textbox", { name: "Description" }), " more");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")).toBeDefined());
+      expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")).toMatchObject({ revision: 5, ownerId: null });
+    });
   });
 
   test("the form says that Toadie's owner will count once the hand-set one is cleared", async () => {

@@ -173,6 +173,14 @@
     "inheritedFromToadie": "Z Toadie, odziedziczony, źródło: {{kind}}",
     "fromToadie": "Z Toadie: zespół {{team}}",
     "toadieSays": "Według Toadie: {{name}}.",
+    "keep": "Zostaw: {{name}}",
+    "follow": "Przyjmij właściciela z Toadie",
+    "keptBy": "Zostawił(a): {{name}}. Zapytamy ponownie, gdy zmieni się któryś z właścicieli.",
+    "questionChanged": "To pytanie wygląda już inaczej niż na ekranie. Nic nie zmieniono.",
+    "toast": {
+      "kept": "Zostawiono właściciela",
+      "followed": "Obowiązuje teraz właściciel z Toadie"
+    },
     "loadFailed": "Nie udało się wczytać właścicieli",
     "clear": "Usuń właściciela"
   },
@@ -476,6 +484,8 @@
     "referenceRemoved": "Usunięto odniesienie do Toadie: {{relation}} {{entity}}",
     "exemptionAdded": "Sprawdzone: nie potrzebuje klasyfikacji {{classification}}, inaczej niż źródło",
     "exemptionRemoved": "Cofnięto decyzję, że nie potrzebuje klasyfikacji {{classification}}",
+    "ownerKept": "Zostawiono właściciela {{owner}}, choć według Toadie jest nim {{toadieOwner}}",
+    "followedToadie": "Usunięto właściciela {{owner}}: decyduje Toadie ({{toadieOwner}})",
     "byAgent": "{{name}} przez agenta",
     "fromSuggestion": "Z propozycji klucza",
     "suggestionEdited": "Osoba zatwierdzająca zmieniła propozycję przed zatwierdzeniem.",

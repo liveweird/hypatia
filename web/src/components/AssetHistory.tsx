@@ -97,7 +97,12 @@ function describe(event: AssetEvent, t: TFunction): string {
     case "STRUCTURE_CHANGED":
       return t("assets.history.structureChanged", { fields });
     case "METADATA_CHANGED":
-      return t("assets.history.metadataChanged", { fields });
+      // "Follow Toadie" takes the hand-set owner away and nothing else: the sentence says it all.
+      return params.followedToadie
+        ? t("assets.history.followedToadie", { owner: params["owner.from"] ?? "", toadieOwner: params.followedToadie })
+        : t("assets.history.metadataChanged", { fields });
+    case "OWNER_KEPT":
+      return t("assets.history.ownerKept", { owner: params.owner ?? "", toadieOwner: params.toadieOwner ?? "" });
     case "LINK_ADDED":
       return t("assets.history.linkAdded", { relation: linkRelation(event, t) });
     case "LINK_CHANGED":
@@ -193,6 +198,8 @@ export default function AssetHistory({ assetId }: { assetId: number }) {
         key: event.id,
         title: describe(event, t),
         lines: changedFields(event.params)
+          // The title of a followed owner already says that the hand-set one went.
+          .filter((field) => !(field === "owner" && event.params.followedToadie))
           .map((field) => changeLine(event.params, field, t))
           .filter((line): line is string => line !== null),
         content: (

@@ -13,7 +13,7 @@ import {
 } from "@tabler/icons-react";
 import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
-import { getAsset } from "../api/assets";
+import { getAsset, type Asset } from "../api/assets";
 import {
   getDatabase,
   listSyncRuns,
@@ -40,6 +40,7 @@ import SyncRunBadge from "../components/SyncRunBadge";
 import SyncRunDrawer from "../components/SyncRunDrawer";
 import TableLoadingRow from "../components/TableLoadingRow";
 import TimeAgo from "../components/TimeAgo";
+import { useOwnerAnswer } from "../hooks/useOwnerAnswer";
 import { useLastPageFallback } from "../hooks/usePagedSort";
 import { PROBLEM_KEYS, SYNC_SOURCE_KEYS, TLS_KEYS, intervalLabel } from "../utils/databaseVocabulary";
 import { invalidateAfterImport } from "../utils/importInvalidation";
@@ -235,7 +236,7 @@ export default function DatabasePage() {
             </Text>
           )}
           {asset.data && <ClassificationBadges own={asset.data.asset.classifications} />}
-          {asset.data && <AssetOwnerView asset={asset.data.asset} />}
+          {asset.data && <DatabaseOwner key={asset.data.asset.id} asset={asset.data.asset} />}
           <Text size="sm" c="dimmed">
             {t("databases.page.counts", {
               schemas: db.counts.schemas.toLocaleString(i18n.language),
@@ -414,6 +415,12 @@ function TestResult({
       />
     </Alert>
   );
+}
+
+/** The owner of the database. Keyed by its asset, so that what an answer says of one is never said of another. */
+function DatabaseOwner({ asset }: { asset: Asset }) {
+  const answering = useOwnerAnswer();
+  return <AssetOwnerView asset={asset} answering={answering} />;
 }
 
 function ConnectionCard({ database, admin }: { database: Database; admin: boolean }) {

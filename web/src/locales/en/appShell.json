@@ -11,6 +11,7 @@
     "graph": "Graph",
     "lineage": "Lineage",
     "checks": "Results to check",
+    "ownerQuestions": "Owners to decide",
     "query": "Query",
     "duplicates": "Duplicates",
     "suggestions": "Suggestions",

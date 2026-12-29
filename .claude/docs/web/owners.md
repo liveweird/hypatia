@@ -22,14 +22,58 @@ badge that says where it is set.
 - given by Toadie to the asset itself: "From Toadie: team …", the team as a sentence holds it (`toadieTeamText`, `toadie.md`);
 - from above: "Inherited from <kind>" with a link to the holder, or "From Toadie, inherited from <kind>" where `source` is `TOADIE`
   (the answer names no team there);
-- set by hand while Toadie names **another** owner for the same asset: "Toadie says <name>." below it. The same owner on both sides says
-  nothing more, and what Toadie says about an asset above is not compared.
+- set by hand while Toadie names **another** owner for the same asset: "Toadie says <name>." below it, and the question below that
+  (next section). The same owner on both sides says nothing more, and what Toadie says about an asset above is not compared.
+
+The database page shows the same view of its own asset, question included.
 
 The editor (`AssetOwnerSelect`) edits the hand-set owner only. Its description and placeholder name what counts once the field is
 empty: Toadie's owner before the inherited one.
+
+## Which of the two counts
+
+What the question is: `.claude/docs/catalog-model.md` "Owners to decide". `ownerQuestion` of the asset decides what is offered: while
+`OPEN`, **Keep <name>** and **Follow Toadie**; once `KEPT`, who kept it and **Follow Toadie** alone; `null`, nothing.
+
+`hooks/useOwnerAnswer.ts` sends an answer, with the pair of owners as the person saw it, for every screen that offers one.
+
+- A success says so in a toast and calls `invalidateAfterAssetChange`: Follow changes the metadata, Keep only the history and the
+  question.
+- A `409` of type `OWNER_QUESTION_CHANGED` says that the question is no longer as shown and reads the same again. `ownerAnswerError`
+  gives the words of any failure.
+- The key of the list of questions starts with `OWNER_QUESTIONS_KEY`, which is under `assets`: whatever reads the assets again
+  reads the questions too.
+
+The hook is held by what outlives the owner's view (the Metadata card, `DatabaseOwner` on the database page) and handed to
+`AssetOwnerView`. While an answer is under way both buttons are off, and so is the card's **Edit**: the answer may move the revision
+that a draft would be saved with. What an answer takes away gives the keyboard to the owner's
+group, a button that stays gets it back after a failure, and the failure is said below the owner even when nothing is left to ask.
+The history reads `OWNER_KEPT`, and a `METADATA_CHANGED` with `followedToadie`, each as one sentence.
 
 ## Reading it again
 
 The owner changes without a new revision when a reference, a tie or a reading of Toadie changes, so it is never kept beside the
 revision. Adding or removing a reference and a change of an owner invalidate `["assets"]`, and so does a later reading
 (`useFollowReading`, `toadie.md`).
+
+## The page Owners to decide
+
+`pages/OwnerQuestions.tsx` at `/owner-questions` lists the assets with a question (`GET /api/v1/owner-questions`, no sort): each with its
+kind and path, the owner set by hand, the one Toadie names with its team and, under `state=KEPT`, who kept it and when. Anybody signed in
+answers. `state` (To decide by default, Kept) and `databaseId` are filters in the address. The menu and the palette offer the page only
+where Toadie is read (`useToadieRead`, `NavLeaf.toadieOnly`); opened by its address elsewhere it says that Toadie is not read.
+
+It is built as the list of results to check (`results-to-check.md` "Several rows at once"), with these differences:
+
+- A row is answered only from the bar over the list (`components/OwnerQuestionsBulkBar.tsx`), for the rows chosen on the screen: **Keep
+  the owners set by hand** (not offered under Kept) or **Follow Toadie**, one request for each row with the pair of owners the row shows.
+  A row's key holds that pair, so a row whose owners change is no longer chosen.
+- **Follow Toadie asks first where more than one row is chosen**, with their number, because it takes away owners that people set.
+- A `409` of type `OWNER_QUESTION_CHANGED` or a `404` is counted and passed over; any other failure ends the run. A run
+  (`hooks/useOwnerQuestionsBulk.ts`) is a mutation that goes on when the page is left and stops when the person signs out. What it
+  passed over and why it ended early is said above the list, until dismissed or until the next run starts. The toast counts what was
+  answered. At the end `invalidateAfterAssetChange` reads the list (its key starts with `OWNER_QUESTIONS_KEY`), the assets and their
+  history again.
+
+Shared with the results: the choosing of rows (`useResultsSelection`), the keyboard as rows leave (`hooks/useRowFocus.ts`) and the
+database filter (`hooks/useDatabaseFilter.ts`). Tests: `OwnerQuestions.test.tsx`; e2e `owner-questions.spec.ts`.

@@ -159,6 +159,14 @@
     "inheritedFromToadie": "From Toadie, inherited from {{kind}}",
     "fromToadie": "From Toadie: team {{team}}",
     "toadieSays": "Toadie says {{name}}.",
+    "keep": "Keep {{name}}",
+    "follow": "Follow Toadie",
+    "keptBy": "Kept by {{name}}. Asked again when either owner changes.",
+    "questionChanged": "The question is no longer as shown. Nothing was changed.",
+    "toast": {
+      "kept": "Owner kept",
+      "followed": "The owner from Toadie now counts"
+    },
     "loadFailed": "The owners could not be loaded",
     "clear": "Clear the owner"
   },
@@ -448,6 +456,8 @@
     "referenceRemoved": "Toadie reference removed: {{relation}} {{entity}}",
     "exemptionAdded": "Checked: does not need {{classification}}, unlike its source",
     "exemptionRemoved": "Taken back: that it does not need {{classification}}",
+    "ownerKept": "Owner kept: {{owner}}, although Toadie says {{toadieOwner}}",
+    "followedToadie": "Owner {{owner}} removed: Toadie decides ({{toadieOwner}})",
     "byAgent": "{{name}} via an agent",
     "fromSuggestion": "From a suggestion by",
     "suggestionEdited": "The approver changed the suggestion before approving it.",

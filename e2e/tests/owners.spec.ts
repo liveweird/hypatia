@@ -17,9 +17,10 @@ import {
 } from "./helpers";
 import { addToadieEntity, awaitInCopy, changeToadieEntity, needsToadieStub, removeToadieEntities } from "./toadieStub";
 
-// Owns: throwaway owners (key e2e-own-…), in the second journey one throwaway regular user, in the third, fourth and last one throwaway
-// database each (e2e-owned-…, e2e-ownerfind-…, e2e-ownerteam-…) with a source schema of its own, and in the last two a team of the
-// stand-in Toadie (identifier e2e-tie-…), in the last with an entity of that team. Other owners are only read.
+// Owns: throwaway owners (key e2e-own-…), in the second journey one throwaway regular user, in the third, fourth, sixth and seventh one
+// throwaway database each (e2e-owned-…, e2e-ownerfind-…, e2e-ownerteam-…, e2e-ownerask-…) with a source schema of its own, and in the
+// last three a team of the stand-in Toadie (identifier e2e-tie-…), in the last two with an entity of that team. Other owners are only
+// read.
 
 test("an administrator adds an owner, edits it and deletes it", async ({ page }) => {
   const stamp = Date.now().toString(36);
@@ -460,5 +461,85 @@ test("an entity of Toadie whose team is tied to an owner gives that owner to the
       await removeToadieEntities(api, identifier);
     });
     await deleteOwner(owner.id);
+  }
+});
+
+test("where the owner set by hand differs from Toadie's, a person keeps it, later follows Toadie, and the history says both", async ({
+  page,
+  request,
+}) => {
+  // Two waits for Hypatia's next reading of the stand-in, each of up to 30 s.
+  test.setTimeout(120_000);
+  await needsToadieStub(request);
+  const identifier = uniqueText("e2e-tie-asked");
+  // The owner takes the team's title as its name when it is tied.
+  const team = `E2E asking squad ${identifier}`;
+  const entity = `${identifier}-db`;
+  const entityTitle = `E2E asked store ${identifier}`;
+  const stamp = Date.now().toString(36);
+  const byHand = { key: `e2e-own-by-hand-${stamp}`, name: `E2E owner by hand ${stamp}` };
+  const byToadie = { key: `e2e-own-asked-${stamp}`, name: `E2E owner asked ${identifier}` };
+  const token = await apiLogin(request);
+  const hand = await createOwner(request, token, byHand);
+  const tied = await createOwner(request, token, byToadie);
+  const tie = `/api/v1/owners/${tied.id}/toadie-team`;
+  const shop = await seedShop(request, "ownerask");
+  try {
+    await addToadieEntity(request, { blueprint: "_team", identifier, title: team });
+    await addToadieEntity(request, { blueprint: "resource", identifier: entity, title: entityTitle, team: identifier });
+    await awaitInCopy(request, token, identifier, team);
+    await awaitInCopy(request, token, entity, entityTitle);
+    expect((await request.put(tie, { headers: bearer(token), data: { identifier } })).status(), "tie the owner, by API").toBe(204);
+    const schema = await schemaOf(request, shop);
+    const linked = await request.post(`/api/v1/assets/${schema.id}/toadie-references`, {
+      headers: bearer(token),
+      data: { kind: "SAME", blueprint: "resource", identifier: entity },
+    });
+    expect(linked.status(), "link the schema to the entity, by API").toBe(201);
+    await annotate(request, token, schema, { ownerId: hand.id });
+    await login(page);
+
+    // The owner set by hand counts, and the page asks which of the two should.
+    await page.goto(`/assets/${schema.id}`);
+    const metadata = cardOf(page, "Metadata");
+    await expect(metadata.getByText(byHand.name, { exact: true })).toBeVisible();
+    await expect(metadata.getByText(`Toadie says ${team}.`, { exact: true })).toBeVisible();
+    const keep = metadata.getByRole("button", { name: `Keep ${byHand.name}`, exact: true });
+    const follow = metadata.getByRole("button", { name: "Follow Toadie", exact: true });
+
+    const [kept] = await Promise.all([
+      waitForApi(page, { method: "POST", path: `/api/v1/assets/${schema.id}/owner-question/keep` }),
+      keep.click(),
+    ]);
+    expect(kept.status()).toBe(204);
+    await expect(page.getByText("Owner kept", { exact: true })).toBeVisible();
+    await expect(metadata.getByText(/^Kept by .+\. Asked again when either owner changes\.$/)).toBeVisible();
+    await expect(keep).toHaveCount(0);
+    // The button that went away gave the keyboard to the owner.
+    await expect(metadata.getByRole("group", { name: "Owner", exact: true })).toBeFocused();
+
+    // A Keep is taken back by following Toadie after all.
+    const [followed] = await Promise.all([
+      waitForApi(page, { method: "POST", path: `/api/v1/assets/${schema.id}/owner-question/follow` }),
+      follow.click(),
+    ]);
+    expect(followed.status()).toBe(204);
+    await expect(metadata.getByText(`From Toadie: team ${team}`, { exact: true })).toBeVisible();
+    await expect(metadata.getByText(byHand.name)).toHaveCount(0);
+    await expect(metadata.getByText(/^(Toadie says|Kept by)/)).toHaveCount(0);
+    await expect(follow).toHaveCount(0);
+
+    const history = cardOf(page, "History");
+    await expect(history).toContainText(`Owner kept: ${byHand.key}, although Toadie says ${byToadie.key}`);
+    await expect(history).toContainText(`Owner ${byHand.key} removed: Toadie decides (${byToadie.key})`);
+  } finally {
+    await shop.cleanup();
+    // A tied owner is not deleted, and a team goes only after its tie: both with a client of its own, also after a timeout.
+    await withOwnApi(async (api, own) => {
+      await api.delete(tie, { headers: bearer(own) });
+      await removeToadieEntities(api, identifier);
+    });
+    await deleteOwner(hand.id);
+    await deleteOwner(tied.id);
   }
 });

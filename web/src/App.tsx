@@ -23,6 +23,7 @@ import VersionStamp from "./components/VersionStamp";
 import ErrorBoundary, { RouteErrorBoundary } from "./components/ErrorBoundary";
 import { setTelemetryPanelOpen, useTelemetryPanelOpen } from "./hooks/useTelemetryPanel";
 import { usePendingSuggestionCount } from "./hooks/usePendingSuggestionCount";
+import { useToadieRead } from "./hooks/useToadieReading";
 import { activeNavPath, sectionsFor, type NavLeaf } from "./utils/navigation";
 import classes from "./theme.module.css";
 
@@ -40,6 +41,7 @@ const Suggestions = lazy(() => import("./pages/Suggestions"));
 const Graph = lazy(() => import("./pages/Graph"));
 const Lineage = lazy(() => import("./pages/Lineage"));
 const ResultsToCheck = lazy(() => import("./pages/ResultsToCheck"));
+const OwnerQuestions = lazy(() => import("./pages/OwnerQuestions"));
 const Query = lazy(() => import("./pages/Query"));
 const Classifications = lazy(() => import("./pages/Classifications"));
 const Owners = lazy(() => import("./pages/Owners"));
@@ -74,9 +76,10 @@ function Shell() {
   const closePanel = () => setTelemetryPanelOpen(false);
 
   // The nav model lives in utils/navigation.ts (shared with the command palette): admin-only
-  // leaves filtered per session (the routes are guarded too), an empty section disappearing
-  // with them.
-  const sections = sectionsFor(isAdmin());
+  // leaves filtered per session (the routes are guarded too), Toadie-only ones where Toadie is
+  // not read, an empty section disappearing with them.
+  const toadieRead = useToadieRead() === true;
+  const sections = sectionsFor(isAdmin(), toadieRead);
   const activeTo = activeNavPath(
     pathname,
     sections.flatMap((section) => section.items),
@@ -242,6 +245,7 @@ export const appRoutes = createRoutesFromElements(
         <Route path="graph" element={<Graph />} />
         <Route path="lineage" element={<Lineage />} />
         <Route path="results-to-check" element={<ResultsToCheck />} />
+        <Route path="owner-questions" element={<OwnerQuestions />} />
         <Route path="query" element={<Query />} />
         <Route path="classifications" element={<Classifications />} />
         <Route path="owners" element={<Owners />} />

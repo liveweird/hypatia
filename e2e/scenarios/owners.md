@@ -2,12 +2,12 @@
 
 - **Spec**: [tests/owners.spec.ts](../tests/owners.spec.ts)
 - **Actors**: the seed administrator; one throwaway regular user in the second journey
-- **Needs**: the fifth and sixth journeys need the stand-in Toadie (`compose.toadie.yaml`); without it, they are skipped locally
+- **Needs**: the fifth, sixth and seventh journeys need the stand-in Toadie (`compose.toadie.yaml`); without it, they are skipped locally
   and fail under `CI`.
-- **Owns** (exclusive server-side state): throwaway owners (key `e2e-own-…`), the throwaway user, in the third, fourth and sixth
-  journeys one throwaway database each (`e2e-owned-…`, `e2e-ownerfind-…`, `e2e-ownerteam-…`) with a source schema of its own,
-  and in the fifth and sixth a team of the stand-in Toadie (identifier `e2e-tie-…`), in the sixth with an entity of that team;
-  removed in `finally`. Owners made by other specs are only read.
+- **Owns** (exclusive server-side state): throwaway owners (key `e2e-own-…`), the throwaway user, in the third, fourth, sixth and
+  seventh journeys one throwaway database each (`e2e-owned-…`, `e2e-ownerfind-…`, `e2e-ownerteam-…`, `e2e-ownerask-…`) with a
+  source schema of its own, and in the fifth, sixth and seventh a team of the stand-in Toadie (identifier `e2e-tie-…`), in the
+  sixth and seventh with an entity of that team; removed in `finally`. Owners made by other specs are only read.
 
 ## Scenario: an administrator adds an owner, edits it and deletes it
 
@@ -92,7 +92,24 @@
 4. They open **Tables**, narrow to the database and pick the owner in the **Owner** filter.
    - *Expected*: all 6 tables are listed, `customers` showing the owner outlined.
 
+## Scenario: where the owner set by hand differs from Toadie's, a person keeps it, later follows Toadie, and the history says both
+
+1. The stand-in Toadie has a new team and an entity of that team, both read by Hypatia; one owner is tied to the team, a
+   database is catalogued, its schema is linked to the entity and has another owner set by hand (all through the API). The
+   administrator opens the schema.
+   - *Expected*: the Metadata card shows the hand-set owner, "Toadie says <team>.", **Keep <owner>** and **Follow Toadie**.
+2. They press **Keep <owner>**.
+   - *Expected*: `204`, "Owner kept"; the card says "Kept by <name>. Asked again when either owner changes.", **Follow Toadie**
+     is the only button, and the keyboard is on the owner.
+3. They press **Follow Toadie**.
+   - *Expected*: `204`; the card shows the team's owner and "From Toadie: team <title>", with nothing left to answer.
+4. They read the History.
+   - *Expected*: "Owner kept: <key>, although Toadie says <key>" and "Owner <key> removed: Toadie decides (<key>)".
+
 ## Not covered here (and why)
+
+- A question whose owners are others by the time it is answered, and any other failure of an answer: the web tests
+  (`AssetPage.test.tsx`). Which pairs are a question and what becomes of a Keep: the server tests (`OwnerQuestionTest`).
 
 - An owner that Toadie gives beside one set by hand, the form's words once the hand-set one is cleared, a reference removed and a
   later reading: the web tests (`AssetPage.test.tsx`). Which entities and teams give an owner at all: the server tests

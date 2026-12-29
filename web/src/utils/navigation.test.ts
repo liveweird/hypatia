@@ -20,6 +20,12 @@ describe("sectionsFor", () => {
     ]);
   });
 
+  test("where Toadie is read, the owners to decide are offered to everybody", () => {
+    const paths = sectionsFor(false, true)[0].items.map((leaf) => leaf.to);
+    expect(paths.slice(paths.indexOf("/results-to-check"), paths.indexOf("/query"))).toEqual(["/results-to-check", "/owner-questions"]);
+    expect(sectionsFor(true).flatMap((section) => section.items.map((leaf) => leaf.to))).not.toContain("/owner-questions");
+  });
+
   test("the suggestions leaf carries the count of what waits, no other leaf carries a count", () => {
     const leaves = sectionsFor(true).flatMap((s) => s.items);
     expect(leaves.filter((leaf) => leaf.badge).map((leaf) => [leaf.to, leaf.badge])).toEqual([

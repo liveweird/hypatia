@@ -6,6 +6,7 @@
 import { DATA_ORIGINS, LINK_KINDS, TABLE_TYPES, type DataOrigin, type LinkKind, type TableType } from "../api/assets";
 import { GRAPH_DEPTHS, GRAPH_LEVELS } from "../api/graph";
 import { LINEAGE_CHECK_STATES } from "../api/lineageChecks";
+import { OWNER_QUESTION_STATES } from "../api/ownerQuestions";
 import { MAX_QUERY_LENGTH } from "../api/queries";
 import { LINEAGE_MAX_DEPTH, LINEAGE_MAX_OPENED } from "./limits";
 import { COLOURINGS } from "./colourings";
@@ -220,6 +221,13 @@ export const CHECK_FIELDS = {
   databaseId: idField("databaseId", "filter.databaseId"),
   // Its control stands above the list, so that the decisions are found.
   state: { ...requiredChoiceField("state", "filter.state", LINEAGE_CHECK_STATES), outsideDrawer: true },
+};
+
+/** The owners to decide: the database of the asset, and which of the two lists. */
+export const OWNER_QUESTION_FIELDS = {
+  databaseId: idField("databaseId", "filter.databaseId"),
+  // Its control stands above the list, so that the kept ones are found.
+  state: { ...requiredChoiceField("state", "filter.state", OWNER_QUESTION_STATES), outsideDrawer: true },
 };
 
 /** The explorer's search is not remembered. */

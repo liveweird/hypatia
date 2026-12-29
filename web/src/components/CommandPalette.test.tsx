@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router-dom";
+import { mockFetch } from "../test/http";
 import { renderWithProviders, screen } from "../test/render";
 import CommandPalette from "./CommandPalette";
 import { palette } from "../utils/commandPalette";
@@ -9,6 +10,10 @@ function Probe() {
   const { pathname } = useLocation();
   return <p>at {pathname}</p>;
 }
+
+/** The one thing the palette asks: whether Toadie is read. */
+const toadie = (read: boolean) =>
+  vi.stubGlobal("fetch", mockFetch([{ match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: null, reading: { enabled: read } } } }]));
 
 function renderPalette() {
   return renderWithProviders(
@@ -24,11 +29,13 @@ function renderPalette() {
 describe("CommandPalette", () => {
   beforeEach(() => {
     localStorage.setItem("hypatia.auth.token", "fake-token");
+    toadie(false);
   });
 
   afterEach(() => {
     palette.close();
     localStorage.clear();
+    vi.unstubAllGlobals();
   });
 
   test("the header trigger opens the palette listing the session's pages", async () => {
@@ -40,6 +47,16 @@ describe("CommandPalette", () => {
     // A regular session never sees the admin pages or actions.
     expect(screen.queryByRole("button", { name: /Users/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /New user/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Owners to decide/ })).not.toBeInTheDocument();
+  });
+
+  test("where Toadie is read, the palette offers the owners to decide", async () => {
+    toadie(true);
+    const user = userEvent.setup();
+    renderPalette();
+    await user.click(screen.getByRole("button", { name: /jump to a page/i }));
+    await user.click(await screen.findByRole("button", { name: /Owners to decide/ }));
+    expect(await screen.findByText("at /owner-questions")).toBeInTheDocument();
   });
 
   test("an admin session's palette includes the Administration pages and the new-user action, and a pick navigates", async () => {

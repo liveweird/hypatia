@@ -81,6 +81,31 @@ describe("App shell", () => {
       expect(screen.queryByRole("link", { name: "Change password" })).not.toBeInTheDocument();
     });
 
+    test("the menu offers the owners to decide where Toadie is read", async () => {
+      vi.stubGlobal(
+        "fetch",
+        mockFetch([{ match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: null, reading: { enabled: true } } } }]),
+      );
+      renderApp("/");
+      expect(await screen.findByRole("link", { name: "Owners to decide" })).toHaveAttribute("href", "/owner-questions");
+    });
+
+    test("its address opens the page also where Toadie is not read, and the menu does not offer it", async () => {
+      vi.stubGlobal(
+        "fetch",
+        mockFetch([
+          { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: null, reading: { enabled: false } } } },
+          { match: "/api/v1/owner-questions", respond: { status: 200, body: page([]) } },
+          { match: "/api/v1/databases", respond: { status: 200, body: page([]) } },
+        ]),
+      );
+      renderApp("/owner-questions");
+      expect(
+        await screen.findByText("Reading Toadie is switched off, so there is nothing to decide", undefined, { timeout: 5000 }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Owners to decide" })).not.toBeInTheDocument();
+    });
+
     test("an admin session sees the Administration section with every leaf link addressable", async () => {
       localStorage.setItem("hypatia.auth.roles", JSON.stringify(["ADMIN"]));
       renderApp("/");

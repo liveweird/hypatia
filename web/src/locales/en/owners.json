@@ -59,5 +59,42 @@
     "more": "More teams match. Type more to narrow the list.",
     "nameLocked": "The name cannot be changed while the owner is tied to a team in Toadie",
     "nameNotTaken": "Toadie's name could not be taken: another owner has it, or it is too long"
+  },
+  "questions": {
+    "title": "Owners to decide",
+    "description": "Assets whose owner set by hand is not the one Toadie names. The one set by hand counts until somebody decides.",
+    "which": "Which questions",
+    "open": "To decide",
+    "kept": "Kept",
+    "database": "Database",
+    "column": {
+      "asset": "Asset",
+      "hand": "Set by hand",
+      "toadie": "Toadie names",
+      "keptBy": "Kept by"
+    },
+    "team": "Team {{team}}",
+    "loadFailed": "The owners to decide could not be loaded",
+    "empty": "Nothing to decide",
+    "emptyHint": "An asset shows here when Toadie names another owner than the one set by hand on it.",
+    "noMatches": "Nothing to decide matches these filters",
+    "noKept": "No owners have been kept",
+    "noKeptHint": "An asset shows here once the owner set by hand has been kept although Toadie names another.",
+    "noKeptMatches": "No kept owners match these filters",
+    "notRead": "Reading Toadie is switched off, so there is nothing to decide",
+    "notReadHint": "An administrator connects Toadie on the Integration clients page.",
+    "bulk": {
+      "keep": "Keep the owners set by hand",
+      "follow": "Follow Toadie",
+      "followTitle": "Follow Toadie?",
+      "followBody_one": "The owner set by hand on {{count}} asset is removed, and Toadie decides who owns it.",
+      "followBody_other": "The owners set by hand on {{count}} assets are removed, and Toadie decides who owns them.",
+      "answered_one": "{{count}} question answered",
+      "answered_other": "{{count}} questions answered",
+      "skipped_one": "{{count}} asset was passed over because it had changed or is gone. Nothing was changed for it.",
+      "skipped_other": "{{count}} assets were passed over because they had changed or are gone. Nothing was changed for them.",
+      "stoppedTitle": "Not every question was answered",
+      "stopped": "Answered before that: {{done}} of {{count}}."
+    }
   }
 }

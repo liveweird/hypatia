@@ -586,6 +586,25 @@ describe("Database page", () => {
     expect(screen.getByText("#payments")).toBeInTheDocument();
   });
 
+  test("asks which of two owners counts where Toadie names another for the database", async () => {
+    const byHand = { id: 3, key: "payments", name: "Payments squad", contact: null };
+    const asked = {
+      ...ASSET,
+      asset: {
+        ...ASSET.asset,
+        owner: byHand,
+        toadieOwner: { owner: { id: 4, key: "retail", name: "Retail tribe", contact: null }, team: { identifier: "retail", title: "" } },
+        inheritedOwner: null,
+        ownerQuestion: { state: "OPEN", keptAt: null, keptByName: null },
+      },
+    };
+    vi.stubGlobal("fetch", mockFetch(routes([{ match: "/api/v1/assets/100", respond: { status: 200, body: asked } }])));
+    renderPage();
+    expect(await screen.findByText("Toadie says Retail tribe.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Keep Payments squad" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Follow Toadie" })).toBeEnabled();
+  });
+
   test("counts and the run summary read with the language's grouping", async () => {
     const big = database({ counts: { schemas: 2, tables: 14000, columns: 1200345 } });
     const run = syncRunDetail({ id: 7 }, [], 0);

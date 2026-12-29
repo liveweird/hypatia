@@ -1,27 +1,61 @@
 import { useRef } from "react";
-import { Alert, Anchor, Loader, Select, Stack, Text } from "@mantine/core";
+import { Alert, Anchor, Button, Group, Loader, Select, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import type { Asset } from "../api/assets";
+import type { OwnerAnswer } from "../api/ownerQuestions";
+import { useFocusAfterFailure, useFocusAfterRemoval } from "../hooks/useFocusAfterRemoval";
+import { ownerAnswerError, type useOwnerAnswer } from "../hooks/useOwnerAnswer";
 import { useOwners } from "../hooks/useOwners";
 import { inheritedInEffect, ownerInEffect } from "../utils/ownerInEffect";
 import { loadErrorMessage } from "../utils/saveError";
 import { toadieTeamText } from "../utils/toadieEntity";
 
 const WRAP = { overflowWrap: "anywhere" } as const;
+/** A button that says an owner's name takes as many lines as the name needs. */
+const WRAPPING_BUTTON = { root: { height: "auto", minHeight: 30, maxWidth: "100%" }, label: { whiteSpace: "normal", ...WRAP } } as const;
 
 /**
  * Who answers for an asset (the owner in effect) and where that comes from: set by hand, given by a team of Toadie, or set or given
- * above. Where Toadie names another owner than the one set here by hand, it says which. Contact is plain text.
+ * above. Where Toadie names another owner than the one set here by hand, it says which, and asks which of the two counts. Contact is
+ * plain text. The keyboard never stays nowhere: what an answer takes away gives it to the whole of this.
+ *
+ * [answering] is the caller's `useOwnerAnswer`, held where it outlives this view: an answer is still under way, and its failure still
+ * to be said, when something else has taken the view's place.
  */
-export function AssetOwnerView({ asset }: { asset: Asset }) {
+export function AssetOwnerView({ asset, answering }: { asset: Asset; answering: ReturnType<typeof useOwnerAnswer> }) {
   const { t } = useTranslation();
   const shown = ownerInEffect(asset);
   const inherited = inheritedInEffect(asset);
   const fromToadie = asset.owner ? null : asset.toadieOwner;
   const otherOfToadie = asset.owner && asset.toadieOwner && asset.toadieOwner.owner.id !== asset.owner.id ? asset.toadieOwner.owner : null;
+  const whole = useRef<HTMLDivElement>(null);
+  const keepButton = useRef<HTMLButtonElement>(null);
+  const followButton = useRef<HTMLButtonElement>(null);
+  const pressing = useFocusAfterRemoval(whole);
+  const pressed = answering.variables?.answer === "keep" ? keepButton : followButton;
+  useFocusAfterFailure(answering.isError, () => pressed.current ?? whole.current);
+  const answer = (chosen: OwnerAnswer) => {
+    if (!asset.owner || !otherOfToadie) return;
+    pressing();
+    answering.mutate({ assetId: asset.id, answer: chosen, pair: { ownerId: asset.owner.id, toadieOwnerId: otherOfToadie.id } });
+  };
+  const button = (chosen: OwnerAnswer, label: string) => (
+    <Button
+      ref={chosen === "keep" ? keepButton : followButton}
+      size="xs"
+      variant="default"
+      styles={WRAPPING_BUTTON}
+      loading={answering.isPending && answering.variables.answer === chosen}
+      disabled={answering.isPending}
+      onClick={() => answer(chosen)}
+    >
+      {label}
+    </Button>
+  );
+  const question = asset.ownerQuestion;
   return (
-    <Stack gap={2}>
+    <Stack gap={2} ref={whole} tabIndex={-1} role="group" aria-label={t("assets.field.owner")}>
       <Text size="sm" fw={600}>
         {t("assets.field.owner")}
       </Text>
@@ -56,6 +90,17 @@ export function AssetOwnerView({ asset }: { asset: Asset }) {
               <Text size="sm" style={WRAP}>
                 {t("assets.owner.toadieSays", { name: otherOfToadie.name })}
               </Text>
+              {question?.state === "KEPT" && (
+                <Text size="sm" c="dimmed" style={WRAP}>
+                  {t("assets.owner.keptBy", { name: question.keptByName ?? "—" })}
+                </Text>
+              )}
+              {question && (
+                <Group gap="xs">
+                  {question.state === "OPEN" && button("keep", t("assets.owner.keep", { name: asset.owner?.name }))}
+                  {button("follow", t("assets.owner.follow"))}
+                </Group>
+              )}
             </Stack>
           )}
         </>
@@ -63,6 +108,12 @@ export function AssetOwnerView({ asset }: { asset: Asset }) {
         <Text size="sm" c="dimmed">
           {t("assets.owner.none")}
         </Text>
+      )}
+      {/* Outside of what the question is in: after a refusal the owners, read again, may have nothing left to ask. */}
+      {answering.isError && (
+        <Alert color="red" variant="light">
+          {ownerAnswerError(answering.error, t)}
+        </Alert>
       )}
     </Stack>
   );

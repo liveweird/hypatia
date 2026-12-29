@@ -61,5 +61,48 @@
     "more": "Pasuje więcej zespołów. Wpisz więcej, aby zawęzić listę.",
     "nameLocked": "Nazwy nie można zmienić, dopóki właściciel jest powiązany z zespołem w Toadie",
     "nameNotTaken": "Nie można przyjąć nazwy z Toadie: ma ją inny właściciel albo jest za długa"
+  },
+  "questions": {
+    "title": "Właściciele do rozstrzygnięcia",
+    "description": "Zasoby, których właściciel ustawiony ręcznie jest inny niż według Toadie. Dopóki ktoś nie rozstrzygnie, liczy się ten ustawiony ręcznie.",
+    "which": "Które pytania",
+    "open": "Do rozstrzygnięcia",
+    "kept": "Zostawione",
+    "database": "Baza danych",
+    "column": {
+      "asset": "Zasób",
+      "hand": "Ustawiony ręcznie",
+      "toadie": "Według Toadie",
+      "keptBy": "Zostawił(a)"
+    },
+    "team": "Zespół {{team}}",
+    "loadFailed": "Nie udało się wczytać właścicieli do rozstrzygnięcia",
+    "empty": "Nie ma nic do rozstrzygnięcia",
+    "emptyHint": "Zasób pojawia się tutaj, gdy według Toadie ma innego właściciela niż ustawiony na nim ręcznie.",
+    "noMatches": "Nic do rozstrzygnięcia nie pasuje do tych filtrów",
+    "noKept": "Nie zostawiono żadnego właściciela",
+    "noKeptHint": "Zasób pojawia się tutaj, gdy zostawiono właściciela ustawionego ręcznie, choć według Toadie jest inny.",
+    "noKeptMatches": "Żaden zostawiony właściciel nie pasuje do tych filtrów",
+    "notRead": "Odczytywanie Toadie jest wyłączone, więc nie ma czego rozstrzygać",
+    "notReadHint": "Toadie podłącza administrator(ka) na stronie klientów integracji.",
+    "bulk": {
+      "keep": "Zostaw właścicieli ustawionych ręcznie",
+      "follow": "Przyjmij właściciela z Toadie",
+      "followTitle": "Przyjąć właściciela z Toadie?",
+      "followBody_one": "Właściciel ustawiony ręcznie na {{count}} zasobie zostanie usunięty i o właścicielu zdecyduje Toadie.",
+      "followBody_few": "Właściciele ustawieni ręcznie na {{count}} zasobach zostaną usunięci i o właścicielach zdecyduje Toadie.",
+      "followBody_many": "Właściciele ustawieni ręcznie na {{count}} zasobach zostaną usunięci i o właścicielach zdecyduje Toadie.",
+      "followBody_other": "Właściciele ustawieni ręcznie na {{count}} zasobu zostaną usunięci i o właścicielach zdecyduje Toadie.",
+      "answered_one": "Rozstrzygnięto {{count}} pytanie",
+      "answered_few": "Rozstrzygnięto {{count}} pytania",
+      "answered_many": "Rozstrzygnięto {{count}} pytań",
+      "answered_other": "Rozstrzygnięto {{count}} pytania",
+      "skipped_one": "Pominięto {{count}} zasób, bo się zmienił albo już go nie ma. Nic w nim nie zmieniono.",
+      "skipped_few": "Pominięto {{count}} zasoby, bo się zmieniły albo już ich nie ma. Nic w nich nie zmieniono.",
+      "skipped_many": "Pominięto {{count}} zasobów, bo się zmieniły albo już ich nie ma. Nic w nich nie zmieniono.",
+      "skipped_other": "Pominięto {{count}} zasobu, bo się zmieniły albo już ich nie ma. Nic w nich nie zmieniono.",
+      "stoppedTitle": "Nie na wszystkie pytania odpowiedziano",
+      "stopped": "Odpowiedziano przed tym: {{done}} z {{count}}."
+    }
   }
 }

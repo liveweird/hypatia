@@ -15,6 +15,7 @@ import {
   IconTags,
   IconTerminal2,
   IconToggleLeft,
+  IconUserQuestion,
   IconUsers,
   IconUsersGroup,
   type Icon,
@@ -27,6 +28,8 @@ export type NavLeaf = {
   icon: Icon;
   /** When set, the leaf renders only for ADMIN sessions. */
   adminOnly?: boolean;
+  /** When set, the leaf renders only where the server reads Toadie: nothing else fills its page. */
+  toadieOnly?: boolean;
   /** A count the sidebar shows beside the label while it is above zero. */
   badge?: "pendingSuggestions";
 };
@@ -56,6 +59,7 @@ const NAV_SECTIONS: ReadonlyArray<NavSection> = [
       { to: "/graph", label: "appShell.nav.graph", icon: IconSchema },
       { to: "/lineage", label: "appShell.nav.lineage", icon: IconArrowsSplit2 },
       { to: "/results-to-check", label: "appShell.nav.checks", icon: IconAlertTriangle },
+      { to: "/owner-questions", label: "appShell.nav.ownerQuestions", icon: IconUserQuestion, toadieOnly: true },
       { to: "/query", label: "appShell.nav.query", icon: IconTerminal2 },
       { to: "/duplicates", label: "appShell.nav.duplicates", icon: IconCopy },
       { to: "/suggestions", label: "appShell.nav.suggestions", icon: IconChecklist, badge: "pendingSuggestions" },
@@ -79,10 +83,10 @@ export const ACCOUNT_NAV: ReadonlyArray<NavLeaf> = [
   { to: "/changelog", label: "appShell.nav.changelog", icon: IconHistory },
 ];
 
-/** The sections a session sees: admin-only leaves filtered, empty sections dropped. */
-export function sectionsFor(admin: boolean): NavSection[] {
+/** The sections a session sees: admin-only and Toadie-only leaves filtered, empty sections dropped. */
+export function sectionsFor(admin: boolean, toadieRead = false): NavSection[] {
   return NAV_SECTIONS.flatMap((section) => {
-    const items = section.items.filter((leaf) => !leaf.adminOnly || admin);
+    const items = section.items.filter((leaf) => (!leaf.adminOnly || admin) && (!leaf.toadieOnly || toadieRead));
     return items.length > 0 ? [{ ...section, items }] : [];
   });
 }

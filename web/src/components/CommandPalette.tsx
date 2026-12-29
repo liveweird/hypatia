@@ -6,6 +6,7 @@ import { Spotlight, type SpotlightActionGroupData } from "@mantine/spotlight";
 import { IconActivity, IconPlus, IconSearch } from "@tabler/icons-react";
 import { isAdmin } from "../api/session";
 import { setTelemetryPanelOpen, useTelemetryPanelOpen } from "../hooks/useTelemetryPanel";
+import { useToadieRead } from "../hooks/useToadieReading";
 import { ACCOUNT_NAV, sectionsFor } from "../utils/navigation";
 import { palette, paletteStore } from "../utils/commandPalette";
 import classes from "../theme.module.css";
@@ -22,6 +23,7 @@ export default function CommandPalette() {
   const telemetryOpen = useTelemetryPanelOpen();
   const navigate = useNavigate();
   const os = useOs();
+  const toadieRead = useToadieRead() === true;
 
   const go = (to: string) => {
     palette.close();
@@ -30,7 +32,7 @@ export default function CommandPalette() {
 
   const pages: SpotlightActionGroupData = {
     group: t("appShell.palette.groupPages"),
-    actions: [...sectionsFor(isAdmin()).flatMap((section) => section.items), ...ACCOUNT_NAV].map((leaf) => {
+    actions: [...sectionsFor(isAdmin(), toadieRead).flatMap((section) => section.items), ...ACCOUNT_NAV].map((leaf) => {
       const Icon = leaf.icon;
       return {
         id: `page:${leaf.to}`,

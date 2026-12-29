@@ -55,6 +55,7 @@ const AUTHED_PAGES: { path: string; heading: string }[] = [
   { path: "/graph", heading: "Graph" },
   { path: "/lineage", heading: "Lineage" },
   { path: "/results-to-check", heading: "Results to check" },
+  { path: "/owner-questions", heading: "Owners to decide" },
   { path: "/query", heading: "Query" },
   { path: "/duplicates", heading: "Duplicates" },
   { path: "/suggestions", heading: "Suggestions" },
