@@ -19,6 +19,7 @@ function owner(overrides: Partial<Owner> = {}): Owner {
     contact: "#payments",
     description: "Answers for the billing databases",
     assetCount: 4,
+    toadieTeam: null,
     ...overrides,
   };
 }

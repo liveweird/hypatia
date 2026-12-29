@@ -28,7 +28,7 @@ import kotlinx.serialization.json.put
  * itself).
  */
 
-/** How long a new reference waits for one lock that a publish holds. */
+/** How long a new reference or tie waits for one lock that a publish holds. */
 private const val PUBLISH_WAIT_MILLIS = 5_000L
 
 private const val SHARE_OR_GIVE_UP = "DO 'BEGIN PERFORM id FROM toadie_status WHERE id = 1 FOR SHARE; " +
@@ -44,15 +44,23 @@ private fun namesake(but: SqlText = SqlText("TRUE")) = SqlText(
 ).add(but).sql(" ORDER BY exact DESC, p.id LIMIT 1) e")
 
 /**
- * The entity that a new reference of these names means, in the copy as it can be seen: null when the copy has none, or while a
- * reading is held back, since the copy is then not what a person sees in Toadie. It shares the status row first, so that no publish
- * prunes or renames until the reference is in. When that cannot be had in time, because a publish is running, it looks all the same:
- * the copy it sees is the one from before, and the publish does not see the new reference, whose id then follows the entity.
+ * Shares the status row, so that no publish writes before the caller's transaction commits. Where that cannot be had in time, because
+ * a publish is running, the caller goes on without it and sees the copy from before.
  */
-internal suspend fun toadieEntityToMean(blueprint: String, identifier: String): Long? {
+internal suspend fun shareToadieStatusOrGiveUp() {
     SqlText("SET LOCAL lock_timeout = $PUBLISH_WAIT_MILLIS").execute()
     SqlText(SHARE_OR_GIVE_UP).execute()
     SqlText("SET LOCAL lock_timeout TO DEFAULT").execute()
+}
+
+/**
+ * The entity that a new reference of these names means, in the copy as it can be seen: null when the copy has none, or while a
+ * reading is held back, since the copy is then not what a person sees in Toadie. It shares the status row first, so that no publish
+ * prunes or renames until the reference is in ([shareToadieStatusOrGiveUp]). Without the share it looks all the same: the publish
+ * does not see the new reference, whose id then follows the entity.
+ */
+internal suspend fun toadieEntityToMean(blueprint: String, identifier: String): Long? {
+    shareToadieStatusOrGiveUp()
     return SqlText("SELECT e.id FROM (SELECT CAST(").bind(blueprint).sql(" AS text) AS blueprint, CAST(").bind(identifier)
         .sql(" AS text) AS identifier) w ")
         .add(namesake(SqlText("NOT EXISTS (SELECT 1 FROM toadie_status WHERE id = 1 AND held_back IS NOT NULL)")))

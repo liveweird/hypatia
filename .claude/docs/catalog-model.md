@@ -216,6 +216,15 @@ import never touches `owner_id`, and an asset that is REMOVED keeps it. An agent
 `inheritedOwner` where there is none of its own, and has `list_owners` for the rest. Code: `catalog/Owners.kt`, `OwnerService.kt`,
 `OwnerRoutes.kt`; the write is in `MetadataWrites.kt`.
 
+**A team of Toadie.** An administrator may tie an owner to one `_team` entity of Hypatia's copy of Toadie (`PUT` and `DELETE
+/api/v1/owners/{id}/toadie-team`; the `PUT` names it by its `identifier`, exactly as written). The tie holds the entity's id, so a renamed
+team is still that team, and one team is one owner's (`409`, with the other owner in `instance`); a deleted owner holds none. Nothing is tied while Toadie is not read,
+before it was first read, or while a reading is held back (`409`): the copy is then not what a person sees in Toadie. Untying needs none of
+that. A tied owner cannot be deleted (`409`; untie it first). An owner says its team in `toadieTeam`: the `identifier` and `title` Hypatia
+last knew (empty where it has none), `CURRENT` or `GONE`, and `goneSince`; also where Toadie is no longer read. A tie may be **set aside**
+(the team it meant with its identifier and title, as a reference's), which reads as `GONE` and keeps no other owner from that team. No key
+sees anything of a tie.
+
 **Finding by owner** judges the owner in effect, in one definition, `ownerInEffect` in `AssetFilter.kt` (the id of the nearest owner of the
 asset, its table, its schema, its database): the list and graph filters `owner` (keys, any of them, at most 50) and `unowned` (both: nothing
 matches; a key no owner has matches nothing), the overview's `ownedTables` (active tables with one), the graph node's `owner` and the query

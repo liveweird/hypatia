@@ -1,6 +1,7 @@
 package ch.nokillswit.catalog
 
 import ch.nokillswit.audit.audit
+import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.caller
 import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.authz.requireAdmin
@@ -25,7 +26,11 @@ import kotlinx.serialization.Serializable
 class OwnersResource {
     @Serializable
     @Resource("{id}")
-    class Id(val parent: OwnersResource = OwnersResource(), val id: UInt)
+    class Id(val parent: OwnersResource = OwnersResource(), val id: UInt) {
+        @Serializable
+        @Resource("toadie-team")
+        class ToadieTeam(val parent: Id)
+    }
 }
 
 /** Everybody reads the list; an ADMIN keeps it. */
@@ -68,7 +73,49 @@ fun Application.configureOwnerRoutes() {
             }
         }
     }
+    configureOwnerTeamRoutes(owners)
+}
+
+/** The team of Toadie an owner is tied to: an ADMIN's, as the list is. */
+private fun Application.configureOwnerTeamRoutes(owners: OwnerService) {
+    routing {
+        authenticate {
+            put<OwnersResource.Id.ToadieTeam> { route ->
+                val caller = call.caller()
+                requireAdmin(caller)
+                val identifier = toadieName(
+                    call.receive<OwnerTeamRequest>().identifier, "identifier", MAX_TOADIE_IDENTIFIER_LENGTH,
+                )
+                val id = route.parent.id
+                when (val tie = owners.tie(id, identifier)) {
+                    is TeamTie.TakenBy -> throw ConflictException(
+                        TOADIE_TEAM_TAKEN, call.application.href(OwnersResource.Id(id = tie.ownerId)),
+                    )
+                    is TeamTie.Tied ->
+                        audit("owner.team_tied", *auditedTeam(caller.userId, id, tie.teamId, tie.previousTeamId))
+                    TeamTie.Unchanged -> Unit
+                }
+                call.respond(HttpStatusCode.NoContent)
+            }
+            delete<OwnersResource.Id.ToadieTeam> { route ->
+                val caller = call.caller()
+                requireAdmin(caller)
+                val team = owners.untie(route.parent.id)
+                audit("owner.team_untied", *auditedTeam(caller.userId, route.parent.id, team))
+                call.respond(HttpStatusCode.NoContent)
+            }
+        }
+    }
 }
 
 private fun auditedOwner(userId: UInt, id: UInt, key: String): Array<Pair<String, Any?>> =
     arrayOf("byUserId" to userId.toLong(), "ownerId" to id.toLong(), "key" to key)
+
+/** Ids only: the identifier and the title of a team are Toadie's. */
+private fun auditedTeam(userId: UInt, id: UInt, teamId: Long, previousTeamId: Long? = null): Array<Pair<String, Any?>> =
+    listOfNotNull(
+        "byUserId" to userId.toLong(),
+        "ownerId" to id.toLong(),
+        "toadieTeamId" to teamId,
+        previousTeamId?.let { "previousToadieTeamId" to it },
+    ).toTypedArray()

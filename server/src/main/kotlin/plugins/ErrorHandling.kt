@@ -15,6 +15,8 @@ import ch.nokillswit.auth.sso.ssoErrorLocation
 import ch.nokillswit.catalog.DUPLICATE_LINEAGE_EXEMPTION
 import ch.nokillswit.catalog.DUPLICATE_LINK
 import ch.nokillswit.catalog.DUPLICATE_TOADIE_REFERENCE
+import ch.nokillswit.catalog.TOADIE_TEAM_INDEX
+import ch.nokillswit.catalog.TOADIE_TEAM_TAKEN
 import ch.nokillswit.infra.validation.InvalidPayloadException
 import ch.nokillswit.sync.SYNC_RUNNING
 import io.ktor.server.auth.jwt.JWTPrincipal
@@ -173,6 +175,10 @@ internal fun Throwable.safeForLog(): Throwable {
 // Internal (not private): the user-import loop classifies per-row duplicates with it.
 internal fun Throwable.isUniqueViolation(): Boolean = hasSqlState(PG_UNIQUE_VIOLATION)
 
+/** A unique violation of that very index, for whoever can say more about it than [uniqueViolationDetail]. */
+internal fun Throwable.violatesUnique(index: String): Boolean =
+    isUniqueViolation() && anyInChain { index in it.message.orEmpty() }
+
 internal fun Throwable.isCharacterNotInRepertoire(): Boolean =
     hasSqlState(PG_CHARACTER_NOT_IN_REPERTOIRE) || hasSqlState(PG_UNTRANSLATABLE_CHARACTER)
 
@@ -200,6 +206,7 @@ private val UNIQUE_CONSTRAINT_DETAILS = mapOf(
     "uq_classifications_name_active" to "A classification with this name already exists",
     "uq_owners_key_active" to "An owner with this key already exists",
     "uq_owners_name_active" to "An owner with this name already exists",
+    TOADIE_TEAM_INDEX to TOADIE_TEAM_TAKEN,
     "uq_asset_links_edge" to DUPLICATE_LINK,
     "uq_asset_toadie_references_names" to DUPLICATE_TOADIE_REFERENCE,
     "uq_asset_toadie_references_ids" to DUPLICATE_TOADIE_REFERENCE,
@@ -419,7 +426,7 @@ fun Application.configureErrorHandling() {
             call.respondProblem(HttpStatusCode.NotFound, cause.message ?: "Resource not found")
         }
         exception<ConflictException> { call, cause ->
-            call.respondProblem(HttpStatusCode.Conflict, cause.message ?: "Conflict")
+            call.respondProblem(HttpStatusCode.Conflict, cause.message ?: "Conflict", instance = cause.instance)
         }
         exception<TypedConflictException> { call, cause ->
             call.respondProblem(HttpStatusCode.Conflict, cause.message, type = cause.problemType)

@@ -1202,7 +1202,7 @@ paths:
       tags: [owners]
       operationId: deleteOwner
       summary: Delete an owner
-      description: ADMIN only. `409` while any asset has it.
+      description: ADMIN only. `409` while any asset has it, and while it is tied to a team of Toadie (untie it first).
       responses:
         '204': { description: Deleted }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -1210,6 +1210,48 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/owners/{id}/toadie-team:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    put:
+      tags: [owners]
+      operationId: tieOwnerToToadieTeam
+      summary: Tie an owner to a team of Toadie
+      description: |
+        ADMIN only. The team is the `_team` entity of that `identifier` (exactly as written) that is in Hypatia's copy of Toadie
+        now; `GET /api/v1/toadie/entities?blueprint=_team` searches them. The tie holds the entity by Toadie's id, so a renamed team
+        is still that team. One team is one owner's. Repeating it changes nothing, another identifier replaces the tie.
+
+        `409` when Toadie is not read (with the problem `type` `urn:hypatia:toadie-not-enabled` while reading it is switched off),
+        while it has not been read yet and while a reading is held back; and when another owner has the team, then with that
+        owner's URI in `instance`, which is absent in the rare case that the owner can no longer be found (it gave the team up
+        while this request was refused).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerTeamRequest' }
+      responses:
+        '204': { description: Tied }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    delete:
+      tags: [owners]
+      operationId: untieOwnerFromToadieTeam
+      summary: Untie an owner from its team of Toadie
+      description: ADMIN only. Also where Toadie is not read. `404` when the owner is tied to no team.
+      responses:
+        '204': { description: Untied }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/graph:
@@ -4518,7 +4560,7 @@ components:
         description: { type: string, nullable: true, maxLength: 2000 }
     OwnerResponse:
       type: object
-      required: [id, key, name, contact, description, assetCount]
+      required: [id, key, name, contact, description, assetCount, toadieTeam]
       properties:
         id: { type: integer, format: int32 }
         key: { type: string }
@@ -4526,6 +4568,26 @@ components:
         contact: { type: string, nullable: true }
         description: { type: string, nullable: true }
         assetCount: { type: integer, format: int64, description: Assets that are not deleted and have it themselves. }
+        toadieTeam:
+          allOf: [{ $ref: '#/components/schemas/OwnerToadieTeam' }]
+          nullable: true
+          description: The team of Toadie the owner is tied to; null where it is tied to none.
+    OwnerToadieTeam:
+      type: object
+      required: [identifier, title, state, goneSince]
+      properties:
+        identifier: { type: string, description: 'The `_team` entity''s, the last one Hypatia knew; empty where its copy has none.' }
+        title: { type: string, description: 'The last title Hypatia knew; empty where it has none.' }
+        state:
+          type: string
+          enum: [CURRENT, GONE]
+          description: '`GONE`: the team is no longer in Toadie, or it cannot be told which it is.'
+        goneSince: { type: integer, format: int64, nullable: true, description: 'Since when it is gone, where the copy still knows.' }
+    OwnerTeamRequest:
+      type: object
+      required: [identifier]
+      properties:
+        identifier: { type: string, minLength: 1, maxLength: 200, description: 'The identifier of a `_team` entity of Toadie.' }
     OwnerList:
       type: object
       required: [items]
@@ -5864,4 +5926,6 @@ components:
           description: Human-readable explanation specific to this occurrence.
         instance:
           type: string
-          description: URI reference of the specific occurrence (the request path).
+          description: |
+            URI reference of the record that is in the way of a `409`, where the server knows it (today: the owner that has a team of
+            Toadie, `PUT /api/v1/owners/{id}/toadie-team`). Absent otherwise.

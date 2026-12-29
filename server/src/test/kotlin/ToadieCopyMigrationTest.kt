@@ -15,7 +15,8 @@ import org.flywaydb.core.Flyway
  * V27 on a database whose assets already have references to Toadie, in a database of its own: every reference stays as it was, with no
  * `toadie_id`, and the tables of the copy refuse what the copy may not hold. V28 on a copy that has a state: it stays, and the one
  * row of the connection refuses what may not be stored. V29 on a connection that was set: it stays as it was and takes the relations
- * that mean use. `MigrationChecksumTest` pins the files; this pins what they do to data.
+ * that mean use. V30 on a list of owners: every owner stays as it was, untied, and a tie holds one of its three states.
+ * `MigrationChecksumTest` pins the files; this pins what they do to data.
  */
 class ToadieCopyMigrationTest {
     private fun Connection.rows(sql: String): List<List<String?>> = createStatement().use { statement ->
@@ -73,6 +74,63 @@ class ToadieCopyMigrationTest {
         val usage = "SELECT usage_relations FROM toadie_connection"
         assertEquals(listOf(listOf<String?>("{uses,produces_datasets,consumes_datasets}")), db.rows(usage))
         db.createStatement().use { statement -> checkUsageRelations(db, statement) }
+    }
+
+    @Test
+    fun `V30 keeps every owner untied and refuses a tie that is half set aside`() = onADatabaseOfItsOwn { db, url ->
+        migrateTo(url, "29")
+        db.createStatement().use { statement ->
+            statement.execute(
+                "INSERT INTO owners (key, name, contact, description, marked_as_deleted) VALUES " +
+                    "('payments', 'Payments', '#pay', 'Words', FALSE), ('retail', 'Retail', NULL, NULL, FALSE), " +
+                    "('old', 'Old', NULL, NULL, TRUE)",
+            )
+        }
+        val owners = "SELECT id, key, name, contact, description, marked_as_deleted FROM owners ORDER BY id"
+        val before = db.rows(owners)
+        assertEquals(3, before.size)
+
+        migrateTo(url, "30")
+
+        assertEquals(before, db.rows(owners))
+        assertEquals(
+            listOf(listOf<String?>(null, null, null, null)),
+            db.rows(
+                "SELECT DISTINCT toadie_team_id, toadie_team_last_id, toadie_team_last_identifier, toadie_team_last_title " +
+                    "FROM owners",
+            ),
+        )
+        db.createStatement().use(::checkTies)
+    }
+
+    /** Untied, tied, or set aside with the id, the identifier and the title; one team is one owner's while it is tied. */
+    private fun checkTies(statement: Statement) {
+        fun set(values: String, key: String = "payments") = "UPDATE owners SET $values WHERE key = '$key'"
+        val names = "toadie_team_last_identifier = 'pay', toadie_team_last_title = ''"
+        val state = "ck_owners_toadie_team"
+
+        statement.execute(set("toadie_team_id = 7"))
+        statement.refused("uq_owners_toadie_team", set("toadie_team_id = 7", "retail"))
+        listOf(
+            "toadie_team_id = 0", "toadie_team_id = 4294967296", "toadie_team_last_id = 7, $names",
+            "toadie_team_id = NULL, toadie_team_last_id = 7", "toadie_team_id = NULL, $names",
+            "toadie_team_id = NULL, toadie_team_last_id = 7, toadie_team_last_identifier = 'pay'",
+            "toadie_team_id = NULL, toadie_team_last_id = 7, toadie_team_last_title = ''",
+            "toadie_team_last_title = 'alone'", "toadie_team_id = NULL, toadie_team_last_id = 0, $names",
+            "toadie_team_id = NULL, toadie_team_last_id = 4294967296, $names",
+        ).forEach { statement.refused(state, set(it)) }
+        statement.execute(set("toadie_team_id = 4294967295"))
+        statement.execute(
+            set(
+                "toadie_team_id = NULL, toadie_team_last_id = 7, toadie_team_last_identifier = '${"i".repeat(200)}', " +
+                    "toadie_team_last_title = '${"t".repeat(200)}'",
+            ),
+        )
+        // A set aside tie is in nobody's way.
+        statement.execute(set("toadie_team_id = 7", "retail"))
+        // Nor is a deleted owner's.
+        statement.execute(set("toadie_team_id = 8", "old"))
+        statement.execute(set("toadie_team_id = 8", "retail"))
     }
 
     private fun checkUsageRelations(db: Connection, statement: Statement) {

@@ -185,8 +185,13 @@ class ReachTest {
                 listedClassifications(reach).toString(),
             )
             assertEquals(
-                "SELECT o.*, (SELECT count(*) FROM assets a WHERE a.state <> 'DELETED' AND $sound AND a.owner_id = o.id) " +
-                    "AS asset_count FROM owners o WHERE NOT o.marked_as_deleted ORDER BY LOWER(o.name), o.id",
+                "SELECT o.*, COALESCE(o.toadie_team_id, o.toadie_team_last_id) AS team_id, " +
+                    "COALESCE(e.identifier, o.toadie_team_last_identifier, '') AS team_identifier, " +
+                    "COALESCE(e.title, o.toadie_team_last_title, '') AS team_title, " +
+                    "e.id IS NOT NULL AND e.gone_since IS NULL AS team_current, e.gone_since AS team_gone_since, " +
+                    "(SELECT count(*) FROM assets a WHERE a.state <> 'DELETED' AND $sound AND a.owner_id = o.id) AS asset_count " +
+                    "FROM owners o LEFT JOIN toadie_entities e ON e.id = o.toadie_team_id " +
+                    "WHERE NOT o.marked_as_deleted ORDER BY LOWER(o.name), o.id",
                 listedOwners(reach).toString(),
             )
             assertEquals(

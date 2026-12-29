@@ -123,6 +123,12 @@ object Owners : UIntIdTable("owners") {
     val contact = varchar("contact", 200).nullable()
     val description = text("description").nullable()
     val markedAsDeleted = bool("marked_as_deleted").default(false)
+
+    /** The team of Toadie the owner is tied to; the three `toadieTeamLast*` are what a tie that was set aside meant (V30). */
+    val toadieTeamId = long("toadie_team_id").nullable()
+    val toadieTeamLastId = long("toadie_team_last_id").nullable()
+    val toadieTeamLastIdentifier = varchar("toadie_team_last_identifier", 200).nullable()
+    val toadieTeamLastTitle = varchar("toadie_team_last_title", 200).nullable()
 }
 
 object AssetClassifications : Table("asset_classifications") {

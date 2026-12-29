@@ -27,7 +27,11 @@ fun Int.orNotFound(resource: String): Int =
  * can subclass it: `plugins/ErrorHandling.kt`'s `exception<ConflictException>` handler matches by
  * supertype, so a subclass renders through the SAME 409 handler without a new registration.
  */
-open class ConflictException(message: String = "Conflict") : RuntimeException(message)
+open class ConflictException(
+    message: String = "Conflict",
+    /** The URI of the record that is in the way, where the service knows it (API-ERR-007). */
+    val instance: String? = null,
+) : RuntimeException(message)
 
 /**
  * A conflict a client must tell from the other `409`s of its route without reading prose: the problem `type` is [problemType], a

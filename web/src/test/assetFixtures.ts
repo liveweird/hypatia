@@ -65,7 +65,7 @@ export function ownerRef(overrides: Partial<NonNullable<Asset["owner"]>> = {}): 
 
 /** An entry of the list of owners, as the pickers and filters read it. */
 export function ownerEntry(overrides: Partial<Owner> = {}): Owner {
-  return { id: 3, key: "payments", name: "Payments squad", contact: "#payments", description: null, assetCount: 1, ...overrides };
+  return { id: 3, key: "payments", name: "Payments squad", contact: "#payments", description: null, assetCount: 1, toadieTeam: null, ...overrides };
 }
 
 /** The nearest owner above an asset: by default the one on its schema `billing`. */

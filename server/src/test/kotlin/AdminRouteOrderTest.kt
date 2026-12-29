@@ -31,6 +31,8 @@ class AdminRouteOrderTest {
         HttpMethod.Post to "/api/v1/owners",
         HttpMethod.Put to "/api/v1/owners/999999999",
         HttpMethod.Delete to "/api/v1/owners/999999999",
+        HttpMethod.Put to "/api/v1/owners/999999999/toadie-team",
+        HttpMethod.Delete to "/api/v1/owners/999999999/toadie-team",
         HttpMethod.Post to "/api/v1/integration-clients",
         HttpMethod.Post to "/api/v1/integration-clients/999999999/revoke",
         HttpMethod.Put to "/api/v1/integration-clients/999999999/access",

@@ -42,6 +42,7 @@ class UniqueConstraintDetailsTest {
     fun `a second identical reference to Toadie names the clash, by its names or by its id`() {
         assertEquals("This reference already exists", detailFor("uq_asset_toadie_references_names"))
         assertEquals("This reference already exists", detailFor("uq_asset_toadie_references_ids"))
+        assertEquals("Another owner has this team", detailFor("uq_owners_toadie_team"))
     }
 
     @Test

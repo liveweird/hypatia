@@ -857,9 +857,42 @@ export interface paths {
         post?: never;
         /**
          * Delete an owner
-         * @description ADMIN only. `409` while any asset has it.
+         * @description ADMIN only. `409` while any asset has it, and while it is tied to a team of Toadie (untie it first).
          */
         delete: operations["deleteOwner"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/owners/{id}/toadie-team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Tie an owner to a team of Toadie
+         * @description ADMIN only. The team is the `_team` entity of that `identifier` (exactly as written) that is in Hypatia's copy of Toadie
+         *     now; `GET /api/v1/toadie/entities?blueprint=_team` searches them. The tie holds the entity by Toadie's id, so a renamed team
+         *     is still that team. One team is one owner's. Repeating it changes nothing, another identifier replaces the tie.
+         *
+         *     `409` when Toadie is not read (with the problem `type` `urn:hypatia:toadie-not-enabled` while reading it is switched off),
+         *     while it has not been read yet and while a reading is held back; and when another owner has the team, then with that
+         *     owner's URI in `instance`, which is absent in the rare case that the owner can no longer be found (it gave the team up
+         *     while this request was refused).
+         */
+        put: operations["tieOwnerToToadieTeam"];
+        post?: never;
+        /**
+         * Untie an owner from its team of Toadie
+         * @description ADMIN only. Also where Toadie is not read. `404` when the owner is tied to no team.
+         */
+        delete: operations["untieOwnerFromToadieTeam"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3368,6 +3401,28 @@ export interface components {
              * @description Assets that are not deleted and have it themselves.
              */
             assetCount: number;
+            /** @description The team of Toadie the owner is tied to; null where it is tied to none. */
+            toadieTeam: components["schemas"]["OwnerToadieTeam"] | null;
+        };
+        OwnerToadieTeam: {
+            /** @description The `_team` entity's, the last one Hypatia knew; empty where its copy has none. */
+            identifier: string;
+            /** @description The last title Hypatia knew; empty where it has none. */
+            title: string;
+            /**
+             * @description `GONE`: the team is no longer in Toadie, or it cannot be told which it is.
+             * @enum {string}
+             */
+            state: "CURRENT" | "GONE";
+            /**
+             * Format: int64
+             * @description Since when it is gone, where the copy still knows.
+             */
+            goneSince: number | null;
+        };
+        OwnerTeamRequest: {
+            /** @description The identifier of a `_team` entity of Toadie. */
+            identifier: string;
         };
         OwnerList: {
             items: components["schemas"]["OwnerResponse"][];
@@ -4709,7 +4764,10 @@ export interface components {
             status: number;
             /** @description Human-readable explanation specific to this occurrence. */
             detail?: string;
-            /** @description URI reference of the specific occurrence (the request path). */
+            /**
+             * @description URI reference of the record that is in the way of a `409`, where the server knows it (today: the owner that has a team of
+             *     Toadie, `PUT /api/v1/owners/{id}/toadie-team`). Absent otherwise.
+             */
             instance?: string;
         };
     };
@@ -6238,6 +6296,61 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    tieOwnerToToadieTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnerTeamRequest"];
+            };
+        };
+        responses: {
+            /** @description Tied */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    untieOwnerFromToadieTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Untied */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalServerError"];
         };
     };
