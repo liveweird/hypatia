@@ -26,11 +26,17 @@ describe("sectionsFor", () => {
     expect(sectionsFor(true).flatMap((section) => section.items.map((leaf) => leaf.to))).not.toContain("/owner-questions");
   });
 
-  test("the suggestions leaf carries the count of what waits, no other leaf carries a count", () => {
-    const leaves = sectionsFor(true).flatMap((s) => s.items);
-    expect(leaves.filter((leaf) => leaf.badge).map((leaf) => [leaf.to, leaf.badge])).toEqual([
+  test("the leaves of what waits for a decision carry its count, no other leaf carries one", () => {
+    const badged = (toadieRead: boolean) =>
+      sectionsFor(true, toadieRead)
+        .flatMap((s) => s.items)
+        .filter((leaf) => leaf.badge)
+        .map((leaf) => [leaf.to, leaf.badge]);
+    expect(badged(true)).toEqual([
+      ["/owner-questions", "openOwnerQuestions"],
       ["/suggestions", "pendingSuggestions"],
     ]);
+    expect(badged(false)).toEqual([["/suggestions", "pendingSuggestions"]]);
   });
 
   test("an admin session also gets the Administration section", () => {

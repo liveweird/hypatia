@@ -50,5 +50,12 @@
     "banner_many": "{{formatted}} propozycji agentów czeka na decyzję.",
     "banner_other": "{{formatted}} propozycji agentów czeka na decyzję.",
     "review": "Przejrzyj je"
+  },
+  "ownerQuestions": {
+    "banner_one": "{{formatted}} zasób czeka na decyzję o właścicielu.",
+    "banner_few": "{{formatted}} zasoby czekają na decyzję o właścicielu.",
+    "banner_many": "{{formatted}} zasobów czeka na decyzję o właścicielu.",
+    "banner_other": "{{formatted}} zasobu czeka na decyzję o właścicielu.",
+    "decide": "Zdecyduj o właścicielach"
   }
 }

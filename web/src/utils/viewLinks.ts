@@ -4,7 +4,16 @@
 
 import type { Asset, AssetKind } from "../api/assets";
 import type { SuggestedGraphLine } from "../api/graph";
-import { CHECK_FIELDS, DUPLICATE_FIELDS, LINEAGE_FIELDS, LIST_FIELDS, NO_OWNER, SUGGESTION_FIELDS, viewLink } from "./filterFields";
+import {
+  CHECK_FIELDS,
+  DUPLICATE_FIELDS,
+  LINEAGE_FIELDS,
+  LIST_FIELDS,
+  NO_OWNER,
+  OWNER_QUESTION_FIELDS,
+  SUGGESTION_FIELDS,
+  viewLink,
+} from "./filterFields";
 import type { Values } from "./viewAddress";
 
 /** The whole list of tables or columns, unfiltered, whatever the person remembers for it. */
@@ -21,6 +30,9 @@ export const unownedTablesLink = () => viewLink("/tables", LIST_FIELDS, { owner:
 
 /** What waits for a decision, whatever filters the person remembers (the status included: it defaults to waiting). */
 export const waitingSuggestionsLink = () => viewLink("/suggestions", SUGGESTION_FIELDS);
+
+/** The owners that wait for a decision, whatever filters the person remembers (the list included: it defaults to those to decide). */
+export const openOwnerQuestionsLink = () => viewLink("/owner-questions", OWNER_QUESTION_FIELDS);
 
 /** Everything suggested about an asset: the API finds it by either end of a link. */
 export const suggestionsOfAssetLink = (asset: Pick<Asset, "id">) =>

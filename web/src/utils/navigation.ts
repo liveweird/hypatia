@@ -31,7 +31,7 @@ export type NavLeaf = {
   /** When set, the leaf renders only where the server reads Toadie: nothing else fills its page. */
   toadieOnly?: boolean;
   /** A count the sidebar shows beside the label while it is above zero. */
-  badge?: "pendingSuggestions";
+  badge?: "pendingSuggestions" | "openOwnerQuestions";
 };
 
 /** A labelled, always-open block of leaves — a section, never a collapsible group. */
@@ -59,7 +59,7 @@ const NAV_SECTIONS: ReadonlyArray<NavSection> = [
       { to: "/graph", label: "appShell.nav.graph", icon: IconSchema },
       { to: "/lineage", label: "appShell.nav.lineage", icon: IconArrowsSplit2 },
       { to: "/results-to-check", label: "appShell.nav.checks", icon: IconAlertTriangle },
-      { to: "/owner-questions", label: "appShell.nav.ownerQuestions", icon: IconUserQuestion, toadieOnly: true },
+      { to: "/owner-questions", label: "appShell.nav.ownerQuestions", icon: IconUserQuestion, toadieOnly: true, badge: "openOwnerQuestions" },
       { to: "/query", label: "appShell.nav.query", icon: IconTerminal2 },
       { to: "/duplicates", label: "appShell.nav.duplicates", icon: IconCopy },
       { to: "/suggestions", label: "appShell.nav.suggestions", icon: IconChecklist, badge: "pendingSuggestions" },

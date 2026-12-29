@@ -46,5 +46,10 @@
     "banner_one": "{{formatted}} suggestion from agents is waiting for a decision.",
     "banner_other": "{{formatted}} suggestions from agents are waiting for a decision.",
     "review": "Review them"
+  },
+  "ownerQuestions": {
+    "banner_one": "{{formatted}} asset waits for a decision on its owner.",
+    "banner_other": "{{formatted}} assets wait for a decision on their owner.",
+    "decide": "Decide on owners"
   }
 }

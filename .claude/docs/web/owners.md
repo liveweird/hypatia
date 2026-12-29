@@ -63,6 +63,13 @@ kind and path, the owner set by hand, the one Toadie names with its team and, un
 answers. `state` (To decide by default, Kept) and `databaseId` are filters in the address. The menu and the palette offer the page only
 where Toadie is read (`useToadieRead`, `NavLeaf.toadieOnly`); opened by its address elsewhere it says that Toadie is not read.
 
+How many wait is `hooks/useOpenOwnerQuestionCount.ts` (`GET /api/v1/owner-questions?state=OPEN&pageSize=1`, `total`), asked only where
+Toadie is read: elsewhere nothing is sent. It is refetched every 60 s, never in a hidden tab, and whenever the assets are read again (its
+key starts with `OWNER_QUESTIONS_KEY`, with a word where the list's key has its filters). The menu shows it beside Owners to decide
+(`NavLeaf.badge`) and the overview in a note of its own under the one of the suggestions (`Home.tsx`), above zero only; a failed count
+shows nothing. The note's link is the address `/owner-questions?filters=none` (`utils/viewLinks.ts` `openOwnerQuestionsLink`): it opens
+those to decide and leaves what the person remembers for the list as it is.
+
 It is built as the list of results to check (`results-to-check.md` "Several rows at once"), with these differences:
 
 - A row is answered only from the bar over the list (`components/OwnerQuestionsBulkBar.tsx`), for the rows chosen on the screen: **Keep

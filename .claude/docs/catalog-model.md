@@ -314,8 +314,9 @@ A Keep speaks only while the hand-set owner and the one Toadie gives are exactly
 `GET /api/v1/owner-questions` lists the assets with an open question, or with `state=KEPT` those with a kept one
 ([list-endpoints.md](list-endpoints.md)). Every read of an asset says its question as `ownerQuestion` (`state`,
 `keptAt`, `keptByName`; `null` where there is none): `ownersOf` reads it in the one statement that reads the owners, so the pair a person
-sees and the question are of one moment. The query language cannot ask for it, and the graph, the overview and the integration keys
-say nothing of a question or a Keep.
+sees and the question are of one moment. The query language cannot ask for it, and the graph, `GET /api/v1/overview` and the integration
+keys say nothing of a question or a Keep. The menu and the overview page say how many wait: the total of the list, where Toadie is
+read.
 
 ## Suggestions
 

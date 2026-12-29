@@ -16,7 +16,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **"Approve anyway" passes a condition that arose while the dialog was open.** A person who opened it for one reason and presses it
   also passes another that came up meanwhile, of any kind of suggestion: a reference to Toadie or a link that somebody took off in those
   seconds comes back. The request could say which condition was seen.
-- [new] **How many owners wait for a decision**, on the overview and beside the menu entry, as for suggestions.
 - [new] **A word before approving a suggested owner that differs from Toadie's.** The approval makes a new question today, and the dialog
   does not say so.
 - [new] **At most about 20 mentions of an owner in one query.** Each keeps a copy of the map of Toadie's owners in PostgreSQL until the query

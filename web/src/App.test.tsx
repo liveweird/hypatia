@@ -84,10 +84,43 @@ describe("App shell", () => {
     test("the menu offers the owners to decide where Toadie is read", async () => {
       vi.stubGlobal(
         "fetch",
-        mockFetch([{ match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: null, reading: { enabled: true } } } }]),
+        mockFetch([
+          { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: null, reading: { enabled: true } } } },
+          { match: "/api/v1/owner-questions", respond: { status: 200, body: page([]) } },
+        ]),
       );
       renderApp("/");
       expect(await screen.findByRole("link", { name: "Owners to decide" })).toHaveAttribute("href", "/owner-questions");
+    });
+
+    test("that leaf carries how many wait, and its name says what the number is", async () => {
+      vi.stubGlobal(
+        "fetch",
+        mockFetch([
+          { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: null, reading: { enabled: true } } } },
+          { match: "/api/v1/owner-questions", respond: { status: 200, body: page([], 3) } },
+        ]),
+      );
+      renderApp("/");
+      const link = await screen.findByRole("link", { name: "Owners to decide 3 waiting for a decision" });
+      expect(link).toHaveAttribute("href", "/owner-questions");
+      expect(within(link).getByText("3")).toBeInTheDocument();
+      expect(link.textContent).toBe("Owners to decide 3");
+    });
+
+    test("where Toadie is not read nothing is asked about owners", async () => {
+      vi.stubGlobal(
+        "fetch",
+        mockFetch([
+          { match: "/api/v1/toadie", respond: { status: 200, body: { browserUrl: null, reading: { enabled: false } } } },
+          { match: "/api/v1/overview", respond: { status: 200, body: overview() } },
+        ]),
+      );
+      renderApp("/");
+      await screen.findByRole("link", { name: "Tables" });
+      await waitFor(() => expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toContain("/api/v1/toadie"));
+      expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("/api/v1/owner-questions"))).toEqual([]);
+      expect(screen.queryByRole("link", { name: /Owners to decide/ })).not.toBeInTheDocument();
     });
 
     test("its address opens the page also where Toadie is not read, and the menu does not offer it", async () => {

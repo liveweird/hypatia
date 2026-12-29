@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
 import Home from "./Home";
 import Suggestions from "./Suggestions";
+import { toadieSettings } from "../test/assetFixtures";
 import { overview, syncRun } from "../test/databaseFixtures";
 import { mockFetch } from "../test/http";
 import { renderWithProviders } from "../test/render";
@@ -20,15 +21,22 @@ function renderPage() {
   );
 }
 
-function serve(body: unknown, status = 200, waiting: { status: number; body: unknown } = { status: 200, body: pending(0) }) {
+type Answer = { status: number; body: unknown };
+
+// Without `owners` Toadie is not read, and a question about them would find no route.
+function serve(body: unknown, status = 200, waiting: Answer = { status: 200, body: pending(0) }, owners?: Answer) {
   vi.stubGlobal(
     "fetch",
     mockFetch([
       { match: "/api/v1/overview", respond: { status, body } },
       { match: "/api/v1/suggestions", respond: waiting },
+      { match: "/api/v1/toadie", respond: { status: 200, body: toadieSettings(null, { enabled: owners !== undefined }) } },
+      ...(owners ? [{ match: "/api/v1/owner-questions", respond: owners }] : []),
     ]),
   );
 }
+
+const asked = (path: string) => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).split("?")[0] === path);
 
 const pending = (total: number) => ({ items: [], page: 1, pageSize: 1, total });
 
@@ -244,7 +252,7 @@ describe("Home page", () => {
       vi.unstubAllGlobals();
       serve(overview(), 200, { status: 500, body: { title: "x" } });
       renderPage();
-      await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(asked("/api/v1/suggestions")).toHaveLength(1));
       expect(screen.queryByText(/waiting for a decision/)).not.toBeInTheDocument();
       expect(screen.queryByText(/Load failed/)).not.toBeInTheDocument();
     });
@@ -253,6 +261,53 @@ describe("Home page", () => {
       serve(overview({ databases: 0 }), 200, { status: 200, body: pending(2) });
       renderPage();
       expect(await screen.findByText("2 suggestions from agents are waiting for a decision.")).toBeInTheDocument();
+    });
+  });
+
+  describe("the banner of owners that wait for a decision", () => {
+    test("says how many wait and leads to them, by an address that shows those to decide, whatever is remembered", async () => {
+      const user = userEvent.setup();
+      localStorage.setItem("hypatia.viewSettings.ownerQuestions.filter.state", '"KEPT"');
+      serve(overview(), 200, { status: 200, body: pending(2) }, { status: 200, body: pending(1234) });
+      renderPage();
+      const text = await screen.findByText("1,234 assets wait for a decision on their owner.");
+      const note = text.closest<HTMLElement>('[role="note"]')!;
+      expect(note).not.toHaveAttribute("aria-live");
+      // Beside the one of the suggestions, each with a link of its own name.
+      expect(await screen.findByRole("link", { name: "Review them" })).toBeInTheDocument();
+      expect(screen.getAllByRole("note")).toHaveLength(2);
+      const decide = within(note).getByRole("link", { name: "Decide on owners" });
+      expect(decide).toHaveAttribute("href", "/owner-questions?filters=none");
+      await user.click(decide);
+      expect(localStorage.getItem("hypatia.viewSettings.ownerQuestions.filter.state")).toBe('"KEPT"');
+    });
+
+    test("is a sentence in the singular for one", async () => {
+      serve(overview(), 200, undefined, { status: 200, body: pending(1) });
+      renderPage();
+      expect(await screen.findByText("1 asset waits for a decision on its owner.")).toBeInTheDocument();
+    });
+
+    test("is not there at zero, and does not complain when the count fails", async () => {
+      for (const owners of [{ status: 200, body: pending(0) }, { status: 500, body: { title: "x" } }]) {
+        serve(overview(), 200, undefined, owners);
+        const { unmount } = renderPage();
+        await screen.findByRole("link", { name: "Tables" });
+        await waitFor(() => expect(asked("/api/v1/owner-questions")).toHaveLength(1));
+        expect(screen.queryByRole("note")).not.toBeInTheDocument();
+        expect(screen.queryByText(/Load failed/)).not.toBeInTheDocument();
+        unmount();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    test("is not there where Toadie is not read, and nothing is asked about owners", async () => {
+      serve(overview());
+      renderPage();
+      await screen.findByRole("link", { name: "Tables" });
+      await waitFor(() => expect(asked("/api/v1/toadie")).toHaveLength(1));
+      expect(screen.queryByRole("note")).not.toBeInTheDocument();
+      expect(asked("/api/v1/owner-questions")).toEqual([]);
     });
   });
 });

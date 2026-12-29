@@ -24,6 +24,12 @@ export function listOwnerQuestions(params: OwnerQuestionParams): Promise<Schemas
   return jsonRequest(`/api/v1/owner-questions?${buildQuery(params)}`);
 }
 
+/** How many wait for an answer: the total of a page of one of the open list. */
+export async function countOpenOwnerQuestions(): Promise<number> {
+  const { total } = await listOwnerQuestions({ state: "OPEN", page: 1, pageSize: 1 });
+  return total;
+}
+
 export function answerOwnerQuestion(assetId: number, answer: OwnerAnswer, pair: OwnerQuestionPair): Promise<void> {
   return voidRequest(`/api/v1/assets/${assetId}/owner-question/${answer}`, { method: "POST", body: JSON.stringify(pair) });
 }

@@ -3,6 +3,7 @@ import {
   classifiedListLink,
   checkPictureLink,
   lineagePictureLink,
+  openOwnerQuestionsLink,
   resultsToCheckLink,
   pathsFromLink,
   suggestionsBeneathLink,
@@ -36,6 +37,10 @@ describe("the links the application itself offers", () => {
     expect(suggestionsBeneathLink({ kind: "DATABASE", id: 1, databaseId: 1 })).toBe("/suggestions?databaseId=1");
     expect(suggestionsBeneathLink({ kind: "SCHEMA", id: 5, databaseId: 1 })).toBe("/suggestions?databaseId=1&schemaId=5");
     expect(suggestionsBeneathLink({ kind: "TABLE", id: 10, databaseId: 1 })).toBe("/suggestions?tableId=10");
+  });
+
+  test("the owners that wait for a decision, whatever is remembered for the list", () => {
+    expect(openOwnerQuestionsLink()).toBe("/owner-questions?filters=none");
   });
 
   test("the suggestions behind a line of the graph: its two ends, its kind and add or remove, as ids and words only", () => {

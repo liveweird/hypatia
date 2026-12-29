@@ -21,6 +21,7 @@ import TelemetryPanelCrash from "./components/TelemetryPanelCrash";
 import UserMenu from "./components/UserMenu";
 import VersionStamp from "./components/VersionStamp";
 import ErrorBoundary, { RouteErrorBoundary } from "./components/ErrorBoundary";
+import { useOpenOwnerQuestionCount } from "./hooks/useOpenOwnerQuestionCount";
 import { setTelemetryPanelOpen, useTelemetryPanelOpen } from "./hooks/useTelemetryPanel";
 import { usePendingSuggestionCount } from "./hooks/usePendingSuggestionCount";
 import { useToadieRead } from "./hooks/useToadieReading";
@@ -87,7 +88,9 @@ function Shell() {
 
   // What waits for a decision: no badge at zero, and none while it is unknown (a failed count is never an error).
   const pendingSuggestions = usePendingSuggestionCount();
-  const countOf = (leaf: NavLeaf) => (leaf.badge === "pendingSuggestions" ? pendingSuggestions : 0);
+  const openOwnerQuestions = useOpenOwnerQuestionCount();
+  const counts = { pendingSuggestions, openOwnerQuestions };
+  const countOf = (leaf: NavLeaf) => (leaf.badge ? counts[leaf.badge] : 0);
 
   const renderLeaf = (leaf: NavLeaf) => {
     const active = leaf.to === activeTo;

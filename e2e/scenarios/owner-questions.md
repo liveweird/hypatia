@@ -11,8 +11,9 @@
 
 1. The stand-in Toadie has a new team and an entity of that team, both read by Hypatia; one owner is tied to the team, a database
    is catalogued, its schema and one table are linked to the entity and both have another owner set by hand (all through the API).
-   The administrator follows **Owners to decide** in the menu and narrows the list to the database.
-   - *Expected*: two rows, each with a link to its asset, the hand-set owner, the team's owner and "Team <title>".
+   The administrator signs in, follows **Owners to decide** in the menu and narrows the list to the database.
+   - *Expected*: the overview says how many assets wait for a decision on their owner, with the link **Decide on owners** to the whole
+     list, and the menu entry has a number (its value is not judged: other journeys may have questions); then two rows, each with a link to its asset, the hand-set owner, the team's owner and "Team <title>".
 2. They select all rows, press **Follow Toadie** and then **Cancel** in the dialog.
    - *Expected*: the dialog says that the owners set by hand on 2 assets are removed; nothing is sent. They clear the selection.
 3. They select the schema and press **Keep the owners set by hand**.

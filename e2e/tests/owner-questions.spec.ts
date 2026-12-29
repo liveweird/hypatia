@@ -43,8 +43,12 @@ test("two assets whose owners differ from Toadie's are listed, one is kept and o
     }
     await login(page);
 
+    // The overview and the menu say that owners wait. How many is not judged: other journeys may have some of their own.
+    await expect(page.getByRole("note").filter({ hasText: /assets? waits? for a decision on (its|their) owner/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Decide on owners", exact: true })).toHaveAttribute("href", "/owner-questions?filters=none");
+
     // From the menu to the list, narrowed to this journey's database.
-    await page.getByRole("link", { name: "Owners to decide", exact: true }).click();
+    await page.getByRole("link", { name: /^Owners to decide \d+\+? waiting for a decision$/ }).click();
     await expect(page.getByRole("heading", { name: "Owners to decide", exact: true })).toBeVisible();
     await openFilters(page);
     await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), shop.name, { type: true });

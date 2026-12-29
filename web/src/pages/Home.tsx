@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { Alert, Anchor, Button, Group, Paper, Progress, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { IconChecklist, IconDatabasePlus } from "@tabler/icons-react";
+import { IconChecklist, IconDatabasePlus, IconUserQuestion, type Icon } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { getOverview, type Overview } from "../api/graph";
 import { isAdmin } from "../api/session";
@@ -12,9 +12,17 @@ import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
 import SyncRunBadge from "../components/SyncRunBadge";
 import TimeAgo from "../components/TimeAgo";
+import { useOpenOwnerQuestionCount } from "../hooks/useOpenOwnerQuestionCount";
 import { usePendingSuggestionCount } from "../hooks/usePendingSuggestionCount";
 import { loadErrorMessage } from "../utils/saveError";
-import { classifiedListLink, unfilteredDuplicatesLink, unfilteredListLink, unownedTablesLink, waitingSuggestionsLink } from "../utils/viewLinks";
+import {
+  classifiedListLink,
+  openOwnerQuestionsLink,
+  unfilteredDuplicatesLink,
+  unfilteredListLink,
+  unownedTablesLink,
+  waitingSuggestionsLink,
+} from "../utils/viewLinks";
 
 // Tables, columns and duplicates remember their filters, so a tile that shows a total leads to an address that says "no filters":
 // the whole list opens, whatever is remembered, and what is remembered is left alone (`utils/viewLinks.ts`).
@@ -64,22 +72,49 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /**
- * One slim line above the overview while suggestions wait: what it is, and the way to them. Nothing at zero, and nothing when the
- * count is unknown. A note and not a live region: the count is refetched every minute, and a screen reader must not read it out each time.
+ * One slim line above the overview while something waits for a decision: what it is, and the way to it. A note and not a live region:
+ * the counts are refetched every minute, and a screen reader must not read them out each time.
  */
+function WaitingBanner({ icon: BannerIcon, text, to, action }: { icon: Icon; text: string; to: string; action: string }) {
+  return (
+    <Alert color="orange" variant="light" icon={<BannerIcon size={18} />} role="note" py="xs">
+      <Group gap="sm">
+        <Text size="sm">{text}</Text>
+        <Anchor component={RouterLink} to={to} size="sm" fw={600}>
+          {action}
+        </Anchor>
+      </Group>
+    </Alert>
+  );
+}
+
+/** While suggestions wait. Nothing at zero, and nothing when the count is unknown. */
 function SuggestionsBanner() {
   const { t, i18n } = useTranslation();
   const count = usePendingSuggestionCount();
   if (count === 0) return null;
   return (
-    <Alert color="orange" variant="light" icon={<IconChecklist size={18} />} role="note" py="xs">
-      <Group gap="sm">
-        <Text size="sm">{t("home.suggestions.banner", { count, formatted: count.toLocaleString(i18n.language) })}</Text>
-        <Anchor component={RouterLink} to={waitingSuggestionsLink()} size="sm" fw={600}>
-          {t("home.suggestions.review")}
-        </Anchor>
-      </Group>
-    </Alert>
+    <WaitingBanner
+      icon={IconChecklist}
+      text={t("home.suggestions.banner", { count, formatted: count.toLocaleString(i18n.language) })}
+      to={waitingSuggestionsLink()}
+      action={t("home.suggestions.review")}
+    />
+  );
+}
+
+/** While owners wait, where Toadie is read. Nothing at zero, and nothing when the count is unknown. */
+function OwnerQuestionsBanner() {
+  const { t, i18n } = useTranslation();
+  const count = useOpenOwnerQuestionCount();
+  if (count === 0) return null;
+  return (
+    <WaitingBanner
+      icon={IconUserQuestion}
+      text={t("home.ownerQuestions.banner", { count, formatted: count.toLocaleString(i18n.language) })}
+      to={openOwnerQuestionsLink()}
+      action={t("home.ownerQuestions.decide")}
+    />
   );
 }
 
@@ -92,6 +127,7 @@ export default function Home() {
     <Stack gap="md">
       <PageHeader title={t("home.title")} description={t("home.subtitle")} />
       <SuggestionsBanner />
+      <OwnerQuestionsBanner />
       {isError && (
         <Alert color="red" variant="light" title={t("home.loadFailed")}>
           {loadErrorMessage(error, t)}
