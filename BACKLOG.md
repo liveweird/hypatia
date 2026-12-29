@@ -7,7 +7,15 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Integrations
 
-- [next] **More of Toadie.** Owners that follow its teams, and agents reading or suggesting the links.
+- [next] **More of Toadie.** Agents reading or suggesting the links.
+- [new] **How many owners wait for a decision**, on the overview and beside the menu entry, as for suggestions.
+- [new] **A word before approving a suggested owner that differs from Toadie's.** The approval makes a new question today, and the dialog
+  does not say so.
+- [new] **At most about 20 mentions of an owner in one query.** Each keeps a copy of the map of Toadie's owners in PostgreSQL until the query
+  ends: a query of the greatest length takes 170 MB with 5,000 links to Toadie and 340 MB with 20,000, and four may run at once.
+- [new] **The forms of databases and classifications opened again at once.** Within the fraction of a second in which the form fades out it
+  keeps what was typed before, and saving could write that over another entry. The form of owners starts anew (`opening` of
+  `useModalTarget`).
 - [new] **A reference added while Toadie is away.** It takes the entity that had the name at the last reading. When that entity was renamed
   since and another took its name, a pasted address meant the other one. The picker of the search could send the entity it picked, and typed
   or pasted names could wait for the next reading.

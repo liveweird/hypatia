@@ -17,6 +17,44 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.30.0",
+    date: "2026-12-29",
+    en: `- **Owners follow your teams in Toadie.** On the Owners page, an administrator ties an owner to a team of Toadie. Every database, schema or table that is "Same as" an entity of that team then has this owner, and so does everything below it. When the entity moves to another team, the owner follows.
+- **The owner's name follows too.** A tied owner takes the team's name from Toadie, until you give it a name of your own.
+- **You decide when the two differ.** If somebody set another owner by hand, that one stays in effect. The asset's page says what Toadie says and offers two answers: keep the owner, or follow Toadie. You are asked again only when one of the two changes.
+- **Owners to decide.** The new page lists all such assets. You can answer for several at once.
+- **See where an owner comes from.** Pages say whether an owner was set by hand, comes from Toadie or is inherited. If a team of Toadie gives no owner, the Toadie card says why.
+- **Find by owner as before.** Filters, the graph, the lineage and queries count the owners from Toadie. The new property \`toadieOwner\` finds what Toadie says: \`MATCH (t:Table) WHERE t.toadieOwner <> t.ownOwner RETURN t\`.
+
+**Good to know**
+- Nothing changes until an administrator ties the first owner to a team.
+- An entity that names several teams gives no owner.
+- If an administrator switches reading Toadie off, the owners from Toadie stop counting. Owners set by hand stay. If Toadie is only unreachable for a while, nothing changes.
+- Agents see which owner counts, but only people can answer the question.
+
+**Before you update**
+- Take a backup of the database first, as always. This update adds columns to the owners and one small table when Hypatia starts. Your data stays as it is.
+- If PgBouncer runs between Hypatia and its PostgreSQL, add \`jit\` to its \`ignore_startup_parameters\` first. Otherwise Hypatia does not start.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Właściciele idą za zespołami z Toadie.** Na stronie Właściciele administrator wiąże właściciela z zespołem z Toadie. Każda baza, schemat lub tabela, która jest „To samo co” encja tego zespołu, ma wtedy tego właściciela, tak samo jak wszystko poniżej. Gdy encja przejdzie do innego zespołu, właściciel zmieni się razem z nią.
+- **Nazwa właściciela też się zmienia.** Powiązany właściciel przejmuje nazwę zespołu z Toadie, dopóki nie nadasz mu własnej.
+- **Ty decydujesz, gdy właściciele się różnią.** Jeśli ktoś ustawił ręcznie innego właściciela, to on nadal obowiązuje. Strona zasobu mówi, kto jest właścicielem według Toadie, i daje dwie odpowiedzi: zostawić właściciela albo przyjąć tego z Toadie. Pytanie wraca tylko wtedy, gdy zmieni się któryś z nich.
+- **Właściciele do rozstrzygnięcia.** Nowa strona pokazuje wszystkie takie zasoby. Możesz odpowiedzieć dla kilku naraz.
+- **Widać, skąd jest właściciel.** Strony mówią, czy właściciela ustawiono ręcznie, czy pochodzi z Toadie, czy jest odziedziczony. Jeśli zespół z Toadie nie daje właściciela, karta Toadie wyjaśnia dlaczego.
+- **Szukaj po właścicielu jak dotąd.** Filtry, graf, pochodzenie i zapytania uwzględniają właścicieli z Toadie. Nowa właściwość \`toadieOwner\` znajduje to, co mówi Toadie: \`MATCH (t:Table) WHERE t.toadieOwner <> t.ownOwner RETURN t\`.
+
+**Warto wiedzieć**
+- Nic się nie zmieni, dopóki administrator nie powiąże pierwszego właściciela z zespołem.
+- Encja, która wskazuje kilka zespołów, nie daje właściciela.
+- Jeśli administrator wyłączy odczytywanie Toadie, właściciele z Toadie przestają obowiązywać. Ustawieni ręcznie zostają. Gdy Toadie jest tylko chwilowo niedostępne, nic się nie zmienia.
+- Agenci widzą, który właściciel obowiązuje, ale na pytanie odpowiadają tylko ludzie.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja dodaje kolumny do właścicieli i jedną małą tabelę przy starcie Hypatii. Twoje dane pozostają bez zmian.
+- Jeśli między Hypatią a jej bazą PostgreSQL działa PgBouncer, najpierw dodaj \`jit\` do jego \`ignore_startup_parameters\`. Bez tego Hypatia się nie uruchomi.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.29.0",
     date: "2026-12-28",
     en: `- **See who uses a database.** When a database, schema or table is linked to its entity in Toadie, its page shows who uses it according to Toadie, with their teams. Tables and columns below show it too.
