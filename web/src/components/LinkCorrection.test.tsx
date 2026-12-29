@@ -20,12 +20,12 @@ function correction(overrides: Partial<Suggestion> = {}): Suggestion {
     target: ref({ id: 50, kind: "COLUMN", name: "total", path: "billing.public.orders.total" }),
     text: "New note",
     transformation: "AGGREGATED",
-    current: { text: "Old note", origin: null, owner: null, transformation: "COPY" },
+    current: { text: "Old note", origin: null, owner: null, transformation: "COPY", toadieOwner: null },
     ...overrides,
   });
 }
 
-const is = (text: string | null, transformation: Suggestion["transformation"]) => ({ text, origin: null, owner: null, transformation });
+const is = (text: string | null, transformation: Suggestion["transformation"]) => ({ text, origin: null, owner: null, transformation, toadieOwner: null });
 
 /** The lines of the change as they read, a label and its value together. */
 const show = (row: Suggestion) =>

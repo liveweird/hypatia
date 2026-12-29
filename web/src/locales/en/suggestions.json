@@ -78,7 +78,8 @@
   },
   "owner": {
     "change": "From {{from}} to {{to}}",
-    "none": "none of its own"
+    "none": "none of its own",
+    "toadieDiffers": "Toadie names {{name}} for this asset, so once this is approved the asset waits under {{page}} until somebody chooses. Until then the approved owner counts."
   },
   "reference": {
     "noteNow": "Note on the reference:",
@@ -212,6 +213,8 @@
     "ownerTogether_other": "{{formatted}} assets have more than one “Same as” suggestion each among these: what those do to an owner together is not worked out here.",
     "ownerTogetherAsset_one": "{{formatted}} of these is about this asset. What they do to its owner together is not worked out here. Approve them one at a time to see it.",
     "ownerTogetherAsset_other": "{{formatted}} of these are about this asset. What they do to its owner together is not worked out here. Approve them one at a time to see it.",
+    "ownerDiffers_one": "{{formatted}} of them sets an owner other than the one Toadie names, so its asset then waits under {{page}}.",
+    "ownerDiffers_other": "{{formatted}} of them set an owner other than the one Toadie names, so their assets then wait under {{page}}.",
     "ownerEachAlone": "What each would do on its own:",
     "ownerList": "What they can do to owners"
   },

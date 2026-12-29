@@ -26,7 +26,7 @@ describe("useTextDisclosure", () => {
 
   test("a correction of a link was not read once the note it replaces was written on; other rows do not mind what is there now", () => {
     const { result } = renderHook(() => useTextDisclosure());
-    const current = (text: string) => ({ text, origin: null, owner: null, transformation: null });
+    const current = (text: string) => ({ text, origin: null, owner: null, transformation: null, toadieOwner: null });
     const correction = { id: 1, text: "New", action: "CHANGE" as const, current: current("Old") };
     const description = { id: 2, text: "New", action: "SET" as const, current: current("Old") };
     act(() => result.current.openAll([correction, description]));
@@ -36,7 +36,7 @@ describe("useTextDisclosure", () => {
 
   test("so is a removal of a reference to Toadie once its note was written on, and a removal of a link does not mind", () => {
     const { result } = renderHook(() => useTextDisclosure());
-    const current = (text: string) => ({ text, origin: null, owner: null, transformation: null });
+    const current = (text: string) => ({ text, origin: null, owner: null, transformation: null, toadieOwner: null });
     const reference = { id: 1, text: null, kind: "REFERENCE" as const, action: "REMOVE" as const, current: current("Old") };
     const link = { id: 2, text: null, kind: "LINK" as const, action: "REMOVE" as const, current: current("Old") };
     act(() => result.current.openAll([reference, link]));

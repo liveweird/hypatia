@@ -54,7 +54,7 @@ function serve(row: Suggestion, { waiting = [row], revision = 9, links = [], ref
 }
 
 /** What the suggestion says a corrected link says now. */
-const says = (text: string | null, transformation: Suggestion["transformation"]) => ({ text, origin: null, owner: null, transformation });
+const says = (text: string | null, transformation: Suggestion["transformation"]) => ({ text, origin: null, owner: null, transformation, toadieOwner: null });
 
 /** The bodies sent to approve the suggestion. */
 const sentBodies = (fetchMock: ReturnType<typeof serve>) =>
@@ -455,7 +455,7 @@ describe("what is sent", () => {
 
 describe("an owner", () => {
   const owner = (overrides: Partial<Suggestion> = {}) =>
-    suggestion({ id: 30, kind: "OWNER", action: "SET", text: null, owner: ownerRef(), current: { text: null, origin: null, owner: null, transformation: null }, ...overrides });
+    suggestion({ id: 30, kind: "OWNER", action: "SET", text: null, owner: ownerRef(), current: { text: null, origin: null, owner: null, transformation: null, toadieOwner: null }, ...overrides });
 
   test("a suggested owner is approved as it is, with only the revision", async () => {
     const row = owner();
@@ -488,6 +488,66 @@ describe("an owner", () => {
     expect(await within(dialog).findByText("This cannot be approved, only rejected.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
     expect(sentBodies(fetchMock)).toEqual([]);
+  });
+
+  describe("that Toadie names another one for", () => {
+    const squad = ownerRef();
+    const platform = ownerRef({ id: 4, key: "data", name: "Data platform" });
+    const WORDS = /^Toadie names .+ for this asset, so once this is approved/;
+    const named = (toadieOwner: typeof squad | null, held: typeof squad | null = null) => ({
+      text: null,
+      origin: null,
+      owner: held,
+      transformation: null,
+      toadieOwner,
+    });
+    const pick = async (user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement, from: string, to: string) => {
+      await user.click(await within(dialog).findByDisplayValue(from));
+      await user.click(await screen.findByRole("option", { name: to }));
+    };
+
+    test("warns about the suggested one, and no longer once Toadie's is picked", async () => {
+      const row = owner({ current: named(platform) });
+      serve(row);
+      const { user } = open(row, "edit");
+      const dialog = await dialogOf("Edit and approve");
+      expect(await within(dialog).findByText(WORDS)).toHaveTextContent("Toadie names Data platform");
+
+      await pick(user, dialog, "Payments squad", "Data platform");
+      expect(within(dialog).queryByText(WORDS)).not.toBeInTheDocument();
+    });
+
+    test("says nothing about Toadie's own, and warns once another is picked", async () => {
+      const row = owner({ current: named(squad) });
+      serve(row);
+      const { user } = open(row, "edit");
+      const dialog = await dialogOf("Edit and approve");
+      await within(dialog).findByDisplayValue("Payments squad");
+      expect(within(dialog).queryByText(WORDS)).not.toBeInTheDocument();
+
+      await pick(user, dialog, "Payments squad", "Data platform");
+      expect(within(dialog).getByText(WORDS)).toHaveTextContent("Toadie names Payments squad");
+    });
+
+    test("says nothing where the owner picked is the one the asset has", async () => {
+      const row = owner({ current: named(ownerRef({ id: 8, name: "Core" }), platform) });
+      serve(row);
+      const { user } = open(row, "edit");
+      const dialog = await dialogOf("Edit and approve");
+      expect(await within(dialog).findByText(WORDS)).toBeInTheDocument();
+
+      await pick(user, dialog, "Payments squad", "Data platform");
+      expect(within(dialog).queryByText(WORDS)).not.toBeInTheDocument();
+    });
+
+    test("compares with what is read afresh, also when approving anyway", async () => {
+      const row = owner({ condition: "CHANGED_SINCE" });
+      serve(row, { waiting: [{ ...row, current: named(platform) }] });
+      open(row, "force");
+      const dialog = await dialogOf("Approve anyway");
+      expect(await within(dialog).findByText(WORDS)).toHaveTextContent("Toadie names Data platform");
+      expect(within(dialog).getByRole("button", { name: "Approve anyway" })).toBeEnabled();
+    });
   });
 
   test("the owner of the asset is shown as it is now, as plain text", async () => {

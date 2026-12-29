@@ -202,12 +202,12 @@ describe("deciding on suggestions", () => {
         text: LONG,
       };
       // one keeps the long note and changes the transformation, the other changes the note
-      const kept = suggestion({ id: 1, ...correction, current: { text: LONG, origin: null, owner: null, transformation: "AGGREGATED" } });
+      const kept = suggestion({ id: 1, ...correction, current: { text: LONG, origin: null, owner: null, transformation: "AGGREGATED", toadieOwner: null } });
       const rewritten = suggestion({
         id: 4,
         ...correction,
         asset: ref({ id: 32, name: "zip" }),
-        current: { text: "Short.", origin: null, owner: null, transformation: "COPY" },
+        current: { text: "Short.", origin: null, owner: null, transformation: "COPY", toadieOwner: null },
       });
       stack({ items: [kept, rewritten], skip: { 1: "LINK_GONE" } });
       renderWithProviders(<Suggestions />, { route: "/suggestions" });
@@ -232,7 +232,7 @@ describe("deciding on suggestions", () => {
         linkId: 3,
         target: ref({ id: 50, name: "id" }),
         text: "Short.",
-        current: { text: LONG, origin: null, owner: null, transformation: null },
+        current: { text: LONG, origin: null, owner: null, transformation: null, toadieOwner: null },
       });
       stack({ items: [shortened] });
       renderWithProviders(<Suggestions />, { route: "/suggestions" });
@@ -253,7 +253,7 @@ describe("deciding on suggestions", () => {
         linkId: 3,
         target: ref({ id: 50, name: "id" }),
         text: null,
-        current: { text: LONG, origin: null, owner: null, transformation: null },
+        current: { text: LONG, origin: null, owner: null, transformation: null, toadieOwner: null },
       });
       stack({ items: [cleared] });
       renderWithProviders(<Suggestions />, { route: "/suggestions" });
@@ -279,7 +279,7 @@ describe("deciding on suggestions", () => {
         target: ref({ id: 50, name: "id" }),
         text,
         condition: "CHANGED_SINCE",
-        current: { text: "Typed by a person.", origin: null, owner: null, transformation: null },
+        current: { text: "Typed by a person.", origin: null, owner: null, transformation: null, toadieOwner: null },
       });
       const fetchMock = stack({ items: [row] });
       renderWithProviders(<Suggestions />, { route: "/suggestions" });
@@ -1206,7 +1206,7 @@ describe("the long notes of a suggested reference to Toadie", () => {
   });
 
   test("the note that a removal would delete is warned about until it is opened", async () => {
-    const current = { text: LONG, origin: null, owner: null, transformation: null };
+    const current = { text: LONG, origin: null, owner: null, transformation: null, toadieOwner: null };
     stack({ items: [referenceSuggestion({ id: 4, action: "REMOVE", current })] });
     renderWithProviders(<Suggestions />, { route: "/suggestions" });
     const user = userEvent.setup();

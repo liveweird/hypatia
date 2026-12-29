@@ -78,7 +78,8 @@
   },
   "owner": {
     "change": "Zmiana: {{from}} → {{to}}",
-    "none": "brak własnego właściciela"
+    "none": "brak własnego właściciela",
+    "toadieDiffers": "Toadie wskazuje dla tego zasobu właściciela {{name}}, więc po zatwierdzeniu zasób trafi na listę {{page}} i poczeka tam, aż ktoś rozstrzygnie. Do tego czasu liczy się zatwierdzony właściciel."
   },
   "reference": {
     "noteNow": "Notatka przy odniesieniu:",
@@ -236,6 +237,10 @@
     "ownerTogetherAsset_few": "{{formatted}} z nich dotyczą tego zasobu. Co razem zrobią z jego właścicielem, nie jest tu wyliczone. Zatwierdzaj je pojedynczo, aby to zobaczyć.",
     "ownerTogetherAsset_many": "{{formatted}} z nich dotyczy tego zasobu. Co razem zrobią z jego właścicielem, nie jest tu wyliczone. Zatwierdzaj je pojedynczo, aby to zobaczyć.",
     "ownerTogetherAsset_other": "{{formatted}} z nich dotyczy tego zasobu. Co razem zrobią z jego właścicielem, nie jest tu wyliczone. Zatwierdzaj je pojedynczo, aby to zobaczyć.",
+    "ownerDiffers_one": "{{formatted}} z nich ustawia właściciela innego, niż wskazuje Toadie, więc ten zasób trafi potem na listę {{page}}.",
+    "ownerDiffers_few": "{{formatted}} z nich ustawiają właściciela innego, niż wskazuje Toadie, więc te zasoby trafią potem na listę {{page}}.",
+    "ownerDiffers_many": "{{formatted}} z nich ustawia właściciela innego, niż wskazuje Toadie, więc te zasoby trafią potem na listę {{page}}.",
+    "ownerDiffers_other": "{{formatted}} z nich ustawia właściciela innego, niż wskazuje Toadie, więc te zasoby trafią potem na listę {{page}}.",
     "ownerEachAlone": "Co każda zrobiłaby sama:",
     "ownerList": "Co mogą zrobić z właścicielami"
   },

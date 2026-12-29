@@ -86,7 +86,7 @@ export default function SuggestionBulkBar({
         </Group>
       </Paper>
       {/* Not among the notes below: it leaves nothing out, it says what the decision would do. */}
-      <SuggestionOwnerChanges changing={owners.changing} together={owners.together} />
+      <SuggestionOwnerChanges {...owners} />
       {notes && (
         // What the decision would leave out or has not read: beneath the bar, and not in it, which would cover a third of a phone.
         <Stack gap="xs" role="group" aria-label={t("suggestions.bulk.notes")}>

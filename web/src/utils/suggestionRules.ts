@@ -86,13 +86,35 @@ function mayGiveAnOwnerOnceRead({ action, reference, current, status, condition 
 }
 
 /**
- * What to say about the owner when a suggested reference would change the one Toadie gives (`ownerEffect`), or may once Toadie is
- * read, with the name the words hold; null where nothing changes. An owner set by hand on the asset wins over all of it, so then
- * only that is said. Without one, the asset may still inherit an owner, which the server does not tell: the words claim nothing
- * about who it has afterwards.
+ * The owner that Toadie names for the asset, where approving an owner suggestion with the owner `ownerId` (the suggested one, or the
+ * one the person picked) would leave the asset with a question to decide; else null. Toadie's own owner answers a question instead
+ * of making one, and the one the asset has already is not written. Taking the owner away makes none either, and a suggestion of a
+ * deleted owner cannot be approved.
  */
-export function ownerEffectOf(suggestion: Suggestion): { key: ParseKeys; name: string } | null {
-  const { action, reference, current } = suggestion;
+export function toadieOwnerPassedOver(
+  { kind, action, condition, current }: Suggestion,
+  ownerId: number | undefined,
+): Suggestion["current"]["toadieOwner"] {
+  const named = current.toadieOwner;
+  if (kind !== "OWNER" || action !== "SET" || condition === "OWNER_GONE" || !named || ownerId === undefined) return null;
+  return ownerId === named.id || ownerId === current.owner?.id ? null : named;
+}
+
+/**
+ * What to say about the owner before an approval, with the name the words hold; null where there is nothing to say.
+ *
+ * Of an owner suggestion: that Toadie names another owner than `ownerId` (`toadieOwnerPassedOver`).
+ *
+ * Of a suggested reference: that it would change the owner Toadie gives (`ownerEffect`), or may once Toadie is read. An owner set by
+ * hand on the asset wins over all of it, so then only that is said. Without one, the asset may still inherit an owner, which the
+ * server does not tell: the words claim nothing about who it has afterwards.
+ */
+export function ownerEffectOf(suggestion: Suggestion, ownerId = suggestion.owner?.id): { key: ParseKeys; name: string } | null {
+  const { kind, action, reference, current } = suggestion;
+  if (kind === "OWNER") {
+    const named = toadieOwnerPassedOver(suggestion, ownerId);
+    return named && { key: "suggestions.owner.toadieDiffers", name: named.name };
+  }
   const effect = reference?.ownerEffect;
   if (!effect) return mayGiveAnOwnerOnceRead(suggestion) ? { key: "suggestions.reference.ownerOnceRead", name: "" } : null;
   if (current.owner) return { key: "suggestions.reference.ownOwnerStays", name: current.owner.name };
@@ -111,11 +133,12 @@ export function canChangeOwner({ reference, current }: Suggestion): boolean {
 export type OwnerTogether = { asset: Suggestion["asset"]; count: number };
 
 /** What approving several rows can do to owners: see `ownerRisks`. */
-export type OwnerRisks = { changing: Suggestion[]; together: OwnerTogether[] };
+export type OwnerRisks = { changing: Suggestion[]; together: OwnerTogether[]; differing: Suggestion[] };
 
 /**
  * What an approval of several can do to owners, for the rows it would send: those that each approved on its own would change one
- * (`canChangeOwner`), and the assets that two or more rows about `SAME` references are about. What the latter do together the server
+ * (`canChangeOwner`), those that write an owner other than Toadie's (`toadieOwnerPassedOver`), and the assets that two or more rows
+ * about `SAME` references are about. What the latter do together the server
  * does not work out: two removals of one team's references may change the owner though neither alone does, and two additions of two
  * teams give none though each alone gives one. An owner set by hand stays, so such an asset is in neither; one that is already so
  * writes nothing, so it does nothing together with another.
@@ -126,7 +149,11 @@ export function ownerRisks(ready: ReadonlyArray<Suggestion>): OwnerRisks {
     if (condition !== "OK" || reference?.kind !== "SAME" || current.owner) continue;
     same.set(asset.id, { asset, count: (same.get(asset.id)?.count ?? 0) + 1 });
   }
-  return { changing: ready.filter(canChangeOwner), together: [...same.values()].filter(({ count }) => count > 1) };
+  return {
+    changing: ready.filter(canChangeOwner),
+    together: [...same.values()].filter(({ count }) => count > 1),
+    differing: ready.filter((row) => row.condition === "OK" && toadieOwnerPassedOver(row, row.owner?.id) !== null),
+  };
 }
 
 /** The asset a suggestion is about, with its table in front of a column ("orders.total"): a name alone is the same in many tables. */

@@ -18,9 +18,10 @@ export type RunSummary = {
   needsLook: number;
   /** Of the ones an approval would send: how many have a long text that was shown cut and that nobody opened in full. */
   unread: number;
-  /** Of the same: those that can change who owns something, and the assets whose rows together may (`ownerRisks`). */
+  /** Of the same: those that can change who owns something, the assets whose rows together may, and those that set an owner other than Toadie's (`ownerRisks`). */
   ownerChanging: Suggestion[];
   ownerTogether: OwnerTogether[];
+  ownerDiffering: Suggestion[];
 };
 
 export function summarizeRun(rows: ReadonlyArray<Suggestion>, wasOpened: (row: Suggestion) => boolean): RunSummary {
@@ -38,5 +39,6 @@ export function summarizeRun(rows: ReadonlyArray<Suggestion>, wasOpened: (row: S
     }).length,
     ownerChanging: owners.changing,
     ownerTogether: owners.together,
+    ownerDiffering: owners.differing,
   };
 }

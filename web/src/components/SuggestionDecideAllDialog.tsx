@@ -317,7 +317,7 @@ function Review({
           {t("suggestions.all.unread", { count: summary.unread, formatted: format(summary.unread) })}
         </Alert>
       )}
-      <SuggestionOwnerChanges changing={summary.ownerChanging} together={summary.ownerTogether} />
+      <SuggestionOwnerChanges changing={summary.ownerChanging} together={summary.ownerTogether} differing={summary.ownerDiffering} />
       <Text size="xs" c="dimmed">
         {t("suggestions.all.batches", { limit: DECISION_LIMIT })}{" "}
         {t("suggestions.all.late")}

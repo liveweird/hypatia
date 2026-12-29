@@ -40,7 +40,7 @@ const data = ownerRef({ id: 4, key: "data", name: "Data platform" });
 /** An addition that would give its asset the owner `then`, unless `hand` set one. */
 function giving(id: number, name: string, then = payments, hand: Suggestion["current"]["owner"] = null) {
   const reference = suggestedReference({ identifier: name, ownerEffect: { toadieOwnerNow: null, toadieOwnerThen: then } });
-  return referenceSuggestion({ id, asset: table(id, name), reference, current: { text: null, origin: null, owner: hand, transformation: null } });
+  return referenceSuggestion({ id, asset: table(id, name), reference, current: { text: null, origin: null, owner: hand, transformation: null, toadieOwner: null } });
 }
 
 const WARNING = /can change who owns an asset and what is below it/;
@@ -49,6 +49,12 @@ const WARNING = /can change who owns an asset and what is below it/;
 function removing(id: number, database: string, name: string) {
   const asset = ref({ id: database.length, kind: "SCHEMA", name: "public", path: `${database}.public`, tableId: null });
   return referenceSuggestion({ id, action: "REMOVE", asset, reference: suggestedReference({ identifier: name, referenceId: id }) });
+}
+
+/** A suggestion to set the owner of the table `name` to Data platform, where Toadie names Payments. */
+function setting(id: number, name: string) {
+  const current = { text: null, origin: null, owner: null, transformation: null, toadieOwner: payments };
+  return suggestion({ id, kind: "OWNER", action: "SET", text: null, owner: data, asset: table(id, name), table: null, current });
 }
 
 describe("the owners that a bulk approval can change", () => {
@@ -164,6 +170,48 @@ describe("the owners that a bulk approval can change", () => {
     bar([giving(1, "orders")]);
     expect(screen.getByText("1 z nich może zmienić właściciela zasobu i tego, co poniżej.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pokaż ją" })).toBeInTheDocument();
+  });
+
+  test("says how many set an owner other than Toadie's, beside the other numbers and not added to them", async () => {
+    bar([giving(1, "orders"), setting(2, "invoices"), removing(3, "billing", "a"), removing(4, "billing", "b")]);
+    const note = screen.getByRole("note");
+    expect(note).toHaveTextContent("1 of them can change who owns an asset");
+    expect(note).toHaveTextContent("1 asset has more than one “Same as” suggestion");
+    expect(
+      screen.getByText("1 of them sets an owner other than the one Toadie names, so its asset then waits under Owners to decide."),
+    ).toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Show them" }));
+
+    const listed = screen.getAllByRole("listitem").map((item) => item.textContent);
+    expect(listed).toContain(
+      "billing.public.invoices: Set the owner. Toadie names Payments for this asset, so once this is approved the asset waits " +
+        "under Owners to decide until somebody chooses. Until then the approved owner counts.",
+    );
+    expect(listed).toHaveLength(3);
+  });
+
+  test("says it where nothing else can change an owner", () => {
+    bar([setting(1, "orders"), setting(2, "invoices")]);
+    expect(
+      screen.getByText("2 of them set an owner other than the one Toadie names, so their assets then wait under Owners to decide."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
+  });
+
+  test("speaks Polish about an owner other than Toadie's", async () => {
+    await i18n.changeLanguage("pl");
+    bar([setting(1, "orders"), setting(2, "invoices")]);
+    expect(
+      screen.getByText(
+        "2 z nich ustawiają właściciela innego, niż wskazuje Toadie, więc te zasoby trafią potem na listę Właściciele do rozstrzygnięcia.",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Pokaż je" }));
+    expect(screen.getAllByRole("listitem")[0]).toHaveTextContent(
+      "Toadie wskazuje dla tego zasobu właściciela Payments, więc po zatwierdzeniu zasób trafi na listę " +
+        "Właściciele do rozstrzygnięcia i poczeka tam, aż ktoś rozstrzygnie. Do tego czasu liczy się zatwierdzony właściciel.",
+    );
   });
 
   test("speaks Polish about two rows", async () => {

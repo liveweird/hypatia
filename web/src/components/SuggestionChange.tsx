@@ -71,13 +71,15 @@ function ClassificationChange({ classification, removing }: { classification: Cl
 /**
  * The owner a suggestion sets or takes away. While it waits, "from A to B" with the asset's own owner on the left (none is said in
  * words); once decided the asset's owner is whatever it became, so only what was suggested is shown, as the text kinds do. The
- * contact of the one it sets is below. Names and contacts are plain text, wrapped, never Markdown.
+ * contact of the one it sets is below, and then a word where Toadie names another owner. Names and contacts are plain text,
+ * wrapped, never Markdown.
  */
 function OwnerChange({ suggestion }: { suggestion: Suggestion }) {
   const { t } = useTranslation();
   const none = t("suggestions.owner.none");
   const to = suggestion.owner;
   const waiting = suggestion.status === "PENDING";
+  const toadieWords = useOwnerEffectWords(suggestion);
   return (
     <Stack gap={2}>
       {waiting ? (
@@ -94,6 +96,11 @@ function OwnerChange({ suggestion }: { suggestion: Suggestion }) {
       {to?.contact && (
         <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
           {to.contact}
+        </Text>
+      )}
+      {toadieWords && (
+        <Text size="xs" fw={500} style={{ overflowWrap: "anywhere" }}>
+          {toadieWords}
         </Text>
       )}
     </Stack>

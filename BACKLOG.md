@@ -11,8 +11,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   Toadie meanwhile, it reads "Changed since", and the agent has to suggest it again.
 - [new] **Names of Toadie read out by a limited key.** `get_asset` tells a key that sees only some databases how many use an entity, not
   who, but `toadieUsers` in `run_query` with `STARTS WITH` or `=~` gives the names letter by letter. Allow such a key whole names only.
-- [new] **A word before approving a suggested owner that differs from Toadie's.** The approval makes a new question today, and the dialog
-  does not say so.
 - [new] **At most about 20 mentions of an owner in one query.** Each keeps a copy of the map of Toadie's owners in PostgreSQL until the query
   ends: a query of the greatest length takes 170 MB with 5,000 links to Toadie and 340 MB with 20,000, and four may run at once.
 - [new] **A reference added while Toadie is away.** It takes the entity that had the name at the last reading. When that entity was renamed

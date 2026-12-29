@@ -259,6 +259,22 @@ describe("deciding all that the filters find", () => {
       expect(within(review).getByRole("button", { name: "Approve 130" })).toBeEnabled();
     });
 
+    test("warns about owners other than Toadie's, and shows which", async () => {
+      const current = { text: null, origin: null, owner: null, transformation: null, toadieOwner: ownerRef({ name: "Payments" }) };
+      const differing = { kind: "OWNER" as const, text: null, owner: ownerRef({ id: 4, name: "Data platform" }), current };
+      serve(rows(130, (id) => (id > 128 ? row(id, differing) : row(id))));
+      const user = userEvent.setup();
+      renderWithProviders(<Suggestions />, { route: "/suggestions" });
+      await user.click(await openButton());
+      const review = await dialog();
+      expect(
+        await within(review).findByText("2 of them set an owner other than the one Toadie names, so their assets then wait under Owners to decide."),
+      ).toBeInTheDocument();
+      await user.click(within(review).getByRole("button", { name: "Show them" }));
+      expect(within(review).getAllByText(/Toadie names Payments for this asset/)).toHaveLength(2);
+      expect(within(review).getByRole("button", { name: "Approve 130" })).toBeEnabled();
+    });
+
     test("warns about several on one asset that alone change nothing, and names it", async () => {
       serve(rows(130, (id) => (id > 128 ? referenceSuggestion({ id, action: "REMOVE" }) : row(id))));
       const user = userEvent.setup();

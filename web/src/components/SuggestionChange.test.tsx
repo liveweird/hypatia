@@ -18,7 +18,7 @@ afterEach(async () => {
 const LONG = `${"Its README names this service. ".repeat(14)}The end.`;
 const payments = ownerRef({ name: "Payments" });
 const data = ownerRef({ id: 4, key: "data", name: "Data platform" });
-const current = (text: string | null, owner: Suggestion["current"]["owner"] = null) => ({ text, origin: null, owner, transformation: null });
+const current = (text: string | null, owner: Suggestion["current"]["owner"] = null) => ({ text, origin: null, owner, transformation: null, toadieOwner: null });
 
 const GIVEN = /^If approved, Toadie gives this asset the owner /;
 const OWNER_WORDS = /owner/i;

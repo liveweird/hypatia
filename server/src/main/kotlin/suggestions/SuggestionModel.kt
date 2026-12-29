@@ -172,7 +172,8 @@ enum class SuggestionCondition {
  * The confirmed value of the field a suggestion would replace, as it is now: [text] and [origin] for the text and origin kinds,
  * [owner] (the asset's own, never an inherited one) for a suggestion about an owner or a reference to Toadie, for a correction or a
  * removal of a link its note ([text]) and [transformation] (both null once the link is gone), and for a removal of a reference to
- * Toadie that reference's note ([text], null once it is gone); null for the others.
+ * Toadie that reference's note ([text], null once it is gone); null for the others. [toadieOwner] is for people only
+ * (`markToadieOwners`): for a pending suggestion about an owner, the one that a team of Toadie gives the asset itself.
  */
 @Serializable
 data class SuggestionCurrent(
@@ -180,6 +181,7 @@ data class SuggestionCurrent(
     val origin: DataOrigin?,
     val owner: OwnerRef? = null,
     val transformation: LinkTransformation? = null,
+    val toadieOwner: OwnerRef? = null,
 )
 
 /**

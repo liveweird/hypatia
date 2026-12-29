@@ -53,10 +53,10 @@ describe("AssetSuggestionsCard", () => {
       action: "SET",
       text: null,
       owner: ownerRef({ name: "<i>Data platform</i>", contact: "#data" }),
-      current: { text: null, origin: null, owner: ownerRef({ id: 9, name: "Payments squad" }), transformation: null },
+      current: { text: null, origin: null, owner: ownerRef({ id: 9, name: "Payments squad" }), transformation: null, toadieOwner: null },
     });
-    const taking = suggestion({ id: 6, kind: "OWNER", action: "CLEAR", text: null, owner: null, current: { text: null, origin: null, owner: ownerRef(), transformation: null } });
-    const adding = suggestion({ id: 7, kind: "OWNER", action: "SET", text: null, owner: ownerRef({ id: 4, name: "Core" }), current: { text: null, origin: null, owner: null, transformation: null } });
+    const taking = suggestion({ id: 6, kind: "OWNER", action: "CLEAR", text: null, owner: null, current: { text: null, origin: null, owner: ownerRef(), transformation: null, toadieOwner: null } });
+    const adding = suggestion({ id: 7, kind: "OWNER", action: "SET", text: null, owner: ownerRef({ id: 4, name: "Core" }), current: { text: null, origin: null, owner: null, transformation: null, toadieOwner: null } });
     setup([suggested, taking, adding]);
     renderWithProviders(<AssetSuggestionsCard asset={subject} />);
     expect(await screen.findByText("From Payments squad to <i>Data platform</i>")).toBeInTheDocument();
@@ -64,6 +64,18 @@ describe("AssetSuggestionsCard", () => {
     expect(screen.getByText("From Payments squad to none of its own")).toBeInTheDocument();
     expect(screen.getByText("From none of its own to Core")).toBeInTheDocument();
     expect(screen.getAllByText("Set the owner").length).toBeGreaterThan(0);
+  });
+
+  test("a suggested owner other than Toadie's says that the asset would wait for a decision; Toadie's own says nothing", async () => {
+    const toadie = ownerRef({ id: 4, key: "data", name: "Data platform" });
+    const current = { text: null, origin: null, owner: null, transformation: null, toadieOwner: toadie };
+    const differing = suggestion({ id: 5, kind: "OWNER", action: "SET", text: null, owner: ownerRef({ name: "Core" }), current });
+    const agreeing = suggestion({ id: 6, kind: "OWNER", action: "SET", text: null, owner: toadie, current });
+    setup([differing, agreeing]);
+    renderWithProviders(<AssetSuggestionsCard asset={subject} />);
+    expect(await screen.findByText("From none of its own to Core")).toBeInTheDocument();
+    expect(screen.getByText(/^Toadie names Data platform for this asset, so once this is approved/)).toBeInTheDocument();
+    expect(screen.getAllByText(/^Toadie names /)).toHaveLength(1);
   });
 
   test("a correction shows its ends from either end, and only what would differ", async () => {
@@ -78,7 +90,7 @@ describe("AssetSuggestionsCard", () => {
       target,
       text: "Lower case.",
       transformation: "TRANSFORMED" as const,
-      current: { text: "Lower case.", origin: null, owner: null, transformation: "COPY" as const },
+      current: { text: "Lower case.", origin: null, owner: null, transformation: "COPY" as const, toadieOwner: null },
     };
     setup([suggestion({ id: 4, ...row })]);
     const { unmount } = renderWithProviders(<AssetSuggestionsCard asset={subject} />);

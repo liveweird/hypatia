@@ -53,16 +53,18 @@ function OwnerTogetherItem({ asset, count }: OwnerTogether) {
 
 /**
  * What an approval of several can do to who owns something (`ownerRisks`): how many of its rows can change an owner, each approved on
- * its own, and for how many assets several rows are about the owner, whose effect together is not worked out; and which they are.
- * The rows are never added up. It is a warning, not a promise, and nothing where there is nothing to say.
+ * its own, how many set an owner other than Toadie's, and for how many assets several rows are about the owner, whose effect together
+ * is not worked out; and which they are. The numbers are never added up. It is a warning, not a promise, and nothing where there is
+ * nothing to say.
  */
-export default function SuggestionOwnerChanges({ changing, together }: OwnerRisks) {
+export default function SuggestionOwnerChanges({ changing, together, differing }: OwnerRisks) {
   const { t, i18n } = useTranslation();
   const [shown, setShown] = useState(false);
   const listId = useId();
-  if (changing.length === 0 && together.length === 0) return null;
+  const alone = [...changing, ...differing];
+  if (alone.length === 0 && together.length === 0) return null;
   const format = (count: number) => count.toLocaleString(i18n.language);
-  const listed = changing.length + together.reduce((sum, { count }) => sum + count, 0);
+  const listed = alone.length + together.reduce((sum, { count }) => sum + count, 0);
   return (
     // A note, not an alert: it is read where it stands and interrupts nothing.
     <Alert color="orange" variant="light" py={6} role="note">
@@ -74,6 +76,15 @@ export default function SuggestionOwnerChanges({ changing, together }: OwnerRisk
             )}
             {together.length > 0 && (
               <Text size="sm">{t("suggestions.bulk.ownerTogether", { count: together.length, formatted: format(together.length) })}</Text>
+            )}
+            {differing.length > 0 && (
+              <Text size="sm">
+                {t("suggestions.bulk.ownerDiffers", {
+                  count: differing.length,
+                  formatted: format(differing.length),
+                  page: t("owners.questions.title"),
+                })}
+              </Text>
             )}
           </Stack>
           <Button
@@ -97,11 +108,11 @@ export default function SuggestionOwnerChanges({ changing, together }: OwnerRisk
                   ))}
                 </List>
               )}
-              {changing.length > 0 && (
+              {alone.length > 0 && (
                 <>
                   <Text size="sm">{t("suggestions.bulk.ownerEachAlone")}</Text>
                   <List size="sm" spacing={4}>
-                    {changing.map((row) => (
+                    {alone.map((row) => (
                       <OwnerChangeItem key={row.id} row={row} />
                     ))}
                   </List>

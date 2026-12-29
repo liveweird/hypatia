@@ -10,6 +10,7 @@ import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.OwnerRef
 import ch.nokillswit.catalog.Reach
+import ch.nokillswit.catalog.TOADIE_OWNED
 import ch.nokillswit.catalog.assetRefs
 import ch.nokillswit.catalog.inSoundDatabase
 import ch.nokillswit.catalog.page
@@ -302,8 +303,24 @@ private fun orderBy(sort: List<SortField>): String = sort.joinToString(", ") { f
 /** One page of the suggestions matching [filter], and how many match. */
 internal suspend fun suggestionPage(filter: SuggestionFilter, paging: PageRequest): Pair<List<SuggestionResponse>, Long> {
     val (rows, total) = listedPage(filter, paging, Reach.EVERYTHING)
-    // Both are asked here and not of every listed row: they are told to people only.
-    return markOwnerEffects(markNarrowedKeys(rows.map { it.response })) to total
+    // All are asked here and not of every listed row: they are told to people only.
+    return markToadieOwners(markOwnerEffects(markNarrowedKeys(rows.map { it.response }))) to total
+}
+
+/**
+ * [rows] with `current.toadieOwner` set on each pending one about an owner: the owner that a team of Toadie gives its asset itself,
+ * whether or not the asset has one set by hand, and never one from above it. In the caller's transaction: no statement when no row
+ * is of that sort, else one. For people only, like `markNarrowedKeys`.
+ */
+private suspend fun markToadieOwners(rows: List<SuggestionResponse>): List<SuggestionResponse> {
+    fun SuggestionResponse.isAsked() = status == SuggestionStatus.PENDING && kind == SuggestionKind.OWNER
+    val asked = rows.filter { it.isAsked() }.mapTo(HashSet()) { it.asset.id }
+    if (asked.isEmpty()) return rows
+    val given = SqlText(
+        "SELECT g.asset_id, o.id AS o_id, o.key AS o_key, o.name AS o_name, o.contact AS o_contact " +
+            "FROM ($TOADIE_OWNED) g JOIN owners o ON o.id = g.owner_id WHERE g.asset_id = ",
+    ).bindAnyId(asked).rows { it.id("asset_id") to it.ownerRef("o") }.toMap()
+    return rows.map { if (it.isAsked()) it.copy(current = it.current.copy(toadieOwner = given[it.asset.id])) else it }
 }
 
 /**

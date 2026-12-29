@@ -4109,7 +4109,8 @@ export interface components {
         /**
          * @description The confirmed value of the field a suggestion would replace, as it is now; for a removal of a link or of a reference to
          *     Toadie, what the one that would be deleted says. All are null for a classification and for a link to add, all but `owner` for a
-         *     reference to Toadie to add, and all but `owner` and `text` for a reference to Toadie to remove.
+         *     reference to Toadie to add, and all but `owner` and `text` for a reference to Toadie to remove. Beside it, for a suggestion
+         *     about an owner, `toadieOwner`.
          */
         SuggestionCurrent: {
             /** @description The description, the origin note, for a correction or a removal of a link its note, or for a removal of a reference to Toadie the note of that reference; null when there is none, or the link or the reference is gone. */
@@ -4119,6 +4120,13 @@ export interface components {
             owner: components["schemas"]["OwnerRef"] | null;
             /** @description For a correction or a removal of a link, the transformation the link has now; null when it has none or is gone. */
             transformation: components["schemas"]["LinkTransformationOrNull"];
+            /**
+             * @description For a pending suggestion about an owner, the owner that a team of Toadie gives the asset itself now (never one it
+             *     inherits). Approving another owner leaves the asset with a question to decide (`GET /api/v1/owner-questions`). Null
+             *     when Toadie gives it none, for a decided suggestion and for every other kind. It is for a person to see before
+             *     deciding and is not checked when they approve.
+             */
+            toadieOwner: components["schemas"]["OwnerRef"] | null;
         };
         /**
          * @description The reference to Toadie a suggestion adds or removes. `kind` is what was suggested and never changes. While a reference to

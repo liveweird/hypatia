@@ -38,6 +38,7 @@ describe("summarizeRun", () => {
       unread: 0,
       ownerChanging: [],
       ownerTogether: [],
+      ownerDiffering: [],
     });
   });
 
@@ -50,6 +51,13 @@ describe("summarizeRun", () => {
       suggestion({ id: 4 }),
     ];
     expect(summarizeRun(rows, () => true).ownerChanging.map((row) => row.id)).toEqual([1]);
+  });
+
+  test("names the rows an approval sends that set an owner other than Toadie's", () => {
+    const current = { text: null, origin: null, owner: null, transformation: null, toadieOwner: ownerRef({ id: 4 }) };
+    const differing = { kind: "OWNER" as const, text: null, owner: ownerRef(), current };
+    const rows = [suggestion({ id: 1, ...differing }), suggestion({ id: 2, ...differing, condition: "CHANGED_SINCE" })];
+    expect(summarizeRun(rows, () => true).ownerDiffering.map((row) => row.id)).toEqual([1]);
   });
 
   test("names the assets several of the rows an approval sends are about the owner of", () => {

@@ -328,9 +328,12 @@ function OwnerName({ id, fallback }: { id: string | null; fallback: string }) {
   );
 }
 
-/** The warning about what approving a reference would do to the owner; nothing for any other suggestion. */
-function OwnerNotice({ row }: { row: Suggestion }) {
-  const words = useOwnerEffectWords(row);
+/**
+ * The warning about the owner: what approving a reference would do to it, or that Toadie names another one than the one that is
+ * about to be set, which is the one `picked` here when it is being edited; nothing where there is nothing to say.
+ */
+function OwnerNotice({ row, editing, picked }: { row: Suggestion; editing: boolean; picked: string | null }) {
+  const words = useOwnerEffectWords(row, editing && picked !== null ? Number(picked) : undefined);
   if (!words) return null;
   return (
     <Alert color="orange" variant="light" py="xs">
@@ -665,7 +668,7 @@ export default function SuggestionApproveModal({
                 />
               </Block>
             )}
-            <OwnerNotice row={row} />
+            <OwnerNotice row={row} editing={editing} picked={owner} />
           </>
         )}
         {gone && (
