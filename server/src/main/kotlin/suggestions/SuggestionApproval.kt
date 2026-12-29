@@ -99,10 +99,15 @@ internal suspend fun readRows(ids: Collection<UInt>): List<Ready> = SqlText(
 }
 
 /**
- * What [judge] found: the condition of each row, and the entity that the names of each reference to add mean, where they mean one.
- * Both are of one statement, so what is added is what was judged, also when a reading is published in between.
+ * What [judge] found: the condition of each row, the entity that the names of each reference to add mean, where they mean one, and
+ * the stamp of each row where it was asked for (`CONDITION_STAMP`). All are of one statement, so what is added is what was judged,
+ * also when a reading is published in between, and the stamp is of the condition it stands beside.
  */
-internal class Judged(val conditions: Map<UInt, SuggestionCondition>, val entities: Map<UInt, Long>)
+internal class Judged(
+    val conditions: Map<UInt, SuggestionCondition>,
+    val entities: Map<UInt, Long>,
+    val stamps: Map<UInt, String>,
+)
 
 /**
  * The condition of [rows], read after the asset rows and the classifications they name, and the links to remove or change, are locked, in a
@@ -112,9 +117,10 @@ internal class Judged(val conditions: Map<UInt, SuggestionCondition>, val entiti
  * the person chose instead of the suggested one. Where a row is about a reference to Toadie, a reading that is being published is
  * waited for, so that names mean what a person sees in the copy; one that takes too long is not, and they mean what they did before
  * it, as for a new reference. Only when it then holds the references' table for too long is it a `409` and nothing is decided.
+ * [stamped] asks for the stamps, which only a forced approval compares.
  */
-internal suspend fun judge(rows: List<Ready>, picked: UInt? = null): Judged {
-    if (rows.isEmpty()) return Judged(emptyMap(), emptyMap())
+internal suspend fun judge(rows: List<Ready>, picked: UInt? = null, stamped: Boolean = false): Judged {
+    if (rows.isEmpty()) return Judged(emptyMap(), emptyMap(), emptyMap())
     val metadata = rows.filter { it.kind != SuggestionKind.LINK }
     lockAssetsAndClassifications(
         metadata.mapTo(HashSet()) { it.assetId },
@@ -129,14 +135,17 @@ internal suspend fun judge(rows: List<Ready>, picked: UInt? = null): Judged {
     lockLinkRows(rows.mapNotNullTo(HashSet()) { it.linkId })
     if (references.isNotEmpty()) lockToadieReferences(references.mapNotNullTo(HashSet()) { it.referenceId })
     val entities = HashMap<UInt, Long>()
+    val stamps = HashMap<UInt, String>()
+    val stamp = if (stamped) CONDITION_STAMP else "NULL"
     val conditions = SqlText(
-        "SELECT sg.id, $SUGGESTION_CONDITION AS suggestion_condition, $REFERENCE_ENTITY AS entity FROM assets a $SUGGESTION_JOINS " +
-            "WHERE sg.id = ",
+        "SELECT sg.id, cnd.said AS suggestion_condition, $REFERENCE_ENTITY AS entity, $stamp AS condition_stamp " +
+            "FROM assets a $SUGGESTION_JOINS $CONDITION_SAID WHERE sg.id = ",
     ).bindAnyId(rows.map { it.id }).rows { row ->
         row.longOrNull("entity")?.let { entities[row.id("id")] = it }
+        row.textOrNull("condition_stamp")?.let { stamps[row.id("id")] = it }
         row.id("id") to SuggestionCondition.valueOf(row.text("suggestion_condition"))
     }.toMap()
-    return Judged(conditions, entities)
+    return Judged(conditions, entities, stamps)
 }
 
 /** What folding the ready rows of one asset into its metadata left: the new metadata, and which rows went in and which did not fit. */

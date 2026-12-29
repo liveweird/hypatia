@@ -84,8 +84,15 @@ internal class ReferenceShop(
 
     suspend fun approveAll(): SuggestionDecisionResponse = approve(*list().items.map { it.id }.toUIntArray())
 
-    suspend fun approveOne(id: UInt, request: SuggestionApproveOneRequest = SuggestionApproveOneRequest()): HttpResponse =
-        admin.postJson("/api/v1/suggestions/$id/approve", request)
+    /** As `asRead`, but from this shop's own list: its application has a database of its own. */
+    suspend fun approveOne(id: UInt, request: SuggestionApproveOneRequest = SuggestionApproveOneRequest()): HttpResponse {
+        val sent = if (request.force && request.conditionStamp == null) {
+            request.copy(conditionStamp = list().items.singleOrNull { it.id == id }?.conditionStamp ?: "no-row")
+        } else {
+            request
+        }
+        return admin.postJson("/api/v1/suggestions/$id/approve", sent)
+    }
 
     /** Approves [id] over its condition, with the revision its asset has now. */
     suspend fun force(id: UInt): HttpResponse {

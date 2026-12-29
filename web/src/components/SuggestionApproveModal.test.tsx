@@ -98,7 +98,7 @@ describe("what is sent", () => {
       const dialog = await dialogOf("Approve anyway");
       await user.click(await within(dialog).findByRole("button", { name: "Approve anyway" }));
       await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-      expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true }]);
+      expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true, conditionStamp: "stamp-1" }]);
     },
   );
 
@@ -112,7 +112,64 @@ describe("what is sent", () => {
     expect((await within(dialog).findAllByText(/Somebody changed this after the agent made its suggestion/)).length).toBeGreaterThan(0);
     await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true }]);
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true, conditionStamp: "stamp-1" }]);
+  });
+
+  test("the stamp sent with force is the one of the fresh read, not the one the list had", async () => {
+    const stale = suggestion({ id: 3, condition: "CHANGED_SINCE", conditionStamp: "of-the-list" });
+    const fetchMock = serve(stale, { waiting: [{ ...stale, conditionStamp: "of-the-read" }] });
+    const { user, onClose } = open(stale, "force");
+    const dialog = await dialogOf("Approve anyway");
+    await user.click(await within(dialog).findByRole("button", { name: "Approve anyway" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true, conditionStamp: "of-the-read" }]);
+  });
+
+  test.each([
+    ["a link to add", suggestion({ id: 3, kind: "LINK", action: "ADD", text: null, linkKind: "REFERENCES", target: ref({ id: 50 }) })],
+    ["a reference", referenceSuggestion({ id: 3 })],
+  ])("of %s, the suggestion is read before the asset and what else is shown beside it", async (_, row) => {
+    let answer = () => {};
+    const listed = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const fetchMock = serve(row);
+    const served = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url.split("?")[0] === "/api/v1/suggestions") await listed;
+      return served(url, init);
+    });
+    open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    const read = () => fetchMock.mock.calls.map(([url]) => url.split("?")[0]).filter((path) => path.startsWith("/api/v1/assets/"));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.startsWith("/api/v1/suggestions?"))).toBe(true));
+    expect(read()).toEqual([]);
+    answer();
+    await within(dialog).findByText("What is there now (read just now)");
+    expect(read()).toHaveLength(2);
+  });
+
+  test("after what stands in the way changed, Look again reads it anew and sends the new stamp", async () => {
+    const row = suggestion({ id: 3, condition: "CHANGED_SINCE" });
+    const waiting = [row];
+    let refuse = true;
+    const fetchMock = serve(row, {
+      waiting,
+      approve: () => (refuse ? problem(409, "urn:hypatia:suggestion-condition-changed") : approvedOk()),
+    });
+    const { user, onClose } = open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    await within(dialog).findByText("What a person typed.");
+    waiting[0] = { ...row, conditionStamp: "stamp-2", earlierRejection: { reason: "Not this.", rejectedAt: Date.now(), rejectedByName: "Ada" }, condition: "REJECTED_BEFORE" };
+    await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
+    expect(await within(dialog).findByText(/What stands in the way of this suggestion changed after you opened this/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Approve anyway" })).toBeDisabled();
+    refuse = false;
+    await user.click(within(dialog).getByRole("button", { name: "Look again" }));
+    expect(await within(dialog).findByText(/Not this\./)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock).map((body) => body.conditionStamp)).toEqual(["stamp-1", "stamp-2"]);
   });
 
   test("an agent's value that is already so is approved as it is, without force", async () => {
@@ -136,7 +193,7 @@ describe("what is sent", () => {
     await user.type(field, "Another text.");
     await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(sentBodies(fetchMock)).toEqual([{ text: "Another text.", revision: 9, force: true }]);
+    expect(sentBodies(fetchMock)).toEqual([{ text: "Another text.", revision: 9, force: true, conditionStamp: "stamp-1" }]);
   });
 
   test("only the origin is sent when an origin is changed", async () => {
@@ -297,7 +354,7 @@ describe("what is sent", () => {
     await within(dialog).findByText("Typed by a person.");
     await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true, linkSeen: { text: "Typed by a person.", transformation: null } }]);
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true, conditionStamp: "stamp-1", linkSeen: { text: "Typed by a person.", transformation: null } }]);
   });
 
   test("a forced removal says what the dialog showed as the link it deletes", async () => {
@@ -308,7 +365,7 @@ describe("what is sent", () => {
     await within(dialog).findByText("Typed by a person.");
     await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true, linkSeen: { text: "Typed by a person.", transformation: "COPY" } }]);
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true, conditionStamp: "stamp-1", linkSeen: { text: "Typed by a person.", transformation: "COPY" } }]);
   });
 
   test.each([
@@ -321,7 +378,7 @@ describe("what is sent", () => {
     const dialog = await dialogOf("Approve anyway");
     await user.click(await within(dialog).findByRole("button", { name: "Approve anyway" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true }]);
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true, conditionStamp: "stamp-1" }]);
   });
 
   test.each([
@@ -348,7 +405,7 @@ describe("what is sent", () => {
     expect(sentBodies(fetchMock)).toHaveLength(1);
     await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(sentBodies(fetchMock).at(-1)).toEqual({ revision: 9, force: true, linkSeen: { text: "Written meanwhile.", transformation: "AGGREGATED" } });
+    expect(sentBodies(fetchMock).at(-1)).toEqual({ revision: 9, force: true, conditionStamp: "stamp-1", linkSeen: { text: "Written meanwhile.", transformation: "AGGREGATED" } });
   });
 
   test("a correction of a link beyond what the list of links returns is shown and forced from the suggestion read afresh", async () => {
@@ -363,7 +420,7 @@ describe("what is sent", () => {
     expect(within(dialog).queryByText("This cannot be approved, only rejected.")).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true, linkSeen: { text: "As it says now.", transformation: "AGGREGATED" } }]);
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true, conditionStamp: "stamp-1", linkSeen: { text: "As it says now.", transformation: "AGGREGATED" } }]);
   });
 
   test("of a correction under a removed end with nothing to read, neither an empty link nor a missing one is claimed", async () => {
@@ -496,6 +553,7 @@ describe("hidden characters", () => {
 describe("a refusal of the approval", () => {
   const CONFLICTS: ReadonlyArray<[string, string | RegExp]> = [
     ["urn:hypatia:suggestion-revision-changed", /The asset changed after you opened this/],
+    ["urn:hypatia:suggestion-condition-changed", /What stands in the way of this suggestion changed after you opened this/],
     ["urn:hypatia:suggestion-classification-gone", "The classification was deleted, so this cannot be approved."],
     ["urn:hypatia:suggestion-owner-gone", /The owner was deleted, so this cannot be approved/],
     ["urn:hypatia:suggestion-limit", "The asset would have more than 50 classifications."],
@@ -799,7 +857,7 @@ describe("a suggested reference to Toadie", () => {
     expect(within(dialog).queryByRole("textbox")).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true }]);
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true, conditionStamp: "stamp-1" }]);
   });
 
   test("an addition to an asset that has none of its own says so", async () => {

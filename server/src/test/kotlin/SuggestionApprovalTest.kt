@@ -112,7 +112,8 @@ class SuggestionApprovalTest {
 
     /** One person's approval of one suggestion over a rejection of its content: `force`, with the revision the person saw. */
     private suspend fun HttpClient.approvedOverRejection(id: UInt, assetId: UInt) {
-        val response = postJson("/api/v1/suggestions/$id/approve", SuggestionApproveOneRequest(force = true, revision = revision(assetId)))
+        val over = SuggestionApproveOneRequest(force = true, revision = revision(assetId))
+        val response = postJson("/api/v1/suggestions/$id/approve", asRead(id, over))
         assertEquals(HttpStatusCode.NoContent, response.status, response.bodyAsText())
     }
 

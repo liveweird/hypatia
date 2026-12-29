@@ -159,6 +159,12 @@ private val CHANGED = """(sg.kind IN ('DESCRIPTION', 'ORIGIN', 'ORIGIN_NOTE') AN
     OR ($CLASSIFICATION_TOUCHED) OR ($LINK_TOUCHED) OR ($LINK_REWRITTEN)
     OR (sg.kind = 'REFERENCE' AND $REFERENCE_CHANGED)"""
 
+/** The rejections `rj` of the content of `sg` that still stand (`standingRejection` in `SuggestionMemory.kt`). */
+private val REJECTIONS = "FROM suggestions rj WHERE ${standingRejection("rj", "sg")}"
+
+/** Of [REJECTIONS] the newest one. */
+private const val NEWEST_FIRST = "ORDER BY rj.decided_at DESC, rj.id DESC LIMIT 1"
+
 /**
  * A person rejected the same CONTENT as `sg` (the same fact of the same asset, action, origin, transformation and a text that looks
  * the same, whichever key suggested it), and no person approved that content, unedited, after that: what was said no to stays refused
@@ -166,10 +172,11 @@ private val CHANGED = """(sg.kind IN ('DESCRIPTION', 'ORIGIN', 'ORIGIN_NOTE') AN
  * suggestion uses too). Uses `idx_suggestions_asset (asset_id, subject)`: the texts are compared only for the rows of the same
  * asset and subject.
  */
-private val REJECTED_BEFORE = "EXISTS (SELECT 1 FROM suggestions rj WHERE ${standingRejection("rj", "sg")})"
+private val REJECTED_BEFORE = "EXISTS (SELECT 1 $REJECTIONS)"
 
 /**
- * Another pending suggestion about the same fact of the same asset that says something else (another action, text, origin or link
+ * The rivals `r` of `sg`, each way of being one as a `FROM ... WHERE` of its own: another pending suggestion about the same fact of
+ * the same asset that says something else (another action, text, origin or link
  * detail, NULL equal to NULL): of another key, since a key has one. Two keys that suggest the SAME content are not rivals, and a
  * revoked key's row counts. A link has a second kind of rival, because "add this edge" and "remove that link" have different subjects:
  * a pending suggestion to add the edge (kind, source, target) that a pending one to remove a link of that edge would take away, or
@@ -177,19 +184,28 @@ private val REJECTED_BEFORE = "EXISTS (SELECT 1 FROM suggestions rj WHERE ${stan
  * while its link is still there: once it is gone the removal is already so, and an addition of the edge is nobody's rival. A
  * correction is no part of this second kind (an addition of its edge is already so, and must not dispute it); it shares the subject of
  * a removal of its link, so the two, and two corrections that say different things, are rivals of the first kind. A reference to
- * Toadie to remove has a rival of the second kind too ([REFERENCE_HAS_RIVAL]). Its names are not compared in the first kind: the
+ * Toadie to remove has a rival of the second kind too ([REFERENCE_RIVALS]). Its names are not compared in the first kind: the
  * subject says them, without case.
  */
-private val HAS_RIVAL = """(EXISTS (SELECT 1 FROM suggestions r
+private val RIVALS = listOf(
+    """FROM suggestions r
     WHERE r.status = 'PENDING' AND r.asset_id = sg.asset_id AND r.subject = sg.subject AND r.id <> sg.id
       AND NOT (r.action = sg.action AND r.text_value IS NOT DISTINCT FROM sg.text_value AND r.origin IS NOT DISTINCT FROM sg.origin
         AND r.link_kind IS NOT DISTINCT FROM sg.link_kind AND r.target_id IS NOT DISTINCT FROM sg.target_id
-        AND r.owner_id IS NOT DISTINCT FROM sg.owner_id AND r.transformation IS NOT DISTINCT FROM sg.transformation AND r.link_id IS NOT DISTINCT FROM sg.link_id))
-    OR (sg.kind = 'LINK' AND EXISTS (SELECT 1 FROM suggestions r
-        WHERE r.status = 'PENDING' AND r.kind = 'LINK' AND r.asset_id = sg.asset_id AND r.target_id = sg.target_id
+        AND r.owner_id IS NOT DISTINCT FROM sg.owner_id AND r.transformation IS NOT DISTINCT FROM sg.transformation
+        AND r.link_id IS NOT DISTINCT FROM sg.link_id)""",
+    """FROM suggestions r
+        WHERE sg.kind = 'LINK' AND r.status = 'PENDING' AND r.kind = 'LINK' AND r.asset_id = sg.asset_id AND r.target_id = sg.target_id
           AND r.link_kind = sg.link_kind AND r.action <> sg.action AND 'CHANGE' NOT IN (sg.action, r.action)
-          AND (r.action = 'ADD' OR EXISTS (SELECT 1 FROM asset_links rl WHERE rl.id = r.link_id))))
-    OR $REFERENCE_HAS_RIVAL)"""
+          AND (r.action = 'ADD' OR EXISTS (SELECT 1 FROM asset_links rl WHERE rl.id = r.link_id))""",
+    REFERENCE_RIVALS,
+)
+
+/** `sg` has a rival ([RIVALS]). */
+private val HAS_RIVAL = RIVALS.joinToString(" OR ", "(", ")") { "EXISTS (SELECT 1 $it)" }
+
+/** The ids of the rivals of `sg` ([RIVALS]) as one JSON array, NULL where it has none. */
+private val RIVAL_IDS = RIVALS.joinToString(" UNION ALL ", "(SELECT jsonb_agg(v.id ORDER BY v.id) FROM (", ") v)") { "SELECT r.id $it" }
 
 /**
  * The link [link] is one the correction `sg` can be applied to: the link it names is there, a person's or an agent's and not a
@@ -221,6 +237,47 @@ internal val SUGGESTION_CONDITION = """CASE
     WHEN ($REJECTED_BEFORE) THEN 'REJECTED_BEFORE'
     WHEN ($HAS_RIVAL) THEN 'RIVAL'
     ELSE 'OK'
+END"""
+
+/**
+ * [SUGGESTION_CONDITION] of a pending `sg` as `cnd.said` (NULL for a decided one), appended to the joins of [SUGGESTION_JOINS], so
+ * that [CONDITION_STAMP] can ask which it is without working it out again. The OFFSET keeps the planner from doing so anyway.
+ */
+internal val CONDITION_SAID =
+    "CROSS JOIN LATERAL (SELECT CASE WHEN sg.status = 'PENDING' THEN $SUGGESTION_CONDITION END AS said OFFSET 0) cnd"
+
+/** The conditions `force` can carry a suggestion over, and `ALREADY_SO`, which an edit of the person's can turn into one of them. */
+private const val STAMPED = "'ASSET_REMOVED', 'ALREADY_SO', 'CHANGED_SINCE', 'REJECTED_BEFORE', 'RIVAL'"
+
+/**
+ * THE definition of a pending suggestion's `conditionStamp`, over the joins of [SUGGESTION_JOINS] and [CONDITION_SAID], NULL for a
+ * decided one: one hash of what could keep a plain approval from applying it. The condition's name is the first that holds, so it
+ * stays the same when a second reason joins it or when the same sort of thing happens again; the stamp does not. It is made of:
+ * whether [CHANGED] holds; the newest rejection that still stands (so whether `REJECTED_BEFORE` holds); the rivals by their ids (so
+ * whether `RIVAL` holds), not by what they say, which never changes in a row; the states of the asset and of the other end of a link;
+ * how many events the asset's history has since `sg.created_at` and the greatest of their ids (both, because a smaller id can
+ * commit later; an older event changes no condition, and is not read); and for a reference to add the entity its names mean now.
+ * Each is asked whatever [SUGGESTION_CONDITION] stops at; only where its name already says whether [CHANGED] holds, that is not
+ * asked twice. A JSON array, so that a NULL is told apart from an empty value.
+ *
+ * A suggestion that is `OK`, or that waits for something no `force` passes, has the hash of nothing ([STAMPED]): there is nothing
+ * to have seen, and the list does not pay for the history of each such row. Once one of them is a condition `force` passes, its
+ * stamp is another.
+ *
+ * The list sends it in the statement that judges the condition, and a forced approval reads it again, with the same text, in the
+ * statement that judges under the locks (`judge`), and compares. Like the condition it is computed and never stored, and it is for
+ * people only: `OwnSuggestion` has no such field.
+ */
+internal val CONDITION_STAMP = """CASE
+    WHEN cnd.said IN ($STAMPED) THEN md5(CAST(jsonb_build_array(
+        CASE WHEN cnd.said = 'CHANGED_SINCE' THEN TRUE WHEN cnd.said IN ('REJECTED_BEFORE', 'RIVAL') THEN FALSE ELSE ($CHANGED) END,
+        (SELECT rj.id $REJECTIONS $NEWEST_FIRST),
+        $RIVAL_IDS,
+        a.state, ta.state,
+        (SELECT jsonb_build_array(count(*), max(se.id)) FROM asset_events se
+            WHERE se.asset_id = sg.asset_id AND se.created_at >= sg.created_at),
+        $REFERENCE_ENTITY) AS text))
+    WHEN cnd.said IS NOT NULL THEN md5('')
 END"""
 
 private val SORT_EXPRESSIONS = mapOf(
@@ -317,18 +374,18 @@ private suspend fun listed(ids: List<UInt>): List<ListedSuggestion> {
                       WHEN 'LINK' THEN cl.note WHEN 'REFERENCE' THEN cr.note END AS current_text,
                   cl.id AS current_link_id, cl.transformation AS current_transformation,
                   CASE WHEN sg.kind = 'ORIGIN' THEN a.origin END AS current_origin,
-                  CASE WHEN sg.status = 'PENDING' THEN $SUGGESTION_CONDITION END AS suggestion_condition,
+                  cnd.said AS suggestion_condition,
+                  $CONDITION_STAMP AS condition_stamp,
                   ic.name AS client_name, ic.revoked_at IS NOT NULL AS client_revoked, du.name AS decided_by_name,
                   eb.decided_at AS earlier_at, eb.reason AS earlier_reason, eu.name AS earlier_by_name
-             FROM assets a $SUGGESTION_JOINS
+             FROM assets a $SUGGESTION_JOINS $CONDITION_SAID
              LEFT JOIN owners co ON co.id = CASE WHEN sg.kind IN ('OWNER', 'REFERENCE') THEN a.owner_id END
              LEFT JOIN asset_links cl ON sg.kind = 'LINK' AND sg.action IN ('CHANGE', 'REMOVE') AND ${correctable("cl")}
              LEFT JOIN asset_toadie_references cr ON sg.kind = 'REFERENCE' AND sg.action = 'REMOVE' AND cr.id = sg.reference_id
              JOIN integration_clients ic ON ic.id = sg.client_id
              LEFT JOIN users du ON du.id = sg.decided_by
-             LEFT JOIN LATERAL (SELECT rj.decided_at, rj.reason, rj.decided_by FROM suggestions rj
-                 WHERE sg.status = 'PENDING' AND ${standingRejection("rj", "sg")}
-                 ORDER BY rj.decided_at DESC, rj.id DESC LIMIT 1) eb ON TRUE
+             LEFT JOIN LATERAL (SELECT rj.decided_at, rj.reason, rj.decided_by $REJECTIONS
+                 AND sg.status = 'PENDING' $NEWEST_FIRST) eb ON TRUE
              LEFT JOIN users eu ON eu.id = eb.decided_by
             WHERE a.state <> 'DELETED' AND sg.id = """,
     ).bindAnyId(ends.keys).rows {
@@ -375,6 +432,7 @@ private fun Row.toResponse(
         idOrNull("current_link_id")?.let { optionalEnum<LinkTransformation>("current_transformation", StoredRow("Link", it)) },
     ),
     condition = textOrNull("suggestion_condition")?.let(SuggestionCondition::valueOf),
+    conditionStamp = textOrNull("condition_stamp"),
     assetRevision = long("asset_revision"),
     client = SuggestionClient(id("client_id"), text("client_name"), bool("client_revoked")),
     keyNarrowed = false,

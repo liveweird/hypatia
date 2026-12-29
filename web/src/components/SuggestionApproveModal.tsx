@@ -40,6 +40,7 @@ import SuggestionConditionBadge from "./SuggestionConditionBadge";
 const CONFLICTS: Record<string, ParseKeys> = {
   "urn:hypatia:suggestion-not-pending": "suggestions.approve.error.notPending",
   "urn:hypatia:suggestion-revision-changed": "suggestions.approve.error.revisionChanged",
+  "urn:hypatia:suggestion-condition-changed": "suggestions.approve.error.conditionChanged",
   "urn:hypatia:suggestion-classification-gone": "suggestions.approve.error.classificationGone",
   "urn:hypatia:suggestion-owner-gone": "suggestions.approve.error.ownerGone",
   "urn:hypatia:suggestion-link-gone": "suggestions.conditionHint.LINK_GONE",
@@ -81,19 +82,20 @@ function writesOverLink({ kind, action }: Suggestion): boolean {
 }
 
 /**
- * What the list does not know any more: the asset as it is now, the suggestion with its condition and `current` now (the server
- * reads them together, so the link of a correction or a removal shown and sent as seen is of one moment), for a link to add
- * that link, and for a reference to Toadie the references the asset has of its own. A suggestion that is not among what waits
- * is `gone`, never the stale row of the list.
+ * What the list does not know any more: the suggestion with its condition, its `conditionStamp` and `current` now (the server
+ * reads them together, so the link of a correction or a removal shown and sent as seen is of one moment), the asset as it is
+ * now, for a link to add that link, and for a reference to Toadie the references the asset has of its own. The suggestion is
+ * read FIRST, so that nothing shown beside it is older than the stamp: what changes in between is refused, not passed unseen.
+ * A suggestion that is not among what waits is `gone`, never the stale row of the list.
  */
 async function readFresh(suggestion: Suggestion): Promise<Fresh> {
-  const [detail, row, links, references] = await Promise.all([
+  const row = await findWaiting(suggestion);
+  if (!row) return { gone: true };
+  const [detail, links, references] = await Promise.all([
     getAsset(suggestion.asset.id),
-    findWaiting(suggestion),
     suggestion.kind === "LINK" && suggestion.action === "ADD" ? listAssetLinks(suggestion.asset.id) : Promise.resolve(null),
     suggestion.kind === "REFERENCE" ? listToadieReferences(suggestion.asset.id) : Promise.resolve(null),
   ]);
-  if (!row) return { gone: true };
   return {
     gone: false,
     asset: detail.asset,
@@ -348,10 +350,11 @@ function isBlocked(row: Suggestion): boolean {
 }
 
 /**
- * The body of the approval: the person's changes and the revision of the read, `force` when the condition asks for it, and with a
+ * The body of the approval: the person's changes and the revision of the read, `force` when the condition asks for it, with `force`
+ * the `conditionStamp` of the same read (the server refuses when it would pass over something that came up since), and with a
  * forced correction or removal of a link the link as the dialog showed it (`linkSeen`, from the same `current` of the same read):
- * editing a link moves no revision, so the server compares this with the link and refuses when somebody wrote on it since. It is
- * sent in no other case.
+ * editing a link moves no revision, so the server compares this with the link and refuses when somebody wrote on it since. Neither
+ * is sent in any other case.
  */
 function requestOf(
   changes: Partial<SuggestionApproveOneRequest>,
@@ -360,8 +363,9 @@ function requestOf(
   row: Suggestion,
 ): Partial<SuggestionApproveOneRequest> {
   if (!force) return { ...changes, revision };
-  if (!writesOverLink(row)) return { ...changes, revision, force };
-  return { ...changes, revision, force, linkSeen: { text: row.current.text, transformation: row.current.transformation } };
+  const forced = { ...changes, revision, force, conditionStamp: row.conditionStamp };
+  if (!writesOverLink(row)) return forced;
+  return { ...forced, linkSeen: { text: row.current.text, transformation: row.current.transformation } };
 }
 
 /** What a person changed in the agent's origin, owner or transformation: only what differs from what the agent suggested. */

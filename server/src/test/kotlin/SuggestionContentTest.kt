@@ -84,7 +84,7 @@ class SuggestionContentTest {
     }
 
     private suspend fun HttpClient.approveOne(id: UInt, request: SuggestionApproveOneRequest = SuggestionApproveOneRequest()) =
-        postJson("/api/v1/suggestions/$id/approve", request)
+        postJson("/api/v1/suggestions/$id/approve", asRead(id, request))
 
     /** Approves one suggestion over what stands in its way, with the revision of [asset] the person sees now. */
     private suspend fun HttpClient.approvedForced(id: UInt, asset: UInt, text: String? = null) {

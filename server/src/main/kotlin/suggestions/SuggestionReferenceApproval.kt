@@ -83,20 +83,21 @@ private val REFERENCE_FORCEABLE = setOf(SuggestionCondition.CHANGED_SINCE, Sugge
 private val REFERENCE_ACTIONS = setOf(SuggestionAction.ADD, SuggestionAction.REMOVE)
 
 /**
- * Approves one suggestion about a reference, whose [condition] was read under the locks, as [actingUserId]. The answers in the order of
- * `SuggestionApproveOne.kt`: `409` for what no `force` passes (the asset is gone from its database, or has 50 references already), then
- * for a `revision` that is not the asset's (a reference takes none itself), then for the conditions of [REFERENCE_FORCEABLE] without
- * `force`. One that is `ALREADY_SO` is approved and nothing is written. A forced one to add means what its names mean now, also none,
- * as when a person types them. A person changes nothing about a reference first, so none is ever edited.
+ * Approves one suggestion about a reference, whose condition was read under the locks ([judged]), as [actingUserId]. The answers in
+ * the order of `SuggestionApproveOne.kt`: `409` for what no `force` passes (the asset is gone from its database, or has 50 references
+ * already), then for a `revision` that is not the asset's (a reference takes none itself), then for the conditions of
+ * [REFERENCE_FORCEABLE] without `force` and, with it, for a `conditionStamp` that is not the suggestion's now. One that is
+ * `ALREADY_SO` is approved and nothing is written. A forced one to add means what its names mean now, also none, as when a person
+ * types them. A person changes nothing about a reference first, so none is ever edited.
  */
 internal suspend fun approveOneReference(
     row: Ready,
-    condition: SuggestionCondition,
-    entities: Map<UInt, Long>,
+    judged: Judged,
     request: SuggestionApproveOneRequest,
     actingUserId: UInt,
     events: EventLog,
 ): SingleApproval {
+    val condition = judged.conditions[row.id] ?: SuggestionCondition.ASSET_REMOVED
     if (condition == SuggestionCondition.ASSET_REMOVED) {
         throw TypedConflictException("The asset is no longer in its database", SuggestionSkipReason.ASSET_REMOVED.problemType)
     }
@@ -109,7 +110,8 @@ internal suspend fun approveOneReference(
     }
     val forced = request.force && condition in REFERENCE_FORCEABLE && row.action in REFERENCE_ACTIONS
     if (!forced) condition.skipReason()?.let { throw it.conflict() }
-    val result = if (writes) applyReferences(events, listOf(row), entities, actingUserId) else null
+    if (forced) requireSeen(request.conditionStamp, judged.stamps[row.id])
+    val result = if (writes) applyReferences(events, listOf(row), judged.entities, actingUserId) else null
     markDecided(setOf(row.id), SuggestionStatus.APPROVED, actingUserId, reason = null)
     return SingleApproval(
         assetId = row.assetId,

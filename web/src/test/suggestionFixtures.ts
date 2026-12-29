@@ -25,6 +25,7 @@ export function suggestion(overrides: Partial<Suggestion> = {}): Suggestion {
     reference: null,
     current: { text: null, origin: null, owner: null, transformation: null },
     condition: "OK",
+    conditionStamp: "stamp-1",
     assetRevision: 4,
     client: { id: 7, name: "profiler", revoked: false },
     keyNarrowed: false,

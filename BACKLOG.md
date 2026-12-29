@@ -13,9 +13,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   is or rejected.
 - [new] **Names of Toadie read out by a limited key.** `get_asset` tells a key that sees only some databases how many use an entity, not
   who, but `toadieUsers` in `run_query` with `STARTS WITH` or `=~` gives the names letter by letter. Allow such a key whole names only.
-- [new] **"Approve anyway" passes a condition that arose while the dialog was open.** A person who opened it for one reason and presses it
-  also passes another that came up meanwhile, of any kind of suggestion: a reference to Toadie or a link that somebody took off in those
-  seconds comes back. The request could say which condition was seen.
 - [new] **A word before approving a suggested owner that differs from Toadie's.** The approval makes a new question today, and the dialog
   does not say so.
 - [new] **At most about 20 mentions of an owner in one query.** Each keeps a copy of the map of Toadie's owners in PostgreSQL until the query

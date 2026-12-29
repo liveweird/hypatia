@@ -298,6 +298,7 @@ describe("deciding on suggestions", () => {
       expect(JSON.parse(String(posts()[0]![1]?.body))).toEqual({
         revision: 9,
         force: true,
+        conditionStamp: "stamp-1",
         linkSeen: { text: "Typed by a person.", transformation: null },
       });
     });
@@ -490,7 +491,7 @@ describe("deciding on suggestions", () => {
       expect(asked.some((url) => url.includes("assetId=31") && url.includes("status=PENDING"))).toBe(true);
       await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-      expect(sent(fetchMock, "POST", "/api/v1/suggestions/2/approve")).toEqual([{ revision: 9, force: true }]);
+      expect(sent(fetchMock, "POST", "/api/v1/suggestions/2/approve")).toEqual([{ revision: 9, force: true, conditionStamp: "stamp-1" }]);
     });
 
     test("a suggestion that was rejected before says who rejected it, when, and why", async () => {
@@ -542,7 +543,7 @@ describe("deciding on suggestions", () => {
       expect(await within(dialog).findByText("After.")).toBeInTheDocument();
       expect(within(dialog).queryByText(/The asset changed after you opened this/)).not.toBeInTheDocument();
       await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
-      await waitFor(() => expect(sent(fetchMock, "POST", /\/suggestions\/2\/approve$/).at(-1)).toEqual({ revision: 10, force: true }));
+      await waitFor(() => expect(sent(fetchMock, "POST", /\/suggestions\/2\/approve$/).at(-1)).toEqual({ revision: 10, force: true, conditionStamp: "stamp-1" }));
     });
 
     test("a row that can only be rejected has no way to approve it, and a link to a removed end neither", async () => {
@@ -1026,7 +1027,7 @@ describe("approving one that stopped waiting", () => {
     expect(within(dialog).getByRole("button", { name: "Approve anyway" })).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(sent(fetchMock, "POST", /\/suggestions\/8\/approve$/)).toEqual([{ text: "Same as now. More.", revision: 9, force: true }]);
+    expect(sent(fetchMock, "POST", /\/suggestions\/8\/approve$/)).toEqual([{ text: "Same as now. More.", revision: 9, force: true, conditionStamp: "stamp-1" }]);
   });
 
   test("approving a value that is already so, unedited, sends no force", async () => {

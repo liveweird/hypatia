@@ -340,6 +340,7 @@
     "error": {
       "notPending": "Somebody decided or replaced this suggestion meanwhile. Nothing was changed.",
       "revisionChanged": "The asset changed after you opened this. Nothing was changed; look again to see what is there now.",
+      "conditionChanged": "What stands in the way of this suggestion changed after you opened this. Nothing was changed; look again to see what is there now.",
       "classificationGone": "The classification was deleted, so this cannot be approved.",
       "ownerGone": "The owner was deleted, so this cannot be approved. Reject it.",
       "limit": "The asset would have more than 50 classifications.",

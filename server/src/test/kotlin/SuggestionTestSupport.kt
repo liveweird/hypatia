@@ -8,13 +8,20 @@ import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.suggestions.SuggestedFact
+import ch.nokillswit.suggestions.SuggestionApproveOneRequest
+import ch.nokillswit.suggestions.SuggestionPage
 import ch.nokillswit.suggestions.SuggestionReopenRequest
 import ch.nokillswit.suggestions.linkContentHash
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.request.get
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.ApplicationTestBuilder
 import java.util.UUID
+import kotlin.test.assertEquals
 import kotlinx.coroutines.delay
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
@@ -70,6 +77,30 @@ internal suspend fun SuggestingKey.correct(link: LinkResponse, note: String?, tr
         sql.sql(", ")
         transformation?.let { sql.bind(it.name) } ?: sql.sql("NULL")
         sql.sql(") RETURNING id").rows { it.id("id") }.single()
+    }
+
+/**
+ * The `conditionStamp` of suggestion [id] as a person reads it in the list now; null where the list does not have it (no such
+ * row, one that cannot be read, a deleted asset).
+ */
+internal suspend fun HttpClient.listedStamp(id: UInt): String? {
+    val asset = suspendTransaction(sharedDatabaseForTests()) {
+        SqlText("SELECT asset_id FROM suggestions WHERE id = ").bind(id).rows { it.id("asset_id") }.singleOrNull()
+    } ?: return null
+    val response = get("/api/v1/suggestions?assetId=$asset&pageSize=100")
+    assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+    return response.body<SuggestionPage>().items.singleOrNull { it.id == id }?.conditionStamp
+}
+
+/**
+ * [request] as a person sends it who has just read suggestion [id] in the list: a forced one without a stamp gets the row's. One
+ * the list does not have gets a stamp that is no row's, for a request that is refused before the stamp is looked at.
+ */
+internal suspend fun HttpClient.asRead(id: UInt, request: SuggestionApproveOneRequest): SuggestionApproveOneRequest =
+    if (request.force && request.conditionStamp == null) {
+        request.copy(conditionStamp = listedStamp(id) ?: "no-row")
+    } else {
+        request
     }
 
 /** The ids of the key's suggestions, oldest first, whatever their status. */

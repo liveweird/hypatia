@@ -19,6 +19,7 @@ import ch.nokillswit.suggestions.SuggestedDescription
 import ch.nokillswit.suggestions.SuggestedOrigin
 import ch.nokillswit.suggestions.SuggestedOriginNote
 import ch.nokillswit.suggestions.SuggestionApproveOneRequest
+import ch.nokillswit.suggestions.SuggestionCondition
 import ch.nokillswit.suggestions.SuggestionPage
 import ch.nokillswit.suggestions.SuggestionRejectRequest
 import io.ktor.client.HttpClient
@@ -83,7 +84,7 @@ class SuggestionApproveOneTest {
         id: UInt,
         request: SuggestionApproveOneRequest = SuggestionApproveOneRequest(),
     ): HttpResponse =
-        postJson("/api/v1/suggestions/$id/approve", request)
+        postJson("/api/v1/suggestions/$id/approve", asRead(id, request))
 
     private suspend fun HttpClient.approvedOne(id: UInt, request: SuggestionApproveOneRequest = SuggestionApproveOneRequest()) {
         val response = approveOne(id, request)
@@ -820,6 +821,141 @@ class SuggestionApproveOneTest {
                 // Only the person's own words are marked: the words of an agent that a person approved as they were are not.
                 val marked = mapOf("changed" to "description", "suggestedBy" to key.name, "suggestionEdited" to "true")
                 assertEquals(marked, shop.admin.lastEvent(edited.id).params)
+            }
+        }
+    }
+
+    @Test
+    fun `the stamp stays while nothing changes, and it comes with force and with nothing else`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { key ->
+                val column = shop.asset("customers.email")
+                key.suggest(SuggestedDescription(column.id, "Words"))
+                val id = key.ids().single()
+                shop.admin.annotateAsset(column, description = "By hand")
+                val person = reviewer().client
+
+                val stamp = assertNotNull(shop.list().items.single().conditionStamp)
+                assertEquals(stamp, shop.list().items.single().conditionStamp)
+                val forced = SuggestionApproveOneRequest(force = true, revision = shop.admin.revision(column.id), conditionStamp = stamp)
+                val wrong = listOf(forced.copy(conditionStamp = null), forced.copy(force = false))
+                for (request in wrong) {
+                    person.postJson("/api/v1/suggestions/$id/approve", request).assertRefused(HttpStatusCode.BadRequest)
+                }
+                assertEquals("PENDING", stored(id).status)
+
+                person.approvedOne(id, forced)
+                assertNull(shop.list("&status=APPROVED").items.single().conditionStamp, "a decided one has none")
+            }
+        }
+    }
+
+    @Test
+    fun `force does not pass what came up since the person looked, though the condition keeps or changes its name`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { key ->
+                withSuggestingKey { rival ->
+                    withSuggestingKey { third ->
+                        val changed = shop.asset("customers.email")
+                        val argued = shop.asset("customers.name")
+                        key.suggest(SuggestedDescription(changed.id, "Words"), SuggestedDescription(argued.id, "Words"))
+                        rival.suggest(SuggestedDescription(argued.id, "Other words"))
+                        val (changedId, arguedId) = key.ids()
+                        shop.admin.annotateAsset(changed, description = "By hand")
+                        val person = reviewer().client
+                        suspend fun seen(id: UInt, asset: AssetResponse) = SuggestionApproveOneRequest(
+                            force = true,
+                            revision = shop.admin.revision(asset.id),
+                            conditionStamp = person.listedStamp(id),
+                        )
+                        val overChange = seen(changedId, changed)
+                        val overRival = seen(arguedId, argued)
+                        suspend fun condition(id: UInt) = shop.list().items.single { it.id == id }.condition
+                        assertEquals(SuggestionCondition.CHANGED_SINCE, condition(changedId))
+                        assertEquals(SuggestionCondition.RIVAL, condition(arguedId))
+                        val events = shop.admin.eventCount(changed.id)
+
+                        // A person says no to the same words, which another key suggests for both columns.
+                        third.suggest(SuggestedDescription(changed.id, "Words"), SuggestedDescription(argued.id, "Words"))
+                        val rejected = person.postJson("/api/v1/suggestions/reject", SuggestionRejectRequest(third.ids()))
+                        assertEquals(HttpStatusCode.OK, rejected.status, rejected.bodyAsText())
+
+                        assertEquals(SuggestionCondition.CHANGED_SINCE, condition(changedId), "the name hides the rejection")
+                        assertEquals(SuggestionCondition.REJECTED_BEFORE, condition(arguedId))
+                        for ((id, request) in listOf(changedId to overChange, arguedId to overRival)) {
+                            person.approveOne(id, request).assertRefused(HttpStatusCode.Conflict, "condition-changed")
+                            assertEquals("PENDING", stored(id).status)
+                        }
+                        assertEquals("By hand", shop.admin.assetDetail(changed.id).asset.description)
+                        assertNull(shop.admin.assetDetail(argued.id).asset.description)
+                        assertEquals(events, shop.admin.eventCount(changed.id))
+
+                        // Looked at again.
+                        person.approvedOne(changedId, seen(changedId, changed))
+                        person.approvedOne(arguedId, seen(arguedId, argued))
+                        assertEquals("Words", shop.admin.assetDetail(changed.id).asset.description)
+                        assertEquals("Words", shop.admin.assetDetail(argued.id).asset.description)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `the stamp is not compared where force passes nothing by then`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { key ->
+                val restored = shop.asset("customers.email")
+                val typed = shop.asset("customers.name")
+                key.suggest(SuggestedDescription(restored.id, "Words"), SuggestedDescription(typed.id, "Words"))
+                val (restoredId, typedId) = key.ids()
+                shop.admin.annotateAsset(restored, description = "By hand")
+                val person = reviewer().client
+                val stamps = shop.list().items.associate { it.id to it.conditionStamp }
+                // One is as it was when it was suggested, the other says what was suggested.
+                shop.admin.annotateAsset(restored)
+                shop.admin.annotateAsset(typed, description = "Words")
+                assertEquals(
+                    listOf(SuggestionCondition.OK, SuggestionCondition.ALREADY_SO),
+                    shop.list().items.associate { it.id to it.condition }.let { listOf(it[restoredId], it[typedId]) },
+                )
+
+                for ((id, asset) in listOf(restoredId to restored, typedId to typed)) {
+                    val revision = shop.admin.revision(asset.id)
+                    val request = SuggestionApproveOneRequest(force = true, revision = revision, conditionStamp = stamps.getValue(id))
+                    person.approvedOne(id, request)
+                }
+                assertEquals("Words", shop.admin.assetDetail(restored.id).asset.description)
+            }
+        }
+    }
+
+    @Test
+    fun `an edit over a value that is already so passes only the history the person saw`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { key ->
+                val column = shop.asset("customers.email")
+                key.suggest(SuggestedDescription(column.id, "Words"))
+                val id = key.ids().single()
+                shop.admin.annotateAsset(column, description = "Words")
+                val person = reviewer().client
+                suspend fun seen() = SuggestionApproveOneRequest(
+                    text = "The person's words",
+                    force = true,
+                    revision = shop.admin.revision(column.id),
+                    conditionStamp = person.listedStamp(id),
+                )
+                val before = seen()
+                // Somebody changes it and changes it back.
+                shop.admin.annotateAsset(column, description = "Something else")
+                shop.admin.annotateAsset(column, description = "Words")
+
+                val stale = before.copy(revision = shop.admin.revision(column.id))
+                person.approveOne(id, stale).assertRefused(HttpStatusCode.Conflict, "condition-changed")
+                assertEquals("Words", shop.admin.assetDetail(column.id).asset.description)
+
+                person.approvedOne(id, seen())
+                assertEquals("The person's words", shop.admin.assetDetail(column.id).asset.description)
             }
         }
     }

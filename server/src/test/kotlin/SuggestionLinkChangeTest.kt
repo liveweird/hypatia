@@ -136,7 +136,7 @@ class SuggestionLinkChangeTest {
     }
 
     private suspend fun HttpClient.approveOne(id: UInt, request: SuggestionApproveOneRequest = SuggestionApproveOneRequest()) =
-        postJson("/api/v1/suggestions/$id/approve", request)
+        postJson("/api/v1/suggestions/$id/approve", asRead(id, request))
 
     /** The answer must be [status], and for a `409` of a suggestion the problem type must be `urn:hypatia:suggestion-[why]`. */
     private suspend fun HttpResponse.assertRefused(status: HttpStatusCode, why: String? = null) {

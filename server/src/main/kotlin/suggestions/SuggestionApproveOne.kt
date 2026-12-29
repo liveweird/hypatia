@@ -33,21 +33,23 @@ import io.ktor.server.plugins.BadRequestException
  *
  * What is refused, with `409` and a problem type that names why (`SuggestionSkipReason.problemType`, the bulk approval's vocabulary),
  * where the bulk approval would have skipped the row and said so: without `force` every condition but `OK` and `ALREADY_SO`; with
- * `force` (which needs the asset's revision as the person saw it) still what no `force` passes: `CLASSIFICATION_GONE`, `OWNER_GONE`, the
- * asset's
- * limit of classifications (`LIMIT`), for a link also `ASSET_REMOVED` (an end that is gone cannot be joined or told apart), the same for
- * an asset in a database that was damaged outside the app, and a suggestion that is not pending. For a reference to Toadie:
- * [REFERENCE_FORCEABLE].
+ * `force` (which needs the asset's revision and the suggestion's `conditionStamp` as the person saw them) still what no `force`
+ * passes: `CLASSIFICATION_GONE`, `OWNER_GONE`, the asset's limit of classifications (`LIMIT`), for a link also `ASSET_REMOVED` (an
+ * end that is gone cannot be joined or told apart), the same for an asset in a database that was damaged outside the app, and a
+ * suggestion that is not pending. For a reference to Toadie: [REFERENCE_FORCEABLE].
  *
- * The order of the answers, every one before the next: `400` for a request wrong on its face (`force` without `revision`, `linkSeen`
- * without `force`, a text that is blank or has a control character), `404` (no such suggestion, one replaced, one that cannot be read
- * because a name of it was damaged outside the app, one whose asset is DELETED: all alike, whatever the body), `409` not pending,
+ * The order of the answers, every one before the next: `400` for a request wrong on its face (`force` without `revision` or
+ * `conditionStamp`, `conditionStamp` or `linkSeen` without `force`, a text that is blank or has a control character), `404` (no such
+ * suggestion, one replaced, one that cannot be read because a name of it was damaged outside the app, one whose asset is DELETED:
+ * all alike, whatever the body), `409` not pending,
  * `400` for an edit that does not fit the kind (and for a `linkSeen` on what neither corrects nor removes a link, or such a
  * forced approval without it),
  * `409` for what `force` cannot pass (as far as it is known before the write; for a link also a link that is there already when the
  * person changed it: its own problem type), `409` for a `revision` that is not the asset's (for a link: its source's, read and not
  * locked) or a `linkSeen` that is not what the link says (the same type; read under the link's lock), and last `409` for the
- * conditions `force` passes.
+ * conditions `force` passes: without `force` for the condition's own reason, with it for a `conditionStamp` that is not the one read
+ * under the locks (`condition-changed`). The stamp is compared only where `force` carries the suggestion over a condition: one that
+ * is `OK` or `ALREADY_SO` by then is approved as it would be without `force`.
  *
  * A link (`approveOneLink`) is applied as the bulk approval applies it (`SuggestionLinkApproval.kt`); the one thing a person may
  * change is the transformation of a link to add or to correct. `LINK_GONE` (the link of a correction was removed) is one of what no
@@ -67,13 +69,26 @@ private class Edit(val text: String?, val origin: DataOrigin?, val transformatio
 internal fun SuggestionSkipReason.conflict() = TypedConflictException(message, problemType)
 
 /**
- * What a request says that no row is needed to judge: `400` for `force` without `revision`, for `linkSeen` without `force` or with
- * a text longer than a note can be, and for a text that is blank, has a control character or an emoji cut in two (the limit is the
- * description's here; the row's kind may make it shorter, [requireEdit]).
+ * `409` where `force` would carry the suggestion over what the person did not see: [seen], the stamp they sent, is not [now], the one
+ * read under the locks in the statement that judged the condition.
+ */
+internal fun requireSeen(seen: String?, now: String?) {
+    if (seen != now) {
+        throw TypedConflictException("Something about this suggestion changed in the meantime", CONDITION_CHANGED_PROBLEM_TYPE)
+    }
+}
+
+/**
+ * What a request says that no row is needed to judge: `400` for `force` without `revision` or `conditionStamp`, for
+ * `conditionStamp` or `linkSeen` without `force`, for a `linkSeen` with a text longer than a note can be, and for a text that is
+ * blank, has a control character or an emoji cut in two (the limit is the description's here; the row's kind may make it shorter,
+ * [requireEdit]).
  * Returns the text as it would be typed by hand.
  */
 private fun requireFace(request: SuggestionApproveOneRequest): String? {
     if (request.force && request.revision == null) throw BadRequestException("revision is required with force")
+    if (request.force && request.conditionStamp == null) throw BadRequestException("conditionStamp is required with force")
+    if (request.conditionStamp != null && !request.force) throw BadRequestException("conditionStamp is only sent with force")
     if (request.linkSeen != null && !request.force) throw BadRequestException("linkSeen is only sent with force")
     if ((request.linkSeen?.text?.length ?: 0) > MAX_NOTE_LENGTH) throw BadRequestException("linkSeen.text is longer than a note can be")
     return request.text?.let { optionalText(it, "text", MAX_DESCRIPTION_LENGTH) ?: throw BadRequestException("text must not be blank") }
@@ -196,7 +211,7 @@ private val UNEDITABLE = setOf(
     SuggestionCondition.OWNER_GONE,
 )
 
-/** The conditions `force` carries a person over: they know what is there now, by the revision they saw. */
+/** The conditions `force` carries a person over: they know what is there now, by the revision and the stamp they saw. */
 private val FORCEABLE = setOf(
     SuggestionCondition.CHANGED_SINCE,
     SuggestionCondition.REJECTED_BEFORE,
@@ -231,13 +246,13 @@ internal suspend fun approveOneSuggestion(
     val edit = requireEdit(row, request, text)
     requireLinkSeen(row, request)
     val applied = row.withEdit(edit)
-    val judged = judge(listOf(row), picked = edit.ownerId)
+    val judged = judge(listOf(row), picked = edit.ownerId, stamped = request.force)
     val raw = judged.conditions[id] ?: SuggestionCondition.ASSET_REMOVED
     // After the locks, the owner's row among them: the one the agent named is judged `OWNER_GONE`, the one the person picked is checked
     // here.
     edit.ownerId?.let { requireKnownOwner(it) }
-    if (row.kind == SuggestionKind.LINK) return approveOneLink(row, applied, raw, request, actingUserId, events)
-    if (row.kind == SuggestionKind.REFERENCE) return approveOneReference(row, raw, judged.entities, request, actingUserId, events)
+    if (row.kind == SuggestionKind.LINK) return approveOneLink(row, applied, judged, request, actingUserId, events)
+    if (row.kind == SuggestionKind.REFERENCE) return approveOneReference(row, judged, request, actingUserId, events)
     // The asset of a database that cannot be told (`DamagedRows`) is not found: `force` carries a person over a removed one, not this.
     if (raw == SuggestionCondition.ASSET_REMOVED && inDamagedDatabase(row.assetId)) throw SuggestionSkipReason.ASSET_REMOVED.conflict()
     val current = readCurrent(row.assetId)
@@ -248,6 +263,7 @@ internal suspend fun approveOneSuggestion(
     }
     val forced = request.force && condition in FORCEABLE
     condition.skipReason()?.takeUnless { forced }?.let { throw it.conflict() }
+    if (forced) requireSeen(request.conditionStamp, judged.stamps[id])
     val edited = applied != row
     val written = if (condition == SuggestionCondition.ALREADY_SO) null else write(events, listOf(applied), actingUserId, edited)
     markDecided(setOf(id), SuggestionStatus.APPROVED, actingUserId, reason = null, edited = edited)
@@ -288,7 +304,7 @@ private fun effectiveLinkCondition(
 }
 
 /**
- * Approves one link suggestion whose condition [raw] was read under the locks. The `409`s are the conditions' (the bulk
+ * Approves one link suggestion whose condition was read under the locks ([judged]). The `409`s are the conditions' (the bulk
  * approval's vocabulary), `force` passes only [LINK_FORCEABLE], and an `ALREADY_SO` row is approved with nothing written and no edit
  * recorded: the link that is there is not changed by an addition. A person who changed the transformation of a link that is there
  * already (or of a correction that is already so) is refused instead ([linkAlreadySo]): approving would drop what they asked for. So
@@ -304,11 +320,12 @@ private fun effectiveLinkCondition(
 private suspend fun approveOneLink(
     row: Ready,
     applied: Ready,
-    raw: SuggestionCondition,
+    judged: Judged,
     request: SuggestionApproveOneRequest,
     actingUserId: UInt,
     events: EventLog,
 ): SingleApproval {
+    val raw = judged.conditions[row.id] ?: SuggestionCondition.ASSET_REMOVED
     val edited = applied != row
     if (raw == SuggestionCondition.ASSET_REMOVED) {
         throw TypedConflictException("An end of the link is no longer in its database", SuggestionSkipReason.ASSET_REMOVED.problemType)
@@ -327,6 +344,7 @@ private suspend fun approveOneLink(
     }
     val forced = request.force && condition in LINK_FORCEABLE
     if (!forced) condition.skipReason()?.let { throw it.conflict() }
+    if (forced) requireSeen(request.conditionStamp, judged.stamps[row.id])
     val result = if (condition == SuggestionCondition.ALREADY_SO) null else applyLinks(events, listOf(applied), actingUserId, edited)
     // Of an addition only: a correction creates no link.
     if (edited && row.action == SuggestionAction.ADD && result != null && result.created.isEmpty()) throw linkAlreadySo()

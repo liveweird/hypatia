@@ -10,6 +10,7 @@ import ch.nokillswit.catalog.OwnerResponse
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.catalog.ToadieReferenceRequest
+import ch.nokillswit.catalog.ToadieReferenceResponse
 import ch.nokillswit.catalog.ToadieReferenceServiceKey
 import ch.nokillswit.catalog.ToadieState
 import ch.nokillswit.suggestions.SuggestedDescription
@@ -24,6 +25,8 @@ import ch.nokillswit.suggestions.SuggestionLinkSeen
 import ch.nokillswit.suggestions.SuggestionSkip
 import ch.nokillswit.suggestions.SuggestionSkipReason
 import ch.nokillswit.suggestions.ToadieOwnerEffect
+import io.ktor.client.call.body
+import io.ktor.client.request.delete
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import java.util.UUID
@@ -337,6 +340,37 @@ class SuggestionReferenceApprovalTest {
             )
             assertEquals(expected, now)
             assertEquals(SuggestionCondition.ALREADY_SO, of(two).condition, "the rival still waits, and the asset says it now")
+        }
+    }
+
+    @Test
+    fun `force does not pass a reference that was added and taken off again since the person looked`() = shop { shop ->
+        with(shop) {
+            val store = entity("store")
+            toadieSays(store)
+            val orders = asset("orders")
+            val one = key()
+            one.suggest(adding(orders.id, store))
+            suspend fun addAndTakeOff() {
+                val request = ToadieReferenceRequest(ToadieReferenceKind.SAME, store.blueprint, store.identifier, null)
+                val response = admin.postJson("/api/v1/assets/${orders.id}/toadie-references", request)
+                assertEquals(HttpStatusCode.Created, response.status, response.bodyAsText())
+                val added = response.body<ToadieReferenceResponse>()
+                assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/toadie-references/${added.id}").status)
+            }
+            addAndTakeOff()
+            val before = only()
+            addAndTakeOff()
+            assertEquals(SuggestionCondition.CHANGED_SINCE, only().condition, "the same name as before")
+
+            val stale = SuggestionApproveOneRequest(force = true, revision = before.assetRevision, conditionStamp = before.conditionStamp)
+            approveOne(before.id, stale).assertConflict("condition-changed")
+            assertEquals(emptyList(), references(orders.id))
+            assertEquals(before.id, only().id, "it still waits")
+
+            val forced = force(before.id)
+            assertEquals(HttpStatusCode.NoContent, forced.status, forced.bodyAsText())
+            assertEquals(listOf(store.identifier), references(orders.id).map { it.identifier })
         }
     }
 

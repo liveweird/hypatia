@@ -230,7 +230,8 @@ data class SuggestionClient(val id: UInt, val name: String, val revoked: Boolean
  * withdrawal and a new suggestion start again. [earlierRejection] is, for a pending suggestion, the newest rejection of its content
  * that still stands, whatever the condition says; null for a decided one and for one nobody rejected. [keyNarrowed] is true for a
  * pending suggestion whose key, not revoked, could not make it today (`markNarrowedKeys`); it is for people, and `OwnSuggestion`
- * has no such field.
+ * has no such field. [conditionStamp] is what a forced approval of this one sends back (`CONDITION_STAMP` in `SuggestionReads.kt`),
+ * null for a decided one; it is for people too, and `OwnSuggestion` has no such field.
  */
 @Serializable
 data class SuggestionResponse(
@@ -253,6 +254,7 @@ data class SuggestionResponse(
     val reference: SuggestedReference?,
     val current: SuggestionCurrent,
     val condition: SuggestionCondition?,
+    val conditionStamp: String?,
     val assetRevision: Long,
     val client: SuggestionClient,
     val keyNarrowed: Boolean,
@@ -297,8 +299,9 @@ fun factName(
 }
 
 /**
- * One of a key's OWN suggestions as that key reads it. It has no field for another key, a person or an earlier rejection: the type
- * is what an agent may be told, so that no query ever has to be trusted to leave something out. [path] is where the asset is now.
+ * One of a key's OWN suggestions as that key reads it. It has no field for another key, a person, an earlier rejection or the
+ * condition's stamp: the type is what an agent may be told, so that no query ever has to be trusted to leave something out. [path]
+ * is where the asset is now.
  * [fact] is `factName`. The value is what was suggested: [text] (a description, an origin note, a link's or a reference's note), [origin],
  * [transformation] or [owner] (the key of the owner suggested, as list_owners has it), null where the fact has none (a
  * classification, a clearing, a removal; a correction says the note and transformation the link would have, null for none). A
@@ -343,8 +346,9 @@ data class SuggestionApproveRequest(val ids: List<UInt>)
  *
  * The same words are what approving ONE suggestion refuses with, as a `409` whose problem `type` is [problemType]
  * (`urn:hypatia:suggestion-<name in lower case, with dashes>`) and whose text is [message]: a new reason is therefore added here and
- * nowhere else. For a reference to Toadie [ASSET_REMOVED] and [LIMIT] have words of its own (`approveOneReference`). The two more
- * `409`s of that route are a stale revision (`REVISION_CHANGED_PROBLEM_TYPE`) and a changed link that is there already
+ * nowhere else. For a reference to Toadie [ASSET_REMOVED] and [LIMIT] have words of its own (`approveOneReference`). The three more
+ * `409`s of that route are a stale revision (`REVISION_CHANGED_PROBLEM_TYPE`), a forced approval of one whose conditions are not
+ * what the person saw (`CONDITION_CHANGED_PROBLEM_TYPE`) and a changed link that is there already
  * (`LINK_ALREADY_SO_PROBLEM_TYPE`).
  */
 enum class SuggestionSkipReason(val message: String) {
@@ -364,6 +368,12 @@ enum class SuggestionSkipReason(val message: String) {
 
 /** The problem `type` of approving one suggestion with a `revision` that is not the asset's any more. */
 const val REVISION_CHANGED_PROBLEM_TYPE = "urn:hypatia:suggestion-revision-changed"
+
+/**
+ * The problem `type` of a forced approval of one suggestion whose `conditionStamp` is not the one it has now: something that could
+ * keep it from being approved plainly changed since the person looked.
+ */
+const val CONDITION_CHANGED_PROBLEM_TYPE = "urn:hypatia:suggestion-condition-changed"
 
 /**
  * The problem `type` of approving one link to add with a change of its transformation when the link is there already: a
@@ -411,7 +421,9 @@ data class SuggestionDecisionResponse(val decided: Int, val changed: Int, val sk
  * suggest, a person rejects that. A value equal to the agent's is no edit. [force] approves over `CHANGED_SINCE`, `REJECTED_BEFORE`,
  * `RIVAL` and, for what is neither a link nor a reference to Toadie, `ASSET_REMOVED`, and needs the asset's [revision] as the person
  * saw it; a [revision] that is sent is checked with or without it, also for a link or a reference, which do not change it. An edit
- * does not lift `REJECTED_BEFORE`: what was rejected is the agent's content, and approving over that is what [force] says. [linkSeen]
+ * does not lift `REJECTED_BEFORE`: what was rejected is the agent's content, and approving over that is what [force] says. [force]
+ * also needs [conditionStamp], the suggestion's as the person saw it, and only [force] takes it: where [force] carries the suggestion
+ * over a condition, a stamp that is not its stamp now means the person has not seen what they would pass. [linkSeen]
  * belongs to a forced correction or removal of a link, which needs it, and to nothing else.
  */
 @Serializable
@@ -423,6 +435,7 @@ data class SuggestionApproveOneRequest(
     val force: Boolean = false,
     val revision: Long? = null,
     val linkSeen: SuggestionLinkSeen? = null,
+    val conditionStamp: String? = null,
 )
 
 /**

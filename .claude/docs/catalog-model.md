@@ -470,6 +470,15 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL`. Of two contradicting rows the one that is already so is marked approved, and the other is
   judged on its own afterwards, which a bulk approval may then apply. `ALREADY_SO` also goes before `REJECTED_BEFORE`: somebody entered
   by hand what was once rejected, so approving it changes nothing and counts as the newer decision about that content.
+- **The condition's stamp** (`conditionStamp`, `CONDITION_STAMP` beside `SUGGESTION_CONDITION`): a hash that a pending row carries, made
+  in the statement that judges its condition, so that approving over the condition passes only what was seen. The condition's name is
+  the first reason that holds, so it stays when a second one joins it (an earlier rejection behind `CHANGED_SINCE`) or when the same
+  sort of thing happens again (a link added and taken off once more). The stamp covers, each by itself: whether `CHANGED_SINCE` holds,
+  the newest standing rejection, the rivals by their ids, the states of the asset and of the other end of a link, the number and the
+  greatest id of the events in the asset's history since the suggestion (both, because a smaller id can commit later), and for a
+  reference to add the entity its names mean. It is worked out only for what `force` can pass and for `ALREADY_SO`, which an edit can
+  turn into that; an `OK` row and one that no `force` passes have the hash of nothing, which is another one as soon as there is
+  something to pass, and the list does not read their history. Nothing is stored (no migration). It is for people: no key reads it.
 - The list shows where an asset is now (`asset`, `table`, `target`: a rename is followed) and where it was when suggested
   (`suggestedPath`, `suggestedTargetPath`). A suggestion whose asset is DELETED (its database left the catalog) is in no answer, for
   any status, in the count and the page alike; a link whose other end is gone has a null `target` and the remembered path says where
@@ -524,16 +533,19 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   words are the person's). An edited value the catalog already says is approved and changes nothing, whatever the condition of the
   agent's row (a rival is not picked, nothing is overwritten), for a correction of a link too; an agent's value that is already so,
   replaced by an edit, counts as `CHANGED_SINCE` (the person replaces what somebody typed; for a link it is `already-so`, below). **`revision`**, the asset's as the person saw it, is checked whenever it
-  is sent, for a link too (`409` `revision-changed`); **`force`** needs it (`400` otherwise) and carries over `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL` and
+  is sent, for a link too (`409` `revision-changed`); **`force`** needs it and the row's `conditionStamp` (`400` without either, and for a stamp without `force`) and carries over `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL` and
   `ASSET_REMOVED` (not for a link or a reference to Toadie) and nothing else: never `CLASSIFICATION_GONE` (also under a removed asset), `OWNER_GONE`, the limit of 50
-  classifications or of 50 references, the removed link of a correction (`LINK_GONE`), an end of a link that has left its database, a suggestion that is not pending, or an asset that is DELETED. Without `force` only `OK` and `ALREADY_SO` go through. **The
-  order of the answers**: `400` for a request wrong on its face (`force` without `revision`, `linkSeen` without `force`, a blank or
-  malformed `text`; no row is looked at); `404` (never existed, replaced, taken back, or its asset DELETED: all alike, whatever the body); `409` not pending; `400`
+  classifications or of 50 references, the removed link of a correction (`LINK_GONE`), an end of a link that has left its database, a suggestion that is not pending, or an asset that is DELETED. Without `force` only `OK` and `ALREADY_SO` go through. **What
+  `force` passes was seen**: where it carries the row over a condition, the stamp read under the locks must be the one sent, else `409`
+  `condition-changed` and nothing changes; a row that is `OK` or `ALREADY_SO` by then needs no comparing. The person's edit is no part
+  of the stamp, so an `ALREADY_SO` row that they edit (forced as `CHANGED_SINCE`) needs it like the rest. **The
+  order of the answers**: `400` for a request wrong on its face (`force` without `revision` or `conditionStamp`, `conditionStamp` or
+  `linkSeen` without `force`, a blank or malformed `text`; no row is looked at); `404` (never existed, replaced, taken back, or its asset DELETED: all alike, whatever the body); `409` not pending; `400`
   for an edit that does not fit the kind (and for `linkSeen` on what neither corrects nor removes a link, or a forced correction
   or removal without it); `409` for what `force` cannot pass (classification gone, owner gone, limit; for a reference also the removed asset; for a link also
   the removed link of a correction, `link-gone`, and a link that is there already when the person changed its transformation:
   problem type `already-so`, "change it directly", because approving would drop what they asked for); `409` revision
-  changed (for a link the source's, read and not locked: a link takes no revision; or `linkSeen`, below); `409` for the conditions `force` passes. Approving one of two rivals leaves the other pending, and it then reads
+  changed (for a link the source's, read and not locked: a link takes no revision; or `linkSeen`, below); `409` for the conditions `force` passes (without `force` the condition's own type, with it `condition-changed`). Approving one of two rivals leaves the other pending, and it then reads
   `CHANGED_SINCE` (the field it would replace is another now). An approval with `edited = true` is not an approval of the agent's
   content for what was rejected (below).
 - **Links** (`SuggestedLink`, `SuggestedLinkRemoval`; `SuggestionLinkWrites.kt`, `SuggestionLinkApproval.kt`). A link is added,

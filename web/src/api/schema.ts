@@ -1448,11 +1448,16 @@ export interface paths {
          *     **`revision`** is the asset's revision as the person saw it (`assetRevision` of the suggestion, `revision` of the asset). One
          *     that is sent is always checked, with or without `force`: if it is not the asset's any more the answer is `409` and nothing
          *     changes. **Without `force`** only a suggestion whose condition is `OK` is applied, and one that is `ALREADY_SO` is marked
-         *     approved and changes nothing; every other condition is `409`. **With `force`** (which needs `revision`: `400` without it) a
-         *     person approves over `CHANGED_SINCE`, `REJECTED_BEFORE` (a person said no to this content before; approving it is the
+         *     approved and changes nothing; every other condition is `409`. **With `force`** (which needs `revision` and
+         *     `conditionStamp`: `400` without either) a person approves over `CHANGED_SINCE`, `REJECTED_BEFORE` (a person said no to this content before; approving it is the
          *     newest decision), `RIVAL` (the other suggestion stays pending and is then judged on its own, usually
          *     `CHANGED_SINCE`) and, for what is neither a link nor a reference to Toadie, `ASSET_REMOVED` (the metadata of a removed asset is kept like any other), so
-         *     a person overwrites only what they have seen. **A forced correction or removal of a link** (`CHANGE`, `REMOVE`) also needs
+         *     a person overwrites only what they have seen. **`conditionStamp`** is the suggestion's `conditionStamp` as the person saw it.
+         *     A condition is the first reason that holds, so its name stays when a second one joins it or when the same sort of thing
+         *     happens again; the stamp does not. Where `force` carries the suggestion over a condition and the stamp is not the
+         *     suggestion's now (judged under the locks), the answer is `409` (`condition-changed`) and nothing changes: read the
+         *     suggestion again. It is compared only then, so one that is `OK` or `ALREADY_SO` by that time is approved as without `force`,
+         *     whatever the stamp. The person's own edit is no part of it. Without `force` a `conditionStamp` is `400`. **A forced correction or removal of a link** (`CHANGE`, `REMOVE`) also needs
          *     `linkSeen`, the note and the transformation of the link as the person saw them (`current.text` and
          *     `current.transformation` of the suggestion): an edit of a link takes no revision, so `revision` alone would let them
          *     overwrite or delete words they never saw. It is compared exactly, under the lock of the link, and a difference is the `409`
@@ -1472,14 +1477,15 @@ export interface paths {
          *     the link says already (and that was not `ALREADY_SO` as the agent made it) is approved with nothing written, without
          *     `force`, whatever its condition.
          *
-         *     **The order of the answers**, each before the next: `400` for a request wrong on its face (`force` without `revision`,
-         *     `linkSeen` without `force`, a blank or malformed `text`); `404` (no such suggestion, one that was replaced or taken back, or one about an asset that is
+         *     **The order of the answers**, each before the next: `400` for a request wrong on its face (`force` without `revision` or
+         *     `conditionStamp`, `conditionStamp` or `linkSeen` without `force`, a blank or malformed `text`); `404` (no such suggestion, one that was replaced or taken back, or one about an asset that is
          *     DELETED, all alike whatever the body); `409` not pending (decided already); `400` for an edit that does not fit the kind,
          *     for `linkSeen` on what neither corrects nor removes a link and for a forced correction or removal without it;
          *     `409` for what `force` cannot pass (classification gone, owner gone, limit; for a link also the removed link of a correction,
          *     `link-gone`, and a link that is there already when the person changed its transformation, `already-so`); `409` revision changed
          *     (the asset's `revision`, or the link's `linkSeen`); `409` for the conditions `force`
-         *     passes (for a link and for a reference to Toadie: `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL`; `ASSET_REMOVED` it cannot pass). An edit of the
+         *     passes (for a link and for a reference to Toadie: `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL`; `ASSET_REMOVED` it cannot pass):
+         *     without `force` for the condition itself, with it `condition-changed`. An edit of the
          *     person does not lift `REJECTED_BEFORE`: what was rejected is the agent's content. The problem `type` of a `409` names which, see the response.
          */
         post: operations["approveSuggestion"];
@@ -4224,6 +4230,8 @@ export interface components {
             reference: components["schemas"]["SuggestedReference"] | null;
             current: components["schemas"]["SuggestionCurrent"];
             condition: components["schemas"]["SuggestionConditionOrNull"];
+            /** @description What approving this one suggestion with `force` sends back, computed with `condition`: it is another once something changed that could keep a plain approval from applying it, also where `condition` keeps its name. Compare it for equality only. Null for a decided one. */
+            conditionStamp: string | null;
             /**
              * Format: int64
              * @description The asset's revision now: what approving this one suggestion with `force` sends back. Whether it is stale is `condition`, not this.
@@ -4327,7 +4335,7 @@ export interface components {
              */
             ownerId?: number | null;
             /**
-             * @description Approve over `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL` and, for what is neither a link nor a reference to Toadie, `ASSET_REMOVED`; needs `revision`.
+             * @description Approve over `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL` and, for what is neither a link nor a reference to Toadie, `ASSET_REMOVED`; needs `revision` and `conditionStamp`.
              * @default false
              */
             force: boolean;
@@ -4338,6 +4346,8 @@ export interface components {
             revision?: number | null;
             /** @description The link of a correction or a removal as the person saw it; required with `force` for a link's `CHANGE` and `REMOVE`, `400` without `force` and for any other suggestion: `409` (`revision-changed`) when the link says anything else. */
             linkSeen?: components["schemas"]["SuggestionLinkSeen"] | null;
+            /** @description The `conditionStamp` of the suggestion as the person saw it; required with `force`, `400` without it: `409` (`condition-changed`) when `force` carries the suggestion over a condition and it is another by now. */
+            conditionStamp?: string | null;
         };
         /** @description The note and the transformation of a link as a person saw them (`current` of the suggestion), null for none. */
         SuggestionLinkSeen: {
@@ -7362,7 +7372,8 @@ export interface operations {
              *     `urn:hypatia:suggestion-already-so` (a link that is there already, approved with another
              *     transformation: change the link directly) or
              *     `urn:hypatia:suggestion-revision-changed` (a `revision` that is not the asset's any more, or a `linkSeen` that is not
-             *     what the link says any more).
+             *     what the link says any more), or `urn:hypatia:suggestion-condition-changed` (with `force`: the `conditionStamp` is not the
+             *     suggestion's any more, because something changed that the person has not seen).
              *     Or `urn:hypatia:database-busy`: a database it is about is being imported or changed (`databases` names it), or, for a
              *     reference to Toadie, a reading of Toadie is being published (`databases` is empty).
              */

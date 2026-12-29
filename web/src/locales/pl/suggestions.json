@@ -410,6 +410,7 @@
     "error": {
       "notPending": "Ktoś w międzyczasie rozstrzygnął lub zastąpił tę propozycję. Nic nie zmieniono.",
       "revisionChanged": "Zasób zmienił się po otwarciu tego okna. Nic nie zmieniono; sprawdź jeszcze raz, co jest teraz.",
+      "conditionChanged": "Po otwarciu tego okna zmieniło się to, co stoi na drodze tej propozycji. Nic nie zmieniono; sprawdź jeszcze raz, co jest teraz.",
       "classificationGone": "Klasyfikacja została usunięta, więc nie można tego zatwierdzić.",
       "ownerGone": "Właściciel został usunięty, więc nie można tego zatwierdzić. Odrzuć propozycję.",
       "limit": "Zasób miałby więcej niż 50 klasyfikacji.",

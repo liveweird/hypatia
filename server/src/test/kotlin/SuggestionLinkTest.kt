@@ -137,7 +137,7 @@ class SuggestionLinkTest {
     }
 
     private suspend fun HttpClient.approveOne(id: UInt, request: SuggestionApproveOneRequest = SuggestionApproveOneRequest()) =
-        postJson("/api/v1/suggestions/$id/approve", request)
+        postJson("/api/v1/suggestions/$id/approve", asRead(id, request))
 
     /** The answer must be [status], and for a `409` the problem type must be `urn:hypatia:suggestion-[why]`. */
     private suspend fun HttpResponse.assertRefused(status: HttpStatusCode, why: String? = null) {
@@ -472,6 +472,40 @@ class SuggestionLinkTest {
                 assertEquals(emptyList(), shop.admin.linksOf(noted.source.id))
                 val addingForced = forced.copy(revision = shop.admin.revision(source))
                 assertEquals(HttpStatusCode.NoContent, person.client.approveOne(addition, addingForced).status)
+                assertEquals(listOf(source), shop.admin.linksOf(source).map { it.source.id })
+            }
+        }
+    }
+
+    @Test
+    fun `force does not pass a link that was added and taken off again since the person looked`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { key ->
+                val source = shop.id("orders.id")
+                val target = shop.id("customers.id")
+                settle()
+                key.suggest(link(LinkKind.REFERENCES, source, target))
+                val id = key.ids().single()
+                val person = reviewer().client
+                suspend fun addAndTakeOff() {
+                    val entered = shop.admin.addLink(LinkKind.REFERENCES, source, target)
+                    assertEquals(HttpStatusCode.NoContent, shop.admin.delete("/api/v1/links/${entered.id}").status)
+                }
+                suspend fun seen() = SuggestionApproveOneRequest(
+                    force = true,
+                    revision = shop.admin.revision(source),
+                    conditionStamp = person.listedStamp(id),
+                )
+                addAndTakeOff()
+                val before = seen()
+                addAndTakeOff()
+                assertEquals(SuggestionCondition.CHANGED_SINCE, shop.list().items.single().condition, "the same name as before")
+
+                person.approveOne(id, before).assertRefused(HttpStatusCode.Conflict, "condition-changed")
+                assertEquals("PENDING", status(id))
+                assertEquals(emptyList(), shop.admin.linksOf(source))
+
+                assertEquals(HttpStatusCode.NoContent, person.approveOne(id, seen()).status)
                 assertEquals(listOf(source), shop.admin.linksOf(source).map { it.source.id })
             }
         }

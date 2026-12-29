@@ -82,13 +82,14 @@ internal val REFERENCE_CHANGED = """CASE sg.action
     END"""
 
 /**
- * SQL: another pending suggestion would add the reference that `sg` would remove, whatever key made it. The reverse needs no asking:
- * while the reference is there, the suggestion to add it is already so.
+ * SQL: the rivals `r` of a suggestion `sg` to remove a reference, as a `FROM ... WHERE`: every pending one that would add that very
+ * reference, whatever key made it. The reverse needs no asking: while the reference is there, the suggestion to add it is already so.
  */
-internal val REFERENCE_HAS_RIVAL = """(sg.kind = 'REFERENCE' AND sg.action = 'REMOVE' AND EXISTS (SELECT 1 FROM suggestions r
+internal val REFERENCE_RIVALS = """FROM suggestions r
         CROSS JOIN LATERAL ${asReference("r")}
-        WHERE r.status = 'PENDING' AND r.kind = 'REFERENCE' AND r.action = 'ADD' AND r.asset_id = sg.asset_id
-          AND ${sameReferenceAmong("x.id = sg.reference_id")}))"""
+        WHERE sg.kind = 'REFERENCE' AND sg.action = 'REMOVE'
+          AND r.status = 'PENDING' AND r.kind = 'REFERENCE' AND r.action = 'ADD' AND r.asset_id = sg.asset_id
+          AND ${sameReferenceAmong("x.id = sg.reference_id")}"""
 
 /** What [SuggestedReference] says of the suggestions of a page that are about a reference, by the suggestion's id, in one statement. */
 internal suspend fun suggestedReferences(ids: Collection<UInt>): Map<UInt, SuggestedReference> {

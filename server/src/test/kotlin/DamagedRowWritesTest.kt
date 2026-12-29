@@ -101,7 +101,8 @@ class DamagedRowWritesTest {
                 val one = client.postJson("/api/v1/suggestions/$inBad/approve", SuggestionApproveOneRequest())
                 assertEquals(HttpStatusCode.Conflict, one.status, one.bodyAsText())
                 // `force` carries a person over an asset that was removed, not over one whose database cannot be told.
-                val over = SuggestionApproveOneRequest(force = true, revision = badBefore.revision)
+                // The list leaves the row out, so there is no stamp to read: the refusal comes before one is looked at.
+                val over = SuggestionApproveOneRequest(force = true, revision = badBefore.revision, conditionStamp = "unread")
                 val forced = client.postJson("/api/v1/suggestions/$inBad/approve", over)
                 assertEquals(HttpStatusCode.Conflict, forced.status, forced.bodyAsText())
                 assertTrue("suggestion-asset-removed" in forced.bodyAsText(), forced.bodyAsText())

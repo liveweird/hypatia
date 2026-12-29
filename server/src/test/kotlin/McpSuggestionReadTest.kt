@@ -32,6 +32,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonObject
@@ -346,7 +347,12 @@ class McpSuggestionReadTest {
 
                 agent.annotate(annotation(email.path, "origin" to "API_IMPORT"))
                 val different = seen()
-                assertEquals(SuggestionCondition.RIVAL, admin.suggestionsOf(agent.clientId).single().condition, "the person's list")
+                val person = admin.suggestionsOf(agent.clientId).single()
+                assertEquals(SuggestionCondition.RIVAL, person.condition, "the person's list")
+                // The stamp of the condition is for people: it would tell the key that something else waits.
+                val stamp = assertNotNull(person.conditionStamp)
+                val told = listOf(agent.listed().items.toString(), agent.asset(email.path).data.toString())
+                assertTrue(told.none { stamp in it || "conditionStamp" in it }, told.toString())
                 agent.annotate(annotation(email.path, "origin" to "MANUAL_INPUT"))
                 val same = seen()
                 assertEquals(SuggestionCondition.OK, admin.suggestionsOf(agent.clientId).single().condition, "the person's list")
