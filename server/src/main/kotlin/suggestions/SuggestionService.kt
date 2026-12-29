@@ -121,6 +121,7 @@ private fun ListedSuggestion.toOwn(): OwnSuggestion {
             subject,
             classificationKey = { id -> row.classification?.takeIf { it.id == id }?.key },
             pathOf = { id -> row.target?.takeIf { it.id == id }?.path ?: row.suggestedTargetPath },
+            reference = row.reference?.let { ReferenceNames(it.kind, it.blueprint, it.identifier) },
         ),
         action = row.action,
         text = row.text,

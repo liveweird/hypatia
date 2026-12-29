@@ -321,7 +321,7 @@ say nothing of a question or a Keep.
 
 An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets` (descriptions, origins, classifications and owners), `add_links`, `update_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both, with less for a `write` key (below, and `integration-api.md` "Suggesting and applying"). A suggestion
 (`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, an owner (of a database, schema or table), one
-classification added or removed, or one link added, removed or corrected (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
+classification added or removed, one reference to Toadie added or removed (of a database, schema or table), or one link added, removed or corrected (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
 filters, effective classifications, the query language, the graph, the lineage read, the paths read, the overview, duplicate candidates), so an unconfirmed fact never
 looks confirmed. There are TWO exceptions, both for people and neither for a key: the lists of tables and columns can be told
 which rows have something waiting, and how many, and are never told what (below, "Waiting suggestions in the lists"); and the graph can draw, behind a switch, the lines that waiting link suggestions make between the nodes on screen (below, "Suggested links on the graph"), told where they run, of what kind, add or remove, and how many, never what. `SuggestionSeparationTest` keeps the table out of all other code (part 1, source patterns) and asks every surface that shows the
@@ -388,7 +388,7 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   reason they have not read, so it is not taken back. The answers, each before the next: `400` for a body without a `decidedAt`; `403`
   for a service account, before anything is read; `404` (no such suggestion, or its asset is DELETED); `409`
   `suggestion-not-rejected`; `409` `suggestion-decided-again` (the rejection is not the one that was seen; the answer says neither who
-  nor why); `409` `suggestion-end-gone` (the other end of a link has left the catalog); `409` `suggestion-fact-waiting` (the same key
+  nor why); `409` `suggestion-end-gone` (the other end of a link has left the catalog, or the reference to Toadie to remove is gone); `409` `suggestion-fact-waiting` (the same key
   has another suggestion waiting about the same fact: decide that one first). Its condition is then judged like any waiting row's: `CHANGED_SINCE` when the catalog changed since it was made, `ASSET_REMOVED`, `ALREADY_SO`,
   `CLASSIFICATION_GONE`, `OWNER_GONE` and `LINK_GONE` for what left (none of these stops the reopening; such a row can be rejected again), and
   `REJECTED_BEFORE` while another rejection of the same content stands. The mail goes by the first date, which a reopen keeps,
@@ -398,6 +398,28 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   a waiting row would read `ALREADY_SO`, and flipping it would bring back older rejections that the approval outweighs. An OBSOLETE one
   never is.
 - **Owner** (`SuggestedOwner`, kind `OWNER`, actions `SET` and `CLEAR`, subject `owner`: one fact per asset; V23 adds `suggestions.owner_id`, a foreign key `ON DELETE RESTRICT` that only an OWNER SET row has, `ck_suggestions_owner_sets_one` and `ck_suggestions_owner_only_for_owner`). Only a database, schema or table has one (`requireOwnable`), and the owner must exist and not be deleted when it is suggested. Its base is the md5 of the asset's OWN `owner_id` as text (`md5('')` says it had none; no base is `CHANGED_SINCE`, failing closed), so an owner whose key was renamed is still the same one. The asset's own owner judges `ALREADY_SO` (a CLEAR is already so when it has none of its own, whatever it inherits), `CHANGED_SINCE` (the identity differs from the base) and `RIVAL` (another owner or the clearing); what was rejected is the same asset, action and owner. `OWNER_GONE` (the suggested owner is deleted) comes right after `CLASSIFICATION_GONE`: it cannot be approved, not with `force` and not with an edit to another owner (`409` `owner-gone`; reject it). An approval locks the suggested owners `FOR SHARE` after the classifications and the owner delete locks the owner `FOR UPDATE`, so a delete that races an approval either comes first (the row is `OWNER_GONE`) or finds the owner in use. **Approving one** takes `ownerId` as the edit of an OWNER SET row (another owner; `400` for an unknown or deleted one, or on another kind); the history line is the ordinary `owner.from`/`owner.to` with `suggestedBy` and, for an edit, `suggestionEdited`. An agent reads its own as the owner's key (`OwnSuggestion.owner`; `factName` is `owner`), and the list shows `owner` (the suggested one) and `current.owner` (the asset's own). Nothing that reads confirmed metadata reads it: `SuggestionSeparationTest` pins it for the lists, the detail, the query language, the overview, the graph and the tools.
+- **Reference to Toadie** (`SuggestedReferenceAddition`, `SuggestedReferenceRemoval`, kind `REFERENCE`, actions `ADD` and `REMOVE`; `SuggestionReferenceWrites.kt`
+  and `SuggestionReferenceReads.kt`; V32 adds `suggestions.toadie_kind`, `toadie_blueprint`, `toadie_identifier` and `reference_id`, which only such a row has,
+  the last one only a REMOVE). So far only `SuggestionService.suggest` takes one: no tool of a key makes it, and approving one that is `OK` is not written yet.
+  - **It is words, bound to no entity.** The row keeps the names as they were given (a REMOVE those the reference went by when it was suggested), and what they
+    mean is asked of the copy whenever the row is read (`toadieEntityNow`, `toadie/ToadieReferenceIds.kt`: none while the server does not read Toadie or a
+    reading is held back). No reading of Toadie touches a waiting row. The subject is `ref:<KIND>:<md5 of the two names without case>` or `unref:<reference id>`.
+  - **Adding one** is judged as one an agent adds at once: a column, an asset that is not ACTIVE, bad names or a hidden character in the note are a `400`, and so is
+    an entity that the copy does not have while it can be asked, unless the asset says that reference already. While the copy cannot be asked the names are taken as
+    they are. A **removal** names a reference of the asset by its id: `404` for one that is not there.
+  - **`base_hash`** of an ADD is the md5 of the id of the entity its names meant (`md5('')` for none; a reworded repeat keeps it, unless it was none: then it takes the one the names mean by now); a REMOVE has none, since the id of a reference is never used again.
+  - `ALREADY_SO`: the asset has the same reference of its own (`SAME_REFERENCE_SQL`, the rule of the references themselves, so by the entity and whatever the note),
+    or the one to remove is gone. `CHANGED_SINCE`, for an ADD only: its names meant an entity and mean another or none now, which is also so while the copy cannot be
+    asked (an ADD without a base fails closed), or they mean none while the copy can be asked (one suggested while it could not be), or a reference of that kind and those names was removed from the asset since (`REFERENCE_REMOVED` in its history); names that
+    meant none may have come to mean one, as a reading does for every reference. `RIVAL`: another
+    key's waiting row for the same names with another note, and for a REMOVE also a waiting ADD of the same reference, whichever key made it.
+  - What was rejected is the asset, the kind and the names (a REMOVE: the reference), **whatever the note**, as for a link to add.
+  - The list shows `reference` (read for the whole page in one statement, `suggestedReferences`): the names of the row, and the title and state of NOW. Of a reference to
+    remove that is still there it says what the asset's own list says, `GONE` included; otherwise what the names mean: `CURRENT`, `UNKNOWN` (never `GONE`), or `NOT_READ`
+    while the copy cannot be asked. `current.owner` is the asset's own owner, because a `SAME` reference can bring one from Toadie. An agent reads the
+    fact as `reference:<KIND>:<blueprint>/<identifier>` or `unreference:<reference id>`.
+  - Nothing that reads confirmed metadata reads it: no owner from Toadie, no question which owner counts, no reference on an asset's or an entity's page, no query result
+    (`SuggestionSeparationTest`; `SuggestionReferenceTest` has the rest).
 - A text suggestion remembers the md5 of the text it would replace (`base_hash`), so a later hand edit can be told from a stale
   suggestion. A classification suggestion carries no base: it is judged against the present AND against the asset's history (see `CHANGED_SINCE` below).
 - What the table itself guarantees about who decides: an APPROVED or REJECTED row names its decider (`ck_suggestions_decider_present`),
@@ -410,7 +432,7 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   (`optionalAgentText`, `requireNoInvisibleCharacters` in `infra/validation/Text.kt`, judged before trimming): the bidi controls (U+202A-202E,
   U+2066-2069, U+200E, U+200F, U+061C), the zero-width and invisible characters (U+200B, U+2060-2064, U+FEFF, U+180E, U+00AD), U+2028 and U+2029,
   the tag block (U+E0000-E007F) and U+FFF9-FFFB are a `400` that names the field and the code point and never the text; U+200C and U+200D
-  stay allowed (Persian, emoji). This is for the description, the origin note and the note of a link of `suggest()`, for the same fields of a
+  stay allowed (Persian, emoji). This is for the description, the origin note and the note of a link or of a reference to Toadie of `suggest()`, for the same fields of a
   `trusted` key's direct write (the same agent), and for the REASON of a rejection (an agent reads it). What a person types, and the
   text of a reviewer's edit when approving, keep the rule above: people paste from other programs. A blank one proposes to clear the field, and one with half of a character
   (an emoji cut in two) is a `400` that names the field, for hand-typed text too, because the database would store a `?`. The text of a suggestion is never
@@ -423,13 +445,13 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   and the rejection check read rows nobody locked, so they are advisory. The first that holds wins: `ASSET_REMOVED` (the asset, or for a link either end, also
   of a removal, is not ACTIVE), `CLASSIFICATION_GONE` (soft-deleted), `OWNER_GONE` (the suggested owner is soft-deleted), `LINK_GONE` (the link a correction names was deleted, or the correction does not fit it: "Links" below), `ALREADY_SO` (the catalog already says it, which also settles a text that was
   edited to the suggested one meanwhile; a classification ADD or REMOVE is judged by the asset's OWN marks, never by inherited
-  ones; the LINK branches are in "Links" below), `CHANGED_SINCE` (a text or origin whose md5 is no longer `base_hash`; **fails closed**: a text or origin suggestion with no
+  ones; the LINK branches are in "Links" below, the REFERENCE ones in "Reference to Toadie" above), `CHANGED_SINCE` (a text or origin whose md5 is no longer `base_hash`; **fails closed**: a text or origin suggestion with no
   `base_hash` counts as changed. A classification row is changed when the asset has a `METADATA_CHANGED` event at or after the
   suggestion whose `classifications.added` or `.removed` names THIS classification's key, so a removal that somebody undid is not
   carried out in bulk, and a change of another classification does not count; an event that names `classifications` but lists neither,
   because the lists are withheld when long, counts as touching it. This reads the event encoding (`EventChanges.kt`), and
   `SuggestionApprovalTest` pins it through the real edit path. A classification that was renamed since is not recognised in older
-  events; a link row has its own, "Links" below), `REJECTED_BEFORE` (a person rejected this content, whichever key suggested it, and no
+  events; a link row and a reference to Toadie have their own, "Links" below and "Reference to Toadie" above), `REJECTED_BEFORE` (a person rejected this content, whichever key suggested it, and no
   unedited approval of it came after: "What was rejected stays refused" below), `RIVAL` (another PENDING row with the same asset and
   `subject` that says something else: another action, text, origin or link detail; two keys that say the SAME are no rivals; only another key's row can be one, since a key has one per fact, and a revoked
   key's row still is), `OK`. A decided row has none. They are judged in the order `ALREADY_SO`,

@@ -130,7 +130,7 @@ private fun AssetMetadata.with(row: Ready): AssetMetadata = when (row.kind) {
     SuggestionKind.ORIGIN -> copy(origin = row.origin)
     SuggestionKind.ORIGIN_NOTE -> copy(originNote = row.text)
     SuggestionKind.OWNER -> copy(ownerId = row.ownerId)
-    SuggestionKind.CLASSIFICATION, SuggestionKind.LINK -> error("${row.kind} is not a text or an origin")
+    SuggestionKind.CLASSIFICATION, SuggestionKind.LINK, SuggestionKind.REFERENCE -> error("${row.kind} is not a text or an origin")
 }
 
 /** What was written: the assets that really changed, the rows that went in and the ones that did not fit. */

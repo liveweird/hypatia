@@ -9,11 +9,13 @@ import ch.nokillswit.catalog.OwnerList
 import ch.nokillswit.catalog.OwnerRequest
 import ch.nokillswit.catalog.OwnerResponse
 import ch.nokillswit.catalog.DataOrigin
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.catalog.ToadieReferenceRequest
 import ch.nokillswit.infra.db.DamagedRows
 import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.integration.IntegrationScope
+import ch.nokillswit.suggestions.SuggestedReferenceAddition
 import ch.nokillswit.suggestions.SuggestionApproveOneRequest
 import ch.nokillswit.suggestions.SuggestionApproveRequest
 import ch.nokillswit.suggestions.SuggestionDecisionResponse
@@ -119,7 +121,7 @@ class DamagedRowWritesTest {
     }
 
     @Test
-    fun `a suggestion with any of its five names damaged is in no list and no total, whichever the name`() = testApplication {
+    fun `a suggestion with any of its six names damaged is in no list and no total, whichever the name`() = testApplication {
         enabled()
         val s = shops()
         val client = s.client
@@ -153,19 +155,24 @@ class DamagedRowWritesTest {
                     ),
                 )
                 assertFalse(linked.isError, linked.message)
+                val toToadie = ToadieReferenceRequest(ToadieReferenceKind.USED_BY, "blueprint", "identifier")
+                val adding = listOf(SuggestedReferenceAddition(client.orders(s).id, toToadie))
+                assertEquals(1, TestSuggestions.service.suggest(agent.clientId, agent.serviceUserId, adding, Reach.EVERYTHING).suggested)
                 val path = "/api/v1/suggestions?clientId=${agent.clientId}&status=PENDING&sort=id&pageSize=100"
                 val all = client.ok(path).body<SuggestionPage>()
-                assertEquals(4, all.items.size)
+                assertEquals(5, all.items.size)
                 val classification = all.items.single { it.kind == SuggestionKind.CLASSIFICATION }.id
                 val origin = all.items.single { it.kind == SuggestionKind.ORIGIN }.id
                 val link = all.items.single { it.kind == SuggestionKind.LINK }.id
                 val description = all.items.single { it.kind == SuggestionKind.DESCRIPTION }.id
+                val reference = all.items.single { it.kind == SuggestionKind.REFERENCE }.id
                 val damaged = listOf(
                     "action" to classification,
                     "origin" to origin,
                     "link_kind" to link,
                     "transformation" to link,
                     "kind" to description,
+                    "toadie_kind" to reference,
                 )
                 for ((column, id) in damaged) {
                     val kept = stored("suggestions", column, id)

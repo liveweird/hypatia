@@ -171,7 +171,7 @@ private fun Current.says(row: Ready): Boolean = when (row.kind) {
     SuggestionKind.ORIGIN_NOTE -> metadata.originNote == row.text
     SuggestionKind.ORIGIN -> metadata.origin == row.origin
     SuggestionKind.OWNER -> metadata.ownerId == row.ownerId
-    SuggestionKind.CLASSIFICATION, SuggestionKind.LINK -> false
+    SuggestionKind.CLASSIFICATION, SuggestionKind.LINK, SuggestionKind.REFERENCE -> false
 }
 
 /**

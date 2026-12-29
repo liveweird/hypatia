@@ -54,6 +54,27 @@ describe("Suggestions page", () => {
     localStorage.clear();
   });
 
+  test("says in one line which reference to Toadie would be added or removed, by the names that were suggested", async () => {
+    const reference = {
+      kind: "USED_BY" as const,
+      blueprint: "service",
+      identifier: "check_out",
+      referenceId: null,
+      title: null,
+      toadieState: "NOT_READ" as const,
+      goneSince: null,
+    };
+    const shared = { kind: "REFERENCE" as const, asset: orders, table: null, text: null };
+    setup([
+      suggestion({ ...shared, id: 4, action: "ADD", reference }),
+      suggestion({ ...shared, id: 5, action: "REMOVE", reference: { ...reference, kind: "SAME", referenceId: 9 } }),
+    ]);
+    renderWithProviders(<Suggestions />, { route: "/suggestions" });
+
+    expect(await screen.findByText("Add a Toadie reference: used by service / check_out")).toBeInTheDocument();
+    expect(screen.getByText("Remove the Toadie reference: the same as service / check_out")).toBeInTheDocument();
+  });
+
   test("asks for what waits, ordered by place, and says where suggestions come from in the words of the scopes", async () => {
     const fetchMock = setup();
     renderWithProviders(<Suggestions />, { route: "/suggestions" });

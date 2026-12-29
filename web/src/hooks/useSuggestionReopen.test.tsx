@@ -78,7 +78,7 @@ describe("useSuggestionReopen", () => {
       "Somebody has reopened this suggestion and rejected it again meanwhile. Close this and look at the newer rejection first.",
     );
     expect(say(409, "urn:hypatia:suggestion-end-gone")).toBe(
-      "The other end of this link is no longer in the catalog, so the suggestion cannot wait again.",
+      "What this suggestion refers to is no longer in the catalog, so it cannot wait again.",
     );
     expect(say(409, "urn:hypatia:suggestion-fact-waiting")).toBe(
       "The same key has another suggestion waiting about the same thing. Decide that one first.",

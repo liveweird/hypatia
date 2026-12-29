@@ -40,6 +40,7 @@ export const SUGGESTION_KINDS: ReadonlyArray<SuggestionKind> = [
   "CLASSIFICATION",
   "LINK",
   "OWNER",
+  "REFERENCE",
 ];
 export const SUGGESTION_CONDITIONS: ReadonlyArray<SuggestionCondition> = [
   "OK",

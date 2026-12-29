@@ -53,6 +53,10 @@ internal fun toadieEntityMeant(blueprint: String, identifier: String): String =
     "(SELECT e.id FROM (SELECT $blueprint AS blueprint, $identifier AS identifier) w " +
         "${namesake(SqlText("NOT EXISTS (SELECT 1 FROM toadie_status WHERE id = 1 AND held_back IS NOT NULL)"))})"
 
+/** [toadieEntityMeant], and NULL also while Toadie is not read, when the copy is only what is left of its last reading. */
+internal fun toadieEntityNow(blueprint: String, identifier: String): String =
+    "CASE WHEN $TOADIE_IS_READ THEN ${toadieEntityMeant(blueprint, identifier)} END"
+
 /**
  * Shares the status row, so that no publish writes before the caller's transaction commits. Where that cannot be had in time, because
  * a publish is running, the caller goes on without it and sees the copy from before.

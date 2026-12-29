@@ -11,6 +11,7 @@ import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.MAX_DESCRIPTION_LENGTH
 import ch.nokillswit.catalog.MAX_NOTE_LENGTH
 import ch.nokillswit.catalog.Reach
+import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.catalog.AssetRef
 import ch.nokillswit.catalog.assetRefs
 import ch.nokillswit.catalog.normalized
@@ -47,9 +48,12 @@ private const val SUBJECT_ORIGIN = "origin"
 private const val SUBJECT_ORIGIN_NOTE = "originNote"
 private const val SUBJECT_OWNER = "owner"
 
+/** The base of a reference whose names meant no entity: md5 of the empty text (`entityHash`). */
+private const val NO_ENTITY_HASH = "d41d8cd98f00b204e9800998ecf8427e"
+
 /**
  * A fact after validation, in the shape it is stored; [subject] says which fact it is, so one key has one pending row per subject.
- * A link is about its source ([assetId]) and carries [link].
+ * A link is about its source ([assetId]) and carries [link]; a reference to Toadie carries [reference].
  */
 internal class Proposal(
     val assetId: UInt,
@@ -61,8 +65,12 @@ internal class Proposal(
     val classificationId: UInt? = null,
     val ownerId: UInt? = null,
     val link: ProposedLink? = null,
-    /** For a link to remove or correct: the hash of what it said when read ([linkContents]); a text's or an owner's is its asset's. */
-    val linkBase: String? = null,
+    val reference: ProposedReference? = null,
+    /**
+     * What the row remembers of the reading the proposal was made of: for a link to remove or correct the hash of what it said
+     * ([linkContents]), for a reference to add that of the entity its names mean. A text's or an owner's is its asset's.
+     */
+    val readBase: String? = null,
 ) {
     val fact get() = assetId to subject
     val linkKind get() = link?.kind
@@ -84,6 +92,12 @@ internal class ProposedLink(
     val linkId: UInt? = null,
     val saidByCatalog: Boolean = false,
 )
+
+/**
+ * What a reference to add or to remove says: its [names], the [referenceId] of one to remove, and whether the asset says the same
+ * already ([saidByCatalog], of one to add).
+ */
+internal class ProposedReference(val names: ReferenceNames, val referenceId: UInt? = null, val saidByCatalog: Boolean = false)
 
 internal fun SuggestedMetadata.toProposal(): Proposal = when (this) {
     is SuggestedDescription -> textProposal(SuggestionKind.DESCRIPTION, SUBJECT_DESCRIPTION, "description", MAX_DESCRIPTION_LENGTH, text)
@@ -126,6 +140,7 @@ private fun Confirmed.says(proposal: Proposal): Boolean = when (proposal.kind) {
         (proposal.classificationId in classificationIds) == (proposal.action == SuggestionAction.ADD)
     SuggestionKind.OWNER -> ownerId == proposal.ownerId
     SuggestionKind.LINK -> checkNotNull(proposal.link).saidByCatalog
+    SuggestionKind.REFERENCE -> checkNotNull(proposal.reference).saidByCatalog
 }
 
 /** The key's own waiting row for a fact: all a repeat is compared with. */
@@ -136,12 +151,13 @@ private class PendingRow(
     val origin: DataOrigin?,
     val transformation: LinkTransformation?,
     val ownerId: UInt?,
+    val toadieKind: ToadieReferenceKind?,
     val baseHash: String?,
     val createdAt: Long,
 )
 
 private fun PendingRow.sameAs(proposal: Proposal) = action == proposal.action && text == proposal.text && origin == proposal.origin &&
-    transformation == proposal.transformation && ownerId == proposal.ownerId
+    transformation == proposal.transformation && ownerId == proposal.ownerId && toadieKind == proposal.reference?.names?.kind
 
 /**
  * The newest rejection of one content: [reason] is what the person said (or nothing), [rejectedAt] when. What makes two
@@ -150,7 +166,7 @@ private fun PendingRow.sameAs(proposal: Proposal) = action == proposal.action &&
 private class Rejection(val reason: String?, val rejectedAt: Long)
 
 private fun Proposal.refusedBy(rejection: Rejection) =
-    SuggestionRefusal(assetId, kind, action, subject, rejection.reason, rejection.rejectedAt)
+    SuggestionRefusal(assetId, kind, action, subject, rejection.reason, rejection.rejectedAt, reference?.names)
 
 /** A row to store: [baseHash] and [createdAt] are the replaced row's where it keeps them ([plan]); [createdAt] null is now. */
 private data class Insert(val proposal: Proposal, val baseHash: String?, val createdAt: Long?)
@@ -169,7 +185,8 @@ private class Plan(
  * Stores [facts] as suggestions of the key [clientId] (its service account is [suggestedBy]), or refuses the whole call: `404`
  * names an asset that is not active (or a link that is not there), `400` an unknown classification, a link to remove or to
  * correct whose end is not active (named by its path), a text that would be refused when typed by hand, a link that cannot join
- * its ends or a transformation that does not fit the link, `409` a link to remove or correct that the database declares and a
+ * its ends or a transformation that does not fit the link, what a reference to Toadie is refused for (`SuggestionReferenceWrites.kt`:
+ * `404`, `403`, `400`), `409` a link to remove or correct that the database declares and a
  * call that would leave the key with more than [maxPending] suggestions waiting (a call that does not add to what is waiting is
  * never refused, even over the cap). A fact that [reach] may not change refuses the call too: a link's
  * ([Reach.requireLinkChange]: `404` for a hidden end, as for a link that is not there, then `403`) before a database's link is a
@@ -177,10 +194,11 @@ private class Plan(
  * their values are judged against the catalog. A fact that a person rejected before, with the same content, is not stored and
  * comes back in [SuggestOutcome.refused] item by item, never as an error. Two facts about the same thing in one call count as
  * one: the later wins, except for the same link to add or to correct, where the first does (`LinkService.create` inserts the
- * first and skips the second, and `LinkService.updateMany` takes the first). Locks, in this order: the databases of every asset
+ * first and skips the second, and `LinkService.updateMany` takes the first), and the same reference to add (`addToadieReferences`
+ * does so too). Locks, in this order: the databases of every asset
  * the call names (both ends of a link) `FOR SHARE`, the key's advisory lock, the key's pending rows of the facts in the call `FOR
  * UPDATE` in id order (`.claude/docs/persistence.md`). A link row is never locked: a link to remove or to correct is read, its
- * databases shared, and read again.
+ * databases shared, and read again; so is a reference to remove, and nothing of the copy of Toadie is locked.
  */
 internal suspend fun storeSuggestions(
     clientId: UInt,
@@ -198,10 +216,12 @@ internal suspend fun storeSuggestions(
     val corrections = facts.filterIsInstance<SuggestedLinkChange>().map { it.change }.distinctBy { it.linkId }
     val removals = linksAskedFor(facts.filterIsInstance<SuggestedLinkRemoval>().map { it.linkId }, reach)
     val corrected = linksAskedFor(corrections.map { it.linkId }, reach)
+    val references = referencesAskedFor(facts, reach)
     val assetIds = LinkedHashSet<UInt>()
     metadata.mapTo(assetIds) { it.assetId }
     additions.forEach { assetIds += listOf(it.sourceId, it.targetId) }
     (removals + corrected).forEach { assetIds += listOf(it.sourceId, it.targetId) }
+    assetIds += references.assetIds
     shareDatabasesOf(assetIds)
     val refs = assetRefs(assetIds)
     val present = stillThere(removals)
@@ -212,7 +232,7 @@ internal suspend fun storeSuggestions(
     // Each of the very reading it was made of: no lock holds a link, so no second reading may be trusted.
     val links = linkProposals(additions, present, refs, linkContents(present)) +
         correctionProposals(corrections, current, refs, linkContents(current))
-    val wanted = (metadata + links).associateBy(Proposal::fact).values.toList()
+    val wanted = (metadata + links + referenceProposals(references, refs, reach)).associateBy(Proposal::fact).values.toList()
     val paths = activePaths(metadata.mapTo(LinkedHashSet()) { it.assetId }, refs)
     reach.requireChange(metadata.map { refs.getValue(it.assetId) })
     requireOwnable(wanted, refs)
@@ -276,8 +296,8 @@ internal suspend fun lockKey(clientId: UInt) {
  */
 private suspend fun lockPending(clientId: UInt, wanted: List<Proposal>): Map<Pair<UInt, String>, PendingRow> {
     return SqlText(
-        "SELECT s.id, s.asset_id, s.subject, s.action, s.text_value, s.origin, s.transformation, s.owner_id, s.base_hash, " +
-            "s.created_at ",
+        "SELECT s.id, s.asset_id, s.subject, s.action, s.text_value, s.origin, s.transformation, s.owner_id, s.toadie_kind, " +
+            "s.base_hash, s.created_at ",
     )
         .sql("FROM suggestions s JOIN ")
         .sql("jsonb_to_recordset(CAST(").bind(factsJson(wanted)).sql(" AS jsonb)) AS f(asset_id bigint, subject text) ")
@@ -291,6 +311,7 @@ private suspend fun lockPending(clientId: UInt, wanted: List<Proposal>): Map<Pai
                 origin = row.optionalEnum<DataOrigin>("origin", StoredRow("Suggestion", row.id("id"))),
                 transformation = row.optionalEnum<LinkTransformation>("transformation", StoredRow("Suggestion", row.id("id"))),
                 ownerId = row.idOrNull("owner_id"),
+                toadieKind = row.optionalEnum<ToadieReferenceKind>("toadie_kind", StoredRow("Suggestion", row.id("id"))),
                 baseHash = row.textOrNull("base_hash"),
                 createdAt = row.long("created_at"),
             )
@@ -405,8 +426,10 @@ private fun plan(
 }
 
 /**
- * What the row of [proposal] remembers, when it replaces [waiting] or is new. A text's and an owner's base is the replaced row's: the
- * row holds nothing of a later reading. A row about a link does (a correction keeps fields of the link as just read), so:
+ * What the row of [proposal] remembers, when it replaces [waiting] or is new. A text's, an owner's and a reference's base is the
+ * replaced row's: the row holds nothing of a later reading. Only a reference whose names meant no entity yet remembers the one they
+ * mean by now, which protects more and hides nothing. A row about a link does hold something of it (a correction keeps fields of the
+ * link as just read), so:
  *
  * - replacing a row with another action (a removal and a correction of one link), it has the base of its own reading. It keeps the
  *   date all the same, from which a removal is judged by the history too: a removal that replaces a correction reads
@@ -417,10 +440,11 @@ private fun plan(
  *   withdrawn.
  */
 private fun baseHashOf(proposal: Proposal, waiting: PendingRow?, confirmed: Confirmed): String? = when {
-    waiting == null -> proposal.linkBase ?: confirmed.hashes[proposal.kind]
+    waiting == null -> proposal.readBase ?: confirmed.hashes[proposal.kind]
+    proposal.kind == SuggestionKind.REFERENCE && waiting.baseHash == NO_ENTITY_HASH -> proposal.readBase
     proposal.kind != SuggestionKind.LINK -> waiting.baseHash
-    waiting.action != proposal.action -> proposal.linkBase
-    else -> waiting.baseHash.takeIf { it == proposal.linkBase }
+    waiting.action != proposal.action -> proposal.readBase
+    else -> waiting.baseHash.takeIf { it == proposal.readBase }
 }
 
 private suspend fun write(clientId: UInt, suggestedBy: UInt, plan: Plan, paths: Map<UInt, String>) {
@@ -443,6 +467,10 @@ private suspend fun write(clientId: UInt, suggestedBy: UInt, plan: Plan, paths: 
         this[Suggestions.targetPath] = proposal.targetId?.let { paths.getValue(it) }
         this[Suggestions.transformation] = proposal.transformation
         this[Suggestions.linkId] = proposal.linkId
+        this[Suggestions.toadieKind] = proposal.reference?.names?.kind
+        this[Suggestions.toadieBlueprint] = proposal.reference?.names?.blueprint
+        this[Suggestions.toadieIdentifier] = proposal.reference?.names?.identifier
+        this[Suggestions.referenceId] = proposal.reference?.referenceId
         this[Suggestions.baseHash] = baseHash
         this[Suggestions.status] = SuggestionStatus.PENDING
         this[Suggestions.createdAt] = createdAt ?: now

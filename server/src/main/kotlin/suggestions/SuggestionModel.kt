@@ -8,6 +8,9 @@ import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.OwnerRef
+import ch.nokillswit.catalog.ToadieReferenceKind
+import ch.nokillswit.catalog.ToadieReferenceRequest
+import ch.nokillswit.catalog.ToadieState
 import ch.nokillswit.infra.paging.PageResponse
 import kotlinx.serialization.Serializable
 
@@ -22,9 +25,10 @@ const val MAX_PENDING_PER_KEY = 2_000
 
 /**
  * [LINK] adds a link between two assets, removes one that people or agents entered, or changes its note and transformation. [OWNER]
- * sets (SET) or takes away (CLEAR) the owner of its own that a database, schema or table has (migration V23).
+ * sets (SET) or takes away (CLEAR) the owner of its own that a database, schema or table has (migration V23). [REFERENCE] adds a
+ * reference to Toadie to a database, schema or table (ADD) or removes one of its own (REMOVE; migration V32).
  */
-enum class SuggestionKind { DESCRIPTION, ORIGIN, ORIGIN_NOTE, CLASSIFICATION, LINK, OWNER }
+enum class SuggestionKind { DESCRIPTION, ORIGIN, ORIGIN_NOTE, CLASSIFICATION, LINK, OWNER, REFERENCE }
 
 /**
  * [CHANGE] is of a LINK only, a correction: the row carries what the link would say afterwards, its note (`text_value`) and its
@@ -78,6 +82,19 @@ data class SuggestedLinkRemoval(val linkId: UInt) : SuggestedFact
 data class SuggestedLinkChange(val change: LinkChange) : SuggestedFact
 
 /**
+ * A reference to Toadie to add to a database, schema or table, judged like one an agent adds at once (`ToadieReferenceEntry.AGENT`):
+ * its names and note, and an entity the copy does not have while the copy can be asked (`400`). It keeps the names as they are given
+ * and is not bound to an entity: what they mean is asked again whenever it is judged.
+ */
+data class SuggestedReferenceAddition(val assetId: UInt, val reference: ToadieReferenceRequest) : SuggestedFact
+
+/** A reference to Toadie to remove from the asset it is said on; one that is not there is a `404`. */
+data class SuggestedReferenceRemoval(val referenceId: UInt) : SuggestedFact
+
+/** What a suggested reference is called by: how the asset relates to the entity, and the entity's two names. */
+data class ReferenceNames(val kind: ToadieReferenceKind, val blueprint: String, val identifier: String)
+
+/**
  * What one call did, in facts: [suggested] stored (a correction counts, and replaces the key's row), [unchanged] needed nothing
  * because the catalog already says it, [alreadyWaiting] were the same as the key's own pending row (which stays, with its old base),
  * [withdrawn] took back a pending row because the catalog now says the same, [refused] were not stored because a person rejected
@@ -98,7 +115,7 @@ data class SuggestOutcome(
  * A fact an agent suggested that a person had rejected already, with the newest such rejection: the same asset, the same fact
  * ([subject], as stored, and what is done to it, [action]) and the same content, by any key. [reason] is what the person said, or
  * null when they said nothing, and [rejectedAt] is when (epoch milliseconds). The key's own pending row for the fact, if it has
- * one, is left as it is.
+ * one, is left as it is. [reference] is what the call named, for a reference to Toadie and null for every other kind.
  */
 data class SuggestionRefusal(
     val assetId: UInt,
@@ -107,6 +124,7 @@ data class SuggestionRefusal(
     val subject: String,
     val reason: String?,
     val rejectedAt: Long,
+    val reference: ReferenceNames?,
 )
 
 /**
@@ -120,19 +138,22 @@ data class SuggestionRefusal(
  *   transformation on a kind that takes none;
  * - [ALREADY_SO] the catalog already says it (an owner is judged by the asset's OWN owner, never an inherited one; for a link: an edge to
  * add is there, whoever entered it and whatever its note or
- *   transformation say; a link to remove is gone; a link to change has this note and transformation);
+ *   transformation say; a link to remove is gone; a link to change has this note and transformation; for a reference to Toadie: the
+ *   asset has the same one of its own, whatever its note, or the one to remove is gone);
  * - [CHANGED_SINCE] a text or an origin changed after the suggestion was made, so it would replace something else; or the asset's
  *   history says somebody gave or took this very classification since, even if it is as it was now; or the asset's own owner is
  *   no longer the one it had (by identity: a renamed key is the same owner; fails closed without a recorded base); or the link to
  *   correct or to remove says another note or transformation than when it was read for it; or, for a link to add or to remove,
- *   somebody added, changed or removed this very edge since, or (for a removal) the database has declared it since;
+ *   somebody added, changed or removed this very edge since, or (for a removal) the database has declared it since; or the names of a
+ *   reference to add meant an entity of Toadie then and mean another or none now, which is also so while Toadie is not read or a
+ *   reading of it is held back;
  * - [REJECTED_BEFORE] a person rejected the same content, whichever key suggested it, and no person approved that content (unedited)
  *   after that: what was said no to stays refused until a person says yes to it or reopens the rejected suggestion. Two texts are
- *   the same content when they look the same (`lookAlike` in `SuggestionMemory.kt`); the note of a link to add is no part of it,
- *   the note of a correction is;
+ *   the same content when they look the same (`lookAlike` in `SuggestionMemory.kt`); the note of a link or a reference to add is no
+ *   part of it, the note of a correction is;
  * - [RIVAL] another pending suggestion is about the same fact of the same asset (for a link: to add the edge that a pending removal
- *   would take away, or the reverse); only another key's row can be one of the same fact, because a key has one pending row per
- *   fact. A revoked key's row still is one;
+ *   would take away, or the reverse; for a reference to remove: to add the same one); only another key's row can be one of the
+ *   same fact, because a key has one pending row per fact. A revoked key's row still is one;
  * - [OK] none of those.
  */
 enum class SuggestionCondition {
@@ -149,8 +170,8 @@ enum class SuggestionCondition {
 
 /**
  * The confirmed value of the field a suggestion would replace, as it is now: [text] and [origin] for the text and origin kinds,
- * [owner] (the asset's own, never an inherited one) for an owner suggestion, and for a correction or a removal of a link its note
- * ([text]) and [transformation] (all null once the link is gone); null for the others.
+ * [owner] (the asset's own, never an inherited one) for a suggestion about an owner or a reference to Toadie, and for a correction
+ * or a removal of a link its note ([text]) and [transformation] (all null once the link is gone); null for the others.
  */
 @Serializable
 data class SuggestionCurrent(
@@ -167,6 +188,24 @@ data class SuggestionCurrent(
 @Serializable
 data class EarlierRejection(val reason: String?, val rejectedAt: Long, val rejectedByName: String)
 
+/**
+ * The reference to Toadie a suggestion adds or removes ([referenceId] is the one to remove, null for an addition). [blueprint] and
+ * [identifier] are what was suggested: as the agent gave them, for a removal as the reference read at that time. [title],
+ * [toadieState] and [goneSince] are of now: of the reference to remove what its asset's own list says of it while it is there;
+ * otherwise of the entity still in Toadie that the names mean, so never GONE: `CURRENT`, `UNKNOWN` where the copy can be asked and
+ * has none, `NOT_READ` where it cannot (Toadie is not read, or a reading is held back).
+ */
+@Serializable
+data class SuggestedReference(
+    val kind: ToadieReferenceKind,
+    val blueprint: String,
+    val identifier: String,
+    val referenceId: UInt?,
+    val title: String?,
+    val toadieState: ToadieState,
+    val goneSince: Long?,
+)
+
 /** The key that made a suggestion; [revoked] keys keep their pending suggestions. */
 @Serializable
 data class SuggestionClient(val id: UInt, val name: String, val revoked: Boolean)
@@ -175,11 +214,12 @@ data class SuggestionClient(val id: UInt, val name: String, val revoked: Boolean
  * One suggestion as a reviewer sees it. [asset] and [target] are where things are NOW (a rename is followed); [suggestedPath] and
  * [suggestedTargetPath] are where they were when it was suggested. A suggestion whose asset left the catalog with its database is
  * in no list at all; a link's [target] is null when the other end is gone, and the remembered path says where it was. [table] is a
- * column's table, for grouping, null for a table or a schema. The link fields are null for every other kind. [createdAt] is when
- * the fact was FIRST suggested: a correction of the key's own pending row keeps it (and its base), only a withdrawal and a new
- * suggestion start again. [earlierRejection] is, for a pending suggestion, the newest rejection of its content that still stands,
- * whatever the condition says; null for a decided one and for one nobody rejected. [keyNarrowed] is true for a pending suggestion
- * whose key, not revoked, could not make it today (`markNarrowedKeys`); it is for people, and `OwnSuggestion` has no such field.
+ * column's table, for grouping, null for a table or a schema. The link fields and [reference] are null for every other kind.
+ * [createdAt] is when the fact was FIRST suggested: a correction of the key's own pending row keeps it (and its base), only a
+ * withdrawal and a new suggestion start again. [earlierRejection] is, for a pending suggestion, the newest rejection of its content
+ * that still stands, whatever the condition says; null for a decided one and for one nobody rejected. [keyNarrowed] is true for a
+ * pending suggestion whose key, not revoked, could not make it today (`markNarrowedKeys`); it is for people, and `OwnSuggestion`
+ * has no such field.
  */
 @Serializable
 data class SuggestionResponse(
@@ -199,6 +239,7 @@ data class SuggestionResponse(
     val target: AssetRef?,
     val transformation: LinkTransformation?,
     val linkId: UInt?,
+    val reference: SuggestedReference?,
     val current: SuggestionCurrent,
     val condition: SuggestionCondition?,
     val assetRevision: Long,
@@ -216,9 +257,11 @@ typealias SuggestionPage = PageResponse<SuggestionResponse>
 
 /**
  * The fact a suggestion is about, in the words an agent wrote it: `description`, `origin`, `originNote`, `classification:<key>`,
- * `link:<KIND>:<path of the other end>`, `unlink:<link id>` or `change:<link id>`. It is the stored [subject] with the ids turned
+ * `link:<KIND>:<path of the other end>`, `unlink:<link id>`, `change:<link id>`, `reference:<KIND>:<blueprint>/<identifier>` or
+ * `unreference:<reference id>`. It is the stored [subject] with the ids turned
  * into what the agent knows (a correction is stored under the subject of the removal of its link, so its [action] tells them apart):
- * [classificationKey] gives a classification's key, [pathOf] an asset's path (an id it cannot name stays an id). This is the ONE
+ * [classificationKey] gives a classification's key, [pathOf] an asset's path (an id it cannot name stays an id), and [reference] is
+ * what a suggested reference is called by, whose subject holds only a hash of it. This is the ONE
  * mapping: the `refused` of the write tools and `OwnSuggestion.fact` of the read tools both say it.
  */
 fun factName(
@@ -227,6 +270,7 @@ fun factName(
     subject: String,
     classificationKey: (UInt) -> String?,
     pathOf: (UInt) -> String?,
+    reference: ReferenceNames?,
 ): String {
     val parts = subject.split(':')
     val id = parts.last().toUIntOrNull()
@@ -234,6 +278,9 @@ fun factName(
         kind == SuggestionKind.LINK && action == SuggestionAction.CHANGE && id != null -> "change:$id"
         kind == SuggestionKind.CLASSIFICATION && id != null -> "classification:${classificationKey(id) ?: id}"
         kind == SuggestionKind.LINK && parts.first() == "link" && id != null -> "link:${parts[1]}:${pathOf(id) ?: id}"
+        kind == SuggestionKind.REFERENCE && action == SuggestionAction.ADD && reference != null ->
+            "reference:${reference.kind}:${reference.blueprint}/${reference.identifier}"
+        kind == SuggestionKind.REFERENCE && action == SuggestionAction.REMOVE && id != null -> "unreference:$id"
         else -> subject
     }
 }
@@ -241,7 +288,7 @@ fun factName(
 /**
  * One of a key's OWN suggestions as that key reads it. It has no field for another key, a person or an earlier rejection: the type
  * is what an agent may be told, so that no query ever has to be trusted to leave something out. [path] is where the asset is now.
- * [fact] is `factName`. The value is what was suggested: [text] (a description, an origin note or a link's note), [origin],
+ * [fact] is `factName`. The value is what was suggested: [text] (a description, an origin note, a link's or a reference's note), [origin],
  * [transformation] or [owner] (the key of the owner suggested, as list_owners has it), null where the fact has none (a
  * classification, a clearing, a removal; a correction says the note and transformation the link would have, null for none). A
  * pending one has a [condition] (never RIVAL: an agent reads it as OK, see `toOwn`) and none of the rest; a decided one has
@@ -320,8 +367,8 @@ const val LINK_ALREADY_SO_PROBLEM_TYPE = "urn:hypatia:suggestion-already-so"
 data class SuggestionReopenRequest(val decidedAt: Long)
 
 /**
- * The problem `type`s of reopening: not a rejected one, rejected again since the person saw it, the other end of its link gone,
- * the same fact waiting for the key.
+ * The problem `type`s of reopening: not a rejected one, rejected again since the person saw it, the other end of its link (or the
+ * reference to Toadie it would remove) gone, the same fact waiting for the key.
  */
 const val NOT_REJECTED_PROBLEM_TYPE = "urn:hypatia:suggestion-not-rejected"
 const val DECIDED_AGAIN_PROBLEM_TYPE = "urn:hypatia:suggestion-decided-again"

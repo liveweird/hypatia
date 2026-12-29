@@ -5,6 +5,7 @@ import ch.nokillswit.catalog.inSoundDatabase
 import ch.nokillswit.catalog.optionalId
 import ch.nokillswit.catalog.searchText
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.joined
 import ch.nokillswit.infra.paging.optionalEnum
 import ch.nokillswit.infra.paging.optionalString
 import io.ktor.http.Parameters
@@ -64,7 +65,8 @@ fun Parameters.suggestionFilter(): SuggestionFilter {
 
 /**
  * The filter as conditions over the joins of `SUGGESTION_JOINS`: `sg` the suggestion, `a` its asset, `ta` the other end, `c` the
- * classification. The text searched is the asset's name and the suggested text; LIKE wildcards in it are escaped
+ * classification. The text searched is the asset's name, the suggested text and the two names of a suggested reference to Toadie
+ * (each by itself); LIKE wildcards in it are escaped
  * (`SqlText.containsNormalized`). A suggestion exists for [reach] only when it sees every asset the suggestion names: its own and,
  * for a link, the other end. A person sees everything, and nothing is then added to the text.
  */
@@ -83,6 +85,9 @@ internal fun SuggestionFilter.conditions(reach: Reach): List<SqlText> = buildLis
     startsAtId?.let { add(SqlText("sg.asset_id = ").bind(it)) }
     classificationKey?.let { add(SqlText("c.key = ").bind(it)) }
     clientId?.let { add(SqlText("sg.client_id = ").bind(it)) }
-    search?.let { add(SqlText().containsNormalized("a.name", it).sql(" OR ").containsNormalized("sg.text_value", it)) }
+    search?.let { text ->
+        val searched = listOf("a.name", "sg.text_value", "sg.toadie_blueprint", "sg.toadie_identifier")
+        add(searched.map { SqlText().containsNormalized(it, text) }.joined(" OR "))
+    }
     link?.let { addAll(it.conditions()) }
 }

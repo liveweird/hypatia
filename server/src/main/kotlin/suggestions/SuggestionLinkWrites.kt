@@ -85,7 +85,7 @@ internal suspend fun linkProposals(
             action = SuggestionAction.REMOVE,
             subject = linkRowSubject(link.id),
             link = ProposedLink(link.kind, link.targetId, linkId = link.id),
-            linkBase = contents.getValue(link.id),
+            readBase = contents.getValue(link.id),
         )
     }
     return added + removed
@@ -114,7 +114,7 @@ internal fun correctionProposals(
         subject = linkRowSubject(link.id),
         text = after.note,
         link = ProposedLink(link.kind, link.targetId, after.transformation, link.id, saidByCatalog = said),
-        linkBase = contents.getValue(link.id),
+        readBase = contents.getValue(link.id),
     )
 }
 

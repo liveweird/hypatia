@@ -52,10 +52,10 @@ internal const val SUGGESTION_JOINS =
  * target) is there, whoever entered or declared
  * it and whatever its note or transformation say: a suggestion to add never changes a link that exists. A link to remove is already
  * so when the link (by its id, which is never used again) is gone; a correction when the link has the note and the transformation the
- * row carries (a correction of a link that is gone is `LINK_GONE`, which is judged first). Every action of a link is named: an
- * `ELSE` would read a new one as one of them.
+ * row carries (a correction of a link that is gone is `LINK_GONE`, which is judged first). A reference to Toadie: [REFERENCE_SAID].
+ * Every action of a link and of a reference is named: an `ELSE` would read a new one as one of them.
  */
-private const val SAYS_ALREADY = """CASE sg.kind
+private val SAYS_ALREADY = """CASE sg.kind
     WHEN 'DESCRIPTION' THEN a.description IS NOT DISTINCT FROM sg.text_value
     WHEN 'ORIGIN_NOTE' THEN a.origin_note IS NOT DISTINCT FROM sg.text_value
     WHEN 'ORIGIN' THEN a.origin IS NOT DISTINCT FROM sg.origin
@@ -70,6 +70,7 @@ private const val SAYS_ALREADY = """CASE sg.kind
             AND al.note IS NOT DISTINCT FROM sg.text_value AND al.transformation IS NOT DISTINCT FROM sg.transformation)
         ELSE FALSE
     END
+    WHEN 'REFERENCE' THEN $REFERENCE_SAID
     ELSE FALSE
 END"""
 
@@ -149,12 +150,14 @@ private val LINK_REWRITTEN = """sg.kind = 'LINK' AND (
  * when the suggestion was made (md5 of the empty text when it had none, which is not the same as no base: NULL), compared with the
  * same of the owner it has now, so the IDENTITY is compared and a renamed key changes nothing; fails closed like a text. A
  * classification has no base; it is judged by the asset's history, [CLASSIFICATION_TOUCHED]. A link to add has none either:
- * [LINK_TOUCHED]. A link to correct or to remove has one: [LINK_REWRITTEN].
+ * [LINK_TOUCHED]. A link to correct or to remove has one: [LINK_REWRITTEN]. A reference to Toadie to add has one, one to remove has
+ * none: [REFERENCE_CHANGED].
  */
 private val CHANGED = """(sg.kind IN ('DESCRIPTION', 'ORIGIN', 'ORIGIN_NOTE') AND (sg.base_hash IS NULL OR sg.base_hash <> md5(COALESCE(
     CASE sg.kind WHEN 'DESCRIPTION' THEN a.description WHEN 'ORIGIN_NOTE' THEN a.origin_note WHEN 'ORIGIN' THEN a.origin END, ''))))
     OR (sg.kind = 'OWNER' AND (sg.base_hash IS NULL OR sg.base_hash <> md5(COALESCE(CAST(a.owner_id AS text), ''))))
-    OR ($CLASSIFICATION_TOUCHED) OR ($LINK_TOUCHED) OR ($LINK_REWRITTEN)"""
+    OR ($CLASSIFICATION_TOUCHED) OR ($LINK_TOUCHED) OR ($LINK_REWRITTEN)
+    OR (sg.kind = 'REFERENCE' AND $REFERENCE_CHANGED)"""
 
 /**
  * A person rejected the same CONTENT as `sg` (the same fact of the same asset, action, origin, transformation and a text that looks
@@ -173,9 +176,11 @@ private val REJECTED_BEFORE = "EXISTS (SELECT 1 FROM suggestions rj WHERE ${stan
  * the reverse, whatever key made it (a key may hold both, once somebody entered the link in between). A pending removal counts only
  * while its link is still there: once it is gone the removal is already so, and an addition of the edge is nobody's rival. A
  * correction is no part of this second kind (an addition of its edge is already so, and must not dispute it); it shares the subject of
- * a removal of its link, so the two, and two corrections that say different things, are rivals of the first kind.
+ * a removal of its link, so the two, and two corrections that say different things, are rivals of the first kind. A reference to
+ * Toadie to remove has a rival of the second kind too ([REFERENCE_HAS_RIVAL]). Its names are not compared in the first kind: the
+ * subject says them, without case.
  */
-private const val HAS_RIVAL = """(EXISTS (SELECT 1 FROM suggestions r
+private val HAS_RIVAL = """(EXISTS (SELECT 1 FROM suggestions r
     WHERE r.status = 'PENDING' AND r.asset_id = sg.asset_id AND r.subject = sg.subject AND r.id <> sg.id
       AND NOT (r.action = sg.action AND r.text_value IS NOT DISTINCT FROM sg.text_value AND r.origin IS NOT DISTINCT FROM sg.origin
         AND r.link_kind IS NOT DISTINCT FROM sg.link_kind AND r.target_id IS NOT DISTINCT FROM sg.target_id
@@ -183,7 +188,8 @@ private const val HAS_RIVAL = """(EXISTS (SELECT 1 FROM suggestions r
     OR (sg.kind = 'LINK' AND EXISTS (SELECT 1 FROM suggestions r
         WHERE r.status = 'PENDING' AND r.kind = 'LINK' AND r.asset_id = sg.asset_id AND r.target_id = sg.target_id
           AND r.link_kind = sg.link_kind AND r.action <> sg.action AND 'CHANGE' NOT IN (sg.action, r.action)
-          AND (r.action = 'ADD' OR EXISTS (SELECT 1 FROM asset_links rl WHERE rl.id = r.link_id)))))"""
+          AND (r.action = 'ADD' OR EXISTS (SELECT 1 FROM asset_links rl WHERE rl.id = r.link_id))))
+    OR $REFERENCE_HAS_RIVAL)"""
 
 /**
  * The link [link] is one the correction `sg` can be applied to: the link it names is there, a person's or an agent's and not a
@@ -285,19 +291,22 @@ internal suspend fun pendingAbout(clientId: UInt, assetId: UInt, limit: Int, rea
 /** A suggestion as the list answers, with its stored `subject` (which `SuggestionResponse` does not carry) beside it. */
 internal class ListedSuggestion(val response: SuggestionResponse, val subject: String)
 
-/** The references of the suggestions of a page, found before their rows are read. */
-private class Ends(val assetId: UInt, val tableId: UInt?, val targetId: UInt?, val classificationId: UInt?)
+/** What the suggestions of a page name, found before their rows are read. [toToadie]: it is about a reference to Toadie. */
+private class Ends(val assetId: UInt, val tableId: UInt?, val targetId: UInt?, val classificationId: UInt?, val toToadie: Boolean)
 
 /** The suggestions with [ids], in that order; one whose asset left the catalog meanwhile is skipped. */
 private suspend fun listed(ids: List<UInt>): List<ListedSuggestion> {
     val ends = SqlText(
-        "SELECT sg.id, sg.asset_id, a.table_id, sg.target_id, sg.classification_id FROM assets a $SUGGESTION_JOINS " +
-            "WHERE a.state <> 'DELETED' AND sg.id = ",
+        "SELECT sg.id, sg.asset_id, a.table_id, sg.target_id, sg.classification_id, sg.kind = 'REFERENCE' AS to_toadie " +
+            "FROM assets a $SUGGESTION_JOINS WHERE a.state <> 'DELETED' AND sg.id = ",
     ).bindAnyId(ids).rows {
-        it.id("id") to Ends(it.id("asset_id"), it.idOrNull("table_id"), it.idOrNull("target_id"), it.idOrNull("classification_id"))
+        it.id("id") to Ends(
+            it.id("asset_id"), it.idOrNull("table_id"), it.idOrNull("target_id"), it.idOrNull("classification_id"), it.bool("to_toadie"),
+        )
     }.toMap()
     val refs = assetRefs(ends.values.flatMapTo(HashSet()) { listOfNotNull(it.assetId, it.tableId, it.targetId) })
     val classifications = classificationRefs(ends.values.mapNotNullTo(HashSet()) { it.classificationId })
+    val references = suggestedReferences(ends.filterValues { it.toToadie }.keys)
     val byId = SqlText(
         """SELECT sg.id, sg.status, sg.kind, sg.action, sg.subject, sg.asset_id, sg.asset_path, sg.target_id, sg.target_path, sg.text_value,
                   sg.origin, sg.classification_id, sg.link_kind, sg.transformation, sg.link_id, sg.client_id, sg.created_at,
@@ -312,7 +321,7 @@ private suspend fun listed(ids: List<UInt>): List<ListedSuggestion> {
                   ic.name AS client_name, ic.revoked_at IS NOT NULL AS client_revoked, du.name AS decided_by_name,
                   eb.decided_at AS earlier_at, eb.reason AS earlier_reason, eu.name AS earlier_by_name
              FROM assets a $SUGGESTION_JOINS
-             LEFT JOIN owners co ON co.id = CASE WHEN sg.kind = 'OWNER' THEN a.owner_id END
+             LEFT JOIN owners co ON co.id = CASE WHEN sg.kind IN ('OWNER', 'REFERENCE') THEN a.owner_id END
              LEFT JOIN asset_links cl ON sg.kind = 'LINK' AND sg.action IN ('CHANGE', 'REMOVE') AND ${correctable("cl")}
              JOIN integration_clients ic ON ic.id = sg.client_id
              LEFT JOIN users du ON du.id = sg.decided_by
@@ -322,7 +331,7 @@ private suspend fun listed(ids: List<UInt>): List<ListedSuggestion> {
              LEFT JOIN users eu ON eu.id = eb.decided_by
             WHERE a.state <> 'DELETED' AND sg.id = """,
     ).bindAnyId(ends.keys).rows {
-        ListedSuggestion(it.toResponse(refs, classifications), it.text("subject"))
+        ListedSuggestion(it.toResponse(refs, classifications, references), it.text("subject"))
     }.associateBy { it.response.id }
     return ids.mapNotNull(byId::get)
 }
@@ -336,7 +345,11 @@ private suspend fun classificationRefs(ids: Collection<UInt>): Map<UInt, Classif
  * The asset is in [refs] because the statement that read it saw it not DELETED and DELETED never reverts; the other end is not when
  * it is gone, and then only the path the row remembers says where it was.
  */
-private fun Row.toResponse(refs: Map<UInt, AssetRef>, classifications: Map<UInt, ClassificationRef>) = SuggestionResponse(
+private fun Row.toResponse(
+    refs: Map<UInt, AssetRef>,
+    classifications: Map<UInt, ClassificationRef>,
+    references: Map<UInt, SuggestedReference>,
+) = SuggestionResponse(
     id = id("id"),
     status = SuggestionStatus.valueOf(text("status")),
     kind = SuggestionKind.valueOf(text("kind")),
@@ -353,6 +366,7 @@ private fun Row.toResponse(refs: Map<UInt, AssetRef>, classifications: Map<UInt,
     target = idOrNull("target_id")?.let(refs::get),
     transformation = textOrNull("transformation")?.let(LinkTransformation::valueOf),
     linkId = idOrNull("link_id"),
+    reference = references[id("id")],
     current = SuggestionCurrent(
         textOrNull("current_text"),
         optionalEnum<DataOrigin>("current_origin", StoredRow("Asset", id("asset_id"))),

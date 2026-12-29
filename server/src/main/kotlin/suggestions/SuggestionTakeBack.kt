@@ -6,6 +6,7 @@ import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.inSoundDatabase
 import ch.nokillswit.catalog.shareDatabasesOf
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.idOrNull
 import ch.nokillswit.infra.db.longOrNull
@@ -63,8 +64,8 @@ private suspend fun deleteWaiting(clientId: UInt, named: List<Triple<UInt, UInt,
  * and base, so its condition is judged like any waiting one. Who rejected it, when and why are forgotten on the row. [seenDecidedAt]
  * is the `decidedAt` of the rejection the person saw: a rejection made since is another decision, which they have not read. The
  * answers, each before the next: `403` for a service account, `404` (no such suggestion, or one about an asset that is DELETED),
- * then `409` for one that is not rejected, one rejected again since, a link whose other end left the catalog, and a fact the key has
- * another suggestion waiting about.
+ * then `409` for one that is not rejected, one rejected again since, a link whose other end left the catalog or a removal of a
+ * reference to Toadie that is gone, and a fact the key has another suggestion waiting about.
  * Locks in the order of `storeSuggestions`: the databases of both ends `FOR SHARE`, the key's advisory lock, the row `FOR UPDATE`.
  * The key's lock makes the last answer exact: the key's own suggestions are stored under it, and so is another reopen.
  */
@@ -80,7 +81,8 @@ internal suspend fun reopenSuggestion(id: UInt, seenDecidedAt: Long, actingUserI
     lockKey(clientId)
     // A later statement than the locks: a delete of the database or another reopen that went first is seen here.
     val row = SqlText(
-        "SELECT sg.status, sg.subject, sg.decided_by, sg.decided_at, a.state AS asset_state, ta.state AS target_state " +
+        "SELECT sg.status, sg.subject, sg.decided_by, sg.decided_at, a.state AS asset_state, ta.state AS target_state, " +
+            "$REFERENCE_TO_REMOVE_GONE AS reference_gone " +
             "FROM suggestions sg JOIN assets a ON a.id = sg.asset_id LEFT JOIN assets ta ON ta.id = sg.target_id WHERE sg.id = ",
     ).bind(id).sql(" FOR UPDATE OF sg").rows {
         LockedToReopen(
@@ -90,6 +92,7 @@ internal suspend fun reopenSuggestion(id: UInt, seenDecidedAt: Long, actingUserI
             rejectedAt = it.longOrNull("decided_at"),
             assetState = it.text("asset_state"),
             targetState = it.textOrNull("target_state"),
+            referenceGone = it.bool("reference_gone"),
         )
     }.singleOrNull()
     if (row == null || row.assetState == "DELETED") notFound(id)
@@ -102,6 +105,7 @@ internal suspend fun reopenSuggestion(id: UInt, seenDecidedAt: Long, actingUserI
     if (row.targetState == "DELETED") {
         throw TypedConflictException("The other end of this link has left the catalog", END_GONE_PROBLEM_TYPE)
     }
+    if (row.referenceGone) throw TypedConflictException("The reference to remove is gone", END_GONE_PROBLEM_TYPE)
     requireFactFree(clientId, assetId, row.subject)
     SqlText(
         "UPDATE suggestions SET status = 'PENDING', decided_by = NULL, decided_at = NULL, reason = NULL, edited = FALSE WHERE id = ",
@@ -116,6 +120,7 @@ private class LockedToReopen(
     val rejectedAt: Long?,
     val assetState: String,
     val targetState: String?,
+    val referenceGone: Boolean,
 )
 
 /** The message approving one suggestion answers with. */

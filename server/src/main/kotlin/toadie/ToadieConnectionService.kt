@@ -31,19 +31,24 @@ private const val STORED_COLUMNS = "base_url, browser_url, api_key_enc, enabled,
 
 private const val KEY_FOR_ADDRESS = "apiKey is required for a new server address: the stored key is never sent to another one"
 
-/**
- * Whether Toadie is read, as the row of the connection says in the caller's transaction. Asked anew by every request: nothing of
- * the connection is kept between them.
- */
-internal suspend fun toadieIsRead(): Boolean =
-    SqlText("SELECT id FROM toadie_connection WHERE id = 1 AND enabled").rows { true }.isNotEmpty()
+/** SQL: Toadie is read, as the row of the connection says. It binds no value and depends on no row of its statement. */
+internal const val TOADIE_IS_READ = "EXISTS (SELECT 1 FROM toadie_connection WHERE id = 1 AND enabled)"
 
 /**
- * Whether an entity that the copy does not have can be said not to be in Toadie, as far as its last reading knows: Toadie is read, it
+ * SQL: an entity that the copy does not have can be said not to be in Toadie, as far as its last reading knows: Toadie is read, it
  * has been read, and no reading is held back. After a change of the server address that is still the last reading of the old one.
  */
-internal suspend fun toadieCopyCanBeAsked(): Boolean = toadieIsRead() &&
-    SqlText("SELECT id FROM toadie_status WHERE id = 1 AND last_success_at IS NOT NULL AND held_back IS NULL").rows { true }.isNotEmpty()
+internal const val TOADIE_COPY_CAN_BE_ASKED = "($TOADIE_IS_READ AND " +
+    "EXISTS (SELECT 1 FROM toadie_status WHERE id = 1 AND last_success_at IS NOT NULL AND held_back IS NULL))"
+
+/**
+ * [TOADIE_IS_READ] in the caller's transaction. Asked anew by every request: nothing of the connection is kept between them.
+ */
+internal suspend fun toadieIsRead(): Boolean = SqlText("SELECT $TOADIE_IS_READ AS answer").rows { it.bool("answer") }.single()
+
+/** [TOADIE_COPY_CAN_BE_ASKED] in the caller's transaction. */
+internal suspend fun toadieCopyCanBeAsked(): Boolean =
+    SqlText("SELECT $TOADIE_COPY_CAN_BE_ASKED AS answer").rows { it.bool("answer") }.single()
 
 /** As [toadieIsRead], with the relations that mean use: null where Toadie is not read. */
 internal suspend fun toadieUsageRelations(): List<String>? =

@@ -162,7 +162,7 @@ describe("Suggestions page: reopening", () => {
     [
       409,
       "urn:hypatia:suggestion-end-gone",
-      "The other end of this link is no longer in the catalog, so the suggestion cannot wait again.",
+      "What this suggestion refers to is no longer in the catalog, so it cannot wait again.",
       false,
     ],
     [

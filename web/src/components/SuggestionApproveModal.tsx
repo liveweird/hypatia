@@ -30,6 +30,7 @@ import LinkNoteValue from "./LinkNoteValue";
 import MarkedName from "./MarkedName";
 import MarkedText from "./MarkedText";
 import RawText from "./RawText";
+import { ReferenceChange } from "./SuggestionChange";
 import SuggestionConditionBadge from "./SuggestionConditionBadge";
 
 /** The problem types of a `409` of approving one, as words. The conditions are said with their own explanations. */
@@ -157,6 +158,8 @@ function Now({ fresh }: { fresh: Extract<Fresh, { gone: false }> }) {
       );
     case "OWNER":
       return asset.owner ? <Text size="sm">{asset.owner.name}</Text> : none;
+    case "REFERENCE":
+      return null;
     case "LINK": {
       const noSuchLink = <Text size="sm">{t("suggestions.approve.noSuchLink")}</Text>;
       if (writesOverLink(row)) {
@@ -230,6 +233,8 @@ function Replacement({
       );
     case "OWNER":
       return <OwnerName id={owner} fallback={row.owner?.name ?? ""} />;
+    case "REFERENCE":
+      return <ReferenceChange suggestion={row} />;
     case "LINK":
       return (
         <>

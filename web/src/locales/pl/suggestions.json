@@ -28,7 +28,8 @@
     "ORIGIN_NOTE": "Uwaga o pochodzeniu",
     "CLASSIFICATION": "Klasyfikacja",
     "LINK": "Powiązanie",
-    "OWNER": "Właściciel"
+    "OWNER": "Właściciel",
+    "REFERENCE": "Odniesienie do Toadie"
   },
   "condition": {
     "OK": "Gotowa",
@@ -74,6 +75,10 @@
   "owner": {
     "change": "Zmiana: {{from}} → {{to}}",
     "none": "brak własnego właściciela"
+  },
+  "reference": {
+    "add": "Dodaj odniesienie do Toadie: {{relation}} {{entity}}",
+    "remove": "Usuń odniesienie do Toadie: {{relation}} {{entity}}"
   },
   "link": {
     "gone": "(nie ma już w katalogu)",
@@ -396,7 +401,7 @@
     "error": {
       "notRejected": "Ktoś już ponownie otworzył tę propozycję.",
       "decidedAgain": "Ktoś w międzyczasie ponownie otworzył tę propozycję i znów ją odrzucił. Zamknij to okno i najpierw sprawdź nowsze odrzucenie.",
-      "endGone": "Drugiego końca tego powiązania nie ma już w katalogu, więc propozycja nie może znów czekać na decyzję.",
+      "endGone": "Tego, czego dotyczy ta propozycja, nie ma już w katalogu, więc nie może ona znów czekać na decyzję.",
       "factWaiting": "Ten sam klucz ma już inną propozycję w tej samej sprawie, która czeka na decyzję. Najpierw zdecyduj o niej."
     }
   },

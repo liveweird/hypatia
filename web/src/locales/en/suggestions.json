@@ -28,7 +28,8 @@
     "ORIGIN_NOTE": "Origin note",
     "CLASSIFICATION": "Classification",
     "LINK": "Link",
-    "OWNER": "Owner"
+    "OWNER": "Owner",
+    "REFERENCE": "Toadie reference"
   },
   "condition": {
     "OK": "Ready",
@@ -74,6 +75,10 @@
   "owner": {
     "change": "From {{from}} to {{to}}",
     "none": "none of its own"
+  },
+  "reference": {
+    "add": "Add a Toadie reference: {{relation}} {{entity}}",
+    "remove": "Remove the Toadie reference: {{relation}} {{entity}}"
   },
   "link": {
     "gone": "(no longer in the catalog)",
@@ -334,7 +339,7 @@
     "error": {
       "notRejected": "Somebody has reopened this suggestion already.",
       "decidedAgain": "Somebody has reopened this suggestion and rejected it again meanwhile. Close this and look at the newer rejection first.",
-      "endGone": "The other end of this link is no longer in the catalog, so the suggestion cannot wait again.",
+      "endGone": "What this suggestion refers to is no longer in the catalog, so it cannot wait again.",
       "factWaiting": "The same key has another suggestion waiting about the same thing. Decide that one first."
     }
   },

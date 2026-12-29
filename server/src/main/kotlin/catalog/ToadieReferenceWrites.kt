@@ -78,8 +78,7 @@ internal suspend fun addToadieReferences(
     val assets = changeableAssets(ids, reach, entry)
     items.forEachIndexed { index, item ->
         val asset = assets.getValue(item.assetId)
-        if (asset.kind == AssetKind.COLUMN) throw BadRequestException(entry.at(index) + NO_COLUMN_REFERENCES)
-        if (asset.state != AssetState.ACTIVE) throw BadRequestException("${entry.at(index)}${asset.path} is no longer in its database")
+        requireTakesReferences(asset, entry.at(index))
     }
     val meant = entitiesToMean(wanted)
     lockToadieReferencesToAdd()
@@ -126,20 +125,32 @@ internal suspend fun removeToadieReference(
 }
 
 /** What a refusal starts with: an agent gives several items at once and is told which one it is. */
-private fun ToadieReferenceEntry.at(index: Int) = if (this == ToadieReferenceEntry.AGENT) "items[$index]: " else ""
+internal fun ToadieReferenceEntry.at(index: Int) = if (this == ToadieReferenceEntry.AGENT) "items[$index]: " else ""
+
+/** `400` for a column and for an asset that an import found gone from its database; the message starts with [at]. */
+internal fun requireTakesReferences(asset: AssetRef, at: String) {
+    if (asset.kind == AssetKind.COLUMN) throw BadRequestException(at + NO_COLUMN_REFERENCES)
+    if (asset.state != AssetState.ACTIVE) throw BadRequestException("$at${asset.path} is no longer in its database")
+}
+
+/** The refusal of an agent's [reference] to an entity that the copy does not have; the message starts with [at]. */
+internal fun noSuchEntity(reference: ToadieReferenceRequest, at: String) =
+    BadRequestException("${at}no entity ${reference.blueprint}/${reference.identifier} in Hypatia's copy of Toadie")
+
+/** The assets [ids], read now and judged by [requireChangeable]. */
+internal suspend fun changeableAssets(ids: Set<UInt>, reach: Reach, entry: ToadieReferenceEntry): Map<UInt, AssetRef> =
+    assetRefs(ids).also { requireChangeable(ids, it, reach, entry) }
 
 /**
- * The assets [ids], every one of them there and one that [reach] may change. The first in their order that is not there or not seen is
- * the one refused, in the same words: neither which of several is named nor how tells a hidden asset from none.
+ * Every one of [ids] is among the [assets] read and one that [reach] may change. The first in their order that is not there or not
+ * seen is the one refused, in the same words: neither which of several is named nor how tells a hidden asset from none.
  */
-private suspend fun changeableAssets(ids: Set<UInt>, reach: Reach, entry: ToadieReferenceEntry): Map<UInt, AssetRef> {
-    val assets = assetRefs(ids)
+internal fun requireChangeable(ids: Set<UInt>, assets: Map<UInt, AssetRef>, reach: Reach, entry: ToadieReferenceEntry) {
     for (id in ids) {
         val missing = if (entry == ToadieReferenceEntry.PERSON) "Asset not found" else "Asset $id not found"
         reach.requireSeen(listOf(assets[id] ?: throw NotFoundException(missing)), missing)
     }
     reach.requireChange(ids.map(assets::getValue))
-    return assets
 }
 
 /** The entity each of [references] means in the copy, null for none. */
@@ -164,8 +175,7 @@ private suspend fun entitiesOfAgent(
         val reference = references[index]
         val found = entity ?: toadieEntityToMean(reference.blueprint, reference.identifier)
         if (found == null && !exists(items[index].assetId, reference, entity = null)) {
-            val names = "${reference.blueprint}/${reference.identifier}"
-            throw BadRequestException("${ToadieReferenceEntry.AGENT.at(index)}no entity $names in Hypatia's copy of Toadie")
+            throw noSuchEntity(reference, ToadieReferenceEntry.AGENT.at(index))
         }
         found
     }
@@ -181,9 +191,12 @@ private suspend fun entitiesOfAgent(
  * is set aside, by none, so that an entity that took its name can be added. Blueprint and identifier compare without case, as the
  * unique index does: PostgreSQL's `lower`, never Kotlin's (one fold).
  */
-internal const val SAME_REFERENCE_SQL =
+internal val SAME_REFERENCE_SQL = sameReferenceAmong("x.asset_id = w.asset_id")
+
+/** [SAME_REFERENCE_SQL] over the references `x` that [which] picks (SQL this codebase wrote), instead of all of the asset. */
+internal fun sameReferenceAmong(which: String): String =
     "EXISTS (SELECT 1 FROM asset_toadie_references x LEFT JOIN toadie_entities e ON e.id = x.toadie_id AND e.gone_since IS NULL " +
-        "WHERE x.asset_id = w.asset_id AND x.kind = w.kind AND (x.toadie_id IS NULL AND x.toadie_last_id IS NULL " +
+        "WHERE $which AND x.kind = w.kind AND (x.toadie_id IS NULL AND x.toadie_last_id IS NULL " +
         "AND LOWER(x.blueprint) = LOWER(w.blueprint) AND LOWER(x.identifier) = LOWER(w.identifier) " +
         "OR x.toadie_id = w.entity " +
         "OR w.entity IS NULL AND LOWER(e.blueprint) = LOWER(w.blueprint) AND LOWER(e.identifier) = LOWER(w.identifier)))"
@@ -211,11 +224,12 @@ private suspend fun insertReference(assetId: UInt, reference: ToadieReferenceReq
 }
 
 /** The asset the reference [id] is said on; `404` when there is no such reference. */
-private suspend fun assetOfReference(id: UInt): UInt =
+internal suspend fun assetOfReference(id: UInt): UInt =
     SqlText("SELECT asset_id FROM asset_toadie_references WHERE id = ").bind(id).rows { it.id("asset_id") }.singleOrNull()
         ?: throw NotFoundException(REFERENCE_NOT_FOUND)
 
-private suspend fun requireReferenceInReach(assetId: UInt, reach: Reach) {
+/** `404` where [reach] does not see the asset [assetId] of a reference, in the words for no such one; `403` where it may not change it. */
+internal suspend fun requireReferenceInReach(assetId: UInt, reach: Reach) {
     // An asset in a database that cannot be told (`DamagedRows`) is not found, so what is said on it is not.
     val asset = assetRefs(listOf(assetId))[assetId] ?: throw NotFoundException(REFERENCE_NOT_FOUND)
     reach.requireSeen(listOf(asset), missing = REFERENCE_NOT_FOUND)

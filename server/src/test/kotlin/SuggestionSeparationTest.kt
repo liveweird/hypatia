@@ -22,6 +22,12 @@ import ch.nokillswit.catalog.DuplicateCandidate
 import ch.nokillswit.catalog.GraphLevel
 import ch.nokillswit.catalog.GraphResponse
 import ch.nokillswit.integration.IntegrationScope
+import ch.nokillswit.catalog.Reach
+import ch.nokillswit.catalog.ToadieReferenceKind
+import ch.nokillswit.catalog.ToadieReferenceRequest
+import ch.nokillswit.suggestions.SuggestedReferenceAddition
+import ch.nokillswit.suggestions.SuggestedReferenceRemoval
+import ch.nokillswit.suggestions.SuggestionServiceKey
 import ch.nokillswit.suggestions.SuggestedGraphLinks
 import ch.nokillswit.suggestions.SuggestedGraphLinksRequest
 import ch.nokillswit.suggestions.SuggestionApproveRequest
@@ -47,6 +53,7 @@ import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonObject
@@ -558,6 +565,85 @@ class SuggestionSeparationTest {
             assertOwnedBy(suggested, paid)
         }
     }
+
+    @Test
+    fun `a waiting reference to Toadie changes no answer of the confirmed catalog, and one a person adds changes them all`() =
+        testApplication {
+            ScheduledCopyDatabase.emptyCopy()
+            val fixture = ToadieOwnerFixture()
+            with(fixture) {
+                readingToadie("integration.enabled" to "true")
+                val (admin, adminId) = administratorAndId()
+                val payments = team("payments")
+                val store = entity("store", payments)
+                val other = entity("other", payments)
+                toadieSays(payments, store, other)
+                val paid = admin.tiedOwner(payments)
+                val db = admin.shopDatabase()
+                val orders = admin.assetAt(db.id, "${db.name}.public.orders")
+                val customers = admin.assetAt(db.id, "${db.name}.public.customers")
+                val view = admin.assetAt(db.id, "${db.name}.public.order_totals")
+                // One without an owner, one whose owner somebody set (Toadie would ask about it), one with a reference to remove.
+                admin.setOwner(customers.id, admin.createOwner().id)
+                val said = admin.say(view.id, other)
+                admin.link(LinkKind.DERIVED_FROM, orders.id, customers.id)
+                val agent = agent(adminId)
+
+                suspend fun query(condition: String) =
+                    admin.asked(db.name, AssetKind.TABLE, condition).sorted().toString()
+                suspend fun surfaces(): Map<String, String> {
+                    suspend fun read(path: String) = admin.get(path).let {
+                        assertEquals(HttpStatusCode.OK, it.status, "$path: ${it.bodyAsText()}")
+                        it.bodyAsText()
+                    }
+                    val tables = "/api/v1/assets?kind=TABLE&databaseId=${db.id}&pageSize=100"
+                    return mapOf(
+                        "the page of the table without an owner" to read("/api/v1/assets/${orders.id}"),
+                        "the page of the table with one, and its question" to read("/api/v1/assets/${customers.id}"),
+                        "the open owner questions" to read("/api/v1/owner-questions"),
+                        "the list by owner" to read("$tables&owner=${paid.key}"),
+                        "the list without an owner" to read("$tables&unowned=true"),
+                        "the references of the asset" to read("/api/v1/assets/${orders.id}/toadie-references"),
+                        "the page of the entity" to
+                            read("/api/v1/toadie-references?blueprint=${store.blueprint}&identifier=${store.identifier}"),
+                        "a query by reference" to query("'${store.blueprint} ${store.identifier}' IN x.toadieSameAs"),
+                        "a query by owner" to query("x.owner = '${paid.key}'"),
+                        "the graph" to read("/api/v1/graph?databaseId=${db.id}&level=TABLE"),
+                        "lineage" to read("/api/v1/lineage?databaseId=${db.id}"),
+                        "the overview" to read("/api/v1/overview"),
+                        // Without the key's own suggestions, which are told apart under their own key.
+                        "get_asset" to JsonObject(agent.call("get_asset", mcpArgs("path" to orders.path)).data - "suggestions").toString(),
+                        "search_assets" to agent
+                            .call("search_assets", mcpArgs("kind" to "TABLE", "within" to db.name, "owner" to paid.key)).data.toString(),
+                    )
+                }
+                val before = surfaces()
+                fun changed(now: Map<String, String>): Set<String> = before.keys.filterTo(LinkedHashSet()) { before[it] != now[it] }
+                val viewBefore = admin.get("/api/v1/assets/${view.id}").bodyAsText()
+
+                val same = ToadieReferenceRequest(ToadieReferenceKind.SAME, store.blueprint, store.identifier)
+                val made = app.attributes[SuggestionServiceKey].suggest(
+                    agent.clientId, agent.serviceUserId,
+                    listOf(
+                        SuggestedReferenceAddition(orders.id, same), SuggestedReferenceAddition(customers.id, same),
+                        SuggestedReferenceRemoval(said.id),
+                    ),
+                    Reach.EVERYTHING,
+                )
+                assertEquals(3, made.suggested)
+
+                assertEquals(emptySet(), changed(surfaces()))
+                assertEquals(viewBefore, admin.get("/api/v1/assets/${view.id}").bodyAsText(), "a removal that waits removes nothing")
+                assertTrue("suggestions" in agent.call("get_asset", mcpArgs("path" to orders.path)).data, "the key sees that its own waits")
+
+                // The positive control: the same references, said by a person.
+                admin.say(orders.id, store)
+                admin.say(customers.id, store)
+                assertEquals(before.keys, changed(surfaces()))
+                admin.unsay(said.id)
+                assertNotEquals(viewBefore, admin.get("/api/v1/assets/${view.id}").bodyAsText())
+            }
+        }
 
     @Test
     fun `the graph, the query language and the tools of a key do not have the filter, so an agent cannot learn what waits`() =

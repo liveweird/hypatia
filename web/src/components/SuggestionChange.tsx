@@ -6,6 +6,8 @@ import type { ClassificationRef } from "../api/assets";
 import type { Suggestion } from "../api/suggestions";
 import { changeLabelKey } from "../utils/suggestionRules";
 import { RELATION_LABELS, relationOf } from "../utils/assetLinks";
+import { toadieKeys } from "../utils/toadieEntity";
+import { TOADIE_PHRASES } from "../utils/toadieKinds";
 import LabelledText from "./LabelledText";
 import LinkCorrection from "./LinkCorrection";
 import MarkedName from "./MarkedName";
@@ -140,6 +142,20 @@ function LinkChange({ suggestion, disclosure, viewpoint }: { suggestion: Suggest
   );
 }
 
+/** A reference to Toadie to add or to remove, in one line: the relation and the entity's two names as they were suggested. */
+export function ReferenceChange({ suggestion }: { suggestion: Suggestion }) {
+  const { t } = useTranslation();
+  const { reference, action } = suggestion;
+  if (!reference) return null;
+  const words = { relation: t(TOADIE_PHRASES[reference.kind]), entity: toadieKeys(reference) };
+  return (
+    <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+      {action === "ADD" && t("suggestions.reference.add", words)}
+      {action === "REMOVE" && t("suggestions.reference.remove", words)}
+    </Text>
+  );
+}
+
 /**
  * What a suggestion would change, in words: the action, the proposed value exactly as the agent wrote it (`RawText`, never rendered
  * as Markdown) and, below it, what is there now.
@@ -170,6 +186,7 @@ export default function SuggestionChange({
         <ClassificationChange classification={suggestion.classification} removing={action === "REMOVE"} />
       )}
       {kind === "OWNER" && <OwnerChange suggestion={suggestion} />}
+      {kind === "REFERENCE" && <ReferenceChange suggestion={suggestion} />}
       {kind === "LINK" && <LinkChange suggestion={suggestion} disclosure={disclosure} viewpoint={viewpoint} />}
       <Now suggestion={suggestion} />
     </Stack>

@@ -1219,8 +1219,8 @@ export interface paths {
         /**
          * List what agents suggested
          * @description A page of suggestions, any signed-in person may read it. A suggestion is one proposed fact about one asset (a
-         *     description, an origin, an origin note, a classification added or removed, a link added, removed or corrected); it is not part
-         *     of the asset's metadata until a person approves it, and nothing else in the API shows it. Integration keys cannot
+         *     description, an origin, an origin note, an owner, a classification added or removed, a link added, removed or corrected, a
+         *     reference to Toadie added or removed); it is not part of the asset's metadata until a person approves it, and nothing else in the API shows it. Integration keys cannot
          *     call this endpoint.
          *
          *     Only `PENDING` suggestions are listed unless `status` says otherwise. For a pending one, `condition` says whether
@@ -1230,7 +1230,8 @@ export interface paths {
          *     again starts it afresh), `decidedAt`; filterable: `status`, `kind`, `condition` (pending only, `400` with another `status`), `databaseId`,
          *     `schemaId` (the schema or anything under it), `tableId` (the table or its columns), `assetId` (the asset, or the
          *     other end of a suggested link), `classification` (a key), `clientId` (the key that suggested), and `q`, a case- and
-         *     diacritics-insensitive substring of the asset's name or of the suggested text.
+         *     diacritics-insensitive substring of the asset's name, of the suggested text or of the blueprint or the identifier of a
+         *     suggested reference to Toadie.
          *
          *     `databaseId`, `schemaId` and `tableId` judge the asset the suggestion is about (for a link, its source); only
          *     `assetId` finds a suggested link by either end. A suggestion whose asset left the catalog with its database is in
@@ -1499,7 +1500,7 @@ export interface paths {
          *     **The order of the answers**, each before the next: `400` for a request wrong on its face (no body, or no whole number
          *     `decidedAt`); `403` for a service account; `404` (no such suggestion, or one about an asset that is DELETED); `409`
          *     not rejected (waiting again, approved or closed); `409` rejected again since (`decidedAt` is not the rejection's);
-         *     `409` the other end of a link has left the catalog; `409` the same key has another suggestion waiting about the same
+         *     `409` the other end of a link has left the catalog, or the reference to Toadie to remove is gone; `409` the same key has another suggestion waiting about the same
          *     fact.
          */
         post: operations["reopenSuggestion"];
@@ -4012,13 +4013,14 @@ export interface components {
         SuggestionStatus: "PENDING" | "APPROVED" | "REJECTED" | "OBSOLETE";
         /**
          * @description Which fact of the asset is suggested. `OWNER` is the owner of its own that a database, schema or table has; a column
-         *     has none, so none is suggested for one.
+         *     has none, so none is suggested for one. `REFERENCE` is a reference to Toadie of its own that a database, schema or
+         *     table has, never a column.
          * @enum {string}
          */
-        SuggestionKind: "DESCRIPTION" | "ORIGIN" | "ORIGIN_NOTE" | "CLASSIFICATION" | "LINK" | "OWNER";
+        SuggestionKind: "DESCRIPTION" | "ORIGIN" | "ORIGIN_NOTE" | "CLASSIFICATION" | "LINK" | "OWNER" | "REFERENCE";
         /**
          * @description `SET` a description, origin, origin note or owner; `CLEAR` it (the suggestion has no text, origin or owner); `ADD` or `REMOVE` a
-         *     classification, or `ADD`, `REMOVE` or `CHANGE` a link (a link to remove or to change is one that people or agents
+         *     classification or a reference to Toadie, or `ADD`, `REMOVE` or `CHANGE` a link (a link to remove or to change is one that people or agents
          *     entered; one a database declares cannot be suggested for removal or correction). `CHANGE` is a correction of the note
          *     and the transformation of the link `linkId`: the suggestion carries what both would be afterwards, `text` and
          *     `transformation`, where null means none.
@@ -4037,7 +4039,8 @@ export interface components {
          *     takes it away, whatever the nearest owner above says; a link to add is so when the edge, its kind with its source and target, is there, entered by
          *     anybody or declared by the database, whatever its note and transformation say, because a suggestion never changes a link
          *     that exists; a link to remove is so when the link is gone; a correction is so when the link has that note and that
-         *     transformation). `CHANGED_SINCE`: a description, origin or origin note was
+         *     transformation; a reference to Toadie to add is so when the asset has the same one of its own, whatever its note, and
+         *     one to remove when it is gone). `CHANGED_SINCE`: a description, origin or origin note was
          *     changed after the suggestion was made, or, for a classification, the asset's history shows that somebody gave or took that
          *     very classification since (even if the asset is as it was; another classification's change does not count), or, for an
          *     owner, the asset's own owner is not the one it had when the suggestion was made (the same owner under another key or name is
@@ -4047,15 +4050,19 @@ export interface components {
          *     else stays changed); for a link to add or to remove, the history of its source shows that somebody
          *     added, changed or removed this very edge since (a link added and taken back again, or one to remove that was changed),
          *     or, for a removal, the link says another note or transformation than when the removal was made, or the database declared
-         *     the same edge since.
+         *     the same edge since; for a reference to Toadie to add, its names meant an entity when the suggestion was made and mean
+         *     another or none now, which is also so while the server does not read Toadie or holds back a reading of it, or they
+         *     meant none and its copy, which can be asked now, has none, or the
+         *     history of the asset shows that a reference of that kind and those names was removed since (one to remove is never
+         *     changed: it names the reference, whatever became of its entity).
          *     `REJECTED_BEFORE`: a person rejected the same content (the same fact of the same asset, action, origin and
          *     transformation, and a text that looks the same: equal after NFC and white space collapsed, U+200C and U+200D left out;
-         *     never the note of a link to add or remove; the note of a correction is compared like any text), whichever key suggested it, and no person approved that content, unedited, after that: what was
+         *     never the note of a link to add or remove, nor of a reference to Toadie; the note of a correction is compared like any text), whichever key suggested it, and no person approved that content, unedited, after that: what was
          *     said no to stays refused until a person says yes to it or reopens the rejected suggestion. `earlierRejection` of the
          *     suggestion is the newest such rejection. `RIVAL`: another key's pending suggestion is about the same fact of the same asset and says something else (two keys
          *     that say the same are no rivals; a revoked key's counts); for a link also a pending suggestion to add the edge that a
          *     pending one to remove a link would take away, or the reverse, by whichever key (a removal counts only while its link is
-         *     still there). A correction is not among these last: it and a removal of the same link, or two corrections of it that say
+         *     still there); for a reference to Toadie to remove also a pending suggestion to add the same one. A correction is not among these last: it and a removal of the same link, or two corrections of it that say
          *     different things, are about the same fact.
          *     `OK`: none of those.
          * @enum {string}
@@ -4073,16 +4080,53 @@ export interface components {
         LinkKindOrNull: "REFERENCES" | "DERIVED_FROM" | "DUPLICATES" | null;
         /**
          * @description The confirmed value of the field a suggestion would replace, as it is now; for a removal of a link, what the link that
-         *     would be deleted says. All are null for a classification and for a link to add.
+         *     would be deleted says. All are null for a classification and for a link to add, all but `owner` for a reference to Toadie.
          */
         SuggestionCurrent: {
             /** @description The description, the origin note, or for a correction or a removal of a link its note; null when there is none, or the link is gone. */
             text: string | null;
             origin: components["schemas"]["DataOriginOrNull"];
-            /** @description For an owner suggestion, the owner the asset has of its own now (never an inherited one); null when it has none. */
+            /** @description For a suggestion about an owner or a reference to Toadie, the owner the asset has of its own now (never an inherited one, nor the one Toadie gives); null when it has none. */
             owner: components["schemas"]["OwnerRef"] | null;
             /** @description For a correction or a removal of a link, the transformation the link has now; null when it has none or is gone. */
             transformation: components["schemas"]["LinkTransformationOrNull"];
+        };
+        /**
+         * @description The reference to Toadie a suggestion adds or removes. `kind`, `blueprint` and `identifier` are what was suggested and
+         *     never change; `title`, `toadieState` and `goneSince` are of now. For a reference to remove that is still there they are
+         *     what `GET /api/v1/assets/{id}/toadie-references` says of it. For any other they are of the entity still in Toadie that
+         *     the names mean: `CURRENT`; `UNKNOWN`, without a title, where the last reading has none, also when the entity was there
+         *     before (never `GONE`); `NOT_READ` where that cannot be said, because the server does not read Toadie, has not read it
+         *     yet, or holds back a reading.
+         * @example {
+         *       "kind": "SAME",
+         *       "blueprint": "resource",
+         *       "identifier": "orders-db",
+         *       "referenceId": null,
+         *       "title": "Orders database",
+         *       "toadieState": "CURRENT",
+         *       "goneSince": null
+         *     }
+         */
+        SuggestedReference: {
+            kind: components["schemas"]["ToadieReferenceKind"];
+            /** @description As the agent gave it; for a reference to remove, the name it went by when this was suggested. */
+            blueprint: string;
+            /** @description As the agent gave it; for a reference to remove, the name it went by when this was suggested. */
+            identifier: string;
+            /**
+             * Format: int32
+             * @description The reference to remove; null for one to add. Once it is removed the id names nothing.
+             */
+            referenceId: number | null;
+            /** @description The title of the entity in Toadie; null where there is none or none is known. */
+            title: string | null;
+            toadieState: components["schemas"]["ToadieState"];
+            /**
+             * Format: int64
+             * @description For `GONE`, when a reading first did not find the entity, in epoch milliseconds, where the copy still knows.
+             */
+            goneSince: number | null;
         };
         /** @description The newest rejection of the same content as a pending suggestion that still stands (no approval of that content, unedited, since). */
         SuggestionEarlierRejection: {
@@ -4116,7 +4160,7 @@ export interface components {
             suggestedPath: string;
             /** @description For a link, where its other end was when this was suggested. */
             suggestedTargetPath: string | null;
-            /** @description The suggested description or origin note, or a link's note (for a correction, the note the link would have). Null when the suggestion clears the field. */
+            /** @description The suggested description or origin note, or a link's note (for a correction, the note the link would have), or the note of a reference to Toadie to add. Null when the suggestion clears the field. */
             text: string | null;
             origin: components["schemas"]["DataOriginOrNull"];
             /** @description The classification to add or remove. */
@@ -4132,6 +4176,8 @@ export interface components {
              * @description The link a suggestion to remove or to change one is about. An approved removal deletes the link for good, so the id then names nothing; an approved correction keeps it.
              */
             linkId: number | null;
+            /** @description The reference to Toadie to add or to remove; null for every other kind. */
+            reference: components["schemas"]["SuggestedReference"] | null;
             current: components["schemas"]["SuggestionCurrent"];
             condition: components["schemas"]["SuggestionConditionOrNull"];
             /**
@@ -7315,7 +7361,7 @@ export interface operations {
              * @description The suggestion cannot wait again; nothing changed. The problem `type` is one of
              *     `urn:hypatia:suggestion-not-rejected`, `urn:hypatia:suggestion-decided-again` (reopened and rejected again since
              *     the `decidedAt` that was sent; read the list again), `urn:hypatia:suggestion-end-gone` (the other end of a link has
-             *     left the catalog) or `urn:hypatia:suggestion-fact-waiting` (the key has another suggestion waiting about the same fact:
+             *     left the catalog, or the reference to Toadie to remove is gone) or `urn:hypatia:suggestion-fact-waiting` (the key has another suggestion waiting about the same fact:
              *     decide that one first).
              *     Or `urn:hypatia:database-busy`: a database it is about is being imported or changed (`databases` names it).
              */

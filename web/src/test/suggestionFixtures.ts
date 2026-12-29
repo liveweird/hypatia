@@ -22,6 +22,7 @@ export function suggestion(overrides: Partial<Suggestion> = {}): Suggestion {
     target: null,
     transformation: null,
     linkId: null,
+    reference: null,
     current: { text: null, origin: null, owner: null, transformation: null },
     condition: "OK",
     assetRevision: 4,

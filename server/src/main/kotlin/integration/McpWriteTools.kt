@@ -709,7 +709,8 @@ private fun SuggestionRefusal.toJson(names: Names): JsonObject = buildJsonObject
 }
 
 /** The stored subject with ids turned into what the agent wrote: `factName`, the one mapping, which `list_suggestions` uses too. */
-private fun SuggestionRefusal.fact(names: Names): String = factName(kind, action, subject, names.classifications::get, names.paths::get)
+private fun SuggestionRefusal.fact(names: Names): String =
+    factName(kind, action, subject, names.classifications::get, names.paths::get, reference)
 
 private fun McpToolContext.auditWrite(event: String, vararg fields: Pair<String, Any?>) =
     audit(event, "byUserId" to principal.accountId().toLong(), "clientId" to principal.clientId.toLong(), *fields)
