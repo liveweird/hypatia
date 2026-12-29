@@ -17,6 +17,38 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.31.0",
+    date: "2026-12-29",
+    en: `- **Agents see the links to Toadie.** An agent that reads a database, schema or table now learns which entity of Toadie it is the same as, what uses it, and the note somebody left.
+- **Agents suggest links, you decide.** An agent whose key needs approval can suggest adding or removing a link to Toadie. On the Suggestions page you see the entity, the agent's note and who would become the owner.
+- **A warning about owners.** Before you approve several suggestions at once, the page says which of them can change an owner.
+- **Keys without approval act at once.** They add and remove links to Toadie directly. The page and the history of the asset show that it came through an agent.
+
+**Good to know**
+- A "Same as" link can decide who owns an asset and everything below it. A key with "Write, without approval" can therefore change owners that come from Toadie. An owner set by hand stays.
+- Agents are not told which teams or people of Toadie an asset is linked to, and their queries no longer find assets by them.
+- A key that sees only some databases learns how many entities use one, not which.
+- While Hypatia reads Toadie, an agent cannot link to an entity that Hypatia has not read yet.
+
+**Before you update**
+- Take a backup of the database first, as always. This update adds columns to the suggestions when Hypatia starts. Your data stays as it is.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Agenci widzą odniesienia do Toadie.** Agent, który czyta bazę, schemat lub tabelę, dowiaduje się teraz, z którą encją w Toadie są tym samym, co z nich korzysta i jaką notatkę ktoś zostawił.
+- **Agenci proponują, ty decydujesz.** Agent, którego klucz wymaga zatwierdzenia, może zaproponować dodanie lub usunięcie odniesienia do Toadie. Na stronie Propozycje widać encję, notatkę agenta i to, kto zostałby właścicielem.
+- **Ostrzeżenie o właścicielach.** Zanim zatwierdzisz kilka propozycji naraz, strona powie, które z nich mogą zmienić właściciela.
+- **Klucze bez zatwierdzania działają od razu.** Same dodają i usuwają odniesienia do Toadie. Strona i historia zasobu pokazują, że zrobił to agent.
+
+**Warto wiedzieć**
+- Odniesienie „To samo co” może decydować o tym, kto jest właścicielem zasobu i wszystkiego poniżej. Klucz „Zapis bez zatwierdzenia” może więc zmienić właściciela, który pochodzi z Toadie. Właściciel ustawiony ręcznie zostaje.
+- Agenci nie dowiadują się, z jakimi zespołami lub osobami z Toadie powiązany jest zasób, a ich zapytania już po nich nie szukają.
+- Klucz, który widzi tylko niektóre bazy, dowiaduje się, ile encji korzysta z bazy, ale nie które.
+- Gdy Hypatia odczytuje Toadie, agent nie doda odniesienia do encji, której Hypatia jeszcze nie zna.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja dodaje kolumny do propozycji przy starcie Hypatii. Twoje dane pozostają bez zmian.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.30.1",
     date: "2026-12-29",
     en: `- **Forms always open fresh.** If you closed a form and at once opened it for something else, it could keep what you had typed before, and saving wrote that over the other entry. This is fixed for databases, classifications, saved queries, schema documents and the notes you give with a decision.
