@@ -161,8 +161,8 @@ Integration keys authenticate only `/integration/*`; a login JWT cannot, and a k
 `read`, `write` or `trusted` scope, ranked in that order, and a reach: the databases it sees and, among them, those it may change. An
 ADMIN sets both when the key is made and may change them later, the key staying the same
 ([integration-api.md](integration-api.md) "Keys and clients" and "What a key reaches"). A key whose scope ranks below what a tool needs gets the tool result `FORBIDDEN`
-(audited `integration.scope_denied`, with the tool and the scope it `needs`; all six write tools need `write`). A `write` key's entries through
-`annotate_assets`, `add_links`, `update_links` and `remove_link` are suggestions that a person approves, a `trusted` key's apply at once; an agent never
+(audited `integration.scope_denied`, with the tool and the scope it `needs`; all eight write tools need `write`). A `write` key's entries through
+`annotate_assets`, `add_links`, `update_links`, `remove_link`, `add_toadie_references` and `remove_toadie_reference` are suggestions that a person approves, a `trusted` key's apply at once; an agent never
 approves. A `write` key's `import_schema` applies at once and unreviewed but brings the structure and foreign keys only (comments and `derivedFrom` lineage are left out); a `trusted` key's brings those too, as an administrator's document over REST and an import over a connection do.
 Writes made through a key are attributed to the client's service account. Key management is ADMIN-only and works while the
 endpoint is disabled. Details: [integration-api.md](integration-api.md).

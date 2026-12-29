@@ -39,6 +39,9 @@ internal const val TEAM_BLUEPRINT = "_team"
 internal fun isTeamOrUserBlueprint(identifier: String): Boolean =
     isUserBlueprint(identifier) || identifier.equals(TEAM_BLUEPRINT, ignoreCase = true)
 
+/** The same of a [blueprint] in SQL, an expression that is never NULL. */
+internal fun teamOrUserBlueprintSql(blueprint: String): String = "LOWER($blueprint) IN ('$TEAM_BLUEPRINT', '$USER_BLUEPRINT')"
+
 /**
  * No half of a pair, which PostgreSQL does not store, and at most [max] characters as PostgreSQL counts them. NUL, which it does
  * not store either, is a control character: [isHidden] keeps it out.

@@ -49,6 +49,9 @@ internal fun referenceEntityColumns(readsToadie: Boolean): String {
         "COALESCE(x.toadie_id, n.id) AS entity_id"
 }
 
+/** The blueprint that a reference goes by, whether or not Toadie is read: its FROM list needs [QUERY_ENTITY_JOIN]. */
+internal val CURRENT_BLUEPRINT_SQL = currentName("blueprint")
+
 /** The text of a reference in the query language by the names it goes by: its FROM list needs [QUERY_ENTITY_JOIN]. */
 internal val QUERY_ITEM_SQL = "${currentName("blueprint")} || ' ' || ${currentName("identifier")}"
 

@@ -9,22 +9,23 @@ import ch.nokillswit.catalog.SAME_REFERENCE_SQL
 import ch.nokillswit.catalog.ToadieReferenceEntry
 import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.catalog.ToadieReferenceRequest
-import ch.nokillswit.catalog.assetOfReference
 import ch.nokillswit.catalog.at
 import ch.nokillswit.catalog.changeableAssets
 import ch.nokillswit.catalog.noSuchEntity
 import ch.nokillswit.catalog.normalized
 import ch.nokillswit.catalog.referenceEntityColumns
 import ch.nokillswit.catalog.referenceEntityJoins
+import ch.nokillswit.catalog.referenceToRemove
 import ch.nokillswit.catalog.requireChangeable
-import ch.nokillswit.catalog.requireReferenceInReach
 import ch.nokillswit.catalog.requireTakesReferences
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.int
+import ch.nokillswit.infra.db.longOrNull
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.toadie.TOADIE_COPY_CAN_BE_ASKED
+import ch.nokillswit.toadie.TOADIE_LAST_READ_AT
 import ch.nokillswit.toadie.json
 import ch.nokillswit.toadie.toadieEntityNow
 import ch.nokillswit.toadie.toadieIsRead
@@ -45,13 +46,14 @@ internal class ReferencesAskedFor(val additions: List<SuggestedReferenceAddition
 
 /**
  * The references among [facts]. A reach with a limit is judged first, so that a key never waits for a database it does not see: `404`
- * for an asset or a reference that is not there or that [reach] does not see, `403` for one it may not change. Then `400` for names
- * and a note that a reference cannot have.
+ * for an asset or a reference that is not there or that [reach] does not see, and for a reference that means a team or a person,
+ * `403` for one it may not change. Then `400` for names and a note that an agent's reference cannot have, a team's or a person's
+ * among them, before anything is asked of the copy, the asset's references or the suggestions.
  */
 internal suspend fun referencesAskedFor(facts: List<SuggestedFact>, reach: Reach): ReferencesAskedFor {
     val additions = facts.filterIsInstance<SuggestedReferenceAddition>()
     val removals = facts.filterIsInstance<SuggestedReferenceRemoval>().map { it.referenceId }.distinct()
-        .associateWith { id -> assetOfReference(id).also { requireReferenceInReach(it, reach) } }
+        .associateWith { id -> referenceToRemove(id, reach, ToadieReferenceEntry.AGENT).id }
     if (additions.isNotEmpty() && !reach.changesEverything) {
         changeableAssets(additions.mapTo(LinkedHashSet()) { it.assetId }, reach, ToadieReferenceEntry.AGENT)
     }
@@ -83,7 +85,7 @@ private suspend fun additionProposals(
     if (additions.isEmpty()) return emptyList()
     val entry = ToadieReferenceEntry.AGENT
     requireChangeable(additions.mapTo(LinkedHashSet()) { it.assetId }, refs, reach, entry)
-    additions.forEachIndexed { index, addition -> requireTakesReferences(refs.getValue(addition.assetId), entry.at(index)) }
+    additions.forEachIndexed { index, addition -> requireTakesReferences(refs.getValue(addition.assetId), entry, index) }
     val wanted = json(additions.withIndex().toList()) { (index, addition) ->
         put("ord", index)
         put("asset_id", addition.assetId.toLong())
@@ -94,7 +96,7 @@ private suspend fun additionProposals(
     return SqlText(
         "SELECT w.ord, md5(LOWER(w.blueprint) || chr(31) || LOWER(w.identifier)) AS names_hash, " +
             "${entityHash("w.entity")} AS entity_hash, $SAME_REFERENCE_SQL AS said, " +
-            "w.entity IS NULL AND $TOADIE_COPY_CAN_BE_ASKED AS missing FROM (SELECT f.*, " +
+            "w.entity IS NULL AND $TOADIE_COPY_CAN_BE_ASKED AS missing, $TOADIE_LAST_READ_AT AS read_at FROM (SELECT f.*, " +
             "${toadieEntityNow("f.blueprint", "f.identifier")} AS entity FROM jsonb_to_recordset(CAST(",
     ).bind(wanted)
         .sql(" AS jsonb)) AS f(ord bigint, asset_id bigint, kind text, blueprint text, identifier text) OFFSET 0) w ORDER BY w.ord")
@@ -102,7 +104,7 @@ private suspend fun additionProposals(
             val index = row.int("ord")
             val addition = additions[index]
             val said = row.bool("said")
-            if (row.bool("missing") && !said) throw noSuchEntity(addition.reference, entry.at(index))
+            if (row.bool("missing") && !said) throw noSuchEntity(addition.reference, entry.at(index), row.longOrNull("read_at"))
             Proposal(
                 assetId = addition.assetId,
                 kind = SuggestionKind.REFERENCE,
@@ -118,13 +120,14 @@ private suspend fun additionProposals(
 private fun ToadieReferenceRequest.names() = ReferenceNames(kind, blueprint, identifier)
 
 /**
- * `404` for a reference that was removed meanwhile, `400` for one on an asset that is no longer in its database (it could not be
- * approved, so it is not suggested, as for a link). The row keeps the names the reference goes by now and no base: it names the
- * reference by its id, which is never used again, so nothing else can come to be meant.
+ * `404` for a reference that was removed meanwhile, as for any that [referenceToRemove] does not give an agent, `400` for one on an
+ * asset that is no longer in its database (it could not be approved, so it is not suggested, as for a link). The row keeps the names
+ * the reference goes by now and no base: it names the reference by its id, which is never used again, so nothing else can come to be
+ * meant.
  */
 private suspend fun removalProposals(removals: Map<UInt, UInt>, refs: Map<UInt, AssetRef>, reach: Reach): List<Proposal> {
     if (removals.isEmpty()) return emptyList()
-    removals.values.distinct().forEach { requireReferenceInReach(it, reach) }
+    removals.keys.forEach { referenceToRemove(it, reach, ToadieReferenceEntry.AGENT) }
     val readsToadie = toadieIsRead()
     val names = SqlText(
         "SELECT x.id, x.kind, ${referenceEntityColumns(readsToadie)} FROM asset_toadie_references x " +

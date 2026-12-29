@@ -29,6 +29,7 @@ import ch.nokillswit.toadie.ToadieEntity
 import ch.nokillswit.toadie.ToadieScheduleKey
 import ch.nokillswit.toadie.ToadieSourceKey
 import ch.nokillswit.toadie.toadieCopyCanBeAsked
+import ch.nokillswit.toadie.toadieLastReadAt
 import ch.nokillswit.users.User
 import ch.nokillswit.users.UserRole
 import ch.nokillswit.users.UserService
@@ -38,6 +39,7 @@ import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import io.r2dbc.spi.IsolationLevel
+import java.time.Instant
 import kotlin.random.Random
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -57,9 +59,9 @@ import kotlinx.coroutines.withTimeout
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /**
- * References to Toadie written and listed within a [Reach], and what an agent's entry is judged by that a person's is not. No tool
- * writes one yet, so the writes are called here as one would. Over a database of its own, as `ToadieReferenceCopyTest`, which has a
- * copy of Toadie to ask.
+ * References to Toadie written and listed within a [Reach], and what an agent's entry is judged by that a person's is not. The writes
+ * are called here as the tools of a key call them (`McpToadieWriteTest` has the tools). Over a database of its own, as
+ * `ToadieReferenceCopyTest`, which has a copy of Toadie to ask.
  */
 class ToadieReferenceReachTest {
     private val same = ToadieReferenceKind.SAME
@@ -231,7 +233,8 @@ class ToadieReferenceReachTest {
         assertEquals(three.seen.id, assertFailsWith<OutOfReachException> { remove(inSeen) }.databaseId)
         assertEquals(3L, countOf(changeable, three.table(three.seen), three.table(three.hidden)))
 
-        asked { removeToadieReference(events, inChangeable, three.adminId, three.reach, mapOf("suggestedBy" to "A key", "kind" to "x")) }
+        val params = mapOf("suggestedBy" to "A key", "kind" to "x")
+        asked { removeToadieReference(events, inChangeable, three.adminId, three.reach, ToadieReferenceEntry.PERSON, params) }
 
         assertEquals(0L, countOf(changeable))
         val event = three.admin.assetEvents(changeable.id).first()
@@ -333,7 +336,7 @@ class ToadieReferenceReachTest {
             three.add(item(customers, "c"), item(orders, "d0"), item(orders, "the-50th"), item(orders, "the-51st"))
         }
 
-        assertContains(refused.message.orEmpty(), "items[3]: An asset can have at most 50 references")
+        assertContains(refused.message.orEmpty(), "items[3]: ${orders.path} already has 50 references to Toadie")
         assertEquals(0L, countOf(customers))
         assertEquals(MAX_TOADIE_REFERENCES_PER_ASSET - 1L, countOf(orders))
         assertEquals(1, three.add(item(orders, "the-50th"), item(orders, "d0")).filterNotNull().size, "what is there needs no room")
@@ -347,7 +350,7 @@ class ToadieReferenceReachTest {
 
         val refused = assertFailsWith<BadRequestException> { three.add(item(orders, "orders"), item(total, "orders")) }
 
-        assertContains(refused.message.orEmpty(), "items[1]: A column has no references of its own")
+        assertContains(refused.message.orEmpty(), "items[1]: a column takes no reference to Toadie; say it of its table")
         val unfit = assertFailsWith<BadRequestException> { three.add(item(orders, "orders"), item(orders, "a b")) }
         assertContains(unfit.message.orEmpty(), "items[1]: identifier must not contain a space")
         assertEquals(0L, countOf(orders, total))
@@ -409,7 +412,8 @@ class ToadieReferenceReachTest {
 
         for (unknown in listOf("nobody-$tag", leaves.identifier)) {
             val refused = assertFailsWith<BadRequestException> { three.add(item(orders, stays.identifier), item(orders, unknown)) }
-            assertContains(refused.message.orEmpty(), "items[1]: no entity resource/$unknown in Hypatia's copy of Toadie")
+            val read = Instant.ofEpochMilli(asked { assertNotNull(toadieLastReadAt()) })
+            assertEquals("items[1]: no entity resource/$unknown in Hypatia's copy of Toadie, read $read", refused.message)
         }
         assertEquals(0L, countOf(orders), "nothing of a refused call is stored")
 

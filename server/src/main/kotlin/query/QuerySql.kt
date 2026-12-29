@@ -247,7 +247,7 @@ private fun BoundBlock.anyItem(list: Operand.Property, matching: (item: SqlText,
     val (alias, property) = propertyOf(list)
     fun ofKey() = matching(SqlText("c.key"), false)
     return when {
-        property.toadie != null -> property.toadie.on(alias) { matching(it, true) }
+        property.toadie != null -> property.toadie.on(alias, teams) { matching(it, true) }
         property.items != null ->
             SqlText("EXISTS (SELECT 1 FROM ${property.items(alias)} WHERE ").add(matching(SqlText("v.item"), false)).sql(")")
         property.name == OWN_CLASSIFICATIONS -> SqlText("$alias.id IN (").add(ownClassified(::ofKey)).sql(")")
@@ -261,7 +261,7 @@ private fun BoundBlock.nullCondition(expr: Expr.IsNull): SqlText {
     val (alias, property) = propertyOf(operand)
     if (property.type == PropertyType.LIST) {
         // Whether there is a reference at all asks nothing of its names, so one whose name another entity took counts too.
-        val any = property.toadie?.on(alias, null) ?: anyItem(operand) { _, _ -> SqlText("TRUE") }
+        val any = property.toadie?.on(alias, teams, null) ?: anyItem(operand) { _, _ -> SqlText("TRUE") }
         return if (expr.negated) any else SqlText("NOT (").add(any).sql(")")
     }
     return operand(operand).sql(if (expr.negated) " IS NOT NULL" else " IS NULL")

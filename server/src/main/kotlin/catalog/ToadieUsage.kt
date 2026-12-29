@@ -7,6 +7,7 @@ import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textList
 import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.toadie.TEAM_BLUEPRINT
+import ch.nokillswit.toadie.teamOrUserBlueprintSql
 import io.r2dbc.spi.Row
 import kotlinx.serialization.json.Json
 
@@ -87,14 +88,21 @@ private fun Row.toUser() = ToadieUser(
  * holds for: the item is the user's blueprint, one space, its identifier. By the id a reference has (`x.toadie_id`), and empty
  * where Toadie is not read, as the references of an asset say it. It reads the connection's row itself, so it asks nothing of
  * whoever builds the statement.
+ *
+ * Without [teams], for an integration key, a team that uses it is nobody, and neither is a reference to a team one that counts: that
+ * somebody uses it would tell of the reference.
  */
-internal fun toadieUsedCarriers(matching: ((item: SqlText) -> SqlText)?): SqlText {
+internal fun toadieUsedCarriers(teams: Boolean, matching: ((item: SqlText) -> SqlText)?): SqlText {
     val carriers = SqlText(
         "SELECT x.asset_id FROM toadie_connection c JOIN toadie_relations r ON r.relation = ANY(c.usage_relations) " +
             "JOIN toadie_entities u ON $USER_OF_RELATION " +
             "JOIN asset_toadie_references x ON x.toadie_id = r.to_id AND x.kind = '${ToadieReferenceKind.SAME}' " +
             "WHERE c.id = 1 AND c.enabled",
     )
-    matching?.let { carriers.sql(" AND (").add(it(SqlText("u.blueprint || ' ' || u.identifier"))).sql(")") }
+    if (!teams) {
+        carriers.sql(" AND NOT (${teamOrUserBlueprintSql("u.blueprint")}) AND NOT EXISTS (SELECT 1 FROM toadie_entities m ")
+            .sql("WHERE m.id = r.to_id AND ${teamOrUserBlueprintSql("m.blueprint")})")
+    }
+    matching?.let { carriers.sql(" AND ").add(told(teams, "u.blueprint", it(SqlText("u.blueprint || ' ' || u.identifier")))) }
     return carriers
 }

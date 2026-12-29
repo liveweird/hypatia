@@ -129,6 +129,12 @@ class Reach private constructor(
 class OutOfSightException(message: String, val databaseId: UInt) : NotFoundException(message)
 
 /**
+ * What was asked for means a team or a person of Toadie, of which an integration key is told nothing. As with [OutOfSightException] it
+ * is answered as what is not there, and only the audit trail tells the two apart.
+ */
+class HiddenTeamException(message: String, val databaseId: UInt) : NotFoundException(message)
+
+/**
  * [path] leads into a database the reach sees and may not change. Unlike [OutOfSightException] the one who asked is told so, and
  * in other words than a scope that does not suffice.
  */

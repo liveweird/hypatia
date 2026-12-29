@@ -32,7 +32,7 @@ class SharedQueryTest {
     fun `a query that asks for owners many times builds the map of Toadie's once`() {
         val text = "MATCH (s:Schema)-[:HAS]->(t:Table) " +
             "WHERE s.owner = 'retail' OR t.owner = 'retail' OR t.owner IS NULL OR t.toadieOwner = 'retail' RETURN t"
-        val query = checkNotNull(QueryBinder(emptyList(), listOf("retail")).bind(parseQuery(text)))
+        val query = checkNotNull(QueryBinder(emptyList(), listOf("retail"), teams = true).bind(parseQuery(text)))
 
         // As `QueryService` wraps the ids.
         val statement = SqlText("WITH found AS MATERIALIZED (").add(idsOf(query, Reach.EVERYTHING))

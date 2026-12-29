@@ -235,6 +235,28 @@ class DatabaseBusyTest {
         }
 
     @Test
+    fun `a person's removal of a reference gives up on a publish that writes references and removes nothing`() = testApplication {
+        val admin = setUp()
+        val database = admin.shopDatabase()
+        val said = admin.sayShop(admin.assetsByPath(database.id).getValue("${database.name}.public.orders").id)
+        val before = snapshot(database)
+        val publish = holdLocks("LOCK TABLE asset_toadie_references IN SHARE ROW EXCLUSIVE MODE")
+        try {
+            coroutineScope {
+                val removal = async(Dispatchers.IO) { admin.delete("/api/v1/toadie-references/$said") }
+                awaitBlockedBy(publish.pid)
+                val response = removal.await()
+                assertEquals(HttpStatusCode.Conflict, response.status, response.bodyAsText())
+                assertEquals("urn:hypatia:database-busy", response.body<ProblemDetail>().type)
+            }
+        } finally {
+            publish.release()
+        }
+        assertEquals(before, snapshot(database))
+        assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/toadie-references/$said").status)
+    }
+
+    @Test
     fun `a save and a removal of a busy database give up, also where edits are what holds it`() = testApplication {
         val admin = setUp()
         val imported = admin.shopDatabase()
@@ -363,6 +385,15 @@ class DatabaseBusyTest {
 
     private fun McpOutcome.assertBusy(database: DatabaseResponse) = assertFailed("BUSY", busyDetail(database))
 
+    /** A person says that [asset] is the service `shop` of Toadie. */
+    private suspend fun HttpClient.sayShop(asset: UInt): UInt = postJson(
+        "/api/v1/assets/$asset/toadie-references",
+        ToadieReferenceRequest(ToadieReferenceKind.SAME, "service", "shop"),
+    ).body<ToadieReferenceResponse>().id
+
+    private fun reference(path: String) =
+        mapOf("path" to path, "kind" to "SAME", "blueprint" to "service", "identifier" to "checkout")
+
     private fun annotation(path: String) = mcpArgs("items" to listOf(mapOf("path" to path, "description" to "By an agent")))
 
     @Test
@@ -372,6 +403,7 @@ class DatabaseBusyTest {
         val assets = admin.assetsByPath(database.id)
         fun path(of: String) = "${database.name}.public.$of"
         val link = admin.link(LinkKind.DERIVED_FROM, assets.getValue(path("orders.total")).id, assets.getValue(path("customers.id")).id)
+        val said = admin.sayShop(assets.getValue(path("orders")).id)
         withMcpAgent(IntegrationScope.TRUSTED) { trusted ->
             withMcpAgent(IntegrationScope.WRITE) { writer ->
                 val waiting = writer.call("annotate_assets", annotation(path("customers")))
@@ -388,6 +420,18 @@ class DatabaseBusyTest {
                             async(Dispatchers.IO) { trusted.call("remove_link", mcpArgs("linkId" to link.toLong())) },
                             async(Dispatchers.IO) { writer.call("withdraw_suggestions", mcpArgs("ids" to ids)) },
                         )
+                        awaitBlockedBy(holder.pid)
+                        answers.awaitAll().forEach { it.assertBusy(database) }
+                    }
+                    coroutineScope {
+                        val adding = mcpArgs("items" to listOf(reference(path("customers"))))
+                        val removing = mcpArgs("referenceId" to said.toLong())
+                        val answers = listOf(trusted, writer).flatMap { agent ->
+                            listOf(
+                                async(Dispatchers.IO) { agent.call("add_toadie_references", adding) },
+                                async(Dispatchers.IO) { agent.call("remove_toadie_reference", removing) },
+                            )
+                        }
                         awaitBlockedBy(holder.pid)
                         answers.awaitAll().forEach { it.assertBusy(database) }
                     }
@@ -408,6 +452,7 @@ class DatabaseBusyTest {
         fun hiddenPath(of: String) = "${hidden.name}.public.$of"
         fun hiddenAsset(of: String) = hiddenAssets.getValue(hiddenPath(of))
         val link = admin.link(LinkKind.DERIVED_FROM, hiddenAsset("orders.total").id, hiddenAsset("customers.id").id)
+        val said = admin.sayShop(hiddenAsset("orders").id)
         fun access(scope: IntegrationScope) =
             KeyAccess(scope, seesAll = false, seesDatabaseIds = listOf(seen.id), changesAll = true, changesDatabaseIds = emptyList())
         withMcpAgent(access(IntegrationScope.TRUSTED)) { trusted ->
@@ -435,18 +480,21 @@ class DatabaseBusyTest {
                             "add_links" to mcpArgs("links" to listOf(across)),
                             "update_links" to mcpArgs("links" to listOf(correction)),
                             "remove_link" to mcpArgs("linkId" to link.toLong()),
+                            "add_toadie_references" to mcpArgs("items" to listOf(reference(hiddenPath("orders")))),
+                            "remove_toadie_reference" to mcpArgs("referenceId" to said.toLong()),
                         )
                         for ((tool, arguments) in calls) {
                             val outcome = agent.call(tool, arguments)
                             outcome.assertFailed("NOT_FOUND")
                             // A path says what the key wrote itself; a link it names by number says nothing of the database.
-                            if (tool.endsWith("link") || tool == "update_links") assertFalse(hidden.name in outcome.message, tool)
+                            val byNumber = tool in setOf("remove_link", "update_links", "remove_toadie_reference")
+                            if (byNumber) assertFalse(hidden.name in outcome.message, tool)
                         }
                     }
                     val withdrawn = writer.call("withdraw_suggestions", mcpArgs("ids" to listOf(waiting)))
                     assertFalse(withdrawn.isError, withdrawn.message)
                     assertEquals(0, withdrawn.int("withdrawn"))
-                    // Nine calls, none of which waited: one wait alone is five seconds.
+                    // Thirteen calls, none of which waited: one wait alone is five seconds.
                     assertTrue(started.elapsedNow() < 4.5.seconds, "took ${started.elapsedNow()}")
                 } finally {
                     holder.release()

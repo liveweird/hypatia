@@ -43,7 +43,7 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /**
  * An agent suggests a reference to Toadie, to add or to remove (V32): what is stored and refused, what a row says as Toadie changes
- * under it, and how it is judged under every condition. No tool makes such a suggestion yet, so `suggest` is called here as one would.
+ * under it, and how it is judged under every condition. `suggest` is called here as the tools of a key do (`McpToadieWriteTest`).
  * Over the database that has a copy of Toadie to ask, as `ToadieOwnerTest`. That a waiting one shows nowhere is
  * `SuggestionSeparationTest`.
  */
@@ -183,7 +183,8 @@ class SuggestionReferenceTest {
 
             for (missing in listOf(entity("nobody"), leaves)) {
                 val refused = assertFailsWith<BadRequestException> { agent.suggest(adding(orders.id, store), adding(orders.id, missing)) }
-                assertEquals("items[1]: no entity resource/${missing.identifier} in Hypatia's copy of Toadie", refused.message)
+                val words = "items[1]: no entity resource/${missing.identifier} in Hypatia's copy of Toadie, read 2"
+                assertContains(refused.message.orEmpty(), words)
             }
 
             assertEquals(waitedBefore, waiting())
@@ -245,7 +246,7 @@ class SuggestionReferenceTest {
             suspend fun refusal(vararg facts: SuggestedFact) =
                 assertFailsWith<BadRequestException> { agent.suggest(*facts) }.message.orEmpty()
 
-            assertContains(refusal(adding(orders.id, store), adding(asset("orders.id").id, store)), "items[1]: A column")
+            assertContains(refusal(adding(orders.id, store), adding(asset("orders.id").id, store)), "items[1]: a column takes no reference")
             assertEquals("items[0]: ${totals.path} is no longer in its database", refusal(adding(totals.id, entity("other"))))
             assertEquals("${totals.path} is no longer in its database", refusal(SuggestedReferenceRemoval(said.id)))
             assertContains(refusal(adding(orders.id, store.copy(identifier = "two words"))), "items[0]: identifier")

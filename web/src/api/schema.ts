@@ -756,7 +756,9 @@ export interface paths {
         /**
          * Take a reference away
          * @description Any authenticated user; it is deleted for good and leaves a `REFERENCE_REMOVED` line in the history of its asset. Allowed
-         *     for an asset that its database no longer has. There is no update: remove it and add it again.
+         *     for an asset that its database no longer has. There is no update: remove it and add it again. Nothing is removed and the
+         *     answer is `409` `urn:hypatia:database-busy` when the database of the asset is being imported or changed (`databases` names
+         *     it), or when a reading of Toadie that is being published holds the references for too long (`databases` is empty).
          */
         delete: operations["deleteToadieReference"];
         options?: never;
@@ -4400,7 +4402,7 @@ export interface components {
             /** @description Single-line display label for the client (trimmed; blank rejected). Control characters and invisible or direction-changing characters (zero-width, bidi controls, line and paragraph separators, the tag block) are rejected, because reviewers read the name beside what the key suggested. Names that exist already are not changed. */
             name: string;
             /**
-             * @description The scopes rank `read` < `write` < `trusted`, and each grants what the ones before it do. `read` grants the MCP read tools. `write` additionally grants the MCP write tools, where what the agent enters about assets and links (descriptions, origins, classifications, owners, links) is only suggested and waits for a person's approval (`/api/v1/suggestions`), while creating a database and importing a schema apply at once; an import of a `write` key brings the structure and the foreign keys, not its comments or `derivedFrom` lineage. `trusted` grants the same tools with everything applying at once, the comments and lineage of an import included.
+             * @description The scopes rank `read` < `write` < `trusted`, and each grants what the ones before it do. `read` grants the MCP read tools. `write` additionally grants the MCP write tools, where what the agent enters about assets and links (descriptions, origins, classifications, owners, links, references to Toadie) is only suggested and waits for a person's approval (`/api/v1/suggestions`), while creating a database and importing a schema apply at once; an import of a `write` key brings the structure and the foreign keys, not its comments or `derivedFrom` lineage. `trusted` grants the same tools with everything applying at once, the comments and lineage of an import included.
              * @default read
              * @enum {string}
              */
@@ -4463,7 +4465,7 @@ export interface components {
             /** Format: int64 */
             revokedAt?: number | null;
             /**
-             * @description `read` grants the MCP read tools; `write` additionally the MCP write tools, whose entries about assets and links wait for a person's approval; `trusted` the same tools with everything applying at once.
+             * @description `read` grants the MCP read tools; `write` additionally the MCP write tools, whose entries about assets, links and references to Toadie wait for a person's approval; `trusted` the same tools with everything applying at once.
              * @enum {string}
              */
             scope: "read" | "write" | "trusted";

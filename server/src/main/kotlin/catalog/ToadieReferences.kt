@@ -2,6 +2,7 @@ package ch.nokillswit.catalog
 
 import ch.nokillswit.infra.validation.isInvisibleCodePoint
 import ch.nokillswit.toadie.ToadieReadingState
+import ch.nokillswit.toadie.isTeamOrUserBlueprint
 import io.ktor.server.plugins.BadRequestException
 import kotlinx.serialization.Serializable
 
@@ -127,19 +128,37 @@ data class ToadieReferenceList(val items: List<ToadieReferenceResponse>)
 @Serializable
 data class ToadieSettings(val browserUrl: String?, val reading: ToadieReadingState = ToadieReadingState())
 
+/** A reference that an agent has just added, by the names its entity has now ([ToadieReferenceService.createForKey]). */
+internal class AddedToadieReference(
+    val id: UInt,
+    val kind: ToadieReferenceKind,
+    val blueprint: String,
+    val identifier: String,
+    val toadieState: ToadieState,
+)
+
+private const val NO_TEAM_REFERENCES = "references to teams and people of Toadie (blueprints _team and _user) are not taken from an agent"
+
 /**
  * The request with its note cleaned up, and `400` when it cannot be a reference. The blueprint and the identifier are two separate
  * values wherever they are judged; neither is trimmed, and what was typed is kept as it was (both compare without case, as Toadie's do).
  * The note of an agent's [entry] is judged as an agent's text. A refusal starts with [at], which says the item where there are several.
+ *
+ * An agent's reference to a team or a person is refused here, by its words alone, whether or not there is such an entity: every way an
+ * agent's reference takes goes through here before the entity, the asset's references or a suggestion is looked for, so no answer
+ * tells which teams and people Toadie has.
  */
-internal fun ToadieReferenceRequest.normalized(entry: ToadieReferenceEntry, at: String): ToadieReferenceRequest = copy(
-    blueprint = toadieName(blueprint, "${at}blueprint", MAX_TOADIE_BLUEPRINT_LENGTH),
-    identifier = toadieName(identifier, "${at}identifier", MAX_TOADIE_IDENTIFIER_LENGTH),
-    note = when (entry) {
-        ToadieReferenceEntry.PERSON -> optionalText(note, "${at}note", MAX_NOTE_LENGTH)
-        ToadieReferenceEntry.AGENT -> optionalAgentText(note, "${at}note", MAX_NOTE_LENGTH)
-    },
-)
+internal fun ToadieReferenceRequest.normalized(entry: ToadieReferenceEntry, at: String): ToadieReferenceRequest {
+    if (entry == ToadieReferenceEntry.AGENT && isTeamOrUserBlueprint(blueprint)) throw BadRequestException(at + NO_TEAM_REFERENCES)
+    return copy(
+        blueprint = toadieName(blueprint, "${at}blueprint", MAX_TOADIE_BLUEPRINT_LENGTH),
+        identifier = toadieName(identifier, "${at}identifier", MAX_TOADIE_IDENTIFIER_LENGTH),
+        note = when (entry) {
+            ToadieReferenceEntry.PERSON -> optionalText(note, "${at}note", MAX_NOTE_LENGTH)
+            ToadieReferenceEntry.AGENT -> optionalAgentText(note, "${at}note", MAX_NOTE_LENGTH)
+        },
+    )
+}
 
 /**
  * A name is not checked against Toadie, so it is held to what Toadie cannot hold itself: a length, no space, control or invisible

@@ -17,6 +17,7 @@ import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.catalog.ToadieReferenceRequest
+import ch.nokillswit.catalog.ToadieReferenceResponse
 import ch.nokillswit.connectors.KeySnapshot
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
@@ -346,6 +347,18 @@ class McpReachTest {
         },
         // Every link of the two databases by its id, those across the boundary and the hidden one's own too.
         "remove_link" to { agent, b -> linkIds(b).map { agent.answer("remove_link", mcpArgs("linkId" to it)) } },
+        "add_toadie_references" to { agent, b ->
+            val answer = agent.answer("add_toadie_references", mcpArgs("items" to listOf(sameAs("${b.seen.name}.public.orders", "orders"))))
+            assertTrue("\"mode\":\"suggested\"" in answer, answer)
+            listOf(answer)
+        },
+        // One said in each of the two databases, the hidden one's among them.
+        "remove_toadie_reference" to { agent, b ->
+            listOf(b.table.let { "${b.schema}.$it" }, "public.orders").map {
+                val id = b.say(it, "${b.canary}-entity").id
+                agent.answer("remove_toadie_reference", mcpArgs("referenceId" to id.toLong()))
+            }
+        },
         "update_links" to { agent, b ->
             linkIds(b).map {
                 agent.answer("update_links", mcpArgs("links" to listOf(mapOf("linkId" to it, "note" to "corrected"))))
@@ -364,6 +377,15 @@ class McpReachTest {
         "MATCH (t:Table) WHERE t.owner = '${b.owner}' RETURN t",
         "MATCH (c:Column) WHERE c.database CONTAINS '${b.canary}' RETURN c",
     )
+
+    private fun sameAs(path: String, identifier: String) =
+        mapOf("path" to path, "kind" to "SAME", "blueprint" to "resource", "identifier" to identifier)
+
+    /** A person says that the asset at [path] is the entity [identifier]. */
+    private suspend fun Boundary.say(path: String, identifier: String): ToadieReferenceResponse {
+        val request = ToadieReferenceRequest(ToadieReferenceKind.SAME, "resource", identifier)
+        return admin.postJson("/api/v1/assets/${asset(path).id}/toadie-references", request).body()
+    }
 
     private suspend fun linkIds(b: Boundary): List<Long> = suspendTransaction(sharedDatabaseForTests()) {
         SqlText("SELECT l.id FROM asset_links l JOIN assets s ON s.id = l.source_id JOIN assets t ON t.id = l.target_id WHERE ")
@@ -605,6 +627,7 @@ class McpReachTest {
                 // Once for each hidden path: a spelling more for it too would take the key over its 120 calls a minute.
                 add("list_links" to mcpArgs("within" to exact))
                 add("annotate_assets" to mcpArgs("items" to listOf(annotation(visible), annotation(exact))))
+                add("add_toadie_references" to mcpArgs("items" to listOf(sameAs(b.seen.name, "shop"), sameAs(exact, "shop"))))
                 add("add_links" to mcpArgs("links" to listOf(duplicate(exact, visible))))
                 add("add_links" to mcpArgs("links" to listOf(duplicate(visible, exact))))
                 // Beside one that leads nowhere, the first of the two is named, whichever it is.
@@ -633,6 +656,55 @@ class McpReachTest {
                 assertEquals(HttpStatusCode.NoContent, b.admin.delete("/api/v1/databases/${b.hidden.id}").status)
                 assertEquals(probes.map { (tool, args) -> agent.answer(tool, args) }, whileHidden)
                 assertEquals(hiddenFirst.size, denials().size)
+            }
+        }
+    }
+
+    @Test
+    fun `a reference to Toadie is judged by its database, a hidden one as one that is not there`() = testApplication {
+        enabled()
+        val b = boundary()
+        val readOnly = b.admin.shopDatabase()
+        val table = b.admin.assetAt(readOnly.id, "${readOnly.name}.public.orders")
+        val hidden = b.say("${b.schema}.${b.table}", "hidden")
+        val request = ToadieReferenceRequest(ToadieReferenceKind.SAME, "resource", "seen")
+        val seen = b.admin.postJson("/api/v1/assets/${table.id}/toadie-references", request).body<ToadieReferenceResponse>()
+        val ours = b.say("public.orders", "ours")
+        for (scope in listOf(IntegrationScope.WRITE, IntegrationScope.TRUSTED)) {
+            val access = KeyAccess(scope, seesAll = false, listOf(b.seen.id, readOnly.id), changesAll = false, listOf(b.seen.id))
+            withAuditCapture { capture ->
+                withMcpAgent(access) { agent ->
+                    fun denied() = capture.events.filter {
+                        it.message == "integration.limit_denied" && it.hasKeyValue("clientId", agent.clientId.toLong())
+                    }
+                    suspend fun remove(id: Any) = agent.answer("remove_toadie_reference", mcpArgs("referenceId" to id))
+                    suspend fun add(vararg paths: String) =
+                        agent.call("add_toadie_references", mcpArgs("items" to paths.map { sameAs(it, "added") }))
+
+                    val nowhere = remove(2_000_000_000)
+                    assertTrue("NOT_FOUND" in nowhere, nowhere)
+                    assertEquals(emptyList(), denied(), "what is not there is no denial")
+                    assertEquals(nowhere, remove(hidden.id.toLong()), "$scope: to the byte")
+                    assertTrue(denied().single().hasKeyValue("databaseId", b.hidden.id.toLong()))
+                    agent.call("remove_toadie_reference", mcpArgs("referenceId" to seen.id.toLong())).assertFailed("FORBIDDEN", table.path)
+                    add("${b.seen.name}.public.orders", table.path).assertFailed("FORBIDDEN", table.path)
+                    // What is hidden comes before what is only seen, and before any value.
+                    val unseen = "${b.hidden.name}.${b.schema}"
+                    add(table.path, unseen).assertFailed("NOT_FOUND", "No asset at $unseen")
+                    val unfit = listOf(sameAs(table.path, "not an identifier"))
+                    agent.call("add_toadie_references", mcpArgs("items" to unfit)).assertFailed("FORBIDDEN")
+                    assertEquals(listOf("sees", "changes", "changes", "sees", "changes"), denied().map { event ->
+                        event.keyValuePairs.single { it.key == "limit" }.value
+                    })
+                    assertEquals(0, agent.call("list_suggestions").int("total"))
+                    for (kept in listOf(hidden, seen, ours)) {
+                        assertEquals(HttpStatusCode.OK, b.admin.get("/api/v1/toadie-references/${kept.id}").status, "$scope")
+                    }
+
+                    // The control: in its own database it may.
+                    assertFalse(add("${b.seen.name}.public.orders").isError)
+                    assertFalse(agent.call("remove_toadie_reference", mcpArgs("referenceId" to ours.id.toLong())).isError)
+                }
             }
         }
     }
@@ -833,6 +905,8 @@ class McpReachTest {
             "add_links",
             "remove_link",
             "update_links",
+            "add_toadie_references",
+            "remove_toadie_reference",
             "import_schema",
         )
     }

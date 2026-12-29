@@ -46,8 +46,8 @@ Create and this wait about 5 seconds for the databases of the lists while an imp
 that order and a scope grants what the ones before it do (`McpToolContext.guarded(tool, needs)` compares the ranks, so the order of
 the constants matters). A change of scope touches nothing the key has suggested: it stays waiting for a person ("What a key reads").
 - `read`: the read tools.
-- `write`: additionally the write tools, where what the key enters about assets and links is only **suggested**: `annotate_assets`,
-  `add_links`, `update_links` and `remove_link` store suggestions ([catalog-model.md](catalog-model.md) "Suggestions") that wait for a person to
+- `write`: additionally the write tools, where what the key enters about assets, links and references to Toadie is only **suggested**: `annotate_assets`,
+  `add_links`, `update_links`, `remove_link`, `add_toadie_references` and `remove_toadie_reference` store suggestions ([catalog-model.md](catalog-model.md) "Suggestions") that wait for a person to
   approve them, and the catalog does not change until then. **`import_schema` (and the database it creates) applies at once and
   is not reviewed, but brings the structure only**: names, types, nullability, defaults, allowed values, keys, indexes, checks and
   foreign keys (`references`) enter the catalog at once, from the database's own kind of source, without a person (a foreign key's
@@ -67,7 +67,7 @@ the constants matters). A change of scope touches nothing the key has suggested:
   and `importDocument` have no default for it (the callers that may bring everything say so: a connection, the administrator's
   document over REST, a trusted key).
 - Every tool is listed in `tools/list` for every key. A key whose scope ranks below what a tool needs gets the tool result `FORBIDDEN`
-  (naming both scopes; audited `integration.scope_denied` with the tool and `needs`), never a missing-tool error. All six write tools
+  (naming both scopes; audited `integration.scope_denied` with the tool and `needs`), never a missing-tool error. All eight write tools
   need `write`.
 - Every client, whatever its scope, owns a service account (`integration-client-<id>@` plus the reserved
   `SERVICE_ACCOUNT_EMAIL_DOMAIN`), created in the same transaction. Its id is `principal.accountId()`: it is the `created_by` and
@@ -97,7 +97,7 @@ above); a new key reaches everything unless the request says otherwise.
 - `search_assets`: only their assets, in `items` and `total`.
 - `run_query`: it answers as if the other databases did not exist, in every node, `EXISTS`, chain, link, total and page
   ([query-language.md](query-language.md) "A key that does not see a database").
-- **Every path a tool is given** (`get_asset`, `within` of `search_assets`, `list_links` and `list_suggestions`, `annotate_assets`, `add_links`): a
+- **Every path a tool is given** (`get_asset`, `within` of `search_assets`, `list_links` and `list_suggestions`, `annotate_assets`, `add_links`, `add_toadie_references`): a
   path into a database the key does not see is `NOT_FOUND` with the very message of a path that leads nowhere, however it is spelled, so
   the answer does not tell the two apart, and both cost the same two lookups, so its time tells next to nothing. The audit trail does: `integration.limit_denied` ([observability.md](observability.md)).
 - `get_asset`: `links` lists only those with both ends seen, and the cut at 1,000 with `linksTruncated` is made among them;
@@ -136,6 +136,10 @@ above); a new key reaches everything unless the request says otherwise.
   then comes `FORBIDDEN`, naming where the link starts, and only then `CONFLICT`. Judged before any lock is taken, so a key never
   waits for a database it does not see. A link id that exists takes one lookup more than one that does not, which tells at most
   that it exists.
+- `add_toadie_references` and `remove_toadie_reference`, applied and suggested alike: a reference belongs to the database of the asset it
+  is said on, which must be changeable. Adding answers in the order of `annotate_assets`. The `referenceId` of a reference in a database the
+  key does not see is answered exactly as an id that does not exist (`NOT_FOUND`), and so is, wherever it is said, one that means a team or a person
+  ("Adding and removing references to Toadie"); only then comes `FORBIDDEN`, naming the asset.
 - `import_schema`: a database the key does not see is not found, so without `engine` and in a `preview` the answer is the one for a
   name that no database has, and nothing of it is told; only creating it answers `CONFLICT` "The name '…' is taken", the one place a
   key learns that a hidden name is used. Every call that names a hidden database is on record (`integration.limit_denied`,
@@ -156,7 +160,8 @@ other imports or connection tests hold every turn, those of a hidden database to
 
 **What numbers may still tell**: the ids that `run_query`, `get_asset` and `list_links` (`linkId`) and `list_suggestions` answer with are drawn from
 sequences of the whole catalog, so the gap between two of them tells that something else was stored in between and how much, never
-what or where. `pending` counts the suggestions about hidden databases too. `linksOutside` of `list_links` is one number for each
+what or where. `pending` counts the suggestions about hidden databases too. An asset takes 50 references to Toadie, those to teams and people
+included, so a `trusted` key that fills one learns how many of those there are, never whose. `linksOutside` of `list_links` is one number for each
 `within` and `end`, so `SOURCE` against `TARGET` tells which way the hidden links of a place go.
 
 **What a change by a key does elsewhere**: an import that removes a table makes the links into it inactive, those that start in a
@@ -169,7 +174,7 @@ cases must name every tool of `tools/list`.
 
 ## Tools
 
-Seventeen tools, all registered for every key (`McpReadTools.kt`, `McpWriteTools.kt`). A tool's arguments are decoded through the
+Nineteen tools, all registered for every key (`McpReadTools.kt`, `McpWriteTools.kt`, `McpToadieTools.kt`). A tool's arguments are decoded through the
 `arg*` helpers in `McpTools.kt` (a wrong type is `BAD_REQUEST`); lists take `page` (default 1) and `pageSize` (1..100, default 20).
 Paths name an asset from its database down (`shop.sales.customers.email`; a name containing a dot is double-quoted).
 
@@ -186,7 +191,7 @@ and it says why `update_links`, and a `write` key's `remove_link`, refuse it). `
 | `search_assets` | read | schemas, tables or columns by words and by what is known about them (the asset list's filters, `owner` and `unowned` among them) |
 | `get_asset` | read | one asset with its keys, links, classifications, children (at most 500 listed), `linksOutside` ("What a key reaches"), what it is said to be in Toadie (`toadieReferences`, at most 50, "References to Toadie in an answer"), and apart from them the key's own waiting suggestions about it (`suggestions`, at most 20, `suggestionsTruncated`) and how many of other keys' (`suggestionsOfOthers`) |
 | `list_links` | read | the links (foreign keys, lineage, duplicates) within a database, schema, table or column (`within`), oldest first, paged; narrowed by `end` (`SOURCE`, `TARGET`, `EITHER`, the default), `kind`, `provenance` and `noteContains` (at most 200 characters, ignoring case and accents; a blank one is none); items as `get_asset` words them, `linksOutside` ("What a key reaches") |
-| `run_query` | read | a read-only graph query over the metadata, paged; it may ask for the references to Toadie in effect (`toadieSameAs`, `toadieUsedBy`, by the names an entity has now) and for who uses them according to Toadie (`toadieUsers`); it answers with assets, `get_asset` shows the references, and no tool writes one |
+| `run_query` | read | a read-only graph query over the metadata, paged; it may ask for the references to Toadie in effect (`toadieSameAs`, `toadieUsedBy`, by the names an entity has now) and for who uses them according to Toadie (`toadieUsers`); it answers with assets, and `get_asset` shows the references |
 | `describe_query_language` | read | the labels, properties, relationships, syntax and examples `run_query` accepts (the classification keys are in it, the keys of the owners are not: `list_owners` has them) |
 | `describe_lineage_method` | read | no arguments; `{method: [lines]}`, how to record the lineage an application's code makes ("The lineage method") |
 | `list_duplicate_candidates` | read | groups of same-named, same-typed columns, as long as one of them is not linked to another |
@@ -195,6 +200,8 @@ and it says why `update_links`, and a `write` key's `remove_link`, refuse it). `
 | `add_links` | write | record up to 100 links between tables or columns; all or none. Suggests or applies as `annotate_assets` |
 | `update_links` | write | correct the note or transformation of up to 100 links a person or agent added, by `linkId`; all or none. Suggests or applies ("Correcting a link") |
 | `remove_link` | write | remove a link a person or agent added; a link the database declares is `CONFLICT`. Suggests the removal or applies it |
+| `add_toadie_references` | write | say that up to 100 databases, schemas or tables are the same as, or used by, entities of Toadie; all or none; no teams or people. Suggests or applies ("Adding and removing references to Toadie") |
+| `remove_toadie_reference` | write | remove one reference to Toadie, by the `id` it has in `get_asset`. Suggests the removal or applies it |
 | `withdraw_suggestions` | write | takes back up to 100 of the key's OWN waiting suggestions by id; the row is deleted; an id that is not a waiting suggestion of the key is listed in `notWaiting` |
 | `import_schema` | write | import a schema document for a database Hypatia cannot connect to (up to 100 schemas; `preview`, `complete`); creates the database when `engine` is given and it is new. Applies at once and unreviewed for `write` and `trusted` alike; a `write` key's brings the structure and foreign keys only, a `trusted` key's also the comments and `derivedFrom` lineage. The answer has `leftOut` (`comments`, `derivedFrom`) and, when either is above 0, a `message`. Waits up to 5 s for an import or a connection test that is running, then `BUSY`: no run is left and no database is created |
 
@@ -206,8 +213,10 @@ A database, schema or table in `get_asset` (its children too), `search_assets` a
 ([catalog-model.md](catalog-model.md) "Owners"): `owner`, the one set on it by hand; `toadieOwner`, the one a team of Toadie gives it
 itself, also beside an `owner`; and `inheritedOwner`, the nearest one above, only where it has neither (a column has only this one).
 Where both of its own are there, `owner` counts until a person decides, which the descriptions of `list_owners`, `get_asset` and
-`annotate_assets` say. No answer says the team, its title, which reference the owner comes from or what a person has still to decide, and no key can set
-or remove `toadieOwner`: what `annotate_assets` writes is `owner`, so a `trusted` key that empties it leaves the asset with Toadie's.
+`annotate_assets` say. No answer says the team, its title, which reference the owner comes from or what a person has still to decide.
+What `annotate_assets` writes is `owner`, so a `trusted` key that empties it leaves the asset with Toadie's. `toadieOwner` follows from the
+`SAME` references alone: **a `trusted` key that adds or removes one can change it at once, for the asset and everything below that has no
+nearer owner**, in the databases it may change and never over an owner set by hand; a `write` key's waits for a person, who is shown the owner that would follow.
 
 ### References to Toadie in an answer
 
@@ -223,8 +232,35 @@ or remove `toadieOwner`: what `annotate_assets` writes is `owner`, so a `trusted
   entity or of its users, not a reference that means a `_team` or a `_user` itself, not such a user (`usedByTotal` counts it), and not who
   added the reference. An agent sees of a team only the name and the key of the owner tied to it. Nor the owner that follows from the
   reference, which the asset says itself (`toadieOwner`), nor whatever another key has waiting.
-- Titles, names and notes are text of another system or of a person, which the description says.
+- **A query finds nothing by them either**: for a key, the lists `toadieSameAs`, `toadieUsedBy` and `toadieUsers` of `run_query` hold no team
+  and no person (`KeyCatalog.runQuery`, [query-language.md](query-language.md) "What a key's query leaves out"), so `toadieUsers IS NULL` also holds where only teams use the
+  entity, which `usedByTotal` counts.
+- Titles, names and notes are text of another system, of a person or of another agent, which the description says.
 - **At most 50 are listed** (`MAX_LISTED_TOADIE_REFERENCES`), then `toadieReferencesTruncated: true`. 150 can be in effect: 50 each for the table, schema and database. An asset's own come first and all fit, so a key always reads every `id` it could remove.
+
+### Adding and removing references to Toadie
+
+`add_toadie_references(items: [{path, kind, blueprint, identifier, note?}])`, 1 to 100 items, and `remove_toadie_reference(referenceId)`
+(`McpToadieTools.kt`). What a reference is, and what decides that two are the same: [catalog-model.md](catalog-model.md) "References to Toadie".
+- **No teams and no people**, for both scopes. An item whose blueprint is `_team` or `_user` (without case) is `BAD_REQUEST` in one fixed
+  text that names the item and never the identifier, before the entity, the asset's references or the suggestions are looked for, so no
+  answer (refused, `unchanged`, already waiting) tells which teams and people there are. A reference that means one, by the name it goes by
+  now, is `NOT_FOUND` to remove, as an unknown id: the key is not shown it either; the audit trail tells the two apart (`integration.limit_denied`). The services judge both
+  (`ToadieReferenceRequest.normalized`, `referenceToRemove`), not the tools.
+- **A `trusted` key** gets `{mode: "applied", added: [{path, id, kind, blueprint, identifier, state}], unchanged}`: the names the entity has now and
+  `state` as in `get_asset`. A reference that is there already, whoever said it, is `unchanged` and keeps its note, and so is the second of two in
+  one call. Removing answers `{mode: "applied", removed: true}`. A **`write` key** gets the answer of "Suggesting and applying"; the same
+  reference twice in one call is one fact, the first wins.
+- **An entity that the copy does not have is refused** ("no entity `<blueprint>/<identifier>` in Hypatia's copy of Toadie, read
+  `<time>`"), which a person's is not: an agent guesses names. Not while the copy cannot be asked (no connection, no reading yet, one held
+  back): the names are then taken as given.
+- **The order of answers** of adding: unreadable (`BAD_REQUEST`), a path that leads nowhere or is hidden (`NOT_FOUND`), one the key may not change
+  (`FORBIDDEN`), what an item says (`BAD_REQUEST`: a team or person, bad names, hidden characters in the note, a column, an entity that is not there), more than
+  50 on one asset (`CONFLICT`, for a `trusted` key; for a `write` key a person's approval judges it). `BUSY` of a database comes after the
+  names and the note and before what depends on the asset or the copy; `BUSY` because a reading is being published, which only a `trusted`
+  key can get, comes after what depends on the asset and before what depends on the copy.
+- **Another note** for a reference that is there takes a removal and an addition, for a `write` key one after the other: until a person has
+  approved the removal, the addition is `unchanged` and not stored, and approving the removal alone leaves no reference. The tool says so.
 
 ### The lineage method
 
@@ -237,12 +273,13 @@ the text names to what the server has, so a change to one of those changes the t
 
 ### Suggesting and applying
 
-Each of the four entry tools says both behaviours in its description, so that an agent tells its user that entries wait and does not
+Each of the six entry tools says both behaviours in its description, so that an agent tells its user that entries wait and does not
 retry: unconfirmed is not failed. Both answers carry `mode`.
 - **`trusted`** (`mode: "applied"`): the answers they always had, plus the mode: `annotate_assets` `{changed, unchanged}`, `add_links`
-  `{added, alreadyThere}`, `update_links` `{changed, unchanged}`, `remove_link` `{removed: true}`. Their audit events are the ordinary
-  `asset.metadata_bulk_updated`, `link.created`, `link.updated` and `link.deleted`, and only for what really applied.
-- **`write`** (`mode: "suggested"`): all four answer `{suggested, alreadyWaiting, unchanged, withdrawn, refused, pending, limit, message}`.
+  `{added, alreadyThere}`, `update_links` `{changed, unchanged}`, `remove_link` `{removed: true}`, and for the two
+  of Toadie "Adding and removing references to Toadie". Their audit events are the ordinary
+  `asset.metadata_bulk_updated`, `link.created`, `link.updated`, `link.deleted`, `toadie_reference.created` and `toadie_reference.deleted`, and only for what really applied.
+- **`write`** (`mode: "suggested"`): all six answer `{suggested, alreadyWaiting, unchanged, withdrawn, refused, pending, limit, message}`.
   `suggested` counts the facts stored now (a correction counts and replaces the key's row), `alreadyWaiting` the facts whose own
   waiting row of the key is the same (it stays, with its old base), `unchanged` the facts the catalog already says (an edge the database
   declares is `unchanged` too, never an error; a correction is `unchanged` when the link has that note and transformation), `withdrawn`
@@ -290,7 +327,7 @@ retry: unconfirmed is not failed. Both answers carry `mode`.
   keeps its own, a table or view the document drops is REMOVED as always (its links behave as always). A document carries no engine
   ids, so a renamed table is a removal plus a new table: the removed one keeps its metadata, the new one starts without (an import over
   a connection follows renames by id and keeps the comment and the lineage with the asset).
-- **What an agent writes is refused when it hides characters**: in a description, an origin note or a link note, any of the bidi
+- **What an agent writes is refused when it hides characters**: in a description, an origin note, a link note or the note of a reference to Toadie, any of the bidi
   controls, the zero-width and invisible characters, U+2028/U+2029, the tag block and U+FFF9-FFFB is `BAD_REQUEST` naming the field and
   the code point, never the text (`catalog-model.md` "Suggestions" lists them; U+200C and U+200D stay allowed). The same check runs for
   a `trusted` key's direct write of those fields (the same agent, and nothing stands between it and the catalog); `import_schema` is
@@ -329,12 +366,12 @@ waits and what a person decided (`suggestions/SuggestionModel.kt` `OwnSuggestion
   key makes none and a `trusted` key's entries apply at once. A key whose scope was changed keeps what it made while it was a `write`
   key (a `read` key lists it and cannot withdraw it), and no key sees what an earlier key suggested (a rotation starts empty).
 - **An item** has `id`, `status`, `path` (where the asset is now), `fact` (the stored subject in the agent's words, `factName`: `description`,
-  `origin`, `originNote`, `owner`, `classification:<key>`, `link:<KIND>:<path of the other end>`, `unlink:<link id>`, `change:<link id>` (a correction of a link's note and transformation); the same
+  `origin`, `originNote`, `owner`, `classification:<key>`, `link:<KIND>:<path of the other end>`, `unlink:<link id>`, `change:<link id>` (a correction of a link's note and transformation), `reference:<KIND>:<blueprint>/<identifier>`, `unreference:<reference id>`; the same
   strings as `refused`),
   `action` (`SET`, `CLEAR`, `ADD`, `REMOVE`, `CHANGE`), the value it suggested (`text`, `origin`, `owner` (its key), `transformation`; what is null is left out), and
   - for a waiting one the `condition` (`SUGGESTION_CONDITION`, the one definition the list and a decision use): `OK`, `ALREADY_SO`,
     `CHANGED_SINCE`, `REJECTED_BEFORE`, `ASSET_REMOVED`, `CLASSIFICATION_GONE`, `OWNER_GONE`, `LINK_GONE`. The tool description only names them: they tell what a
-    person will see, and the agent need do nothing about any of them. **`RIVAL` is withheld**: a row that is one reads `OK`
+    person will see, and the agent need do nothing about any of them, except about a reference to Toadie that stays `CHANGED_SINCE`: withdraw it, and suggest the entity by its present name. **`RIVAL` is withheld**: a row that is one reads `OK`
     (`toOwn` in `SuggestionService.kt`, the one place). Otherwise a key could change its own value and see from `RIVAL` or `OK` what
     another key has waiting about the same fact, which is another key's content. `REJECTED_BEFORE` only says that a person rejected
     the same content, which `refused` says too, and never whose;
@@ -360,9 +397,9 @@ Rules for tools:
   and audits exactly one `integration.mcp_call` (client id and name, tool, `ok`). A rejected call is a normal tool failure, never a
   JSON-RPC protocol error. Write tools also emit the domain event (`database.created`, `database.schema_import_started`, the
   asset and link events) with `byUserId` = the service account and `clientId`.
-- **A busy database is `BUSY`, not `CONFLICT`.** `annotate_assets`, `add_links`, `update_links`, `remove_link` and
+- **A busy database is `BUSY`, not `CONFLICT`.** `annotate_assets`, `add_links`, `update_links`, `remove_link`, `add_toadie_references`, `remove_toadie_reference` and
   `withdraw_suggestions` wait about 5 seconds in all for the databases they write about, then store nothing and answer `BUSY` naming the one
-  waited for: the same call may be made again shortly (`persistence.md` "Locks and cooperating writers"). The reach is judged first,
+  waited for: the same call may be made again shortly (`persistence.md` "Locks and cooperating writers"). What a `trusted` key adds or removes of Toadie also waits for a reading that is being published, for an addition up to 10 seconds for the row that says a reading is being published and for both 5 seconds at most for the references' table, and is then `BUSY` naming no database; it keeps its databases shared meanwhile, so an import of one of them has to be asked again ([persistence.md](persistence.md)). A suggestion does not wait for one. The reach is judged first,
   so a key never waits for, or reads the name of, a database it does not see.
 - **Annotations.** Read tools carry `readOnlyHint`; `import_schema` is destructive and idempotent; hints are advice, scope is the guard.
 - A read tool runs under its own 5 s deadline (`readBounded`), so a slow read cannot spend the whole request budget. The deadline
@@ -408,6 +445,7 @@ The per-IP bucket sits above the per-key one, so several keys behind one NAT can
 `IntegrationMcpTest` (the protocol, body caps, the shared catalogue), `McpToolsTest` (argument decoding, the `guarded` mapper, the ranking of scopes and the refusal, the per-call allowance), `McpSuggestionToolsTest` (what a `write` key's entries do and say), `McpSuggestionReadTest` (what a key reads back, and never of another key), `McpCatalogToolsTest` (a `trusted` key's), `McpLinkCorrectionTest` (`update_links` for both scopes, with held interleavings), `McpLineageMethodTest` (what the lineage method names exists), `McpBodyScanTest`, `McpSdkSmokeTest`,
 `McpDoorTest` (source pins: the tools name no service, and nothing of `integration/` takes `Reach.EVERYTHING`),
 `McpToadieReadTest` (`toadieReferences`: what is in an item and what never is),
+`McpToadieWriteTest` (adding and removing references for both scopes, and that neither tells of teams and people),
 `McpReachTest` and `ReachTest` (what a key reaches, and that without a chosen list the statements are word for word the same),
 `IntegrationLimitsTest`, `ClientBudgetTest`, `IntegrationClientTest` (key management), `IntegrationClientSecurityTest` (reverse credentials, key
 handling). A test of a domain tool pins its scope, its all-or-none writes and its audit event; one that applies an entry uses a `trusted` key, because a `write` key suggests. The admission-permit count has one test seam, `integration.admissionPermits`, honoured in development mode only; zero

@@ -153,8 +153,8 @@ class QueryReachTest {
         )
     }
 
-    private fun compiled(text: String, reach: Reach): String {
-        val binder = QueryBinder(listOf("x", "gdpr"), emptyList())
+    private fun compiled(text: String, reach: Reach, teams: Boolean = true): String {
+        val binder = QueryBinder(listOf("x", "gdpr"), emptyList(), teams)
         return idsOf(checkNotNull(binder.bind(parseQuery(text))) { binder.diagnostics.toString() }, reach).toString()
     }
 
@@ -177,14 +177,16 @@ class QueryReachTest {
         for (list in listOf("classifications", "ownClassifications", "toadieSameAs", "toadieUsedBy", "toadieUsers")) {
             // Against a property they would be read, hidden carriers too, once a row, and the time would tell how many there are.
             for (comparison in listOf("c.name IN c.$list", "c.$list CONTAINS c.name", "c.$list STARTS WITH c.name")) {
-                val binder = QueryBinder(emptyList(), emptyList())
+                val binder = QueryBinder(emptyList(), emptyList(), teams = true)
                 assertNull(binder.bind(parseQuery("MATCH (c:Column) WHERE $comparison RETURN c")), comparison)
                 assertEquals(listOf(QueryCode.TYPE_MISMATCH.name), binder.diagnostics.map { it.code }, comparison)
             }
             for (comparison in listOf("'x' IN c.$list", "c.$list CONTAINS 'x'", "c.$list =~ 'x'", "c.$list IS NULL")) {
-                val found = lookUps(compiled("MATCH (c:Column) WHERE $comparison RETURN c", reach))
-                assertTrue(found.isNotEmpty(), comparison)
-                assertEquals(emptyList(), found.filter(row::containsMatchIn), "a look-up asks nothing of the row: $comparison")
+                for (teams in listOf(true, false)) {
+                    val found = lookUps(compiled("MATCH (c:Column) WHERE $comparison RETURN c", reach, teams))
+                    assertTrue(found.isNotEmpty(), comparison)
+                    assertEquals(emptyList(), found.filter(row::containsMatchIn), "a look-up asks nothing of the row: $comparison")
+                }
             }
         }
     }
@@ -316,7 +318,7 @@ class QueryReachTest {
     private val queries get() = QueryService(sharedDatabaseForTests())
 
     private suspend fun page(query: String, reach: Reach, page: Int = 1, size: Int = 100): AssetPage =
-        queries.run(query, PageRequest(page, size, emptyList()), 1u, reach)
+        queries.run(query, PageRequest(page, size, emptyList()), 1u, reach, teams = true)
 
     /** Each query with what a key that sees only the first database is answered. One that sees both is answered something else. */
     private fun probes(f: Fixture): Map<String, String> {
@@ -394,7 +396,7 @@ class QueryReachTest {
             val reach = Reach.of(seesAll = false, changesAll = false, listed = mapOf(seen.id to false))
 
             suspend fun databases(condition: String, reach: Reach) =
-                queries.run("MATCH (a:Database) WHERE $condition RETURN a", PageRequest(1, 100, emptyList()), 1u, reach)
+                queries.run("MATCH (a:Database) WHERE $condition RETURN a", PageRequest(1, 100, emptyList()), 1u, reach, teams = true)
                     .items.map { it.databaseId }.toSet()
 
             for (condition in listOf(

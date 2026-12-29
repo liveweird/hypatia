@@ -2,10 +2,12 @@ package ch.nokillswit.integration
 
 import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
+import ch.nokillswit.catalog.AddedToadieReference
 import ch.nokillswit.catalog.AssetDetailResponse
 import ch.nokillswit.catalog.AssetFilter
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetPage
+import ch.nokillswit.catalog.AssetRef
 import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.AssetServiceKey
 import ch.nokillswit.catalog.ClassificationServiceKey
@@ -27,6 +29,7 @@ import ch.nokillswit.catalog.MetadataEdit
 import ch.nokillswit.catalog.OwnerServiceKey
 import ch.nokillswit.catalog.ToadieReferenceResponse
 import ch.nokillswit.catalog.ToadieReferenceServiceKey
+import ch.nokillswit.catalog.ToadieReferenceToAdd
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.translatingFailures
 import ch.nokillswit.plugins.isUniqueViolation
@@ -176,6 +179,20 @@ internal class KeyCatalog private constructor(
     suspend fun toadieReferences(assetId: UInt, users: Int): List<ToadieReferenceResponse> =
         services.references.listForKey(assetId, reach, users)
 
+    /** Adds [references] at once, all or none, and returns each as it is then; null for one that its asset has already. */
+    suspend fun addToadieReferences(references: List<ToadieReferenceToAdd>): List<AddedToadieReference?> =
+        services.references.createForKey(references, principal.accountId(), reach)
+
+    /**
+     * The asset of the reference [id], for a call that suggests to remove it: `404` when there is none, when the key does not see the
+     * asset and when the reference means a team or a person of Toadie, all alike; then `403` when the key may not change the asset.
+     * The write judges all of it again.
+     */
+    suspend fun assetOfToadieReference(id: UInt): AssetRef = services.references.assetToRemoveFrom(id, reach)
+
+    /** Removes the reference [id] at once and returns the id of the asset it was said of. */
+    suspend fun removeToadieReference(id: UInt): UInt = services.references.deleteForKey(id, principal.accountId(), reach)
+
     // --- Registries, duplicates and queries ------------------------------------------------------------------------------------
 
     suspend fun classifications() = services.classifications.list(reach)
@@ -188,7 +205,9 @@ internal class KeyCatalog private constructor(
 
     suspend fun duplicateCandidates(search: String?, paging: PageRequest) = services.duplicates.list(search, null, paging, reach)
 
-    suspend fun runQuery(text: String, paging: PageRequest): AssetPage = services.queries.run(text, paging, principal.accountId(), reach)
+    /** A key is told of no team and no person of Toadie, so its query finds nothing by them either. */
+    suspend fun runQuery(text: String, paging: PageRequest): AssetPage =
+        services.queries.run(text, paging, principal.accountId(), reach, teams = false)
 
     /** Without the keys of the owners: an agent has `list_owners` for those. */
     suspend fun queryVocabulary() = services.queries.vocabulary(withOwnerKeys = false)

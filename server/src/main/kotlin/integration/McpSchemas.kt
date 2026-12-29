@@ -12,7 +12,7 @@ import kotlinx.serialization.json.put
 /**
  * Pure MCP tool-schema/result builders — no service, no database. One tiny function per
  * JSON Schema shape, so
- * `McpReadTools.kt`/`McpWriteTools.kt` read as a plain list of `objectSchema(...)` calls.
+ * `McpReadTools.kt`, `McpWriteTools.kt` and `McpToadieTools.kt` read as a plain list of `objectSchema(...)` calls.
  */
 
 internal fun objectSchema(properties: Map<String, JsonObject>, required: List<String> = emptyList()): ToolSchema =

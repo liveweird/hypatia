@@ -50,6 +50,13 @@ internal suspend fun toadieIsRead(): Boolean = SqlText("SELECT $TOADIE_IS_READ A
 internal suspend fun toadieCopyCanBeAsked(): Boolean =
     SqlText("SELECT $TOADIE_COPY_CAN_BE_ASKED AS answer").rows { it.bool("answer") }.single()
 
+/** SQL: when Toadie was last read, in epoch milliseconds; NULL for never. */
+internal const val TOADIE_LAST_READ_AT = "(SELECT last_success_at FROM toadie_status WHERE id = 1)"
+
+/** [TOADIE_LAST_READ_AT] in the caller's transaction. */
+internal suspend fun toadieLastReadAt(): Long? =
+    SqlText("SELECT $TOADIE_LAST_READ_AT AS answer").rows { it.longOrNull("answer") }.singleOrNull()
+
 /** As [toadieIsRead], with the relations that mean use: null where Toadie is not read. */
 internal suspend fun toadieUsageRelations(): List<String>? =
     SqlText("SELECT usage_relations FROM toadie_connection WHERE id = 1 AND enabled").rows { it.textList("usage_relations") }

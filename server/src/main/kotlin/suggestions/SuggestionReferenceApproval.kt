@@ -3,6 +3,7 @@ package ch.nokillswit.suggestions
 import ch.nokillswit.authz.TypedConflictException
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.TOO_MANY_TOADIE_REFERENCES
+import ch.nokillswit.catalog.ToadieReferenceEntry
 import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.catalog.ToadieReferenceRequest
 import ch.nokillswit.catalog.ToadieReferenceToAdd
@@ -51,7 +52,8 @@ internal suspend fun applyReferences(
     val additions = ready.filter { it.action == SuggestionAction.ADD }
         .groupBy { Said(it.assetId, it.toToadie.names.kind, entities[it.id]?.toString() ?: it.toToadie.subject) }
     for ((id, rows) in removals) {
-        removeToadieReference(events, id, actingUserId, Reach.EVERYTHING, suggestionEventParams(rows, edited = false))
+        val params = suggestionEventParams(rows, edited = false)
+        removeToadieReference(events, id, actingUserId, Reach.EVERYTHING, ToadieReferenceEntry.PERSON, params)
     }
     val created = ArrayList<UInt>()
     val applied = ArrayList(removals.values.flatten())

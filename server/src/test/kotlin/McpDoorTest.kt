@@ -38,7 +38,8 @@ class McpDoorTest {
     fun `no file a tool can go through names a service class or asks the database itself`() {
         assertEquals(emptySet(), besideTheTools - sources.map { it.name }.toSet(), "a file that is gone leaves the list")
         val tools = sources.filter { it.name !in besideTheTools }
-        assertTrue(tools.map { it.name }.containsAll(listOf("McpReadTools.kt", "McpWriteTools.kt")), "the sweep must see the tools")
+        val expected = listOf("McpReadTools.kt", "McpWriteTools.kt", "McpToadieTools.kt")
+        assertTrue(tools.map { it.name }.containsAll(expected), "the sweep must see the tools")
         val found = tools.flatMap { file ->
             listOf(namesService, asksDatabase).flatMap { it.findAll(file.readText()) }.map { "${file.name}: ${it.value}" }
         }

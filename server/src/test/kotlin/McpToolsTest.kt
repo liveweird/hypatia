@@ -4,16 +4,19 @@ import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.catalog.Reach
+import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.integration.IntegrationClientPrincipal
 import ch.nokillswit.integration.IntegrationLimits
 import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.integration.McpToolContext
+import ch.nokillswit.integration.NewToadieReference
 import ch.nokillswit.integration.argBool
 import ch.nokillswit.integration.argIds
 import ch.nokillswit.integration.argInt
 import ch.nokillswit.integration.argObjects
 import ch.nokillswit.integration.argString
 import ch.nokillswit.integration.guarded
+import ch.nokillswit.integration.items
 import ch.nokillswit.integration.mcpPageRequest
 import ch.nokillswit.integration.requireString
 import ch.nokillswit.integration.stringProp
@@ -227,6 +230,20 @@ class McpToolsTest {
             assertTrue(denied.hasKeyValue("tool", "t"))
             assertTrue(denied.hasKeyValue("needs", "write"))
             assertTrue(capture.events.any { it.message == "integration.mcp_call" && it.hasKeyValue("ok", false) })
+        }
+    }
+
+    @Test
+    fun `a reference to Toadie that cannot be read names its item and no class of ours`() {
+        fun read(vararg fields: Pair<String, Any?>) = CallToolRequest(
+            CallToolRequestParams("t", mcpArgs("items" to listOf(mapOf("path" to "a", "blueprint" to "b", "identifier" to "c") + fields))),
+        ).items<NewToadieReference>("items", 1).single()
+        assertEquals(NewToadieReference("a", ToadieReferenceKind.USED_BY, "b", "c", null), read("kind" to "USED_BY"))
+        val unfit = listOf(emptyArray(), arrayOf("kind" to "ALIKE"), arrayOf("kind" to "SAME", "team" to "x"), arrayOf("kind" to 1))
+        for (fields in unfit) {
+            val refused = assertFailsWith<BadRequestException> { read(*fields) }.message.orEmpty()
+            assertTrue(refused.startsWith("items[0]: "), refused)
+            assertTrue("ch.nokillswit" !in refused, refused)
         }
     }
 

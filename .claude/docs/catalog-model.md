@@ -31,7 +31,7 @@ outer whitespace is written in double quotes (`catalog/AssetPath.kt`).
 | comment in the database, row estimate | classifications |
 | keys and indexes (`table_keys`) | links with provenance USER or AGENT |
 | links with provenance DATABASE | owner of a database, schema or table (people; an agent only suggests one, and a `trusted` key's `annotate_assets` sets it at once) |
-| references to entities of Toadie on a database, schema or table (people only: no agent tool sets one; `get_asset` shows them and an agent's `run_query` may ask for them) |
+| references to entities of Toadie on a database, schema or table (people; an agent only suggests one, to add or to remove, and a `trusted` key does it at once; `get_asset` shows them and an agent's `run_query` may ask for them) |
 | | that a result does not need a classification of its source (people only: no agent tool sets or shows it; "Results to check") |
 
 The database's comment (`db_comment`) and the description are separate on purpose: the first follows the database, the second survives it.
@@ -319,7 +319,7 @@ say nothing of a question or a Keep.
 
 ## Suggestions
 
-An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets` (descriptions, origins, classifications and owners), `add_links`, `update_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both, with less for a `write` key (below, and `integration-api.md` "Suggesting and applying"). A suggestion
+An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets` (descriptions, origins, classifications and owners), `add_links`, `update_links`, `remove_link`, `add_toadie_references` and `remove_toadie_reference` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both, with less for a `write` key (below, and `integration-api.md` "Suggesting and applying"). A suggestion
 (`suggestions`, `V11`; code in `suggestions/`) is ONE proposed fact about ONE asset: a description, an origin, an origin note, an owner (of a database, schema or table), one
 classification added or removed, one reference to Toadie added or removed (of a database, schema or table), or one link added, removed or corrected (about its source). It is not metadata, and nothing that reads metadata reads the table (lists,
 filters, effective classifications, the query language, the graph, the lineage read, the paths read, the overview, duplicate candidates), so an unconfirmed fact never
@@ -400,13 +400,14 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
 - **Owner** (`SuggestedOwner`, kind `OWNER`, actions `SET` and `CLEAR`, subject `owner`: one fact per asset; V23 adds `suggestions.owner_id`, a foreign key `ON DELETE RESTRICT` that only an OWNER SET row has, `ck_suggestions_owner_sets_one` and `ck_suggestions_owner_only_for_owner`). Only a database, schema or table has one (`requireOwnable`), and the owner must exist and not be deleted when it is suggested. Its base is the md5 of the asset's OWN `owner_id` as text (`md5('')` says it had none; no base is `CHANGED_SINCE`, failing closed), so an owner whose key was renamed is still the same one. The asset's own owner judges `ALREADY_SO` (a CLEAR is already so when it has none of its own, whatever it inherits), `CHANGED_SINCE` (the identity differs from the base) and `RIVAL` (another owner or the clearing); what was rejected is the same asset, action and owner. `OWNER_GONE` (the suggested owner is deleted) comes right after `CLASSIFICATION_GONE`: it cannot be approved, not with `force` and not with an edit to another owner (`409` `owner-gone`; reject it). An approval locks the suggested owners `FOR SHARE` after the classifications and the owner delete locks the owner `FOR UPDATE`, so a delete that races an approval either comes first (the row is `OWNER_GONE`) or finds the owner in use. **Approving one** takes `ownerId` as the edit of an OWNER SET row (another owner; `400` for an unknown or deleted one, or on another kind); the history line is the ordinary `owner.from`/`owner.to` with `suggestedBy` and, for an edit, `suggestionEdited`. An agent reads its own as the owner's key (`OwnSuggestion.owner`; `factName` is `owner`), and the list shows `owner` (the suggested one) and `current.owner` (the asset's own). Nothing that reads confirmed metadata reads it: `SuggestionSeparationTest` pins it for the lists, the detail, the query language, the overview, the graph and the tools.
 - **Reference to Toadie** (`SuggestedReferenceAddition`, `SuggestedReferenceRemoval`, kind `REFERENCE`, actions `ADD` and `REMOVE`; `SuggestionReferenceWrites.kt`
   and `SuggestionReferenceReads.kt`; V32 adds `suggestions.toadie_kind`, `toadie_blueprint`, `toadie_identifier` and `reference_id`, which only such a row has,
-  the last one only a REMOVE). So far only `SuggestionService.suggest` takes one: no tool of a key makes it.
+  the last one only a REMOVE). An agent makes one with `add_toadie_references` and `remove_toadie_reference` ([integration-api.md](integration-api.md) "Adding and removing references to Toadie").
   - **It is words, bound to no entity.** The row keeps the names as they were given (a REMOVE those the reference went by when it was suggested), and what they
     mean is asked of the copy whenever the row is read (`toadieEntityNow`, `toadie/ToadieReferenceIds.kt`: none while the server does not read Toadie or a
     reading is held back). No reading of Toadie touches a waiting row. The subject is `ref:<KIND>:<md5 of the two names without case>` or `unref:<reference id>`.
   - **Adding one** is judged as one an agent adds at once: a column, an asset that is not ACTIVE, bad names or a hidden character in the note are a `400`, and so is
     an entity that the copy does not have while it can be asked, unless the asset says that reference already. While the copy cannot be asked the names are taken as
-    they are. A **removal** names a reference of the asset by its id: `404` for one that is not there.
+    they are. A team or a person of Toadie is refused before anything is looked up. A **removal** names a reference of the asset by its id: `404` for one that is not there,
+    and for one that means a team or a person.
   - **`base_hash`** of an ADD is the md5 of the id of the entity its names meant (`md5('')` for none; a reworded repeat keeps it, unless it was none: then it takes the one the names mean by now); a REMOVE has none, since the id of a reference is never used again.
   - `ALREADY_SO`: the asset has the same reference of its own (`SAME_REFERENCE_SQL`, the rule of the references themselves, so by the entity and whatever the note),
     or the one to remove is gone. `CHANGED_SINCE`, for an ADD only: its names meant an entity and mean another or none now, which is also so while the copy cannot be
@@ -834,7 +835,7 @@ entity ("A reference follows its entity" below); the row and the history keep th
   `.claude/docs/persistence.md` "Toadie copy (V27)".
   - **Creating** takes the id of the entity the copy has for the names (exact spelling first, then without case, lowest id); no match,
     or a reading that is held back, leaves no id, and a later reading gives it. A person is never refused for an entity the copy does
-    not have: Toadie may be ahead of it. While a publish writes references it waits, and is a `409` if that takes too long
+    not have: Toadie may be ahead of it. An agent is, and never writes or removes a reference to a team or a person ([integration-api.md](integration-api.md) "Adding and removing references to Toadie"). While a publish writes references it waits, and is a `409` if that takes too long
     (`.claude/docs/persistence.md` "Locks and cooperating writers").
   - **The same reference** (`409`) is judged by the entity's id where the names find one, else by names: the typed ones of a never-found
     reference, the current ones of a found one, none of one whose entity is gone or that is set aside. So an asset may refer to a
@@ -887,7 +888,7 @@ entity ("A reference follows its entity" below); the row and the history keep th
   hashed form of `classified`: the ids that carry a reference are fetched once and the assets are tested against them (measured with
   200,000 columns and 4,800 references: the page and the count of every value, also `NONE`, in 15 to 130 ms, the graph in 10 to 30 ms, no new
   index; a text comparison joins the entity of each reference for its current names). A reference stays on an asset that left its database, so a REMOVED table is found by its own and its schema's. An agent
-  reads the references in effect for one asset in `get_asset` ([integration-api.md](integration-api.md) "References to Toadie in an answer", with what is left out), and no key can write one (the route is a person's); it may use the three lists in `run_query`, which
+  reads the references in effect for one asset in `get_asset` ([integration-api.md](integration-api.md) "References to Toadie in an answer", with what is left out) and writes them with tools of their own (the REST routes are a person's); it may use the three lists in `run_query`, which
   returns assets and never the references themselves.
 
 ## A damaged row

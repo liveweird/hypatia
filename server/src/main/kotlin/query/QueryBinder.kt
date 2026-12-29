@@ -29,7 +29,10 @@ internal class BoundEdge(
     val hops: IntRange get() = pattern.range ?: 1..1
 }
 
-/** `MATCH … WHERE …` as a whole, or one `EXISTS { … }`: the [nodes] it introduces, its [edges] and its conditions. */
+/**
+ * `MATCH … WHERE …` as a whole, or one `EXISTS { … }`: the [nodes] it introduces, its [edges] and its conditions. Without [teams] its
+ * lists of entities of Toadie hold no team and no person.
+ */
 internal class BoundBlock(
     val scope: Map<String, Bound>,
     val nodes: List<BoundNode>,
@@ -37,6 +40,7 @@ internal class BoundBlock(
     val inline: List<InlineCondition>,
     val where: List<Expr>,
     val exists: Map<Expr.Exists, BoundBlock>,
+    val teams: Boolean,
 )
 
 internal class InlineCondition(val node: BoundNode, val property: QueryProperty, val literal: Literal)
@@ -47,7 +51,11 @@ internal class BoundQuery(val block: BoundBlock, val returned: List<BoundNode>, 
  * Gives a parsed query its meaning: which variable is which kind of asset, which link a relationship is, whether every property
  * exists and every comparison makes sense. Reports everything it finds wrong, in source order; [bind] answers null then.
  */
-internal class QueryBinder(private val classificationKeys: List<String>, private val ownerKeys: List<String>) {
+internal class QueryBinder(
+    private val classificationKeys: List<String>,
+    private val ownerKeys: List<String>,
+    private val teams: Boolean,
+) {
     private val found = mutableListOf<QueryDiagnostic>()
     private var aliases = 0
 
@@ -95,7 +103,7 @@ internal class QueryBinder(private val classificationKeys: List<String>, private
         checkConnected(patterns, where, outer)
         val exists = IdentityHashMap<Expr.Exists, BoundBlock>()
         where.forEach { checkExpression(it, scope, exists) }
-        return BoundBlock(scope, nodes, edges, inline, where, exists)
+        return BoundBlock(scope, nodes, edges, inline, where, exists, teams)
     }
 
     // --- Patterns -------------------------------------------------------------------------------------------------------------------

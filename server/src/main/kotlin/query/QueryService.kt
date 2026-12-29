@@ -51,15 +51,24 @@ class QueryService(private val database: R2dbcDatabase) {
 
     /** What is wrong with [text]; empty when it would run. */
     suspend fun check(text: String, userId: UInt): List<QueryDiagnostic> = try {
-        val patterns = RegexPattern.allIn(bind(text).block)
+        val patterns = RegexPattern.allIn(bind(text, teams = true).block)
         if (patterns.isNotEmpty()) slots.withSlot(userId) { requireRegexes(patterns) }
         emptyList()
     } catch (e: InvalidQueryException) {
         e.diagnostics
     }
 
-    /** One page of the assets the query returns to [reach], by path: the total and the pages are of those alone. */
-    suspend fun run(text: String, paging: PageRequest, userId: UInt, reach: Reach): AssetPage = evaluate(text, userId) { query ->
+    /**
+     * One page of the assets the query returns to [reach], by path: the total and the pages are of those alone. [teams] as in
+     * [evaluate].
+     */
+    suspend fun run(
+        text: String,
+        paging: PageRequest,
+        userId: UInt,
+        reach: Reach,
+        teams: Boolean,
+    ): AssetPage = evaluate(text, userId, teams) { query ->
         val limit = "SELECT c.total, p.id FROM (SELECT count(*) AS total FROM found) c LEFT JOIN (" +
             "SELECT a.id, row_number() OVER (ORDER BY $BY_PATH) AS place FROM $ASSET_WITH_PARENTS " +
             "WHERE a.id IN (SELECT f.id FROM found f) ORDER BY place"
@@ -71,10 +80,11 @@ class QueryService(private val database: R2dbcDatabase) {
     /**
      * Runs [block] over the bound query [text] in a read-only transaction under the query budget. A refused query is an
      * [InvalidQueryException], one that runs out of time or of temporary space included; a `429` says that too many run already, in
-     * all or for [userId].
+     * all or for [userId]. Without [teams], for an integration key, the lists of entities of Toadie hold no team and no person: a reach
+     * cannot say so, since a key that sees everything has the reach of a person.
      */
-    internal suspend fun <T> evaluate(text: String, userId: UInt, block: suspend (BoundQuery) -> T): T {
-        val query = bind(text)
+    internal suspend fun <T> evaluate(text: String, userId: UInt, teams: Boolean, block: suspend (BoundQuery) -> T): T {
+        val query = bind(text, teams)
         return slots.withSlot(userId) {
             requireRegexes(RegexPattern.allIn(query.block))
             budgeted { block(query) }
@@ -100,13 +110,13 @@ class QueryService(private val database: R2dbcDatabase) {
 
     private fun refused(code: QueryCode, message: String) = InvalidQueryException(listOf(code.at(null, message)))
 
-    private suspend fun bind(text: String): BoundQuery {
+    private suspend fun bind(text: String, teams: Boolean): BoundQuery {
         val query = try {
             parseQuery(text)
         } catch (expected: QueryException) {
             throw InvalidQueryException(listOf(expected.diagnostic))
         }
-        val binder = suspendTransaction(database) { QueryBinder(classificationKeys(), ownerKeys()) }
+        val binder = suspendTransaction(database) { QueryBinder(classificationKeys(), ownerKeys(), teams) }
         return binder.bind(query) ?: throw InvalidQueryException(binder.diagnostics)
     }
 

@@ -19,13 +19,14 @@ class QueryBinderTest {
     private val owners = listOf("payments-squad", "retail")
 
     private fun diagnostics(text: String): List<QueryDiagnostic> {
-        val binder = QueryBinder(keys, owners)
+        val binder = QueryBinder(keys, owners, teams = true)
         val bound = binder.bind(parseQuery(text))
         assertEquals(bound == null, binder.diagnostics.isNotEmpty(), "bound exactly when nothing was found: $text")
         return binder.diagnostics
     }
 
-    private fun bound(text: String): BoundQuery = QueryBinder(keys, owners).bind(parseQuery(text)) ?: error("`$text` should bind")
+    private fun bound(text: String): BoundQuery =
+        QueryBinder(keys, owners, teams = true).bind(parseQuery(text)) ?: error("`$text` should bind")
 
     private fun codes(text: String) = diagnostics(text).map { it.code }
 

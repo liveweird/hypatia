@@ -39,10 +39,11 @@ internal class QueryProperty(
 
 /**
  * A list of entities of Toadie that bears on an asset (`catalog/ToadieReferenceConditions.kt`): whether the asset [on] has an item
- * that `matching` holds for, or any item at all. The statement it gives reads `asset_toadie_references` as `x`.
+ * that `matching` holds for, or any item at all. The statement it gives reads `asset_toadie_references` as `x`. Without `teams` the
+ * teams and people of Toadie are left out ([BoundBlock.teams]).
  */
 internal fun interface ToadieList {
-    fun on(alias: String, matching: ((item: SqlText) -> SqlText)?): SqlText
+    fun on(alias: String, teams: Boolean, matching: ((item: SqlText) -> SqlText)?): SqlText
 }
 
 private inline fun <reified E : Enum<E>> names(): List<String> = enumValues<E>().map { it.name }
@@ -127,12 +128,12 @@ private val EVERY_ASSET = listOf(
         TOADIE_SAME_AS,
         "The entities of Toadie it is said to be the same as, its table's, schema's and database's too: each is its blueprint, a space " +
             "and its identifier, as in 'resource orders-db'. Every comparison ignores case.",
-    ) { alias, matching -> toadieReferenced(alias, ToadieReferenceKind.SAME, matching) },
+    ) { alias, teams, matching -> toadieReferenced(alias, ToadieReferenceKind.SAME, teams, matching) },
     toadieList(
         TOADIE_USED_BY,
         "The entities of Toadie that are said to use it, its table's, schema's and database's too: each is its blueprint, a space " +
             "and its identifier, as in 'service checkout'. Every comparison ignores case.",
-    ) { alias, matching -> toadieReferenced(alias, ToadieReferenceKind.USED_BY, matching) },
+    ) { alias, teams, matching -> toadieReferenced(alias, ToadieReferenceKind.USED_BY, teams, matching) },
     toadieList(
         TOADIE_USERS,
         "The entities that use, by Toadie's own relations, what it or its table, schema or database is said to be the same as: each " +

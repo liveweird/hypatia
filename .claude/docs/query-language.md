@@ -51,7 +51,7 @@ comparison = operand (= <> < <= > >= =~ CONTAINS "STARTS WITH" "ENDS WITH" IN) o
   (a capital `İ`, a final `ς`), so a pattern may match what `IN` does not and the other way round. As the classifications, they are
   compared with a written-out text only (besides, an item is `blueprint identifier`, so no property could equal or contain it). The rest
   behaves as the lists of classifications too: `IS NULL` is empty, a text operator asks whether any item fits, and the items are open
-  (no `UNKNOWN_VALUE`). An agent may use them in `run_query`; the answer is assets, never the references.
+  (no `UNKNOWN_VALUE`). An agent may use them in `run_query`, where they hold no teams ("What a key's query leaves out"); the answer is assets, never the references.
 - `toadieUsers` holds the entities that use, by Toadie's own relations, what the `SAME` references in effect mean
   ([catalog-model.md](catalog-model.md) "References to Toadie", "Who uses it"), empty while Toadie is not read. Its items and comparisons
   are those of the two lists above. `MATCH (d:Database) WHERE 'service checkout' IN d.toadieUsers RETURN d` asks which databases the
@@ -108,6 +108,15 @@ What stays is time, and with it `TIMEOUT`, which is an error: a query can take l
 classification key or a reference written out, all its carriers are read, so the time may grow with how many hidden assets carry it;
 and an exact value that somebody guesses may cost a little more the more often it occurs there, since the indexes and the planner's
 statistics are over the whole catalog. No answer and no total depends on a hidden database.
+
+## What a key's query leaves out
+
+An integration key is told of no team and no person of Toadie ([integration-api.md](integration-api.md) "References to Toadie in an answer"), so
+for every key, also one that sees every database, `toadieSameAs`, `toadieUsedBy` and `toadieUsers` hold no item whose blueprint is `_team` or
+`_user`, by the name the entity has now, and `toadieUsers` nobody who uses a team. The lists read as if such references were not there: `IS NULL` holds where
+there is nothing else. A text operator is asked of no such item (`told`, a `CASE`), so that the time of a pattern tells nothing of its name.
+A reach cannot say this, since a key that sees everything has the reach of a person: `QueryService.run` and `evaluate` take `teams`, without a default.
+`QUERY_SYNTAX` tells the agent.
 
 ## Diagnostics
 

@@ -33,7 +33,7 @@ fun Application.configureQueryRoutes() {
             post<QueryResource> {
                 val request = call.receive<QueryRequest>()
                 val paging = validatedPage(request.page, request.pageSize)
-                call.respond(queries.run(request.query, paging, call.caller().userId, Reach.EVERYTHING))
+                call.respond(queries.run(request.query, paging, call.caller().userId, Reach.EVERYTHING, teams = true))
             }
             post<QueryResource.Check> {
                 val diagnostics = queries.check(call.receive<QueryCheckRequest>().query, call.caller().userId)

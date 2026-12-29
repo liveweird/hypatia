@@ -144,16 +144,57 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
      * for an entity the copy does not have.
      */
     suspend fun create(assetId: UInt, request: ToadieReferenceRequest, actingUserId: UInt, reach: Reach): UInt =
-        // READ COMMITTED, so that what is read after waiting for a publish is what it committed.
-        suspendTransaction(database, transactionIsolation = IsolationLevel.READ_COMMITTED) {
+        writing {
             val item = ToadieReferenceToAdd(assetId, request)
             checkNotNull(addToadieReferences(events, listOf(item), actingUserId, reach, ToadieReferenceEntry.PERSON).single())
         }
 
-    /** Removes a reference and leaves its history line: [removeToadieReference], which says what is refused. */
-    suspend fun delete(id: UInt, actingUserId: UInt, reach: Reach) = suspendTransaction(database) {
-        removeToadieReference(events, id, actingUserId, reach)
+    /** Removes a reference as a person does and leaves its history line: [removeToadieReference], which says what is refused. */
+    suspend fun delete(id: UInt, actingUserId: UInt, reach: Reach) {
+        writing { removeToadieReference(events, id, actingUserId, reach, ToadieReferenceEntry.PERSON) }
     }
+
+    /**
+     * Adds [items] at once as an agent does, all or none ([addToadieReferences] says what is refused), and returns each as it is then,
+     * in their order: null for one that its asset has already.
+     */
+    internal suspend fun createForKey(
+        items: List<ToadieReferenceToAdd>,
+        actingUserId: UInt,
+        reach: Reach,
+    ): List<AddedToadieReference?> = writing {
+        val ids = addToadieReferences(events, items, actingUserId, reach, ToadieReferenceEntry.AGENT)
+        val added = addedReferences(ids.filterNotNull())
+        ids.map { id -> id?.let(added::getValue) }
+    }
+
+    /** As [delete], for an agent, who is told of none that means a team or a person. Returns the asset's id. */
+    suspend fun deleteForKey(id: UInt, actingUserId: UInt, reach: Reach): UInt = writing {
+        removeToadieReference(events, id, actingUserId, reach, ToadieReferenceEntry.AGENT)
+    }
+
+    /** The asset of the reference [id], for an agent that suggests to remove it: [referenceToRemove], which says what is refused. */
+    suspend fun assetToRemoveFrom(id: UInt, reach: Reach): AssetRef =
+        suspendTransaction(database, readOnly = true) { referenceToRemove(id, reach, ToadieReferenceEntry.AGENT) }
+
+    /** READ COMMITTED, so that what is read after waiting for a publish is what it committed. */
+    private suspend fun <T> writing(block: suspend () -> T): T =
+        suspendTransaction(database, transactionIsolation = IsolationLevel.READ_COMMITTED) { block() }
+}
+
+/** The references [ids], which the caller's transaction has added, by the names they go by and with what the copy says of them. */
+private suspend fun addedReferences(ids: List<UInt>): Map<UInt, AddedToadieReference> {
+    if (ids.isEmpty()) return emptyMap()
+    val readsToadie = toadieIsRead()
+    return SqlText(
+        "SELECT x.id, x.kind, ${referenceEntityColumns(readsToadie)} FROM asset_toadie_references x " +
+            "${referenceEntityJoins(readsToadie)} WHERE x.id = ",
+    ).bindAnyId(ids).rows {
+        AddedToadieReference(
+            it.id("id"), ToadieReferenceKind.valueOf(it.text("kind")), it.text("blueprint"), it.text("identifier"),
+            ToadieState.valueOf(it.text("toadie_state")),
+        )
+    }.associateBy { it.id }
 }
 
 /** An asset's own references, then those of its table, schema and database, each in the order they were made. */

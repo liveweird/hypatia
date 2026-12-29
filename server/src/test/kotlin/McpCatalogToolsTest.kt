@@ -98,7 +98,7 @@ class McpCatalogToolsTest {
     // --- the catalogue and the read tools ------------------------------------------------------------------------------
 
     @Test
-    fun `every key sees the same seventeen tools`() = testApplication {
+    fun `every key sees the same nineteen tools`() = testApplication {
         enabled()
         reader { agent ->
             val response = agent.http.post("/integration/mcp") {
@@ -114,6 +114,7 @@ class McpCatalogToolsTest {
                     "list_databases", "list_classifications", "list_owners", "search_assets", "get_asset", "run_query",
                     "describe_query_language", "list_duplicate_candidates", "list_suggestions", "annotate_assets", "add_links",
                     "remove_link", "import_schema", "withdraw_suggestions", "list_links", "update_links", "describe_lineage_method",
+                    "add_toadie_references", "remove_toadie_reference",
                 ),
                 names,
             )
@@ -1153,6 +1154,12 @@ class McpCatalogToolsTest {
                     "remove_link" to args("linkId" to 1),
                     "update_links" to args("links" to listOf(mapOf("linkId" to 1, "note" to "no"))),
                     "import_schema" to args("database" to db.name, "schemas" to listOf(mapOf("name" to "x"))),
+                    "add_toadie_references" to args(
+                        "items" to listOf(
+                            mapOf("path" to "${db.name}.public.orders", "kind" to "SAME", "blueprint" to "resource", "identifier" to "x"),
+                        ),
+                    ),
+                    "remove_toadie_reference" to args("referenceId" to 1),
                 )
                 for ((tool, arguments) in refused) {
                     val outcome = agent.call(tool, arguments)

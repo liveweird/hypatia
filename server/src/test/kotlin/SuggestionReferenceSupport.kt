@@ -37,8 +37,8 @@ import kotlin.test.assertEquals
 import kotlinx.serialization.json.Json
 
 /*
- * What the tests of suggested references to Toadie share. No tool makes such a suggestion yet, so `suggest` is called here as one
- * would, over the database that has a copy of Toadie to ask ([ToadieOwnerFixture]).
+ * What the tests of suggested references to Toadie share. `suggest` is called here as the tools of a key do
+ * (`McpToadieWriteTest`), over the database that has a copy of Toadie to ask ([ToadieOwnerFixture]).
  */
 
 /** A shop whose administrator decides, and keys that suggest about it. */
