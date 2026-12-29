@@ -2762,6 +2762,22 @@ export interface components {
             owner: components["schemas"]["OwnerRef"];
             /** @description The asset that has it. */
             from: components["schemas"]["OwnerHolder"];
+            source: components["schemas"]["OwnerSource"];
+        };
+        /**
+         * @description `HAND`: set on the asset by a person or a trusted key. `TOADIE`: given by the team of Toadie that the asset's own `SAME` references name, worked out when read and never stored.
+         * @enum {string}
+         */
+        OwnerSource: "HAND" | "TOADIE";
+        ToadieOwner: {
+            owner: components["schemas"]["OwnerRef"];
+            team: components["schemas"]["ToadieOwnerTeam"];
+        };
+        /** @description The `_team` entity of Toadie that the owner is tied to. */
+        ToadieOwnerTeam: {
+            identifier: string;
+            /** @description Empty where Toadie gives the team none. */
+            title: string;
         };
         /**
          * @description A Mantine palette name.
@@ -2852,9 +2868,17 @@ export interface components {
             inheritedClassifications: components["schemas"]["ClassificationRef"][];
             /** @description For a table, those of its columns. */
             columnClassifications: components["schemas"]["ClassificationRef"][];
-            /** @description The asset's own. A column has none. */
+            /** @description The asset's own, set by hand. A column has none. */
             owner: components["schemas"]["OwnerRef"] | null;
-            /** @description The nearest owner above the asset (table, schema, database), whether or not it has its own. In effect is `owner`, else this. */
+            /**
+             * @description The owner that Toadie gives the asset itself, through its own `SAME` references, also where `owner` is set. `null` where
+             *     it gives none. A column has none.
+             */
+            toadieOwner: components["schemas"]["ToadieOwner"] | null;
+            /**
+             * @description The nearest owner above the asset (table, then schema, then database), whether or not it has its own; where an asset
+             *     above has both, the one set by hand. In effect is `owner`, else `toadieOwner.owner`, else `inheritedOwner.owner`.
+             */
             inheritedOwner: components["schemas"]["InheritedOwner"] | null;
         };
         AssetPage: {
@@ -3436,7 +3460,7 @@ export interface components {
             description: string | null;
             /**
              * Format: int64
-             * @description Assets that are not deleted and have it themselves.
+             * @description Assets that are not deleted and have it set by hand.
              */
             assetCount: number;
             /** @description The team of Toadie the owner is tied to; null where it is tied to none. */
@@ -3493,7 +3517,7 @@ export interface components {
             childCount: number;
             /** @description Own, inherited and, for a table, its columns'. */
             classifications: components["schemas"]["ClassificationRef"][];
-            /** @description The owner in effect: its own, else the nearest above it. */
+            /** @description The owner in effect: its own, else the one Toadie gives it, else the nearest above it. */
             owner: components["schemas"]["OwnerRef"] | null;
         };
         GraphEdge: {
@@ -3588,7 +3612,7 @@ export interface components {
         };
         LineageOwnership: {
             owner: components["schemas"]["OwnerRef"];
-            /** @description The tables of `tables` it answers for, by id: their own owner, else the nearest above them (schema, then database). */
+            /** @description The tables of `tables` it answers for, by id: their own owner, else the one Toadie gives them, else the nearest above them (schema, then database). */
             tableIds: number[];
         };
         /** @description Two columns that a link of the answer joins, as the data flows. */
@@ -4933,8 +4957,9 @@ export interface components {
         /** @description Only assets with no classification, neither their own, inherited, nor (for a table) its columns'. */
         UnclassifiedFilter: boolean;
         /**
-         * @description Owner keys, any of them. An asset matches by the owner in effect: its own, else the nearest above it (table, schema,
-         *     database), which replaces the ones further up; a column has its table's. A key no owner has matches nothing.
+         * @description Owner keys, any of them. An asset matches by the owner in effect: its own, else the one Toadie gives it, else the nearest
+         *     above it (table, schema, database, each judged the same way), which replaces the ones further up; a column has its
+         *     table's. A key no owner has matches nothing.
          */
         OwnerFilter: string[];
         /** @description Only assets with no owner in effect. With `owner` nothing matches. */
@@ -5332,8 +5357,9 @@ export interface operations {
                 /** @description Only assets with no classification, neither their own, inherited, nor (for a table) its columns'. */
                 unclassified?: components["parameters"]["UnclassifiedFilter"];
                 /**
-                 * @description Owner keys, any of them. An asset matches by the owner in effect: its own, else the nearest above it (table, schema,
-                 *     database), which replaces the ones further up; a column has its table's. A key no owner has matches nothing.
+                 * @description Owner keys, any of them. An asset matches by the owner in effect: its own, else the one Toadie gives it, else the nearest
+                 *     above it (table, schema, database, each judged the same way), which replaces the ones further up; a column has its
+                 *     table's. A key no owner has matches nothing.
                  */
                 owner?: components["parameters"]["OwnerFilter"];
                 /** @description Only assets with no owner in effect. With `owner` nothing matches. */
@@ -6428,8 +6454,9 @@ export interface operations {
                 /** @description Only assets with no classification, neither their own, inherited, nor (for a table) its columns'. */
                 unclassified?: components["parameters"]["UnclassifiedFilter"];
                 /**
-                 * @description Owner keys, any of them. An asset matches by the owner in effect: its own, else the nearest above it (table, schema,
-                 *     database), which replaces the ones further up; a column has its table's. A key no owner has matches nothing.
+                 * @description Owner keys, any of them. An asset matches by the owner in effect: its own, else the one Toadie gives it, else the nearest
+                 *     above it (table, schema, database, each judged the same way), which replaces the ones further up; a column has its
+                 *     table's. A key no owner has matches nothing.
                  */
                 owner?: components["parameters"]["OwnerFilter"];
                 /** @description Only assets with no owner in effect. With `owner` nothing matches. */

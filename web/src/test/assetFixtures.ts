@@ -54,6 +54,7 @@ export function asset(overrides: Partial<Asset> = {}): Asset {
     inheritedClassifications: [],
     columnClassifications: [],
     owner: null,
+    toadieOwner: null,
     inheritedOwner: null,
     ...overrides,
   };
@@ -73,7 +74,7 @@ export function inheritedOwner(
   overrides: Partial<NonNullable<Asset["inheritedOwner"]>> = {},
   owner: Partial<NonNullable<Asset["owner"]>> = {},
 ): NonNullable<Asset["inheritedOwner"]> {
-  return { owner: ownerRef(owner), from: { id: 5, kind: "SCHEMA", name: "billing" }, ...overrides };
+  return { owner: ownerRef(owner), from: { id: 5, kind: "SCHEMA", name: "billing" }, source: "HAND", ...overrides };
 }
 
 export function column(overrides: Partial<Asset> = {}): Asset {

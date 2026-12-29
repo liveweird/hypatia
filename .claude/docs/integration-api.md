@@ -197,6 +197,15 @@ and it says why `update_links`, and a `write` key's `remove_link`, refuse it). `
 
 No key reads the list of results to check (`GET /api/v1/lineage/checks`) or those of one column (`GET /api/v1/assets/{id}/lineage-checks`), and no key reads or does anything about the decisions that a result does not need a classification of its source ([catalog-model.md](catalog-model.md) "Results to check"): no tool makes, shows or takes one back, `get_asset` says nothing of them, and the query language has no property for them. A `trusted` key's mark settles a result like any mark; a `write` key's waits, and the result stays to check.
 
+### Owners in an answer
+
+A database, schema or table in `get_asset` (its children too), `search_assets` and `run_query` says its owners by their keys
+([catalog-model.md](catalog-model.md) "Owners"): `owner`, the one set on it by hand; `toadieOwner`, the one a team of Toadie gives it
+itself, also beside an `owner`; and `inheritedOwner`, the nearest one above, only where it has neither (a column has only this one).
+Where both of its own are there, `owner` counts until a person decides, which the descriptions of `list_owners`, `get_asset` and
+`annotate_assets` say. No answer says the team, its title, the reference behind it or what a person has still to decide, and no key can set
+or remove `toadieOwner`: what `annotate_assets` writes is `owner`, so a `trusted` key that empties it leaves the asset with Toadie's.
+
 ### The lineage method
 
 What an agent does to record, from an application's code, which stored column is copied or computed from which: what counts, the form

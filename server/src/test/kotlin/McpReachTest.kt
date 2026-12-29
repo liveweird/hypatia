@@ -421,6 +421,38 @@ class McpReachTest {
     }
 
     @Test
+    fun `by the owner that Toadie gives a key finds only what it sees`() = testApplication {
+        ScheduledCopyDatabase.emptyCopy()
+        val fixture = ToadieOwnerFixture()
+        with(fixture) {
+            readingToadie("integration.enabled" to "true")
+            val (admin, adminId) = administratorAndId()
+            val payments = team("payments")
+            val store = entity("store", payments)
+            toadieSays(payments, store)
+            val paid = admin.tiedOwner(payments)
+            val seen = admin.shopDatabase()
+            val hidden = admin.shopDatabase()
+            for (database in listOf(seen, hidden)) admin.say(admin.assetAt(database.id, database.name).id, store)
+            val only = KeyAccess(
+                IntegrationScope.READ, seesAll = false, seesDatabaseIds = listOf(seen.id), changesAll = true,
+                changesDatabaseIds = emptyList(),
+            )
+            val agent = agent(adminId, only)
+
+            val found = agent.call("search_assets", mcpArgs("kind" to "TABLE", "owner" to paid.key))
+
+            assertEquals(3, found.int("total"))
+            val paths = found.items.map { it["path"]!!.jsonPrimitive.content }
+            assertTrue(paths.all { it.startsWith("${seen.name}.") }, "$paths")
+            val shown = agent.call("get_asset", mcpArgs("path" to "${seen.name}.public.orders"))
+            assertEquals(paid.key, shown.text("inheritedOwner"))
+            val unseen = "${hidden.name}.public.orders"
+            agent.call("get_asset", mcpArgs("path" to unseen)).assertFailed("NOT_FOUND", "No asset at $unseen")
+        }
+    }
+
+    @Test
     fun `get_asset lists the links with both ends seen and only counts those into a hidden database`() = testApplication {
         enabled()
         val b = boundary()

@@ -8,6 +8,9 @@ import ch.nokillswit.catalog.OwnerTeamRequest
 import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.catalog.ToadieReferenceRequest
 import ch.nokillswit.catalog.ToadieReferenceResponse
+import ch.nokillswit.integration.IntegrationClientServiceKey
+import ch.nokillswit.integration.IntegrationScope
+import ch.nokillswit.integration.KeyAccess
 import ch.nokillswit.toadie.ToadieAttempt
 import ch.nokillswit.toadie.ToadieConnectionServiceKey
 import ch.nokillswit.toadie.ToadieEntity
@@ -18,6 +21,7 @@ import ch.nokillswit.users.UserRole
 import ch.nokillswit.users.UserService
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -99,6 +103,21 @@ internal class ToadieOwnerFixture {
         val response = postJson("/api/v1/assets/$asset/toadie-references", request)
         assertEquals(HttpStatusCode.Created, response.status, response.bodyAsText())
         return response.body()
+    }
+
+    suspend fun HttpClient.unsay(reference: UInt) {
+        val response = delete("/api/v1/toadie-references/$reference")
+        assertEquals(HttpStatusCode.NoContent, response.status, response.bodyAsText())
+    }
+
+    /**
+     * A key made by the user [userId] on this application, which the shared test keys are not of; `integration.enabled` must be among
+     * what [readingToadie] was given.
+     */
+    suspend fun ApplicationTestBuilder.agent(userId: UInt, access: KeyAccess = KeyAccess.toEverything(IntegrationScope.WRITE)): McpAgent {
+        val name = "agent-$tag-${ids.incrementAndGet()}"
+        val created = app.attributes[IntegrationClientServiceKey].create(name, userId, access)
+        return McpAgent(jsonClient(), created.apiKey, created.id, name, created.serviceUserId)
     }
 
     /** The paths of the assets of one kind of a database that the list gives for [filter]. */

@@ -4,6 +4,7 @@ import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.OwnerResponse
 import ch.nokillswit.catalog.ToadieReferenceKind
+import ch.nokillswit.catalog.effectiveOwner
 import io.ktor.client.HttpClient
 import io.ktor.client.request.delete
 import io.ktor.client.statement.bodyAsText
@@ -46,7 +47,8 @@ class ToadieOwnerTest {
 
     /**
      * What the list filters `owner` and `unowned` and the query property `owner` say of the database, the schema and the tables: the
-     * three must agree, every asset must be in exactly one answer, and every column must have its table's.
+     * three must agree, and so must what the asset's own answer shows; every asset must be in exactly one answer, and every column
+     * must have its table's.
      */
     private suspend fun HttpClient.effective(tree: Tree, vararg owners: OwnerResponse): Map<String, String?> = with(fixture) {
         val found = mutableMapOf<String, String?>()
@@ -67,6 +69,10 @@ class ToadieOwnerTest {
         }
         for ((column, owner) in columns) assertEquals(found[column.substringBeforeLast('.')], owner, "column $column")
         assertEquals(8, columns.size, "every column is in an answer")
+        for ((path, owner) in found) {
+            val shown = assetDetail(tree.id(path)).asset
+            assertEquals(owner, effectiveOwner(shown.owner, shown.toadieOwner, shown.inheritedOwner)?.key, "the answer of '$path'")
+        }
         found
     }
 
@@ -239,6 +245,7 @@ class ToadieOwnerTest {
             assertEquals(orders, admin.listed(tree.db.id, AssetKind.TABLE, "state=REMOVED&owner=${owner.key}"))
             assertEquals(3, admin.listed(tree.db.id, AssetKind.COLUMN, "state=REMOVED&owner=${owner.key}").size)
             assertEquals(emptySet(), admin.listed(tree.db.id, AssetKind.TABLE, "owner=${owner.key}"), "it is no longer active")
+            assertEquals(owner.key, admin.assetDetail(tree.id("public.orders")).asset.toadieOwner?.owner?.key)
         }
     }
 

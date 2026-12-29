@@ -3,8 +3,6 @@ package ch.nokillswit
 import ch.nokillswit.catalog.LineageExemptionRequest
 import ch.nokillswit.catalog.LineageExemptionResponse
 import ch.nokillswit.catalog.OwnerResponse
-import ch.nokillswit.integration.IntegrationClientServiceKey
-import ch.nokillswit.integration.KeyAccess
 import io.ktor.client.request.delete
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetPage
@@ -49,6 +47,7 @@ import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -511,7 +510,6 @@ class SuggestionSeparationTest {
         }
     }
 
-    /** The fields of the reads that say Toadie's owner are asked elsewhere; here what the filters, the query and the counts judge. */
     @Test
     fun `an owner that waits gives nothing beside the one Toadie gives, which counts until a person approves`() = testApplication {
         ScheduledCopyDatabase.emptyCopy()
@@ -527,10 +525,7 @@ class SuggestionSeparationTest {
             val db = admin.shopDatabase()
             val table = admin.assetAt(db.id, "${db.name}.public.orders")
             admin.say(table.id, store)
-            // A key of this application's own database, which the shared test clients do not write to.
-            val name = "agent-$tag"
-            val created = app.attributes[IntegrationClientServiceKey].create(name, adminId, KeyAccess.toEverything(IntegrationScope.WRITE))
-            val agent = McpAgent(jsonClient(), created.apiKey, created.id, name, created.serviceUserId)
+            val agent = agent(adminId)
             val ownedTables = admin.get("/api/v1/overview").body<OverviewResponse>().ownedTables
 
             suspend fun assertOwnedBy(owner: OwnerResponse, other: OwnerResponse) {
@@ -543,6 +538,13 @@ class SuggestionSeparationTest {
                 assertEquals(ownedTables, admin.get("/api/v1/overview").body<OverviewResponse>().ownedTables)
                 val search = mcpArgs("kind" to "TABLE", "within" to db.name, "owner" to other.key)
                 assertEquals(emptyList(), agent.call("search_assets", search).items)
+                val read = admin.assetDetail(table.id).asset
+                assertEquals(paid.key, read.toadieOwner?.owner?.key)
+                assertEquals(owner.key, (read.owner ?: read.toadieOwner?.owner)?.key)
+                val shown = agent.call("get_asset", mcpArgs("path" to table.path))
+                assertEquals(paid.key, shown.text("toadieOwner"))
+                assertEquals(owner.key.takeIf { it != paid.key }, shown.text("owner"))
+                assertNull(shown.text("inheritedOwner"))
             }
 
             val item = mapOf("path" to table.path, "owner" to suggested.key)

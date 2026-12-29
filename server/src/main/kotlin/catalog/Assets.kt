@@ -27,9 +27,28 @@ data class OwnerRef(val id: UInt, val key: String, val name: String, val contact
 @Serializable
 data class OwnerHolder(val id: UInt, val kind: AssetKind, val name: String)
 
-/** The nearest owner above an asset, and where it is set. */
+/** Where an owner comes from: set on the asset by hand, or given by a team of Toadie (`ToadieOwners.kt`). */
 @Serializable
-data class InheritedOwner(val owner: OwnerRef, val from: OwnerHolder)
+enum class OwnerSource { HAND, TOADIE }
+
+/** The nearest owner above an asset, where it is and where it comes from. */
+@Serializable
+data class InheritedOwner(val owner: OwnerRef, val from: OwnerHolder, val source: OwnerSource)
+
+/** The `_team` entity of Toadie that an owner is tied to; [title] is empty where Toadie gives it none. */
+@Serializable
+data class ToadieOwnerTeam(val identifier: String, val title: String)
+
+/** The owner that Toadie gives an asset itself, and the team it gives it through. */
+@Serializable
+data class ToadieOwner(val owner: OwnerRef, val team: ToadieOwnerTeam)
+
+/**
+ * Which of an asset's owners is in effect: its own, else the one Toadie gives it, else the nearest above it. The filters judge the
+ * same in SQL (`ownerInEffect`, `AssetFilter.kt`).
+ */
+internal fun effectiveOwner(own: OwnerRef?, toadie: ToadieOwner?, inherited: InheritedOwner?): OwnerRef? =
+    own ?: toadie?.owner ?: inherited?.owner
 
 /** The least that names and locates an asset. */
 @Serializable
@@ -88,6 +107,7 @@ data class AssetResponse(
     val inheritedClassifications: List<ClassificationRef>,
     val columnClassifications: List<ClassificationRef>,
     val owner: OwnerRef?,
+    val toadieOwner: ToadieOwner?,
     val inheritedOwner: InheritedOwner?,
 )
 

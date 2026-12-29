@@ -310,10 +310,10 @@ class LineageService internal constructor(
         )
     }
 
-    /** The owners in effect of the tables [tableIds], as the graph tells them: a table's own, else the nearest above it. */
+    /** The owners in effect of the tables [tableIds], as the graph tells them ([effectiveOwner]). */
     private suspend fun owners(tableIds: List<UInt>): List<LineageOwnership> =
         ownersOf(tableIds).entries
-            .mapNotNull { (tableId, owners) -> (owners.own ?: owners.inherited?.owner)?.let { it to tableId } }
+            .mapNotNull { (tableId, owners) -> owners.inEffect?.let { it to tableId } }
             .groupBy({ it.first }, { it.second })
             .map { (owner, tables) -> LineageOwnership(owner, tables.sorted()) }
             .sortedWith(compareBy({ it.owner.name.lowercase() }, { it.owner.id }))

@@ -522,6 +522,36 @@ class LineageTest {
         }
 
     @Test
+    fun `a table is under the owner that Toadie gives it or what is above it, where no hand-set one comes first`() = testApplication {
+        ScheduledCopyDatabase.emptyCopy()
+        val fixture = ToadieOwnerFixture()
+        with(fixture) {
+            readingToadie()
+            val client = administrator()
+            val payments = team("payments")
+            val store = entity("store", payments)
+            toadieSays(payments, store)
+            val paid = client.tiedOwner(payments)
+            val hand = client.createOwner()
+            val assets = client.twoSchemas(listOf(plain("own"), plain("below")), listOf(plain("rest"), plain("too")))
+            fun id(path: String) = assets.getValue(path).id
+            for (result in listOf("s.below", "r.rest", "r.too")) client.link(LinkKind.DERIVED_FROM, id(result), id("s.own"))
+            client.setOwner(id(""), hand.id)
+            client.say(id("s"), store)
+            client.say(id("r.too"), store)
+            client.setOwner(id("s.own"), hand.id)
+            client.say(id("s.own"), store)
+
+            val owners = client.lineage("databaseId" to assets.getValue("").databaseId).owners
+
+            assertEquals(
+                mapOf(hand.id to listOf(id("s.own"), id("r.rest")).sorted(), paid.id to listOf(id("s.below"), id("r.too")).sorted()),
+                owners.associate { it.owner.id to it.tableIds },
+            )
+        }
+    }
+
+    @Test
     fun `a classification is told for the tables it covers and for the columns that carry it themselves`() = testApplication {
         usePostgresTestcontainer()
         val client = admin()

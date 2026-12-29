@@ -3253,8 +3253,9 @@ components:
       explode: true
       schema: { type: array, maxItems: 50, items: { type: string, maxLength: 63 } }
       description: |
-        Owner keys, any of them. An asset matches by the owner in effect: its own, else the nearest above it (table, schema,
-        database), which replaces the ones further up; a column has its table's. A key no owner has matches nothing.
+        Owner keys, any of them. An asset matches by the owner in effect: its own, else the one Toadie gives it, else the nearest
+        above it (table, schema, database, each judged the same way), which replaces the ones further up; a column has its
+        table's. A key no owner has matches nothing.
     UnownedFilter:
       name: unowned
       in: query
@@ -3904,10 +3905,30 @@ components:
         name: { type: string }
     InheritedOwner:
       type: object
-      required: [owner, from]
+      required: [owner, from, source]
       properties:
         owner: { $ref: '#/components/schemas/OwnerRef' }
         from: { allOf: [{ $ref: '#/components/schemas/OwnerHolder' }], description: The asset that has it. }
+        source: { $ref: '#/components/schemas/OwnerSource' }
+    OwnerSource:
+      type: string
+      enum: [HAND, TOADIE]
+      description: >-
+        `HAND`: set on the asset by a person or a trusted key. `TOADIE`: given by the team of Toadie that the asset's own `SAME`
+        references name, worked out when read and never stored.
+    ToadieOwner:
+      type: object
+      required: [owner, team]
+      properties:
+        owner: { $ref: '#/components/schemas/OwnerRef' }
+        team: { $ref: '#/components/schemas/ToadieOwnerTeam' }
+    ToadieOwnerTeam:
+      type: object
+      required: [identifier, title]
+      description: The `_team` entity of Toadie that the owner is tied to.
+      properties:
+        identifier: { type: string }
+        title: { type: string, description: 'Empty where Toadie gives the team none.' }
     ClassificationColor:
       type: string
       description: A Mantine palette name.
@@ -3926,7 +3947,7 @@ components:
         tableId: { type: integer, format: int32, nullable: true }
     AssetResponse:
       type: object
-      required: [id, kind, name, path, state, databaseId, databaseName, engine, schemaId, schemaName, tableId, tableName, parentId, position, childCount, comment, tableType, rowEstimate, dataType, typeName, byteLength, charLength, numericPrecision, numericScale, nullable, defaultExpression, generated, inPrimaryKey, inUnique, inForeignKey, inIndex, allowedValues, description, origin, originNote, annotatedAt, annotatedByName, revision, classifications, inheritedClassifications, columnClassifications, owner, inheritedOwner]
+      required: [id, kind, name, path, state, databaseId, databaseName, engine, schemaId, schemaName, tableId, tableName, parentId, position, childCount, comment, tableType, rowEstimate, dataType, typeName, byteLength, charLength, numericPrecision, numericScale, nullable, defaultExpression, generated, inPrimaryKey, inUnique, inForeignKey, inIndex, allowedValues, description, origin, originNote, annotatedAt, annotatedByName, revision, classifications, inheritedClassifications, columnClassifications, owner, toadieOwner, inheritedOwner]
       properties:
         id: { type: integer, format: int32 }
         kind: { $ref: '#/components/schemas/AssetKind' }
@@ -3975,11 +3996,19 @@ components:
         classifications: { type: array, items: { $ref: '#/components/schemas/ClassificationRef' }, description: The asset's own. }
         inheritedClassifications: { type: array, items: { $ref: '#/components/schemas/ClassificationRef' }, description: 'From its table, schema and database.' }
         columnClassifications: { type: array, items: { $ref: '#/components/schemas/ClassificationRef' }, description: 'For a table, those of its columns.' }
-        owner: { allOf: [{ $ref: '#/components/schemas/OwnerRef' }], nullable: true, description: The asset's own. A column has none. }
+        owner: { allOf: [{ $ref: '#/components/schemas/OwnerRef' }], nullable: true, description: 'The asset''s own, set by hand. A column has none.' }
+        toadieOwner:
+          allOf: [{ $ref: '#/components/schemas/ToadieOwner' }]
+          nullable: true
+          description: |
+            The owner that Toadie gives the asset itself, through its own `SAME` references, also where `owner` is set. `null` where
+            it gives none. A column has none.
         inheritedOwner:
           allOf: [{ $ref: '#/components/schemas/InheritedOwner' }]
           nullable: true
-          description: 'The nearest owner above the asset (table, schema, database), whether or not it has its own. In effect is `owner`, else this.'
+          description: |
+            The nearest owner above the asset (table, then schema, then database), whether or not it has its own; where an asset
+            above has both, the one set by hand. In effect is `owner`, else `toadieOwner.owner`, else `inheritedOwner.owner`.
     AssetPage:
       type: object
       required: [items, page, pageSize, total]
@@ -4611,7 +4640,7 @@ components:
         name: { type: string }
         contact: { type: string, nullable: true }
         description: { type: string, nullable: true }
-        assetCount: { type: integer, format: int64, description: Assets that are not deleted and have it themselves. }
+        assetCount: { type: integer, format: int64, description: Assets that are not deleted and have it set by hand. }
         toadieTeam:
           allOf: [{ $ref: '#/components/schemas/OwnerToadieTeam' }]
           nullable: true
@@ -4664,7 +4693,7 @@ components:
         dataType: { type: string, nullable: true }
         childCount: { type: integer }
         classifications: { type: array, items: { $ref: '#/components/schemas/ClassificationRef' }, description: 'Own, inherited and, for a table, its columns''.' }
-        owner: { allOf: [{ $ref: '#/components/schemas/OwnerRef' }], nullable: true, description: 'The owner in effect: its own, else the nearest above it.' }
+        owner: { allOf: [{ $ref: '#/components/schemas/OwnerRef' }], nullable: true, description: 'The owner in effect: its own, else the one Toadie gives it, else the nearest above it.' }
     GraphEdge:
       type: object
       required: [sourceId, targetId, kind, count, labels]
@@ -4731,7 +4760,7 @@ components:
       required: [owner, tableIds]
       properties:
         owner: { $ref: '#/components/schemas/OwnerRef' }
-        tableIds: { type: array, minItems: 1, maxItems: 500, items: { type: integer, format: int32 }, description: 'The tables of `tables` it answers for, by id: their own owner, else the nearest above them (schema, then database).' }
+        tableIds: { type: array, minItems: 1, maxItems: 500, items: { type: integer, format: int32 }, description: 'The tables of `tables` it answers for, by id: their own owner, else the one Toadie gives them, else the nearest above them (schema, then database).' }
     LineagePair:
       type: object
       required: [fromId, toId]

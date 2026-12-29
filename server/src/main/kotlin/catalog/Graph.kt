@@ -204,5 +204,5 @@ private fun AssetResponse.toNode() = GraphNode(
     dataType = dataType,
     childCount = childCount,
     classifications = (classifications + inheritedClassifications + columnClassifications).distinctBy { it.id },
-    owner = owner ?: inheritedOwner?.owner,
+    owner = effectiveOwner(owner, toadieOwner, inheritedOwner),
 )

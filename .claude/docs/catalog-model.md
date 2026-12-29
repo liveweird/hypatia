@@ -86,7 +86,7 @@ everything that only waits as a suggestion. What it costs, and how many are read
 refused (`429`), is in `persistence.md` "A damaged row".
 
 The answer also says, about its tables and listed columns and as confirmed only, who answers for them and how they are classified.
-`owners`: each owner in effect with its tables (a table's own, else its schema's, else its database's; a table under none is in no
+`owners`: each owner in effect ("Owners") with its tables (a table under none is in no
 entry). `classifications`: each with what carries it, in the order of the registry. A table *carries* one when it has it itself or
 through its schema or database, not when only some of its columns have it. A column is in `columnIds` only for its own mark; it also
 carries whatever its table does, so what it has from above is read from its table. Each classification also has `toCheck`, its results to
@@ -209,11 +209,13 @@ use cannot be deleted (`409`); `assetCount` is the assets that are not `DELETED`
 
 A database, schema or table has at most one owner of its own (`assets.owner_id`); a column has none (`400`, and a CHECK behind it). Anybody
 who may edit metadata sets it with `ownerId` of the metadata `PUT`, under the asset's revision, and the history line says `owner.from` and
-`owner.to` as the owners' keys. An asset **shows** two: `owner`, its own, and `inheritedOwner`, the nearest one above it (table, then schema,
-then database) whether or not it has its own, with the asset it is set on (`from`). In effect is `owner`, else `inheritedOwner`: unlike
-classifications, owners do not add up, the nearest replaces. Both are read once for a page of assets (`ownersOf` in `AssetReads.kt`). An
-import never touches `owner_id`, and an asset that is REMOVED keeps it. An agent may name an owner in `annotate_assets` (`owner`, the key of one in `list_owners`; an empty text takes the asset's OWN owner away, left out leaves it; a column is a `400` that names the path, an unknown or deleted key a `400`): a `write` key only suggests it (kind OWNER, in "Suggestions" below), a `trusted` key sets it at once through the same `changeMetadata` as a person's edit (revision, history `owner.from`/`owner.to`), both also where the asset already has another owner. An agent never creates, changes or deletes an owner. An agent reads the keys: `owner`, or
-`inheritedOwner` where there is none of its own, and has `list_owners` for the rest. Code: `catalog/Owners.kt`, `OwnerService.kt`,
+`owner.to` as the owners' keys. An asset **shows** three: `owner`, its own; `toadieOwner`, the one Toadie gives it itself (below), with the
+`team` it comes through (`identifier`, `title`); and `inheritedOwner`, the nearest one above it (table, then schema, then database) whether
+or not it has its own, with the asset it is on (`from`) and its `source` (`HAND` or `TOADIE`; hand-set first where one asset has both). In
+effect is `owner`, else `toadieOwner`, else `inheritedOwner` (`effectiveOwner` in `Assets.kt`): unlike classifications, owners do not add
+up, the nearest replaces. All are read in one statement for a page of assets (`ownersOf` in `AssetReads.kt`). An
+import never touches `owner_id`, and an asset that is REMOVED keeps it. An agent may name an owner in `annotate_assets` (`owner`, the key of one in `list_owners`; an empty text takes the asset's OWN owner away, left out leaves it; a column is a `400` that names the path, an unknown or deleted key a `400`): a `write` key only suggests it (kind OWNER, in "Suggestions" below), a `trusted` key sets it at once through the same `changeMetadata` as a person's edit (revision, history `owner.from`/`owner.to`), both also where the asset already has another owner. An agent never creates, changes or deletes an owner. An agent reads the keys ([integration-api.md](integration-api.md) "Owners in an
+answer") and has `list_owners` for the rest. Code: `catalog/Owners.kt`, `OwnerService.kt`,
 `OwnerRoutes.kt`; the write is in `MetadataWrites.kt`.
 
 **A team of Toadie.** An administrator may tie an owner to one `_team` entity of Hypatia's copy of Toadie (`PUT` and `DELETE
@@ -224,7 +226,7 @@ that. A tied owner cannot be deleted (`409`; untie it first). An owner says its 
 last knew (empty where it has none), `CURRENT` or `GONE`, and `goneSince`; also where Toadie is no longer read. A tie may be **set aside**
 (the team it meant with its identifier and title, as a reference's), which reads as `GONE` and keeps no other owner from that team. A tied
 owner takes the team's title as its **name**, where it can (`toadieTeam.nameFollows`), and its `PUT` keeps the name until it is untied
-(`persistence.md` "Toadie copy"). Two tied owners whose teams swapped their titles therefore both keep their names, with `nameFollows` false: untie one, rename it and tie it again, and both settle at the next reading. No key sees anything of a tie but that name.
+(`persistence.md` "Toadie copy"). Two tied owners whose teams swapped their titles therefore both keep their names, with `nameFollows` false: untie one, rename it and tie it again, and both settle at the next reading. No key sees anything of a tie but that name and, as `toadieOwner`, which owner it gives an asset.
 
 **The owner a team gives.** Toadie also gives owners, **worked out when read and never stored**: nothing writes `owner_id`, so there is no
 history line, no revision and no lock. An asset takes one when its own `SAME` references whose entity is still in Toadie point at entities
@@ -234,8 +236,7 @@ on. Only its own references: each level is judged by itself, and a hand-set owne
 removed, an owner untied, an entity or team gone from Toadie, a tie set aside or the connection switched off takes the owner away at
 once, and it returns with its cause. A REMOVED asset keeps its references and so this owner; a `USED_BY` reference and a waiting
 suggestion give none, and a column has none of its own. What an edit writes, `ownOwner`, `assetCount` and OWNER suggestions stay about the
-hand-set owner. `owner` and `inheritedOwner` of the reads are hand-set ones only so far. The one definition is
-`catalog/ToadieOwners.kt`.
+hand-set owner. The one definition is `catalog/ToadieOwners.kt`.
 
 **Finding by owner** judges the owner in effect, in one definition, `ownerInEffect` in `AssetFilter.kt` (the id of the nearest owner:
 the asset's own, else the one Toadie gives it, else the same two of its table, then of its schema, then of its database): the list and graph filters `owner` (keys, any of them, at most 50) and `unowned` (both: nothing

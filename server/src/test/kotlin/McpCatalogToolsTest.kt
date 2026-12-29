@@ -21,6 +21,7 @@ import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.integration.IntegrationScope
+import ch.nokillswit.integration.KeyAccess
 import ch.nokillswit.sync.SyncRequest
 import ch.nokillswit.sync.SyncRunPage
 import ch.nokillswit.sync.SyncRunResponse
@@ -514,6 +515,63 @@ class McpCatalogToolsTest {
             assertEquals(JsonPrimitive(owner.key), asked["owner"])
         }
     }
+
+    @Test
+    fun `the read tools name the hand-set owner and Toadie's by their keys, and one above only where an asset has neither`() =
+        testApplication {
+            ScheduledCopyDatabase.emptyCopy()
+            val fixture = ToadieOwnerFixture()
+            with(fixture) {
+                readingToadie("integration.enabled" to "true")
+                val (admin, adminId) = administratorAndId()
+                val payments = team("payments")
+                val store = entity("store", payments)
+                toadieSays(payments, store)
+                val paid = admin.tiedOwner(payments)
+                val hand = admin.createOwner()
+                val db = admin.shopDatabase()
+                val both = "${db.name}.public.customers"
+                val toadies = "${db.name}.public.orders"
+                val neither = "${db.name}.public.order_totals"
+                val ids = admin.assetsByPath(db.id).mapValues { it.value.id }
+                for (path in listOf(db.name, both, toadies)) admin.say(ids.getValue(path), store)
+                admin.setOwner(ids.getValue(both), hand.id)
+                val agent = agent(adminId, KeyAccess.toEverything(IntegrationScope.TRUSTED))
+                val expected = mapOf(
+                    both to Triple(hand.key, paid.key, null),
+                    toadies to Triple(null, paid.key, null),
+                    neither to Triple(null, null, paid.key),
+                )
+
+                fun JsonObject.owners() =
+                    Triple(get("owner"), get("toadieOwner"), get("inheritedOwner")).toList().map { it?.jsonPrimitive?.content }
+                val searched = agent.call("search_assets", args("within" to db.name)).items
+                val queried = agent.call("run_query", args("query" to "MATCH (t:Table) WHERE t.database = '${db.name}' RETURN t")).items
+                for ((path, owners) in expected) {
+                    val shown = agent.call("get_asset", args("path" to path)).data
+                    for (answer in listOf(shown, searched.one(path), queried.one(path))) {
+                        assertEquals(owners.toList(), answer.owners(), path)
+                        for (hidden in listOf(payments.identifier, "The payments", store.identifier, "ownerQuestion")) {
+                            assertFalse(hidden in answer.toString(), "$path says $hidden: $answer")
+                        }
+                    }
+                }
+
+                val cleared = agent.call("annotate_assets", args("items" to listOf(annotation(both, "owner" to ""))))
+                assertFalse(cleared.isError, cleared.data.toString())
+                val after = agent.call("get_asset", args("path" to both)).data
+                assertEquals(listOf(null, paid.key, null), after.owners(), "without its own it has Toadie's")
+
+                val told = agent.tools().associate {
+                    it["name"]!!.jsonPrimitive.content to it["description"]!!.jsonPrimitive.content
+                }
+                for (tool in listOf("list_owners", "get_asset", "annotate_assets")) {
+                    assertContains(told.getValue(tool), "where both are there, owner counts until a person decides", message = tool)
+                }
+            }
+        }
+
+    private fun List<JsonObject>.one(path: String) = single { it["path"]!!.jsonPrimitive.content == path }
 
     @Test
     fun `list_owners gives the keys other tools take, the contact and how many assets each has, and pages`() = testApplication {

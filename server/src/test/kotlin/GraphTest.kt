@@ -206,7 +206,6 @@ class GraphTest {
         assertEquals(HttpStatusCode.BadRequest, client.graphResponse("tableType" to "SHEET").status)
     }
 
-    /** What a node says of its owner is read apart from what the filters judge, and is not asked here. */
     @Test
     fun `the owner and unowned filters choose the nodes by the owner that Toadie gives too`() = testApplication {
         ScheduledCopyDatabase.emptyCopy()
@@ -233,6 +232,14 @@ class GraphTest {
             assertEquals(tables - id("public.orders"), nodes("owner=${paid.key}"))
             assertEquals(setOf(id("public.orders")), nodes("owner=${hand.key}"))
             assertEquals(emptySet(), nodes("unowned=true"))
+
+            suspend fun owners() = admin.graph("databaseId" to db.id).nodes.associate { it.id to it.owner?.key }
+            val below = mapOf(id("public.customers") to paid.key, id("public.orders") to hand.key, id("public.order_totals") to paid.key)
+            assertEquals(below, owners(), "from Toadie's owner above, and a hand-set one before it")
+            admin.say(id("public.orders"), store)
+            assertEquals(below, owners(), "on the table itself the hand-set one counts")
+            admin.setOwner(id("public.orders"), null)
+            assertEquals(below + (id("public.orders") to paid.key), owners(), "Toadie's own of the table")
         }
     }
 

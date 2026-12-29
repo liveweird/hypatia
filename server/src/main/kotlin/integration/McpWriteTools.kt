@@ -122,7 +122,8 @@ private fun Server.addAnnotateAssets(context: McpToolContext, catalog: KeyCatalo
         "so classify at the highest level where it is true. owner is the key of the team that answers for a database, schema or table " +
         "(list_owners has them; you never create or change an owner; an empty owner removes the owner the asset has of its own, " +
         "never one it inherits; a column has none). Another owner than the asset has is a change too: with a write key it waits for " +
-        "a person like everything else. $SUGGESTING_HELP The answer then has mode \"suggested\" and counts " +
+        "a person like everything else. toadieOwner is given by a team of Toadie and you cannot set or remove it; " +
+        "$BOTH_OWNERS_HELP. $SUGGESTING_HELP The answer then has mode \"suggested\" and counts " +
         "suggested (stored now), alreadyWaiting (your own waiting suggestion is the same), unchanged (the catalog already says it), " +
         "withdrawn (you had one waiting and the catalog now says the same), pending (yours waiting, out of limit) and refused. " +
         "$REFUSED_HELP With a trusted key the changes apply at once: mode \"applied\", with changed and unchanged. A key may be " +

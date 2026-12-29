@@ -11,6 +11,8 @@ import ch.nokillswit.catalog.OverviewResponse
 import ch.nokillswit.catalog.OwnerHolder
 import ch.nokillswit.catalog.OwnerRef
 import ch.nokillswit.catalog.OwnerResponse
+import ch.nokillswit.catalog.OwnerSource
+import ch.nokillswit.catalog.ToadieOwnerTeam
 import ch.nokillswit.plugins.ProblemDetail
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -369,5 +371,59 @@ class AssetOwnerTest {
         assertEquals(HttpStatusCode.BadRequest, response.status, response.bodyAsText())
         assertEquals(owner.ref(), admin.assetDetail(table.id).asset.owner)
         assertEquals(revision, admin.assetDetail(table.id).asset.revision)
+    }
+
+    // --- Toadie's owner --------------------------------------------------------------------------------------------------------------
+
+    @Test
+    fun `a read says both owners an asset has, and the nearest above with where it comes from`() = testApplication {
+        ScheduledCopyDatabase.emptyCopy()
+        val fixture = ToadieOwnerFixture()
+        with(fixture) {
+            readingToadie()
+            val admin = administrator()
+            val payments = team("payments")
+            val store = entity("store", payments)
+            toadieSays(payments, store)
+            val paid = admin.tiedOwner(payments)
+            val hand = admin.createOwner()
+            val db = admin.shopDatabase()
+            val ids = admin.assetsByPath(db.id).mapValues { it.value.id }
+            fun id(path: String = "") = ids.getValue(if (path.isEmpty()) db.name else "${db.name}.$path")
+            suspend fun read(path: String = "") = admin.assetDetail(id(path)).asset
+            suspend fun above(path: String) = read(path).inheritedOwner?.let { Triple(it.owner.id, it.from.id, it.source) }
+            val revision = read().revision
+
+            admin.say(id(), store)
+
+            val database = read()
+            assertNull(database.owner)
+            assertEquals(paid.id, database.toadieOwner?.owner?.id)
+            assertEquals(paid.key, database.toadieOwner?.owner?.key)
+            assertEquals(ToadieOwnerTeam(payments.identifier, "The payments"), database.toadieOwner?.team)
+            assertNull(database.inheritedOwner, "nothing is above a database")
+            assertEquals(revision, database.revision, "it is worked out, nothing was written")
+            assertEquals(Triple(paid.id, id(), OwnerSource.TOADIE), above("public.orders.total"))
+
+            admin.setOwner(id("public"), hand.id)
+            admin.say(id("public"), store)
+
+            val schema = read("public")
+            assertEquals(hand.id to paid.id, schema.owner?.id to schema.toadieOwner?.owner?.id, "both of its own")
+            assertEquals(Triple(paid.id, id(), OwnerSource.TOADIE), above("public"), "whether or not it has its own")
+            for (path in listOf("public.customers", "public.orders.total")) {
+                assertEquals(Triple(hand.id, id("public"), OwnerSource.HAND), above(path), "$path, hand-set first on one asset")
+                assertNull(read(path).toadieOwner, "only what names an entity has one")
+            }
+
+            admin.setOwner(id(), hand.id)
+            admin.setOwner(id("public"), null)
+
+            val listed = admin.assetsByPath(db.id)
+            val table = listed.getValue("${db.name}.public.customers").inheritedOwner
+            assertEquals(Triple(paid.id, id("public"), OwnerSource.TOADIE), table?.let { Triple(it.owner.id, it.from.id, it.source) })
+            assertEquals(paid.id, listed.getValue("${db.name}.public").toadieOwner?.owner?.id, "a page of assets says the same")
+            assertEquals(hand.id, listed.getValue(db.name).owner?.id)
+        }
     }
 }

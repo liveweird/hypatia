@@ -8,6 +8,7 @@ import ch.nokillswit.catalog.GraphLevel
 import ch.nokillswit.catalog.GraphResponse
 import ch.nokillswit.catalog.OverviewResponse
 import ch.nokillswit.catalog.OwnerResponse
+import ch.nokillswit.catalog.OwnerSource
 import ch.nokillswit.plugins.ProblemDetail
 import ch.nokillswit.query.QueryCode
 import io.ktor.client.HttpClient
@@ -63,7 +64,7 @@ class OwnerFindingTest {
         return response.body<ProblemDetail>().detail.orEmpty()
     }
 
-    private fun AssetResponse.inEffect(): String? = (owner ?: inheritedOwner?.owner)?.key
+    private fun AssetResponse.inEffect(): String? = (owner ?: toadieOwner?.owner ?: inheritedOwner?.owner)?.key
 
     /** The paths of [tree] by what the reads say about their owner in effect: the reference the filters are held against. */
     private suspend fun HttpClient.effective(tree: Tree): Map<String, String?> =
@@ -185,73 +186,120 @@ class OwnerFindingTest {
         return queryPage("MATCH (x:${label(kind)}) WHERE $scope AND $condition RETURN x").items.map { it.path }.toSet()
     }
 
+    /** What the reads say of the owners, so that the test can tell that its rounds met each shape at least once. */
+    private fun shapes(reads: Collection<AssetResponse>): Set<String> = reads.flatMap { asset ->
+        val above = asset.inheritedOwner?.source.takeIf { asset.owner == null && asset.toadieOwner == null }
+        listOfNotNull(
+            "two that differ".takeIf { asset.owner != null && asset.toadieOwner != null && asset.owner != asset.toadieOwner.owner },
+            "Toadie's alone".takeIf { asset.owner == null && asset.toadieOwner != null },
+            "from above by hand".takeIf { above == OwnerSource.HAND },
+            "from above by Toadie".takeIf { above == OwnerSource.TOADIE },
+            "nobody".takeIf { asset.inEffect() == null },
+        )
+    }.toSet()
+
     @Test
     fun `the list, the graph and the query language agree with the owner in effect that the reads give, over a changing mixed tree`() =
         testApplication {
-            usePostgresTestcontainer()
-            val admin = catalogAdmin()
-            val tree = admin.tree()
-            val owners = List(3) { admin.createOwner() }
-            val holders = listOf(tree.id(), tree.id("public"), tree.id("archive")) +
-                listOf("public", "archive").flatMap { schema -> listOf("customers", "orders", "order_totals").map { tree.id(schema, it) } }
-            val random = Random(17)
-
-            repeat(8) { round ->
-                for (holder in holders) admin.setOwner(holder, (owners + null)[random.nextInt(owners.size + 1)]?.id)
-                val effective = admin.effective(tree)
-                val own = admin.assetsByPath(tree.databaseId).mapValues { it.value.owner?.key }
-                for (kind in AssetKind.entries) {
-                    val ofKind = effective.ofKind(tree, kind)
-                    for (key in owners.map { it.key }) {
-                        val expected = ofKind.filterValues { it == key }.keys
-                        assertEquals(expected, admin.paths(tree, kind, "owner=$key"), "round $round, $kind, list, owner=$key")
-                        assertEquals(expected, admin.asked(tree, kind, "x.owner = '$key'"), "round $round, $kind, query, owner=$key")
+            ScheduledCopyDatabase.emptyCopy()
+            val fixture = ToadieOwnerFixture()
+            with(fixture) {
+                readingToadie()
+                val admin = administrator()
+                val teams = List(3) { team("team$it") }
+                val entities = teams.mapIndexed { index, team -> entity("store$index", team) }
+                toadieSays(*(teams + entities).toTypedArray())
+                val owners = teams.map { admin.tiedOwner(it) }
+                val tree = admin.tree()
+                val holders = listOf(tree.id(), tree.id("public"), tree.id("archive")) +
+                    listOf("public", "archive").flatMap { schema ->
+                        listOf("customers", "orders", "order_totals").map { tree.id(schema, it) }
                     }
-                    val unowned = ofKind.filterValues { it == null }.keys
-                    assertEquals(unowned, admin.paths(tree, kind, "unowned=true"), "round $round, $kind, unowned")
-                    assertEquals(unowned, admin.asked(tree, kind, "x.owner IS NULL"), "round $round, $kind, query, no owner")
-                    val pair = owners.take(2).map { it.key }
+                val references = mutableMapOf<UInt, UInt>()
+                val met = mutableSetOf<String>()
+                val random = Random(17)
+
+                repeat(8) { round ->
+                    val given = mutableMapOf<UInt, String>()
+                    for (holder in holders) {
+                        admin.setOwner(holder, (owners + null)[random.nextInt(owners.size + 1)]?.id)
+                        references.remove(holder)?.let { admin.unsay(it) }
+                        val said = random.nextInt(owners.size * 2)
+                        if (said < owners.size) {
+                            references[holder] = admin.say(holder, entities[said]).id
+                            given[holder] = owners[said].key
+                        }
+                    }
+                    val reads = admin.assetsByPath(tree.databaseId)
+                    met += shapes(reads.values)
+                    val effective = reads.mapValues { it.value.inEffect() }
+                    val own = reads.mapValues { it.value.owner?.key }
+                    val toadies = reads.mapValues { it.value.toadieOwner?.owner?.key }
                     assertEquals(
-                        ofKind.filterValues { it in pair }.keys,
-                        admin.paths(tree, kind, pair.joinToString("&") { "owner=$it" }),
-                        "round $round, $kind, any of two",
+                        given,
+                        reads.values.mapNotNull { asset -> asset.toadieOwner?.let { asset.id to it.owner.key } }.toMap(),
+                        "round $round, Toadie gives an owner to what names an entity of its team, and to nothing else",
                     )
-                    val parts = owners.map { admin.paths(tree, kind, "owner=${it.key}") } + listOf(unowned)
-                    assertEquals(ofKind.keys, parts.flatten().toSet(), "round $round, $kind, nothing is left out")
-                    assertEquals(ofKind.size, parts.sumOf { it.size }, "round $round, $kind, nothing is in two answers")
-                    if (kind != AssetKind.COLUMN) {
-                        val ownKinds = own.filterKeys { tree.assets.getValue(it).kind == kind }
+                    for (kind in AssetKind.entries) {
+                        val ofKind = effective.ofKind(tree, kind)
                         for (key in owners.map { it.key }) {
+                            val expected = ofKind.filterValues { it == key }.keys
+                            assertEquals(expected, admin.paths(tree, kind, "owner=$key"), "round $round, $kind, list, owner=$key")
+                            assertEquals(expected, admin.asked(tree, kind, "x.owner = '$key'"), "round $round, $kind, query, owner=$key")
+                        }
+                        val unowned = ofKind.filterValues { it == null }.keys
+                        assertEquals(unowned, admin.paths(tree, kind, "unowned=true"), "round $round, $kind, unowned")
+                        assertEquals(unowned, admin.asked(tree, kind, "x.owner IS NULL"), "round $round, $kind, query, no owner")
+                        val pair = owners.take(2).map { it.key }
+                        assertEquals(
+                            ofKind.filterValues { it in pair }.keys,
+                            admin.paths(tree, kind, pair.joinToString("&") { "owner=$it" }),
+                            "round $round, $kind, any of two",
+                        )
+                        val parts = owners.map { admin.paths(tree, kind, "owner=${it.key}") } + listOf(unowned)
+                        assertEquals(ofKind.keys, parts.flatten().toSet(), "round $round, $kind, nothing is left out")
+                        assertEquals(ofKind.size, parts.sumOf { it.size }, "round $round, $kind, nothing is in two answers")
+                        if (kind == AssetKind.COLUMN) continue
+                        for ((property, read) in listOf("ownOwner" to own, "toadieOwner" to toadies)) {
+                            val ofProperty = read.filterKeys { tree.assets.getValue(it).kind == kind }
+                            for (key in owners.map { it.key }) {
+                                assertEquals(
+                                    ofProperty.filterValues { it == key }.keys,
+                                    admin.asked(tree, kind, "x.$property = '$key'"),
+                                    "round $round, $kind, query, $property=$key",
+                                )
+                            }
                             assertEquals(
-                                ownKinds.filterValues { it == key }.keys,
-                                admin.asked(tree, kind, "x.ownOwner = '$key'"),
-                                "round $round, $kind, query, own owner=$key",
+                                ofProperty.filterValues { it == null }.keys,
+                                admin.asked(tree, kind, "x.$property IS NULL"),
+                                "round $round, $kind, query, no $property",
                             )
                         }
                     }
-                }
-                for (level in listOf(GraphLevel.SCHEMA, GraphLevel.TABLE)) {
-                    val kind = if (level == GraphLevel.SCHEMA) AssetKind.SCHEMA else AssetKind.TABLE
-                    val byId = tree.assets.values.associate { it.id to it.path }
-                    val all = admin.graph(tree, level, "")
-                    assertEquals(
-                        all.nodes.associate { byId.getValue(it.id) to it.owner?.key },
-                        effective.ofKind(tree, kind),
-                        "round $round, $level, a node says the owner in effect",
-                    )
-                    for (key in owners.map { it.key }) {
+                    for (level in listOf(GraphLevel.SCHEMA, GraphLevel.TABLE)) {
+                        val kind = if (level == GraphLevel.SCHEMA) AssetKind.SCHEMA else AssetKind.TABLE
+                        val byId = tree.assets.values.associate { it.id to it.path }
+                        val all = admin.graph(tree, level, "")
                         assertEquals(
-                            effective.ofKind(tree, kind).filterValues { it == key }.keys,
-                            admin.graph(tree, level, "owner=$key").nodes.map { byId.getValue(it.id) }.toSet(),
-                            "round $round, $level, graph, owner=$key",
+                            all.nodes.associate { byId.getValue(it.id) to it.owner?.key },
+                            effective.ofKind(tree, kind),
+                            "round $round, $level, a node says the owner in effect",
+                        )
+                        for (key in owners.map { it.key }) {
+                            assertEquals(
+                                effective.ofKind(tree, kind).filterValues { it == key }.keys,
+                                admin.graph(tree, level, "owner=$key").nodes.map { byId.getValue(it.id) }.toSet(),
+                                "round $round, $level, graph, owner=$key",
+                            )
+                        }
+                        assertEquals(
+                            effective.ofKind(tree, kind).filterValues { it == null }.keys,
+                            admin.graph(tree, level, "unowned=true").nodes.map { byId.getValue(it.id) }.toSet(),
+                            "round $round, $level, graph, unowned",
                         )
                     }
-                    assertEquals(
-                        effective.ofKind(tree, kind).filterValues { it == null }.keys,
-                        admin.graph(tree, level, "unowned=true").nodes.map { byId.getValue(it.id) }.toSet(),
-                        "round $round, $level, graph, unowned",
-                    )
                 }
+                assertEquals(setOf("two that differ", "Toadie's alone", "from above by hand", "from above by Toadie", "nobody"), met)
             }
         }
 

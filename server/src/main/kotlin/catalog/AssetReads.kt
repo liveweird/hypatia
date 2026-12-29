@@ -114,6 +114,7 @@ private fun AssetResponse.withMetadata(classifications: AssetClassificationRefs,
     inheritedClassifications = classifications.inherited,
     columnClassifications = classifications.ofColumns,
     owner = owners.own,
+    toadieOwner = owners.toadie,
     inheritedOwner = owners.inherited,
 )
 
@@ -175,6 +176,7 @@ private fun Row.toAsset(): AssetResponse? {
         inheritedClassifications = emptyList(),
         columnClassifications = emptyList(),
         owner = null,
+        toadieOwner = null,
         inheritedOwner = null,
     )
 }
@@ -227,36 +229,62 @@ internal fun Row.toClassificationRef(): ClassificationRef? {
     )
 }
 
-/** The owner an asset has itself and the nearest one above it. */
-internal class AssetOwners(val own: OwnerRef?, val inherited: InheritedOwner?)
+/** The owners an asset has itself, set by hand and given by Toadie, and the nearest one above it. */
+internal class AssetOwners(val own: OwnerRef?, val toadie: ToadieOwner?, val inherited: InheritedOwner?) {
+    val inEffect: OwnerRef? get() = effectiveOwner(own, toadie, inherited)
+}
 
-internal val NO_OWNERS = AssetOwners(null, null)
+internal val NO_OWNERS = AssetOwners(null, null, null)
 
-/** The owners of every asset in [ids] that has one or sits below one: its own, and the nearest above (table, schema, database). */
+/**
+ * The owners of every asset in [ids] that has one or sits below one: its own, the one Toadie gives it, and the nearest above (table,
+ * schema, database), where the hand-set one comes before Toadie's on the same asset. One statement, so that the three are of one
+ * moment, and [TOADIE_OWNED] is read once however many assets are asked about.
+ */
 internal suspend fun ownersOf(ids: List<UInt>): Map<UInt, AssetOwners> {
     if (ids.isEmpty()) return emptyMap()
     val rows = SqlText("WITH p AS (SELECT id, database_id, schema_id, table_id FROM assets WHERE id = ").bindAnyId(ids).sql(
-        """)
-           SELECT DISTINCT ON (p.id, (h.id = p.id)) p.id AS asset_id, (h.id = p.id) AS own,
-                  h.id AS holder_id, h.kind AS holder_kind, h.name AS holder_name, o.id, o.key, o.name, o.contact
-             FROM p JOIN assets r ON r.database_id = p.database_id AND r.kind = 'DATABASE'
-             JOIN assets h ON h.id IN (p.id, p.table_id, p.schema_id, r.id) AND h.owner_id IS NOT NULL
-             JOIN owners o ON o.id = h.owner_id
-            ORDER BY p.id, (h.id = p.id), CASE h.kind WHEN 'TABLE' THEN 1 WHEN 'SCHEMA' THEN 2 ELSE 3 END""",
+        """),
+           h AS (SELECT p.id AS asset_id, (a.id = p.id) AS own, a.id AS holder_id, a.kind AS holder_kind, a.name AS holder_name,
+                        a.owner_id
+                   FROM p JOIN assets r ON r.database_id = p.database_id AND r.kind = 'DATABASE'
+                   JOIN assets a ON a.id IN (p.id, p.table_id, p.schema_id, r.id)),
+           g AS MATERIALIZED ($TOADIE_OWNED),
+           said AS (SELECT h.*, '${OwnerSource.HAND}' AS source, h.owner_id AS given, NULL AS team FROM h WHERE h.owner_id IS NOT NULL
+                    UNION ALL
+                    SELECT h.*, '${OwnerSource.TOADIE}', g.owner_id, g.team FROM h JOIN g ON g.asset_id = h.holder_id),
+           picked AS (SELECT DISTINCT ON (asset_id, own, (own AND source = '${OwnerSource.TOADIE}')) * FROM said
+                       ORDER BY asset_id, own, (own AND source = '${OwnerSource.TOADIE}'),
+                                CASE holder_kind WHEN 'TABLE' THEN 1 WHEN 'SCHEMA' THEN 2 ELSE 3 END, source)
+           SELECT x.asset_id, x.own, x.source, x.holder_id, x.holder_kind, x.holder_name, o.id, o.key, o.name, o.contact,
+                  x.team, w.title AS team_title
+             FROM picked x JOIN owners o ON o.id = x.given
+             LEFT JOIN toadie_entities w ON x.source = '${OwnerSource.TOADIE}' AND w.id = o.toadie_team_id""",
     ).rows { row ->
         val owner = OwnerRef(row.id("id"), row.text("key"), row.text("name"), row.textOrNull("contact"))
         val holder = OwnerHolder(row.id("holder_id"), AssetKind.valueOf(row.text("holder_kind")), row.text("holder_name"))
-        OwnerRow(row.id("asset_id"), row.bool("own"), owner, holder)
+        val team = row.textOrNull("team")?.let { ToadieOwnerTeam(it, row.textOrNull("team_title").orEmpty()) }
+        OwnerRow(row.id("asset_id"), row.bool("own"), OwnerSource.valueOf(row.text("source")), owner, holder, team)
     }
     return rows.groupBy { it.assetId }.mapValues { (_, found) ->
+        val (own, above) = found.partition { it.own }
         AssetOwners(
-            own = found.firstOrNull { it.own }?.owner,
-            inherited = found.firstOrNull { !it.own }?.let { InheritedOwner(it.owner, it.holder) },
+            own = own.firstOrNull { it.source == OwnerSource.HAND }?.owner,
+            toadie = own.firstNotNullOfOrNull { row -> row.team?.let { ToadieOwner(row.owner, it) } },
+            inherited = above.firstOrNull()?.let { InheritedOwner(it.owner, it.holder, it.source) },
         )
     }
 }
 
-private class OwnerRow(val assetId: UInt, val own: Boolean, val owner: OwnerRef, val holder: OwnerHolder)
+/** [team] is there for a row of [OwnerSource.TOADIE] only. */
+private class OwnerRow(
+    val assetId: UInt,
+    val own: Boolean,
+    val source: OwnerSource,
+    val owner: OwnerRef,
+    val holder: OwnerHolder,
+    val team: ToadieOwnerTeam?,
+)
 
 /** The assets with [ids] by name and place; [ofDamagedDatabases] also those of a database that cannot be told (it is being removed). */
 internal suspend fun assetRefs(ids: Collection<UInt>, ofDamagedDatabases: Boolean = false): Map<UInt, AssetRef> {
