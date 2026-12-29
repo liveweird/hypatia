@@ -167,8 +167,12 @@
     "none": "Bez właściciela",
     "hint": "Zespół, który za to odpowiada. Gdy pole jest puste, obowiązuje właściciel z wyższego poziomu, jeśli jest.",
     "fallsBackTo": "Gdy pole jest puste, obowiązuje odziedziczony właściciel: {{name}}.",
+    "fallsBackToToadie": "Gdy pole jest puste, obowiązuje właściciel z Toadie: {{name}}.",
     "placeholderInherited": "Brak własnego ({{name}})",
     "inheritedFrom": "Odziedziczony, źródło: {{kind}}",
+    "inheritedFromToadie": "Z Toadie, odziedziczony, źródło: {{kind}}",
+    "fromToadie": "Z Toadie: zespół {{team}}",
+    "toadieSays": "Według Toadie: {{name}}.",
     "loadFailed": "Nie udało się wczytać właścicieli",
     "clear": "Usuń właściciela"
   },

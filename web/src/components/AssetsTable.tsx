@@ -3,6 +3,7 @@ import { IconColumns3, IconTable } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import type { Asset } from "../api/assets";
 import { assetPlace } from "../utils/assetPlace";
+import { inheritedInEffect, ownerInEffect } from "../utils/ownerInEffect";
 import AssetName from "./AssetName";
 import AssetWaitingBadge from "./AssetWaitingBadge";
 import ClassificationBadges from "./ClassificationBadges";
@@ -31,12 +32,13 @@ export type AssetSelection = {
 /** The owner in effect: the asset's own as plain text, an inherited one outlined and saying where it comes from, as classifications do. */
 function OwnerCell({ asset }: { asset: Asset }) {
   const { t } = useTranslation();
-  if (asset.owner) return <Text size="sm">{asset.owner.name}</Text>;
-  const inherited = asset.inheritedOwner;
-  if (!inherited) return <Text size="sm">—</Text>;
+  const owner = ownerInEffect(asset);
+  if (!owner) return <Text size="sm">—</Text>;
+  const inherited = inheritedInEffect(asset);
+  if (!inherited) return <Text size="sm">{owner.name}</Text>;
   const kind = t(`catalog.kind.${inherited.from.kind}`).toLowerCase();
   const hint = `${t("assets.owner.inheritedFrom", { kind })} ${inherited.from.name}`;
-  return <HintedBadge color="gray" variant="outline" size="sm" label={inherited.owner.name} hint={hint} tabStop={false} />;
+  return <HintedBadge color="gray" variant="outline" size="sm" label={owner.name} hint={hint} tabStop={false} />;
 }
 
 /**

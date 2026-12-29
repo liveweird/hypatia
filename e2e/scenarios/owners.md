@@ -2,11 +2,12 @@
 
 - **Spec**: [tests/owners.spec.ts](../tests/owners.spec.ts)
 - **Actors**: the seed administrator; one throwaway regular user in the second journey
-- **Needs**: the fifth journey needs the stand-in Toadie (`compose.toadie.yaml`); without it, it is skipped locally and fails
-  under `CI`.
-- **Owns** (exclusive server-side state): throwaway owners (key `e2e-own-…`), the throwaway user, and in the third and fourth
-  journeys one throwaway database each (`e2e-owned-…`, `e2e-ownerfind-…`) with a source schema of its own, and in the fifth a
-  team of the stand-in Toadie (identifier `e2e-tie-…`); removed in `finally`. Owners made by other specs are only read.
+- **Needs**: the fifth and sixth journeys need the stand-in Toadie (`compose.toadie.yaml`); without it, they are skipped locally
+  and fail under `CI`.
+- **Owns** (exclusive server-side state): throwaway owners (key `e2e-own-…`), the throwaway user, in the third, fourth and sixth
+  journeys one throwaway database each (`e2e-owned-…`, `e2e-ownerfind-…`, `e2e-ownerteam-…`) with a source schema of its own,
+  and in the fifth and sixth a team of the stand-in Toadie (identifier `e2e-tie-…`), in the sixth with an entity of that team;
+  removed in `finally`. Owners made by other specs are only read.
 
 ## Scenario: an administrator adds an owner, edits it and deletes it
 
@@ -79,7 +80,23 @@
    - *Expected*: `204` for the untie; the row keeps the name and no longer shows the team. The delete is `204` and the row
      is gone.
 
+## Scenario: an entity of Toadie whose team is tied to an owner gives that owner to the schema linked to it and to its table, and the list finds the table by it
+
+1. The stand-in Toadie has a new team and an entity of that team, both read by Hypatia; an owner is tied to the team through the
+   API and takes its title as its name; a database is catalogued. The administrator opens its schema.
+   - *Expected*: the Metadata card says "No owner".
+2. On the Toadie card they press **Add a reference**, find the entity and press **Save**.
+   - *Expected*: `201`; without a reload the Metadata card shows the owner and "From Toadie: team <title>".
+3. They open a table of that schema.
+   - *Expected*: the same owner, "From Toadie, inherited from schema" and a link to the schema's page.
+4. They open **Tables**, narrow to the database and pick the owner in the **Owner** filter.
+   - *Expected*: all 6 tables are listed, `customers` showing the owner outlined.
+
 ## Not covered here (and why)
+
+- An owner that Toadie gives beside one set by hand, the form's words once the hand-set one is cleared, a reference removed and a
+  later reading: the web tests (`AssetPage.test.tsx`). Which entities and teams give an owner at all: the server tests
+  (`ToadieOwnerTest`, `AssetOwnerTest`, `OwnerFindingTest`).
 
 - A name that cannot be taken, a team that is gone, a server that does not read Toadie, the refusals of a tie and a save of
   which only one of the two requests succeeds: the web tests (`Owners.test.tsx`), and on the server `OwnerTeamTieTest`.

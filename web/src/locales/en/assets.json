@@ -153,8 +153,12 @@
     "none": "No owner",
     "hint": "The team that answers for this. Left empty, the owner of the level above applies, if there is one.",
     "fallsBackTo": "Left empty, the inherited owner applies: {{name}}.",
+    "fallsBackToToadie": "Left empty, the owner from Toadie applies: {{name}}.",
     "placeholderInherited": "None of its own ({{name}})",
     "inheritedFrom": "Inherited from {{kind}}",
+    "inheritedFromToadie": "From Toadie, inherited from {{kind}}",
+    "fromToadie": "From Toadie: team {{team}}",
+    "toadieSays": "Toadie says {{name}}.",
     "loadFailed": "The owners could not be loaded",
     "clear": "Clear the owner"
   },

@@ -26,12 +26,16 @@ export function useToadieReading(): ToadieReading | undefined {
   }).data;
 }
 
-/** What shows names taken from the server's copy of Toadie: the references of assets, the page of an entity, and the search. */
-const NAMED_BY_THE_COPY = [["assets", "toadie"], TOADIE_ENTITIES_KEY] as const;
+/**
+ * What is worked out from the server's copy of Toadie: the names in the references of assets and on the page of an entity, the owner
+ * that Toadie's teams give an asset, which any view of assets can show, and the search.
+ */
+const OF_THE_COPY = [["assets"], TOADIE_ENTITIES_KEY] as const;
 
 /**
- * Reads what is named by the copy again when a later reading succeeded while the screen is open (`lastSuccessAt` moved), so that
- * no name stays old. Only what is on screen is asked for at once; what is typed and where the keyboard is stay.
+ * Reads what comes of the copy again when a later reading succeeded while the screen is open (`lastSuccessAt` moved), so that no
+ * name and no owner stays old: an owner changes without a new revision of its asset. Only what is on screen is asked for at once;
+ * what is typed and where the keyboard is stay.
  */
 export function useFollowReading(lastSuccessAt: number | null): void {
   const queryClient = useQueryClient();
@@ -39,6 +43,6 @@ export function useFollowReading(lastSuccessAt: number | null): void {
   useEffect(() => {
     if (seen.current === lastSuccessAt) return;
     seen.current = lastSuccessAt;
-    for (const queryKey of NAMED_BY_THE_COPY) void queryClient.invalidateQueries({ queryKey });
+    for (const queryKey of OF_THE_COPY) void queryClient.invalidateQueries({ queryKey });
   }, [lastSuccessAt, queryClient]);
 }

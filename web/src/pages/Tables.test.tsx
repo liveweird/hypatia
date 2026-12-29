@@ -212,6 +212,12 @@ describe("Tables page", () => {
       asset({ id: 10, name: "invoices", owner: ownerRef({ name: "Payments squad" }), inheritedOwner: inheritedOwner({}, { name: "Platform" }) }),
       asset({ id: 11, name: "customers", inheritedOwner: inheritedOwner({}, { id: 4, name: "Retail tribe" }) }),
       asset({ id: 12, name: "orders" }),
+      asset({
+        id: 13,
+        name: "payments",
+        toadieOwner: { owner: ownerRef({ id: 6, name: "Ledger team" }), team: { identifier: "ledger", title: "Ledger" } },
+        inheritedOwner: inheritedOwner({}, { name: "Platform" }),
+      }),
     ]);
     renderWithProviders(<Tables />, { route: "/tables" });
     await screen.findByText("invoices");
@@ -226,6 +232,11 @@ describe("Tables page", () => {
     expect(within(inherited).getByText("(Inherited from schema billing)")).toBeInTheDocument();
     const none = within(table).getByText("orders").closest("tr")!;
     expect(within(none).getAllByText("—").length).toBeGreaterThan(0);
+    // What Toadie gives the table itself counts before what is above, and is the table's own: plain text.
+    const given = within(table).getByText("payments").closest("tr")!;
+    expect(within(given).getByText("Ledger team").closest(".mantine-Badge-root")).toBeNull();
+    expect(within(given).queryByText("Platform")).not.toBeInTheDocument();
+    expect(within(given).queryByText(/Inherited from/)).not.toBeInTheDocument();
   });
 
   test("the owner filter sends the key, Without an owner sends unowned, and Clear filters forgets either", async () => {

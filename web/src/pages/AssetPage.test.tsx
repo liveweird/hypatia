@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 import AssetPage from "./AssetPage";
 import { asset, column, event, inheritedOwner, link, ownerRef, page, ref, toadieReference, toadieSettings } from "../test/assetFixtures";
@@ -598,150 +598,6 @@ describe("Asset page", () => {
     });
   });
 
-  describe("the owner", () => {
-    const metadata = async () => {
-      const heading = await screen.findByRole("heading", { level: 3, name: "Metadata" });
-      return within(heading.closest(".mantine-Paper-root") as HTMLElement);
-    };
-
-    test("its own is shown with the contact as plain text, and what is above it is not", async () => {
-      setup({ subject: asset({ owner: ownerRef({ contact: "payments@example.test" }), inheritedOwner: inheritedOwner({}, { id: 4, name: "Retail tribe" }) }) });
-      renderPage();
-      const card = await metadata();
-      expect(card.getByText("Payments squad")).toBeInTheDocument();
-      expect(card.getByText("payments@example.test")).toBeInTheDocument();
-      expect(card.queryByRole("link", { name: "payments@example.test" })).not.toBeInTheDocument();
-      expect(card.queryByText("Retail tribe")).not.toBeInTheDocument();
-      expect(card.queryByText(/Inherited from/)).not.toBeInTheDocument();
-    });
-
-    test("an inherited one says where it comes from and links to it", async () => {
-      setup({ subject: asset({ inheritedOwner: inheritedOwner() }) });
-      renderPage();
-      const card = await metadata();
-      expect(card.getByText("Payments squad")).toBeInTheDocument();
-      expect(card.getByText(/Inherited from schema/)).toBeInTheDocument();
-      expect(card.getByRole("link", { name: "billing" })).toHaveAttribute("href", "/assets/5");
-    });
-
-    test("without one the card says so", async () => {
-      setup();
-      renderPage();
-      const card = await metadata();
-      expect(card.getByText("No owner")).toBeInTheDocument();
-    });
-
-    test("a column shows the owner it falls back to and has nothing to edit", async () => {
-      const user = userEvent.setup();
-      const fetchMock = setup({
-        subject: column({ inheritedOwner: inheritedOwner({ from: { id: 10, kind: "TABLE", name: "invoices" } }) }),
-        extra: [{ method: "PUT", match: "/api/v1/assets/20/metadata", respond: new Response(null, { status: 204 }) }],
-      });
-      renderPage(20);
-      expect(await screen.findByText(/Inherited from table/)).toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: "Edit" }));
-      expect(screen.queryByRole("combobox", { name: "Owner" })).not.toBeInTheDocument();
-      expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/v1/owners")).toBe(false);
-      await user.type(screen.getByRole("textbox", { name: "Description" }), "Words");
-      await user.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() => expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/20/metadata")).toBeDefined());
-      expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/20/metadata")?.ownerId).toBeNull();
-    });
-
-    test("the form names what an asset without an owner of its own falls back to", async () => {
-      const user = userEvent.setup();
-      setup({ subject: asset({ inheritedOwner: inheritedOwner() }) });
-      renderPage();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
-      const picker = await screen.findByRole("combobox", { name: "Owner" });
-      expect(picker).toHaveAttribute("placeholder", "None of its own (Payments squad)");
-      expect(screen.getByText("Left empty, the inherited owner applies: Payments squad.")).toBeInTheDocument();
-    });
-
-    test("picking one is saved with the revision, and it is the only thing that changed", async () => {
-      const user = userEvent.setup();
-      const fetchMock = setup({ extra: [{ method: "PUT", match: "/api/v1/assets/10/metadata", respond: new Response(null, { status: 204 }) }] });
-      renderPage();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
-      await waitFor(() => expect(screen.getByRole("combobox", { name: "Owner" })).toBeEnabled());
-      await user.click(screen.getByRole("combobox", { name: "Owner" }));
-      await user.click(await screen.findByRole("option", { name: "Retail tribe" }));
-      await user.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() => expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")).toBeDefined());
-      expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")).toEqual({
-        description: null,
-        origin: null,
-        originNote: null,
-        classificationIds: [],
-        revision: 4,
-        ownerId: 4,
-      });
-    });
-
-    test("clearing it sends none, and an untouched form sends the owner it was given", async () => {
-      const user = userEvent.setup();
-      const fetchMock = setup({
-        subject: asset({ owner: ownerRef() }),
-        extra: [{ method: "PUT", match: "/api/v1/assets/10/metadata", respond: new Response(null, { status: 204 }) }],
-      });
-      renderPage();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
-      expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue("Payments squad");
-      await user.type(screen.getByRole("textbox", { name: "Description" }), "Words");
-      await user.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() => expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")).toBeDefined());
-      expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")?.ownerId).toBe(3);
-
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
-      await user.click(screen.getByRole("button", { name: "Clear the owner" }));
-      await user.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(2));
-      const puts = fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
-      expect(JSON.parse(String(puts[1][1]?.body)).ownerId).toBeNull();
-    });
-
-    test("Enter on the focused field keeps the owner, and the clear button is a button with a name that the keyboard reaches", async () => {
-      const user = userEvent.setup();
-      setup({ subject: asset({ owner: ownerRef() }) });
-      renderPage();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
-      const picker = screen.getByRole("combobox", { name: "Owner" });
-      await waitFor(() => expect(picker).toBeEnabled());
-      await user.click(picker);
-      await user.keyboard("{Enter}");
-      expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue("Payments squad");
-
-      const clear = screen.getByRole("button", { name: "Clear the owner" });
-      expect(clear).toHaveAttribute("tabindex", "0");
-      clear.focus();
-      await user.keyboard("{Enter}");
-      expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue("");
-      expect(screen.getByRole("combobox", { name: "Owner" })).toHaveFocus();
-    });
-
-    test("the data origin can be cleared with a named button too, and Enter on it keeps the value", async () => {
-      const user = userEvent.setup();
-      setup({ subject: asset({ origin: "API_IMPORT" }) });
-      renderPage();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
-      await user.click(screen.getByRole("combobox", { name: "Data origin" }));
-      await user.keyboard("{Enter}");
-      expect(screen.getByRole("combobox", { name: "Data origin" })).toHaveValue("Import via API");
-      await user.click(screen.getByRole("button", { name: "Clear the data origin" }));
-      expect(screen.getByRole("combobox", { name: "Data origin" })).toHaveFocus();
-      expect(screen.getByRole("combobox", { name: "Data origin" })).toHaveValue("");
-    });
-
-    test("the picker stays disabled and shows the error when the list cannot be loaded", async () => {
-      const user = userEvent.setup();
-      setup({ extra: [{ match: "/api/v1/owners", respond: { status: 500, body: { title: "Boom", status: 500 } } }] });
-      renderPage();
-      await user.click(await screen.findByRole("button", { name: "Edit" }));
-      expect(await screen.findByText("The owners could not be loaded")).toBeInTheDocument();
-      expect(screen.getByRole("combobox", { name: "Owner" })).toBeDisabled();
-    });
-  });
-
   describe("the children of an asset", () => {
     const childRequests = (fetchMock: ReturnType<typeof setup>) =>
       fetchMock.mock.calls.map(([url]) => new URL(String(url), "http://x")).filter((url) => url.pathname === "/api/v1/assets" && url.searchParams.has("parentId"));
@@ -872,5 +728,273 @@ describe("Asset page: a busy database", () => {
     expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("mine");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(2));
+  });
+});
+
+describe("Asset page: the owner", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const metadata = async () => {
+    const heading = await screen.findByRole("heading", { level: 3, name: "Metadata" });
+    return within(heading.closest(".mantine-Paper-root") as HTMLElement);
+  };
+  /** The owner that Toadie gives the asset itself: by default Retail tribe, through its team `retail`. */
+  const toadieOwner = (team: { identifier: string; title: string } = { identifier: "retail", title: "Retail Tribe of Toadie" }) => ({
+    owner: ownerRef({ id: 4, key: "retail", name: "Retail tribe", contact: "#retail" }),
+    team,
+  });
+
+  test("one that Toadie gives comes before the inherited one and names its team", async () => {
+    setup({ subject: asset({ toadieOwner: toadieOwner(), inheritedOwner: inheritedOwner({}, { name: "Platform" }) }) });
+    renderPage();
+    const card = await metadata();
+    expect(card.getByText("Retail tribe")).toBeInTheDocument();
+    expect(card.getByText("#retail")).toBeInTheDocument();
+    expect(card.getByText("From Toadie: team Retail Tribe of Toadie")).toBeInTheDocument();
+    expect(card.queryByText("Platform")).not.toBeInTheDocument();
+    expect(card.queryByText(/inherited/i)).not.toBeInTheDocument();
+    expect(card.queryByText(/^Toadie says/)).not.toBeInTheDocument();
+  });
+
+  test("a team without a title is named by its identifier", async () => {
+    setup({ subject: asset({ toadieOwner: toadieOwner({ identifier: "retail-squad", title: "" }) }) });
+    renderPage();
+    expect((await metadata()).getByText("From Toadie: team retail-squad")).toBeInTheDocument();
+  });
+
+  test("one inherited from what Toadie gives above says both", async () => {
+    setup({ subject: asset({ inheritedOwner: inheritedOwner({ source: "TOADIE" }) }) });
+    renderPage();
+    const card = await metadata();
+    expect(card.getByText("Payments squad")).toBeInTheDocument();
+    expect(card.getByText(/^From Toadie, inherited from schema/)).toBeInTheDocument();
+    expect(card.getByRole("link", { name: "billing" })).toHaveAttribute("href", "/assets/5");
+  });
+
+  test("one set by hand counts, and where Toadie names another for the same asset it says which", async () => {
+    setup({ subject: asset({ owner: ownerRef(), toadieOwner: toadieOwner() }) });
+    renderPage();
+    const card = await metadata();
+    expect(card.getByText("Payments squad")).toBeInTheDocument();
+    expect(card.getByText("Toadie says Retail tribe.")).toBeInTheDocument();
+    expect(card.queryByText(/^From Toadie/)).not.toBeInTheDocument();
+    expect(card.queryByText("#retail")).not.toBeInTheDocument();
+  });
+
+  test("where Toadie names the same owner as the one set by hand, nothing more is said", async () => {
+    setup({ subject: asset({ owner: ownerRef(), toadieOwner: { owner: ownerRef(), team: { identifier: "payments-squad", title: "Payments Squad" } } }) });
+    renderPage();
+    const card = await metadata();
+    expect(card.getByText("Payments squad")).toBeInTheDocument();
+    expect(card.queryByText(/Toadie/)).not.toBeInTheDocument();
+  });
+
+  test("the form says that Toadie's owner will count once the hand-set one is cleared", async () => {
+    const user = userEvent.setup();
+    setup({ subject: asset({ owner: ownerRef(), toadieOwner: toadieOwner(), inheritedOwner: inheritedOwner({}, { name: "Platform" }) }) });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const picker = await screen.findByRole("combobox", { name: "Owner" });
+    await waitFor(() => expect(picker).toBeEnabled());
+    expect(screen.getByText("Left empty, the owner from Toadie applies: Retail tribe.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear the owner" }));
+    expect(picker).toHaveAttribute("placeholder", "None of its own (Retail tribe)");
+  });
+
+  test("is read again when a reference is removed on the page", async () => {
+    const user = userEvent.setup();
+    let subject = asset({ toadieOwner: toadieOwner() });
+    let references = [toadieReference()];
+    setup({
+      extra: [
+        { match: "/api/v1/assets/10", respond: () => detail(subject) },
+        { match: "/api/v1/toadie", respond: { status: 200, body: toadieSettings("https://toadie.example.test") } },
+        { match: "/api/v1/assets/10/toadie-references", respond: () => jsonResponse(200, { items: references }) },
+        {
+          method: "DELETE",
+          match: "/api/v1/toadie-references/70",
+          respond: () => {
+            subject = asset();
+            references = [];
+            return new Response(null, { status: 204 });
+          },
+        },
+      ],
+    });
+    renderPage();
+    const card = await metadata();
+    expect(card.getByText("Retail tribe")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Operations for dataset / invoices (Same as)" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
+    expect(await card.findByText("No owner")).toBeInTheDocument();
+  });
+
+  test("is read again after a later reading of Toadie", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let subject = asset();
+    let lastSuccessAt = Date.UTC(2026, 11, 29, 10, 0);
+    setup({
+      extra: [
+        { match: "/api/v1/assets/10", respond: () => detail(subject) },
+        {
+          match: "/api/v1/toadie",
+          respond: () => jsonResponse(200, toadieSettings("https://toadie.example.test", { enabled: true, lastSuccessAt })),
+        },
+        { match: "/api/v1/assets/10/toadie-references", respond: { status: 200, body: { items: [toadieReference()] } } },
+      ],
+    });
+    renderPage();
+    const card = await metadata();
+    expect(card.getByText("No owner")).toBeInTheDocument();
+    await screen.findByRole("group", { name: "State of reading Toadie" });
+    subject = asset({ toadieOwner: toadieOwner() });
+    lastSuccessAt += 60_000;
+    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    expect(await card.findByText("Retail tribe")).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  test("its own is shown with the contact as plain text, and what is above it is not", async () => {
+    setup({ subject: asset({ owner: ownerRef({ contact: "payments@example.test" }), inheritedOwner: inheritedOwner({}, { id: 4, name: "Retail tribe" }) }) });
+    renderPage();
+    const card = await metadata();
+    expect(card.getByText("Payments squad")).toBeInTheDocument();
+    expect(card.getByText("payments@example.test")).toBeInTheDocument();
+    expect(card.queryByRole("link", { name: "payments@example.test" })).not.toBeInTheDocument();
+    expect(card.queryByText("Retail tribe")).not.toBeInTheDocument();
+    expect(card.queryByText(/Inherited from/)).not.toBeInTheDocument();
+  });
+
+  test("an inherited one says where it comes from and links to it", async () => {
+    setup({ subject: asset({ inheritedOwner: inheritedOwner() }) });
+    renderPage();
+    const card = await metadata();
+    expect(card.getByText("Payments squad")).toBeInTheDocument();
+    expect(card.getByText(/Inherited from schema/)).toBeInTheDocument();
+    expect(card.getByRole("link", { name: "billing" })).toHaveAttribute("href", "/assets/5");
+  });
+
+  test("without one the card says so", async () => {
+    setup();
+    renderPage();
+    const card = await metadata();
+    expect(card.getByText("No owner")).toBeInTheDocument();
+  });
+
+  test("a column shows the owner it falls back to and has nothing to edit", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup({
+      subject: column({ inheritedOwner: inheritedOwner({ from: { id: 10, kind: "TABLE", name: "invoices" } }) }),
+      extra: [{ method: "PUT", match: "/api/v1/assets/20/metadata", respond: new Response(null, { status: 204 }) }],
+    });
+    renderPage(20);
+    expect(await screen.findByText(/Inherited from table/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.queryByRole("combobox", { name: "Owner" })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/v1/owners")).toBe(false);
+    await user.type(screen.getByRole("textbox", { name: "Description" }), "Words");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/20/metadata")).toBeDefined());
+    expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/20/metadata")?.ownerId).toBeNull();
+  });
+
+  test("the form names what an asset without an owner of its own falls back to", async () => {
+    const user = userEvent.setup();
+    setup({ subject: asset({ inheritedOwner: inheritedOwner() }) });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const picker = await screen.findByRole("combobox", { name: "Owner" });
+    expect(picker).toHaveAttribute("placeholder", "None of its own (Payments squad)");
+    expect(screen.getByText("Left empty, the inherited owner applies: Payments squad.")).toBeInTheDocument();
+  });
+
+  test("picking one is saved with the revision, and it is the only thing that changed", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup({ extra: [{ method: "PUT", match: "/api/v1/assets/10/metadata", respond: new Response(null, { status: 204 }) }] });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Owner" })).toBeEnabled());
+    await user.click(screen.getByRole("combobox", { name: "Owner" }));
+    await user.click(await screen.findByRole("option", { name: "Retail tribe" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")).toBeDefined());
+    expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")).toEqual({
+      description: null,
+      origin: null,
+      originNote: null,
+      classificationIds: [],
+      revision: 4,
+      ownerId: 4,
+    });
+  });
+
+  test("clearing it sends none, and an untouched form sends the owner it was given", async () => {
+    const user = userEvent.setup();
+    const fetchMock = setup({
+      subject: asset({ owner: ownerRef() }),
+      extra: [{ method: "PUT", match: "/api/v1/assets/10/metadata", respond: new Response(null, { status: 204 }) }],
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue("Payments squad");
+    await user.type(screen.getByRole("textbox", { name: "Description" }), "Words");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")).toBeDefined());
+    expect(bodyOf(fetchMock, "PUT", "/api/v1/assets/10/metadata")?.ownerId).toBe(3);
+
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Clear the owner" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(2));
+    const puts = fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(JSON.parse(String(puts[1][1]?.body)).ownerId).toBeNull();
+  });
+
+  test("Enter on the focused field keeps the owner, and the clear button is a button with a name that the keyboard reaches", async () => {
+    const user = userEvent.setup();
+    setup({ subject: asset({ owner: ownerRef() }) });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const picker = screen.getByRole("combobox", { name: "Owner" });
+    await waitFor(() => expect(picker).toBeEnabled());
+    await user.click(picker);
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue("Payments squad");
+
+    const clear = screen.getByRole("button", { name: "Clear the owner" });
+    expect(clear).toHaveAttribute("tabindex", "0");
+    clear.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("combobox", { name: "Owner" })).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Owner" })).toHaveFocus();
+  });
+
+  test("the data origin can be cleared with a named button too, and Enter on it keeps the value", async () => {
+    const user = userEvent.setup();
+    setup({ subject: asset({ origin: "API_IMPORT" }) });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("combobox", { name: "Data origin" }));
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("combobox", { name: "Data origin" })).toHaveValue("Import via API");
+    await user.click(screen.getByRole("button", { name: "Clear the data origin" }));
+    expect(screen.getByRole("combobox", { name: "Data origin" })).toHaveFocus();
+    expect(screen.getByRole("combobox", { name: "Data origin" })).toHaveValue("");
+  });
+
+  test("the picker stays disabled and shows the error when the list cannot be loaded", async () => {
+    const user = userEvent.setup();
+    setup({ extra: [{ match: "/api/v1/owners", respond: { status: 500, body: { title: "Boom", status: 500 } } }] });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(await screen.findByText("The owners could not be loaded")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Owner" })).toBeDisabled();
   });
 });

@@ -119,6 +119,27 @@ describe("The page that Toadie opens", () => {
     expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Same as", "Used by"]);
   });
 
+  test("the owner that Toadie gives an asset is shown as its own, before the one from above", async () => {
+    setup({
+      matches: [
+        toadieMatch({
+          id: 1,
+          asset: asset({
+            id: 30,
+            name: "orders",
+            toadieOwner: { owner: ownerRef({ name: "Ledger team", contact: "#ledger" }), team: { identifier: "ledger", title: "Ledger" } },
+            inheritedOwner: inheritedOwner({}, { name: "Platform" }),
+          }),
+        }),
+      ],
+    });
+    renderEntity();
+    const row = within(await screen.findByRole("table", { name: "Same as" })).getByRole("row", { name: /orders/ });
+    expect(within(row).getByText("Ledger team").closest(".mantine-Badge-root")).toBeNull();
+    expect(within(row).getByText("#ledger")).toBeInTheDocument();
+    expect(within(row).queryByText("Platform")).not.toBeInTheDocument();
+  });
+
   test("going from one entity to another starts again on page one", async () => {
     const fetchMock = setup({
       extra: [

@@ -17,9 +17,9 @@ import {
 } from "./helpers";
 import { addToadieEntity, awaitInCopy, changeToadieEntity, needsToadieStub, removeToadieEntities } from "./toadieStub";
 
-// Owns: throwaway owners (key e2e-own-…), in the second journey one throwaway regular user, and in the third and fourth one throwaway
-// database each (e2e-owned-…, e2e-ownerfind-…) with a source schema of its own, and in the last one a team of the stand-in Toadie
-// (identifier e2e-tie-…). Other owners are only read.
+// Owns: throwaway owners (key e2e-own-…), in the second journey one throwaway regular user, in the third, fourth and last one throwaway
+// database each (e2e-owned-…, e2e-ownerfind-…, e2e-ownerteam-…) with a source schema of its own, and in the last two a team of the
+// stand-in Toadie (identifier e2e-tie-…), in the last with an entity of that team. Other owners are only read.
 
 test("an administrator adds an owner, edits it and deletes it", async ({ page }) => {
   const stamp = Date.now().toString(36);
@@ -382,6 +382,78 @@ test("an administrator ties an owner to a team of Toadie, the owner's name follo
     expect(deleted.status()).toBe(204);
     await expect(row).toHaveCount(0);
   } finally {
+    // A tied owner is not deleted, and a team goes only after its tie: both with a client of its own, also after a timeout.
+    await withOwnApi(async (api, own) => {
+      await api.delete(tie, { headers: bearer(own) });
+      await removeToadieEntities(api, identifier);
+    });
+    await deleteOwner(owner.id);
+  }
+});
+
+test("an entity of Toadie whose team is tied to an owner gives that owner to the schema linked to it and to its table, and the list finds the table by it", async ({
+  page,
+  request,
+}) => {
+  // Two waits for Hypatia's next reading of the stand-in, each of up to 30 s.
+  test.setTimeout(120_000);
+  await needsToadieStub(request);
+  const identifier = uniqueText("e2e-tie-owned");
+  // The owner takes the team's title as its name when it is tied.
+  const team = `E2E squad ${identifier}`;
+  const entity = `${identifier}-db`;
+  const entityTitle = `E2E store ${identifier}`;
+  const token = await apiLogin(request);
+  const owner = await createOwner(request, token, {
+    key: `e2e-own-by-team-${Date.now().toString(36)}`,
+    name: `E2E owner by team ${identifier}`,
+  });
+  const tie = `/api/v1/owners/${owner.id}/toadie-team`;
+  const shop = await seedShop(request, "ownerteam");
+  try {
+    await addToadieEntity(request, { blueprint: "_team", identifier, title: team });
+    await addToadieEntity(request, { blueprint: "resource", identifier: entity, title: entityTitle, team: identifier });
+    await awaitInCopy(request, token, identifier, team);
+    await awaitInCopy(request, token, entity, entityTitle);
+    const tied = await request.put(tie, { headers: bearer(token), data: { identifier } });
+    expect(tied.status(), "tie the owner to the team, by API").toBe(204);
+    const schema = await schemaOf(request, shop);
+    const table = await tableOf(request, shop, "customers");
+    await login(page);
+
+    // Linked on the schema's page, which then names the owner without a reload.
+    await page.goto(`/assets/${schema.id}`);
+    let metadata = cardOf(page, "Metadata");
+    await expect(metadata.getByText("No owner")).toBeVisible();
+    await cardOf(page, "Toadie").getByRole("button", { name: "Add a reference" }).click();
+    const form = await readyFormDialog(page, "Add a reference to Toadie");
+    await form.getByRole("combobox", { name: "Find in Toadie" }).fill(entityTitle);
+    await page.getByRole("option", { name: `${entityTitle}, resource / ${entity}`, exact: true }).click();
+    const [linked] = await Promise.all([
+      waitForApi(page, { method: "POST", path: `/api/v1/assets/${schema.id}/toadie-references` }),
+      form.getByRole("button", { name: "Save", exact: true }).click(),
+    ]);
+    expect(linked.status()).toBe(201);
+    await expect(metadata.getByText(team, { exact: true })).toBeVisible();
+    await expect(metadata.getByText(`From Toadie: team ${team}`, { exact: true })).toBeVisible();
+
+    // The table below has it from the schema, and says that it is from Toadie.
+    await page.goto(`/assets/${table.id}`);
+    metadata = cardOf(page, "Metadata");
+    await expect(metadata.getByText(team, { exact: true })).toBeVisible();
+    await expect(metadata.getByText(/^From Toadie, inherited from schema/)).toBeVisible();
+    await expect(metadata.getByRole("link", { name: shop.schema, exact: true })).toHaveAttribute("href", `/assets/${schema.id}`);
+
+    // Found by it in the list.
+    await page.goto("/tables");
+    await openFilters(page);
+    await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), shop.name, { type: true });
+    await pickOption(page, page.getByRole("combobox", { name: "Owner", exact: true }), team, { type: true });
+    const tables = page.getByRole("table", { name: "Tables" });
+    await expect(tables.getByRole("row")).toHaveCount(1 + 6);
+    await expect(badgeIn(tables.getByRole("row", { name: /customers/ }), team)).toHaveAttribute("data-variant", "outline");
+  } finally {
+    await shop.cleanup();
     // A tied owner is not deleted, and a team goes only after its tie: both with a client of its own, also after a timeout.
     await withOwnApi(async (api, own) => {
       await api.delete(tie, { headers: bearer(own) });

@@ -27,6 +27,7 @@ document of its topic; it comes here only when it holds for every screen.
 | The Toadie card, the connection to Toadie and the state of reading it, the page Toadie opens | `toadie.md` |
 | Sign-in with SSO | `sign-in.md` |
 | Classifications, owners, users, feature flags, integration clients, the telemetry panel | `administration.md` |
+| The owner of an asset: the one in effect, where it comes from, what Toadie says | `owners.md` |
 | A changelog entry, a version, the what's-new dot | `changelog.md` |
 
 ## Layout conventions

@@ -27,6 +27,7 @@ import ToadieStateNote from "../components/ToadieStateNote";
 import { useLastPageFallback } from "../hooks/usePagedSort";
 import { useToadieAddress } from "../hooks/useToadieAddress";
 import { assetPlace } from "../utils/assetPlace";
+import { inheritedInEffect, ownerInEffect } from "../utils/ownerInEffect";
 import { loadErrorMessage } from "../utils/saveError";
 import { toadieTitleText } from "../utils/toadieEntity";
 import { toadieEntityOfPath, toadieEntityUrl } from "../utils/toadieLinks";
@@ -216,9 +217,8 @@ function MatchRow({ match }: { match: ToadieMatch }) {
 /** The owner in effect and how to reach them: the asset's own as text, one from above outlined and saying where it is set. */
 function OwnerCell({ asset }: { asset: ToadieMatch["asset"] }) {
   const { t } = useTranslation();
-  const own = asset.owner;
-  const inherited = own ? null : asset.inheritedOwner;
-  const shown = own ?? inherited?.owner ?? null;
+  const shown = ownerInEffect(asset);
+  const inherited = inheritedInEffect(asset);
   if (!shown) return <Text size="sm">—</Text>;
   return (
     <Stack gap={2}>

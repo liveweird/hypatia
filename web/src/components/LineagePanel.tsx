@@ -25,6 +25,7 @@ import {
   type LineageSide,
   type Opening,
 } from "../utils/lineageGraph";
+import { ownerInEffect } from "../utils/ownerInEffect";
 import { pathsFromLink } from "../utils/viewLinks";
 import AssetIcon from "./AssetIcon";
 import ClassificationBadges from "./ClassificationBadges";
@@ -203,7 +204,7 @@ function TableDetails({
   const { t } = useTranslation();
   const detail = useQuery({ queryKey: ["assets", "detail", table.id], queryFn: () => getAsset(table.id) });
   const asset = detail.data?.asset;
-  const owner = asset?.owner ?? asset?.inheritedOwner?.owner;
+  const owner = asset ? ownerInEffect(asset) : null;
   const isFocus = model.lineage.focusId === table.id;
   // The list of paths leads from the picked column where that is one of this table's, else from the table.
   const picked = table.columns.find((column) => column.id === actions.pickedColumn);

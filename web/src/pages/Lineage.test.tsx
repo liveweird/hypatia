@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { useLocation } from "react-router-dom";
 import { QueryClient } from "@tanstack/react-query";
 import Lineage from "./Lineage";
-import { asset, ownerRef, page, ref } from "../test/assetFixtures";
+import { asset, inheritedOwner, ownerRef, page, ref } from "../test/assetFixtures";
 import { classificationRef, database } from "../test/databaseFixtures";
 import { FakeWorker } from "../test/fakeWorker";
 import { assetDetail } from "../test/graphFixtures";
@@ -43,7 +43,7 @@ function setup(extra: MockRoute[] = [], answer: LineageAnswer = shopLineage()) {
     {
       match: /\/api\/v1\/assets\/\d+$/,
       respond: () =>
-        jsonResponse(200, assetDetail({ ...asset(), owner: null, inheritedOwner: { owner: ownerRef(), from: { id: 5, kind: "SCHEMA", name: "public" } }, classifications: [classificationRef()] })),
+        jsonResponse(200, assetDetail({ ...asset(), owner: null, inheritedOwner: { owner: ownerRef(), from: { id: 5, kind: "SCHEMA", name: "public" }, source: "HAND" }, classifications: [classificationRef()] })),
     },
     { match: /\/api\/v1\/links\/\d+$/, respond: () => jsonResponse(200, lineageLinkDetail({ createdByName: "Alice", note: "Summed nightly" })) },
   ]);
@@ -525,6 +525,15 @@ describe("Lineage page", () => {
       const calls = lineageCalls(fetchMock).length;
       await user.click(again);
       expect(lineageCalls(fetchMock)).toHaveLength(calls);
+    });
+
+    test("of a table names the owner that Toadie gives it, before the one above", async () => {
+      const user = userEvent.setup();
+      const toadieOwner = { owner: ownerRef({ name: "Ledger team" }), team: { identifier: "ledger", title: "Ledger" } };
+      setup([{ match: /\/api\/v1\/assets\/\d+$/, respond: () => jsonResponse(200, assetDetail({ ...asset(), toadieOwner, inheritedOwner: inheritedOwner() })) }]);
+      renderPage();
+      await user.click(await drawn());
+      expect(await screen.findByText("Owner: Ledger team")).toBeInTheDocument();
     });
 
     test("says when the owner cannot be read", async () => {

@@ -14,7 +14,7 @@ Part of the frontend guide, `web/CLAUDE.md`, which has the rules for every scree
 
 **The search** of the add dialog is `SearchPicker` over `GET /api/v1/toadie/entities` (`moreLabel` says when more match than the 20 listed). Picking fills blueprint and identifier and drops a pasted link; the pick stands only while the fields hold it, and clearing it empties them. It is offered unless the server answers `copyRead: false`, where the dialog has no search; pasting and typing by hand stay, also for what the copy does not have.
 
-**Names follow a reading** (`useFollowReading` in `hooks/useToadieReading.ts`, called by the state of the reading, which the card and the page Toadie opens always show): when `lastSuccessAt` moves, the references and the entity page (`["assets", "toadie", …]`) and the search (`TOADIE_ENTITIES_KEY`) are read again. A view that shows names from the copy uses one of these prefixes.
+**Names and owners follow a reading** (`useFollowReading` in `hooks/useToadieReading.ts`, called by the state of the reading, which the card and the page Toadie opens always show): when `lastSuccessAt` moves, everything under `["assets"]` (the references, the entity page, and the assets themselves, whose owner Toadie's teams may give: `owners.md`) and the search (`TOADIE_ENTITIES_KEY`) are read again. A view that shows something of the copy uses one of these prefixes.
 
 ## The state of the reading
 

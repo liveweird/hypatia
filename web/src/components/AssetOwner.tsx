@@ -4,15 +4,22 @@ import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import type { Asset } from "../api/assets";
 import { useOwners } from "../hooks/useOwners";
+import { inheritedInEffect, ownerInEffect } from "../utils/ownerInEffect";
 import { loadErrorMessage } from "../utils/saveError";
+import { toadieTeamText } from "../utils/toadieEntity";
 
 const WRAP = { overflowWrap: "anywhere" } as const;
 
-/** Who answers for an asset: its own owner, else the nearest one above it and where that is set. Contact is plain text. */
+/**
+ * Who answers for an asset (the owner in effect) and where that comes from: set by hand, given by a team of Toadie, or set or given
+ * above. Where Toadie names another owner than the one set here by hand, it says which. Contact is plain text.
+ */
 export function AssetOwnerView({ asset }: { asset: Asset }) {
   const { t } = useTranslation();
-  const from = asset.owner ? null : (asset.inheritedOwner?.from ?? null);
-  const shown = asset.owner ?? asset.inheritedOwner?.owner ?? null;
+  const shown = ownerInEffect(asset);
+  const inherited = inheritedInEffect(asset);
+  const fromToadie = asset.owner ? null : asset.toadieOwner;
+  const otherOfToadie = asset.owner && asset.toadieOwner && asset.toadieOwner.owner.id !== asset.owner.id ? asset.toadieOwner.owner : null;
   return (
     <Stack gap={2}>
       <Text size="sm" fw={600}>
@@ -28,13 +35,28 @@ export function AssetOwnerView({ asset }: { asset: Asset }) {
               {shown.contact}
             </Text>
           )}
-          {from && (
+          {fromToadie && (
             <Text size="sm" c="dimmed" style={WRAP}>
-              {t("assets.owner.inheritedFrom", { kind: t(`catalog.kind.${from.kind}`).toLowerCase() })}{" "}
-              <Anchor component={RouterLink} to={`/assets/${from.id}`} size="sm">
-                {from.name}
+              {t("assets.owner.fromToadie", { team: toadieTeamText(fromToadie.team) })}
+            </Text>
+          )}
+          {inherited && (
+            <Text size="sm" c="dimmed" style={WRAP}>
+              {t(inherited.source === "TOADIE" ? "assets.owner.inheritedFromToadie" : "assets.owner.inheritedFrom", {
+                kind: t(`catalog.kind.${inherited.from.kind}`).toLowerCase(),
+              })}{" "}
+              <Anchor component={RouterLink} to={`/assets/${inherited.from.id}`} size="sm">
+                {inherited.from.name}
               </Anchor>
             </Text>
+          )}
+          {otherOfToadie && (
+            // A stack of its own: what can be done about the difference goes under these words.
+            <Stack gap={4} align="flex-start">
+              <Text size="sm" style={WRAP}>
+                {t("assets.owner.toadieSays", { name: otherOfToadie.name })}
+              </Text>
+            </Stack>
           )}
         </>
       ) : (
@@ -63,15 +85,17 @@ export function OwnersLoadFailed({ error }: { error: unknown }) {
 export function AssetOwnerSelect({ asset, value, onChange }: { asset: Asset; value: string | null; onChange: (id: string | null) => void }) {
   const { t } = useTranslation();
   const owners = useOwners();
-  const inherited = asset.inheritedOwner;
+  // What counts once the hand-set one is cleared.
+  const fallback = ownerInEffect({ ...asset, owner: null });
+  const fallbackText = asset.toadieOwner ? "assets.owner.fallsBackToToadie" : "assets.owner.fallsBackTo";
   const field = useRef<HTMLInputElement>(null);
   return (
     <>
       <Select
         ref={field}
         label={t("assets.field.owner")}
-        description={inherited ? t("assets.owner.fallsBackTo", { name: inherited.owner.name }) : t("assets.owner.hint")}
-        placeholder={inherited ? t("assets.owner.placeholderInherited", { name: inherited.owner.name }) : t("assets.owner.none")}
+        description={fallback ? t(fallbackText, { name: fallback.name }) : t("assets.owner.hint")}
+        placeholder={fallback ? t("assets.owner.placeholderInherited", { name: fallback.name }) : t("assets.owner.none")}
         data={(owners.data ?? (asset.owner ? [asset.owner] : [])).map((o) => ({ value: String(o.id), label: o.name }))}
         value={value}
         onChange={onChange}
