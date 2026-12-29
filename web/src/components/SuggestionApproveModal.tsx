@@ -566,7 +566,8 @@ export default function SuggestionApproveModal({
   const textKind = editing ? textKindOf(suggestion) : null;
   const value = textKind ? textValue(textKind, text) : "";
   const changes = {
-    ...(textKind && value !== (suggestion.text ?? "") ? { text: value } : {}),
+    // Compared trimmed, as the server does: a space at an end is no other text. A real edit is sent as it was typed.
+    ...(textKind && value.trim() !== (suggestion.text ?? "") ? { text: value } : {}),
     ...(editing ? changesOf(suggestion, { origin, transformation, owner }) : {}),
   };
   const edited = Object.keys(changes).length > 0;

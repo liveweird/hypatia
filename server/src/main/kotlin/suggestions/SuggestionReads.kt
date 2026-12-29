@@ -100,12 +100,21 @@ private const val CLASSIFICATION_TOUCHED = """sg.kind = 'CLASSIFICATION' AND EXI
 )"""
 
 /**
+ * The database has declared, at or after `sg.created_at`, the edge of the link that `sg` would remove (a `DATABASE` link), so that
+ * taking the person's link away would not make the edge go. Of a column's link an import writes its history on the table, so no event
+ * of the asset tells it: [LINK_TOUCHED] and [CONDITION_STAMP] ask the links.
+ */
+private const val DECLARED_SINCE = """(sg.kind = 'LINK' AND sg.action = 'REMOVE' AND EXISTS (SELECT 1 FROM asset_links dl
+    WHERE dl.provenance = 'DATABASE' AND dl.kind = sg.link_kind AND dl.source_id = sg.asset_id AND dl.target_id = sg.target_id
+      AND dl.created_at >= sg.created_at))"""
+
+/**
  * Somebody did something to this very link after `sg` was suggested, even if it is as it was now: the history of the link's source
  * (`direction` OUT) has a `LINK_ADDED`, `LINK_REMOVED` or `LINK_CHANGED` event, at or after `sg.created_at`, for the same kind and
  * the same other end (`otherId`). So an addition that somebody made and took back again is not carried out in bulk, and a removal
  * of a link whose note or transformation somebody changed (the agent judged another link) is not either. For
- * a removal also: the database declared the same edge since (a `DATABASE` link created at or after `sg.created_at`), so taking the
- * person's link away would not make the edge go. Fail closed, as [CLASSIFICATION_TOUCHED]: the same millisecond counts.
+ * a removal also: the database declared the same edge since ([DECLARED_SINCE]). Fail closed, as [CLASSIFICATION_TOUCHED]: the same
+ * millisecond counts.
  * A correction is not judged by the history but by what its link says, and a removal by both ([LINK_REWRITTEN]).
  *
  * COUPLED TO THE EVENT ENCODING: the params `kind`, `direction` and `otherId` are `linkEventParams` in `catalog/LinkService.kt`, the
@@ -123,9 +132,7 @@ private const val LINK_TOUCHED = """sg.kind = 'LINK' AND sg.action <> 'CHANGE' A
           AND ev.created_at >= sg.created_at AND position('"otherId":"' || sg.target_id || '"' IN ev.params) > 0
           AND j.p ->> 'direction' = 'OUT' AND j.p ->> 'kind' = sg.link_kind
           AND j.p ->> 'otherId' = CAST(sg.target_id AS text))
-    OR (sg.action = 'REMOVE' AND EXISTS (SELECT 1 FROM asset_links dl
-        WHERE dl.provenance = 'DATABASE' AND dl.kind = sg.link_kind AND dl.source_id = sg.asset_id AND dl.target_id = sg.target_id
-          AND dl.created_at >= sg.created_at)))"""
+    OR $DECLARED_SINCE)"""
 
 /**
  * What the link [link] says, as one hash: of the note and the transformation together, as a JSON array, so that no note and an
@@ -168,10 +175,11 @@ private const val NEWEST_FIRST = "ORDER BY rj.decided_at DESC, rj.id DESC LIMIT 
 
 /**
  * A person rejected the same CONTENT as `sg` (the same fact of the same asset, action, origin, transformation and a text that looks
- * the same, whichever key suggested it), and no person approved that content, unedited, after that: what was said no to stays refused
- * until a person says yes to it (`standingRejection` in `SuggestionMemory.kt`, the one definition, which the check of a repeat
- * suggestion uses too). Uses `idx_suggestions_asset (asset_id, subject)`: the texts are compared only for the rows of the same
- * asset and subject.
+ * the same, whichever key suggested it), and no person approved that content, unedited, after that (for a reference to Toadie an
+ * approval with another note counts too, since the note is no part of its content): what was said no to stays refused until a
+ * person says yes to it (`standingRejection` in `SuggestionMemory.kt`, the one definition, which the check of a repeat suggestion
+ * uses too). Uses `idx_suggestions_asset (asset_id, subject)`: the texts are compared only for the rows of the same asset and
+ * subject.
  */
 private val REJECTED_BEFORE = "EXISTS (SELECT 1 $REJECTIONS)"
 
@@ -254,10 +262,12 @@ private const val STAMPED = "'ASSET_REMOVED', 'ALREADY_SO', 'CHANGED_SINCE', 'RE
  * THE definition of a pending suggestion's `conditionStamp`, over the joins of [SUGGESTION_JOINS] and [CONDITION_SAID], NULL for a
  * decided one: one hash of what could keep a plain approval from applying it. The condition's name is the first that holds, so it
  * stays the same when a second reason joins it or when the same sort of thing happens again; the stamp does not. It is made of:
- * whether [CHANGED] holds; the newest rejection that still stands (so whether `REJECTED_BEFORE` holds); the rivals by their ids (so
- * whether `RIVAL` holds), not by what they say, which never changes in a row; the states of the asset and of the other end of a link;
- * how many events the asset's history has since `sg.created_at` and the greatest of their ids (both, because a smaller id can
- * commit later; an older event changes no condition, and is not read); and for a reference to add the entity its names mean now.
+ * whether [CHANGED] holds; the newest rejection that still stands, by its id and when it was decided (so whether `REJECTED_BEFORE`
+ * holds; a row that was reopened and rejected again is another "no"); the rivals by their ids (so whether `RIVAL` holds), not by
+ * what they say, which never changes in a row; the states of the asset and of the other end of a link; how many events the asset's
+ * history has since `sg.created_at` and the greatest of their ids (both, because a smaller id can commit later; an older event
+ * changes no condition, and is not read); for the removal of a link whether the database has declared its edge since
+ * ([DECLARED_SINCE]); and for a reference to add the entity its names mean now.
  * Each is asked whatever [SUGGESTION_CONDITION] stops at; only where its name already says whether [CHANGED] holds, that is not
  * asked twice. A JSON array, so that a NULL is told apart from an empty value.
  *
@@ -272,11 +282,12 @@ private const val STAMPED = "'ASSET_REMOVED', 'ALREADY_SO', 'CHANGED_SINCE', 'RE
 internal val CONDITION_STAMP = """CASE
     WHEN cnd.said IN ($STAMPED) THEN md5(CAST(jsonb_build_array(
         CASE WHEN cnd.said = 'CHANGED_SINCE' THEN TRUE WHEN cnd.said IN ('REJECTED_BEFORE', 'RIVAL') THEN FALSE ELSE ($CHANGED) END,
-        (SELECT rj.id $REJECTIONS $NEWEST_FIRST),
+        (SELECT jsonb_build_array(rj.id, rj.decided_at) $REJECTIONS $NEWEST_FIRST),
         $RIVAL_IDS,
         a.state, ta.state,
         (SELECT jsonb_build_array(count(*), max(se.id)) FROM asset_events se
             WHERE se.asset_id = sg.asset_id AND se.created_at >= sg.created_at),
+        $DECLARED_SINCE,
         $REFERENCE_ENTITY) AS text))
     WHEN cnd.said IS NOT NULL THEN md5('')
 END"""
@@ -380,7 +391,6 @@ private suspend fun listed(ids: List<UInt>): List<ListedSuggestion> {
     }.toMap()
     val refs = assetRefs(ends.values.flatMapTo(HashSet()) { listOfNotNull(it.assetId, it.tableId, it.targetId) })
     val classifications = classificationRefs(ends.values.mapNotNullTo(HashSet()) { it.classificationId })
-    val references = suggestedReferences(ends.filterValues { it.toToadie }.keys)
     val byId = SqlText(
         """SELECT sg.id, sg.status, sg.kind, sg.action, sg.subject, sg.asset_id, sg.asset_path, sg.target_id, sg.target_path, sg.text_value,
                   sg.origin, sg.classification_id, sg.link_kind, sg.transformation, sg.link_id, sg.client_id, sg.created_at,
@@ -406,9 +416,11 @@ private suspend fun listed(ids: List<UInt>): List<ListedSuggestion> {
              LEFT JOIN users eu ON eu.id = eb.decided_by
             WHERE a.state <> 'DELETED' AND sg.id = """,
     ).bindAnyId(ends.keys).rows {
-        ListedSuggestion(it.toResponse(refs, classifications, references), it.text("subject"))
+        ListedSuggestion(it.toResponse(refs, classifications), it.text("subject"))
     }.associateBy { it.response.id }
-    return ids.mapNotNull(byId::get)
+    // Read after the statement that made the stamps, so that what is shown of Toadie is never older than the stamp beside it.
+    val references = suggestedReferences(ends.filterValues { it.toToadie }.keys)
+    return ids.mapNotNull(byId::get).map { ListedSuggestion(it.response.copy(reference = references[it.response.id]), it.subject) }
 }
 
 private suspend fun classificationRefs(ids: Collection<UInt>): Map<UInt, ClassificationRef> {
@@ -420,11 +432,7 @@ private suspend fun classificationRefs(ids: Collection<UInt>): Map<UInt, Classif
  * The asset is in [refs] because the statement that read it saw it not DELETED and DELETED never reverts; the other end is not when
  * it is gone, and then only the path the row remembers says where it was.
  */
-private fun Row.toResponse(
-    refs: Map<UInt, AssetRef>,
-    classifications: Map<UInt, ClassificationRef>,
-    references: Map<UInt, SuggestedReference>,
-) = SuggestionResponse(
+private fun Row.toResponse(refs: Map<UInt, AssetRef>, classifications: Map<UInt, ClassificationRef>) = SuggestionResponse(
     id = id("id"),
     status = SuggestionStatus.valueOf(text("status")),
     kind = SuggestionKind.valueOf(text("kind")),
@@ -441,7 +449,7 @@ private fun Row.toResponse(
     target = idOrNull("target_id")?.let(refs::get),
     transformation = textOrNull("transformation")?.let(LinkTransformation::valueOf),
     linkId = idOrNull("link_id"),
-    reference = references[id("id")],
+    reference = null,
     current = SuggestionCurrent(
         textOrNull("current_text"),
         optionalEnum<DataOrigin>("current_origin", StoredRow("Asset", id("asset_id"))),

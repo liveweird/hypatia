@@ -380,6 +380,42 @@ class SuggestionReferenceApprovalTest {
     }
 
     @Test
+    fun `force does not pass names that mean another entity since the person looked, though it was changed since already`() =
+        shop { shop ->
+            with(shop) {
+                val store = entity("store")
+                toadieSays(store)
+                val orders = asset("orders")
+                key().suggest(adding(orders.id, store))
+                // Added and taken off: changed since, whatever the names go on to mean.
+                val request = ToadieReferenceRequest(ToadieReferenceKind.SAME, store.blueprint, store.identifier, null)
+                val response = admin.postJson("/api/v1/assets/${orders.id}/toadie-references", request)
+                assertEquals(HttpStatusCode.Created, response.status, response.bodyAsText())
+                val added = response.body<ToadieReferenceResponse>()
+                assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/toadie-references/${added.id}").status)
+                val before = only()
+                assertEquals(SuggestionCondition.CHANGED_SINCE, before.condition)
+                val events = admin.eventCount(orders.id)
+
+                // A publish: the same names, another entity.
+                val other = entity("store").copy(identifier = store.identifier)
+                toadieSays(other)
+                assertEquals(SuggestionCondition.CHANGED_SINCE, only().condition, "the same name as before")
+                assertEquals(events, admin.eventCount(orders.id), "nothing of it is in the history")
+
+                val seen = SuggestionApproveOneRequest(force = true, revision = before.assetRevision)
+                val stale = seen.copy(conditionStamp = before.conditionStamp)
+                approveOne(before.id, stale).assertConflict("condition-changed")
+                assertEquals(emptyList(), references(orders.id))
+                assertEquals(before.id, only().id, "it still waits")
+
+                val forced = force(before.id)
+                assertEquals(HttpStatusCode.NoContent, forced.status, forced.bodyAsText())
+                assertEquals(listOf(store.identifier), references(orders.id).map { it.identifier })
+            }
+        }
+
+    @Test
     fun `force passes a rival, to add and to remove, and the event says so`() = shop { shop ->
         with(shop) {
             val store = entity("store")

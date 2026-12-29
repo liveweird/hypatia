@@ -467,7 +467,7 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   because the lists are withheld when long, counts as touching it. This reads the event encoding (`EventChanges.kt`), and
   `SuggestionApprovalTest` pins it through the real edit path. A classification that was renamed since is not recognised in older
   events; a link row and a reference to Toadie have their own, "Links" below and "Reference to Toadie" above), `REJECTED_BEFORE` (a person rejected this content, whichever key suggested it, and no
-  unedited approval of it came after: "What was rejected stays refused" below), `RIVAL` (another PENDING row with the same asset and
+  unedited approval of it came after; for a reference to Toadie no approval at all, with the agent's note or another: "What was rejected stays refused" below), `RIVAL` (another PENDING row with the same asset and
   `subject` that says something else: another action, text, origin or link detail; two keys that say the SAME are no rivals; only another key's row can be one, since a key has one per fact, and a revoked
   key's row still is), `OK`. A decided row has none. They are judged in the order `ALREADY_SO`,
   `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL`. Of two contradicting rows the one that is already so is marked approved, and the other is
@@ -477,9 +477,11 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   in the statement that judges its condition, so that approving over the condition passes only what was seen. The condition's name is
   the first reason that holds, so it stays when a second one joins it (an earlier rejection behind `CHANGED_SINCE`) or when the same
   sort of thing happens again (a link added and taken off once more). The stamp covers, each by itself: whether `CHANGED_SINCE` holds,
-  the newest standing rejection, the rivals by their ids, the states of the asset and of the other end of a link, the number and the
-  greatest id of the events in the asset's history since the suggestion (both, because a smaller id can commit later), and for a
-  reference to add the entity its names mean. It is worked out only for what `force` can pass and for `ALREADY_SO`, which an edit can
+  the newest standing rejection by its id and when it was decided (a row reopened and rejected again is another "no"), the rivals by
+  their ids, the states of the asset and of the other end of a link, the number and the greatest id of the events in the asset's
+  history since the suggestion (both, because a smaller id can commit later), for the removal of a link whether the database has
+  declared its edge since (an import writes a column's link into the table's history, not the column's), and for a reference to add
+  the entity its names mean. It is worked out only for what `force` can pass and for `ALREADY_SO`, which an edit can
   turn into that; an `OK` row and one that no `force` passes have the hash of nothing, which is another one as soon as there is
   something to pass, and the list does not read their history. Nothing is stored (no migration). It is for people: no key reads it.
 - The list shows where an asset is now (`asset`, `table`, `target`: a rename is followed) and where it was when suggested

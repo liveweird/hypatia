@@ -14,6 +14,7 @@ import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkResponse
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.LinkUpdateRequest
+import ch.nokillswit.connectors.ColumnSource
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.id
@@ -507,6 +508,48 @@ class SuggestionLinkTest {
 
                 assertEquals(HttpStatusCode.NoContent, person.approveOne(id, seen()).status)
                 assertEquals(listOf(source), shop.admin.linksOf(source).map { it.source.id })
+            }
+        }
+    }
+
+    @Test
+    fun `force does not pass an edge the database declared while the removal was changed since already`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { key ->
+                val source = shop.id("order_totals.total")
+                val entered = shop.admin.addLink(LinkKind.DERIVED_FROM, source, shop.id("orders.total"))
+                settle()
+                key.suggest(SuggestedLinkRemoval(entered.id))
+                val id = key.ids().single()
+                val noting = shop.admin.putJson("/api/v1/links/${entered.id}", LinkUpdateRequest(note = "Kept"))
+                assertEquals(HttpStatusCode.NoContent, noting.status)
+                val person = reviewer().client
+                suspend fun seen() = SuggestionApproveOneRequest(
+                    force = true,
+                    revision = shop.admin.revision(source),
+                    conditionStamp = person.listedStamp(id),
+                    linkSeen = SuggestionLinkSeen("Kept", null),
+                )
+                val before = seen()
+                val events = shop.admin.eventCount(source)
+
+                // The view's column is now declared to be made of the other one. The history of the column says nothing of it.
+                val total = ColumnSource(null, "orders", "total", LinkTransformation.AGGREGATED)
+                val view = ORDER_TOTALS_VIEW.copy(
+                    columns = ORDER_TOTALS_VIEW.columns.map { if (it.name == "total") it.copy(derivedFrom = listOf(total)) else it },
+                )
+                shop.admin.importSchemas(shop.database.id, shopSchema().copy(tables = listOf(CUSTOMERS_TABLE, ORDERS_TABLE, view)))
+                val provenances = shop.admin.linksOf(source).map { it.provenance }.toSet()
+                assertEquals(setOf(LinkProvenance.USER, LinkProvenance.DATABASE), provenances)
+                assertEquals(SuggestionCondition.CHANGED_SINCE, shop.list().items.single().condition, "the same name as before")
+                assertEquals(events, shop.admin.eventCount(source), "nothing of it is in the history")
+
+                person.approveOne(id, before).assertRefused(HttpStatusCode.Conflict, "condition-changed")
+                assertEquals("PENDING", status(id))
+                assertEquals(2, shop.admin.linksOf(source).size)
+
+                assertEquals(HttpStatusCode.NoContent, person.approveOne(id, seen()).status)
+                assertEquals(listOf(LinkProvenance.DATABASE), shop.admin.linksOf(source).map { it.provenance })
             }
         }
     }

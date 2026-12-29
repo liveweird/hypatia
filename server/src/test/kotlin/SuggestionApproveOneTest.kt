@@ -48,6 +48,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /**
@@ -901,6 +902,81 @@ class SuggestionApproveOneTest {
                         assertEquals("Words", shop.admin.assetDetail(changed.id).asset.description)
                         assertEquals("Words", shop.admin.assetDetail(argued.id).asset.description)
                     }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `force does not pass a rejection that was reopened and made again since the person looked`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { first ->
+                withSuggestingKey { second ->
+                    val column = shop.asset("customers.email")
+                    first.suggest(SuggestedDescription(column.id, "Words"))
+                    second.suggest(SuggestedDescription(column.id, "Words"))
+                    val refused = first.ids().single()
+                    val id = second.ids().single()
+                    val person = reviewer().client
+                    suspend fun reject(reason: String) {
+                        val request = SuggestionRejectRequest(listOf(refused), reason)
+                        val answer = person.postJson("/api/v1/suggestions/reject", request)
+                        assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+                    }
+                    suspend fun seen() = SuggestionApproveOneRequest(
+                        force = true,
+                        revision = shop.admin.revision(column.id),
+                        conditionStamp = person.listedStamp(id),
+                    )
+                    reject("Not now")
+                    val before = seen()
+                    val decidedAt = decidedAtOf(refused)
+
+                    // The same row, so the same id: only when it was decided tells the second "no" from the first.
+                    assertEquals(HttpStatusCode.NoContent, person.reopen(refused).status)
+                    while (System.currentTimeMillis() <= decidedAt) delay(1)
+                    reject("Wrong words")
+
+                    person.approveOne(id, before).assertRefused(HttpStatusCode.Conflict, "condition-changed")
+                    assertEquals("PENDING", stored(id).status)
+                    assertNull(shop.admin.assetDetail(column.id).asset.description)
+
+                    person.approvedOne(id, seen())
+                    assertEquals("Words", shop.admin.assetDetail(column.id).asset.description)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `force does not pass a rival that arrived while the suggestion was changed since already`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { key ->
+                withSuggestingKey { rival ->
+                    val column = shop.asset("customers.email")
+                    key.suggest(SuggestedDescription(column.id, "Words"))
+                    val id = key.ids().single()
+                    shop.admin.annotateAsset(column, description = "By hand")
+                    val person = reviewer().client
+                    suspend fun seen() = SuggestionApproveOneRequest(
+                        force = true,
+                        revision = shop.admin.revision(column.id),
+                        conditionStamp = person.listedStamp(id),
+                    )
+                    val before = seen()
+                    val events = shop.admin.eventCount(column.id)
+
+                    rival.suggest(SuggestedDescription(column.id, "Other words"))
+                    val condition = shop.list().items.single { it.id == id }.condition
+                    assertEquals(SuggestionCondition.CHANGED_SINCE, condition, "the same name as before")
+                    assertEquals(events, shop.admin.eventCount(column.id), "nothing of it is in the history")
+
+                    person.approveOne(id, before).assertRefused(HttpStatusCode.Conflict, "condition-changed")
+                    assertEquals("PENDING", stored(id).status)
+                    assertEquals("By hand", shop.admin.assetDetail(column.id).asset.description)
+
+                    person.approvedOne(id, seen())
+                    assertEquals("Words", shop.admin.assetDetail(column.id).asset.description)
                 }
             }
         }

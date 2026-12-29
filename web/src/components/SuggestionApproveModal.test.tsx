@@ -1121,6 +1121,18 @@ describe("a suggested reference to Toadie", () => {
     expect(sentBodies(fetchMock)).toEqual([{ revision: 9 }]);
   });
 
+  test("a space typed at an end of the note of one the asset has already is no other note", async () => {
+    const row = referenceSuggestion({ id: 46, text: "why", condition: "ALREADY_SO" });
+    const fetchMock = serve(row);
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    await user.type(await noteField(dialog), " ");
+    expect(within(dialog).queryByText(/approving does not change its note/)).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9 }]);
+  });
+
   test("one that was added meanwhile is refused in words that speak of a reference", async () => {
     const row = referenceSuggestion({ id: 45 });
     serve(row, { approve: () => problem(409, "urn:hypatia:suggestion-already-so") });
