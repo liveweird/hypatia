@@ -6,6 +6,7 @@ import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.Owners
+import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.integration.IntegrationClientService
 import ch.nokillswit.users.UserService
 import org.jetbrains.exposed.v1.core.dao.id.UIntIdTable
@@ -28,6 +29,10 @@ internal object Suggestions : UIntIdTable("suggestions") {
     val targetPath = text("target_path").nullable()
     val transformation = enumerationByName<LinkTransformation>("transformation", 20).nullable()
     val linkId = uinteger("link_id").nullable()
+    val toadieKind = enumerationByName<ToadieReferenceKind>("toadie_kind", 10).nullable()
+    val toadieBlueprint = varchar("toadie_blueprint", 100).nullable()
+    val toadieIdentifier = varchar("toadie_identifier", 200).nullable()
+    val referenceId = uinteger("reference_id").nullable()
     val baseHash = varchar("base_hash", 32).nullable()
     val status = enumerationByName<SuggestionStatus>("status", 10)
     val createdAt = long("created_at")
