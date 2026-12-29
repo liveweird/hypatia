@@ -17,6 +17,20 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.30.1",
+    date: "2026-12-29",
+    en: `- **Forms always open fresh.** If you closed a form and at once opened it for something else, it could keep what you had typed before, and saving wrote that over the other entry. This is fixed for databases, classifications, saved queries, schema documents and the notes you give with a decision.
+
+**Before you update**
+- Take a backup of the database first, as always. This update changes nothing in the database.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Formularze zawsze otwierają się od nowa.** Jeśli po zamknięciu formularza od razu otwarto go dla czegoś innego, mógł zachować wpisany wcześniej tekst, a zapis nadpisywał nim ten drugi wpis. Dotyczyło to baz danych, klasyfikacji, zapisanych zapytań, dokumentów ze schematem i uwag podawanych przy decyzji. Już działa poprawnie.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja niczego w niej nie zmienia.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.30.0",
     date: "2026-12-29",
     en: `- **Owners follow your teams in Toadie.** On the Owners page, an administrator ties an owner to a team of Toadie. Every database, schema or table that is "Same as" an entity of that team then has this owner, and so does everything below it. When the entity moves to another team, the owner follows.
