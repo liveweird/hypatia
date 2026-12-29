@@ -37,3 +37,32 @@ export function suggestion(overrides: Partial<Suggestion> = {}): Suggestion {
     ...overrides,
   };
 }
+
+/** The reference a suggestion is about: `service / checkout`, which is in Toadie and has no title. */
+export function suggestedReference(overrides: Partial<NonNullable<Suggestion["reference"]>> = {}): NonNullable<Suggestion["reference"]> {
+  return {
+    kind: "SAME",
+    blueprint: "service",
+    identifier: "checkout",
+    referenceId: null,
+    title: null,
+    toadieState: "CURRENT",
+    goneSince: null,
+    ownerEffect: null,
+    ...overrides,
+  };
+}
+
+/** A waiting suggestion to add (or remove) a reference to Toadie on the table `billing.public.customers`. */
+export function referenceSuggestion(overrides: Partial<Suggestion> = {}): Suggestion {
+  return suggestion({
+    kind: "REFERENCE",
+    action: "ADD",
+    asset: ref({ id: 11, kind: "TABLE", name: "customers", path: "billing.public.customers", tableId: null }),
+    table: null,
+    suggestedPath: "billing.public.customers",
+    text: null,
+    reference: suggestedReference(),
+    ...overrides,
+  });
+}

@@ -5,10 +5,10 @@ import { QueryClient } from "@tanstack/react-query";
 import SuggestionApproveModal from "./SuggestionApproveModal";
 import type { Link } from "../api/assets";
 import type { Suggestion, SuggestionCondition } from "../api/suggestions";
-import { asset, link, ownerEntry, ownerRef, page, ref } from "../test/assetFixtures";
+import { asset, link, ownerEntry, ownerRef, page, ref, toadieReference } from "../test/assetFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
-import { suggestion } from "../test/suggestionFixtures";
+import { referenceSuggestion, suggestedReference, suggestion } from "../test/suggestionFixtures";
 
 // The dialog of "Approve anyway" and "Edit and approve" by itself. The page's tests (SuggestionsDecisions.test.tsx) go through it for
 // the one path that matters most (force with the revision of a fresh read, the revision conflict and Look again, the text edit); this
@@ -23,17 +23,20 @@ type Setup = {
   /** The asset as it is now. */
   revision?: number;
   links?: Link[];
+  /** The references to Toadie of the asset, its own and those above it. */
+  references?: ReturnType<typeof toadieReference>[];
   approve?: MockRoute["respond"];
   /** Replaces the route that reads the asset, e.g. to fail it. */
   readAsset?: MockRoute["respond"];
 };
 
-function serve(row: Suggestion, { waiting = [row], revision = 9, links = [], approve = approvedOk, readAsset }: Setup = {}) {
+function serve(row: Suggestion, { waiting = [row], revision = 9, links = [], references = [], approve = approvedOk, readAsset }: Setup = {}) {
   const fetchMock = mockFetch([
     { method: "POST", match: /\/api\/v1\/suggestions\/\d+\/approve$/, respond: approve },
     { match: "/api/v1/owners", respond: () => jsonResponse(200, { items: [ownerEntry(), ownerEntry({ id: 4, key: "data", name: "Data platform" })] }) },
     { match: "/api/v1/suggestions", respond: () => jsonResponse(200, page(waiting)) },
     { match: /\/api\/v1\/assets\/\d+\/links$/, respond: () => jsonResponse(200, { items: links, total: links.length }) },
+    { match: /\/api\/v1\/assets\/\d+\/toadie-references$/, respond: () => jsonResponse(200, { items: references }) },
     {
       match: /\/api\/v1\/assets\/\d+$/,
       respond:
@@ -766,5 +769,157 @@ describe("what cannot be approved", () => {
     expect(within(dialog).getByText(/A text cannot be blank/)).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
     expect(sentBodies(fetchMock)).toEqual([]);
+  });
+});
+
+describe("a suggested reference to Toadie", () => {
+  const nowBlock = (dialog: HTMLElement) => within(dialog).getByText("What is there now (read just now)").parentElement!;
+  const replacement = (dialog: HTMLElement) => within(dialog).getByText("What would replace it").parentElement!;
+
+  test("is not edited; an addition is shown beside the asset's own references, with what it would do to the owner", async () => {
+    const owner = ownerRef({ name: "Payments" });
+    const reference = suggestedReference({ title: "Checkout service", ownerEffect: { toadieOwnerNow: null, toadieOwnerThen: owner } });
+    const row = referenceSuggestion({ id: 30, reference, text: "Found in its README", condition: "RIVAL" });
+    const fetchMock = serve(row, {
+      references: [
+        toadieReference({ id: 1, kind: "USED_BY", identifier: "nightly" }),
+        toadieReference({ id: 2, identifier: "of-the-schema", inherited: true }),
+      ],
+    });
+    const { user, onClose } = open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("dataset / nightly")).toBeInTheDocument();
+    expect(nowBlock(dialog)).toHaveTextContent("Used bydataset / nightly");
+    // what is said above the asset is not its own, and another entity beside it would not replace it
+    expect(within(dialog).queryByText("dataset / of-the-schema")).not.toBeInTheDocument();
+    expect(replacement(dialog)).toHaveTextContent("Add a Toadie reference");
+    expect(replacement(dialog)).toHaveTextContent("Same asCheckout serviceservice / checkout");
+    expect(replacement(dialog)).toHaveTextContent("Note:Found in its README");
+    expect(within(dialog).getAllByText(/^If approved, Toadie gives this asset the owner Payments\./)).toHaveLength(1);
+    expect(within(dialog).queryByRole("textbox")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9, force: true }]);
+  });
+
+  test("an addition to an asset that has none of its own says so", async () => {
+    const row = referenceSuggestion({ id: 31, condition: "RIVAL" });
+    serve(row, { references: [toadieReference({ id: 2, inherited: true })] });
+    open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("No Toadie reference of its own")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/owner/i)).not.toBeInTheDocument();
+  });
+
+  test("a removal is shown beside the reference it would delete, its note once", async () => {
+    const owner = ownerRef({ name: "Payments" });
+    const reference = suggestedReference({ referenceId: 9, ownerEffect: { toadieOwnerNow: owner, toadieOwnerThen: null } });
+    const row = referenceSuggestion({
+      id: 32,
+      action: "REMOVE",
+      reference,
+      condition: "RIVAL",
+      current: says("Entered by a person", null),
+    });
+    serve(row, { references: [toadieReference({ id: 9, identifier: "checkout", blueprint: "service", note: "Entered by a person" })] });
+    open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("Entered by a person")).toBeInTheDocument();
+    expect(nowBlock(dialog)).toHaveTextContent("Same asservice / checkoutNote on the reference:Entered by a person");
+    expect(replacement(dialog)).toHaveTextContent("Remove a Toadie reference");
+    expect(replacement(dialog)).not.toHaveTextContent("Entered by a person");
+    expect(within(dialog).getByText(/^If approved, this asset no longer gets the owner Payments from this reference\./)).toBeInTheDocument();
+  });
+
+  test("a removal of a reference that is gone says so", async () => {
+    const row = referenceSuggestion({
+      id: 33,
+      action: "REMOVE",
+      reference: suggestedReference({ referenceId: 9 }),
+      condition: "ALREADY_SO",
+    });
+    serve(row, { references: [toadieReference({ id: 10 })] });
+    open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("No such reference")).toBeInTheDocument();
+  });
+
+  test("shows the title and note of the fresh read, not those the list had", async () => {
+    const listed = referenceSuggestion({
+      id: 36,
+      reference: suggestedReference({ title: "Old title" }),
+      text: "Old note",
+      condition: "RIVAL",
+    });
+    const fresh = { ...listed, reference: suggestedReference({ title: "Checkout service" }), text: "Corrected since" };
+    serve(listed, { waiting: [fresh] });
+    open(listed, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("Checkout service")).toBeInTheDocument();
+    expect(replacement(dialog)).toHaveTextContent("Note:Corrected since");
+    expect(within(dialog).queryByText("Old title")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Old note")).not.toBeInTheDocument();
+  });
+
+  test("an own reference that is not current is said to be so beside an addition", async () => {
+    const row = referenceSuggestion({ id: 37, condition: "RIVAL" });
+    serve(row, {
+      references: [
+        toadieReference({ id: 1, identifier: "lost", toadieState: "GONE", goneSince: null }),
+        toadieReference({ id: 2, identifier: "typo", toadieState: "UNKNOWN" }),
+        toadieReference({ id: 3, identifier: "blind", toadieState: "NOT_READ" }),
+      ],
+    });
+    open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    expect(await within(dialog).findByText("No longer in Toadie")).toBeInTheDocument();
+    expect(within(nowBlock(dialog)).getByText("Not found in Toadie")).toBeInTheDocument();
+    expect(within(nowBlock(dialog)).getByText("Not checked in Toadie")).toBeInTheDocument();
+  });
+
+  test("one whose asset is gone can only be rejected, in words of its own", async () => {
+    const row = referenceSuggestion({ id: 38, condition: "ASSET_REMOVED" });
+    serve(row);
+    open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    const words = "What this suggestion is about is no longer in its database, so it cannot be approved. Reject it.";
+    expect((await within(dialog).findAllByText(words)).length).toBeGreaterThanOrEqual(1);
+    expect(within(dialog).queryByText(/The table or column, or an end of the link/)).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
+  });
+
+  test("an asset that went after the dialog was read is refused in the same words", async () => {
+    const row = referenceSuggestion({ id: 39, condition: "RIVAL" });
+    serve(row, { approve: () => problem(409, "urn:hypatia:suggestion-asset-removed") });
+    const { user } = open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    await user.click(await within(dialog).findByRole("button", { name: "Approve anyway" }));
+    expect(
+      await within(dialog).findByText("What this suggestion is about is no longer in its database, so it cannot be approved. Reject it."),
+    ).toBeInTheDocument();
+  });
+
+  test("what changed since is explained as it can change for a reference", async () => {
+    const row = referenceSuggestion({ id: 34, condition: "CHANGED_SINCE" });
+    serve(row, { approve: () => problem(409, "urn:hypatia:suggestion-changed-since") });
+    const { user } = open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    const words = /these names may mean another entity of Toadie or none, or somebody removed this reference/;
+    await user.click(await within(dialog).findByRole("button", { name: "Approve anyway" }));
+    expect(await within(dialog).findByText("Not approved")).toBeInTheDocument();
+    // the badge's description, the notice and the refusal: each the words of a reference
+    expect(within(dialog).getAllByText(words).length).toBeGreaterThanOrEqual(2);
+    expect(within(dialog).queryByText(/Somebody changed this after the agent made its suggestion/)).not.toBeInTheDocument();
+  });
+
+  test("a full asset is refused in the words of references", async () => {
+    const row = referenceSuggestion({ id: 35, condition: "RIVAL" });
+    serve(row, { approve: () => problem(409, "urn:hypatia:suggestion-limit") });
+    const { user } = open(row, "force");
+    const dialog = await dialogOf("Approve anyway");
+    await user.click(await within(dialog).findByRole("button", { name: "Approve anyway" }));
+    expect(
+      await within(dialog).findByText("This asset already has 50 Toadie references of its own, the most one takes."),
+    ).toBeInTheDocument();
   });
 });

@@ -249,6 +249,7 @@
     "deleteFailed": "The reference was not removed",
     "saveFailedTitle": "The reference was not saved",
     "readingBusy": "What was just read from Toadie is being saved, so nothing was added. Try again shortly.",
+    "readingBusyDelete": "What was just read from Toadie is being saved, so nothing was removed. Try again shortly.",
     "conflict": "This asset already says this, or it already has 50 references of its own.",
     "gone": "The asset or the reference no longer exists.",
     "invalid": "The reference was refused. Either the asset is no longer in its database (the page now shows its current state), or the blueprint or identifier is not acceptable: each is one word without spaces, at most 100 characters for the blueprint and 200 for the identifier.",

@@ -5194,10 +5194,11 @@ components:
       type: object
       required: [text, origin, owner, transformation]
       description: |
-        The confirmed value of the field a suggestion would replace, as it is now; for a removal of a link, what the link that
-        would be deleted says. All are null for a classification and for a link to add, all but `owner` for a reference to Toadie.
+        The confirmed value of the field a suggestion would replace, as it is now; for a removal of a link or of a reference to
+        Toadie, what the one that would be deleted says. All are null for a classification and for a link to add, all but `owner` for a
+        reference to Toadie to add, and all but `owner` and `text` for a reference to Toadie to remove.
       properties:
-        text: { type: string, nullable: true, description: 'The description, the origin note, or for a correction or a removal of a link its note; null when there is none, or the link is gone.' }
+        text: { type: string, nullable: true, description: 'The description, the origin note, for a correction or a removal of a link its note, or for a removal of a reference to Toadie the note of that reference; null when there is none, or the link or the reference is gone.' }
         origin: { $ref: '#/components/schemas/DataOriginOrNull' }
         owner:
           nullable: true
@@ -5210,16 +5211,17 @@ components:
       type: object
       required: [kind, blueprint, identifier, referenceId, title, toadieState, goneSince, ownerEffect]
       description: |
-        The reference to Toadie a suggestion adds or removes. `kind`, `blueprint` and `identifier` are what was suggested and
-        never change; `title`, `toadieState` and `goneSince` are of now. For a reference to remove that is still there they are
-        what `GET /api/v1/assets/{id}/toadie-references` says of it. For any other they are of the entity still in Toadie that
-        the names mean: `CURRENT`; `UNKNOWN`, without a title, where the last reading has none, also when the entity was there
-        before (never `GONE`); `NOT_READ` where that cannot be said, because the server does not read Toadie, has not read it
-        yet, or holds back a reading.
+        The reference to Toadie a suggestion adds or removes. `kind` is what was suggested and never changes. While a reference to
+        remove is still there, `blueprint`, `identifier`, `title`, `toadieState` and `goneSince` are what
+        `GET /api/v1/assets/{id}/toadie-references` says of it now. For any other, `blueprint` and `identifier` are what was
+        suggested, and `title`, `toadieState` and `goneSince` are of the entity still in Toadie that the names mean: `CURRENT`;
+        `UNKNOWN`, without a title, where the last reading has none, also when the entity was there before (never `GONE`);
+        `NOT_READ` where that cannot be said, because the server does not read Toadie, has not read it yet, or holds back a
+        reading.
       properties:
         kind: { $ref: '#/components/schemas/ToadieReferenceKind' }
-        blueprint: { type: string, description: 'As the agent gave it; for a reference to remove, the name it went by when this was suggested.' }
-        identifier: { type: string, description: 'As the agent gave it; for a reference to remove, the name it went by when this was suggested.' }
+        blueprint: { type: string, description: 'For a reference to remove that is there, the name it goes by now; else as suggested: as the agent gave it, or as that reference went by then.' }
+        identifier: { type: string, description: 'For a reference to remove that is there, the name it goes by now; else as suggested: as the agent gave it, or as that reference went by then.' }
         referenceId: { type: integer, format: int32, nullable: true, description: 'The reference to remove; null for one to add. Once it is removed the id names nothing.' }
         title: { type: string, nullable: true, description: The title of the entity in Toadie; null where there is none or none is known. }
         toadieState: { $ref: '#/components/schemas/ToadieState' }

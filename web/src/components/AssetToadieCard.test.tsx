@@ -103,6 +103,18 @@ describe("The Toadie card", () => {
     expect(screen.getByText("reads it nightly")).toBeInTheDocument();
   });
 
+  test("says that an agent added a reference, and says it of no other", async () => {
+    setup({
+      references: [
+        toadieReference({ id: 1, identifier: "by-agent", byAgent: true, createdByName: "profiler" }),
+        toadieReference({ id: 2, identifier: "by-person" }),
+      ],
+    });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    expect(await screen.findByText("Said by profiler via an agent")).toBeInTheDocument();
+    expect(screen.getByText("Said by Alice Admin")).toBeInTheDocument();
+  });
+
   test("a reference said above shows where, links there, and is changed only there", async () => {
     setup({
       references: [
@@ -332,6 +344,21 @@ describe("The Toadie card", () => {
     expect(callsTo(fetchMock, "DELETE", "/api/v1/toadie-references/6")).toHaveLength(0);
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(callsTo(fetchMock, "DELETE", "/api/v1/toadie-references/6")).toHaveLength(1));
+  });
+
+  test("a removal refused because a reading of Toadie is being published says that nothing was removed", async () => {
+    const user = userEvent.setup();
+    const body = { type: "urn:hypatia:database-busy", title: "Conflict", status: 409, databases: [] };
+    setup({
+      references: [toadieReference({ id: 6 })],
+      extra: [{ method: "DELETE", match: "/api/v1/toadie-references/6", respond: { status: 409, body } }],
+    });
+    renderWithProviders(<AssetToadieCard asset={asset()} />);
+    await user.click(await screen.findByRole("button", { name: "Operations for dataset / invoices (Same as)" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(await within(dialog).findByText(/is being saved, so nothing was removed\. Try again shortly\.$/)).toBeInTheDocument();
   });
 
   test("a removal that finds the reference gone says so", async () => {

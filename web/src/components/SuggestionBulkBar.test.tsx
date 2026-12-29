@@ -1,0 +1,175 @@
+import { afterEach, describe, expect, test } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { screen, within } from "@testing-library/react";
+import SuggestionBulkBar from "./SuggestionBulkBar";
+import type { Suggestion } from "../api/suggestions";
+import i18n from "../i18n";
+import { ownerRef, ref } from "../test/assetFixtures";
+import { renderWithProviders } from "../test/render";
+import { referenceSuggestion, suggestedReference, suggestion } from "../test/suggestionFixtures";
+
+// What the bar says about owners. The rest of the bar is held by the page's tests (SuggestionsDecisions.test.tsx).
+
+afterEach(async () => {
+  await i18n.changeLanguage("en");
+});
+
+const nothing = () => undefined;
+
+function bar(rows: Suggestion[], pageIds: ReadonlySet<number> | null = null) {
+  renderWithProviders(
+    <SuggestionBulkBar
+      rows={rows}
+      pageIds={pageIds}
+      wasOpened={() => false}
+      full={false}
+      busy={false}
+      onApprove={nothing}
+      onReject={nothing}
+      onClear={nothing}
+      onUnselect={nothing}
+      onOpen={nothing}
+    />,
+  );
+}
+
+const table = (id: number, name: string) => ref({ id, kind: "TABLE", name, path: `billing.public.${name}`, tableId: null });
+const payments = ownerRef({ name: "Payments" });
+const data = ownerRef({ id: 4, key: "data", name: "Data platform" });
+
+/** An addition that would give its asset the owner `then`, unless `hand` set one. */
+function giving(id: number, name: string, then = payments, hand: Suggestion["current"]["owner"] = null) {
+  const reference = suggestedReference({ identifier: name, ownerEffect: { toadieOwnerNow: null, toadieOwnerThen: then } });
+  return referenceSuggestion({ id, asset: table(id, name), reference, current: { text: null, origin: null, owner: hand, transformation: null } });
+}
+
+const WARNING = /can change who owns an asset and what is below it/;
+
+/** A removal that alone changes no owner, of the reference `name` on the schema `public` of the database `database`. */
+function removing(id: number, database: string, name: string) {
+  const asset = ref({ id: database.length, kind: "SCHEMA", name: "public", path: `${database}.public`, tableId: null });
+  return referenceSuggestion({ id, action: "REMOVE", asset, reference: suggestedReference({ identifier: name, referenceId: id }) });
+}
+
+describe("the owners that a bulk approval can change", () => {
+  test("counts the rows that would change one, not those with an owner set by hand or with no effect", () => {
+    bar([giving(1, "orders"), giving(2, "invoices", data), giving(3, "carts", payments, data), referenceSuggestion({ id: 4 }), suggestion({ id: 5 })]);
+    expect(screen.getByText("2 of them can change who owns an asset and what is below it.")).toBeInTheDocument();
+  });
+
+  test("leaves out a row that a bulk approval skips", () => {
+    bar([giving(1, "orders"), { ...giving(2, "invoices", data), condition: "RIVAL" }]);
+    expect(screen.getByText("1 of them can change who owns an asset and what is below it.")).toBeInTheDocument();
+  });
+
+  test("says nothing when no selected row can", () => {
+    bar([giving(3, "carts", payments, data), referenceSuggestion({ id: 4 }), suggestion({ id: 5 })]);
+    expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "What the decision would leave out" })).not.toBeInTheDocument();
+  });
+
+  test("shows which they are, each with what it alone would do, also those on another page", async () => {
+    bar([giving(1, "orders"), giving(2, "invoices", data)], new Set([1]));
+    const user = userEvent.setup();
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+    const show = screen.getByRole("button", { name: "Show them" });
+    expect(show).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(show);
+
+    const items = within(screen.getByRole("list")).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent(
+      "billing.public.orders: Add a Toadie reference (service / orders). If approved, Toadie gives this asset the owner Payments.",
+    );
+    expect(items[1]).toHaveTextContent("billing.public.invoices: Add a Toadie reference (service / invoices).");
+    expect(items[1]).toHaveTextContent("the owner Data platform.");
+    const close = screen.getByRole("button", { name: "Show less" });
+    expect(close).toHaveAttribute("aria-expanded", "true");
+    await user.click(close);
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  test("warns where no row alone changes an owner and several are about one asset, naming it by its whole path", async () => {
+    bar([removing(1, "billing", "a"), removing(2, "billing", "b"), removing(3, "crm", "c")]);
+    expect(
+      screen.getByText(
+        "1 asset has more than one “Same as” suggestion among these: what they do to its owner together is not worked out here.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Show them" }));
+
+    expect(screen.getByRole("listitem")).toHaveTextContent(
+      "billing.public: 2 of these are about this asset. What they do to its owner together is not worked out here. " +
+        "Approve them one at a time to see it.",
+    );
+    expect(screen.queryByText("What each would do on its own:")).not.toBeInTheDocument();
+  });
+
+  test("says what each would do on its own apart from what they do together", async () => {
+    const twice = { ...giving(2, "orders", data), asset: table(1, "orders") };
+    bar([giving(1, "orders"), twice, removing(3, "crm", "a"), removing(4, "crm", "b")]);
+    expect(screen.getByText("2 of them can change who owns an asset and what is below it.")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "2 assets have more than one “Same as” suggestion each among these: what those do to an owner together is not worked out here.",
+      ),
+    ).toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Show them" }));
+
+    const [together, alone] = screen.getAllByRole("list");
+    expect(together).toHaveTextContent("billing.public.orders: 2 of these are about this asset.");
+    expect(together).toHaveTextContent("crm.public: 2 of these are about this asset.");
+    expect(screen.getByText("What each would do on its own:")).toBeInTheDocument();
+    expect(within(alone).getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  test("is a note beside what the decision would leave out, not one of it, and its list scrolls by keyboard", async () => {
+    bar([giving(1, "orders"), { ...giving(2, "invoices"), condition: "RIVAL" }]);
+    const note = screen.getByRole("note");
+    expect(note).toHaveTextContent("1 of them can change who owns an asset");
+    expect(screen.getByRole("group", { name: "What the decision would leave out" })).not.toContainElement(note);
+    // the only alert is the one about the skipped row
+    expect(screen.getByRole("alert")).toHaveTextContent("needs a closer look");
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Show it" }));
+
+    const list = screen.getByRole("group", { name: "What they can do to owners" });
+    expect(list).toHaveAttribute("tabindex", "0");
+    expect(list.style.overflowY).toBe("auto");
+    expect(list.style.maxHeight).not.toBe("");
+    expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-controls", list.id);
+  });
+
+  test("speaks Polish about what several do together", async () => {
+    await i18n.changeLanguage("pl");
+    bar([removing(1, "billing", "a"), removing(2, "billing", "b")]);
+    expect(
+      screen.getByText(
+        "1 zasób ma wśród nich więcej niż jedną propozycję „To samo co”: co razem zrobią z jego właścicielem, nie jest tu wyliczone.",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Pokaż je" }));
+    expect(screen.getByRole("listitem")).toHaveTextContent(
+      "billing.public: 2 z nich dotyczą tego zasobu. Co razem zrobią z jego właścicielem, nie jest tu wyliczone. " +
+        "Zatwierdzaj je pojedynczo, aby to zobaczyć.",
+    );
+  });
+
+  test("speaks Polish with the plural of the count", async () => {
+    await i18n.changeLanguage("pl");
+    bar([giving(1, "orders")]);
+    expect(screen.getByText("1 z nich może zmienić właściciela zasobu i tego, co poniżej.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pokaż ją" })).toBeInTheDocument();
+  });
+
+  test("speaks Polish about two rows", async () => {
+    await i18n.changeLanguage("pl");
+    bar([giving(1, "orders"), giving(2, "invoices")]);
+    expect(screen.getByText("2 z nich mogą zmienić właściciela zasobu i tego, co poniżej.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pokaż je" })).toBeInTheDocument();
+  });
+});

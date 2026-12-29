@@ -134,10 +134,10 @@ export function reopenSuggestion(id: number, decidedAt: number): Promise<void> {
 }
 
 /**
- * The text of a suggestion that a reviewer has to read to decide on it: the description or origin note it would set, or the note of
- * a link it would add or correct, and for a correction that clears a note the note that would be deleted. A correction also takes
- * away the note it replaces: where that one is cut off it is the answer, so a row counts as unread while either text is cut and
- * not opened. Null when it carries none (a classification, an origin, a clearing), and for a correction that leaves the note as it
+ * The text of a suggestion that a reviewer has to read to decide on it: the description or origin note it would set, the note of
+ * a reference to Toadie it would add, or the note of a link it would add or correct, and for a correction that clears a note the
+ * note that would be deleted, as for a removal of a reference, whose note goes with it. A correction also takes away the note it
+ * replaces: where that one is cut off it is the answer, so a row counts as unread while either text is cut and not opened. Null when it carries none (a classification, an origin, a clearing), and for a correction that leaves the note as it
  * is, which no row shows.
  */
 export function decidingText(suggestion: Suggestion): string | null {
@@ -149,8 +149,10 @@ export function decidingText(suggestion: Suggestion): string | null {
       return before.text !== null && isCut(before.text) ? before.text : (text ?? before.text);
     }
   }
+  if (kind === "REFERENCE" && action === "REMOVE") return suggestion.current.text;
   const sets = action === "SET" && (kind === "DESCRIPTION" || kind === "ORIGIN_NOTE");
-  return sets || kind === "LINK" ? text : null;
+  const noted = kind === "LINK" || kind === "REFERENCE";
+  return sets || noted ? text : null;
 }
 
 /** What a run found: the rows it loaded (oldest first) and how many the filters found when it began. */

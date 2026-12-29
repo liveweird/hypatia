@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { batchesOf, summarizeRun } from "./suggestionRun";
-import { suggestion } from "../test/suggestionFixtures";
+import { ownerRef } from "../test/assetFixtures";
+import { referenceSuggestion, suggestedReference, suggestion } from "../test/suggestionFixtures";
 
 const LONG = `${"A long explanation of the column. ".repeat(12)}The end.`;
 
@@ -35,7 +36,30 @@ describe("summarizeRun", () => {
       ready: 3,
       needsLook: 2,
       unread: 0,
+      ownerChanging: [],
+      ownerTogether: [],
     });
+  });
+
+  test("names the rows an approval sends that can change an owner", () => {
+    const reference = suggestedReference({ ownerEffect: { toadieOwnerNow: null, toadieOwnerThen: ownerRef() } });
+    const rows = [
+      referenceSuggestion({ id: 1, reference }),
+      referenceSuggestion({ id: 2, reference, condition: "RIVAL" }),
+      referenceSuggestion({ id: 3 }),
+      suggestion({ id: 4 }),
+    ];
+    expect(summarizeRun(rows, () => true).ownerChanging.map((row) => row.id)).toEqual([1]);
+  });
+
+  test("names the assets several of the rows an approval sends are about the owner of", () => {
+    const rows = [
+      referenceSuggestion({ id: 1, action: "REMOVE" }),
+      referenceSuggestion({ id: 2 }),
+      referenceSuggestion({ id: 3, condition: "RIVAL" }),
+    ];
+    expect(summarizeRun(rows, () => true).ownerTogether.map(({ count }) => count)).toEqual([2]);
+    expect(summarizeRun(rows.slice(1), () => true).ownerTogether).toEqual([]);
   });
 
   test("a long text nobody opened counts only among the rows an approval sends", () => {

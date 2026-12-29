@@ -7,7 +7,7 @@ import { asset, page, ref } from "../test/assetFixtures";
 import { database } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
-import { suggestion } from "../test/suggestionFixtures";
+import { referenceSuggestion, suggestion } from "../test/suggestionFixtures";
 
 // Deciding: ticking rows, the bar, the report, rejecting with a reason, approving anyway, editing before approving, and the keys.
 
@@ -1166,5 +1166,38 @@ describe("the table for assistive technology", () => {
     expect(polite).toBeEmptyDOMElement();
     await userEvent.setup().click(within(await rowOf("The address invoices are sent to.")).getByRole("button", { name: /^Approve:/ }));
     expect(await within(polite!).findByRole("group", { name: "What the decision did" })).toBeInTheDocument();
+  });
+});
+
+describe("the long notes of a suggested reference to Toadie", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  const warning = "1 of them has a text that is cut and that you have not opened.";
+
+  test("an agent's note that nobody opened is warned about", async () => {
+    stack({ items: [referenceSuggestion({ id: 4, text: LONG })] });
+    renderWithProviders(<Suggestions />, { route: "/suggestions" });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("checkbox", { name: "Select: Add a Toadie reference, customers" }));
+    expect(screen.getByText(warning)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open it" }));
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+  });
+
+  test("the note that a removal would delete is warned about until it is opened", async () => {
+    const current = { text: LONG, origin: null, owner: null, transformation: null };
+    stack({ items: [referenceSuggestion({ id: 4, action: "REMOVE", current })] });
+    renderWithProviders(<Suggestions />, { route: "/suggestions" });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("checkbox", { name: "Select: Remove a Toadie reference, customers" }));
+    expect(screen.getByText(warning)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Show all/ }));
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
   });
 });

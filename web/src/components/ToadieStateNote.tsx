@@ -8,8 +8,9 @@ const START = { alignSelf: "flex-start" } as const;
 /**
  * What the server's copy of Toadie says is wrong with an entity, in words: that it is no longer there (since when, where that is
  * known), or that the last reading had none of that name. Nothing for an entity that is there, and nothing where nothing was read.
+ * `bare` leaves the badge alone, without what a mistyped or newer name explains: a suggestion's entity may also have been removed.
  */
-export default function ToadieStateNote({ state, goneSince }: { state: ToadieState; goneSince: number | null }) {
+export default function ToadieStateNote({ state, goneSince, bare = false }: { state: ToadieState; goneSince: number | null; bare?: boolean }) {
   const { t, i18n } = useTranslation();
   if (state === "GONE") {
     return (
@@ -26,9 +27,11 @@ export default function ToadieStateNote({ state, goneSince }: { state: ToadieSta
         <Badge color="orange" size="sm" tt="none" style={START}>
           {t("assets.toadie.state.unknown")}
         </Badge>
-        <Text size="sm" c="dimmed">
-          {t("assets.toadie.state.unknownHint")}
-        </Text>
+        {!bare && (
+          <Text size="sm" c="dimmed">
+            {t("assets.toadie.state.unknownHint")}
+          </Text>
+        )}
       </Stack>
     );
   }

@@ -1,13 +1,15 @@
 import { Alert, Button, Group, Paper, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { DECISION_LIMIT, decidingText, type Suggestion } from "../api/suggestions";
-import { isReady } from "../utils/suggestionRules";
+import { isReady, ownerRisks } from "../utils/suggestionRules";
 import { isCut } from "../utils/visibleText";
+import SuggestionOwnerChanges from "./SuggestionOwnerChanges";
 
 /**
  * The bar over the list while rows are selected: how many (and how many are on other pages), what would be skipped, what was not read
- * in full, and the decisions. It informs and never blocks, except that nothing is approved when nothing is ready. The selection is the
- * caller's. The summary and the decisions stay in view under the header while the page scrolls; the notes are beneath it.
+ * in full, what can change an owner, and the decisions. It informs and never blocks, except that nothing is approved when nothing is
+ * ready. The selection is the caller's. The summary and the decisions stay in view under the header while the page scrolls; the
+ * warning about owners and the notes are beneath it.
  */
 export default function SuggestionBulkBar({
   rows,
@@ -50,6 +52,7 @@ export default function SuggestionBulkBar({
   // Only a row that is on the screen can be opened: the others are read by going to their page.
   const unreadHere = unread.filter(onPage);
   const unreadElsewhere = unread.length - unreadHere.length;
+  const owners = ownerRisks(ready);
   const notes = skipped.length > 0 || unread.length > 0 || full;
   return (
     <>
@@ -82,6 +85,8 @@ export default function SuggestionBulkBar({
           </Group>
         </Group>
       </Paper>
+      {/* Not among the notes below: it leaves nothing out, it says what the decision would do. */}
+      <SuggestionOwnerChanges changing={owners.changing} together={owners.together} />
       {notes && (
         // What the decision would leave out or has not read: beneath the bar, and not in it, which would cover a third of a phone.
         <Stack gap="xs" role="group" aria-label={t("suggestions.bulk.notes")}>

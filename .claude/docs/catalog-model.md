@@ -415,9 +415,9 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
     meant none may have come to mean one, as a reading does for every reference. `RIVAL`: another
     key's waiting row for the same names with another note, and for a REMOVE also a waiting ADD of the same reference, whichever key made it.
   - What was rejected is the asset, the kind and the names (a REMOVE: the reference), **whatever the note**, as for a link to add.
-  - The list shows `reference` (read for the whole page in one statement, `suggestedReferences`): the names of the row, and the title and state of NOW. Of a reference to
-    remove that is still there it says what the asset's own list says, `GONE` included; otherwise what the names mean: `CURRENT`, `UNKNOWN` (never `GONE`), or `NOT_READ`
-    while the copy cannot be asked. `current.owner` is the asset's own owner, because a `SAME` reference can bring one from Toadie. An agent reads the
+  - The list shows `reference` (read for the whole page in one statement, `suggestedReferences`): names, title and state, the last two always of NOW. Of a reference to
+    remove that is still there it says what the asset's own list says, its names of now and `GONE` included; otherwise the names of the row and what they mean: `CURRENT`, `UNKNOWN` (never `GONE`), or `NOT_READ`
+    while the copy cannot be asked. `current.owner` is the asset's own owner, because a `SAME` reference can bring one from Toadie, and `current.text` of a REMOVE is the note on the reference as it is now (null once it is gone; what a key reads of its own has no `current`). An agent reads the
     fact as `reference:<KIND>:<blueprint>/<identifier>` or `unreference:<reference id>`.
   - **Approving** (`SuggestionReferenceApproval.kt`) writes the reference as the approver's own (`created_by`, so `byAgent` is false), with the note of the suggestion and
     the entity its names meant in the statement that judged it, and one `REFERENCE_ADDED` or `REFERENCE_REMOVED` line with `suggestedBy`; no revision. Removals come first, then

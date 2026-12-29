@@ -51,7 +51,9 @@
     "ALREADY_SO": "The catalog already says this. Approving only closes the suggestion and changes nothing.",
     "CHANGED_SINCE": "Somebody changed this after the agent made its suggestion, so the agent suggested it against something else. Look at what is there now.",
     "REJECTED_BEFORE": "A person rejected this same suggestion before, from this key or another. It stays refused until a person approves it or reopens the rejected one.",
-    "RIVAL": "Another key suggests something different for the same thing. Whichever you approve, the other is judged on its own afterwards."
+    "RIVAL": "Another key suggests something different for the same thing. Whichever you approve, the other is judged on its own afterwards.",
+    "referenceChanged": "Something changed after this was suggested: these names may mean another entity of Toadie or none, or somebody removed this reference. Look before you approve.",
+    "referenceAssetRemoved": "What this suggestion is about is no longer in its database, so it cannot be approved. Reject it."
   },
   "change": {
     "descriptionSet": "Set the description",
@@ -66,7 +68,9 @@
     "linkRemove": "Remove a link",
     "linkChange": "Correct a link",
     "ownerSet": "Set the owner",
-    "ownerClear": "Remove the owner"
+    "ownerClear": "Remove the owner",
+    "referenceAdd": "Add a Toadie reference",
+    "referenceRemove": "Remove a Toadie reference"
   },
   "now": {
     "label": "Now:",
@@ -77,8 +81,13 @@
     "none": "none of its own"
   },
   "reference": {
-    "add": "Add a Toadie reference: {{relation}} {{entity}}",
-    "remove": "Remove the Toadie reference: {{relation}} {{entity}}"
+    "noteNow": "Note on the reference:",
+    "notRead": "Not checked in Toadie",
+    "ownerGiven": "If approved, Toadie gives this asset the owner {{name}}. That also counts for everything below it that has no nearer owner.",
+    "ownerTakenByRemove": "If approved, this asset no longer gets the owner {{name}} from this reference. It then has the owner of what contains it, if there is one.",
+    "ownerTakenByAdd": "If approved, this asset's references point to more than one team in Toadie, so the owner {{name}} no longer counts. It then has the owner of what contains it, if there is one.",
+    "ownOwnerStays": "This asset has its own owner, {{name}}, who stays. Where Toadie's differs, the asset is listed under {{page}}.",
+    "ownerOnceRead": "An owner from Toadie can follow for this asset once Toadie is read."
   },
   "link": {
     "gone": "(no longer in the catalog)",
@@ -131,7 +140,7 @@
     "filtered": "No suggestions match these filters."
   },
   "emptyHint": {
-    "PENDING": "When an agent with a “{{write}}” key suggests a description, an origin, a classification, a link or an owner, it shows up here for you to approve or reject. Nothing in the catalog changes until you do.",
+    "PENDING": "When an agent with a “{{write}}” key suggests a description, an origin, a classification, a link, an owner or a Toadie reference, it shows up here for you to approve or reject. Nothing in the catalog changes until you do.",
     "filtered": "Change or clear the filters to see more."
   },
   "earlier": {
@@ -194,7 +203,17 @@
     "limit": "{{limit}} are selected, the most one decision takes. Decide these first, then select more.",
     "notes": "What the decision would leave out",
     "unreadElsewhere_one": "{{formatted}} of them is on another page: read it there.",
-    "unreadElsewhere_other": "{{formatted}} of them are on other pages: read them there."
+    "unreadElsewhere_other": "{{formatted}} of them are on other pages: read them there.",
+    "ownerChange_one": "{{formatted}} of them can change who owns an asset and what is below it.",
+    "ownerChange_other": "{{formatted}} of them can change who owns an asset and what is below it.",
+    "showOwnerChange_one": "Show it",
+    "showOwnerChange_other": "Show them",
+    "ownerTogether_one": "{{formatted}} asset has more than one “Same as” suggestion among these: what they do to its owner together is not worked out here.",
+    "ownerTogether_other": "{{formatted}} assets have more than one “Same as” suggestion each among these: what those do to an owner together is not worked out here.",
+    "ownerTogetherAsset_one": "{{formatted}} of these is about this asset. What they do to its owner together is not worked out here. Approve them one at a time to see it.",
+    "ownerTogetherAsset_other": "{{formatted}} of these are about this asset. What they do to its owner together is not worked out here. Approve them one at a time to see it.",
+    "ownerEachAlone": "What each would do on its own:",
+    "ownerList": "What they can do to owners"
   },
   "all": {
     "open": "Decide all {{formatted}} found…",
@@ -309,6 +328,8 @@
     "done": "Suggestion approved",
     "cannot": "This cannot be approved, only rejected.",
     "noSuchLink": "No such link",
+    "noSuchReference": "No such reference",
+    "noReferences": "No Toadie reference of its own",
     "linkExists": "The link exists.",
     "editChangesNothing": "With this value the link stays as it is: approving changes nothing and does not refuse the suggestion, so the agent may suggest it again. To refuse it, close this window and reject it.",
     "clears": "The field would be cleared.",
@@ -322,6 +343,7 @@
       "classificationGone": "The classification was deleted, so this cannot be approved.",
       "ownerGone": "The owner was deleted, so this cannot be approved. Reject it.",
       "limit": "The asset would have more than 50 classifications.",
+      "referenceLimit": "This asset already has 50 Toadie references of its own, the most one takes.",
       "alreadySo": "The link is there already. To change it, edit the link itself.",
       "correctionAlreadySo": "The link already says this. To change it, edit the link itself.",
       "linkRevisionChanged": "The link, or the asset it starts at, changed after you opened this. Nothing was changed; look again to see what is there now.",

@@ -1,8 +1,20 @@
 import { describe, expect, test } from "vitest";
-import { ref } from "../test/assetFixtures";
+import { ownerRef, ref } from "../test/assetFixtures";
 import { decidingText } from "../api/suggestions";
-import { suggestion } from "../test/suggestionFixtures";
-import { canEdit, canForce, changeLabelKey, linkAsItIs, isReady, qualifiedName } from "./suggestionRules";
+import { referenceSuggestion, suggestedReference, suggestion } from "../test/suggestionFixtures";
+import {
+  canChangeOwner,
+  canEdit,
+  canForce,
+  changeLabelKey,
+  conditionHintKey,
+  isReady,
+  linkAsItIs,
+  ownerEffectOf,
+  ownerRisks,
+  qualifiedName,
+  skipReasonKey,
+} from "./suggestionRules";
 
 describe("what a person may do with a suggestion", () => {
   test("only an OK or an already-so suggestion is ready for bulk approval", () => {
@@ -87,5 +99,113 @@ describe("what a correction is compared with", () => {
     const long = "A note somebody wrote by hand. ".repeat(20);
     expect(decidingText({ ...row, text: "Short.", current: { ...now, text: long } })).toBe(long);
     expect(decidingText({ ...row, text: `${long}Suggested.` })).toBe(`${long}Suggested.`);
+  });
+});
+
+describe("a suggested reference to Toadie", () => {
+  const owner = ownerRef();
+  const row = referenceSuggestion();
+
+  test("is never edited, and its two actions have words of their own", () => {
+    expect(canEdit(row)).toBe(false);
+    expect(canEdit({ ...row, action: "REMOVE" })).toBe(false);
+    expect(changeLabelKey(row)).toBe("suggestions.change.referenceAdd");
+    expect(changeLabelKey({ ...row, action: "REMOVE" })).toBe("suggestions.change.referenceRemove");
+  });
+
+  test("is read by the agent's note to add, and by the note a removal would delete", () => {
+    expect(decidingText(referenceSuggestion({ text: "why" }))).toBe("why");
+    expect(decidingText(row)).toBeNull();
+    const current = { text: "a person's", origin: null, owner: null, transformation: null };
+    expect(decidingText(referenceSuggestion({ action: "REMOVE", current }))).toBe("a person's");
+    expect(decidingText(referenceSuggestion({ action: "REMOVE" }))).toBeNull();
+  });
+
+  test("whose asset is gone is only ever rejected, and says so", () => {
+    expect(conditionHintKey(row, "ASSET_REMOVED")).toBe("suggestions.conditionHint.referenceAssetRemoved");
+    expect(skipReasonKey(row, "ASSET_REMOVED")).toBe("suggestions.conditionHint.referenceAssetRemoved");
+    expect(conditionHintKey(suggestion(), "ASSET_REMOVED")).toBe("suggestions.conditionHint.ASSET_REMOVED");
+    expect(skipReasonKey(suggestion(), "ASSET_REMOVED")).toBe("suggestions.skip.ASSET_REMOVED");
+  });
+
+  test("explains a change since, and a full asset, in its own words", () => {
+    expect(conditionHintKey(row, "CHANGED_SINCE")).toBe("suggestions.conditionHint.referenceChanged");
+    expect(conditionHintKey(row, "RIVAL")).toBe("suggestions.conditionHint.RIVAL");
+    expect(conditionHintKey(suggestion(), "CHANGED_SINCE")).toBe("suggestions.conditionHint.CHANGED_SINCE");
+    expect(skipReasonKey(row, "LIMIT")).toBe("suggestions.approve.error.referenceLimit");
+    expect(skipReasonKey(row, "NEEDS_LOOK")).toBe("suggestions.skip.NEEDS_LOOK");
+    expect(skipReasonKey(suggestion(), "LIMIT")).toBe("suggestions.skip.LIMIT");
+  });
+
+  test("has nothing to say about owners where nothing changes", () => {
+    const same = { toadieOwnerNow: null, toadieOwnerThen: null };
+    for (const ownerEffect of [null, same]) {
+      expect(ownerEffectOf(referenceSuggestion({ reference: suggestedReference({ ownerEffect }) }))).toBeNull();
+    }
+    expect(ownerEffectOf(suggestion())).toBeNull();
+    expect(canChangeOwner(row)).toBe(false);
+  });
+
+  test("an owner set by hand takes the change away from the bulk warning", () => {
+    const reference = suggestedReference({ ownerEffect: { toadieOwnerNow: null, toadieOwnerThen: owner } });
+    expect(canChangeOwner(referenceSuggestion({ reference }))).toBe(true);
+    const current = { text: null, origin: null, owner, transformation: null };
+    expect(canChangeOwner(referenceSuggestion({ reference, current }))).toBe(false);
+  });
+});
+
+describe("a SAME addition while Toadie is not read", () => {
+  const reference = suggestedReference({ toadieState: "NOT_READ" });
+  const row = referenceSuggestion({ reference });
+  const hand = { text: null, origin: null, owner: ownerRef(), transformation: null };
+
+  test("says that an owner can follow", () => {
+    expect(ownerEffectOf(row)?.key).toBe("suggestions.reference.ownerOnceRead");
+    // the warning of several rows counts only what is worked out
+    expect(canChangeOwner(row)).toBe(false);
+  });
+
+  test.each([
+    ["an owner set by hand stays", { current: hand }],
+    ["it is already so", { condition: "ALREADY_SO" as const }],
+    ["the asset is gone", { condition: "ASSET_REMOVED" as const }],
+    ["it is decided", { status: "APPROVED" as const }],
+    ["it removes", { action: "REMOVE" as const }],
+    ["the reference is a use", { reference: suggestedReference({ toadieState: "NOT_READ", kind: "USED_BY" }) }],
+    ["the entity was looked up", { reference: suggestedReference({ toadieState: "UNKNOWN" }) }],
+  ])("says nothing where %s", (_case, overrides) => {
+    expect(ownerEffectOf({ ...row, ...overrides })).toBeNull();
+  });
+});
+
+describe("what several approvals can do to owners", () => {
+  const owner = ownerRef();
+  const on = (id: number) => ref({ id, kind: "TABLE", name: `t${id}`, path: `billing.public.t${id}` });
+  const same = (id: number, asset: number, overrides: Parameters<typeof referenceSuggestion>[0] = {}) =>
+    referenceSuggestion({ id, asset: on(asset), ...overrides });
+  const counted = (rows: ReturnType<typeof same>[]) => ownerRisks(rows).together.map(({ asset, count }) => [asset.id, count]);
+
+  test("names the assets that several SAME rows are about, though no row alone changes anything", () => {
+    const rows = [same(1, 1, { action: "REMOVE" }), same(2, 1, { action: "REMOVE" }), same(3, 2), suggestion({ id: 4, asset: on(2) })];
+    expect(counted(rows)).toEqual([[1, 2]]);
+    expect(ownerRisks(rows).changing).toEqual([]);
+  });
+
+  test("counts neither a use, nor rows of an asset whose owner was set by hand", () => {
+    const usedBy = suggestedReference({ kind: "USED_BY" });
+    const hand = { current: { text: null, origin: null, owner, transformation: null } };
+    expect(counted([same(1, 1), same(2, 1, { reference: usedBy }), same(3, 2, hand), same(4, 2, hand)])).toEqual([]);
+  });
+
+  test("leaves out a row that is already so: approving it writes nothing", () => {
+    expect(counted([same(1, 1), same(2, 1, { condition: "ALREADY_SO" })])).toEqual([]);
+    expect(counted([same(1, 1), same(2, 1), same(3, 1, { condition: "ALREADY_SO" })])).toEqual([[1, 2]]);
+  });
+
+  test("keeps beside them the rows that each on its own would change an owner", () => {
+    const reference = suggestedReference({ ownerEffect: { toadieOwnerNow: null, toadieOwnerThen: owner } });
+    const rows = [same(1, 1, { reference }), same(2, 1, { reference }), same(3, 2, { reference })];
+    expect(counted(rows)).toEqual([[1, 2]]);
+    expect(ownerRisks(rows).changing.map((r) => r.id)).toEqual([1, 2, 3]);
   });
 });

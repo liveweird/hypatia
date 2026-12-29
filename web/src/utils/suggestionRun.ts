@@ -1,5 +1,5 @@
 import { DECISION_LIMIT, decidingText, SUGGESTION_KINDS, type Suggestion, type SuggestionKind } from "../api/suggestions";
-import { isReady } from "./suggestionRules";
+import { isReady, ownerRisks, type OwnerTogether } from "./suggestionRules";
 import { isCut } from "./visibleText";
 
 /** The rows in groups of at most `size` (a decision takes `DECISION_LIMIT`), in their order. */
@@ -18,12 +18,16 @@ export type RunSummary = {
   needsLook: number;
   /** Of the ones an approval would send: how many have a long text that was shown cut and that nobody opened in full. */
   unread: number;
+  /** Of the same: those that can change who owns something, and the assets whose rows together may (`ownerRisks`). */
+  ownerChanging: Suggestion[];
+  ownerTogether: OwnerTogether[];
 };
 
 export function summarizeRun(rows: ReadonlyArray<Suggestion>, wasOpened: (row: Suggestion) => boolean): RunSummary {
   const counts = new Map<SuggestionKind, number>();
   for (const row of rows) counts.set(row.kind, (counts.get(row.kind) ?? 0) + 1);
   const ready = rows.filter(isReady);
+  const owners = ownerRisks(ready);
   return {
     byKind: SUGGESTION_KINDS.filter((kind) => counts.has(kind)).map((kind) => [kind, counts.get(kind) ?? 0]),
     ready: ready.length,
@@ -32,5 +36,7 @@ export function summarizeRun(rows: ReadonlyArray<Suggestion>, wasOpened: (row: S
       const text = decidingText(row);
       return text !== null && isCut(text) && !wasOpened(row);
     }).length,
+    ownerChanging: owners.changing,
+    ownerTogether: owners.together,
   };
 }

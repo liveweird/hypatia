@@ -12,6 +12,7 @@ import { loadErrorMessage } from "../utils/saveError";
 import { summarizeRun } from "../utils/suggestionRun";
 import MarkedName from "./MarkedName";
 import RejectReasonFields from "./RejectReasonFields";
+import SuggestionOwnerChanges from "./SuggestionOwnerChanges";
 
 /** The filters in force, one chip each: the status is always "waiting" and is not one of them. */
 function useScopeChips(scope: RunScope): Array<{ key: string; label: string; value: ReactNode }> {
@@ -58,7 +59,7 @@ function useScopeChips(scope: RunScope): Array<{ key: string; label: string; val
 /**
  * The dialog of "decide all that were found" (`useDecideAll`): while the rows load, then what a decision would do with exactly the
  * rows that were loaded (how many of each kind, how many an approval would leave because they need a closer look, which filters are
- * in force, how many long texts nobody opened in full) with approve or reject, then the progress of the batches with Stop. Mounted
+ * in force, how many long texts nobody opened in full, which rows can change an owner) with approve or reject, then the progress of the batches with Stop. Mounted
  * while there is a phase, so the reason of a rejection starts empty. The focus moves to the dialog's text at every step.
  */
 export default function SuggestionDecideAllDialog({
@@ -316,6 +317,7 @@ function Review({
           {t("suggestions.all.unread", { count: summary.unread, formatted: format(summary.unread) })}
         </Alert>
       )}
+      <SuggestionOwnerChanges changing={summary.ownerChanging} together={summary.ownerTogether} />
       <Text size="xs" c="dimmed">
         {t("suggestions.all.batches", { limit: DECISION_LIMIT })}{" "}
         {t("suggestions.all.late")}

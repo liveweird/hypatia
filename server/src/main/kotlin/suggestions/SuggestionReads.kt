@@ -314,7 +314,7 @@ private suspend fun listed(ids: List<UInt>): List<ListedSuggestion> {
                   so.id AS so_id, so.key AS so_key, so.name AS so_name, so.contact AS so_contact,
                   co.id AS co_id, co.key AS co_key, co.name AS co_name, co.contact AS co_contact,
                   CASE sg.kind WHEN 'DESCRIPTION' THEN a.description WHEN 'ORIGIN_NOTE' THEN a.origin_note
-                      WHEN 'LINK' THEN cl.note END AS current_text,
+                      WHEN 'LINK' THEN cl.note WHEN 'REFERENCE' THEN cr.note END AS current_text,
                   cl.id AS current_link_id, cl.transformation AS current_transformation,
                   CASE WHEN sg.kind = 'ORIGIN' THEN a.origin END AS current_origin,
                   CASE WHEN sg.status = 'PENDING' THEN $SUGGESTION_CONDITION END AS suggestion_condition,
@@ -323,6 +323,7 @@ private suspend fun listed(ids: List<UInt>): List<ListedSuggestion> {
              FROM assets a $SUGGESTION_JOINS
              LEFT JOIN owners co ON co.id = CASE WHEN sg.kind IN ('OWNER', 'REFERENCE') THEN a.owner_id END
              LEFT JOIN asset_links cl ON sg.kind = 'LINK' AND sg.action IN ('CHANGE', 'REMOVE') AND ${correctable("cl")}
+             LEFT JOIN asset_toadie_references cr ON sg.kind = 'REFERENCE' AND sg.action = 'REMOVE' AND cr.id = sg.reference_id
              JOIN integration_clients ic ON ic.id = sg.client_id
              LEFT JOIN users du ON du.id = sg.decided_by
              LEFT JOIN LATERAL (SELECT rj.decided_at, rj.reason, rj.decided_by FROM suggestions rj

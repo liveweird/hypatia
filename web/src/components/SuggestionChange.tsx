@@ -4,16 +4,19 @@ import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import type { ClassificationRef } from "../api/assets";
 import type { Suggestion } from "../api/suggestions";
+import type { ToadieReferenceKind } from "../api/toadie";
+import { useOwnerEffectWords } from "../hooks/useOwnerEffectWords";
 import { changeLabelKey } from "../utils/suggestionRules";
 import { RELATION_LABELS, relationOf } from "../utils/assetLinks";
-import { toadieKeys } from "../utils/toadieEntity";
-import { TOADIE_PHRASES } from "../utils/toadieKinds";
+import { toadieKeys, toadieTitle } from "../utils/toadieEntity";
+import { TOADIE_GROUP_LABELS } from "../utils/toadieKinds";
 import LabelledText from "./LabelledText";
 import LinkCorrection from "./LinkCorrection";
 import MarkedName from "./MarkedName";
 import RawText from "./RawText";
+import ToadieStateNote from "./ToadieStateNote";
 
-/** Control of the one text of a row that decides it (the suggested description, origin note or link note): whether it is open. */
+/** Control of the one text of a row that decides it (the suggested description, origin note or note): whether it is open. */
 export type TextDisclosure = { open: boolean; onOpenChange: (open: boolean) => void };
 
 /** The value a suggestion would replace, as it is now: the confirmed description, origin or origin note. */
@@ -142,17 +145,80 @@ function LinkChange({ suggestion, disclosure, viewpoint }: { suggestion: Suggest
   );
 }
 
-/** A reference to Toadie to add or to remove, in one line: the relation and the entity's two names as they were suggested. */
-export function ReferenceChange({ suggestion }: { suggestion: Suggestion }) {
+/**
+ * A reference to Toadie as words: the relation, the entity's title where there is one worth showing, and its blueprint and
+ * identifier. Title and names are another system's or an agent's text: plain, with hidden characters marked.
+ */
+export function ReferenceName({
+  reference,
+}: {
+  reference: { kind: ToadieReferenceKind; blueprint: string; identifier: string; title: string | null };
+}) {
   const { t } = useTranslation();
-  const { reference, action } = suggestion;
-  if (!reference) return null;
-  const words = { relation: t(TOADIE_PHRASES[reference.kind]), entity: toadieKeys(reference) };
+  const title = toadieTitle(reference);
+  const keys = toadieKeys(reference);
   return (
-    <Text size="sm" style={{ overflowWrap: "anywhere" }}>
-      {action === "ADD" && t("suggestions.reference.add", words)}
-      {action === "REMOVE" && t("suggestions.reference.remove", words)}
-    </Text>
+    <Group gap={6} wrap="wrap">
+      <Text size="sm" fw={500}>
+        {t(TOADIE_GROUP_LABELS[reference.kind])}
+      </Text>
+      <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+        <MarkedName text={title ?? keys} />
+      </Text>
+      {title !== null && (
+        <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
+          <MarkedName text={keys} />
+        </Text>
+      )}
+    </Group>
+  );
+}
+
+/**
+ * A reference to Toadie to add or to remove: the entity, what is wrong with it now, and a note. To add, the note is the agent's; to
+ * remove, it is the one on the reference now (`current.text`), which goes with it and which a dialog that shows it elsewhere leaves
+ * out (`removedNote`). `disclosure` controls whichever it is. `effect` says what an approval would do to the owner.
+ */
+export function ReferenceChange({
+  suggestion,
+  disclosure,
+  removedNote = true,
+  effect = true,
+}: {
+  suggestion: Suggestion;
+  disclosure?: TextDisclosure;
+  removedNote?: boolean;
+  effect?: boolean;
+}) {
+  const { t } = useTranslation();
+  const ownerWords = useOwnerEffectWords(suggestion);
+  const { reference, action, text, current } = suggestion;
+  if (!reference) return null;
+  return (
+    <Stack gap={4}>
+      <ReferenceName reference={reference} />
+      <ToadieStateNote state={reference.toadieState} goneSince={reference.goneSince} bare />
+      {reference.toadieState === "NOT_READ" && (
+        <Text size="xs" c="dimmed">
+          {t("suggestions.reference.notRead")}
+        </Text>
+      )}
+      {action === "ADD" && text && (
+        <LabelledText label={t("suggestions.link.note")}>
+          <RawText text={text} size="xs" miw={0} {...disclosure} />
+        </LabelledText>
+      )}
+      {action === "REMOVE" && removedNote && current.text && (
+        <LabelledText label={t("suggestions.reference.noteNow")}>
+          <RawText text={current.text} size="xs" miw={0} {...disclosure} />
+        </LabelledText>
+      )}
+      {effect && ownerWords && (
+        <Text size="xs" fw={500} style={{ overflowWrap: "anywhere" }}>
+          {ownerWords}
+        </Text>
+      )}
+    </Stack>
   );
 }
 
@@ -186,7 +252,7 @@ export default function SuggestionChange({
         <ClassificationChange classification={suggestion.classification} removing={action === "REMOVE"} />
       )}
       {kind === "OWNER" && <OwnerChange suggestion={suggestion} />}
-      {kind === "REFERENCE" && <ReferenceChange suggestion={suggestion} />}
+      {kind === "REFERENCE" && <ReferenceChange suggestion={suggestion} disclosure={disclosure} />}
       {kind === "LINK" && <LinkChange suggestion={suggestion} disclosure={disclosure} viewpoint={viewpoint} />}
       <Now suggestion={suggestion} />
     </Stack>

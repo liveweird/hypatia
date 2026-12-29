@@ -4,10 +4,10 @@ import { QueryClient } from "@tanstack/react-query";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import Suggestions from "./Suggestions";
 import type { Suggestion, SuggestionSkipReason } from "../api/suggestions";
-import { page, ref } from "../test/assetFixtures";
+import { ownerRef, page, ref } from "../test/assetFixtures";
 import { jsonResponse, mockFetch } from "../test/http";
 import { renderWithProviders } from "../test/render";
-import { suggestion } from "../test/suggestionFixtures";
+import { referenceSuggestion, suggestedReference, suggestion } from "../test/suggestionFixtures";
 import { assetDetail } from "../test/graphFixtures";
 
 // Deciding everything the filters find: the rows are loaded first and counted in a dialog, then decided in batches of 500.
@@ -244,6 +244,32 @@ describe("deciding all that the filters find", () => {
       await user.click(await openButton());
       const review = await dialog();
       expect(await within(review).findByText(/^2 of the suggestions to be approved have long texts/)).toBeInTheDocument();
+    });
+
+    test("warns about the ones that can change an owner, and shows which", async () => {
+      const reference = suggestedReference({ ownerEffect: { toadieOwnerNow: null, toadieOwnerThen: ownerRef({ name: "Payments" }) } });
+      serve(rows(130, (id) => (id > 128 ? referenceSuggestion({ id, reference }) : row(id))));
+      const user = userEvent.setup();
+      renderWithProviders(<Suggestions />, { route: "/suggestions" });
+      await user.click(await openButton());
+      const review = await dialog();
+      expect(await within(review).findByText("2 of them can change who owns an asset and what is below it.")).toBeInTheDocument();
+      await user.click(within(review).getByRole("button", { name: "Show them" }));
+      expect(within(review).getAllByText(/Toadie gives this asset the owner Payments\./)).toHaveLength(2);
+      expect(within(review).getByRole("button", { name: "Approve 130" })).toBeEnabled();
+    });
+
+    test("warns about several on one asset that alone change nothing, and names it", async () => {
+      serve(rows(130, (id) => (id > 128 ? referenceSuggestion({ id, action: "REMOVE" }) : row(id))));
+      const user = userEvent.setup();
+      renderWithProviders(<Suggestions />, { route: "/suggestions" });
+      await user.click(await openButton());
+      const review = await dialog();
+      expect(await within(review).findByText(/^1 asset has more than one “Same as” suggestion among these/)).toBeInTheDocument();
+      await user.click(within(review).getByRole("button", { name: "Show them" }));
+      const list = within(review).getByRole("group", { name: "What they can do to owners" });
+      expect(list).toHaveTextContent("billing.public.customers: 2 of these are about this asset.");
+      expect(list.style.overflowY).toBe("auto");
     });
 
     test("with no filter it says so, and with nothing ready approving is off but rejecting is not", async () => {

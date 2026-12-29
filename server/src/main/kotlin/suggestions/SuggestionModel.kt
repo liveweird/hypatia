@@ -170,8 +170,9 @@ enum class SuggestionCondition {
 
 /**
  * The confirmed value of the field a suggestion would replace, as it is now: [text] and [origin] for the text and origin kinds,
- * [owner] (the asset's own, never an inherited one) for a suggestion about an owner or a reference to Toadie, and for a correction
- * or a removal of a link its note ([text]) and [transformation] (all null once the link is gone); null for the others.
+ * [owner] (the asset's own, never an inherited one) for a suggestion about an owner or a reference to Toadie, for a correction or a
+ * removal of a link its note ([text]) and [transformation] (both null once the link is gone), and for a removal of a reference to
+ * Toadie that reference's note ([text], null once it is gone); null for the others.
  */
 @Serializable
 data class SuggestionCurrent(
@@ -189,11 +190,12 @@ data class SuggestionCurrent(
 data class EarlierRejection(val reason: String?, val rejectedAt: Long, val rejectedByName: String)
 
 /**
- * The reference to Toadie a suggestion adds or removes ([referenceId] is the one to remove, null for an addition). [blueprint] and
- * [identifier] are what was suggested: as the agent gave them, for a removal as the reference read at that time. [title],
- * [toadieState] and [goneSince] are of now: of the reference to remove what its asset's own list says of it while it is there;
- * otherwise of the entity still in Toadie that the names mean, so never GONE: `CURRENT`, `UNKNOWN` where the copy can be asked and
- * has none, `NOT_READ` where it cannot (Toadie is not read, or a reading is held back). [ownerEffect] is for people only
+ * The reference to Toadie a suggestion adds or removes ([referenceId] is the one to remove, null for an addition). While the
+ * reference to remove is there, [blueprint], [identifier], [title], [toadieState] and [goneSince] are what its asset's own list says
+ * of it now. Otherwise [blueprint] and [identifier] are what was suggested (as the agent gave them, for a removal as the reference
+ * read at that time), and the other three are of the entity still in Toadie that the names mean, so never GONE: `CURRENT`, `UNKNOWN`
+ * where the copy can be asked and has none, `NOT_READ` where it cannot (Toadie is not read, or a reading is held back). What a key
+ * reads of its own suggestion (`factName`) names a removal by the reference's id, never by these. [ownerEffect] is for people only
  * (`markOwnerEffects`): what approving a pending `SAME` one would do to the owner that Toadie gives the asset, null when nothing.
  */
 @Serializable

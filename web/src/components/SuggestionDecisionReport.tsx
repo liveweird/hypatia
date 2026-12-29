@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import type { DecisionReport } from "../hooks/useSuggestionDecisions";
 import { saveErrorMessage } from "../utils/saveError";
-import { changeLabelKey, qualifiedName } from "../utils/suggestionRules";
+import { changeLabelKey, qualifiedName, skipReasonKey } from "../utils/suggestionRules";
 import MarkedName from "./MarkedName";
 
 /**
@@ -85,7 +85,7 @@ export default function SuggestionDecisionReport({
                   {" ("}
                   <MarkedName text={row.client.name} />
                   {"). "}
-                  {t(`suggestions.skip.${why}`)}
+                  {t(skipReasonKey(row, why))}
                 </List.Item>
               ))}
             </List>

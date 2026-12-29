@@ -1,5 +1,5 @@
 import type { ParseKeys } from "i18next";
-import type { Suggestion, SuggestionAction, SuggestionCondition, SuggestionKind } from "../api/suggestions";
+import type { Suggestion, SuggestionAction, SuggestionCondition, SuggestionKind, SuggestionSkipReason } from "../api/suggestions";
 
 /** What a bulk approval applies (or, for `ALREADY_SO`, only marks as approved); every other condition it skips. */
 export function isReady(suggestion: Suggestion): boolean {
@@ -35,6 +35,8 @@ const CHANGE_LABELS: Partial<Record<`${SuggestionKind}.${SuggestionAction}`, Par
   "LINK.CHANGE": "suggestions.change.linkChange",
   "OWNER.SET": "suggestions.change.ownerSet",
   "OWNER.CLEAR": "suggestions.change.ownerClear",
+  "REFERENCE.ADD": "suggestions.change.referenceAdd",
+  "REFERENCE.REMOVE": "suggestions.change.referenceRemove",
 };
 
 /**
@@ -53,6 +55,77 @@ export function linkAsItIs(suggestion: Suggestion): Pick<Suggestion["current"], 
 /** The words for what a suggestion would do ("Set the description"). */
 export function changeLabelKey({ kind, action }: Pick<Suggestion, "kind" | "action">): ParseKeys {
   return CHANGE_LABELS[`${kind}.${action}`] ?? `suggestions.kind.${kind}`;
+}
+
+/**
+ * The words that explain a condition. A reference to Toadie is changed since for other reasons than a value somebody wrote: what
+ * its names mean in Toadie moved, or somebody removed such a reference.
+ */
+export function conditionHintKey({ kind }: Pick<Suggestion, "kind">, condition: SuggestionCondition): ParseKeys {
+  if (kind === "REFERENCE" && condition === "CHANGED_SINCE") return "suggestions.conditionHint.referenceChanged";
+  // A reference is about a database, a schema or a table, and one whose asset is gone is only ever rejected.
+  if (kind === "REFERENCE" && condition === "ASSET_REMOVED") return "suggestions.conditionHint.referenceAssetRemoved";
+  return `suggestions.conditionHint.${condition}`;
+}
+
+/** The words for why a decision left a row as it was; some reasons read differently for a reference to Toadie. */
+export function skipReasonKey({ kind }: Pick<Suggestion, "kind">, why: SuggestionSkipReason | "NEEDS_LOOK"): ParseKeys {
+  if (kind === "REFERENCE" && why === "LIMIT") return "suggestions.approve.error.referenceLimit";
+  if (kind === "REFERENCE" && (why === "CHANGED_SINCE" || why === "ASSET_REMOVED")) return conditionHintKey({ kind }, why);
+  return `suggestions.skip.${why}`;
+}
+
+/**
+ * A waiting `SAME` addition while Toadie is not read: the server can work out no effect, and that is not the same as there being
+ * none. Not where the owner was set by hand, which stays whatever Toadie says, nor where approving adds nothing.
+ */
+function mayGiveAnOwnerOnceRead({ action, reference, current, status, condition }: Suggestion): boolean {
+  if (action !== "ADD" || reference?.kind !== "SAME" || reference.toadieState !== "NOT_READ") return false;
+  return status === "PENDING" && !current.owner && condition !== "ALREADY_SO" && condition !== "ASSET_REMOVED";
+}
+
+/**
+ * What to say about the owner when a suggested reference would change the one Toadie gives (`ownerEffect`), or may once Toadie is
+ * read, with the name the words hold; null where nothing changes. An owner set by hand on the asset wins over all of it, so then
+ * only that is said. Without one, the asset may still inherit an owner, which the server does not tell: the words claim nothing
+ * about who it has afterwards.
+ */
+export function ownerEffectOf(suggestion: Suggestion): { key: ParseKeys; name: string } | null {
+  const { action, reference, current } = suggestion;
+  const effect = reference?.ownerEffect;
+  if (!effect) return mayGiveAnOwnerOnceRead(suggestion) ? { key: "suggestions.reference.ownerOnceRead", name: "" } : null;
+  if (current.owner) return { key: "suggestions.reference.ownOwnerStays", name: current.owner.name };
+  if (effect.toadieOwnerThen) return { key: "suggestions.reference.ownerGiven", name: effect.toadieOwnerThen.name };
+  if (!effect.toadieOwnerNow) return null;
+  const key = action === "REMOVE" ? "suggestions.reference.ownerTakenByRemove" : "suggestions.reference.ownerTakenByAdd";
+  return { key, name: effect.toadieOwnerNow.name };
+}
+
+/** Whether approving this one can change who owns its asset and what is below it: not where an owner was set by hand. */
+export function canChangeOwner({ reference, current }: Suggestion): boolean {
+  return Boolean(reference?.ownerEffect) && !current.owner;
+}
+
+/** An asset that several of the rows about `SAME` references are about, and how many of them. */
+export type OwnerTogether = { asset: Suggestion["asset"]; count: number };
+
+/** What approving several rows can do to owners: see `ownerRisks`. */
+export type OwnerRisks = { changing: Suggestion[]; together: OwnerTogether[] };
+
+/**
+ * What an approval of several can do to owners, for the rows it would send: those that each approved on its own would change one
+ * (`canChangeOwner`), and the assets that two or more rows about `SAME` references are about. What the latter do together the server
+ * does not work out: two removals of one team's references may change the owner though neither alone does, and two additions of two
+ * teams give none though each alone gives one. An owner set by hand stays, so such an asset is in neither; one that is already so
+ * writes nothing, so it does nothing together with another.
+ */
+export function ownerRisks(ready: ReadonlyArray<Suggestion>): OwnerRisks {
+  const same = new Map<number, OwnerTogether>();
+  for (const { asset, condition, reference, current } of ready) {
+    if (condition !== "OK" || reference?.kind !== "SAME" || current.owner) continue;
+    same.set(asset.id, { asset, count: (same.get(asset.id)?.count ?? 0) + 1 });
+  }
+  return { changing: ready.filter(canChangeOwner), together: [...same.values()].filter(({ count }) => count > 1) };
 }
 
 /** The asset a suggestion is about, with its table in front of a column ("orders.total"): a name alone is the same in many tables. */

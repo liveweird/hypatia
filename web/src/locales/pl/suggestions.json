@@ -51,7 +51,9 @@
     "ALREADY_SO": "Katalog już to mówi. Zatwierdzenie tylko zamknie propozycję i niczego nie zmieni.",
     "CHANGED_SINCE": "Ktoś zmienił to po zgłoszeniu propozycji, więc agent proponował to na podstawie czegoś innego. Zobacz, co jest teraz.",
     "REJECTED_BEFORE": "Osoba odrzuciła już tę samą propozycję, z tego klucza lub z innego. Pozostaje odrzucona, dopóki osoba jej nie zatwierdzi albo nie otworzy ponownie tej odrzuconej.",
-    "RIVAL": "Inny klucz proponuje co innego w tej samej sprawie. Którąkolwiek zatwierdzisz, drugą trzeba potem ocenić osobno."
+    "RIVAL": "Inny klucz proponuje co innego w tej samej sprawie. Którąkolwiek zatwierdzisz, drugą trzeba potem ocenić osobno.",
+    "referenceChanged": "Po zgłoszeniu propozycji coś się zmieniło: te nazwy mogą teraz oznaczać inną encję Toadie albo żadną, albo ktoś usunął to odniesienie. Sprawdź, zanim zatwierdzisz.",
+    "referenceAssetRemoved": "Tego, czego dotyczy ta propozycja, nie ma już w bazie danych, więc nie można jej zatwierdzić. Odrzuć ją."
   },
   "change": {
     "descriptionSet": "Ustaw opis",
@@ -66,7 +68,9 @@
     "linkRemove": "Usuń powiązanie",
     "linkChange": "Popraw powiązanie",
     "ownerSet": "Ustaw właściciela",
-    "ownerClear": "Usuń właściciela"
+    "ownerClear": "Usuń właściciela",
+    "referenceAdd": "Dodaj odniesienie do Toadie",
+    "referenceRemove": "Usuń odniesienie do Toadie"
   },
   "now": {
     "label": "Teraz:",
@@ -77,8 +81,13 @@
     "none": "brak własnego właściciela"
   },
   "reference": {
-    "add": "Dodaj odniesienie do Toadie: {{relation}} {{entity}}",
-    "remove": "Usuń odniesienie do Toadie: {{relation}} {{entity}}"
+    "noteNow": "Notatka przy odniesieniu:",
+    "notRead": "Nie sprawdzono w Toadie",
+    "ownerGiven": "Po zatwierdzeniu ten zasób dostanie z Toadie właściciela {{name}}. Dotyczy to też wszystkiego poniżej, co nie ma bliższego właściciela.",
+    "ownerTakenByRemove": "Po zatwierdzeniu ten zasób nie będzie już miał właściciela {{name}} z tego odniesienia. Obowiązuje wtedy właściciel tego, co go zawiera, jeśli jest.",
+    "ownerTakenByAdd": "Jeśli to zatwierdzisz, odniesienia tego zasobu wskażą w Toadie więcej niż jeden zespół, więc właściciel {{name}} przestanie obowiązywać. Obowiązuje wtedy właściciel tego, co go zawiera, jeśli jest.",
+    "ownOwnerStays": "Ten zasób ma własnego właściciela, {{name}}, i to się nie zmieni. Jeśli właściciel z Toadie będzie inny, zasób trafi na listę {{page}}.",
+    "ownerOnceRead": "Po odczytaniu Toadie ten zasób może dostać z niego właściciela."
   },
   "link": {
     "gone": "(nie ma już w katalogu)",
@@ -131,7 +140,7 @@
     "filtered": "Żadna propozycja nie pasuje do tych filtrów."
   },
   "emptyHint": {
-    "PENDING": "Gdy agent z kluczem „{{write}}” zaproponuje opis, pochodzenie danych, klasyfikację, powiązanie lub właściciela, pojawi się to tutaj do zatwierdzenia lub odrzucenia. Dopóki tego nie zrobisz, w katalogu nic się nie zmieni.",
+    "PENDING": "Gdy agent z kluczem „{{write}}” zaproponuje opis, pochodzenie danych, klasyfikację, powiązanie, właściciela lub odniesienie do Toadie, pojawi się to tutaj do zatwierdzenia lub odrzucenia. Dopóki tego nie zrobisz, w katalogu nic się nie zmieni.",
     "filtered": "Zmień filtry lub je wyczyść, aby zobaczyć więcej."
   },
   "earlier": {
@@ -210,7 +219,25 @@
     "unreadElsewhere_one": "{{formatted}} z nich jest na innej stronie: przeczytaj ją tam.",
     "unreadElsewhere_few": "{{formatted}} z nich są na innych stronach: przeczytaj je tam.",
     "unreadElsewhere_many": "{{formatted}} z nich jest na innych stronach: przeczytaj je tam.",
-    "unreadElsewhere_other": "{{formatted}} z nich jest na innych stronach: przeczytaj je tam."
+    "unreadElsewhere_other": "{{formatted}} z nich jest na innych stronach: przeczytaj je tam.",
+    "ownerChange_one": "{{formatted}} z nich może zmienić właściciela zasobu i tego, co poniżej.",
+    "ownerChange_few": "{{formatted}} z nich mogą zmienić właściciela zasobu i tego, co poniżej.",
+    "ownerChange_many": "{{formatted}} z nich może zmienić właściciela zasobu i tego, co poniżej.",
+    "ownerChange_other": "{{formatted}} z nich może zmienić właściciela zasobu i tego, co poniżej.",
+    "showOwnerChange_one": "Pokaż ją",
+    "showOwnerChange_few": "Pokaż je",
+    "showOwnerChange_many": "Pokaż je",
+    "showOwnerChange_other": "Pokaż je",
+    "ownerTogether_one": "{{formatted}} zasób ma wśród nich więcej niż jedną propozycję „To samo co”: co razem zrobią z jego właścicielem, nie jest tu wyliczone.",
+    "ownerTogether_few": "{{formatted}} zasoby mają wśród nich po więcej niż jednej propozycji „To samo co”: co razem zrobią z właścicielem każdego z nich, nie jest tu wyliczone.",
+    "ownerTogether_many": "{{formatted}} zasobów ma wśród nich po więcej niż jednej propozycji „To samo co”: co razem zrobią z właścicielem każdego z nich, nie jest tu wyliczone.",
+    "ownerTogether_other": "{{formatted}} zasobu ma wśród nich po więcej niż jednej propozycji „To samo co”: co razem zrobią z właścicielem każdego z nich, nie jest tu wyliczone.",
+    "ownerTogetherAsset_one": "{{formatted}} z nich dotyczy tego zasobu. Co razem zrobią z jego właścicielem, nie jest tu wyliczone. Zatwierdzaj je pojedynczo, aby to zobaczyć.",
+    "ownerTogetherAsset_few": "{{formatted}} z nich dotyczą tego zasobu. Co razem zrobią z jego właścicielem, nie jest tu wyliczone. Zatwierdzaj je pojedynczo, aby to zobaczyć.",
+    "ownerTogetherAsset_many": "{{formatted}} z nich dotyczy tego zasobu. Co razem zrobią z jego właścicielem, nie jest tu wyliczone. Zatwierdzaj je pojedynczo, aby to zobaczyć.",
+    "ownerTogetherAsset_other": "{{formatted}} z nich dotyczy tego zasobu. Co razem zrobią z jego właścicielem, nie jest tu wyliczone. Zatwierdzaj je pojedynczo, aby to zobaczyć.",
+    "ownerEachAlone": "Co każda zrobiłaby sama:",
+    "ownerList": "Co mogą zrobić z właścicielami"
   },
   "all": {
     "open": "Rozstrzygnij wszystkie znalezione: {{formatted}}…",
@@ -371,6 +398,8 @@
     "done": "Propozycja zatwierdzona",
     "cannot": "Tej propozycji nie można zatwierdzić, tylko odrzucić.",
     "noSuchLink": "Nie ma takiego powiązania",
+    "noSuchReference": "Nie ma takiego odniesienia",
+    "noReferences": "Brak własnych odniesień do Toadie",
     "linkExists": "Powiązanie istnieje.",
     "editChangesNothing": "Z tą wartością powiązanie zostanie bez zmian: zatwierdzenie niczego nie zmieni i nie odrzuci propozycji, więc agent może ją zgłosić ponownie. Aby jej odmówić, zamknij to okno i ją odrzuć.",
     "clears": "Pole zostałoby wyczyszczone.",
@@ -384,6 +413,7 @@
       "classificationGone": "Klasyfikacja została usunięta, więc nie można tego zatwierdzić.",
       "ownerGone": "Właściciel został usunięty, więc nie można tego zatwierdzić. Odrzuć propozycję.",
       "limit": "Zasób miałby więcej niż 50 klasyfikacji.",
+      "referenceLimit": "Ten zasób ma już 50 własnych odniesień do Toadie, czyli najwięcej, ile może mieć.",
       "alreadySo": "Takie powiązanie już istnieje. Aby je zmienić, edytuj samo powiązanie.",
       "correctionAlreadySo": "Powiązanie ma już taką treść. Aby je zmienić, edytuj samo powiązanie.",
       "linkRevisionChanged": "Po otwarciu tego okna zmieniło się powiązanie albo zasób, od którego ono wychodzi. Nic nie zmieniono; sprawdź jeszcze raz, co jest teraz.",

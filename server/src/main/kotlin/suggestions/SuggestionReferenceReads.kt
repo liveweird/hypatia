@@ -95,7 +95,9 @@ internal suspend fun suggestedReferences(ids: Collection<UInt>): Map<UInt, Sugge
     if (ids.isEmpty()) return emptyMap()
     val readsToadie = toadieIsRead()
     return SqlText(
-        """SELECT sg.id, sg.toadie_kind, sg.toadie_blueprint, sg.toadie_identifier, sg.reference_id,
+        """SELECT sg.id, sg.toadie_kind, sg.reference_id,
+                  CASE WHEN r.id IS NOT NULL THEN r.blueprint ELSE sg.toadie_blueprint END AS blueprint,
+                  CASE WHEN r.id IS NOT NULL THEN r.identifier ELSE sg.toadie_identifier END AS identifier,
                   CASE WHEN r.id IS NOT NULL THEN r.title ELSE NULLIF(m.title, '') END AS title,
                   CASE WHEN r.id IS NOT NULL THEN r.toadie_state WHEN m.id IS NOT NULL THEN '${ToadieState.CURRENT}'
                       WHEN $TOADIE_COPY_CAN_BE_ASKED THEN '${ToadieState.UNKNOWN}' ELSE '${ToadieState.NOT_READ}' END AS toadie_state,
@@ -109,8 +111,8 @@ internal suspend fun suggestedReferences(ids: Collection<UInt>): Map<UInt, Sugge
     ).bindAnyId(ids).rows {
         it.id("id") to SuggestedReference(
             kind = ToadieReferenceKind.valueOf(it.text("toadie_kind")),
-            blueprint = it.text("toadie_blueprint"),
-            identifier = it.text("toadie_identifier"),
+            blueprint = it.text("blueprint"),
+            identifier = it.text("identifier"),
             referenceId = it.idOrNull("reference_id"),
             title = it.textOrNull("title"),
             toadieState = ToadieState.valueOf(it.text("toadie_state")),

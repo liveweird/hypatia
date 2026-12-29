@@ -5,6 +5,8 @@ import ch.nokillswit.catalog.OutOfReachException
 import ch.nokillswit.catalog.OutOfSightException
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.ToadieReferenceKind
+import ch.nokillswit.catalog.ToadieReferenceRequest
+import ch.nokillswit.catalog.ToadieReferenceResponse
 import ch.nokillswit.catalog.ToadieState
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
@@ -21,6 +23,7 @@ import ch.nokillswit.suggestions.SuggestionCondition
 import ch.nokillswit.suggestions.SuggestionCounts
 import ch.nokillswit.suggestions.SuggestionDecisionResponse
 import ch.nokillswit.suggestions.SuggestionKind
+import ch.nokillswit.suggestions.SuggestionPage
 import ch.nokillswit.suggestions.factName
 import ch.nokillswit.toadie.ToadieEntity
 import io.ktor.client.call.body
@@ -107,7 +110,7 @@ class SuggestionReferenceTest {
     }
 
     @Test
-    fun `a reference to remove keeps the names it went by, and says what its asset's list says of it`() = shop { shop ->
+    fun `a removal says what its asset's list says of it, also once its entity is gone and another has the name`() = shop { shop ->
         with(shop) {
             val store = entity("store")
             toadieSays(store)
@@ -138,6 +141,61 @@ class SuggestionReferenceTest {
             val unread = only()
             assertEquals(listOf(SuggestionCondition.OK, ToadieState.NOT_READ), listOf(unread.condition, unread.reference?.toadieState))
             assertEquals("renamed-$tag", unread.reference?.identifier)
+        }
+    }
+
+    @Test
+    fun `a reference to remove goes by the names it has now, and by the suggested ones once it is gone`() = shop { shop ->
+        with(shop) {
+            val store = entity("store")
+            toadieSays(store)
+            val orders = asset("orders")
+            val said = admin.say(orders.id, store, usedBy)
+            assertEquals(1, key().suggest(SuggestedReferenceRemoval(said.id)).suggested)
+
+            toadieSays(store.copy(identifier = "renamed-$tag").titled("The store"))
+
+            val now = SuggestedReference(usedBy, store.blueprint, "renamed-$tag", said.id, "The store", ToadieState.CURRENT, null)
+            assertEquals(now, only().reference)
+            assertEquals(references(orders.id).single().identifier, now.identifier)
+
+            admin.unsay(said.id)
+
+            // No entity goes by the suggested names any more.
+            val then = SuggestedReference(usedBy, store.blueprint, store.identifier, said.id, null, ToadieState.UNKNOWN, null)
+            assertEquals(then, only().reference)
+        }
+    }
+
+    @Test
+    fun `a reference to remove says the note it has now, and one to add says none`() = shop { shop ->
+        with(shop) {
+            val store = entity("store")
+            val cache = entity("cache")
+            toadieSays(store, cache)
+            val orders = asset("orders")
+            val request = ToadieReferenceRequest(usedBy, store.blueprint, store.identifier, "Entered by a person")
+            val response = admin.postJson("/api/v1/assets/${orders.id}/toadie-references", request)
+            assertEquals(HttpStatusCode.Created, response.status, response.bodyAsText())
+            val said = response.body<ToadieReferenceResponse>()
+            val bare = admin.say(orders.id, cache, usedBy)
+
+            key().suggest(
+                SuggestedReferenceRemoval(said.id), SuggestedReferenceRemoval(bare.id),
+                adding(orders.id, store, same, note = "Found in its README"),
+            )
+
+            fun SuggestionPage.of(reference: UInt?) = items.single { it.reference?.referenceId == reference }
+            val waiting = list()
+            assertEquals("Entered by a person", waiting.of(said.id).current.text)
+            assertNull(waiting.of(said.id).text, "the key said nothing of its own")
+            assertNull(waiting.of(bare.id).current.text, "a reference without a note")
+            assertNull(waiting.of(null).current.text)
+            assertEquals("Found in its README", waiting.of(null).text)
+
+            admin.unsay(said.id)
+
+            assertNull(list().of(said.id).current.text, "nothing is left to delete")
         }
     }
 

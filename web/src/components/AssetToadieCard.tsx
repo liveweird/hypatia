@@ -2,7 +2,6 @@ import { Fragment, useState } from "react";
 import { Alert, Anchor, Button, Group, Menu, Paper, Stack, Text, Title } from "@mantine/core";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import type { Asset } from "../api/assets";
@@ -12,13 +11,12 @@ import {
   deleteToadieReference,
   listToadieReferences,
   type ToadieReference,
-  type ToadieReferenceKind,
 } from "../api/toadie";
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
 import { useToadieAddress } from "../hooks/useToadieAddress";
-import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
+import { busyDatabases, loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { toadieKeys, toadieLabel, toadieTeamText, toadieTitle } from "../utils/toadieEntity";
-import { TOADIE_PHRASES } from "../utils/toadieKinds";
+import { TOADIE_GROUP_LABELS, TOADIE_PHRASES } from "../utils/toadieKinds";
 import { toadieEntityUrl } from "../utils/toadieLinks";
 import { whyNoOwner, type NoOwnerReason } from "../utils/toadieOwnerNotes";
 import ConfirmDeleteModal from "./ConfirmDeleteModal";
@@ -30,7 +28,6 @@ import ToadieReferenceFormModal from "./ToadieReferenceFormModal";
 import ToadieStateNote from "./ToadieStateNote";
 import ToadieUsers from "./ToadieUsers";
 
-const GROUP_LABELS: Record<ToadieReferenceKind, ParseKeys> = { SAME: "assets.toadie.group.SAME", USED_BY: "assets.toadie.group.USED_BY" };
 const WRAP = { overflowWrap: "anywhere" } as const;
 
 /** A reason that is said in the row of one reference. */
@@ -103,7 +100,7 @@ function ToadieCard({ asset, address }: { asset: Asset; address: string }) {
           groups.map(({ kind, rows }) => (
             <Stack key={kind} gap={4}>
               <Text size="sm" fw={600}>
-                {t(GROUP_LABELS[kind])}
+                {t(TOADIE_GROUP_LABELS[kind])}
               </Text>
               {rows.map((reference) => {
                 const reason = noOwner.get(reference.id);
@@ -137,11 +134,14 @@ function ToadieCard({ asset, address }: { asset: Asset; address: string }) {
         title={t("assets.toadie.deleteTitle")}
         errorTitle={t("assets.toadie.deleteFailed")}
         errorMessage={(error) =>
-          saveErrorMessage(error, t, {
-            notFound: "assets.toadie.gone",
-            failedStatus: "common.error.actionFailedStatus",
-            failed: "common.error.actionFailed",
-          })
+          // Busy without a database is a reading of Toadie that is being published.
+          busyDatabases(error)?.length === 0
+            ? t("assets.toadie.readingBusyDelete")
+            : saveErrorMessage(error, t, {
+                notFound: "assets.toadie.gone",
+                failedStatus: "common.error.actionFailedStatus",
+                failed: "common.error.actionFailed",
+              })
         }
         body={(reference) =>
           t("assets.toadie.deleteBody", {
@@ -172,7 +172,9 @@ function ReferenceRow({
   const title = toadieTitle(reference);
   const name = title === null ? keys : <MarkedName text={title} />;
   const gone = reference.toadieState === "GONE";
-  const group = t(GROUP_LABELS[reference.kind]);
+  const { createdByName, byAgent } = reference;
+  const saidBy = createdByName && byAgent ? t("assets.history.byAgent", { name: createdByName }) : createdByName;
+  const group = t(TOADIE_GROUP_LABELS[reference.kind]);
   // A gone entity and a new one under its names can both be referred to: the state tells their menus apart.
   const menuName = `${label} (${gone ? `${group}, ${t("assets.toadie.state.goneShort")}` : group})`;
   return (
@@ -210,9 +212,9 @@ function ReferenceRow({
             </Anchor>
           </Text>
         )}
-        {reference.createdByName && (
+        {saidBy && (
           <Text size="sm" c="dimmed" style={WRAP}>
-            {t("assets.toadie.saidBy", { name: reference.createdByName })}
+            {t("assets.toadie.saidBy", { name: saidBy })}
           </Text>
         )}
         {reference.note && (

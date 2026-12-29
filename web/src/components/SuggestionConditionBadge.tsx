@@ -1,6 +1,7 @@
 import { type MantineColor } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import type { SuggestionCondition } from "../api/suggestions";
+import type { SuggestionCondition, SuggestionKind } from "../api/suggestions";
+import { conditionHintKey } from "../utils/suggestionRules";
 import HintedBadge from "./HintedBadge";
 
 // Teal: nothing against it. Orange: a reason to look twice. Gray: nothing to do or nothing left to change. Red: it cannot be approved.
@@ -17,13 +18,13 @@ const COLORS: Record<SuggestionCondition, MantineColor> = {
 };
 
 /** Whether a waiting suggestion could be approved now, in words, and why it could not. */
-export default function SuggestionConditionBadge({ condition }: { condition: SuggestionCondition }) {
+export default function SuggestionConditionBadge({ condition, kind }: { condition: SuggestionCondition; kind: SuggestionKind }) {
   const { t } = useTranslation();
   return (
     <HintedBadge
       color={COLORS[condition]}
       label={t(`suggestions.condition.${condition}`)}
-      hint={t(`suggestions.conditionHint.${condition}`)}
+      hint={t(conditionHintKey({ kind }, condition))}
     />
   );
 }

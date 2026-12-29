@@ -30,7 +30,7 @@ function Waiting({ suggestion }: { suggestion: Suggestion }) {
   const { condition, earlierRejection } = suggestion;
   return (
     <Stack gap={4} align="flex-start">
-      {condition && <SuggestionConditionBadge condition={condition} />}
+      {condition && <SuggestionConditionBadge condition={condition} kind={suggestion.kind} />}
       {earlierRejection && (
         <Stack gap={2} align="flex-start">
           <Text size="xs">

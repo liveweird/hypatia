@@ -14,13 +14,15 @@ import {
   type LinkTransformation,
 } from "../api/assets";
 import { ApiError } from "../api/http";
+import { listToadieReferences, type ToadieReference } from "../api/toadie";
 import { approveSuggestion, listSuggestions, type Suggestion, type SuggestionApproveOneRequest } from "../api/suggestions";
+import { useOwnerEffectWords } from "../hooks/useOwnerEffectWords";
 import { useOwners } from "../hooks/useOwners";
 import { SUGGESTIONS_KEY } from "../hooks/usePendingSuggestionCount";
 import { relationOf, RELATION_LABELS } from "../utils/assetLinks";
 import { ASSET_DESCRIPTION_MAX, ORIGIN_NOTE_MAX } from "../utils/limits";
 import { isDatabaseBusy, saveErrorMessage } from "../utils/saveError";
-import { canForce, changeLabelKey, linkAsItIs } from "../utils/suggestionRules";
+import { canForce, changeLabelKey, conditionHintKey, linkAsItIs } from "../utils/suggestionRules";
 import { refreshAfterDecision } from "../utils/suggestionInvalidation";
 import { formatDateTime } from "../utils/relativeTime";
 import { hiddenCharacters, withoutHidden } from "../utils/visibleText";
@@ -30,7 +32,8 @@ import LinkNoteValue from "./LinkNoteValue";
 import MarkedName from "./MarkedName";
 import MarkedText from "./MarkedText";
 import RawText from "./RawText";
-import { ReferenceChange } from "./SuggestionChange";
+import { ReferenceChange, ReferenceName } from "./SuggestionChange";
+import ToadieStateNote from "./ToadieStateNote";
 import SuggestionConditionBadge from "./SuggestionConditionBadge";
 
 /** The problem types of a `409` of approving one, as words. The conditions are said with their own explanations. */
@@ -48,7 +51,8 @@ const CONFLICTS: Record<string, ParseKeys> = {
   "urn:hypatia:suggestion-asset-removed": "suggestions.conditionHint.ASSET_REMOVED",
 };
 
-type Fresh = { gone: false; asset: Asset; row: Suggestion; link: Link | null } | { gone: true };
+/** `references`: for a suggestion about one, the asset's OWN references to Toadie; else empty. */
+type Fresh = { gone: false; asset: Asset; row: Suggestion; link: Link | null; references: ToadieReference[] } | { gone: true };
 
 const PAGE_SIZE = 100;
 
@@ -78,16 +82,25 @@ function writesOverLink({ kind, action }: Suggestion): boolean {
 
 /**
  * What the list does not know any more: the asset as it is now, the suggestion with its condition and `current` now (the server
- * reads them together, so the link of a correction or a removal shown and sent as seen is of one moment), and for a link to add
- * that link. A suggestion that is not among what waits is `gone`, never the stale row of the list.
+ * reads them together, so the link of a correction or a removal shown and sent as seen is of one moment), for a link to add
+ * that link, and for a reference to Toadie the references the asset has of its own. A suggestion that is not among what waits
+ * is `gone`, never the stale row of the list.
  */
 async function readFresh(suggestion: Suggestion): Promise<Fresh> {
-  const [detail, row, links] = await Promise.all([
+  const [detail, row, links, references] = await Promise.all([
     getAsset(suggestion.asset.id),
     findWaiting(suggestion),
     suggestion.kind === "LINK" && suggestion.action === "ADD" ? listAssetLinks(suggestion.asset.id) : Promise.resolve(null),
+    suggestion.kind === "REFERENCE" ? listToadieReferences(suggestion.asset.id) : Promise.resolve(null),
   ]);
-  return row ? { gone: false, asset: detail.asset, row, link: links ? linkOf(row, links.items) : null } : { gone: true };
+  if (!row) return { gone: true };
+  return {
+    gone: false,
+    asset: detail.asset,
+    row,
+    link: links ? linkOf(row, links.items) : null,
+    references: references?.items.filter((reference) => !reference.inherited) ?? [],
+  };
 }
 
 function Block({ title, children }: { title: string; children: ReactNode }) {
@@ -128,10 +141,54 @@ function LinkValues({
   );
 }
 
+/**
+ * For a reference to remove, that reference as it is on the asset now; for one to add, what the asset already says about Toadie
+ * itself, so that a second entity of the same kind does not go unseen.
+ */
+function ReferencesNow({ row, references }: { row: Suggestion; references: ReadonlyArray<ToadieReference> }) {
+  const { t } = useTranslation();
+  if (row.action === "REMOVE") {
+    const found = references.find((reference) => reference.id === row.reference?.referenceId);
+    if (!found) return <Text size="sm">{t("suggestions.approve.noSuchReference")}</Text>;
+    return (
+      <Stack gap={4}>
+        <ReferenceName reference={found} />
+        <ToadieStateNote state={found.toadieState} goneSince={found.goneSince} />
+        <LabelledText label={t("suggestions.reference.noteNow")}>
+          <LinkNoteValue note={found.note} size="sm" />
+        </LabelledText>
+      </Stack>
+    );
+  }
+  if (references.length === 0) {
+    return (
+      <Text size="sm" c="dimmed">
+        {t("suggestions.approve.noReferences")}
+      </Text>
+    );
+  }
+  return (
+    <Stack gap={4}>
+      {references.map((reference) => (
+        <Stack key={reference.id} gap={2}>
+          <ReferenceName reference={reference} />
+          {/* Only what is not current is said, so that one that is gone is not taken for one the addition would stand beside. */}
+          <ToadieStateNote state={reference.toadieState} goneSince={reference.goneSince} />
+          {reference.toadieState === "NOT_READ" && (
+            <Text size="xs" c="dimmed">
+              {t("suggestions.reference.notRead")}
+            </Text>
+          )}
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
 /** The field the suggestion is about, as it is now. */
 function Now({ fresh }: { fresh: Extract<Fresh, { gone: false }> }) {
   const { t } = useTranslation();
-  const { asset, row, link } = fresh;
+  const { asset, row, link, references } = fresh;
   const none = (
     <Text size="sm" c="dimmed">
       {t("suggestions.approve.nothing")}
@@ -159,7 +216,7 @@ function Now({ fresh }: { fresh: Extract<Fresh, { gone: false }> }) {
     case "OWNER":
       return asset.owner ? <Text size="sm">{asset.owner.name}</Text> : none;
     case "REFERENCE":
-      return null;
+      return <ReferencesNow row={row} references={references} />;
     case "LINK": {
       const noSuchLink = <Text size="sm">{t("suggestions.approve.noSuchLink")}</Text>;
       if (writesOverLink(row)) {
@@ -234,7 +291,12 @@ function Replacement({
     case "OWNER":
       return <OwnerName id={owner} fallback={row.owner?.name ?? ""} />;
     case "REFERENCE":
-      return <ReferenceChange suggestion={row} />;
+      return (
+        <>
+          <Text size="sm">{t(changeLabelKey(row))}</Text>
+          <ReferenceChange suggestion={row} removedNote={false} effect={false} />
+        </>
+      );
     case "LINK":
       return (
         <>
@@ -258,6 +320,17 @@ function OwnerName({ id, fallback }: { id: string | null; fallback: string }) {
     <Text size="sm" style={{ overflowWrap: "anywhere" }}>
       {name}
     </Text>
+  );
+}
+
+/** The warning about what approving a reference would do to the owner; nothing for any other suggestion. */
+function OwnerNotice({ row }: { row: Suggestion }) {
+  const words = useOwnerEffectWords(row);
+  if (!words) return null;
+  return (
+    <Alert color="orange" variant="light" py="xs">
+      {words}
+    </Alert>
   );
 }
 
@@ -332,9 +405,9 @@ function ConditionNotice({ row, blocked }: { row: Suggestion; blocked: boolean }
   if (!row.condition || row.condition === "OK") return null;
   const earlier = row.condition === "REJECTED_BEFORE" ? row.earlierRejection : null;
   return (
-    <Alert color={blocked ? "red" : "orange"} variant="light" title={<SuggestionConditionBadge condition={row.condition} />}>
+    <Alert color={blocked ? "red" : "orange"} variant="light" title={<SuggestionConditionBadge condition={row.condition} kind={row.kind} />}>
       <Stack gap={4}>
-        <Text size="sm">{t(`suggestions.conditionHint.${row.condition}`)}</Text>
+        <Text size="sm">{t(conditionHintKey(row, row.condition))}</Text>
         {earlier && (
           <Text size="sm">
             {t("suggestions.earlier.label", { name: earlier.rejectedByName })} {formatDateTime(earlier.rejectedAt, i18n.language)}.{" "}
@@ -531,9 +604,17 @@ export default function SuggestionApproveModal({
               </>
             ) : (
               <Block title={t("suggestions.approve.replacement")}>
-                <Replacement row={suggestion} text={text} origin={origin} transformation={transformation} owner={owner} />
+                <Replacement
+                  // A reference is nothing but words of now (title, state, the agent's note): those of the fresh read are approved.
+                  row={suggestion.kind === "REFERENCE" ? row : suggestion}
+                  text={text}
+                  origin={origin}
+                  transformation={transformation}
+                  owner={owner}
+                />
               </Block>
             )}
+            <OwnerNotice row={row} />
           </>
         )}
         {gone && (
@@ -581,6 +662,16 @@ function isNoLongerWaiting(problem: unknown): boolean {
   return problem instanceof ApiError && (problem.status === 404 || problem.type === "urn:hypatia:suggestion-not-pending");
 }
 
+/** The words for the problem type of a `409`; a reference to Toadie has its own for some of them. */
+function conflictKey(suggestion: Suggestion, type: string | undefined): ParseKeys {
+  if (suggestion.kind === "REFERENCE") {
+    if (type === "urn:hypatia:suggestion-limit") return "suggestions.approve.error.referenceLimit";
+    if (type === "urn:hypatia:suggestion-changed-since") return conditionHintKey(suggestion, "CHANGED_SINCE");
+    if (type === "urn:hypatia:suggestion-asset-removed") return conditionHintKey(suggestion, "ASSET_REMOVED");
+  }
+  return (type ? CONFLICTS[type] : undefined) ?? "suggestions.approve.error.conflict";
+}
+
 function failureText(problem: unknown, suggestion: Suggestion, t: TFunction): string {
   if (isDatabaseBusy(problem)) return saveErrorMessage(problem, t, { failed: "common.error.saveFailedNetwork" });
   if (problem instanceof ApiError) {
@@ -592,10 +683,7 @@ function failureText(problem: unknown, suggestion: Suggestion, t: TFunction): st
     if (writesOverLink(suggestion) && problem.type === "urn:hypatia:suggestion-revision-changed") {
       return t("suggestions.approve.error.linkRevisionChanged");
     }
-    if (problem.status === 409) {
-      const key = problem.type ? CONFLICTS[problem.type] : undefined;
-      return t(key ?? "suggestions.approve.error.conflict");
-    }
+    if (problem.status === 409) return t(conflictKey(suggestion, problem.type));
     if (problem.status === 404) return t("suggestions.approve.error.gone");
     if (problem.status === 400 && problem.detail) return problem.detail;
     return t("common.error.saveFailedStatus", { status: problem.status });

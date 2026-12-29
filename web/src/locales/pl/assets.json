@@ -263,6 +263,7 @@
     "deleteFailed": "Odniesienie nie zostało usunięte",
     "saveFailedTitle": "Odniesienie nie zostało zapisane",
     "readingBusy": "Właśnie zapisują się dane odczytane z Toadie, więc nic nie dodano. Spróbuj ponownie za chwilę.",
+    "readingBusyDelete": "Właśnie zapisują się dane odczytane z Toadie, więc nic nie usunięto. Spróbuj ponownie za chwilę.",
     "conflict": "Ten zasób już to mówi albo ma już 50 własnych odniesień.",
     "gone": "Zasób lub odniesienie już nie istnieje.",
     "invalid": "Odniesienie zostało odrzucone. Albo zasób nie istnieje już w swojej bazie (strona pokazuje teraz jego aktualny stan), albo blueprint lub identyfikator jest niedopuszczalny: każdy to jedno słowo bez spacji, blueprint ma najwyżej 100 znaków, identyfikator 200.",

@@ -6,7 +6,7 @@ import { ownerRef, page, ref } from "../test/assetFixtures";
 import { classificationRef, database } from "../test/databaseFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
-import { suggestion } from "../test/suggestionFixtures";
+import { referenceSuggestion, suggestedReference, suggestion } from "../test/suggestionFixtures";
 
 const orders = ref({ id: 12, kind: "TABLE", name: "orders", path: "billing.public.orders", tableId: null });
 const email = suggestion();
@@ -54,26 +54,18 @@ describe("Suggestions page", () => {
     localStorage.clear();
   });
 
-  test("says in one line which reference to Toadie would be added or removed, by the names that were suggested", async () => {
-    const reference = {
-      kind: "USED_BY" as const,
-      blueprint: "service",
-      identifier: "check_out",
-      referenceId: null,
-      title: null,
-      toadieState: "NOT_READ" as const,
-      goneSince: null,
-      ownerEffect: null,
-    };
-    const shared = { kind: "REFERENCE" as const, asset: orders, table: null, text: null };
+  test("a row that adds a reference to Toadie and one that removes it are named apart", async () => {
+    const shared = { asset: orders, suggestedPath: orders.path };
     setup([
-      suggestion({ ...shared, id: 4, action: "ADD", reference }),
-      suggestion({ ...shared, id: 5, action: "REMOVE", reference: { ...reference, kind: "SAME", referenceId: 9 } }),
+      referenceSuggestion({ ...shared, id: 4 }),
+      referenceSuggestion({ ...shared, id: 5, action: "REMOVE", reference: suggestedReference({ referenceId: 9 }) }),
     ]);
     renderWithProviders(<Suggestions />, { route: "/suggestions" });
 
-    expect(await screen.findByText("Add a Toadie reference: used by service / check_out")).toBeInTheDocument();
-    expect(screen.getByText("Remove the Toadie reference: the same as service / check_out")).toBeInTheDocument();
+    expect(await screen.findByRole("row", { name: /^Add a Toadie reference: orders, key profiler/ })).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /^Remove a Toadie reference: orders, key profiler/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve: Add a Toadie reference, orders" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve: Remove a Toadie reference, orders" })).toBeInTheDocument();
   });
 
   test("asks for what waits, ordered by place, and says where suggestions come from in the words of the scopes", async () => {

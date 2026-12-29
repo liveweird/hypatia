@@ -4095,11 +4095,12 @@ export interface components {
          */
         LinkKindOrNull: "REFERENCES" | "DERIVED_FROM" | "DUPLICATES" | null;
         /**
-         * @description The confirmed value of the field a suggestion would replace, as it is now; for a removal of a link, what the link that
-         *     would be deleted says. All are null for a classification and for a link to add, all but `owner` for a reference to Toadie.
+         * @description The confirmed value of the field a suggestion would replace, as it is now; for a removal of a link or of a reference to
+         *     Toadie, what the one that would be deleted says. All are null for a classification and for a link to add, all but `owner` for a
+         *     reference to Toadie to add, and all but `owner` and `text` for a reference to Toadie to remove.
          */
         SuggestionCurrent: {
-            /** @description The description, the origin note, or for a correction or a removal of a link its note; null when there is none, or the link is gone. */
+            /** @description The description, the origin note, for a correction or a removal of a link its note, or for a removal of a reference to Toadie the note of that reference; null when there is none, or the link or the reference is gone. */
             text: string | null;
             origin: components["schemas"]["DataOriginOrNull"];
             /** @description For a suggestion about an owner or a reference to Toadie, the owner the asset has of its own now (never an inherited one, nor the one Toadie gives); null when it has none. */
@@ -4108,12 +4109,13 @@ export interface components {
             transformation: components["schemas"]["LinkTransformationOrNull"];
         };
         /**
-         * @description The reference to Toadie a suggestion adds or removes. `kind`, `blueprint` and `identifier` are what was suggested and
-         *     never change; `title`, `toadieState` and `goneSince` are of now. For a reference to remove that is still there they are
-         *     what `GET /api/v1/assets/{id}/toadie-references` says of it. For any other they are of the entity still in Toadie that
-         *     the names mean: `CURRENT`; `UNKNOWN`, without a title, where the last reading has none, also when the entity was there
-         *     before (never `GONE`); `NOT_READ` where that cannot be said, because the server does not read Toadie, has not read it
-         *     yet, or holds back a reading.
+         * @description The reference to Toadie a suggestion adds or removes. `kind` is what was suggested and never changes. While a reference to
+         *     remove is still there, `blueprint`, `identifier`, `title`, `toadieState` and `goneSince` are what
+         *     `GET /api/v1/assets/{id}/toadie-references` says of it now. For any other, `blueprint` and `identifier` are what was
+         *     suggested, and `title`, `toadieState` and `goneSince` are of the entity still in Toadie that the names mean: `CURRENT`;
+         *     `UNKNOWN`, without a title, where the last reading has none, also when the entity was there before (never `GONE`);
+         *     `NOT_READ` where that cannot be said, because the server does not read Toadie, has not read it yet, or holds back a
+         *     reading.
          * @example {
          *       "kind": "SAME",
          *       "blueprint": "resource",
@@ -4135,9 +4137,9 @@ export interface components {
          */
         SuggestedReference: {
             kind: components["schemas"]["ToadieReferenceKind"];
-            /** @description As the agent gave it; for a reference to remove, the name it went by when this was suggested. */
+            /** @description For a reference to remove that is there, the name it goes by now; else as suggested: as the agent gave it, or as that reference went by then. */
             blueprint: string;
-            /** @description As the agent gave it; for a reference to remove, the name it went by when this was suggested. */
+            /** @description For a reference to remove that is there, the name it goes by now; else as suggested: as the agent gave it, or as that reference went by then. */
             identifier: string;
             /**
              * Format: int32

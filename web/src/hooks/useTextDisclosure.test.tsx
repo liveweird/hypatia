@@ -34,6 +34,16 @@ describe("useTextDisclosure", () => {
     expect(result.current.wasOpened({ ...description, current: current("Written meanwhile") })).toBe(true);
   });
 
+  test("so is a removal of a reference to Toadie once its note was written on, and a removal of a link does not mind", () => {
+    const { result } = renderHook(() => useTextDisclosure());
+    const current = (text: string) => ({ text, origin: null, owner: null, transformation: null });
+    const reference = { id: 1, text: null, kind: "REFERENCE" as const, action: "REMOVE" as const, current: current("Old") };
+    const link = { id: 2, text: null, kind: "LINK" as const, action: "REMOVE" as const, current: current("Old") };
+    act(() => result.current.openAll([reference, link]));
+    expect(result.current.wasOpened({ ...reference, current: current("Written meanwhile") })).toBe(false);
+    expect(result.current.wasOpened({ ...link, current: current("Written meanwhile") })).toBe(true);
+  });
+
   test("openAll opens the rows it is given and no others", () => {
     const { result } = renderHook(() => useTextDisclosure());
     act(() => result.current.openAll([{ id: 1, text: "a" }, { id: 2, text: "b" }]));

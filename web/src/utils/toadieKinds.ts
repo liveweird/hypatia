@@ -1,6 +1,12 @@
 import type { ParseKeys } from "i18next";
 import type { ToadieLinkFilter, ToadieReferenceKind } from "../api/toadie";
 
+/** The relation as it heads the references of one kind ("Same as", "Used by"). */
+export const TOADIE_GROUP_LABELS: Record<ToadieReferenceKind, ParseKeys> = {
+  SAME: "assets.toadie.group.SAME",
+  USED_BY: "assets.toadie.group.USED_BY",
+};
+
 /** How a reference reads in a sentence ("the same as", "used by"), for the confirmation of a removal and for the history. */
 export const TOADIE_PHRASES: Record<ToadieReferenceKind, ParseKeys> = {
   SAME: "assets.toadie.phrase.SAME",
