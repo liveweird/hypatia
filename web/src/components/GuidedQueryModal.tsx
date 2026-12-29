@@ -5,6 +5,7 @@ import type { ParseKeys, i18n } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { AssetKind } from "../api/assets";
 import type { QueryVocabulary } from "../api/queries";
+import { useOpening } from "../hooks/useOpening";
 import { useQueryVocabulary } from "../hooks/useQueryVocabulary";
 import {
   EMPTY_GUIDED_QUERY,
@@ -300,10 +301,11 @@ type Props = { opened: boolean; replaces: boolean; onClose: () => void; onUse: (
 export default function GuidedQueryModal({ opened, onClose, ...form }: Props) {
   const { t } = useTranslation();
   const vocabulary = useQueryVocabulary();
+  const opening = useOpening(opened);
   return (
     <Modal opened={opened} onClose={onClose} title={t("queries.builder.title")} size="xl" centered>
       {vocabulary.data ? (
-        <GuidedQueryForm vocabulary={vocabulary.data} onClose={onClose} {...form} />
+        <GuidedQueryForm key={opening} vocabulary={vocabulary.data} onClose={onClose} {...form} />
       ) : vocabulary.isError ? (
         <Alert color="red" variant="light" title={t("queries.builder.loadFailed")}>
           {loadErrorMessage(vocabulary.error, t)}

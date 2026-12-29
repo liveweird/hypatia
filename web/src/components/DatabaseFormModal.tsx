@@ -29,6 +29,7 @@ import { CONNECTION_FIELD_MAX, CONNECTION_PASSWORD_MAX, DATABASE_NAME_MAX } from
 import { isImportRunningConflict, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 import { logicalDatabasesProblem } from "../utils/logicalDatabases";
+import { useOpening } from "../hooks/useOpening";
 import { useScanLimits } from "../hooks/useScanLimits";
 import { useScheduleFields } from "../hooks/useScheduleFields";
 import RedisScanFields from "./RedisScanFields";
@@ -115,6 +116,7 @@ export default function DatabaseFormModal({
   trustPem?: string | null;
 }) {
   const { t } = useTranslation();
+  const opening = useOpening(opened);
   return (
     <Modal
       opened={opened}
@@ -123,7 +125,7 @@ export default function DatabaseFormModal({
       centered
       size="lg"
     >
-      <DatabaseForm database={database} onClose={onClose} trustPem={trustPem} />
+      <DatabaseForm key={opening} database={database} onClose={onClose} trustPem={trustPem} />
     </Modal>
   );
 }

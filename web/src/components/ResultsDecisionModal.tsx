@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Alert, Button, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { useFocusAfterFailure } from "../hooks/useFocusAfterRemoval";
+import { useOpening } from "../hooks/useOpening";
 import { EXEMPTION_NOTE_MAX } from "../utils/limits";
 
 type FormProps = {
@@ -72,6 +73,7 @@ function DecisionForm({ count, running, progress, stopped, onClose, onSubmit }: 
  */
 export default function ResultsDecisionModal({ opened, ...form }: FormProps & { opened: boolean }) {
   const { t } = useTranslation();
+  const opening = useOpening(opened);
   return (
     <Modal
       opened={opened}
@@ -81,8 +83,7 @@ export default function ResultsDecisionModal({ opened, ...form }: FormProps & { 
       title={t("lineage.checks.bulk.lackTitle")}
       centered
     >
-      {/* The modal takes its content away once it has faded out, so each opening starts with an empty form. */}
-      <DecisionForm {...form} />
+      <DecisionForm key={opening} {...form} />
     </Modal>
   );
 }

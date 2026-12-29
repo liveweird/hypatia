@@ -32,7 +32,6 @@ function Opener() {
       </button>
       <KeyAccessModal
         opened={editing.opened}
-        opening={editing.opening}
         client={editing.target}
         onClose={editing.close}
         onDead={() => undefined}

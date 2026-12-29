@@ -358,7 +358,6 @@ export default function IntegrationClients() {
 
       <KeyAccessModal
         opened={editing.opened}
-        opening={editing.opening}
         client={editing.target}
         onClose={editing.close}
         onDead={(id) => setCreated((current) => (current?.client.id === id ? null : current))}

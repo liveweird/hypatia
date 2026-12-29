@@ -18,6 +18,7 @@ import {
   type ToadieConnectionTest,
 } from "../api/toadie";
 import { useFocusAfterFailure } from "../hooks/useFocusAfterRemoval";
+import { useOpening } from "../hooks/useOpening";
 import { TOADIE_ADDRESS_MAX, TOADIE_API_KEY_MAX, TOADIE_REFRESH_MAX_SECONDS } from "../utils/limits";
 import { isDatabaseBusy, loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import {
@@ -35,22 +36,21 @@ import { showSuccessToast } from "../utils/toast";
 import ToadieRelationsField from "./ToadieRelationsField";
 
 /**
- * The dialog that sets the connection to Toadie. Kept mounted and toggled by `opened` (`useModalTarget`, whose `opening` starts the
- * form anew each time), so that nothing typed, the key above all, outlives it.
+ * The dialog that sets the connection to Toadie. Kept mounted and toggled by `opened`; `useOpening` starts the form anew
+ * each time, so that nothing typed, the key above all, outlives it.
  */
 export default function ToadieConnectionModal({
   opened,
-  opening,
   connection,
   onClose,
 }: {
   opened: boolean;
-  opening: number;
   connection: ToadieConnection | null;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const [saving, setSaving] = useState(false);
+  const opening = useOpening(opened);
   return (
     <Modal
       opened={opened}

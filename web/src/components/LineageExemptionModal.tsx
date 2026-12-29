@@ -5,6 +5,7 @@ import { ApiError } from "../api/http";
 import type { components } from "../api/schema";
 import { useFocusAfterFailure } from "../hooks/useFocusAfterRemoval";
 import type { useCreateLineageExemption } from "../hooks/useLineageExemptions";
+import { useOpening } from "../hooks/useOpening";
 import { EXEMPTION_NOTE_MAX } from "../utils/limits";
 import { isDatabaseBusy } from "../utils/saveError";
 
@@ -86,6 +87,7 @@ export default function LineageExemptionModal({
   ...form
 }: Omit<FormProps, "classification"> & { opened: boolean; classification: ClassificationRef | null }) {
   const { t } = useTranslation();
+  const opening = useOpening(opened);
   return (
     <Modal
       opened={opened}
@@ -95,8 +97,7 @@ export default function LineageExemptionModal({
       title={classification ? t("lineage.exemption.title", { to: form.to, name: classification.name }) : ""}
       centered
     >
-      {/* The modal takes its content away once it has faded out, so each opening starts with an empty form. */}
-      {classification && <ExemptionForm classification={classification} {...form} />}
+      {classification && <ExemptionForm key={opening} classification={classification} {...form} />}
     </Modal>
   );
 }

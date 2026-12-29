@@ -12,6 +12,7 @@ import {
   type ClassificationColor,
   type ClassificationRequest,
 } from "../api/classifications";
+import { useOpening } from "../hooks/useOpening";
 import { charCountDescription } from "../utils/charCount";
 import { invalidateAfterClassificationChange } from "../utils/classificationInvalidation";
 import { CATEGORY_KEYS } from "../utils/classificationVocabulary";
@@ -40,6 +41,7 @@ export default function ClassificationFormModal({
   nextPosition: number;
 }) {
   const { t } = useTranslation();
+  const opening = useOpening(opened);
   return (
     <Modal
       opened={opened}
@@ -47,7 +49,7 @@ export default function ClassificationFormModal({
       title={t(classification ? "classifications.form.editTitle" : "classifications.form.createTitle")}
       centered
     >
-      <ClassificationForm classification={classification} nextPosition={nextPosition} onClose={onClose} />
+      <ClassificationForm key={opening} classification={classification} nextPosition={nextPosition} onClose={onClose} />
     </Modal>
   );
 }

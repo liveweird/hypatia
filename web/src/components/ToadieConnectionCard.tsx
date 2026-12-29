@@ -52,7 +52,7 @@ export default function ToadieConnectionCard() {
         )}
         {stored && <CardBody connection={stored} reading={reading} />}
       </Stack>
-      <ToadieConnectionModal opened={modal.opened} opening={modal.opening} connection={modal.target} onClose={modal.close} />
+      <ToadieConnectionModal opened={modal.opened} connection={modal.target} onClose={modal.close} />
     </Paper>
   );
 }

@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../api/http";
 import { importSchemaDocument, type SchemaDocumentRequest } from "../api/databases";
+import { useOpening } from "../hooks/useOpening";
 import { invalidateAfterImport } from "../utils/importInvalidation";
 import { saveErrorMessage } from "../utils/saveError";
 
@@ -52,9 +53,10 @@ export default function SchemaDocumentModal({
   onFinished: (runId: number) => void;
 }) {
   const { t } = useTranslation();
+  const opening = useOpening(opened);
   return (
     <Modal opened={opened} onClose={onClose} title={t("databases.document.title")} centered size="lg">
-      <DocumentForm databaseId={databaseId} onClose={onClose} onFinished={onFinished} />
+      <DocumentForm key={opening} databaseId={databaseId} onClose={onClose} onFinished={onFinished} />
     </Modal>
   );
 }

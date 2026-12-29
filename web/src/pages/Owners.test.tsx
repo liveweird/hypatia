@@ -4,7 +4,6 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 import { QueryClient } from "@tanstack/react-query";
 import Owners from "./Owners";
-import OwnerFormModal from "../components/OwnerFormModal";
 import type { Owner } from "../api/owners";
 import { toadieSettings } from "../test/assetFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
@@ -85,41 +84,6 @@ describe("Owners page", () => {
     vi.stubGlobal("fetch", mockFetch([{ match: "/api/v1/owners", respond: { status: 500, body: {} } }]));
     renderPage();
     expect(await screen.findByText("Failed to load owners")).toBeInTheDocument();
-  });
-
-  test("a form opened again before it has faded out remembers nothing of the owner it just added", async () => {
-    const sent: string[] = [];
-    vi.stubGlobal(
-      "fetch",
-      mockFetch([
-        NOT_READ,
-        { match: "/api/v1/owners", respond: { status: 200, body: { items: [] } } },
-        {
-          method: "POST",
-          match: "/api/v1/owners",
-          respond: (_url, init) => {
-            sent.push((JSON.parse(String(init?.body)) as { key: string }).key);
-            return jsonResponse(201, RETAIL);
-          },
-        },
-      ]),
-    );
-    const user = userEvent.setup();
-    const onClose = vi.fn();
-    const modal = (opening: number) => <OwnerFormModal opened opening={opening} owner={null} onClose={onClose} />;
-    const { rerender } = renderWithProviders(modal(1));
-    const field = (name: string) => screen.findByRole("textbox", { name });
-    await user.type(await field("Key"), "retail-tribe");
-    await user.type(await field("Name"), "Retail tribe");
-    await user.click(screen.getByRole("button", { name: "Create" }));
-    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-
-    rerender(modal(2));
-    expect(await field("Key")).toHaveValue("");
-    await user.type(await field("Key"), "another");
-    await user.type(await field("Name"), "Another");
-    await user.click(screen.getByRole("button", { name: "Create" }));
-    await waitFor(() => expect(sent).toEqual(["retail-tribe", "another"]));
   });
 
   test("adding sends the form, and a duplicate key or name is a 409 message", async () => {

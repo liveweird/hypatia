@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError, ownsCurrentSession, sessionBoundary } from "../api/http";
 import { getIntegrationClient, type IntegrationClient, setIntegrationClientAccess } from "../api/integrationClients";
 import { useFocusAfterFailure } from "../hooks/useFocusAfterRemoval";
+import { useOpening } from "../hooks/useOpening";
 import { accessBody, type AccessDraft, accessOf } from "../utils/keyAccess";
 import { accessBusyMessage, dropDeletedDatabases } from "../utils/keyAccessErrors";
 import { busyDatabases, saveErrorMessage } from "../utils/saveError";
@@ -29,24 +30,23 @@ type Refusal = {
 type Edit = { client: IntegrationClient; draft: AccessDraft; revision: number };
 
 /**
- * The dialog that changes what a live key may do and reach. Kept mounted and toggled by `opened` (`useModalTarget`, whose
- * `opening` starts the form anew each time). `onDead` is told of a key that turns out to be revoked or gone.
+ * The dialog that changes what a live key may do and reach. Kept mounted and toggled by `opened`; `useOpening` starts the
+ * form anew each time. `onDead` is told of a key that turns out to be revoked or gone.
  */
 export default function KeyAccessModal({
   opened,
-  opening,
   client,
   onClose,
   onDead,
 }: {
   opened: boolean;
-  opening: number;
   client: IntegrationClient | null;
   onClose: () => void;
   onDead: (clientId: number) => void;
 }) {
   const { t } = useTranslation();
   const [saving, setSaving] = useState(false);
+  const opening = useOpening(opened);
   return (
     <Modal
       opened={opened}

@@ -3,14 +3,15 @@ import { Alert, Button, Group, Modal, SegmentedControl, Stack, Text, TextInput }
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { QueryVisibility, SavedQueryRequest } from "../api/queries";
+import { useOpening } from "../hooks/useOpening";
 import { SAVED_QUERY_NAME_MAX } from "../utils/limits";
 import { saveErrorMessage } from "../utils/saveError";
 
 /**
  * Names and shares a saved query: creating one from the editor's text, or renaming and re-sharing one
  * the viewer owns. `save` performs the request; the modal stays open and shows the failure inline.
- * The modal itself stays mounted (so closing returns the focus to the button that opened it); its form is mounted per
- * opening, so every opening starts from the initial values.
+ * The modal itself stays mounted (so closing returns the focus to the button that opened it); `useOpening` starts
+ * its form from the initial values each time.
  */
 export default function SavedQueryModal({
   opened,
@@ -25,9 +26,10 @@ export default function SavedQueryModal({
   save: (values: Pick<SavedQueryRequest, "name" | "visibility">) => Promise<unknown>;
   onClose: () => void;
 }) {
+  const opening = useOpening(opened);
   return (
     <Modal opened={opened} onClose={onClose} title={title} centered>
-      <SavedQueryForm initial={initial} save={save} onClose={onClose} />
+      <SavedQueryForm key={opening} initial={initial} save={save} onClose={onClose} />
     </Modal>
   );
 }

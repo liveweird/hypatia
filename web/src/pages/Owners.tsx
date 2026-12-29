@@ -125,7 +125,7 @@ export default function Owners() {
       )}
 
       {/* Kept mounted and toggled, so closing returns the focus to the button that opened it. */}
-      <OwnerFormModal opened={form.opened} opening={form.opening} owner={form.target?.owner ?? null} onClose={form.close} />
+      <OwnerFormModal opened={form.opened} owner={form.target?.owner ?? null} onClose={form.close} />
 
       <ConfirmDeleteModal
         confirm={deleteConfirm}

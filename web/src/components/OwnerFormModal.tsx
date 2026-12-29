@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { createOwner, updateOwner, type Owner, type OwnerRequest } from "../api/owners";
 import { TOADIE_ENTITIES_KEY } from "../api/toadie";
+import { useOpening } from "../hooks/useOpening";
 import { useOwners } from "../hooks/useOwners";
 import { charCountDescription } from "../utils/charCount";
 import { OWNER_CONTACT_MAX, OWNER_DESCRIPTION_MAX, OWNER_KEY_MAX, OWNER_NAME_MAX } from "../utils/limits";
@@ -20,18 +21,16 @@ import OwnerTeamField from "./OwnerTeamField";
  */
 export default function OwnerFormModal({
   opened,
-  opening,
   onClose,
   owner,
 }: {
   opened: boolean;
-  /** `useModalTarget`'s: a form opened again before it has faded out must not remember the owner it just added. */
-  opening: number;
   onClose: () => void;
   owner: Owner | null;
 }) {
   const { t } = useTranslation();
   const [saving, setSaving] = useState(false);
+  const opening = useOpening(opened);
   return (
     <Modal
       opened={opened}
