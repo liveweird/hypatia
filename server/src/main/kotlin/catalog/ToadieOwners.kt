@@ -24,17 +24,22 @@ internal fun toadieTeamEntity(name: String): String =
         "AND t.blueprint = '_team' AND t.identifier = $name ORDER BY t.id LIMIT 1"
 
 /**
- * The assets that Toadie gives an owner themselves, at most one row each: `asset_id`, `owner_id` and `team`, the identifier the
- * entities name. It binds no value, so it can be part of any statement.
+ * The assets that Toadie would give an owner themselves if [said] were all the references there are, at most one row each: `asset_id`,
+ * `owner_id` and `team`, the identifier the entities name. [said] is a table or a subquery in parentheses (SQL this codebase wrote)
+ * with the `asset_id`, `kind` and `toadie_id` of a reference. The `asset_id` only tells the sets of references apart: a statement
+ * that asks about several changes of one asset gives each a number of its own there.
  */
-internal val TOADIE_OWNED: String = "SELECT f.asset_id, o.id AS owner_id, f.team FROM (" +
+internal fun toadieOwned(said: String): String = "SELECT f.asset_id, o.id AS owner_id, f.team FROM (" +
     "SELECT said.asset_id, min(m.team) AS team FROM toadie_connection c " +
-    "JOIN asset_toadie_references said ON said.kind = '${ToadieReferenceKind.SAME}' AND said.toadie_id IS NOT NULL " +
+    "JOIN $said said ON said.kind = '${ToadieReferenceKind.SAME}' AND said.toadie_id IS NOT NULL " +
     "JOIN toadie_entities e ON e.id = said.toadie_id AND e.gone_since IS NULL " +
     "JOIN toadie_entity_teams m ON m.entity_id = e.id " +
     "WHERE c.id = 1 AND c.enabled GROUP BY said.asset_id HAVING count(DISTINCT m.team) = 1) f " +
     "CROSS JOIN LATERAL (${toadieTeamEntity("f.team")}) n " +
     "JOIN owners o ON o.toadie_team_id = n.id AND NOT o.marked_as_deleted"
+
+/** [toadieOwned] of the references there are: the owners that Toadie gives. It binds no value, so it can be part of any statement. */
+internal val TOADIE_OWNED: String = toadieOwned("asset_toadie_references")
 
 /**
  * What [TOADIE_OWNED] gives, as one object from the asset's id to the owner's, NULL where it gives nothing. A statement that names it

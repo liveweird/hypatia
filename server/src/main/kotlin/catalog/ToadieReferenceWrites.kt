@@ -4,6 +4,7 @@ import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.text
@@ -171,25 +172,30 @@ private suspend fun entitiesOfAgent(
 }
 
 /**
- * Whether the asset already says this of [entity], where the names find one, else of these names. A reference goes by an id or by
- * names: one never found by those it was typed with, one found by those its entity has now (only asked when [entity] is null),
- * and one whose entity is gone, or that is set aside, by none, so that an entity that took its name can be added. Blueprint and
- * identifier compare without case, as the unique index does: PostgreSQL's `lower`, never Kotlin's (one fold).
+ * Whether an asset already says the same, the one definition: an SQL condition over a row `w` of the statement it stands in, with
+ * `asset_id`, `kind`, `blueprint`, `identifier` and `entity`, the id of the entity those names mean, NULL where they find none. It
+ * binds no value.
+ *
+ * It is judged by the entity where there is one, else by the names. A reference goes by an id or by names: one never found by those
+ * it was typed with, one found by those its entity has now (only asked when `entity` is NULL), and one whose entity is gone, or that
+ * is set aside, by none, so that an entity that took its name can be added. Blueprint and identifier compare without case, as the
+ * unique index does: PostgreSQL's `lower`, never Kotlin's (one fold).
  */
+internal const val SAME_REFERENCE_SQL =
+    "EXISTS (SELECT 1 FROM asset_toadie_references x LEFT JOIN toadie_entities e ON e.id = x.toadie_id AND e.gone_since IS NULL " +
+        "WHERE x.asset_id = w.asset_id AND x.kind = w.kind AND (x.toadie_id IS NULL AND x.toadie_last_id IS NULL " +
+        "AND LOWER(x.blueprint) = LOWER(w.blueprint) AND LOWER(x.identifier) = LOWER(w.identifier) " +
+        "OR x.toadie_id = w.entity " +
+        "OR w.entity IS NULL AND LOWER(e.blueprint) = LOWER(w.blueprint) AND LOWER(e.identifier) = LOWER(w.identifier)))"
+
+/** [SAME_REFERENCE_SQL] of one reference, whose names mean [entity]. */
 private suspend fun exists(assetId: UInt, reference: ToadieReferenceRequest, entity: Long?): Boolean {
-    val found = SqlText(
-        "SELECT x.id FROM asset_toadie_references x LEFT JOIN toadie_entities e ON e.id = x.toadie_id AND e.gone_since IS NULL " +
-            "WHERE x.asset_id = ",
-    ).bind(assetId).sql(" AND x.kind = ").bind(reference.kind.name)
-        .sql(" AND (x.toadie_id IS NULL AND x.toadie_last_id IS NULL AND LOWER(x.blueprint) = LOWER(").bind(reference.blueprint)
-        .sql(") AND LOWER(x.identifier) = LOWER(").bind(reference.identifier).sql(")")
-    if (entity != null) {
-        found.sql(" OR x.toadie_id = ").bind(entity)
-    } else {
-        found.sql(" OR LOWER(e.blueprint) = LOWER(").bind(reference.blueprint)
-            .sql(") AND LOWER(e.identifier) = LOWER(").bind(reference.identifier).sql(")")
-    }
-    return found.sql(")").rows { it.id("id") }.isNotEmpty()
+    val asked = SqlText("SELECT $SAME_REFERENCE_SQL AS said FROM (SELECT CAST(").bind(assetId)
+        .sql(" AS bigint) AS asset_id, CAST(").bind(reference.kind.name)
+        .sql(" AS text) AS kind, CAST(").bind(reference.blueprint)
+        .sql(" AS text) AS blueprint, CAST(").bind(reference.identifier).sql(" AS text) AS identifier, CAST(")
+    entity?.let { asked.bind(it) } ?: asked.sql("NULL")
+    return asked.sql(" AS bigint) AS entity) w").rows { it.bool("said") }.single()
 }
 
 private suspend fun insertReference(assetId: UInt, reference: ToadieReferenceRequest, entity: Long?, actingUserId: UInt): UInt {

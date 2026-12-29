@@ -5,6 +5,7 @@ import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.longOrNull
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.plugins.isLockNotAvailable
 import ch.nokillswit.plugins.isQueryCanceled
@@ -44,6 +45,15 @@ private fun namesake(but: SqlText = SqlText("TRUE")) = SqlText(
 ).add(but).sql(" ORDER BY exact DESC, p.id LIMIT 1) e")
 
 /**
+ * The id of the entity that the names [blueprint] and [identifier] (SQL this codebase wrote, a column of any statement) mean in the
+ * copy, the one definition, as an SQL value: NULL when the copy has none, or while a reading is held back, since the copy is then
+ * not what a person sees in Toadie. It binds no value. Whether Toadie is read at all is not asked here ([toadieIsRead]).
+ */
+internal fun toadieEntityMeant(blueprint: String, identifier: String): String =
+    "(SELECT e.id FROM (SELECT $blueprint AS blueprint, $identifier AS identifier) w " +
+        "${namesake(SqlText("NOT EXISTS (SELECT 1 FROM toadie_status WHERE id = 1 AND held_back IS NOT NULL)"))})"
+
+/**
  * Shares the status row, so that no publish writes before the caller's transaction commits. Where that cannot be had in time, because
  * a publish is running, the caller goes on without it and sees the copy from before.
  */
@@ -54,16 +64,15 @@ internal suspend fun shareToadieStatusOrGiveUp() {
 }
 
 /**
- * The entity that a new reference of these names means, in the copy as it can be seen: null when the copy has none, or while a
- * reading is held back, since the copy is then not what a person sees in Toadie. The caller shares the status row first, once for all
- * it adds, so that no publish prunes or renames until the references are in ([shareToadieStatusOrGiveUp]). Without the share this
- * looks all the same: the publish does not see the new reference, whose id then follows the entity.
+ * The entity that a new reference of these names means, in the copy as it can be seen ([toadieEntityMeant]). The caller shares the
+ * status row first, once for all it adds, so that no publish prunes or renames until the references are in
+ * ([shareToadieStatusOrGiveUp]). Without the share this looks all the same: the publish does not see the new reference, whose id
+ * then follows the entity.
  */
 internal suspend fun toadieEntityToMean(blueprint: String, identifier: String): Long? =
-    SqlText("SELECT e.id FROM (SELECT CAST(").bind(blueprint).sql(" AS text) AS blueprint, CAST(").bind(identifier)
-        .sql(" AS text) AS identifier) w ")
-        .add(namesake(SqlText("NOT EXISTS (SELECT 1 FROM toadie_status WHERE id = 1 AND held_back IS NOT NULL)")))
-        .rows { it.id("id").toLong() }.singleOrNull()
+    SqlText("SELECT ${toadieEntityMeant("typed.blueprint", "typed.identifier")} AS id FROM (SELECT CAST(").bind(blueprint)
+        .sql(" AS text) AS blueprint, CAST(").bind(identifier).sql(" AS text) AS identifier) typed")
+        .rows { it.longOrNull("id") }.singleOrNull()
 
 /**
  * The lock that whoever adds a reference takes before it judges and inserts it, so that it waits for a publish that is writing
