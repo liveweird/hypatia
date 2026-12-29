@@ -93,3 +93,5 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Restoring a backup as ready commands**, and whether the repository ships a scheduled backup for Kubernetes.
 - [new] **Known weaknesses in npm packages stop a build**, as for Gradle. It can turn a build red for reasons outside this repository.
 - [new] **Who sees that an import is scheduled, and by whom.** Everybody who is signed in does today.
+- [new] **The server tests on GitHub take 16 to 18 minutes**, 13 at 0.29.0, and a slow machine needed more than 20. The build could run them in
+  two processes there, as `-PtestForks` does here.

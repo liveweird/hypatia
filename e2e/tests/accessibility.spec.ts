@@ -77,6 +77,8 @@ for (const { path, heading } of AUTHED_PAGES) {
 }
 
 test("the pages of a populated catalog have no WCAG A/AA violations", async ({ page, request }) => {
+  // A dozen pages, each scanned whole: 26 to 58 s on GitHub, by the machine.
+  test.setTimeout(120_000);
   const shop = await seedShop(request, "a11y");
   try {
     const column = await columnOf(request, shop, "orders", "customer_id");
