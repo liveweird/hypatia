@@ -376,6 +376,12 @@
       "relationName": "Each name is one word, with no spaces or invisible characters, of at most {{length}} characters.",
       "relationsTooMany": "Choose at most {{max}} relations."
     },
+    "owner": {
+      "different": "The linked entities name different teams, so no owner follows",
+      "several": "Names several teams, so no owner follows",
+      "untied": "Team {{team}} is not tied to an owner",
+      "missing": "Team {{team}} is not among the teams in Toadie, so no owner follows"
+    },
     "users": {
       "heading": "Uses it, according to Toadie:",
       "none": "Toadie names nobody who uses it.",

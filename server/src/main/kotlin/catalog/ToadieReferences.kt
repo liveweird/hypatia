@@ -62,7 +62,13 @@ data class ToadieReferenceResponse(
     val usedBy: List<ToadieUser>,
     /** How many use it; 0 is nobody, null that nothing is known. */
     val usedByTotal: Int?,
+    /** The teams the entity of a `SAME` reference names (`ToadieReferenceTeams.kt`): the first of them; empty where it has none to say. */
+    val teams: List<ToadieReferenceTeam>,
 )
+
+/** A team that the entity of a reference names, and the owner tied to it; null where none is. [inToadie]: Toadie has that team now. */
+@Serializable
+data class ToadieReferenceTeam(val identifier: String, val title: String?, val owner: OwnerRef?, val inToadie: Boolean)
 
 /** An entity of Toadie that uses another: its names, the teams it belongs to and the relations by which it uses it. */
 @Serializable

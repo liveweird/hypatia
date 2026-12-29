@@ -10,6 +10,7 @@ export type ToadieReference = Schemas["ToadieReferenceResponse"];
 export type ToadieReferenceKind = Schemas["ToadieReferenceKind"];
 export type ToadieReferenceRequest = Schemas["ToadieReferenceRequest"];
 export type ToadieUser = Schemas["ToadieUser"];
+export type ToadieReferenceTeam = Schemas["ToadieReferenceTeam"];
 export type ToadieRelationList = Schemas["ToadieRelationList"];
 
 export type ToadieMatch = Schemas["ToadieMatch"];

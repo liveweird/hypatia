@@ -683,7 +683,8 @@ export interface paths {
          *     it is still there.
          *
          *     A `SAME` reference whose entity is in Toadie also says who uses that entity, according to Toadie (`usedBy` and
-         *     `usedByTotal`), worked out when it is read from the relations that the connection names (`usageRelations`).
+         *     `usedByTotal`), worked out when it is read from the relations that the connection names (`usageRelations`). It also says
+         *     which teams that entity names (`teams`) and the owner tied to each, so that one can see why no owner follows from it.
          */
         get: operations["listAssetToadieReferences"];
         put?: never;
@@ -3073,7 +3074,20 @@ export interface components {
          *           ]
          *         }
          *       ],
-         *       "usedByTotal": 1
+         *       "usedByTotal": 1,
+         *       "teams": [
+         *         {
+         *           "identifier": "payments",
+         *           "title": "Payments squad",
+         *           "owner": {
+         *             "id": 4,
+         *             "key": "payments",
+         *             "name": "Payments squad",
+         *             "contact": null
+         *           },
+         *           "inToadie": true
+         *         }
+         *       ]
          *     }
          */
         ToadieReferenceResponse: {
@@ -3111,6 +3125,8 @@ export interface components {
              * @example 1
              */
             usedByTotal: number | null;
+            /** @description The teams that the entity of a `SAME` reference names, by title (by identifier where there is none); the first 10. Empty for a `USED_BY` reference, for a `toadieState` other than `CURRENT` (also where Toadie is not read), for an entity that names no team, and for a reference that no reading has given its entity yet, though it may already read as `CURRENT` by its names. */
+            teams: components["schemas"]["ToadieReferenceTeam"][];
         };
         /** @description An entity of Toadie that uses another. */
         ToadieUser: {
@@ -3127,6 +3143,22 @@ export interface components {
             identifier: string;
             /** @description The title of the `_team` entity of that identifier that is in Toadie, or null where there is none. */
             title: string | null;
+        };
+        /** @description A team that the entity of a reference names. */
+        ToadieReferenceTeam: {
+            identifier: string;
+            /**
+             * @description The title of the `_team` entity of that identifier that is in Toadie; null where that has none, or there is no such
+             *     entity.
+             */
+            title: string | null;
+            /** @description The owner tied to that `_team` entity; null where none is, also where Toadie has no entity of that team. */
+            owner: components["schemas"]["OwnerRef"] | null;
+            /**
+             * @description Whether Toadie has a `_team` entity of exactly that identifier now. `false` where it never had one or no longer has it:
+             *     no owner can then be tied to that team.
+             */
+            inToadie: boolean;
         };
         ToadieReferenceList: {
             items: components["schemas"]["ToadieReferenceResponse"][];

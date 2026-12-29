@@ -396,6 +396,12 @@
       "relationName": "Każda nazwa to jedno słowo, bez spacji i niewidocznych znaków, o długości najwyżej {{length}} znaków.",
       "relationsTooMany": "Wybierz najwyżej {{max}} relacji."
     },
+    "owner": {
+      "different": "Powiązane encje wskazują różne zespoły, więc właściciel nie jest przyjmowany",
+      "several": "Wskazuje kilka zespołów, więc właściciel nie jest przyjmowany",
+      "untied": "Zespół {{team}} nie jest powiązany z właścicielem",
+      "missing": "Zespołu {{team}} nie ma wśród zespołów w Toadie, więc właściciel nie jest przyjmowany"
+    },
     "users": {
       "heading": "Używają tego, według Toadie:",
       "none": "Toadie nie wskazuje nikogo, kto tego używa.",

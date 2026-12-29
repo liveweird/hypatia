@@ -11,16 +11,17 @@
 
 ## Scenario: an entity found by searching is linked to a table, is followed through a rename in Toadie, and the page Toadie opens finds the table under the new identifier only
 
-1. A resource with a title is added to Toadie. Once Hypatia has read it, the administrator opens a table.
+1. A team of the journey's own and a resource with a title that names it are added to Toadie. Once Hypatia has read them, the
+   administrator opens a table.
    - *Expected*: the Toadie card says nothing is said yet, and "Toadie as of <time>".
 2. They press **Add a reference**, type the title into **Find in Toadie** and pick the entity.
    - *Expected*: blueprint and identifier are filled in.
 3. They press **Save**.
    - *Expected*: `201`; the link reads as the title, with "resource / <identifier>" below, and leads to
-     `<address>/entities/resource/<identifier>`.
-4. The entity gets another identifier and title in Toadie. The administrator presses **Read now** (again, if Hypatia says it is too soon).
-   - *Expected*: the card on screen shows the new title, identifier and address, without the page being loaded again; the History keeps
-     the old identifier.
+     `<address>/entities/resource/<identifier>`; the card says the team, by its title, is not tied to an owner, with a link to Owners.
+4. The entity gets another identifier and title in Toadie, and a second team. The administrator presses **Read now** (again, if Hypatia says it is too soon).
+   - *Expected*: the card on screen shows the new title, identifier and address, without the page being loaded again; it says the
+     entity names several teams, so no owner follows, with no link to Owners; the History keeps the old identifier.
 5. They open `/toadie/resource/<new identifier>`, then `/toadie/resource/<old identifier>`.
    - *Expected*: the first is headed by the new title and lists the table under "Same as"; the second says nothing is linked and "Not
      found in Toadie".

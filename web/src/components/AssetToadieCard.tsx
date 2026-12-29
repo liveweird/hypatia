@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Alert, Anchor, Button, Group, Menu, Paper, Stack, Text, Title } from "@mantine/core";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -6,6 +6,7 @@ import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
 import type { Asset } from "../api/assets";
+import { isAdmin } from "../api/session";
 import {
   TOADIE_REFERENCE_KINDS,
   deleteToadieReference,
@@ -16,9 +17,10 @@ import {
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
 import { useToadieAddress } from "../hooks/useToadieAddress";
 import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
-import { toadieKeys, toadieLabel, toadieTitle } from "../utils/toadieEntity";
+import { toadieKeys, toadieLabel, toadieTeamText, toadieTitle } from "../utils/toadieEntity";
 import { TOADIE_PHRASES } from "../utils/toadieKinds";
 import { toadieEntityUrl } from "../utils/toadieLinks";
+import { whyNoOwner, type NoOwnerReason } from "../utils/toadieOwnerNotes";
 import ConfirmDeleteModal from "./ConfirmDeleteModal";
 import LoadingBlock from "./LoadingBlock";
 import MarkedName from "./MarkedName";
@@ -31,11 +33,14 @@ import ToadieUsers from "./ToadieUsers";
 const GROUP_LABELS: Record<ToadieReferenceKind, ParseKeys> = { SAME: "assets.toadie.group.SAME", USED_BY: "assets.toadie.group.USED_BY" };
 const WRAP = { overflowWrap: "anywhere" } as const;
 
+/** A reason that is said in the row of one reference. */
+type RowReason = Exclude<NoOwnerReason, { why: "different" }>;
+
 /**
  * What is said about an asset and the entities of Toadie: "same as" and "used by", its own and what is said above it (each with the
  * asset it is said on), every one a link that opens the entity in Toadie in a new tab, unless the entity is no longer there.
  * Where the server reads Toadie each shows the title of its entity and what is wrong with it, and a "same as" who uses that
- * entity. Only drawn where an administrator has set the
+ * entity, and why no owner follows from it where none does. Only drawn where an administrator has set the
  * address of Toadie for links; the references exist whether or not it does. A column has none of its own and shows those above it.
  */
 export default function AssetToadieCard({ asset }: { asset: Asset }) {
@@ -57,6 +62,7 @@ function ToadieCard({ asset, address }: { asset: Asset; address: string }) {
   });
 
   const items = references.data?.items ?? [];
+  const noOwner = whyNoOwner(items);
   const groups = TOADIE_REFERENCE_KINDS.map((kind) => ({ kind, rows: items.filter((reference) => reference.kind === kind) })).filter(
     (group) => group.rows.length > 0,
   );
@@ -99,9 +105,26 @@ function ToadieCard({ asset, address }: { asset: Asset; address: string }) {
               <Text size="sm" fw={600}>
                 {t(GROUP_LABELS[kind])}
               </Text>
-              {rows.map((reference) => (
-                <ReferenceRow key={reference.id} reference={reference} address={address} onDelete={() => remove.requestDelete(reference)} />
-              ))}
+              {rows.map((reference) => {
+                const reason = noOwner.get(reference.id);
+                // Words about several references stand after their rows, not in one of them.
+                const ofAll = reason?.why === "different";
+                return (
+                  <Fragment key={reference.id}>
+                    <ReferenceRow
+                      reference={reference}
+                      address={address}
+                      noOwner={ofAll ? undefined : reason}
+                      onDelete={() => remove.requestDelete(reference)}
+                    />
+                    {ofAll && (
+                      <Text size="sm" c="dimmed" mt="xs" style={WRAP}>
+                        {t("assets.toadie.owner.different")}
+                      </Text>
+                    )}
+                  </Fragment>
+                );
+              })}
             </Stack>
           ))
         )}
@@ -132,7 +155,17 @@ function ToadieCard({ asset, address }: { asset: Asset; address: string }) {
   );
 }
 
-function ReferenceRow({ reference, address, onDelete }: { reference: ToadieReference; address: string; onDelete: () => void }) {
+function ReferenceRow({
+  reference,
+  address,
+  noOwner,
+  onDelete,
+}: {
+  reference: ToadieReference;
+  address: string;
+  noOwner: RowReason | undefined;
+  onDelete: () => void;
+}) {
   const { t } = useTranslation();
   const label = toadieLabel(reference);
   const keys = toadieKeys(reference);
@@ -168,6 +201,7 @@ function ReferenceRow({ reference, address, onDelete }: { reference: ToadieRefer
           </Text>
         )}
         <ToadieStateNote state={reference.toadieState} goneSince={reference.goneSince} />
+        {noOwner && <NoOwnerNote reason={noOwner} />}
         {reference.inherited && (
           <Text size="sm" c="dimmed" style={WRAP}>
             {t("assets.toadie.saidOn")}{" "}
@@ -197,5 +231,26 @@ function ReferenceRow({ reference, address, onDelete }: { reference: ToadieRefer
         </RowActionsMenu>
       )}
     </Group>
+  );
+}
+
+/** Why no owner follows from the entity of a row; an administrator can tie a team on Owners. */
+function NoOwnerNote({ reason }: { reason: RowReason }) {
+  const { t } = useTranslation();
+  return (
+    <Stack gap={2}>
+      <Text size="sm" c="dimmed" style={WRAP}>
+        {reason.why === "several"
+          ? t("assets.toadie.owner.several")
+          : t(reason.why === "untied" ? "assets.toadie.owner.untied" : "assets.toadie.owner.missing", {
+              team: toadieTeamText(reason.team),
+            })}
+      </Text>
+      {reason.why === "untied" && isAdmin() && (
+        <Anchor component={RouterLink} to="/owners" size="sm" style={{ alignSelf: "flex-start" }}>
+          {t("appShell.nav.owners")}
+        </Anchor>
+      )}
+    </Stack>
   );
 }

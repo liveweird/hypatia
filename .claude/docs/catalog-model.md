@@ -756,6 +756,12 @@ entity ("A reference follows its entity" below); the row and the history keep th
     and `CONTAINS` over columns 360 ms (61,000 found). What grows is mostly the answer (a query of all 570,000 columns takes 1.6 s without
     any condition). A key whose reach hides databases pays for judging each reference: 510 ms for that `CONTAINS` with half of 30 seen.
 - **Code:** `catalog/ToadieReferences.kt` (the contract's shapes and validation), `ToadieReferenceService.kt`, `ToadieReferenceRoutes.kt`, `ToadieReferenceCopy.kt`, `ToadieUsage.kt`; `toadie/ToadieRoutes.kt` and `ToadieSearch.kt` for `/api/v1/toadie`.
+- **Why no owner follows** (`catalog/ToadieReferenceTeams.kt`). A `SAME` reference says which teams its entity names (`teams`, at most
+  10, by title, else identifier), each with the owner tied to the `_team` entity of exactly that identifier that is still there (the
+  lowest id of two), or none, and whether there is such an entity at all (`inToadie`; no owner can be tied to a team without one). By
+  the reference's id alone: one that no reading has given its entity yet names none, and nothing is said where the entity is gone or
+  Toadie is not read. The card judges each asset that says references by all of them together: several teams between them, or one team
+  that is not in Toadie or is tied to no owner, and it says so; one team with an owner adds nothing.
 - **In effect, and finding by them.** What the card shows is what a reference to Toadie is **in effect** for an asset: its own and those of its
   table, schema and database (they add up; nothing below counts, and a column has none of its own). The list and the graph filter by it with
   `toadieReference` (`ANY`, `SAME`, `USED_BY`, or `NONE`: nothing in effect, own or above; in the SPA the "Linked to Toadie" select of the filter panel, drawn where Toadie has an address and wherever the filter is in force, `.claude/docs/web/filters-in-the-address.md`), and the query language reads it as the two lists

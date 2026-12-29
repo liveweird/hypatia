@@ -6,7 +6,10 @@ import { asset, column, ref, toadieReference, toadieSettings } from "../test/ass
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
 
 const ADDRESS = "https://toadie.example.test";
 
@@ -343,5 +346,127 @@ describe("The Toadie card", () => {
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     expect(await within(dialog).findByText("The asset or the reference no longer exists.")).toBeInTheDocument();
+  });
+});
+
+const tied = { id: 4, key: "payments", name: "Payments", contact: null };
+const team = (identifier: string, { title = null as string | null, owner = null as typeof tied | null, inToadie = true } = {}) => ({
+  identifier,
+  title,
+  owner,
+  inToadie,
+});
+const SEVERAL = "Names several teams, so no owner follows";
+const DIFFERENT = "The linked entities name different teams, so no owner follows";
+
+/** Whether [first] stands before [second] on the card. */
+const before = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+/** The card of a table with these references, once their rows are drawn. */
+async function drawn(references: ReturnType<typeof toadieReference>[], role: "ADMIN" | "USER" = "USER") {
+  localStorage.setItem("hypatia.auth.roles", JSON.stringify([role]));
+  setup({ references });
+  renderWithProviders(<AssetToadieCard asset={asset()} />);
+  await screen.findByText("Same as", { exact: true });
+}
+
+const current = (id: number, teams: ReturnType<typeof team>[], overrides: Parameters<typeof toadieReference>[0] = {}) =>
+  toadieReference({ id, identifier: `entity-${id}`, toadieState: "CURRENT", teams, ...overrides });
+
+describe("Why no owner follows", () => {
+  test("is not said where one team is named and an owner is tied to it, also by two references", async () => {
+    await drawn([current(1, [team("payments", { owner: tied })]), current(2, [team("payments", { owner: tied })])], "ADMIN");
+    expect(screen.queryByText(/no owner follows|is not tied/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Owners" })).not.toBeInTheDocument();
+  });
+
+  test("is that several teams are named, with no link to Owners, where tying would change nothing", async () => {
+    await drawn([current(1, [team("payments", { owner: tied }), team("retail")])], "ADMIN");
+    expect(screen.getByText(SEVERAL)).toBeInTheDocument();
+    expect(screen.queryByText(/is not tied/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Owners" })).not.toBeInTheDocument();
+  });
+
+  test("is that the linked entities differ where two references of one asset name one each, said once after their rows", async () => {
+    const schema = ref({ id: 2, kind: "SCHEMA", name: "public", path: "billing.public", schemaId: null, tableId: null });
+    await drawn(
+      [
+        current(1, [team("payments", { owner: tied })]),
+        current(2, [team("retail")]),
+        current(3, [team("payments", { owner: tied })], { inherited: true, asset: schema }),
+      ],
+      "ADMIN",
+    );
+    const note = screen.getByText(DIFFERENT);
+    // Beside the rows, under the name of their group: it is about no one of them.
+    expect(note.parentElement).toBe(screen.getByText("Same as", { exact: true }).parentElement);
+    expect(before(screen.getByRole("link", { name: /dataset \/ entity-2 / }), note)).toBe(true);
+    expect(before(note, screen.getByRole("link", { name: /dataset \/ entity-3 / }))).toBe(true);
+    expect(screen.queryByText(SEVERAL)).not.toBeInTheDocument();
+    expect(screen.queryByText(/is not tied/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Owners" })).not.toBeInTheDocument();
+  });
+
+  test("says that the entities differ after the asset's last row, also when that one is gone and names none", async () => {
+    await drawn([
+      current(1, [team("payments")]),
+      current(2, [team("retail")]),
+      toadieReference({ id: 3, identifier: "entity-3", toadieState: "GONE" }),
+      current(4, [], { kind: "USED_BY" }),
+    ]);
+    const note = screen.getByText(DIFFERENT);
+    expect(before(screen.getByText("dataset / entity-3"), note)).toBe(true);
+    expect(before(note, screen.getByText("Used by", { exact: true }))).toBe(true);
+  });
+
+  test("says that a team Toadie does not have is not among its teams, with no link to Owners, which could not tie it", async () => {
+    await drawn([current(1, [team("payments", { inToadie: false })])], "ADMIN");
+    expect(screen.getByText("Team payments is not among the teams in Toadie, so no owner follows")).toBeInTheDocument();
+    expect(screen.queryByText(/is not tied/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Owners" })).not.toBeInTheDocument();
+  });
+
+  test("is said of the one entity that names several teams, under its row, also where another names another", async () => {
+    await drawn([current(1, [team("payments"), team("retail")]), current(2, [team("platform")])]);
+    const note = screen.getByText(SEVERAL);
+    expect(before(note, screen.getByRole("link", { name: /dataset \/ entity-2 / }))).toBe(true);
+    expect(screen.queryByText(DIFFERENT)).not.toBeInTheDocument();
+    expect(screen.queryByText(/is not tied/)).not.toBeInTheDocument();
+  });
+
+  test("judges each asset by itself: the table's team and another of its schema are not several", async () => {
+    const schema = ref({ id: 2, kind: "SCHEMA", name: "public", path: "billing.public", schemaId: null, tableId: null });
+    await drawn([
+      current(1, [team("payments", { owner: tied })]),
+      current(2, [team("retail")], { inherited: true, asset: schema }),
+    ]);
+    expect(screen.getByText("Team retail is not tied to an owner")).toBeInTheDocument();
+    expect(screen.queryByText(SEVERAL)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/is not tied/)).toHaveLength(1);
+  });
+
+  test("names a team tied to no owner by its title, with a link to Owners for an administrator", async () => {
+    await drawn([current(1, [team("payments", { title: "Payments squad" })])], "ADMIN");
+    expect(screen.getByText("Team Payments squad is not tied to an owner")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Owners" })).toHaveAttribute("href", "/owners");
+  });
+
+  test("gives anybody else no link to Owners", async () => {
+    await drawn([current(1, [team("payments")])]);
+    expect(screen.getByText("Team payments is not tied to an owner")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Owners" })).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["Pay\u202Ements\n squad", "Team Payments squad is not tied to an owner"],
+    ["\u200B\u200B", "Team payments is not tied to an owner"],
+  ])("puts the title %j into its sentence as one line of what can be seen", async (title, sentence) => {
+    await drawn([current(1, [team("payments", { title })])]);
+    expect(screen.getByText(sentence)).toBeInTheDocument();
+  });
+
+  test("is not said where no team is named", async () => {
+    await drawn([current(1, [])], "ADMIN");
+    expect(screen.queryByText(/no owner follows|is not tied/)).not.toBeInTheDocument();
   });
 });

@@ -19,6 +19,12 @@ export function toadieTeamName({ identifier, title }: { identifier: string; titl
   return title === null || spoken(title) === "" ? identifier : title;
 }
 
+/** A team as a sentence holds it: one line of what can be seen of its title, else its identifier. */
+export function toadieTeamText({ identifier, title }: { identifier: string; title: string | null }): string {
+  const text = title === null ? "" : spoken(title);
+  return text === "" ? identifier : text;
+}
+
 /** The two values that address an entity, as they read together. */
 export function toadieKeys({ blueprint, identifier }: Pick<NamedEntity, "blueprint" | "identifier">): string {
   return `${blueprint} / ${identifier}`;

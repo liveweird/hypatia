@@ -181,6 +181,7 @@ export function toadieReference(overrides: Partial<ToadieReference> = {}): Toadi
     goneSince: null,
     usedBy: [],
     usedByTotal: null,
+    teams: [],
     ...overrides,
   };
 }

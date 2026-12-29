@@ -56,9 +56,13 @@ test("an entity found by searching is linked to a table, is followed through a r
   const renamed = `${identifier}-moved`;
   const title = `Customer store ${identifier}`;
   const newTitle = `Customer vault ${identifier}`;
+  // A team of the journey's own, so that no owner is ever tied to it.
+  const team = `${identifier}-team`;
+  const teamTitle = `E2E squad ${identifier}`;
   const shop = await seedShop(request, "toadie-read");
   try {
-    const entity = await addToadieEntity(request, { blueprint: "resource", identifier, title, team: "payments-squad" });
+    await addToadieEntity(request, { blueprint: "_team", identifier: team, title: teamTitle });
+    const entity = await addToadieEntity(request, { blueprint: "resource", identifier, title, team });
     await awaitInCopy(request, shop.token, identifier);
     const table = await tableOf(request, shop, "customers");
     await login(page);
@@ -86,17 +90,26 @@ test("an entity found by searching is linked to a table, is followed through a r
     await expect(link).toHaveAttribute("href", `${address}/entities/resource/${identifier}`);
     await expect(toadie.getByText(`resource / ${identifier}`, { exact: true })).toBeVisible();
 
+    // No owner follows from it: its team is tied to none, which an administrator can do on Owners.
+    const untied = toadie.getByText(`Team ${teamTitle} is not tied to an owner`, { exact: true });
+    await expect(untied).toBeVisible();
+    await expect(toadie.getByRole("link", { name: "Owners", exact: true })).toHaveAttribute("href", "/owners");
+
     // Renamed in Toadie: after a reading the card that is on screen says the new names, with no reload of the page.
     await page.evaluate(() => {
       (window as unknown as { notReloaded?: boolean }).notReloaded = true;
     });
-    await changeToadieEntity(request, entity, { identifier: renamed, title: newTitle });
+    await changeToadieEntity(request, entity, { identifier: renamed, title: newTitle, team: [team, "retail-tribe"] });
     await readNow(page);
     const moved = toadie.getByRole("link", { name: `Open ${newTitle}, resource / ${renamed} in Toadie (Same as)` });
     await expect(moved).toHaveText(newTitle, { timeout: 30_000 });
     await expect(moved).toHaveAttribute("href", `${address}/entities/resource/${renamed}`);
     await expect(toadie.getByText(`resource / ${renamed}`, { exact: true })).toBeVisible();
     await expect(toadie.getByText(title)).toHaveCount(0);
+    // With a second team no owner follows whatever is tied, so there is nothing to do on Owners.
+    await expect(toadie.getByText("Names several teams, so no owner follows", { exact: true })).toBeVisible();
+    await expect(untied).toHaveCount(0);
+    await expect(toadie.getByRole("link", { name: "Owners", exact: true })).toHaveCount(0);
     expect(await page.evaluate(() => (window as unknown as { notReloaded?: boolean }).notReloaded), "the page was not loaded again").toBe(true);
     // The history keeps the names as they were given.
     await expect(cardOf(page, "History")).toContainText(`Toadie reference added: the same as resource / ${identifier}`);

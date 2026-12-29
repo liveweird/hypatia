@@ -67,7 +67,8 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
                  LEFT JOIN users u ON u.id = x.created_by""",
         ).rows { it.toReference(assetId) }
         ToadieReferenceList(
-            rows.withUsers(usageRelations).sortedWith(compareBy({ it.inherited }, { -it.asset.kind.ordinal }, { it.createdAt }, { it.id })),
+            rows.withUsers(usageRelations).withTeams(readsToadie)
+                .sortedWith(compareBy({ it.inherited }, { -it.asset.kind.ordinal }, { it.createdAt }, { it.id })),
         )
     }
 
@@ -121,7 +122,7 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
                  JOIN databases d ON d.id = a.database_id AND ${soundDatabase("d")}
                  LEFT JOIN assets s ON s.id = a.schema_id LEFT JOIN assets t ON t.id = a.table_id
                  LEFT JOIN users u ON u.id = x.created_by WHERE x.id = """,
-        ).bind(id).rows { it.toReference(null) }.withUsers(usageRelations).singleOrNull()
+        ).bind(id).rows { it.toReference(null) }.withUsers(usageRelations).withTeams(readsToadie).singleOrNull()
     }
 
     /**
@@ -250,6 +251,13 @@ private suspend fun List<ReadReference>.withUsers(usageRelations: List<String>?)
     }
 }
 
+/** The references with the teams their entities name, in one statement for all of them; only where Toadie is read. */
+private suspend fun List<ToadieReferenceResponse>.withTeams(readsToadie: Boolean): List<ToadieReferenceResponse> {
+    if (!readsToadie) return this
+    val teams = toadieTeamsOf(filter { it.kind == ToadieReferenceKind.SAME }.map { it.id })
+    return map { reference -> teams[reference.id]?.let { reference.copy(teams = it) } ?: reference }
+}
+
 /** The reference of a row of [selectReference] with the holder's columns; [askedId] is the asset it was read for, null for none. */
 private fun Row.toReference(askedId: UInt?): ReadReference {
     val holder = toAssetRef()
@@ -268,6 +276,7 @@ private fun Row.toReference(askedId: UInt?): ReadReference {
         goneSince = longOrNull("gone_since"),
         usedBy = emptyList(),
         usedByTotal = null,
+        teams = emptyList(),
     )
     return ReadReference(reference, longOrNull("entity_id")?.toUInt())
 }

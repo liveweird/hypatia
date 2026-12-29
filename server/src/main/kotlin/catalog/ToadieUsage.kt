@@ -26,8 +26,8 @@ private const val USER_OF_RELATION = "u.id = r.from_id AND u.gone_since IS NULL 
 /** The users of one entity: the first [MAX_TOADIE_USERS], and how many there are. */
 internal class ToadieUsers(val first: List<ToadieUser>, val total: Int)
 
-/** The title of the `_team` entity of the team `m` that is still there, spelled exactly; the folded names are the index's. */
-private const val TEAM_TITLE = "SELECT NULLIF(t.title, '') AS title FROM toadie_entities t WHERE t.gone_since IS NULL " +
+/** The `_team` entity of the team `m` that is still there, spelled exactly, the lowest id; the folded names are the index's. */
+internal const val TOADIE_TEAM_ENTITY = "SELECT t.id, NULLIF(t.title, '') AS title FROM toadie_entities t WHERE t.gone_since IS NULL " +
     "AND LOWER(t.blueprint) = '_team' AND LOWER(t.identifier) = LOWER(m.team) " +
     "AND t.blueprint = '_team' AND t.identifier = m.team ORDER BY t.id LIMIT 1"
 
@@ -35,7 +35,7 @@ private const val TEAM_TITLE = "SELECT NULLIF(t.title, '') AS title FROM toadie_
 private const val TEAMS = "SELECT COALESCE(jsonb_agg(jsonb_build_object('identifier', f.identifier, 'title', f.title) " +
     "ORDER BY f.place), '[]'::jsonb)::text FROM (SELECT m.team AS identifier, n.title, " +
     "row_number() OVER (ORDER BY LOWER(COALESCE(n.title, m.team)), m.team) AS place " +
-    "FROM toadie_entity_teams m LEFT JOIN LATERAL ($TEAM_TITLE) n ON TRUE WHERE m.entity_id = p.id " +
+    "FROM toadie_entity_teams m LEFT JOIN LATERAL ($TOADIE_TEAM_ENTITY) n ON TRUE WHERE m.entity_id = p.id " +
     "ORDER BY place LIMIT $MAX_TOADIE_USER_TEAMS) f"
 
 /**

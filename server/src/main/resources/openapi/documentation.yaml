@@ -913,7 +913,8 @@ paths:
         it is still there.
 
         A `SAME` reference whose entity is in Toadie also says who uses that entity, according to Toadie (`usedBy` and
-        `usedByTotal`), worked out when it is read from the relations that the connection names (`usageRelations`).
+        `usedByTotal`), worked out when it is read from the relations that the connection names (`usageRelations`). It also says
+        which teams that entity names (`teams`) and the owner tied to each, so that one can see why no owner follows from it.
       responses:
         '200':
           description: The references
@@ -4182,7 +4183,7 @@ components:
     ToadieReferenceResponse:
       type: object
       required: [id, kind, blueprint, identifier, note, createdAt, createdByName, asset, inherited, title, toadieState, goneSince,
-                 usedBy, usedByTotal]
+                 usedBy, usedByTotal, teams]
       properties:
         id: { type: integer, format: int32 }
         kind: { $ref: '#/components/schemas/ToadieReferenceKind' }
@@ -4229,6 +4230,15 @@ components:
             known: a `USED_BY` reference, a `toadieState` other than `CURRENT` (also where Toadie is not read), or no relation
             chosen as `usageRelations`.
           example: 1
+        teams:
+          type: array
+          maxItems: 10
+          description: >-
+            The teams that the entity of a `SAME` reference names, by title (by identifier where there is none); the first 10.
+            Empty for a `USED_BY` reference, for a `toadieState` other than `CURRENT` (also where Toadie is not read), for an
+            entity that names no team, and for a reference that no reading has given its entity yet, though it may already read
+            as `CURRENT` by its names.
+          items: { $ref: '#/components/schemas/ToadieReferenceTeam' }
       example:
         id: 7
         kind: SAME
@@ -4249,6 +4259,11 @@ components:
             teams: [{ identifier: payments, title: Payments squad }]
             relations: [uses]
         usedByTotal: 1
+        teams:
+          - identifier: payments
+            title: Payments squad
+            owner: { id: 4, key: payments, name: Payments squad, contact: null }
+            inToadie: true
     ToadieUser:
       type: object
       description: An entity of Toadie that uses another.
@@ -4276,6 +4291,27 @@ components:
           type: string
           nullable: true
           description: The title of the `_team` entity of that identifier that is in Toadie, or null where there is none.
+    ToadieReferenceTeam:
+      type: object
+      description: A team that the entity of a reference names.
+      required: [identifier, title, owner, inToadie]
+      properties:
+        identifier: { type: string }
+        title:
+          type: string
+          nullable: true
+          description: |
+            The title of the `_team` entity of that identifier that is in Toadie; null where that has none, or there is no such
+            entity.
+        owner:
+          allOf: [{ $ref: '#/components/schemas/OwnerRef' }]
+          nullable: true
+          description: The owner tied to that `_team` entity; null where none is, also where Toadie has no entity of that team.
+        inToadie:
+          type: boolean
+          description: |
+            Whether Toadie has a `_team` entity of exactly that identifier now. `false` where it never had one or no longer has it:
+            no owner can then be tied to that team.
     ToadieReferenceList:
       type: object
       required: [items]
