@@ -17,6 +17,32 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.32.0",
+    date: "2026-12-29",
+    en: `- **See how many owners wait for a decision.** The menu shows the number beside "Owners to decide", and the overview has a line with a link to them. Both appear only where Hypatia reads Toadie.
+- **A warning before you approve another owner than Toadie's.** When an agent suggests an owner and Toadie names a different one, the suggestion, the approval dialog and the bar for several suggestions say so. You can still approve it. The asset then waits under "Owners to decide".
+- **Change the note of a suggested link to Toadie.** "Edit and approve" now works for these links too. You can rewrite the agent's note or leave it empty.
+- **"Approve anyway" covers only what you saw.** If something else gets in the way of a suggestion while the dialog is open, nothing is approved and Hypatia asks you to look again.
+
+**Good to know**
+- A change to the same table or column by somebody else can also make you look again, even when it has nothing to do with the suggestion.
+
+**Before you update**
+- Take a backup of the database first, as always. This update changes nothing in the database.
+- Reload the Hypatia pages you have open after the update. On a page that was not reloaded, "Approve anyway" is refused.`,
+    pl: `- **Widać, ilu właścicieli czeka na decyzję.** Menu pokazuje liczbę obok „Właściciele do rozstrzygnięcia”, a przegląd ma wiersz z linkiem do nich. Jedno i drugie pojawia się tylko tam, gdzie Hypatia odczytuje Toadie.
+- **Ostrzeżenie, gdy zatwierdzasz innego właściciela niż ten z Toadie.** Gdy agent proponuje właściciela, a Toadie wskazuje innego, mówi o tym propozycja, okno zatwierdzania i pasek dla wielu propozycji. Nadal możesz ją zatwierdzić. Zasób czeka potem na liście „Właściciele do rozstrzygnięcia”.
+- **Zmiana notatki przy proponowanym odniesieniu do Toadie.** „Zmień i zatwierdź” działa teraz także dla tych odniesień. Możesz przepisać notatkę agenta albo zostawić ją pustą.
+- **„Zatwierdź mimo to” obejmuje tylko to, co było widać.** Jeśli przy otwartym oknie pojawi się kolejna przeszkoda, nic nie zostanie zatwierdzone, a Hypatia poprosi, żeby spojrzeć jeszcze raz.
+
+**Warto wiedzieć**
+- Cudza zmiana w tej samej tabeli lub kolumnie też może sprawić, że trzeba będzie spojrzeć jeszcze raz, nawet jeśli nie dotyczy propozycji.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja niczego w niej nie zmienia.
+- Po aktualizacji odśwież otwarte strony Hypatii. Na nieodświeżonej stronie „Zatwierdź mimo to” zostanie odrzucone.`,
+  },
+  {
     version: "0.31.0",
     date: "2026-12-29",
     en: `- **Agents see the links to Toadie.** An agent that reads a database, schema or table now learns which entity of Toadie it is the same as, what uses it, and the note somebody left.
