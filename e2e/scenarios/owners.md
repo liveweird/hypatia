@@ -2,9 +2,11 @@
 
 - **Spec**: [tests/owners.spec.ts](../tests/owners.spec.ts)
 - **Actors**: the seed administrator; one throwaway regular user in the second journey
+- **Needs**: the fifth journey needs the stand-in Toadie (`compose.toadie.yaml`); without it, it is skipped locally and fails
+  under `CI`.
 - **Owns** (exclusive server-side state): throwaway owners (key `e2e-own-…`), the throwaway user, and in the third and fourth
-  journeys one throwaway database each (`e2e-owned-…`, `e2e-ownerfind-…`) with a source schema of its own; removed in `finally`.
-  Owners made by other specs are only read.
+  journeys one throwaway database each (`e2e-owned-…`, `e2e-ownerfind-…`) with a source schema of its own, and in the fifth a
+  team of the stand-in Toadie (identifier `e2e-tie-…`); removed in `finally`. Owners made by other specs are only read.
 
 ## Scenario: an administrator adds an owner, edits it and deletes it
 
@@ -61,7 +63,26 @@
 7. They run the query of step 2 again.
    - *Expected*: "No asset matches this query."
 
+## Scenario: an administrator ties an owner to a team of Toadie, the owner's name follows the team, and it is deleted only once untied
+
+1. The stand-in Toadie has a new team that Hypatia has read, and an owner exists. The administrator opens **Owners**, edits
+   the owner, types the team's identifier in **Team in Toadie**, picks it and presses **Save**.
+   - *Expected*: `204` for the tie, "Owner saved"; the row shows the team's identifier and the owner is now named by the
+     team's title.
+2. The team is renamed in Toadie.
+   - *Expected*: after Hypatia's next reading the owner has the new name.
+3. They try to delete the owner.
+   - *Expected*: `409`; the dialog says "Tied to a team in Toadie; untie it first".
+4. They edit the owner again.
+   - *Expected*: the name cannot be typed in, and the field says that it cannot be changed while the owner is tied to a team.
+5. They clear the team and press **Save**, then delete the owner.
+   - *Expected*: `204` for the untie; the row keeps the name and no longer shows the team. The delete is `204` and the row
+     is gone.
+
 ## Not covered here (and why)
+
+- A name that cannot be taken, a team that is gone, a server that does not read Toadie, the refusals of a tie and a save of
+  which only one of the two requests succeeds: the web tests (`Owners.test.tsx`), and on the server `OwnerTeamTieTest`.
 
 - The count of assets and the refusal to delete are also covered in `OwnerCatalogTest` and `AssetOwnerTest`, which can set
   an owner at once and race its deletion; the journey above is the one a person walks.

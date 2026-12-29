@@ -25,7 +25,10 @@
     "contactHint": "One line: a mailbox or a channel.",
     "description": "Description",
     "saveFailed": "Failed to save the owner",
-    "createFailed": "Failed to add the owner"
+    "createFailed": "Failed to add the owner",
+    "addedNotTied": "The owner was added, but the team was not tied",
+    "savedNotTied": "The owner was saved, but the team was not tied",
+    "savedNotUntied": "The owner was saved, but the tie was not removed"
   },
   "toast": {
     "created": "Owner added",
@@ -37,6 +40,24 @@
     "gone": "This owner no longer exists.",
     "taken": "Another owner already has this key or name, or the list is full.",
     "invalid": "Check the fields and try again.",
-    "inUse": "Assets still have this owner, so it cannot be deleted. Change their owner first."
+    "inUse": "Assets still have this owner, so it cannot be deleted. Change their owner first.",
+    "tied": "Tied to a team in Toadie; untie it first",
+    "teamTakenBy": "“{{name}}” already has this team.",
+    "teamTaken": "Another owner already has this team.",
+    "teamNotReady": "Toadie has not been read yet, or a reading of it is held back, so no team can be tied now.",
+    "toadieOff": "Reading Toadie is switched off, so no team can be tied.",
+    "teamUnknown": "This team is no longer in Toadie. Search for it again.",
+    "teamBusy": "What was just read from Toadie is being saved, so the tie was not changed. Try again shortly."
+  },
+  "team": {
+    "label": "Team in Toadie",
+    "hint": "The owner takes the team's name. The tie is saved with the form.",
+    "placeholder": "Title or identifier of a team",
+    "remove": "Remove the tie to the team",
+    "noMatch": "No matching team in Toadie",
+    "notRead": "Toadie has not been read yet",
+    "more": "More teams match. Type more to narrow the list.",
+    "nameLocked": "The name cannot be changed while the owner is tied to a team in Toadie",
+    "nameNotTaken": "Toadie's name could not be taken: another owner has it, or it is too long"
   }
 }

@@ -3,13 +3,15 @@ import { Alert, Button, Code, Paper, Stack, Table, Text } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconPlus, IconUsersGroup } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { OWNERS_KEY, deleteOwner, listOwners, type Owner } from "../api/owners";
+import { ApiError } from "../api/http";
+import { OWNERS_KEY, OWNER_TIED, deleteOwner, listOwners, type Owner } from "../api/owners";
 import { isAdmin } from "../api/session";
 import ConfirmDeleteModal from "../components/ConfirmDeleteModal";
 import DataTable from "../components/DataTable";
 import EmptyState from "../components/EmptyState";
 import LoadingBlock from "../components/LoadingBlock";
 import OwnerFormModal from "../components/OwnerFormModal";
+import OwnerTeam from "../components/OwnerTeam";
 import PageHeader from "../components/PageHeader";
 import RowEditDelete from "../components/RowEditDelete";
 import { useDeleteConfirm } from "../hooks/useDeleteConfirm";
@@ -32,6 +34,9 @@ export default function Owners() {
   });
 
   if (!admin) return <Navigate to="/" replace />;
+
+  // The column is there once an owner is tied: an installation without Toadie never sees it.
+  const anyTied = data?.some((row) => row.toadieTeam !== null) ?? false;
 
   return (
     <Stack gap="md">
@@ -58,11 +63,12 @@ export default function Owners() {
       )}
 
       {data && data.length > 0 && (
-        <Table.ScrollContainer minWidth={700}>
+        <Table.ScrollContainer minWidth={anyTied ? 900 : 700}>
           <DataTable label={t("owners.title")}>
             <Table.Thead>
               <Table.Tr>
                 <Table.Th>{t("common.field.name")}</Table.Th>
+                {anyTied && <Table.Th>{t("owners.team.label")}</Table.Th>}
                 <Table.Th>{t("owners.column.contact")}</Table.Th>
                 <Table.Th>{t("owners.column.description")}</Table.Th>
                 <Table.Th ta="right">{t("owners.column.assets")}</Table.Th>
@@ -80,6 +86,17 @@ export default function Owners() {
                       <Code>{row.key}</Code>
                     </Stack>
                   </Table.Td>
+                  {anyTied && (
+                    <Table.Td>
+                      {row.toadieTeam ? (
+                        <OwnerTeam team={row.toadieTeam} />
+                      ) : (
+                        <Text size="sm" c="dimmed">
+                          —
+                        </Text>
+                      )}
+                    </Table.Td>
+                  )}
                   <Table.Td>
                     <Text size="sm" c={row.contact ? undefined : "dimmed"} style={{ overflowWrap: "anywhere" }}>
                       {row.contact ?? "—"}
@@ -108,7 +125,7 @@ export default function Owners() {
       )}
 
       {/* Kept mounted and toggled, so closing returns the focus to the button that opened it. */}
-      <OwnerFormModal opened={form.opened} owner={form.target?.owner ?? null} onClose={form.close} />
+      <OwnerFormModal opened={form.opened} opening={form.opening} owner={form.target?.owner ?? null} onClose={form.close} />
 
       <ConfirmDeleteModal
         confirm={deleteConfirm}
@@ -118,7 +135,7 @@ export default function Owners() {
           saveErrorMessage(err, t, {
             forbidden: "owners.error.permission",
             notFound: "owners.error.gone",
-            conflict: "owners.error.inUse",
+            conflict: err instanceof ApiError && err.type === OWNER_TIED ? "owners.error.tied" : "owners.error.inUse",
             failedStatus: "common.error.actionFailedStatus",
             failed: "common.error.actionFailed",
           })

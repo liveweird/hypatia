@@ -1,4 +1,4 @@
-import { annotate, apiLogin, bearer, createOwner, deleteOwner, schemaOf, seedShop, tableOf } from "./catalog";
+import { annotate, apiLogin, bearer, createOwner, deleteOwner, schemaOf, seedShop, tableOf, withOwnApi } from "./catalog";
 import {
   badgeIn,
   cardOf,
@@ -11,12 +11,15 @@ import {
   readyCollapse,
   readyFormDialog,
   test,
+  uniqueText,
   waitForApi,
   writeQuery,
 } from "./helpers";
+import { addToadieEntity, awaitInCopy, changeToadieEntity, needsToadieStub, removeToadieEntities } from "./toadieStub";
 
 // Owns: throwaway owners (key e2e-own-…), in the second journey one throwaway regular user, and in the third and fourth one throwaway
-// database each (e2e-owned-…, e2e-ownerfind-…) with a source schema of its own. Other owners are only read.
+// database each (e2e-owned-…, e2e-ownerfind-…) with a source schema of its own, and in the last one a team of the stand-in Toadie
+// (identifier e2e-tie-…). Other owners are only read.
 
 test("an administrator adds an owner, edits it and deletes it", async ({ page }) => {
   const stamp = Date.now().toString(36);
@@ -295,5 +298,95 @@ test("tables are found by the owner they inherit or by having none, owners are s
   } finally {
     await shop.cleanup();
     for (const owner of ownerIds) await deleteOwner(owner.id);
+  }
+});
+
+test("an administrator ties an owner to a team of Toadie, the owner's name follows the team, and it is deleted only once untied", async ({
+  page,
+  request,
+}) => {
+  // Three waits for Hypatia's next reading of the stand-in, each of up to 30 s.
+  test.setTimeout(150_000);
+  await needsToadieStub(request);
+  const identifier = uniqueText("e2e-tie");
+  const title = `E2E team ${identifier}`;
+  const renamed = `E2E team renamed ${identifier}`;
+  const key = `e2e-own-team-${Date.now().toString(36)}`;
+  const name = `E2E owner to tie ${identifier}`;
+  const token = await apiLogin(request);
+  const owner = await createOwner(request, token, { key, name });
+  const tie = `/api/v1/owners/${owner.id}/toadie-team`;
+  try {
+    const teamId = await addToadieEntity(request, { blueprint: "_team", identifier, title });
+    await awaitInCopy(request, token, identifier, title);
+    await login(page);
+    await page.goto("/owners");
+    const row = page.getByRole("row").filter({ hasText: key });
+
+    // Tied from the owner's form: the owner takes the team's title as its name.
+    await page.getByRole("button", { name: `Edit ${name}`, exact: true }).click();
+    let form = await readyFormDialog(page, "Edit owner");
+    // The search knows titles and identifiers, not the option's whole label.
+    await form.getByRole("combobox", { name: "Team in Toadie", exact: true }).fill(identifier);
+    await page.getByRole("option", { name: `${title} (${identifier})`, exact: true }).click();
+    const [tied] = await Promise.all([
+      waitForApi(page, { method: "PUT", path: tie }),
+      form.getByRole("button", { name: "Save", exact: true }).click(),
+    ]);
+    expect(tied.status()).toBe(204);
+    await expect(page.getByText("Owner saved")).toBeVisible();
+    // The identifier alone, in the team's column: the titles of this journey hold it too.
+    await expect(row.getByText(identifier, { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: `Edit ${title}`, exact: true })).toBeVisible();
+
+    // A rename in Toadie arrives with a later reading.
+    await changeToadieEntity(request, teamId, { title: renamed });
+    await awaitInCopy(request, token, identifier, renamed);
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByRole("button", { name: `Edit ${renamed}`, exact: true })).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
+
+    // Tied, it cannot be deleted.
+    await page.getByRole("button", { name: `Delete ${renamed}`, exact: true }).click();
+    const confirm = page.getByRole("dialog", { name: "Delete this owner?" });
+    const [refused] = await Promise.all([
+      waitForApi(page, { method: "DELETE", path: `/api/v1/owners/${owner.id}` }),
+      confirm.getByRole("button", { name: "Delete", exact: true }).click(),
+    ]);
+    expect(refused.status()).toBe(409);
+    await expect(confirm.getByText("Tied to a team in Toadie; untie it first")).toBeVisible();
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+
+    // The name is locked while the tie stands; clearing the team unties on saving, and the name stays.
+    await page.getByRole("button", { name: `Edit ${renamed}`, exact: true }).click();
+    form = await readyFormDialog(page, "Edit owner");
+    const nameField = form.getByRole("textbox", { name: "Name", exact: true });
+    await expect(nameField).toHaveValue(renamed);
+    await expect(nameField).not.toBeEditable();
+    await expect(nameField).toHaveAccessibleDescription("The name cannot be changed while the owner is tied to a team in Toadie");
+    await form.getByRole("button", { name: "Remove the tie to the team" }).click();
+    const [untied] = await Promise.all([
+      waitForApi(page, { method: "DELETE", path: tie }),
+      form.getByRole("button", { name: "Save", exact: true }).click(),
+    ]);
+    expect(untied.status()).toBe(204);
+    await expect(row).toContainText(renamed);
+    await expect(row.getByText(identifier, { exact: true })).toHaveCount(0);
+
+    await page.getByRole("button", { name: `Delete ${renamed}`, exact: true }).click();
+    const [deleted] = await Promise.all([
+      waitForApi(page, { method: "DELETE", path: `/api/v1/owners/${owner.id}` }),
+      confirm.getByRole("button", { name: "Delete", exact: true }).click(),
+    ]);
+    expect(deleted.status()).toBe(204);
+    await expect(row).toHaveCount(0);
+  } finally {
+    // A tied owner is not deleted, and a team goes only after its tie: both with a client of its own, also after a timeout.
+    await withOwnApi(async (api, own) => {
+      await api.delete(tie, { headers: bearer(own) });
+      await removeToadieEntities(api, identifier);
+    });
+    await deleteOwner(owner.id);
   }
 });

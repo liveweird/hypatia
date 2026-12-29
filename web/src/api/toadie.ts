@@ -126,7 +126,10 @@ export function listToadieMatches(params: { blueprint: string; identifier: strin
   return jsonRequest(`/api/v1/toadie-references?${buildQuery(params)}`);
 }
 
-/** The entities of the server's copy that hold `q` in their title, identifier or blueprint; the first ones without it. At most 20. */
-export function searchToadieEntities(q: string): Promise<ToadieEntitySearch> {
-  return jsonRequest(`/api/v1/toadie/entities?${buildQuery({ q })}`);
+/**
+ * The entities of the server's copy that hold `q` in their title, identifier or blueprint; the first ones without it. At most 20.
+ * `blueprint` narrows them to that one.
+ */
+export function searchToadieEntities(q: string, blueprint?: string): Promise<ToadieEntitySearch> {
+  return jsonRequest(`/api/v1/toadie/entities?${buildQuery({ q, blueprint })}`);
 }

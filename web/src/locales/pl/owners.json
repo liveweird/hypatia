@@ -27,7 +27,10 @@
     "contactHint": "Jedna linia: skrzynka pocztowa lub kanał.",
     "description": "Opis",
     "saveFailed": "Nie udało się zapisać właściciela",
-    "createFailed": "Nie udało się dodać właściciela"
+    "createFailed": "Nie udało się dodać właściciela",
+    "addedNotTied": "Dodano właściciela, ale nie powiązano go z zespołem",
+    "savedNotTied": "Zapisano właściciela, ale nie powiązano go z zespołem",
+    "savedNotUntied": "Zapisano właściciela, ale nie usunięto powiązania z zespołem"
   },
   "toast": {
     "created": "Dodano właściciela",
@@ -39,6 +42,24 @@
     "gone": "Ten właściciel już nie istnieje.",
     "taken": "Inny właściciel ma już ten klucz lub tę nazwę albo lista jest pełna.",
     "invalid": "Sprawdź pola i spróbuj ponownie.",
-    "inUse": "Zasoby nadal mają tego właściciela, więc nie można go usunąć. Najpierw zmień ich właściciela."
+    "inUse": "Zasoby nadal mają tego właściciela, więc nie można go usunąć. Najpierw zmień ich właściciela.",
+    "tied": "Powiązany z zespołem w Toadie; najpierw usuń powiązanie",
+    "teamTakenBy": "Właściciel „{{name}}” ma już ten zespół.",
+    "teamTaken": "Inny właściciel ma już ten zespół.",
+    "teamNotReady": "Toadie nie zostało jeszcze odczytane albo odczyt jest wstrzymany, więc nie można teraz powiązać zespołu.",
+    "toadieOff": "Odczytywanie Toadie jest wyłączone, więc nie można powiązać zespołu.",
+    "teamUnknown": "Tego zespołu nie ma już w Toadie. Wyszukaj go ponownie.",
+    "teamBusy": "Właśnie zapisują się dane odczytane z Toadie, więc powiązanie się nie zmieniło. Spróbuj ponownie za chwilę."
+  },
+  "team": {
+    "label": "Zespół w Toadie",
+    "hint": "Właściciel przyjmie nazwę zespołu. Powiązanie zapisuje się razem z formularzem.",
+    "placeholder": "Tytuł lub identyfikator zespołu",
+    "remove": "Usuń powiązanie z zespołem",
+    "noMatch": "Brak pasującego zespołu w Toadie",
+    "notRead": "Toadie nie zostało jeszcze odczytane",
+    "more": "Pasuje więcej zespołów. Wpisz więcej, aby zawęzić listę.",
+    "nameLocked": "Nazwy nie można zmienić, dopóki właściciel jest powiązany z zespołem w Toadie",
+    "nameNotTaken": "Nie można przyjąć nazwy z Toadie: ma ją inny właściciel albo jest za długa"
   }
 }
