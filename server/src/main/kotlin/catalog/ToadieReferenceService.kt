@@ -2,6 +2,7 @@ package ch.nokillswit.catalog
 
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.longOrNull
@@ -178,7 +179,7 @@ private class Match(
 
 private fun selectReference(readsToadie: Boolean) =
     "x.id AS reference_id, x.kind AS reference_kind, ${referenceEntityColumns(readsToadie)}, x.note, x.created_at, " +
-        "u.name AS created_by_name"
+        "u.name AS created_by_name, COALESCE(u.service_account, FALSE) AS created_by_agent"
 
 /** A reference as its row has it, without its users yet, and Toadie's id of the entity it means where there is one. */
 private class ReadReference(val reference: ToadieReferenceResponse, val entity: UInt?) {
@@ -222,6 +223,7 @@ private fun Row.toReference(askedId: UInt?): ReadReference {
         note = textOrNull("note"),
         createdAt = long("created_at"),
         createdByName = textOrNull("created_by_name"),
+        byAgent = bool("created_by_agent"),
         asset = holder,
         inherited = askedId != null && holder.id != askedId,
         title = textOrNull("title"),

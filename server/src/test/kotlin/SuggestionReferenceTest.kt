@@ -1,56 +1,34 @@
 package ch.nokillswit
 
 import ch.nokillswit.authz.NotFoundException
-import ch.nokillswit.catalog.AssetResponse
-import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.OutOfReachException
 import ch.nokillswit.catalog.OutOfSightException
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.ToadieReferenceKind
-import ch.nokillswit.catalog.ToadieReferenceList
-import ch.nokillswit.catalog.ToadieReferenceRequest
 import ch.nokillswit.catalog.ToadieState
-import ch.nokillswit.connectors.SchemaSnapshot
-import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
-import ch.nokillswit.infra.paging.PageRequest
-import ch.nokillswit.plugins.ProblemDetail
-import ch.nokillswit.suggestions.OwnSuggestion
-import ch.nokillswit.suggestions.SUGGESTION_DEFAULT_SORT
-import ch.nokillswit.suggestions.SuggestOutcome
 import ch.nokillswit.suggestions.SuggestedDescription
 import ch.nokillswit.suggestions.SuggestedFact
 import ch.nokillswit.suggestions.SuggestedReference
-import ch.nokillswit.suggestions.SuggestedReferenceAddition
 import ch.nokillswit.suggestions.SuggestedReferenceRemoval
 import ch.nokillswit.suggestions.SuggestionAction
 import ch.nokillswit.suggestions.SuggestionApproveRequest
 import ch.nokillswit.suggestions.SuggestionCondition
 import ch.nokillswit.suggestions.SuggestionCounts
 import ch.nokillswit.suggestions.SuggestionDecisionResponse
-import ch.nokillswit.suggestions.SuggestionFilter
 import ch.nokillswit.suggestions.SuggestionKind
-import ch.nokillswit.suggestions.SuggestionPage
-import ch.nokillswit.suggestions.SuggestionRejectRequest
-import ch.nokillswit.suggestions.SuggestionResponse
-import ch.nokillswit.suggestions.SuggestionService
-import ch.nokillswit.suggestions.SuggestionServiceKey
 import ch.nokillswit.suggestions.factName
 import ch.nokillswit.toadie.ToadieEntity
-import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
-import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.plugins.BadRequestException
-import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
 import java.security.MessageDigest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -61,7 +39,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /**
@@ -80,61 +57,8 @@ class SuggestionReferenceTest {
         ScheduledCopyDatabase.emptyCopy()
     }
 
-    /** A shop whose administrator decides, and keys that suggest about it. */
-    private inner class Shop(
-        private val builder: ApplicationTestBuilder,
-        val admin: HttpClient,
-        val adminId: UInt,
-        val database: DatabaseResponse,
-    ) {
-        val service: SuggestionService get() = fixture.app.attributes[SuggestionServiceKey]
-
-        suspend fun asset(path: String): AssetResponse = admin.assetAt(database.id, "${database.name}.public.$path")
-
-        suspend fun key(): McpAgent = with(fixture) { builder.agent(adminId) }
-
-        suspend fun list(query: String = ""): SuggestionPage {
-            val response = admin.get("/api/v1/suggestions?databaseId=${database.id}&pageSize=100$query")
-            assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
-            return response.body()
-        }
-
-        suspend fun only(): SuggestionResponse = list().items.single()
-
-        suspend fun of(key: McpAgent): SuggestionResponse = list("&clientId=${key.clientId}").items.single()
-
-        suspend fun McpAgent.suggest(vararg facts: SuggestedFact, reach: Reach = Reach.EVERYTHING): SuggestOutcome =
-            service.suggest(clientId, serviceUserId, facts.toList(), reach)
-
-        suspend fun McpAgent.own(): List<OwnSuggestion> =
-            service.listOwn(clientId, SuggestionFilter(), PageRequest(1, 100, SUGGESTION_DEFAULT_SORT), Reach.EVERYTHING).items
-
-        suspend fun reject(id: UInt, reason: String? = null) {
-            val response = admin.postJson("/api/v1/suggestions/reject", SuggestionRejectRequest(listOf(id), reason))
-            assertEquals(1, response.body<SuggestionDecisionResponse>().decided)
-        }
-
-        /** An import that finds the table `orders` and nothing else. */
-        suspend fun keepOnlyOrders() {
-            val orders = TableSnapshot("orders", columns = listOf(columnOf("id", "integer")))
-            admin.importSchemas(database.id, SchemaSnapshot("public", null, listOf(orders)), complete = true)
-        }
-
-        suspend fun references(asset: UInt) = admin.get("/api/v1/assets/$asset/toadie-references").body<ToadieReferenceList>().items
-    }
-
     /** Runs [block] on an application whose Toadie is read, unless [reads] is false. */
-    private fun shop(reads: Boolean = true, block: suspend ToadieOwnerFixture.(Shop) -> Unit) = testApplication {
-        with(fixture) {
-            readingToadie("integration.enabled" to "true")
-            if (!reads) connections().saveForTest(apiKey = null, enabled = false)
-            val (admin, adminId) = administratorAndId()
-            block(Shop(this@testApplication, admin, adminId, admin.shopDatabase()))
-        }
-    }
-
-    private fun adding(asset: UInt, entity: ToadieEntity, kind: ToadieReferenceKind = same, note: String? = null) =
-        SuggestedReferenceAddition(asset, ToadieReferenceRequest(kind, entity.blueprint, entity.identifier, note))
+    private fun shop(reads: Boolean = true, block: suspend ToadieOwnerFixture.(ReferenceShop) -> Unit) = fixture.referenceShop(reads, block)
 
     private fun ToadieEntity.titled(title: String) = copy(title = title)
 
@@ -150,15 +74,6 @@ class SuggestionReferenceTest {
 
     private suspend fun waiting(): List<UInt> = suspendTransaction(ScheduledCopyDatabase.database) {
         SqlText("SELECT id FROM suggestions WHERE status = 'PENDING' ORDER BY id").rows { it.id("id") }
-    }
-
-    private fun hold(problem: String?) =
-        ScheduledCopyDatabase.sql("UPDATE toadie_status SET held_back = ${problem?.let { "'$it'" } ?: "NULL"} WHERE id = 1")
-
-    private suspend fun HttpResponse.assertConflict(why: String) {
-        val text = bodyAsText()
-        assertEquals(HttpStatusCode.Conflict, status, text)
-        assertEquals("urn:hypatia:suggestion-$why", Json.decodeFromString<ProblemDetail>(text).type, text)
     }
 
     // --- What is stored, and what a person reads ------------------------------------------------------------------------------

@@ -13,7 +13,7 @@ describe("what a person may do with a suggestion", () => {
     }
   });
 
-  test("force passes what the contract lets it pass, and never a link to a removed end", () => {
+  test("force passes what the contract lets it pass, and never a link to a removed end or a reference of a removed asset", () => {
     for (const condition of ["CHANGED_SINCE", "REJECTED_BEFORE", "RIVAL", "ASSET_REMOVED"] as const) {
       expect(canForce(suggestion({ condition }))).toBe(true);
     }
@@ -22,6 +22,8 @@ describe("what a person may do with a suggestion", () => {
     }
     expect(canForce(suggestion({ kind: "LINK", action: "ADD", condition: "ASSET_REMOVED" }))).toBe(false);
     expect(canForce(suggestion({ kind: "LINK", action: "ADD", condition: "RIVAL" }))).toBe(true);
+    expect(canForce(suggestion({ kind: "REFERENCE", action: "ADD", condition: "ASSET_REMOVED" }))).toBe(false);
+    expect(canForce(suggestion({ kind: "REFERENCE", action: "REMOVE", condition: "CHANGED_SINCE" }))).toBe(true);
   });
 
   test("a description, an origin note and an origin to set can be edited, a clearing and a classification cannot", () => {

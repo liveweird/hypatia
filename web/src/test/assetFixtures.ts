@@ -176,6 +176,7 @@ export function toadieReference(overrides: Partial<ToadieReference> = {}): Toadi
     note: null,
     createdAt: 1_700_000_000_000,
     createdByName: "Alice Admin",
+    byAgent: false,
     asset: ref({ id: 10, kind: "TABLE", name: "invoices", path: "billing.public.invoices", tableId: null }),
     inherited: false,
     title: null,

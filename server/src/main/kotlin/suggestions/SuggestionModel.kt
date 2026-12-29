@@ -193,7 +193,8 @@ data class EarlierRejection(val reason: String?, val rejectedAt: Long, val rejec
  * [identifier] are what was suggested: as the agent gave them, for a removal as the reference read at that time. [title],
  * [toadieState] and [goneSince] are of now: of the reference to remove what its asset's own list says of it while it is there;
  * otherwise of the entity still in Toadie that the names mean, so never GONE: `CURRENT`, `UNKNOWN` where the copy can be asked and
- * has none, `NOT_READ` where it cannot (Toadie is not read, or a reading is held back).
+ * has none, `NOT_READ` where it cannot (Toadie is not read, or a reading is held back). [ownerEffect] is for people only
+ * (`markOwnerEffects`): what approving a pending `SAME` one would do to the owner that Toadie gives the asset, null when nothing.
  */
 @Serializable
 data class SuggestedReference(
@@ -204,7 +205,15 @@ data class SuggestedReference(
     val title: String?,
     val toadieState: ToadieState,
     val goneSince: Long?,
+    val ownerEffect: ToadieOwnerEffect? = null,
 )
+
+/**
+ * The owner that Toadie gives an asset by its own references ([toadieOwnerNow]) and the one it would give after a suggested change
+ * ([toadieOwnerThen]), null for none. Neither is the asset's hand-set owner, which wins over both (`SuggestionCurrent.owner`).
+ */
+@Serializable
+data class ToadieOwnerEffect(val toadieOwnerNow: OwnerRef?, val toadieOwnerThen: OwnerRef?)
 
 /** The key that made a suggestion; [revoked] keys keep their pending suggestions. */
 @Serializable
@@ -328,12 +337,13 @@ data class SuggestionApproveRequest(val ids: List<UInt>)
 /**
  * Why a suggestion of a decision was left as it was; a person never learns which of the ways it stopped waiting ([NOT_PENDING]).
  * The next six are the [SuggestionCondition] that kept an approval from applying it (`SuggestionCondition.skipReason()` is the ONE
- * mapping, `skipReason()` in `SuggestionApproval.kt`); [LIMIT] is the asset's 50 classifications.
+ * mapping, `skipReason()` in `SuggestionApproval.kt`); [LIMIT] is the asset's 50 classifications, or its 50 references to Toadie.
  *
  * The same words are what approving ONE suggestion refuses with, as a `409` whose problem `type` is [problemType]
  * (`urn:hypatia:suggestion-<name in lower case, with dashes>`) and whose text is [message]: a new reason is therefore added here and
- * nowhere else. The two more `409`s of that route are a stale revision (`REVISION_CHANGED_PROBLEM_TYPE`) and a changed link that is
- * there already (`LINK_ALREADY_SO_PROBLEM_TYPE`).
+ * nowhere else. For a reference to Toadie [ASSET_REMOVED] and [LIMIT] have words of its own (`approveOneReference`). The two more
+ * `409`s of that route are a stale revision (`REVISION_CHANGED_PROBLEM_TYPE`) and a changed link that is there already
+ * (`LINK_ALREADY_SO_PROBLEM_TYPE`).
  */
 enum class SuggestionSkipReason(val message: String) {
     NOT_PENDING("This suggestion is not pending any more"),
@@ -384,9 +394,9 @@ data class SuggestionSkip(val id: UInt, val why: SuggestionSkipReason)
 /**
  * What a decision did: how many suggestions it [decided], how many assets it [changed] (always 0 for a rejection) and the ids it
  * [skipped], each once, in the order they were sent. An asset counts once as changed when it got a history line from the decision:
- * its metadata changed (one line, one revision), or it is an end of a link that was added, removed or changed (one line per link,
- * both ends,
- * no revision). A partial outcome is a `200`.
+ * its metadata changed (one line, one revision), it is an end of a link that was added, removed or changed (one line per link, both
+ * ends, no revision), or a reference to Toadie of its own was added or removed (one line each, no revision). A partial outcome is a
+ * `200`.
  */
 @Serializable
 data class SuggestionDecisionResponse(val decided: Int, val changed: Int, val skipped: List<SuggestionSkip>)
@@ -397,10 +407,10 @@ data class SuggestionDecisionResponse(val decided: Int, val changed: Int, val sk
  * one that exists and is not deleted), [transformation] for a link to add or to change that is DERIVED_FROM, and
  * one that does not fit the suggestion's kind is a `400`. A [text] that is blank is a `400` too: clearing a field is the agent's to
  * suggest, a person rejects that. A value equal to the agent's is no edit. [force] approves over `CHANGED_SINCE`, `REJECTED_BEFORE`,
- * `RIVAL` and, for what is not a link, `ASSET_REMOVED`, and needs the asset's [revision] as the person saw it; a [revision] that is
- * sent is checked with or without it, except for a link, which does not change the asset's revision. An edit does not lift
- * `REJECTED_BEFORE`: what was rejected is the agent's content, and approving over that is what [force] says. [linkSeen] belongs to
- * a forced correction or removal of a link, which needs it, and to nothing else.
+ * `RIVAL` and, for what is neither a link nor a reference to Toadie, `ASSET_REMOVED`, and needs the asset's [revision] as the person
+ * saw it; a [revision] that is sent is checked with or without it, also for a link or a reference, which do not change it. An edit
+ * does not lift `REJECTED_BEFORE`: what was rejected is the agent's content, and approving over that is what [force] says. [linkSeen]
+ * belongs to a forced correction or removal of a link, which needs it, and to nothing else.
  */
 @Serializable
 data class SuggestionApproveOneRequest(
@@ -421,10 +431,11 @@ data class SuggestionApproveOneRequest(
 data class SuggestionLinkSeen(val text: String?, val transformation: LinkTransformation?)
 
 /**
- * What approving one suggestion did, for its audit events: whether anything [changed] (the asset's metadata, or a link), whether the
+ * What approving one suggestion did, for its audit events: whether anything [changed] (metadata, a link, a reference), whether the
  * value was [edited] by the person, and whether [forced] carried it over a condition that would have refused it. A link that was
  * added, removed or changed is named ([linkCreated], [linkRemoved], [linkUpdated]) for the audit event `LinkRoutes` emits for it
- * too; [metadataChanged] is the other sort of change. [clientId] is the key that made the suggestion.
+ * too, and so is a reference to Toadie ([referenceCreated], [referenceRemoved]) for that of `ToadieReferenceRoutes`; [metadataChanged]
+ * is the other sort of change. [clientId] is the key that made the suggestion.
  */
 data class SingleApproval(
     val assetId: UInt,
@@ -436,11 +447,14 @@ data class SingleApproval(
     val linkCreated: UInt? = null,
     val linkRemoved: UInt? = null,
     val linkUpdated: UInt? = null,
+    val referenceCreated: UInt? = null,
+    val referenceRemoved: UInt? = null,
 )
 
 /**
  * What an approval did besides its answer, for the audit events of its caller: how many assets had their metadata changed, and the
- * links it added, removed and changed (each by its id; the answer's `changed` counts the ends of those links too), and the keys
+ * links it added, removed and changed (each by its id; the answer's `changed` counts the ends of those links too), the references
+ * to Toadie it added and removed (likewise), and the keys
  * whose suggestions it decided ([clientIds], each once, in order).
  */
 data class Approval(
@@ -449,6 +463,8 @@ data class Approval(
     val linksCreated: List<UInt>,
     val linksRemoved: List<UInt>,
     val linksUpdated: List<UInt>,
+    val referencesCreated: List<UInt>,
+    val referencesRemoved: List<UInt>,
     val clientIds: List<UInt>,
 )
 

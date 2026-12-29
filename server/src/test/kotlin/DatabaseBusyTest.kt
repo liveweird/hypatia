@@ -23,8 +23,11 @@ import ch.nokillswit.integration.IntegrationScope
 import ch.nokillswit.integration.KeyAccess
 import ch.nokillswit.plugins.ProblemDetail
 import ch.nokillswit.suggestions.SuggestedDescription
+import ch.nokillswit.suggestions.SuggestedReferenceAddition
+import ch.nokillswit.suggestions.SuggestedReferenceRemoval
 import ch.nokillswit.suggestions.SuggestionApproveOneRequest
 import ch.nokillswit.suggestions.SuggestionApproveRequest
+import ch.nokillswit.suggestions.SuggestionDecisionResponse
 import ch.nokillswit.suggestions.SuggestionRejectRequest
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -187,6 +190,47 @@ class DatabaseBusyTest {
                     holder.release()
                 }
                 assertEquals(before, snapshot(f.database))
+            }
+        }
+
+    @Test
+    fun `an approval of a reference gives up on a publish that writes references, decides nothing and stands in its way with nothing`() =
+        testApplication {
+            val admin = setUp()
+            withSuggestingKey { key ->
+                val f = admin.fixture(key)
+                val request = ToadieReferenceRequest(ToadieReferenceKind.SAME, "service", "shop")
+                key.suggest(SuggestedReferenceRemoval(f.reference), SuggestedReferenceAddition(f.asset("customers").id, request))
+                val ids = key.ids().filterNot { it == f.rejected }
+                val removal = ids.takeLast(2)
+                val before = snapshot(f.database)
+                val publish = holdLocks("LOCK TABLE asset_toadie_references IN SHARE ROW EXCLUSIVE MODE")
+                try {
+                    coroutineScope {
+                        val answers = listOf(
+                            async(Dispatchers.IO) { admin.postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(ids)) },
+                            async(Dispatchers.IO) {
+                                admin.postJson("/api/v1/suggestions/${removal.first()}/approve", SuggestionApproveOneRequest())
+                            },
+                        )
+                        awaitBlockedBy(publish.pid)
+                        publish.connection.createStatement().use {
+                            it.execute("SELECT id FROM asset_toadie_references WHERE id = ${f.reference} FOR UPDATE NOWAIT")
+                        }
+                        for (response in answers.awaitAll()) {
+                            assertEquals(HttpStatusCode.Conflict, response.status, response.bodyAsText())
+                            val problem = response.body<ProblemDetail>()
+                            assertEquals("urn:hypatia:database-busy", problem.type)
+                            assertEquals(emptyList(), problem.databases.orEmpty())
+                        }
+                    }
+                } finally {
+                    publish.release()
+                }
+                assertEquals(before, snapshot(f.database))
+
+                val approved = admin.postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(ids))
+                assertEquals(ids.size, approved.body<SuggestionDecisionResponse>().decided, approved.bodyAsText())
             }
         }
 

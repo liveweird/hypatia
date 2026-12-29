@@ -205,9 +205,9 @@ private fun correctable(link: String): String =
  * THE definition of a pending suggestion's [SuggestionCondition], as a SQL expression over the joins of [SUGGESTION_JOINS]: the
  * first that holds wins. The list filters and shows with it, and a decision judges with the same text, so a suggestion shown as
  * ready is the one a decision finds ready. A decision evaluates it in its own transaction in a SEPARATE statement AFTER it took its
- * locks (databases, suggestion rows, asset rows, classifications, owners), which is what makes the answer hold for the write; the rival
- * check, and the one of a rejection (another row's, which a decision does not lock), read other rows nobody locked, so they are
- * advisory. It says nothing about the suggestion's own status.
+ * locks (`judge` in `SuggestionApproval.kt` lists them), which is what makes the answer hold for the write; the rival check, and the
+ * one of a rejection (another row's, which a decision does not lock), read other rows nobody locked, so they are advisory. It says
+ * nothing about the suggestion's own status.
  */
 internal val SUGGESTION_CONDITION = """CASE
     WHEN a.state <> 'ACTIVE' OR NOT ${inSoundDatabase("a")}
@@ -245,8 +245,8 @@ private fun orderBy(sort: List<SortField>): String = sort.joinToString(", ") { f
 /** One page of the suggestions matching [filter], and how many match. */
 internal suspend fun suggestionPage(filter: SuggestionFilter, paging: PageRequest): Pair<List<SuggestionResponse>, Long> {
     val (rows, total) = listedPage(filter, paging, Reach.EVERYTHING)
-    // Asked here and not of every listed row: it is told to people only.
-    return markNarrowedKeys(rows.map { it.response }) to total
+    // Both are asked here and not of every listed row: they are told to people only.
+    return markOwnerEffects(markNarrowedKeys(rows.map { it.response })) to total
 }
 
 /**
@@ -386,8 +386,8 @@ private fun Row.toResponse(
 )
 
 /**
- * The owner read under the prefix [prefix] (`so` the owner suggested, `co` the asset's own now), or null where there is none. It is
- * read whether or not the owner was deleted: the condition says that, and a page never fails for it.
+ * The owner read under the prefix [prefix] (`so` the owner suggested, `co` the asset's own now, `o` one that Toadie gives), or
+ * null where there is none. It is read whether or not the owner was deleted: the condition says that, and a page never fails for it.
  */
-private fun Row.ownerRef(prefix: String): OwnerRef? =
+internal fun Row.ownerRef(prefix: String): OwnerRef? =
     idOrNull("${prefix}_id")?.let { OwnerRef(it, text("${prefix}_key"), text("${prefix}_name"), textOrNull("${prefix}_contact")) }

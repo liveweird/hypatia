@@ -126,12 +126,18 @@ internal suspend fun lockAssetsAndClassifications(
         SqlText("SELECT id FROM classifications WHERE id = ").bindAnyId(classificationIds).sql(" ORDER BY id FOR SHARE")
             .rows { it.id("id") }
     }
-    if (ownerIds.isNotEmpty() || reowned.isNotEmpty()) {
-        // The assets are locked above, so their owners are the ones they keep until this transaction ends.
-        SqlText("SELECT id FROM owners WHERE id = ").bindAnyId(ownerIds)
-            .sql(" OR id IN (SELECT owner_id FROM assets WHERE id = ").bindAnyId(reowned)
-            .sql(") ORDER BY id FOR SHARE").rows { it.id("id") }
-    }
+    shareOwners(ownerIds, reowned)
+}
+
+/**
+ * The owners that [lockAssetsAndClassifications] shares, for a caller that has something to lock between the assets and them: it
+ * holds the rows of the [reowned] assets, so their owners are the ones they keep until its transaction ends.
+ */
+internal suspend fun shareOwners(ownerIds: Collection<UInt>, reowned: Collection<UInt>) {
+    if (ownerIds.isEmpty() && reowned.isEmpty()) return
+    SqlText("SELECT id FROM owners WHERE id = ").bindAnyId(ownerIds)
+        .sql(" OR id IN (SELECT owner_id FROM assets WHERE id = ").bindAnyId(reowned)
+        .sql(") ORDER BY id FOR SHARE").rows { it.id("id") }
 }
 
 private suspend fun lockMetadata(assetIds: Collection<UInt>): Map<UInt, StoredMetadata> {

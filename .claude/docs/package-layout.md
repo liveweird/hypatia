@@ -35,7 +35,8 @@ suggestions/       what agents propose and a person decides: the model, the tabl
                    its decisions (SuggestionDecisions: the lock/mark steps a decision shares, and the closing of a deleted database's rows;
                    SuggestionApproval: what an approval locks, judges and writes; SuggestionApproveOne: approveOne, the single approval
                    with an edit or over a newer value, whose `409`s are the skip reasons of the bulk one; SuggestionLinkWrites: what `suggest()`
-                   does for links; SuggestionLinkApproval: how approved links are written), its reads and the one definition of a suggestion's
+                   does for links; SuggestionLinkApproval: how approved links are written; SuggestionReferenceWrites, SuggestionReferenceReads and
+                   SuggestionReferenceApproval: the same for references to Toadie, with the owner that would follow), its reads and the one definition of a suggestion's
                    condition (SuggestionReads), SuggestionMemory (what a person rejected before: the SQL its readers and writers share),
                    the list, reject and approve routes and the list's filter, and the mail about waiting suggestions (SuggestionMail: the
                    schedule, the texts and `configureSuggestionMail`, its clock; SuggestionMailStore: its SQL, the claim and the counts);

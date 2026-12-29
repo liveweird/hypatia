@@ -8,10 +8,10 @@ export function isReady(suggestion: Suggestion): boolean {
 
 const FORCEABLE: ReadonlyArray<SuggestionCondition> = ["CHANGED_SINCE", "REJECTED_BEFORE", "RIVAL", "ASSET_REMOVED"];
 
-/** Whether a person who has seen what is there can approve it anyway: what the contract lets `force` pass (a link to a removed end it cannot). */
+/** Whether a person who has seen what is there can approve it anyway: what the contract lets `force` pass (not a link to a removed end, nor a reference to Toadie of a removed asset). */
 export function canForce(suggestion: Suggestion): boolean {
   const { condition, kind } = suggestion;
-  return condition !== null && FORCEABLE.includes(condition) && !(condition === "ASSET_REMOVED" && kind === "LINK");
+  return condition !== null && FORCEABLE.includes(condition) && !(condition === "ASSET_REMOVED" && (kind === "LINK" || kind === "REFERENCE"));
 }
 
 /** Whether the person may change the value before approving: a description, an origin note, an origin or an owner to set, or the transformation of a derived link to add or to correct. */

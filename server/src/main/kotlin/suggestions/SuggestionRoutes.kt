@@ -110,6 +110,13 @@ fun Application.configureSuggestionRoutes() {
                 approval.linksCreated.forEach { audit("link.created", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
                 approval.linksRemoved.forEach { audit("link.deleted", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
                 approval.linksUpdated.forEach { audit("link.updated", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
+                // Those of `ToadieReferenceRoutes`.
+                approval.referencesCreated.forEach {
+                    audit("toadie_reference.created", "byUserId" to caller.userId.toLong(), "referenceId" to it.toLong())
+                }
+                approval.referencesRemoved.forEach {
+                    audit("toadie_reference.deleted", "byUserId" to caller.userId.toLong(), "referenceId" to it.toLong())
+                }
                 call.respond(response)
             }
             post<SuggestionsResource.Id.Approve> { route ->
@@ -134,6 +141,12 @@ fun Application.configureSuggestionRoutes() {
                 approval.linkCreated?.let { audit("link.created", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
                 approval.linkRemoved?.let { audit("link.deleted", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
                 approval.linkUpdated?.let { audit("link.updated", "byUserId" to caller.userId.toLong(), "linkId" to it.toLong()) }
+                approval.referenceCreated?.let {
+                    audit("toadie_reference.created", "byUserId" to caller.userId.toLong(), "referenceId" to it.toLong())
+                }
+                approval.referenceRemoved?.let {
+                    audit("toadie_reference.deleted", "byUserId" to caller.userId.toLong(), "referenceId" to it.toLong())
+                }
                 call.respond(HttpStatusCode.NoContent)
             }
             post<SuggestionsResource.Id.Reopen> { route ->

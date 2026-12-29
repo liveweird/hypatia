@@ -36,7 +36,8 @@ import io.ktor.server.plugins.BadRequestException
  * `force` (which needs the asset's revision as the person saw it) still what no `force` passes: `CLASSIFICATION_GONE`, `OWNER_GONE`, the
  * asset's
  * limit of classifications (`LIMIT`), for a link also `ASSET_REMOVED` (an end that is gone cannot be joined or told apart), the same for
- * an asset in a database that was damaged outside the app, and a suggestion that is not pending.
+ * an asset in a database that was damaged outside the app, and a suggestion that is not pending. For a reference to Toadie:
+ * [REFERENCE_FORCEABLE].
  *
  * The order of the answers, every one before the next: `400` for a request wrong on its face (`force` without `revision`, `linkSeen`
  * without `force`, a text that is blank or has a control character), `404` (no such suggestion, one replaced, one that cannot be read
@@ -63,7 +64,7 @@ private val SEEN_ACTIONS = setOf(SuggestionAction.CHANGE, SuggestionAction.REMOV
 /** The fields of an approval that say something: absent means keep. */
 private class Edit(val text: String?, val origin: DataOrigin?, val transformation: LinkTransformation?, val ownerId: UInt?)
 
-private fun SuggestionSkipReason.conflict() = TypedConflictException(message, problemType)
+internal fun SuggestionSkipReason.conflict() = TypedConflictException(message, problemType)
 
 /**
  * What a request says that no row is needed to judge: `400` for `force` without `revision`, for `linkSeen` without `force` or with
@@ -230,11 +231,13 @@ internal suspend fun approveOneSuggestion(
     val edit = requireEdit(row, request, text)
     requireLinkSeen(row, request)
     val applied = row.withEdit(edit)
-    val raw = judge(listOf(row), picked = edit.ownerId)[id] ?: SuggestionCondition.ASSET_REMOVED
+    val judged = judge(listOf(row), picked = edit.ownerId)
+    val raw = judged.conditions[id] ?: SuggestionCondition.ASSET_REMOVED
     // After the locks, the owner's row among them: the one the agent named is judged `OWNER_GONE`, the one the person picked is checked
     // here.
     edit.ownerId?.let { requireKnownOwner(it) }
     if (row.kind == SuggestionKind.LINK) return approveOneLink(row, applied, raw, request, actingUserId, events)
+    if (row.kind == SuggestionKind.REFERENCE) return approveOneReference(row, raw, judged.entities, request, actingUserId, events)
     // The asset of a database that cannot be told (`DamagedRows`) is not found: `force` carries a person over a removed one, not this.
     if (raw == SuggestionCondition.ASSET_REMOVED && inDamagedDatabase(row.assetId)) throw SuggestionSkipReason.ASSET_REMOVED.conflict()
     val current = readCurrent(row.assetId)
@@ -261,7 +264,7 @@ private val LINK_FORCEABLE = setOf(SuggestionCondition.CHANGED_SINCE, Suggestion
 private fun linkAlreadySo() = TypedConflictException("The link is already there; change it directly", LINK_ALREADY_SO_PROBLEM_TYPE)
 
 /** The revision of the asset [id] as it is now; read, not locked: a link takes no revision, so nothing here waits for an edit. */
-private suspend fun revisionOf(id: UInt): Long =
+internal suspend fun revisionOf(id: UInt): Long =
     SqlText("SELECT revision FROM assets WHERE id = ").bind(id).rows { it.long("revision") }.single()
 
 private fun StoredLink.says(note: String?, transformation: LinkTransformation?) =

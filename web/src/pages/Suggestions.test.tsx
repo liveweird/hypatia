@@ -63,6 +63,7 @@ describe("Suggestions page", () => {
       title: null,
       toadieState: "NOT_READ" as const,
       goneSince: null,
+      ownerEffect: null,
     };
     const shared = { kind: "REFERENCE" as const, asset: orders, table: null, text: null };
     setup([

@@ -1368,7 +1368,10 @@ export interface paths {
          *     `suggestedBy`, and no revision changes. A correction of a link (`CHANGE`) is applied as if the approver had edited it:
          *     its note and transformation change and nothing else (its id, `provenance`, `createdByName` and `createdAt` stay, and so
          *     do the decisions about results to check on its columns), with a `LINK_CHANGED` event on both ends that carries
-         *     `suggestedBy`. Suggestions that make the same link (two keys that suggested the same edge, or the
+         *     `suggestedBy`. A suggested reference to Toadie is added as if the approver had added it (`createdByName`; `byAgent` is false),
+         *     or taken away as if they had deleted it: one `REFERENCE_ADDED` or `REFERENCE_REMOVED` event that carries `suggestedBy`, and
+         *     no revision. It means the entity of Toadie its names mean when it is approved. Suggestions that say the same reference are
+         *     approved together, as one change. Suggestions that make the same link (two keys that suggested the same edge, or the
          *     removal or the same correction of one link) make it once, and all of them are approved. An edge that somebody entered between the check and the
          *     write (another approval of it, a link made by hand) is not an error: its rows are approved, nothing is written for it, and it
          *     is not counted in `changed`.
@@ -1385,9 +1388,15 @@ export interface paths {
          *     contradicting suggestions the one that is already so is marked approved and the other, once the first is no longer
          *     pending, is judged on its own; `CHANGED_SINCE` and `REJECTED_BEFORE` are judged before `RIVAL`; two classifications that together would pass the limit of 50
          *     per asset are applied one by one, removals first and then additions in the order of their ids, and the ones that
-         *     do not fit are `LIMIT`. Each id counts once. `changed` counts an asset once when the approval gave it a history line:
-         *     its metadata changed (one event, one revision), or it is an end of a link that was added, removed or changed (one event
-         *     per link and no revision), so a link counts for both of its ends.
+         *     do not fit are `LIMIT`, and so it is with the 50 references to Toadie of an asset. Each id counts once.
+         *     `changed` counts an asset once when the approval gave it a history line:
+         *     its metadata changed (one event, one revision), it is an end of a link that was added, removed or changed (one event
+         *     per link and no revision), so a link counts for both of its ends, or it was given or lost a reference to Toadie of its
+         *     own (one event for each, no revision).
+         *
+         *     Where a suggestion is about a reference to Toadie, a reading of Toadie that is being published is waited for. One that
+         *     takes too long is not: the names then mean what they meant before it. Only when it holds the references themselves for too
+         *     long is the whole call `409` (`urn:hypatia:database-busy`, naming no database), and nothing was decided.
          *
          *     A partial outcome is a `200` that lists what was skipped, never an error. `NOT_PENDING` covers a suggestion that
          *     was decided, taken back, replaced or closed, one whose asset left the catalog with its database, and an id that
@@ -1426,7 +1435,7 @@ export interface paths {
          *     a field is for an agent to suggest and for a person to reject. `origin` is for an origin. A field that does not fit the
          *     suggestion's kind is `400`: a classification takes none, a link takes only a `transformation`, and only a link to add or
          *     to correct (`CHANGE`) of kind `DERIVED_FROM` (the note of a link, also of a corrected one, and a link to remove, take
-         *     none). `ownerId` is for an owner suggestion that sets one (not for one
+         *     none), and a reference to Toadie takes none. `ownerId` is for an owner suggestion that sets one (not for one
          *     that takes the owner away) and names another owner than the agent's: one that does not exist or was deleted is `400`. An
          *     owner suggestion whose owner was deleted meanwhile is `OWNER_GONE` whatever the person picks: it is not approved, they set
          *     the owner by hand. A value equal to the agent's is no edit. The suggestion keeps what the agent suggested and its `edited`
@@ -1440,7 +1449,7 @@ export interface paths {
          *     approved and changes nothing; every other condition is `409`. **With `force`** (which needs `revision`: `400` without it) a
          *     person approves over `CHANGED_SINCE`, `REJECTED_BEFORE` (a person said no to this content before; approving it is the
          *     newest decision), `RIVAL` (the other suggestion stays pending and is then judged on its own, usually
-         *     `CHANGED_SINCE`) and, for what is not a link, `ASSET_REMOVED` (the metadata of a removed asset is kept like any other), so
+         *     `CHANGED_SINCE`) and, for what is neither a link nor a reference to Toadie, `ASSET_REMOVED` (the metadata of a removed asset is kept like any other), so
          *     a person overwrites only what they have seen. **A forced correction or removal of a link** (`CHANGE`, `REMOVE`) also needs
          *     `linkSeen`, the note and the transformation of the link as the person saw them (`current.text` and
          *     `current.transformation` of the suggestion): an edit of a link takes no revision, so `revision` alone would let them
@@ -1449,9 +1458,12 @@ export interface paths {
          *     `force` or for any other suggestion. A removal whose link is gone already is `ALREADY_SO`: there is nothing left that could
          *     be deleted unseen, so it is approved with nothing written and its `linkSeen`, still required with `force`, is compared with
          *     nothing. `force` never carries over `CLASSIFICATION_GONE`, `OWNER_GONE`, the limit of 50
-         *     classifications of an asset, an end of a link that is no longer in its database (`ASSET_REMOVED` for a link), a suggestion
+         *     classifications of an asset or of 50 references to Toadie of its own, an end of a link or the asset of a reference that is
+         *     no longer in its database (`ASSET_REMOVED` for these two), a suggestion
          *     that is not pending, or an asset that is DELETED (`404`); nor a correction whose link was removed (`LINK_GONE`). A link is applied as `approveSuggestions` applies it. A `revision` that
-         *     is sent is checked against the link's source like any other (a link takes no revision itself). A link that is `ALREADY_SO`
+         *     is sent is checked against the link's source like any other (a link takes no revision itself, nor does
+         *     a reference to Toadie, whose asset's is checked). A reference to add that is approved over `CHANGED_SINCE` means the entity its names mean at that
+         *     moment, or none until a reading of Toadie brings one, as when a person types them. A link that is `ALREADY_SO`
          *     is approved with nothing written and without `edited`; one whose transformation the person changed is `409`
          *     (`already-so`) instead, because approving would drop what they asked for: change the link itself. The same holds when
          *     somebody entered the edge of a link to add between the check and the write. A correction that the person changed to what
@@ -1465,7 +1477,7 @@ export interface paths {
          *     `409` for what `force` cannot pass (classification gone, owner gone, limit; for a link also the removed link of a correction,
          *     `link-gone`, and a link that is there already when the person changed its transformation, `already-so`); `409` revision changed
          *     (the asset's `revision`, or the link's `linkSeen`); `409` for the conditions `force`
-         *     passes (for a link: `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL`; `ASSET_REMOVED` it cannot pass). An edit of the
+         *     passes (for a link and for a reference to Toadie: `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL`; `ASSET_REMOVED` it cannot pass). An edit of the
          *     person does not lift `REJECTED_BEFORE`: what was rejected is the agent's content. The problem `type` of a `409` names which, see the response.
          */
         post: operations["approveSuggestion"];
@@ -3057,7 +3069,7 @@ export interface components {
              *     kept) and `toadieOwner` (the key of the one Toadie gave). A `METADATA_CHANGED` that took the hand-set owner away to
              *     follow Toadie (`followToadieOwner`) also has `followedToadie`, the key of the owner Toadie gave. `REMOVED` and
              *     `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED`,
-             *     `LINK_CHANGED` or `LINK_REMOVED` that applied suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
+             *     `LINK_CHANGED`, `LINK_REMOVED`, `REFERENCE_ADDED` or `REFERENCE_REMOVED` that applied suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
              *     once, in the order of their suggestions, joined with a comma and a space; a key's name may itself contain
              *     commas, so it is not a list to split); the event's user is the person who approved them. When that person
              *     changed the value of a suggestion first (`approveSuggestion`; for a link its transformation), the event also has
@@ -3211,6 +3223,8 @@ export interface components {
             /** Format: int64 */
             createdAt: number;
             createdByName: string | null;
+            /** @description An agent added it at once, over the MCP endpoint. False for one that a person added or approved as a suggestion: `createdByName` is that person. */
+            byAgent: boolean;
             /** @description The asset it is said on. */
             asset: components["schemas"]["AssetRef"];
             /** @description True when it is said on an asset above the one that was asked about. Always false in the answer to a create and to a get by id. */
@@ -4105,7 +4119,16 @@ export interface components {
          *       "referenceId": null,
          *       "title": "Orders database",
          *       "toadieState": "CURRENT",
-         *       "goneSince": null
+         *       "goneSince": null,
+         *       "ownerEffect": {
+         *         "toadieOwnerNow": null,
+         *         "toadieOwnerThen": {
+         *           "id": 4,
+         *           "key": "payments",
+         *           "name": "Payments",
+         *           "contact": null
+         *         }
+         *       }
          *     }
          */
         SuggestedReference: {
@@ -4127,6 +4150,23 @@ export interface components {
              * @description For `GONE`, when a reading first did not find the entity, in epoch milliseconds, where the copy still knows.
              */
             goneSince: number | null;
+            /**
+             * @description What approving this suggestion alone would change about the owner that Toadie gives the asset, as things are now. Only
+             *     for a pending suggestion about a `SAME` reference; null when nothing would change, and when the `condition` is
+             *     `ALREADY_SO` or `ASSET_REMOVED`. It is for a person to see before deciding and is not checked when they approve.
+             */
+            ownerEffect: components["schemas"]["ToadieOwnerEffect"] | null;
+        };
+        /**
+         * @description The owner that Toadie gives an asset by the asset's own `SAME` references, before and after a change of them. It counts for
+         *     the asset, and for everything below it that has no nearer owner, only where the asset has none that somebody gave it by
+         *     hand: that one stays.
+         */
+        ToadieOwnerEffect: {
+            /** @description The owner Toadie gives the asset now by the asset's own `SAME` references; null when these give none. One it gives higher up, which the asset inherits, is not told. */
+            toadieOwnerNow: components["schemas"]["OwnerRef"] | null;
+            /** @description The owner Toadie would then give it by the same references; null when these would give none, for example because they name two teams. The asset then has what it inherits. */
+            toadieOwnerThen: components["schemas"]["OwnerRef"] | null;
         };
         /** @description The newest rejection of the same content as a pending suggestion that still stands (no approval of that content, unedited, since). */
         SuggestionEarlierRejection: {
@@ -4283,13 +4323,13 @@ export interface components {
              */
             ownerId?: number | null;
             /**
-             * @description Approve over `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL` and, for what is not a link, `ASSET_REMOVED`; needs `revision`.
+             * @description Approve over `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL` and, for what is neither a link nor a reference to Toadie, `ASSET_REMOVED`; needs `revision`.
              * @default false
              */
             force: boolean;
             /**
              * Format: int64
-             * @description The asset's revision as the person saw it; required with `force`, and checked whenever it is sent: `409` when it is not the asset's any more. For a link it is the source's, which a link does not change.
+             * @description The asset's revision as the person saw it; required with `force`, and checked whenever it is sent: `409` when it is not the asset's any more. For a link it is the source's, which a link does not change; nor does a reference to Toadie change its asset's.
              */
             revision?: number | null;
             /** @description The link of a correction or a removal as the person saw it; required with `force` for a link's `CHANGE` and `REMOVE`, `400` without `force` and for any other suggestion: `409` (`revision-changed`) when the link says anything else. */
@@ -4311,7 +4351,7 @@ export interface components {
          *     pending suggestion says something else about the same fact),
          *     `ASSET_REMOVED` (the asset is no longer in its database), `CLASSIFICATION_GONE` (the classification was deleted),
          *     `OWNER_GONE` (the owner was deleted), `LINK_GONE` (the link a correction names was removed); `LIMIT` (the asset would have
-         *     more than 50 classifications).
+         *     more than 50 classifications, or more than 50 references to Toadie of its own).
          * @enum {string}
          */
         SuggestionSkipReason: "NOT_PENDING" | "CHANGED_SINCE" | "REJECTED_BEFORE" | "RIVAL" | "ASSET_REMOVED" | "CLASSIFICATION_GONE" | "OWNER_GONE" | "LINK_GONE" | "LIMIT";
@@ -4323,7 +4363,7 @@ export interface components {
         SuggestionDecisionResponse: {
             /** @description How many suggestions were decided (an approval counts those marked approved, `ALREADY_SO` ones included). */
             decided: number;
-            /** @description How many assets an approval gave a history line: those whose metadata changed (one event and one revision each) and both ends of each link it added, removed or changed (one event per link, no revision), each asset once; 0 for a rejection and for suggestions that said what the catalog already did. */
+            /** @description How many assets an approval gave a history line: those whose metadata changed (one event and one revision each) and both ends of each link it added, removed or changed (one event per link, no revision) and those given or relieved of a reference to Toadie (one event each, no revision), each asset once; 0 for a rejection and for suggestions that said what the catalog already did. */
             changed: number;
             /** @description The ids left as they were, in the order they were sent, each once. */
             skipped: components["schemas"]["SuggestionSkip"][];
@@ -7311,14 +7351,16 @@ export interface operations {
              * @description The suggestion cannot be approved as asked; nothing changed. The problem `type` is one of
              *     `urn:hypatia:suggestion-not-pending` (decided already), `urn:hypatia:suggestion-changed-since`,
              *     `urn:hypatia:suggestion-rejected-before`, `urn:hypatia:suggestion-rival`, `urn:hypatia:suggestion-asset-removed` (these
-             *     four can be approved with `force`, the last not for a link),
+             *     four can be approved with `force`, the last not for a link or a reference to Toadie),
              *     `urn:hypatia:suggestion-classification-gone`, `urn:hypatia:suggestion-owner-gone` (the owner was deleted),
              *     `urn:hypatia:suggestion-link-gone` (the link a correction names was removed), `urn:hypatia:suggestion-limit` (the asset would have more than 50
-             *     classifications), `urn:hypatia:suggestion-already-so` (a link that is there already, approved with another
+             *     classifications, or more than 50 references to Toadie of its own),
+             *     `urn:hypatia:suggestion-already-so` (a link that is there already, approved with another
              *     transformation: change the link directly) or
              *     `urn:hypatia:suggestion-revision-changed` (a `revision` that is not the asset's any more, or a `linkSeen` that is not
              *     what the link says any more).
-             *     Or `urn:hypatia:database-busy`: a database it is about is being imported or changed (`databases` names it).
+             *     Or `urn:hypatia:database-busy`: a database it is about is being imported or changed (`databases` names it), or, for a
+             *     reference to Toadie, a reading of Toadie is being published (`databases` is empty).
              */
             409: {
                 headers: {

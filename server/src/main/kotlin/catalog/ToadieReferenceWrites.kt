@@ -90,13 +90,36 @@ internal suspend fun addToadieReferences(
             return@mapIndexed null
         }
         // Those that this call has added are counted too.
-        val own = SqlText("SELECT count(*) FROM asset_toadie_references WHERE asset_id = ").bind(item.assetId).long()
-        if (own >= MAX_TOADIE_REFERENCES_PER_ASSET) throw ConflictException(entry.at(index) + TOO_MANY_TOADIE_REFERENCES)
-        val id = insertReference(item.assetId, reference, entities[index], actingUserId)
-        val params = item.eventParams + referenceParams(reference.kind, reference.blueprint, reference.identifier)
-        events.createInTransaction(item.assetId, actingUserId, AssetEventType.REFERENCE_ADDED.name, params)
-        id
+        if (!hasRoomForToadieReference(item.assetId)) throw ConflictException(entry.at(index) + TOO_MANY_TOADIE_REFERENCES)
+        storeToadieReference(events, ToadieReferenceToAdd(item.assetId, reference, item.eventParams), entities[index], actingUserId)
     }
+}
+
+/** Whether the asset may be given one more reference of its own; its row is locked, or another writer could count the same. */
+internal suspend fun hasRoomForToadieReference(assetId: UInt): Boolean =
+    SqlText("SELECT count(*) FROM asset_toadie_references WHERE asset_id = ").bind(assetId).long() < MAX_TOADIE_REFERENCES_PER_ASSET
+
+/**
+ * Stores the reference of [item], whose names mean [entity] (null for none), with its history line, and returns its id. Nothing is
+ * judged here: the caller holds the locks of [addToadieReferences] and has found under them that the asset may have it.
+ */
+internal suspend fun storeToadieReference(events: EventLog, item: ToadieReferenceToAdd, entity: Long?, actingUserId: UInt): UInt {
+    val reference = item.reference
+    val id = insertReference(item.assetId, reference, entity, actingUserId)
+    val params = item.eventParams + referenceParams(reference.kind, reference.blueprint, reference.identifier)
+    events.createInTransaction(item.assetId, actingUserId, AssetEventType.REFERENCE_ADDED.name, params)
+    return id
+}
+
+/**
+ * What a caller that must judge references under their locks takes before it adds any or removes [ids]: the table, then the rows `FOR
+ * UPDATE` in id order. The table comes first, because a publish holds it and then changes rows: whoever held a row and asked for the
+ * table would wait for the publish, which waits for that row. A `409` when a publish holds the table for too long.
+ */
+internal suspend fun lockToadieReferences(ids: Collection<UInt>) {
+    lockToadieReferencesToAdd()
+    if (ids.isEmpty()) return
+    SqlText("SELECT id FROM asset_toadie_references WHERE id = ").bindAnyId(ids).sql(" ORDER BY id FOR UPDATE").rows { it.id("id") }
 }
 
 /**

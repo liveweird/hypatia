@@ -8,6 +8,7 @@ import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.infra.paging.toPage
 import io.ktor.util.AttributeKey
+import io.r2dbc.spi.IsolationLevel
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
@@ -52,18 +53,22 @@ class SuggestionService(private val database: R2dbcDatabase, private val maxPend
     /**
      * Approves the pending suggestions among [ids] as the person [actingUserId], who becomes the author of what is entered
      * (`SuggestionApproval.kt` says what is applied, what is only marked and what is left; `SuggestionLinkApproval.kt` how a link
-     * is). A service account is refused first, whatever the call says; an id that is not pending, or a suggestion that cannot be
-     * applied, is in the answer and never an error.
+     * is, `SuggestionReferenceApproval.kt` how a reference to Toadie is). A service account is refused first, whatever the call
+     * says; an id that is not pending, or a suggestion that cannot be applied, is in the answer and never an error.
      */
     suspend fun approve(ids: List<UInt>, actingUserId: UInt): Approval =
-        suspendTransaction(database) { approveSuggestions(ids, actingUserId, events) }
+        deciding { approveSuggestions(ids, actingUserId, events) }
 
     /**
      * Approves suggestion [id] as the person [actingUserId], perhaps with another value than the agent's, perhaps over a newer one
      * (`SuggestionApproveOne.kt` says when each is allowed). Unlike [approve] an id that cannot be approved is an error: `404`, `409`.
      */
     suspend fun approveOne(id: UInt, request: SuggestionApproveOneRequest, actingUserId: UInt): SingleApproval =
-        suspendTransaction(database) { approveOneSuggestion(id, request, actingUserId, events) }
+        deciding { approveOneSuggestion(id, request, actingUserId, events) }
+
+    /** READ COMMITTED, so that what is judged after waiting for a lock is what its holder committed. */
+    private suspend fun <T> deciding(block: suspend () -> T): T =
+        suspendTransaction(database, transactionIsolation = IsolationLevel.READ_COMMITTED) { block() }
 
     /** One page of the suggestions matching [filter]; the count and the rows are read together, on one predicate. */
     suspend fun list(filter: SuggestionFilter, paging: PageRequest): SuggestionPage = suspendTransaction(database) {

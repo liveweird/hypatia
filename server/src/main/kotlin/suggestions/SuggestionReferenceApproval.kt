@@ -1,0 +1,122 @@
+package ch.nokillswit.suggestions
+
+import ch.nokillswit.authz.TypedConflictException
+import ch.nokillswit.catalog.Reach
+import ch.nokillswit.catalog.TOO_MANY_TOADIE_REFERENCES
+import ch.nokillswit.catalog.ToadieReferenceKind
+import ch.nokillswit.catalog.ToadieReferenceRequest
+import ch.nokillswit.catalog.ToadieReferenceToAdd
+import ch.nokillswit.catalog.hasRoomForToadieReference
+import ch.nokillswit.catalog.removeToadieReference
+import ch.nokillswit.catalog.storeToadieReference
+import ch.nokillswit.infra.db.EventLog
+
+/*
+ * Applying approved suggestions about references to Toadie, in the caller's transaction, after the conditions were read under the
+ * locks (`judge` in `SuggestionApproval.kt`). The reference is written as a person would have (`catalog/ToadieReferenceWrites.kt`): the
+ * approver is who added it, never the agent, and the asset gets the ordinary history line with one more param, `suggestedBy`. No
+ * revision is taken, as for any reference. Nothing here puts a note in a message.
+ */
+
+/**
+ * What applying the ready rows about references did: the references added and removed, the assets that got a history line, the rows
+ * that went in, and those whose asset has no room for another reference.
+ */
+internal class ReferencesApplied(
+    val created: List<UInt>,
+    val removed: List<UInt>,
+    val changed: Set<UInt>,
+    val applied: List<Ready>,
+    val limited: List<Ready>,
+)
+
+/** A reference to add as its asset tells them apart: by the entity its names mean, else by the names without case ([means]). */
+private data class Said(val assetId: UInt, val kind: ToadieReferenceKind, val means: String)
+
+private val Ready.toToadie: ReadyReference get() = checkNotNull(reference) { "suggestion $id names no reference" }
+
+/**
+ * Removes and adds the references of [ready] (rows about references that may be applied, in id order) as [actingUserId]; [entities]
+ * has the entity each one to add was judged to mean. The removals come first, in the order of the references, and make room; then the
+ * additions, each only while its asset has room, so that one that does not fit is left and never the whole call refused. Rows that say
+ * the same (two keys, one reference to add or to remove) make it once, with one history line that names both keys.
+ */
+internal suspend fun applyReferences(
+    events: EventLog,
+    ready: List<Ready>,
+    entities: Map<UInt, Long>,
+    actingUserId: UInt,
+): ReferencesApplied {
+    val removals = ready.filter { it.action == SuggestionAction.REMOVE }.groupBy { checkNotNull(it.toToadie.referenceId) }.toSortedMap()
+    val additions = ready.filter { it.action == SuggestionAction.ADD }
+        .groupBy { Said(it.assetId, it.toToadie.names.kind, entities[it.id]?.toString() ?: it.toToadie.subject) }
+    for ((id, rows) in removals) {
+        removeToadieReference(events, id, actingUserId, Reach.EVERYTHING, suggestionEventParams(rows, edited = false))
+    }
+    val created = ArrayList<UInt>()
+    val applied = ArrayList(removals.values.flatten())
+    val limited = ArrayList<Ready>()
+    for ((said, rows) in additions) {
+        if (!hasRoomForToadieReference(said.assetId)) {
+            limited += rows
+            continue
+        }
+        val first = rows.first()
+        val (kind, blueprint, identifier) = first.toToadie.names
+        val request = ToadieReferenceRequest(kind, blueprint, identifier, first.text)
+        val item = ToadieReferenceToAdd(said.assetId, request, suggestionEventParams(rows, edited = false))
+        created += storeToadieReference(events, item, entities[first.id], actingUserId)
+        applied += rows
+    }
+    return ReferencesApplied(created, removals.keys.toList(), applied.mapTo(HashSet()) { it.assetId }, applied, limited)
+}
+
+/**
+ * The conditions `force` carries a person over for a reference. Not `ASSET_REMOVED`: an asset that is no longer in its database takes
+ * no reference, whoever adds it.
+ */
+private val REFERENCE_FORCEABLE = setOf(SuggestionCondition.CHANGED_SINCE, SuggestionCondition.REJECTED_BEFORE, SuggestionCondition.RIVAL)
+
+/** What a suggestion can do to a reference. A row that says anything else was not written by the app, and no `force` passes it. */
+private val REFERENCE_ACTIONS = setOf(SuggestionAction.ADD, SuggestionAction.REMOVE)
+
+/**
+ * Approves one suggestion about a reference, whose [condition] was read under the locks, as [actingUserId]. The answers in the order of
+ * `SuggestionApproveOne.kt`: `409` for what no `force` passes (the asset is gone from its database, or has 50 references already), then
+ * for a `revision` that is not the asset's (a reference takes none itself), then for the conditions of [REFERENCE_FORCEABLE] without
+ * `force`. One that is `ALREADY_SO` is approved and nothing is written. A forced one to add means what its names mean now, also none,
+ * as when a person types them. A person changes nothing about a reference first, so none is ever edited.
+ */
+internal suspend fun approveOneReference(
+    row: Ready,
+    condition: SuggestionCondition,
+    entities: Map<UInt, Long>,
+    request: SuggestionApproveOneRequest,
+    actingUserId: UInt,
+    events: EventLog,
+): SingleApproval {
+    if (condition == SuggestionCondition.ASSET_REMOVED) {
+        throw TypedConflictException("The asset is no longer in its database", SuggestionSkipReason.ASSET_REMOVED.problemType)
+    }
+    val writes = condition != SuggestionCondition.ALREADY_SO
+    if (writes && row.action == SuggestionAction.ADD && !hasRoomForToadieReference(row.assetId)) {
+        throw TypedConflictException(TOO_MANY_TOADIE_REFERENCES, SuggestionSkipReason.LIMIT.problemType)
+    }
+    if (request.revision != null && revisionOf(row.assetId) != request.revision) {
+        throw TypedConflictException("Somebody changed this asset in the meantime", REVISION_CHANGED_PROBLEM_TYPE)
+    }
+    val forced = request.force && condition in REFERENCE_FORCEABLE && row.action in REFERENCE_ACTIONS
+    if (!forced) condition.skipReason()?.let { throw it.conflict() }
+    val result = if (writes) applyReferences(events, listOf(row), entities, actingUserId) else null
+    markDecided(setOf(row.id), SuggestionStatus.APPROVED, actingUserId, reason = null)
+    return SingleApproval(
+        assetId = row.assetId,
+        changed = result != null,
+        edited = false,
+        forced = forced,
+        clientId = row.clientId,
+        metadataChanged = false,
+        referenceCreated = result?.created?.singleOrNull(),
+        referenceRemoved = result?.removed?.singleOrNull(),
+    )
+}

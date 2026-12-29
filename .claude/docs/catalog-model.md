@@ -400,7 +400,7 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
 - **Owner** (`SuggestedOwner`, kind `OWNER`, actions `SET` and `CLEAR`, subject `owner`: one fact per asset; V23 adds `suggestions.owner_id`, a foreign key `ON DELETE RESTRICT` that only an OWNER SET row has, `ck_suggestions_owner_sets_one` and `ck_suggestions_owner_only_for_owner`). Only a database, schema or table has one (`requireOwnable`), and the owner must exist and not be deleted when it is suggested. Its base is the md5 of the asset's OWN `owner_id` as text (`md5('')` says it had none; no base is `CHANGED_SINCE`, failing closed), so an owner whose key was renamed is still the same one. The asset's own owner judges `ALREADY_SO` (a CLEAR is already so when it has none of its own, whatever it inherits), `CHANGED_SINCE` (the identity differs from the base) and `RIVAL` (another owner or the clearing); what was rejected is the same asset, action and owner. `OWNER_GONE` (the suggested owner is deleted) comes right after `CLASSIFICATION_GONE`: it cannot be approved, not with `force` and not with an edit to another owner (`409` `owner-gone`; reject it). An approval locks the suggested owners `FOR SHARE` after the classifications and the owner delete locks the owner `FOR UPDATE`, so a delete that races an approval either comes first (the row is `OWNER_GONE`) or finds the owner in use. **Approving one** takes `ownerId` as the edit of an OWNER SET row (another owner; `400` for an unknown or deleted one, or on another kind); the history line is the ordinary `owner.from`/`owner.to` with `suggestedBy` and, for an edit, `suggestionEdited`. An agent reads its own as the owner's key (`OwnSuggestion.owner`; `factName` is `owner`), and the list shows `owner` (the suggested one) and `current.owner` (the asset's own). Nothing that reads confirmed metadata reads it: `SuggestionSeparationTest` pins it for the lists, the detail, the query language, the overview, the graph and the tools.
 - **Reference to Toadie** (`SuggestedReferenceAddition`, `SuggestedReferenceRemoval`, kind `REFERENCE`, actions `ADD` and `REMOVE`; `SuggestionReferenceWrites.kt`
   and `SuggestionReferenceReads.kt`; V32 adds `suggestions.toadie_kind`, `toadie_blueprint`, `toadie_identifier` and `reference_id`, which only such a row has,
-  the last one only a REMOVE). So far only `SuggestionService.suggest` takes one: no tool of a key makes it, and approving one that is `OK` is not written yet.
+  the last one only a REMOVE). So far only `SuggestionService.suggest` takes one: no tool of a key makes it.
   - **It is words, bound to no entity.** The row keeps the names as they were given (a REMOVE those the reference went by when it was suggested), and what they
     mean is asked of the copy whenever the row is read (`toadieEntityNow`, `toadie/ToadieReferenceIds.kt`: none while the server does not read Toadie or a
     reading is held back). No reading of Toadie touches a waiting row. The subject is `ref:<KIND>:<md5 of the two names without case>` or `unref:<reference id>`.
@@ -418,8 +418,18 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
     remove that is still there it says what the asset's own list says, `GONE` included; otherwise what the names mean: `CURRENT`, `UNKNOWN` (never `GONE`), or `NOT_READ`
     while the copy cannot be asked. `current.owner` is the asset's own owner, because a `SAME` reference can bring one from Toadie. An agent reads the
     fact as `reference:<KIND>:<blueprint>/<identifier>` or `unreference:<reference id>`.
+  - **Approving** (`SuggestionReferenceApproval.kt`) writes the reference as the approver's own (`created_by`, so `byAgent` is false), with the note of the suggestion and
+    the entity its names meant in the statement that judged it, and one `REFERENCE_ADDED` or `REFERENCE_REMOVED` line with `suggestedBy`; no revision. Removals come first, then
+    the additions in id order, each only while the asset has fewer than 50 of its own: in bulk the rest are `LIMIT`, and one alone is a `409` (`limit`) that names
+    references. Rows that say the same (one entity, or the same names where they mean none; one reference to remove) make one change whose line names every key.
+    `force` passes `CHANGED_SINCE`, `REJECTED_BEFORE` and `RIVAL`, never `ASSET_REMOVED` nor the limit; what is added is what the names mean NOW, also none, as
+    when a person types them. A person edits nothing about one (`400`): they reject it and add their own.
+  - **`ownerEffect`** (`markOwnerEffects`, people's list only, one statement for a page): the owner that Toadie gives the asset by its own references now and after this
+    suggestion alone, null when the two are the same, and for a row that is not PENDING, not `SAME`, `ALREADY_SO` or `ASSET_REMOVED`. It is the rule of the owners themselves (`toadieOwned`), so
+    an entity of a second team shows as an owner taken away. It says nothing of the hand-set owner, which wins over both and is in `current.owner`, nor how many assets below
+    would follow, and an approval does not check it.
   - Nothing that reads confirmed metadata reads it: no owner from Toadie, no question which owner counts, no reference on an asset's or an entity's page, no query result
-    (`SuggestionSeparationTest`; `SuggestionReferenceTest` has the rest).
+    (`SuggestionSeparationTest`; `SuggestionReferenceTest` and `SuggestionReferenceApprovalTest` have the rest).
 - A text suggestion remembers the md5 of the text it would replace (`base_hash`), so a later hand edit can be told from a stale
   suggestion. A classification suggestion carries no base: it is judged against the present AND against the asset's history (see `CHANGED_SINCE` below).
 - What the table itself guarantees about who decides: an APPROVED or REJECTED row names its decider (`ck_suggestions_decider_present`),
@@ -484,7 +494,7 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   ordinary `METADATA_CHANGED` with one more param, `suggestedBy`: display text naming the keys whose suggestions that line applied (a key's name may contain commas: not a list to split), each once, in the
   order of their first suggestion, comma and space apart (two keys' facts landing on one asset share one line and one list; the line does
   not say which key made which fact). Order, in `SuggestionApproval.kt`: refuse a service account; the databases `FOR SHARE`; the suggestion
-  rows `FOR UPDATE` in id order; the asset rows `FOR NO KEY UPDATE` in id order; the classifications `FOR SHARE` in id order; the owners `FOR SHARE` in one statement, in id order (the suggested ones, the one the person picked and the one each asset with an OWNER row has now); THEN, in a
+  rows `FOR UPDATE` in id order; the asset rows `FOR NO KEY UPDATE` in id order; the classifications `FOR SHARE` in id order; for a reference to Toadie the share of the copy's status row; the owners `FOR SHARE` in one statement, in id order (the suggested ones, the one the person picked and the one each asset with an OWNER row has now); the links to remove or correct; for a reference the references' table, then the rows to remove (`.claude/docs/persistence.md` "The Toadie copy"); THEN, in a
   statement of its own, `SUGGESTION_CONDITION` of every row at once; then ONE `changeMetadata` call (one event and one revision per asset,
   however many facts it took); then the rows are marked APPROVED, in the same transaction. Only `OK` is applied. `ALREADY_SO` is marked
   approved and writes no event and no revision. Every other condition is skipped with its reason, stays pending, and is judged again
@@ -492,9 +502,9 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   judged against the catalog as it is, not as the request would leave it: two rival rows (another action or value) sent together are both `RIVAL`, two rows that say the same are both approved as one change; two
   classifications of one asset that pass the limit of 50 only together are applied removals first, then additions in id order, and the
   one that does not fit is `LIMIT` (the asset's other facts still go in); the same id twice is one. A suggested link is applied as
-  "Links" below says. `decided` counts the rows marked approved; `changed` counts an asset once when the approval gave it a history
-  line: its metadata changed (one event, one revision) or it is an end of a link that was added, removed or changed (one event per
-  link, both ends, no revision), so one link is two. The audit event `asset.metadata_bulk_updated` counts only the first sort. An
+  "Links" below says, a reference as "Reference to Toadie" above says. `decided` counts the rows marked approved; `changed` counts an asset once when the approval gave it a history
+  line: its metadata changed (one event, one revision), it is an end of a link that was added, removed or changed (one event per
+  link, both ends, no revision), so one link is two, or a reference to Toadie of its own was added or removed (one event each, no revision). The audit event `asset.metadata_bulk_updated` counts only the first sort. An
   approval and a hand edit of one field meet at the asset row lock: whoever is second sees the other (the approval then finds
   `CHANGED_SINCE`; the hand edit with the revision it read gets `409`).
 - **Approving one** (`POST /api/v1/suggestions/{id}/approve`, `SuggestionService.approveOne`, `SuggestionApproveOne.kt`; any signed-in person):
@@ -506,19 +516,19 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   `REJECTED_BEFORE` (what was rejected is the agent's content): approving over it is `force`. That is how one person may reject a row and
   then approve the identical row of another key: one at a time, knowingly, never in bulk. **The edit**: `text`
   (a description or an origin note, judged as when typed by hand, never blank), `origin` (an origin) or `ownerId` (an owner suggestion that sets one) replaces the agent's value; an
-  absent or null field keeps it; a field that does not fit the kind is `400` (a classification takes none; a link takes only a
+  absent or null field keeps it; a field that does not fit the kind is `400` (a classification and a reference to Toadie take none; a link takes only a
   `transformation`, and only a link to add or to correct that is DERIVED_FROM). A value equal to the agent's is no edit. The row keeps the agent's content; `edited` is
   true only when the applied value differs, and then the history line also has `suggestionEdited` = `true` beside `suggestedBy` (the
   words are the person's). An edited value the catalog already says is approved and changes nothing, whatever the condition of the
   agent's row (a rival is not picked, nothing is overwritten), for a correction of a link too; an agent's value that is already so,
   replaced by an edit, counts as `CHANGED_SINCE` (the person replaces what somebody typed; for a link it is `already-so`, below). **`revision`**, the asset's as the person saw it, is checked whenever it
   is sent, for a link too (`409` `revision-changed`); **`force`** needs it (`400` otherwise) and carries over `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL` and
-  `ASSET_REMOVED` (not for a link) and nothing else: never `CLASSIFICATION_GONE` (also under a removed asset), `OWNER_GONE`, the limit of 50
-  classifications, the removed link of a correction (`LINK_GONE`), an end of a link that has left its database, a suggestion that is not pending, or an asset that is DELETED. Without `force` only `OK` and `ALREADY_SO` go through. **The
+  `ASSET_REMOVED` (not for a link or a reference to Toadie) and nothing else: never `CLASSIFICATION_GONE` (also under a removed asset), `OWNER_GONE`, the limit of 50
+  classifications or of 50 references, the removed link of a correction (`LINK_GONE`), an end of a link that has left its database, a suggestion that is not pending, or an asset that is DELETED. Without `force` only `OK` and `ALREADY_SO` go through. **The
   order of the answers**: `400` for a request wrong on its face (`force` without `revision`, `linkSeen` without `force`, a blank or
   malformed `text`; no row is looked at); `404` (never existed, replaced, taken back, or its asset DELETED: all alike, whatever the body); `409` not pending; `400`
   for an edit that does not fit the kind (and for `linkSeen` on what neither corrects nor removes a link, or a forced correction
-  or removal without it); `409` for what `force` cannot pass (classification gone, owner gone, limit; for a link also
+  or removal without it); `409` for what `force` cannot pass (classification gone, owner gone, limit; for a reference also the removed asset; for a link also
   the removed link of a correction, `link-gone`, and a link that is there already when the person changed its transformation:
   problem type `already-so`, "change it directly", because approving would drop what they asked for); `409` revision
   changed (for a link the source's, read and not locked: a link takes no revision; or `linkSeen`, below); `409` for the conditions `force` passes. Approving one of two rivals leaves the other pending, and it then reads
@@ -791,7 +801,7 @@ entity ("A reference follows its entity" below); the row and the history keep th
 
 - **Table:** `asset_toadie_references` (`V17`): asset, kind, blueprint (at most 100 characters, as Toadie's blueprints), identifier (at most
   200, as its entities), note (at most 2,000), who and when. Unique per asset, kind, `LOWER(blueprint)` and `LOWER(identifier)` (`409`; since V27 the names decide this only for a never-found reference, `.claude/docs/persistence.md` "Toadie copy (V27)"); indexed by
-  `(LOWER(blueprint), LOWER(identifier))` for the lookup by entity. No provenance: only people add one. No update: remove it and add it again.
+  `(LOWER(blueprint), LOWER(identifier))` for the lookup by entity. No provenance: `byAgent` in the answer says that the account that added it (`created_by`) is an agent's; one that a person approved is that person's. No update: remove it and add it again.
 - **Where:** on a database, schema or table. A column has none of its own (`400`) and shows those above it. They **add up** on the way down
   as classifications do (they do not replace one another as owners do): `GET /api/v1/assets/{id}/toadie-references` answers the asset's own
   and those of its table, schema and database, each with the asset it is said on and `inherited`.

@@ -52,6 +52,8 @@ data class ToadieReferenceResponse(
     val note: String?,
     val createdAt: Long,
     val createdByName: String?,
+    /** An agent added it at once; one that a person approved is that person's. */
+    val byAgent: Boolean,
     val asset: AssetRef,
     val inherited: Boolean,
     val title: String?,

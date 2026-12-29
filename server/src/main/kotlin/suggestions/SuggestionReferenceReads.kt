@@ -6,7 +6,9 @@ import ch.nokillswit.catalog.ToadieState
 import ch.nokillswit.catalog.referenceEntityColumns
 import ch.nokillswit.catalog.referenceEntityJoins
 import ch.nokillswit.catalog.sameReferenceAmong
+import ch.nokillswit.catalog.toadieOwned
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.idOrNull
 import ch.nokillswit.infra.db.longOrNull
@@ -35,6 +37,9 @@ private fun entityNow(sg: String): String = toadieEntityNow("$sg.toadie_blueprin
 private fun asReference(sg: String): String =
     "(SELECT $sg.asset_id, $sg.toadie_kind AS kind, $sg.toadie_blueprint AS blueprint, $sg.toadie_identifier AS identifier, " +
         "${entityNow(sg)} AS entity OFFSET 0) w"
+
+/** SQL: the entity a suggestion `sg` to add a reference means now, which its approval gives the reference; NULL for every other one. */
+internal val REFERENCE_ENTITY = "CASE WHEN sg.kind = 'REFERENCE' AND sg.action = 'ADD' THEN ${entityNow("sg")} END"
 
 /** SQL: the reference that `sg` would remove is gone. False for every other suggestion. */
 internal const val REFERENCE_TO_REMOVE_GONE = "(sg.kind = 'REFERENCE' AND sg.action = 'REMOVE' " +
@@ -112,4 +117,40 @@ internal suspend fun suggestedReferences(ids: Collection<UInt>): Map<UInt, Sugge
             goneSince = it.longOrNull("gone_since"),
         )
     }.toMap()
+}
+
+/** Approving one of these changes nothing or is refused whatever the person says, so there is no owner it would give or take. */
+private val WITHOUT_EFFECT = setOf(SuggestionCondition.ALREADY_SO, SuggestionCondition.ASSET_REMOVED)
+
+/**
+ * [rows] with `ownerEffect` set on each pending one about a `SAME` reference whose approval would change the owner that Toadie gives
+ * its asset. In the caller's transaction: no statement when no row can, else one. For people only, like `markNarrowedKeys`.
+ */
+internal suspend fun markOwnerEffects(rows: List<SuggestionResponse>): List<SuggestionResponse> {
+    val asked = rows.filter {
+        it.status == SuggestionStatus.PENDING && it.reference?.kind == ToadieReferenceKind.SAME && it.condition !in WITHOUT_EFFECT
+    }.map { it.id }
+    if (asked.isEmpty()) return rows
+    val effects = ownerEffects(asked)
+    return rows.map { row -> effects[row.id]?.let { row.copy(reference = row.reference?.copy(ownerEffect = it)) } ?: row }
+}
+
+/**
+ * The owner that Toadie gives the asset of each of the suggestions [ids] now and after that suggestion alone, by the suggestion's id;
+ * those that change nothing are left out. [toadieOwned] tells sets of references apart by a number, so each suggestion has two there:
+ * twice its id for the references as they are, and one more for those with the change.
+ */
+private suspend fun ownerEffects(ids: Collection<UInt>): Map<UInt, ToadieOwnerEffect> {
+    val said = "(SELECT 2 * q.id + v.changed AS asset_id, r.kind, r.toadie_id FROM asked q CROSS JOIN (VALUES (0), (1)) AS v(changed) " +
+        "JOIN asset_toadie_references r ON r.asset_id = q.asset_id AND (v.changed = 0 OR r.id IS DISTINCT FROM q.reference_id) " +
+        "UNION ALL SELECT 2 * q.id + 1, q.toadie_kind, q.entity FROM asked q WHERE q.entity IS NOT NULL)"
+    val owners = SqlText(
+        "WITH asked AS MATERIALIZED (SELECT sg.id, sg.asset_id, sg.toadie_kind, sg.reference_id, $REFERENCE_ENTITY AS entity " +
+            "FROM suggestions sg WHERE sg.id = ",
+    ).bindAnyId(ids).sql(
+        ") SELECT g.asset_id / 2 AS suggestion, g.asset_id % 2 = 1 AS changed, o.id AS o_id, o.key AS o_key, o.name AS o_name, " +
+            "o.contact AS o_contact FROM (${toadieOwned(said)}) g JOIN owners o ON o.id = g.owner_id",
+    ).rows { (it.id("suggestion") to it.bool("changed")) to it.ownerRef("o") }.toMap()
+    return ids.associateWith { ToadieOwnerEffect(owners[it to false], owners[it to true]) }
+        .filterValues { it.toadieOwnerNow?.id != it.toadieOwnerThen?.id }
 }
