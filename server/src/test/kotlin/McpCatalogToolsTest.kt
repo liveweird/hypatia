@@ -551,9 +551,13 @@ class McpCatalogToolsTest {
                     val shown = agent.call("get_asset", args("path" to path)).data
                     for (answer in listOf(shown, searched.one(path), queried.one(path))) {
                         assertEquals(owners.toList(), answer.owners(), path)
-                        for (hidden in listOf(payments.identifier, "The payments", store.identifier, "ownerQuestion")) {
+                        for (hidden in listOf(payments.identifier, "The payments", "ownerQuestion")) {
                             assertFalse(hidden in answer.toString(), "$path says $hidden: $answer")
                         }
+                        // The reference stands in a list of its own, of get_asset only, and no owner says it comes from it.
+                        val rest = JsonObject(answer - "toadieReferences")
+                        assertEquals(answer === shown, rest != answer, "$path: $answer")
+                        assertFalse(store.identifier in rest.toString(), "$path says the reference: $rest")
                     }
                 }
 

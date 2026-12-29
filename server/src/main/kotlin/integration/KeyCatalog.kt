@@ -25,6 +25,8 @@ import ch.nokillswit.catalog.LinkResponse
 import ch.nokillswit.catalog.LinkServiceKey
 import ch.nokillswit.catalog.MetadataEdit
 import ch.nokillswit.catalog.OwnerServiceKey
+import ch.nokillswit.catalog.ToadieReferenceResponse
+import ch.nokillswit.catalog.ToadieReferenceServiceKey
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.translatingFailures
 import ch.nokillswit.plugins.isUniqueViolation
@@ -52,6 +54,7 @@ internal class KeyCatalog private constructor(
         val databases = application.attributes[DatabaseServiceKey]
         val assets = application.attributes[AssetServiceKey]
         val links = application.attributes[LinkServiceKey]
+        val references = application.attributes[ToadieReferenceServiceKey]
         val classifications = application.attributes[ClassificationServiceKey]
         val owners = application.attributes[OwnerServiceKey]
         val duplicates = application.attributes[DuplicateCandidateServiceKey]
@@ -166,6 +169,12 @@ internal class KeyCatalog private constructor(
 
     /** Makes [changes] at once, all or none, and returns the ids of the links that changed. */
     suspend fun updateLinks(changes: List<LinkChange>): List<UInt> = services.links.updateMany(changes, principal.accountId(), reach)
+
+    // --- References to Toadie --------------------------------------------------------------------------------------------------
+
+    /** What is said the asset is in Toadie, as a key is told it, with at most [users] who use an entity; none for no such asset. */
+    suspend fun toadieReferences(assetId: UInt, users: Int): List<ToadieReferenceResponse> =
+        services.references.listForKey(assetId, reach, users)
 
     // --- Registries, duplicates and queries ------------------------------------------------------------------------------------
 

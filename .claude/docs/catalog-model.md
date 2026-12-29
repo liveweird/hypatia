@@ -31,7 +31,7 @@ outer whitespace is written in double quotes (`catalog/AssetPath.kt`).
 | comment in the database, row estimate | classifications |
 | keys and indexes (`table_keys`) | links with provenance USER or AGENT |
 | links with provenance DATABASE | owner of a database, schema or table (people; an agent only suggests one, and a `trusted` key's `annotate_assets` sets it at once) |
-| references to entities of Toadie on a database, schema or table (people only: no agent tool sets or shows one; an agent's `run_query` may ask for them, read only) |
+| references to entities of Toadie on a database, schema or table (people only: no agent tool sets one; `get_asset` shows them and an agent's `run_query` may ask for them) |
 | | that a result does not need a classification of its source (people only: no agent tool sets or shows it; "Results to check") |
 
 The database's comment (`db_comment`) and the description are separate on purpose: the first follows the database, the second survives it.
@@ -876,8 +876,8 @@ entity ("A reference follows its entity" below); the row and the history keep th
   in SQL, `toadieReferenced` and `toadieUsed` (`catalog/ToadieReferenceConditions.kt`), in the
   hashed form of `classified`: the ids that carry a reference are fetched once and the assets are tested against them (measured with
   200,000 columns and 4,800 references: the page and the count of every value, also `NONE`, in 15 to 130 ms, the graph in 10 to 30 ms, no new
-  index; a text comparison joins the entity of each reference for its current names). A reference stays on an asset that left its database, so a REMOVED table is found by its own and its schema's. Agents see nothing
-  of a reference or of Toadie's titles in a tool's answer (but for one: the name of a tied owner is its team's title, ["Owners"](#owners)) and no key can write one (the route is a person's); they may use the three lists in `run_query`, which
+  index; a text comparison joins the entity of each reference for its current names). A reference stays on an asset that left its database, so a REMOVED table is found by its own and its schema's. An agent
+  reads the references in effect for one asset in `get_asset` ([integration-api.md](integration-api.md) "References to Toadie in an answer", with what is left out), and no key can write one (the route is a person's); it may use the three lists in `run_query`, which
   returns assets and never the references themselves.
 
 ## A damaged row

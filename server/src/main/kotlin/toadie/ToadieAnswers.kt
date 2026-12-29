@@ -32,6 +32,13 @@ internal class ToadieBlueprint(val identifier: String, val targets: Map<String, 
 
 internal fun isUserBlueprint(identifier: String): Boolean = identifier.equals(USER_BLUEPRINT, ignoreCase = true)
 
+/** Toadie's blueprint of teams. */
+internal const val TEAM_BLUEPRINT = "_team"
+
+/** Whether an entity of the blueprint is a team or a person, of which an integration key is told nothing. */
+internal fun isTeamOrUserBlueprint(identifier: String): Boolean =
+    isUserBlueprint(identifier) || identifier.equals(TEAM_BLUEPRINT, ignoreCase = true)
+
 /**
  * No half of a pair, which PostgreSQL does not store, and at most [max] characters as PostgreSQL counts them. NUL, which it does
  * not store either, is a control character: [isHidden] keeps it out.

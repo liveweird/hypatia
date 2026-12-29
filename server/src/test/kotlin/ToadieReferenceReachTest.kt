@@ -58,7 +58,7 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /**
  * References to Toadie written and listed within a [Reach], and what an agent's entry is judged by that a person's is not. No tool
- * calls these yet, so they are called here as one would. Over a database of its own, as `ToadieReferenceCopyTest`, which has a
+ * writes one yet, so the writes are called here as one would. Over a database of its own, as `ToadieReferenceCopyTest`, which has a
  * copy of Toadie to ask.
  */
 class ToadieReferenceReachTest {
@@ -177,6 +177,8 @@ class ToadieReferenceReachTest {
         assertEquals(references.listFor(table.id, Reach.EVERYTHING), listed)
         assertNull(references.listFor(hidden.id, three.reach))
         assertNull(references.listFor(2_000_000_000u, three.reach))
+        assertEquals(listOf(own, above), references.listForKey(table.id, three.reach, users = 10).map { it.id })
+        for (asset in listOf(hidden.id, 2_000_000_000u)) assertEquals(emptyList(), references.listForKey(asset, three.reach, users = 10))
         assertEquals(1, references.listFor(hidden.id, Reach.EVERYTHING)?.items?.size)
     }
 

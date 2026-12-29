@@ -15,6 +15,8 @@ import ch.nokillswit.catalog.LinkRequest
 import ch.nokillswit.catalog.LinkService
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.Reach
+import ch.nokillswit.catalog.ToadieReferenceKind
+import ch.nokillswit.catalog.ToadieReferenceRequest
 import ch.nokillswit.connectors.KeySnapshot
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
@@ -29,6 +31,7 @@ import ch.nokillswit.suggestions.SuggestedLinkRemoval
 import ch.nokillswit.suggestions.SuggestionPage
 import ch.nokillswit.suggestions.SuggestionRejectRequest
 import ch.nokillswit.suggestions.SuggestionResponse
+import ch.nokillswit.toadie.ToadieRelationEnd
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.delete
@@ -154,6 +157,16 @@ class McpReachTest {
         // The same classification and owner in the seen database, so that a filtered total has something to count.
         annotateAsset(b.asset("public.customers.name"), classificationIds = listOf(classification))
         setOwner(b.asset("public.orders").id, owner)
+        for (hidden in listOf(checkNotNull(b.hiddenAssets[b.hidden.name]), b.asset(b.schema), b.asset(hiddenTable))) {
+            refer(hidden, "${b.canary}-blueprint", "${b.canary}-entity", "${b.canary} reference note")
+        }
+        refer(checkNotNull(b.seenAssets[b.seen.name]), "resource", "seen-store", "a seen reference")
+    }
+
+    private suspend fun HttpClient.refer(asset: AssetResponse, blueprint: String, identifier: String, note: String) {
+        val request = ToadieReferenceRequest(ToadieReferenceKind.SAME, blueprint, identifier, note)
+        val response = postJson("/api/v1/assets/${asset.id}/toadie-references", request)
+        assertEquals(HttpStatusCode.Created, response.status, response.bodyAsText())
     }
 
     private suspend fun HttpClient.classificationId(key: String): UInt = suspendTransaction(sharedDatabaseForTests()) {
@@ -449,6 +462,56 @@ class McpReachTest {
             assertEquals(paid.key, shown.text("inheritedOwner"))
             val unseen = "${hidden.name}.public.orders"
             agent.call("get_asset", mcpArgs("path" to unseen)).assertFailed("NOT_FOUND", "No asset at $unseen")
+        }
+    }
+
+    @Test
+    fun `get_asset tells a limited key what is said in the database it sees and only how many use it`() = testApplication {
+        ScheduledCopyDatabase.emptyCopy()
+        val fixture = ToadieOwnerFixture()
+        with(fixture) {
+            readingToadie("integration.enabled" to "true")
+            val (admin, adminId) = administratorAndId()
+            val ours = entity("ours")
+            val theirs = entity("theirs")
+            // The one user is what Toadie calls the hidden database, whose reference says so.
+            val user = theirs.copy(relations = listOf(ToadieRelationEnd("uses", ours.blueprint, ours.identifier)))
+            toadieSays(ours, user)
+            val seen = admin.shopDatabase()
+            val hidden = admin.shopDatabase()
+            admin.say(admin.assetAt(seen.id, seen.name).id, ours)
+            admin.say(admin.assetAt(hidden.id, hidden.name).id, user)
+            admin.say(admin.assetAt(hidden.id, "${hidden.name}.public.orders").id, user, ToadieReferenceKind.USED_BY)
+            suspend fun McpAgent.said(path: String): JsonObject {
+                val answer = call("get_asset", mcpArgs("path" to path)).data
+                return answer.getValue("toadieReferences").jsonArray.single().jsonObject
+            }
+            val paths = listOf("", ".public", ".public.orders", ".public.orders.total").map { seen.name + it }
+            val seesAll = KeyAccess(
+                IntegrationScope.WRITE, seesAll = true, seesDatabaseIds = emptyList(), changesAll = false,
+                changesDatabaseIds = listOf(seen.id),
+            )
+            val whole = agent(adminId, seesAll)
+            for (path in paths) {
+                val used = whole.said(path)
+                assertEquals(1, used["usedBy"]!!.jsonArray.size, "what a key may change plays no part: $path")
+                assertEquals("1", used["usedByTotal"]!!.jsonPrimitive.content, path)
+            }
+
+            val only = KeyAccess(
+                IntegrationScope.READ, seesAll = false, seesDatabaseIds = listOf(seen.id), changesAll = true,
+                changesDatabaseIds = emptyList(),
+            )
+            val limited = agent(adminId, only)
+            for (path in paths) {
+                assertEquals(JsonObject(whole.said(path) - "usedBy"), limited.said(path), path)
+                val answer = limited.answer("get_asset", mcpArgs("path" to path))
+                assertFalse(theirs.identifier in answer, "$path tells who uses it: $answer")
+            }
+            for (path in listOf(hidden.name, "${hidden.name}.public.orders")) {
+                limited.call("get_asset", mcpArgs("path" to path)).assertFailed("NOT_FOUND", "No asset at $path")
+                assertFalse(theirs.identifier in limited.answer("get_asset", mcpArgs("path" to path)))
+            }
         }
     }
 

@@ -10,6 +10,7 @@ import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.infra.paging.toPage
+import ch.nokillswit.toadie.isTeamOrUserBlueprint
 import ch.nokillswit.toadie.toadieIsRead
 import ch.nokillswit.toadie.toadieUsageRelations
 import io.ktor.util.AttributeKey
@@ -46,7 +47,30 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
         if (asset == null || !reach.sees(asset.databaseId)) return@inOneSnapshot null
         val usageRelations = toadieUsageRelations()
         val readsToadie = usageRelations != null
-        val rows = SqlText(
+        ToadieReferenceList(
+            inEffect(assetId, readsToadie).withUsers(usageRelations, ToadieUsersAsked.ALL).withTeams(readsToadie).sortedWith(NEAREST_FIRST),
+        )
+    }
+
+    /**
+     * As [listFor], with what an integration key may be told and no more read than that: at most [users] who use an entity, and only
+     * their number unless the key sees every database, since one of them may stand for a database it does not see. Nothing says a
+     * team or a person: neither the teams of an entity, nor who made the reference, nor one that means a team or a person itself.
+     */
+    suspend fun listForKey(assetId: UInt, reach: Reach, users: Int): List<ToadieReferenceResponse> = inOneSnapshot {
+        val asset = assetRefs(listOf(assetId))[assetId]
+        if (asset == null || !reach.sees(asset.databaseId)) return@inOneSnapshot emptyList()
+        val usageRelations = toadieUsageRelations()
+        inEffect(assetId, readsToadie = usageRelations != null)
+            .filterNot { isTeamOrUserBlueprint(it.reference.blueprint) }
+            .withUsers(usageRelations, ToadieUsersAsked(if (reach.seesEverything) users else 0, teams = false))
+            .map { it.copy(createdByName = null) }
+            .sortedWith(NEAREST_FIRST)
+    }
+
+    /** The references that count for the asset: its own and those said above it. */
+    private suspend fun inEffect(assetId: UInt, readsToadie: Boolean): List<ReadReference> =
+        SqlText(
             """WITH p AS (SELECT id, database_id, schema_id, table_id FROM assets WHERE id = """,
         ).bind(assetId).sql(
             """)
@@ -60,11 +84,6 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
                  LEFT JOIN assets s ON s.id = a.schema_id LEFT JOIN assets t ON t.id = a.table_id
                  LEFT JOIN users u ON u.id = x.created_by""",
         ).rows { it.toReference(assetId) }
-        ToadieReferenceList(
-            rows.withUsers(usageRelations).withTeams(readsToadie)
-                .sortedWith(compareBy({ it.inherited }, { -it.asset.kind.ordinal }, { it.createdAt }, { it.id })),
-        )
-    }
 
     /**
      * The references to one entity of Toadie, where they are said: SAME before USED_BY, then by the path of the asset. Both keys compare
@@ -116,7 +135,7 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
                  JOIN databases d ON d.id = a.database_id AND ${soundDatabase("d")}
                  LEFT JOIN assets s ON s.id = a.schema_id LEFT JOIN assets t ON t.id = a.table_id
                  LEFT JOIN users u ON u.id = x.created_by WHERE x.id = """,
-        ).bind(id).rows { it.toReference(null) }.withUsers(usageRelations).withTeams(readsToadie).singleOrNull()
+        ).bind(id).rows { it.toReference(null) }.withUsers(usageRelations, ToadieUsersAsked.ALL).withTeams(readsToadie).singleOrNull()
     }
 
     /**
@@ -135,6 +154,10 @@ class ToadieReferenceService(private val database: R2dbcDatabase) {
         removeToadieReference(events, id, actingUserId, reach)
     }
 }
+
+/** An asset's own references, then those of its table, schema and database, each in the order they were made. */
+private val NEAREST_FIRST =
+    compareBy<ToadieReferenceResponse>({ it.inherited }, { -it.asset.kind.ordinal }, { it.createdAt }, { it.id })
 
 private fun matchPage(page: PageResponse<ToadieMatch>, entity: ToadieEntityState) =
     ToadieMatchPage(page.items, page.page, page.pageSize, page.total, entity)
@@ -168,9 +191,12 @@ private class ReadReference(val reference: ToadieReferenceResponse, val entity: 
  * The references with who uses their entities, in one statement for all of them. Nothing is known, so no total is said, where
  * [usageRelations] names none (also where Toadie is not read) and where the reference has no users to say.
  */
-private suspend fun List<ReadReference>.withUsers(usageRelations: List<String>?): List<ToadieReferenceResponse> {
+private suspend fun List<ReadReference>.withUsers(
+    usageRelations: List<String>?,
+    asked: ToadieUsersAsked,
+): List<ToadieReferenceResponse> {
     if (usageRelations.isNullOrEmpty()) return map { it.reference }
-    val users = toadieUsersOf(mapNotNull { it.used }.toSet(), usageRelations)
+    val users = toadieUsersOf(mapNotNull { it.used }.toSet(), usageRelations, asked)
     return map { read ->
         val used = read.used ?: return@map read.reference
         val found = users[used]

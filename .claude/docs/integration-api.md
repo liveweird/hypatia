@@ -102,7 +102,10 @@ above); a new key reaches everything unless the request says otherwise.
   the answer does not tell the two apart, and both cost the same two lookups, so its time tells next to nothing. The audit trail does: `integration.limit_denied` ([observability.md](observability.md)).
 - `get_asset`: `links` lists only those with both ends seen, and the cut at 1,000 with `linksTruncated` is made among them;
   `linksOutside` is how many more lead to a database the key does not see, all kinds together, absent when there is none. The number
-  is all that is told of them: no path, note or constraint name.
+  is all that is told of them: no path, note or constraint name. `toadieReferences` are said in the asset's own database, so the key
+  reads them all, but **a key that does not see every database gets `usedByTotal` without `usedBy`**: an entity of Toadie that uses
+  another may stand for a database the key does not see. It can work a name out with `toadieUsers` in `run_query` all the same
+  ([security.md](security.md) "Reading Toadie").
 - `list_links`: `items` and `total` hold only links with both ends seen. `linksOutside` is how many more links within `within`, at the
   `end` asked for, lead to a database the key does not see, absent when there is none. **`kind`, `provenance` and `noteContains` never
   narrow it**: a number that did would tell what a hidden link's note says, one guess at a time.
@@ -181,9 +184,9 @@ and it says why `update_links`, and a `write` key's `remove_link`, refuse it). `
 | `list_classifications` | read | the classification registry; other tools take its keys |
 | `list_owners` | read | the teams that answer for assets, with their contact, paged; other tools take their keys |
 | `search_assets` | read | schemas, tables or columns by words and by what is known about them (the asset list's filters, `owner` and `unowned` among them) |
-| `get_asset` | read | one asset with its keys, links, classifications, children (at most 500 listed), `linksOutside` ("What a key reaches"), and apart from them the key's own waiting suggestions about it (`suggestions`, at most 20, `suggestionsTruncated`) and how many of other keys' (`suggestionsOfOthers`) |
+| `get_asset` | read | one asset with its keys, links, classifications, children (at most 500 listed), `linksOutside` ("What a key reaches"), what it is said to be in Toadie (`toadieReferences`, at most 50, "References to Toadie in an answer"), and apart from them the key's own waiting suggestions about it (`suggestions`, at most 20, `suggestionsTruncated`) and how many of other keys' (`suggestionsOfOthers`) |
 | `list_links` | read | the links (foreign keys, lineage, duplicates) within a database, schema, table or column (`within`), oldest first, paged; narrowed by `end` (`SOURCE`, `TARGET`, `EITHER`, the default), `kind`, `provenance` and `noteContains` (at most 200 characters, ignoring case and accents; a blank one is none); items as `get_asset` words them, `linksOutside` ("What a key reaches") |
-| `run_query` | read | a read-only graph query over the metadata, paged; it may ask for the references to Toadie in effect (`toadieSameAs`, `toadieUsedBy`, by the names an entity has now) and for who uses them according to Toadie (`toadieUsers`), which no tool shows or writes |
+| `run_query` | read | a read-only graph query over the metadata, paged; it may ask for the references to Toadie in effect (`toadieSameAs`, `toadieUsedBy`, by the names an entity has now) and for who uses them according to Toadie (`toadieUsers`); it answers with assets, `get_asset` shows the references, and no tool writes one |
 | `describe_query_language` | read | the labels, properties, relationships, syntax and examples `run_query` accepts (the classification keys are in it, the keys of the owners are not: `list_owners` has them) |
 | `describe_lineage_method` | read | no arguments; `{method: [lines]}`, how to record the lineage an application's code makes ("The lineage method") |
 | `list_duplicate_candidates` | read | groups of same-named, same-typed columns, as long as one of them is not linked to another |
@@ -203,8 +206,25 @@ A database, schema or table in `get_asset` (its children too), `search_assets` a
 ([catalog-model.md](catalog-model.md) "Owners"): `owner`, the one set on it by hand; `toadieOwner`, the one a team of Toadie gives it
 itself, also beside an `owner`; and `inheritedOwner`, the nearest one above, only where it has neither (a column has only this one).
 Where both of its own are there, `owner` counts until a person decides, which the descriptions of `list_owners`, `get_asset` and
-`annotate_assets` say. No answer says the team, its title, the reference behind it or what a person has still to decide, and no key can set
+`annotate_assets` say. No answer says the team, its title, which reference the owner comes from or what a person has still to decide, and no key can set
 or remove `toadieOwner`: what `annotate_assets` writes is `owner`, so a `trusted` key that empties it leaves the asset with Toadie's.
+
+### References to Toadie in an answer
+
+`get_asset`, and no other tool, says what an asset is in Toadie ([catalog-model.md](catalog-model.md) "References to Toadie"):
+`toadieReferences`, its own first and then those of its table, schema and database, absent when there is none. The assets under
+`contains` carry none.
+- **An item** has `id` (its own) or `from` (the path of the asset above that it was said of; never both), `kind` (`SAME`, `USED_BY`),
+  `blueprint` and `identifier` (the last Hypatia knew), `title`, `state` (`toadieState` of the REST API), `goneSince` (an ISO time),
+  `note`, `usedBy` and `usedByTotal`. What is null is left out. `usedByTotal` is `0` when Toadie names nobody and absent when nothing is known.
+- **`usedBy`** has the first 10 (`MAX_LISTED_TOADIE_USERS`) in the order of the REST API, each with `blueprint`, `identifier`, `title` and
+  `relations`. A key with a chosen list of databases gets the number only ("What a key reaches").
+- **Left out, on purpose** (`ToadieReferenceService.listForKey`, which does not read it either): teams and people. Not the teams of the
+  entity or of its users, not a reference that means a `_team` or a `_user` itself, not such a user (`usedByTotal` counts it), and not who
+  added the reference. An agent sees of a team only the name and the key of the owner tied to it. Nor the owner that follows from the
+  reference, which the asset says itself (`toadieOwner`), nor whatever another key has waiting.
+- Titles, names and notes are text of another system or of a person, which the description says.
+- **At most 50 are listed** (`MAX_LISTED_TOADIE_REFERENCES`), then `toadieReferencesTruncated: true`. 150 can be in effect: 50 each for the table, schema and database. An asset's own come first and all fit, so a key always reads every `id` it could remove.
 
 ### The lineage method
 
@@ -387,6 +407,7 @@ The per-IP bucket sits above the per-key one, so several keys behind one NAT can
 
 `IntegrationMcpTest` (the protocol, body caps, the shared catalogue), `McpToolsTest` (argument decoding, the `guarded` mapper, the ranking of scopes and the refusal, the per-call allowance), `McpSuggestionToolsTest` (what a `write` key's entries do and say), `McpSuggestionReadTest` (what a key reads back, and never of another key), `McpCatalogToolsTest` (a `trusted` key's), `McpLinkCorrectionTest` (`update_links` for both scopes, with held interleavings), `McpLineageMethodTest` (what the lineage method names exists), `McpBodyScanTest`, `McpSdkSmokeTest`,
 `McpDoorTest` (source pins: the tools name no service, and nothing of `integration/` takes `Reach.EVERYTHING`),
+`McpToadieReadTest` (`toadieReferences`: what is in an item and what never is),
 `McpReachTest` and `ReachTest` (what a key reaches, and that without a chosen list the statements are word for word the same),
 `IntegrationLimitsTest`, `ClientBudgetTest`, `IntegrationClientTest` (key management), `IntegrationClientSecurityTest` (reverse credentials, key
 handling). A test of a domain tool pins its scope, its all-or-none writes and its audit event; one that applies an entry uses a `trusted` key, because a `write` key suggests. The admission-permit count has one test seam, `integration.admissionPermits`, honoured in development mode only; zero

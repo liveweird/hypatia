@@ -6,6 +6,7 @@ import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textList
 import ch.nokillswit.infra.db.textOrNull
+import ch.nokillswit.toadie.TEAM_BLUEPRINT
 import io.r2dbc.spi.Row
 import kotlinx.serialization.json.Json
 
@@ -23,8 +24,16 @@ internal const val MAX_TOADIE_USER_TEAMS = 10
 /** That the source `u` of the relation `r` is still in Toadie and is not what it is said to use. The names are judged beside it. */
 private const val USER_OF_RELATION = "u.id = r.from_id AND u.gone_since IS NULL AND r.from_id <> r.to_id"
 
-/** The users of one entity: the first [MAX_TOADIE_USERS], and how many there are. */
+/** The users of one entity: the first of them, and how many there are. */
 internal class ToadieUsers(val first: List<ToadieUser>, val total: Int)
+
+/** Which users of an entity are read: the first [most], with [teams] their teams and those that are a team themselves. */
+internal class ToadieUsersAsked(val most: Int, val teams: Boolean) {
+    companion object {
+        /** What a person sees. */
+        val ALL = ToadieUsersAsked(MAX_TOADIE_USERS, teams = true)
+    }
+}
 
 /** The first teams of the entity `p`, by title (else identifier), as JSON. */
 private val TEAMS = "SELECT COALESCE(jsonb_agg(jsonb_build_object('identifier', f.identifier, 'title', f.title) " +
@@ -35,21 +44,32 @@ private val TEAMS = "SELECT COALESCE(jsonb_agg(jsonb_build_object('identifier', 
 
 /**
  * Who uses each of [entities] (Toadie's ids) by one of [relations], in one statement in the caller's transaction, however many
- * entities are asked about. An entity nobody uses has no entry.
+ * entities are asked about: as many as are [asked] for by title, else identifier. An entity nobody uses has no entry; the total
+ * counts whoever is left out.
  */
-internal suspend fun toadieUsersOf(entities: Collection<UInt>, relations: List<String>): Map<UInt, ToadieUsers> {
+internal suspend fun toadieUsersOf(
+    entities: Collection<UInt>,
+    relations: List<String>,
+    asked: ToadieUsersAsked,
+): Map<UInt, ToadieUsers> {
     if (entities.isEmpty() || relations.isEmpty()) return emptyMap()
+    // Teams that are left out stand last, so that they take no place, and one line is always read, for the total it carries.
+    val order = if (asked.teams) "" else "LOWER(blueprint) = '$TEAM_BLUEPRINT', "
     val rows = SqlText(
         "WITH line AS (SELECT r.to_id AS used, u.id, u.blueprint, u.identifier, NULLIF(u.title, '') AS title, " +
             "array_agg(r.relation::text ORDER BY r.relation) AS relations FROM toadie_relations r JOIN toadie_entities u ON " +
             "$USER_OF_RELATION WHERE r.to_id = ",
     ).bindAnyId(entities).sql(" AND r.relation = ").bindAnyText(relations)
         .sql(" GROUP BY r.to_id, u.id), placed AS (SELECT line.*, count(*) OVER (PARTITION BY used) AS total, ")
-        .sql("row_number() OVER (PARTITION BY used ORDER BY LOWER(COALESCE(title, identifier)), id) AS place FROM line) ")
-        .sql("SELECT p.used, p.blueprint, p.identifier, p.title, p.relations, p.total, ($TEAMS) AS teams FROM placed p ")
-        .sql("WHERE p.place <= $MAX_TOADIE_USERS ORDER BY p.used, p.place")
+        .sql("row_number() OVER (PARTITION BY used ORDER BY ${order}LOWER(COALESCE(title, identifier)), id) AS place FROM line) ")
+        .sql("SELECT p.used, p.blueprint, p.identifier, p.title, p.relations, p.total, ")
+        .sql("${if (asked.teams) "($TEAMS)" else "'[]'"} AS teams FROM placed p ")
+        .sql("WHERE p.place <= ${asked.most.coerceAtLeast(1)} ORDER BY p.used, p.place")
         .rows { Line(it.long("used").toUInt(), it.int("total"), it.toUser()) }
-    return rows.groupBy { it.used }.mapValues { (_, lines) -> ToadieUsers(lines.map { it.user }, lines.first().total) }
+    return rows.groupBy { it.used }.mapValues { (_, lines) ->
+        val users = lines.map { it.user }.filter { asked.teams || !it.blueprint.equals(TEAM_BLUEPRINT, ignoreCase = true) }
+        ToadieUsers(users.take(asked.most), lines.first().total)
+    }
 }
 
 private class Line(val used: UInt, val total: Int, val user: ToadieUser)

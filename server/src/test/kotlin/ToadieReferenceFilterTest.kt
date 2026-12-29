@@ -399,7 +399,7 @@ class ToadieReferenceFilterTest {
     // --- Agents ------------------------------------------------------------------------------------------------------------------
 
     @Test
-    fun `a key reads them through the query tool and has no way to add, remove or list one`() = testApplication {
+    fun `a key asks for them in a query and reads them in get_asset, and has no way to add or remove one`() = testApplication {
         configureApp("integration.enabled" to "true")
         startApplication()
         val admin = catalogAdmin()
@@ -412,9 +412,9 @@ class ToadieReferenceFilterTest {
                 val asked = "MATCH (t:Table) WHERE 'SERVICE $unique' IN t.toadieUsedBy RETURN t"
                 val found = agent.call("run_query", mcpArgs("query" to asked))
                 assertEquals(listOf(orders.path), found.items.map { it["path"]!!.jsonPrimitive.content }, "$scope: ${found.message}")
-                // Nothing of a reference is in what a tool shows, whatever is asked.
+                assertTrue(unique !in found.data.toString(), "$scope: a query answers with assets, never with a reference")
                 val shown = agent.call("get_asset", mcpArgs("path" to orders.path))
-                assertTrue(unique !in shown.data.toString(), "$scope: get_asset shows no reference")
+                assertTrue(unique in shown.data.getValue("toadieReferences").toString(), "$scope: get_asset shows the reference")
                 // What a key enters is judged by its own tools, which have no field for a reference.
                 if (scope != IntegrationScope.READ) {
                     agent.call(

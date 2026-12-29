@@ -51,6 +51,8 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
@@ -598,7 +600,7 @@ class ToadieReferenceCopyTest {
     }
 
     @Test
-    fun `a key is told nothing more than before, and no tool shows a title`() = testApplication {
+    fun `a key reads a title in get_asset only, and cannot search the entities`() = testApplication {
         readingToadie("integration.enabled" to "true")
         val admin = administrator()
         val db = admin.shopDatabase()
@@ -612,8 +614,12 @@ class ToadieReferenceCopyTest {
             assertEquals(listOf(orders.path), found.items.map { it["path"]!!.jsonPrimitive.content }, found.message)
             assertFalse("SecretTitle" in found.data.toString())
             val shown = agent.call("get_asset", mcpArgs("path" to orders.path))
-            assertFalse("SecretTitle" in shown.data.toString())
-            assertFalse("key-$tag" in shown.data.toString(), "get_asset shows no reference")
+            val said = shown.data["toadieReferences"]!!.jsonArray.single().jsonObject
+            assertEquals("SecretTitle$tag", said["title"]!!.jsonPrimitive.content)
+            assertEquals("key-$tag", said["identifier"]!!.jsonPrimitive.content)
+            val listed = agent.call("search_assets", mcpArgs("within" to orders.path.substringBeforeLast('.')))
+            assertTrue(listed.items.any { it["path"]!!.jsonPrimitive.content == orders.path }, listed.message)
+            for (hidden in listOf("SecretTitle", "key-$tag")) assertFalse(hidden in listed.data.toString(), "search_assets: $hidden")
             val search = jsonClient().get(SEARCH_PATH) { headers.append("Authorization", "Bearer ${agent.key}") }
             assertEquals(HttpStatusCode.Unauthorized, search.status, "a key opens no REST route")
         }

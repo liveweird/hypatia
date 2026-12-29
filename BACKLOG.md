@@ -8,6 +8,8 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 ## Integrations
 
 - [next] **More of Toadie.** Agents reading or suggesting the links.
+- [new] **Names of Toadie read out by a limited key.** `get_asset` tells a key that sees only some databases how many use an entity, not
+  who, but `toadieUsers` in `run_query` with `STARTS WITH` or `=~` gives the names letter by letter. Allow such a key whole names only.
 - [new] **How many owners wait for a decision**, on the overview and beside the menu entry, as for suggestions.
 - [new] **A word before approving a suggested owner that differs from Toadie's.** The approval makes a new question today, and the dialog
   does not say so.
