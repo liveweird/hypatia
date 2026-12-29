@@ -213,6 +213,8 @@ class SuggestionApproveOneTest {
                     description to SuggestionApproveOneRequest(origin = DataOrigin.CALCULATED),
                     description to SuggestionApproveOneRequest(transformation = LinkTransformation.COPY),
                     description to SuggestionApproveOneRequest(text = "   "),
+                    noteId to SuggestionApproveOneRequest(text = ""),
+                    mark to SuggestionApproveOneRequest(text = "   "),
                     description to SuggestionApproveOneRequest(text = "x".repeat(10_001)),
                     description to SuggestionApproveOneRequest(text = "a\u0001b"),
                     originId to SuggestionApproveOneRequest(text = "Words"),
@@ -228,8 +230,11 @@ class SuggestionApproveOneTest {
                 for ((id, request) in bad) person.approveOne(id, request).assertRefused(HttpStatusCode.BadRequest)
                 for (id in key.ids()) assertEquals("PENDING", stored(id).status)
                 // What is wrong on the face of a request is a 400 whether or not the id is there; what needs the row is not judged for an
-                // id that is not (a 404, whatever the edit would have been).
-                person.approveOne(2_000_000_000u, SuggestionApproveOneRequest(text = "   ")).assertRefused(HttpStatusCode.BadRequest)
+                // id that is not (a 404, whatever the edit would have been): whether a blank text says something depends on the row.
+                for (text in listOf("a\u0001b", "x".repeat(10_001))) {
+                    person.approveOne(2_000_000_000u, SuggestionApproveOneRequest(text = text)).assertRefused(HttpStatusCode.BadRequest)
+                }
+                person.approveOne(2_000_000_000u, SuggestionApproveOneRequest(text = "   ")).assertRefused(HttpStatusCode.NotFound)
                 person.approveOne(2_000_000_000u, SuggestionApproveOneRequest(force = true)).assertRefused(HttpStatusCode.BadRequest)
                 val unfit = SuggestionApproveOneRequest(transformation = LinkTransformation.COPY)
                 person.approveOne(2_000_000_000u, unfit).assertRefused(HttpStatusCode.NotFound)

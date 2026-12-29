@@ -2,8 +2,10 @@ package ch.nokillswit
 
 import ch.nokillswit.authz.ForbiddenException
 import ch.nokillswit.catalog.AssetEventType
+import ch.nokillswit.catalog.DataOrigin
 import ch.nokillswit.catalog.LinkKind
 import ch.nokillswit.catalog.LinkRequest
+import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.MAX_TOADIE_REFERENCES_PER_ASSET
 import ch.nokillswit.catalog.OwnerRef
 import ch.nokillswit.catalog.OwnerResponse
@@ -62,6 +64,9 @@ class SuggestionReferenceApprovalTest {
     private fun shop(reads: Boolean = true, block: suspend ToadieOwnerFixture.(ReferenceShop) -> Unit) = fixture.referenceShop(reads, block)
 
     private fun OwnerResponse.ref() = OwnerRef(id, key, name, contact)
+
+    /** An addition with the note [agents] that a person approves with the text [sent]. */
+    private data class Case(val path: String, val agents: String?, val sent: String, val note: String?, val edited: Boolean)
 
     /** [count] references of [asset] that no reading knows, by SQL. */
     private fun fill(asset: UInt, by: UInt, count: Int) = ScheduledCopyDatabase.sql(
@@ -467,22 +472,161 @@ class SuggestionReferenceApprovalTest {
     }
 
     @Test
-    fun `nothing about a reference can be edited, and what a request says of a link does not fit it`() = shop { shop ->
+    fun `only the note of a reference to add can be edited, and what a request says of a link does not fit it`() = shop { shop ->
+        with(shop) {
+            val store = entity("store")
+            val leaves = entity("leaves")
+            toadieSays(store, leaves)
+            val orders = asset("orders")
+            val said = admin.say(orders.id, leaves)
+            val agent = key()
+            agent.suggest(adding(orders.id, store, note = "the agent's"), SuggestedReferenceRemoval(said.id))
+            val (removal, addition) = list().items.sortedBy { it.action != SuggestionAction.REMOVE }
+            val owner = admin.createOwner().id
+            val requests = listOf(
+                addition.id to SuggestionApproveOneRequest(ownerId = owner),
+                addition.id to SuggestionApproveOneRequest(origin = DataOrigin.CALCULATED),
+                addition.id to SuggestionApproveOneRequest(transformation = LinkTransformation.COPY),
+                addition.id to SuggestionApproveOneRequest(
+                    force = true, revision = addition.assetRevision, linkSeen = SuggestionLinkSeen(null, null),
+                ),
+                addition.id to SuggestionApproveOneRequest(text = "x".repeat(2_001)),
+                addition.id to SuggestionApproveOneRequest(text = "a\u0001b"),
+                removal.id to SuggestionApproveOneRequest(text = "My note"),
+                removal.id to SuggestionApproveOneRequest(text = ""),
+                removal.id to SuggestionApproveOneRequest(text = "   "),
+            )
+
+            for ((id, request) in requests) assertEquals(HttpStatusCode.BadRequest, approveOne(id, request).status, "$request")
+
+            assertEquals(2, list().items.size)
+            assertEquals(listOf(said.id), references(orders.id).map { it.id })
+        }
+    }
+
+    @Test
+    fun `a note a person changed is the note of the reference, and the history and the audit event say it was edited`() = shop { shop ->
         with(shop) {
             val store = entity("store")
             toadieSays(store)
             val orders = asset("orders")
-            key().suggest(adding(orders.id, store))
+            val agent = key()
+            agent.suggest(adding(orders.id, store, note = "the agent's"))
             val row = only()
-            val requests = listOf(
-                SuggestionApproveOneRequest(text = "My note"),
-                SuggestionApproveOneRequest(ownerId = admin.createOwner().id),
-                SuggestionApproveOneRequest(force = true, revision = row.assetRevision, linkSeen = SuggestionLinkSeen(null, null)),
+            val secret = "secret-${UUID.randomUUID()}"
+
+            withAuditCapture { capture ->
+                val response = approveOne(row.id, SuggestionApproveOneRequest(text = "  $secret  "))
+                assertEquals(HttpStatusCode.NoContent, response.status, response.bodyAsText())
+                val event = assertNotNull(
+                    capture.awaitEvent { it.message == "suggestion.approved" && it.hasKeyValue("suggestionId", row.id.toLong()) },
+                )
+                assertTrue(event.hasKeyValue("edited", true))
+                assertFalse(capture.events.any { logged -> logged.keyValuePairs.orEmpty().any { secret in it.value.toString() } })
+            }
+
+            val reference = references(orders.id).single()
+            assertEquals(listOf(secret, "Test", false), reference.let { listOf(it.note, it.createdByName, it.byAgent) })
+            val line = admin.lastEvent(orders.id)
+            assertEquals(AssetEventType.REFERENCE_ADDED.name, line.type.toString())
+            assertEquals(listOf(agent.name, "true"), listOf(line.params["suggestedBy"], line.params["suggestionEdited"]))
+            assertFalse(line.params.values.any { secret in it })
+            val decided = list("&status=APPROVED").items.single()
+            assertEquals(listOf("the agent's", true), listOf(decided.text, decided.edited))
+        }
+    }
+
+    @Test
+    fun `a blank note takes the note away, a person may give one, and the agent's own is no edit`() = shop { shop ->
+        with(shop) {
+            val store = entity("store")
+            toadieSays(store)
+            val cases = listOf(
+                // What the agent wrote, what the person sends, the note of the reference, and whether that is an edit.
+                Case("orders", "the agent's", "", null, true),
+                Case("customers", "the agent's", "  the agent's  ", "the agent's", false),
+                Case("order_totals", null, "a person's", "a person's", true),
             )
+            val agent = key()
+            for (case in cases) {
+                val asset = asset(case.path)
+                agent.suggest(adding(asset.id, store, note = case.agents))
+                val response = approveOne(only().id, SuggestionApproveOneRequest(text = case.sent))
+                assertEquals(HttpStatusCode.NoContent, response.status, response.bodyAsText())
 
-            for (request in requests) assertEquals(HttpStatusCode.BadRequest, approveOne(row.id, request).status, "$request")
+                assertEquals(case.note, references(asset.id).single().note, "$case")
+                val edited = list("&status=APPROVED&assetId=${asset.id}").items.single().edited
+                assertEquals(case.edited, edited, "$case")
+                assertEquals(if (case.edited) "true" else null, admin.lastEvent(asset.id).params["suggestionEdited"], "$case")
+            }
 
-            assertEquals(emptyList(), references(orders.id))
+            // Neither said anything, so a blank text says nothing new.
+            val other = entity("other")
+            toadieSays(store, other)
+            val orders = asset("orders")
+            agent.suggest(adding(orders.id, other))
+            assertEquals(HttpStatusCode.NoContent, approveOne(only().id, SuggestionApproveOneRequest(text = "   ")).status)
+            assertNull(references(orders.id).single { it.identifier == other.identifier }.note)
+            assertNull(admin.lastEvent(orders.id).params["suggestionEdited"])
+        }
+    }
+
+    @Test
+    fun `another note for a reference the asset has already is a 409, and without one nothing is written`() = shop { shop ->
+        with(shop) {
+            val store = entity("store")
+            toadieSays(store)
+            val orders = asset("orders")
+            key().suggest(adding(orders.id, store, note = "the agent's"))
+            val before = only()
+            // Added since the person looked.
+            admin.say(orders.id, store)
+            val events = admin.eventCount(orders.id)
+            assertEquals(SuggestionCondition.ALREADY_SO, only().condition)
+
+            for (request in listOf(
+                SuggestionApproveOneRequest(text = "a person's"),
+                SuggestionApproveOneRequest(text = ""),
+                SuggestionApproveOneRequest(text = "a person's", revision = before.assetRevision + 1),
+                SuggestionApproveOneRequest(text = "a person's", force = true, revision = before.assetRevision),
+            )) {
+                val detail = approveOne(before.id, request).assertConflict("already-so")
+                assertContains(detail, "reference")
+            }
+
+            assertEquals(before.id, only().id, "it still waits")
+            assertEquals(HttpStatusCode.NoContent, approveOne(before.id, SuggestionApproveOneRequest(text = "the agent's")).status)
+            assertEquals(listOf<String?>(null), references(orders.id).map { it.note })
+            assertEquals(events, admin.eventCount(orders.id))
+            assertFalse(list("&status=APPROVED").items.single().edited)
+        }
+    }
+
+    @Test
+    fun `an approval with another note is a yes to the reference, so an earlier rejection no longer stands`() = shop { shop ->
+        with(shop) {
+            val store = entity("store")
+            toadieSays(store)
+            val orders = asset("orders")
+            val one = key()
+            val two = key()
+            val three = key()
+            one.suggest(adding(orders.id, store, note = "one"))
+            two.suggest(adding(orders.id, store, note = "two"))
+            three.suggest(adding(orders.id, store, note = "two"))
+            reject(of(one).id, "No")
+            val row = of(two)
+            assertEquals(SuggestionCondition.REJECTED_BEFORE, row.condition)
+            approveOne(row.id, SuggestionApproveOneRequest(text = "a person's")).assertConflict("rejected-before")
+
+            val request = SuggestionApproveOneRequest(text = "a person's", force = true, revision = row.assetRevision)
+            assertEquals(HttpStatusCode.NoContent, approveOne(row.id, request).status)
+
+            assertEquals(listOf("a person's"), references(orders.id).map { it.note })
+            assertNull(of(three).earlierRejection)
+            admin.unsay(references(orders.id).single().id)
+            val again = one.suggest(adding(orders.id, store, note = "one"))
+            assertEquals(listOf(0, 1), listOf(again.refused.size, again.suggested))
         }
     }
 

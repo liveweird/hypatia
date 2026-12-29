@@ -175,18 +175,20 @@ export function ReferenceName({
 }
 
 /**
- * A reference to Toadie to add or to remove: the entity, what is wrong with it now, and a note. To add, the note is the agent's; to
- * remove, it is the one on the reference now (`current.text`), which goes with it and which a dialog that shows it elsewhere leaves
- * out (`removedNote`). `disclosure` controls whichever it is. `effect` says what an approval would do to the owner.
+ * A reference to Toadie to add or to remove: the entity, what is wrong with it now, and a note. To add, the note is the agent's,
+ * which a dialog that has it in a field leaves out (`addedNote`); to remove, it is the one on the reference now (`current.text`),
+ * which goes with it and which a dialog that shows it elsewhere leaves out (`removedNote`). `disclosure` controls whichever it is. `effect` says what an approval would do to the owner.
  */
 export function ReferenceChange({
   suggestion,
   disclosure,
+  addedNote = true,
   removedNote = true,
   effect = true,
 }: {
   suggestion: Suggestion;
   disclosure?: TextDisclosure;
+  addedNote?: boolean;
   removedNote?: boolean;
   effect?: boolean;
 }) {
@@ -203,7 +205,7 @@ export function ReferenceChange({
           {t("suggestions.reference.notRead")}
         </Text>
       )}
-      {action === "ADD" && text && (
+      {action === "ADD" && addedNote && text && (
         <LabelledText label={t("suggestions.link.note")}>
           <RawText text={text} size="xs" miw={0} {...disclosure} />
         </LabelledText>

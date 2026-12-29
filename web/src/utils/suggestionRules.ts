@@ -14,10 +14,11 @@ export function canForce(suggestion: Suggestion): boolean {
   return condition !== null && FORCEABLE.includes(condition) && !(condition === "ASSET_REMOVED" && (kind === "LINK" || kind === "REFERENCE"));
 }
 
-/** Whether the person may change the value before approving: a description, an origin note, an origin or an owner to set, or the transformation of a derived link to add or to correct. */
+/** Whether the person may change the value before approving: a description, an origin note, an origin or an owner to set, the transformation of a derived link to add or to correct, or the note of a reference to Toadie to add. */
 export function canEdit(suggestion: Suggestion): boolean {
   const { kind, action, linkKind } = suggestion;
   if (action === "SET") return kind === "DESCRIPTION" || kind === "ORIGIN_NOTE" || kind === "ORIGIN" || kind === "OWNER";
+  if (kind === "REFERENCE") return action === "ADD";
   return kind === "LINK" && (action === "ADD" || action === "CHANGE") && linkKind === "DERIVED_FROM";
 }
 

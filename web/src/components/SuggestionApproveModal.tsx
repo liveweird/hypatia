@@ -20,7 +20,7 @@ import { useOwnerEffectWords } from "../hooks/useOwnerEffectWords";
 import { useOwners } from "../hooks/useOwners";
 import { SUGGESTIONS_KEY } from "../hooks/usePendingSuggestionCount";
 import { relationOf, RELATION_LABELS } from "../utils/assetLinks";
-import { ASSET_DESCRIPTION_MAX, ORIGIN_NOTE_MAX } from "../utils/limits";
+import { ASSET_DESCRIPTION_MAX, ORIGIN_NOTE_MAX, TOADIE_NOTE_MAX } from "../utils/limits";
 import { isDatabaseBusy, saveErrorMessage } from "../utils/saveError";
 import { canForce, changeLabelKey, conditionHintKey, linkAsItIs } from "../utils/suggestionRules";
 import { refreshAfterDecision } from "../utils/suggestionInvalidation";
@@ -268,12 +268,15 @@ function Replacement({
   origin,
   transformation,
   owner,
+  note = true,
 }: {
   row: Suggestion;
   text: string;
   origin: DataOrigin | null;
   transformation: LinkTransformation | null;
   owner: string | null;
+  /** Off where the note of a reference is in the field beneath. */
+  note?: boolean;
 }) {
   const { t } = useTranslation();
   if (row.action === "CLEAR") return <Text size="sm">{t("suggestions.approve.clears")}</Text>;
@@ -296,7 +299,7 @@ function Replacement({
       return (
         <>
           <Text size="sm">{t(changeLabelKey(row))}</Text>
-          <ReferenceChange suggestion={row} removedNote={false} effect={false} />
+          <ReferenceChange suggestion={row} addedNote={note} removedNote={false} effect={false} />
         </>
       );
     case "LINK":
@@ -430,32 +433,43 @@ function ConditionNotice({ row, blocked }: { row: Suggestion; blocked: boolean }
   );
 }
 
+/** What the field of each kind of text is called and holds. Only the note of a reference may be left empty. */
+const TEXT_FIELDS = {
+  DESCRIPTION: { label: "suggestions.approve.replacement", hint: "suggestions.approve.rawHint", max: ASSET_DESCRIPTION_MAX },
+  ORIGIN_NOTE: { label: "suggestions.approve.replacement", hint: "suggestions.approve.rawHint", max: ORIGIN_NOTE_MAX },
+  REFERENCE: { label: "suggestions.approve.referenceNote", hint: "suggestions.approve.referenceNoteHint", max: TOADIE_NOTE_MAX },
+} as const;
+
+type TextKind = keyof typeof TEXT_FIELDS;
+
+/** The kind of the text a person may change before approving; null where the suggestion has none. */
+function textKindOf({ kind, action }: Suggestion): TextKind | null {
+  if (kind === "DESCRIPTION" || kind === "ORIGIN_NOTE") return kind;
+  return kind === "REFERENCE" && action === "ADD" ? kind : null;
+}
+
+/** What would be sent for what is in the field: a blank note of a reference is no note, the empty string. */
+function textValue(kind: TextKind, text: string): string {
+  return kind === "REFERENCE" && text.trim() === "" ? "" : text;
+}
+
 /** The text field: the agent's own text, the characters in it that cannot be seen, and an offer to take them out. */
-function TextEditor({
-  kind,
-  text,
-  hidden,
-  blank,
-  onChange,
-}: {
-  kind: Suggestion["kind"];
-  text: string;
-  hidden: ReadonlyArray<{ code: string; count: number }>;
-  blank: boolean;
-  onChange: (text: string) => void;
-}) {
+function TextEditor({ kind, text, blank, onChange }: { kind: TextKind; text: string; blank: boolean; onChange: (text: string) => void }) {
   const { t } = useTranslation();
+  const field = TEXT_FIELDS[kind];
+  const hidden = hiddenCharacters(text);
   return (
     <Stack gap="xs">
       <Textarea
-        label={t("suggestions.approve.replacement")}
-        description={t("suggestions.approve.rawHint")}
+        label={t(field.label)}
+        description={t(field.hint)}
+        placeholder={kind === "REFERENCE" ? t("suggestions.correction.noNote") : undefined}
         value={text}
         onChange={(event) => onChange(event.currentTarget.value)}
         autosize
         minRows={3}
         maxRows={12}
-        maxLength={kind === "DESCRIPTION" ? ASSET_DESCRIPTION_MAX : ORIGIN_NOTE_MAX}
+        maxLength={field.max}
         error={blank ? t("suggestions.approve.blank") : undefined}
         data-autofocus
       />
@@ -475,6 +489,43 @@ function TextEditor({
         </Alert>
       )}
     </Stack>
+  );
+}
+
+/**
+ * A text being changed before it is approved: the field, for a reference under what is added, and the word that another note
+ * cannot be set on a reference that is there already (`noteNotSet`).
+ */
+function TextChange({
+  kind,
+  row,
+  text,
+  blank,
+  noteNotSet,
+  onChange,
+}: {
+  kind: TextKind;
+  row: Suggestion;
+  text: string;
+  blank: boolean;
+  noteNotSet: boolean;
+  onChange: (text: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {kind === "REFERENCE" && (
+        <Block title={t("suggestions.approve.replacement")}>
+          <Replacement row={row} text={text} origin={null} transformation={null} owner={null} note={false} />
+        </Block>
+      )}
+      <TextEditor kind={kind} text={text} blank={blank} onChange={onChange} />
+      {noteNotSet && (
+        <Alert color="orange" variant="light" py="xs">
+          {t("suggestions.approve.noteNotSet")}
+        </Alert>
+      )}
+    </>
   );
 }
 
@@ -509,18 +560,21 @@ export default function SuggestionApproveModal({
   });
 
   const editing = mode === "edit";
-  const textEdit = editing && (suggestion.kind === "DESCRIPTION" || suggestion.kind === "ORIGIN_NOTE");
+  const textKind = editing ? textKindOf(suggestion) : null;
+  const value = textKind ? textValue(textKind, text) : "";
   const changes = {
-    ...(textEdit && text !== suggestion.text ? { text } : {}),
+    ...(textKind && value !== (suggestion.text ?? "") ? { text: value } : {}),
     ...(editing ? changesOf(suggestion, { origin, transformation, owner }) : {}),
   };
   const edited = Object.keys(changes).length > 0;
   const live = fresh.data && !fresh.data.gone ? fresh.data : null;
   const row = live?.row ?? suggestion;
+  // A reference that is there already keeps its note: approving writes nothing, so another note can only be refused.
+  const noteNotSet = row.kind === "REFERENCE" && row.condition === "ALREADY_SO" && edited;
   // A person approves over what bulk approval skips, and an edit over an agent's value that is already so replaces what somebody typed.
-  const force = canForce(row) || (row.condition === "ALREADY_SO" && edited);
+  const force = canForce(row) || (row.condition === "ALREADY_SO" && edited && !noteNotSet);
   const blocked = isBlocked(row);
-  const blankText = textEdit && text.trim() === "";
+  const blankText = textKind !== null && textKind !== "REFERENCE" && text.trim() === "";
 
   const approve = useMutation({
     mutationFn: () => {
@@ -540,7 +594,6 @@ export default function SuggestionApproveModal({
     approve.reset();
     void fresh.refetch();
   };
-  const hidden = textEdit ? hiddenCharacters(text) : [];
   const problem = approve.error;
   const conflict = problem instanceof ApiError && problem.status === 409 && !isDatabaseBusy(problem);
   // Somebody decided it first (or it is deleted): it waits no more, and there is nothing left to do but close.
@@ -573,14 +626,8 @@ export default function SuggestionApproveModal({
             <Block title={t("suggestions.approve.nowTitle")}>
               <Now fresh={live} />
             </Block>
-            {textEdit ? (
-              <TextEditor
-                kind={suggestion.kind}
-                text={text}
-                hidden={hidden}
-                blank={blankText}
-                onChange={setText}
-              />
+            {textKind ? (
+              <TextChange kind={textKind} row={row} text={text} blank={blankText} noteNotSet={noteNotSet} onChange={setText} />
             ) : editing && suggestion.kind === "ORIGIN" ? (
               <Select
                 label={t("suggestions.approve.replacement")}
@@ -649,7 +696,7 @@ export default function SuggestionApproveModal({
               color={force ? "orange" : "teal"}
               loading={busy}
               // Not while it is read anew: what would be sent is what is still on the screen, which the server has just refused.
-              disabled={!live || fresh.isFetching || blocked || blankText || conflict}
+              disabled={!live || fresh.isFetching || blocked || blankText || noteNotSet || conflict}
               onClick={() => approve.mutate()}
             >
               {t(force ? "suggestions.approve.anyway" : "suggestions.approve.submit")}
@@ -670,6 +717,7 @@ function isNoLongerWaiting(problem: unknown): boolean {
 function conflictKey(suggestion: Suggestion, type: string | undefined): ParseKeys {
   if (suggestion.kind === "REFERENCE") {
     if (type === "urn:hypatia:suggestion-limit") return "suggestions.approve.error.referenceLimit";
+    if (type === "urn:hypatia:suggestion-already-so") return "suggestions.approve.error.referenceAlreadySo";
     if (type === "urn:hypatia:suggestion-changed-since") return conditionHintKey(suggestion, "CHANGED_SINCE");
     if (type === "urn:hypatia:suggestion-asset-removed") return conditionHintKey(suggestion, "ASSET_REMOVED");
   }

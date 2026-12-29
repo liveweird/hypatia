@@ -106,8 +106,8 @@ describe("a suggested reference to Toadie", () => {
   const owner = ownerRef();
   const row = referenceSuggestion();
 
-  test("is never edited, and its two actions have words of their own", () => {
-    expect(canEdit(row)).toBe(false);
+  test("has a note to edit only where it is added, and its two actions have words of their own", () => {
+    expect(canEdit(row)).toBe(true);
     expect(canEdit({ ...row, action: "REMOVE" })).toBe(false);
     expect(changeLabelKey(row)).toBe("suggestions.change.referenceAdd");
     expect(changeLabelKey({ ...row, action: "REMOVE" })).toBe("suggestions.change.referenceRemove");

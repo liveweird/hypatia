@@ -613,11 +613,25 @@ describe("deciding on suggestions", () => {
       expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
     });
 
+    test("a reference to add is edited from the row's menu and with e; one to remove has nothing to edit", async () => {
+      const references: MockRoute = { match: /\/toadie-references$/, respond: { status: 200, body: { items: [] } } };
+      stack({ items: [referenceSuggestion({ id: 6, text: "why" })], extra: [references] });
+      renderWithProviders(<Suggestions />, { route: "/suggestions" });
+      const { user, dialog } = await openEdit(await rowOf("why"));
+      expect(await within(dialog).findByRole("textbox", { name: /Note on the reference/ })).toHaveValue("why");
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      screen.getAllByRole("row").find((row) => row.hasAttribute("data-row-id"))!.focus();
+      await user.keyboard("e");
+      expect(await screen.findByRole("dialog", { name: "Edit and approve" })).toBeInTheDocument();
+    });
+
     test("a classification and a clearing have nothing to edit", async () => {
       stack({
         items: [
           suggestion({ id: 1, kind: "CLASSIFICATION", action: "ADD", text: null }),
           suggestion({ id: 2, kind: "DESCRIPTION", action: "CLEAR", text: null, asset: ref({ id: 31, name: "phone" }) }),
+          referenceSuggestion({ id: 3, action: "REMOVE" }),
         ],
       });
       renderWithProviders(<Suggestions />, { route: "/suggestions" });

@@ -41,10 +41,12 @@ internal fun sameContent(left: String, right: String): String =
 /**
  * A person's approval, unedited, of the same content AFTER the rejection [rejected]: the newest decision wins, so the rejection no
  * longer counts. An approval is ordered after a rejection by when it was decided, and by id when both were in one millisecond. One a
- * person edited (`edited`) does not count, because they did not approve THIS content.
+ * person edited (`edited`) does not count, because they did not approve THIS content; except of a reference to Toadie, where only
+ * the note can be edited and the note is no part of the content ([sameContent]).
  */
 private fun approvedAfter(rejected: String): String =
-    "EXISTS (SELECT 1 FROM suggestions pa WHERE pa.status = 'APPROVED' AND NOT pa.edited AND ${sameContent(rejected, "pa")} " +
+    "EXISTS (SELECT 1 FROM suggestions pa WHERE pa.status = 'APPROVED' AND (NOT pa.edited OR pa.kind = 'REFERENCE') " +
+        "AND ${sameContent(rejected, "pa")} " +
         "AND (pa.decided_at, pa.id) > ($rejected.decided_at, $rejected.id))"
 
 /**

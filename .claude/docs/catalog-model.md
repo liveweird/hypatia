@@ -425,7 +425,10 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
     the additions in id order, each only while the asset has fewer than 50 of its own: in bulk the rest are `LIMIT`, and one alone is a `409` (`limit`) that names
     references. Rows that say the same (one entity, or the same names where they mean none; one reference to remove) make one change whose line names every key.
     `force` passes `CHANGED_SINCE`, `REJECTED_BEFORE` and `RIVAL`, never `ASSET_REMOVED` nor the limit; what is added is what the names mean NOW, also none, as
-    when a person types them. A person edits nothing about one (`400`): they reject it and add their own.
+    when a person types them. **The one thing a person may change is the note of one to add** (`text` of approving one; the rules
+    of a note typed by hand; a blank one is no note, the same words as the agent's are no edit): the entity and the relation are
+    what was suggested, and one to remove takes nothing (`400`). The line then also has `suggestionEdited`. A reference the asset
+    has already keeps its note, so approving with another one is a `409` (`already-so`). A bulk approval changes nothing.
   - **`ownerEffect`** (`markOwnerEffects`, people's list only, one statement for a page): the owner that Toadie gives the asset by its own references now and after this
     suggestion alone, null when the two are the same, and for a row that is not PENDING, not `SAME`, `ALREADY_SO` or `ASSET_REMOVED`. It is the rule of the owners themselves (`toadieOwned`), so
     an entity of a second team shows as an owner taken away. It says nothing of the hand-set owner, which wins over both and is in `current.owner`, nor how many assets below
@@ -526,8 +529,8 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   condition to it, so a new condition is added in those two places and the single approval has it. A person's edit does not lift
   `REJECTED_BEFORE` (what was rejected is the agent's content): approving over it is `force`. That is how one person may reject a row and
   then approve the identical row of another key: one at a time, knowingly, never in bulk. **The edit**: `text`
-  (a description or an origin note, judged as when typed by hand, never blank), `origin` (an origin) or `ownerId` (an owner suggestion that sets one) replaces the agent's value; an
-  absent or null field keeps it; a field that does not fit the kind is `400` (a classification and a reference to Toadie take none; a link takes only a
+  (a description or an origin note, never blank; the note of a reference to Toadie to add, where blank means none; judged as when typed by hand), `origin` (an origin) or `ownerId` (an owner suggestion that sets one) replaces the agent's value; an
+  absent or null field keeps it; a field that does not fit the kind is `400` (a classification takes none; a reference to Toadie takes only `text`, one to add; a link takes only a
   `transformation`, and only a link to add or to correct that is DERIVED_FROM). A value equal to the agent's is no edit. The row keeps the agent's content; `edited` is
   true only when the applied value differs, and then the history line also has `suggestionEdited` = `true` beside `suggestedBy` (the
   words are the person's). An edited value the catalog already says is approved and changes nothing, whatever the condition of the
@@ -538,16 +541,16 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   classifications or of 50 references, the removed link of a correction (`LINK_GONE`), an end of a link that has left its database, a suggestion that is not pending, or an asset that is DELETED. Without `force` only `OK` and `ALREADY_SO` go through. **What
   `force` passes was seen**: where it carries the row over a condition, the stamp read under the locks must be the one sent, else `409`
   `condition-changed` and nothing changes; a row that is `OK` or `ALREADY_SO` by then needs no comparing. The person's edit is no part
-  of the stamp, so an `ALREADY_SO` row that they edit (forced as `CHANGED_SINCE`) needs it like the rest. **The
+  of the stamp, so an `ALREADY_SO` row of metadata that they edit (forced as `CHANGED_SINCE`) needs it like the rest. **The
   order of the answers**: `400` for a request wrong on its face (`force` without `revision` or `conditionStamp`, `conditionStamp` or
-  `linkSeen` without `force`, a blank or malformed `text`; no row is looked at); `404` (never existed, replaced, taken back, or its asset DELETED: all alike, whatever the body); `409` not pending; `400`
-  for an edit that does not fit the kind (and for `linkSeen` on what neither corrects nor removes a link, or a forced correction
-  or removal without it); `409` for what `force` cannot pass (classification gone, owner gone, limit; for a reference also the removed asset; for a link also
+  `linkSeen` without `force`, a too long or malformed `text`; no row is looked at); `404` (never existed, replaced, taken back, or its asset DELETED: all alike, whatever the body); `409` not pending; `400`
+  for an edit that does not fit the kind, a blank `text` for anything but a reference's note among them (and for `linkSeen` on what neither corrects nor removes a link, or a forced correction
+  or removal without it); `409` for what `force` cannot pass (classification gone, owner gone, limit; for a reference also the removed asset, and a reference that is there already when the person changed its note, `already-so`; for a link also
   the removed link of a correction, `link-gone`, and a link that is there already when the person changed its transformation:
   problem type `already-so`, "change it directly", because approving would drop what they asked for); `409` revision
   changed (for a link the source's, read and not locked: a link takes no revision; or `linkSeen`, below); `409` for the conditions `force` passes (without `force` the condition's own type, with it `condition-changed`). Approving one of two rivals leaves the other pending, and it then reads
   `CHANGED_SINCE` (the field it would replace is another now). An approval with `edited = true` is not an approval of the agent's
-  content for what was rejected (below).
+  content for what was rejected (below), except of a reference to Toadie.
 - **Links** (`SuggestedLink`, `SuggestedLinkRemoval`; `SuggestionLinkWrites.kt`, `SuggestionLinkApproval.kt`). A link is added,
   removed, or corrected (below, "A correction"). A link is a fact about its
   SOURCE asset and names its other end (`target_id`, and `target_path` as it was). **Subject**: `link:<KIND>:<target id>` to add,
@@ -649,7 +652,8 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   shows them with `earlierRejection`, and approving one needs `force` (problem type `rejected-before`) until a person approves that
   content or reopens the rejected suggestion, after which the others are judged on their own again. **The newest decision wins**: a
   rejection no longer counts once a person APPROVED the same content (same asset, subject, action, value) after it, so an agent that asks again is not refused; an
-  approval a person edited first (`edited = true`) does not count, because they did not approve that content. A rejection after the
+  approval a person edited first (`edited = true`) does not count, because they did not approve that content; of a reference to
+  Toadie it counts, because only its note can be edited and the note is no part of the content. A rejection after the
   approval counts again. (Ordered by when decided, by id within one millisecond.) The same content is not stored and comes back in
   `SuggestOutcome.refused` with the newest reason (null when the person gave none) and when it was rejected; other content of that fact is a new suggestion. Order, per fact: what the
   catalog already says wins (nothing stored, the key's pending row withdrawn), then a refusal, then an identical repeat of the key's own

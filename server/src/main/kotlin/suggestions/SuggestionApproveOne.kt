@@ -39,17 +39,20 @@ import io.ktor.server.plugins.BadRequestException
  * suggestion that is not pending. For a reference to Toadie: [REFERENCE_FORCEABLE].
  *
  * The order of the answers, every one before the next: `400` for a request wrong on its face (`force` without `revision` or
- * `conditionStamp`, `conditionStamp` or `linkSeen` without `force`, a text that is blank or has a control character), `404` (no such
- * suggestion, one replaced, one that cannot be read because a name of it was damaged outside the app, one whose asset is DELETED:
- * all alike, whatever the body), `409` not pending,
- * `400` for an edit that does not fit the kind (and for a `linkSeen` on what neither corrects nor removes a link, or such a
- * forced approval without it),
- * `409` for what `force` cannot pass (as far as it is known before the write; for a link also a link that is there already when the
- * person changed it: its own problem type), `409` for a `revision` that is not the asset's (for a link: its source's, read and not
- * locked) or a `linkSeen` that is not what the link says (the same type; read under the link's lock), and last `409` for the
- * conditions `force` passes: without `force` for the condition's own reason, with it for a `conditionStamp` that is not the one read
- * under the locks (`condition-changed`). The stamp is compared only where `force` carries the suggestion over a condition: one that
- * is `OK` or `ALREADY_SO` by then is approved as it would be without `force`.
+ * `conditionStamp`, `conditionStamp` or `linkSeen` without `force`, a text that is too long or has a control character), `404` (no
+ * such suggestion, one replaced, one that cannot be read because a name of it was damaged outside the app, one whose asset is
+ * DELETED: all alike, whatever the body), `409` not pending,
+ * `400` for an edit that does not fit the kind, a blank text among them (and for a `linkSeen` on what neither corrects nor removes
+ * a link, or such a forced approval without it),
+ * `409` for what `force` cannot pass (as far as it is known before the write; also a link that is there already when the person
+ * changed it, and a reference that is when they changed its note: their own problem type), `409` for a `revision` that is not the
+ * asset's (for a link: its source's, read and not locked) or a `linkSeen` that is not what the link says (the same type; read under
+ * the link's lock), and last `409` for the conditions `force` passes: without `force` for the condition's own reason, with it for a
+ * `conditionStamp` that is not the one read under the locks (`condition-changed`). The stamp is compared only where `force` carries
+ * the suggestion over a condition: one that is `OK` or `ALREADY_SO` by then is approved as it would be without `force`.
+ *
+ * A reference to Toadie (`approveOneReference`) is applied as the bulk approval applies it; the one thing a person may change is
+ * the note of one to add, where a blank text takes the note away.
  *
  * A link (`approveOneLink`) is applied as the bulk approval applies it (`SuggestionLinkApproval.kt`); the one thing a person may
  * change is the transformation of a link to add or to correct. `LINK_GONE` (the link of a correction was removed) is one of what no
@@ -80,10 +83,10 @@ internal fun requireSeen(seen: String?, now: String?) {
 
 /**
  * What a request says that no row is needed to judge: `400` for `force` without `revision` or `conditionStamp`, for
- * `conditionStamp` or `linkSeen` without `force`, for a `linkSeen` with a text longer than a note can be, and for a text that is
- * blank, has a control character or an emoji cut in two (the limit is the description's here; the row's kind may make it shorter,
- * [requireEdit]).
- * Returns the text as it would be typed by hand.
+ * `conditionStamp` or `linkSeen` without `force`, for a `linkSeen` with a text longer than a note can be, and for a text that has
+ * a control character or an emoji cut in two, or is too long (the limit is the description's here; the row's kind may make it
+ * shorter, [requireEdit]).
+ * Returns the text as it would be typed by hand, empty for a blank one: whether blank says something depends on the row.
  */
 private fun requireFace(request: SuggestionApproveOneRequest): String? {
     if (request.force && request.revision == null) throw BadRequestException("revision is required with force")
@@ -91,13 +94,14 @@ private fun requireFace(request: SuggestionApproveOneRequest): String? {
     if (request.conditionStamp != null && !request.force) throw BadRequestException("conditionStamp is only sent with force")
     if (request.linkSeen != null && !request.force) throw BadRequestException("linkSeen is only sent with force")
     if ((request.linkSeen?.text?.length ?: 0) > MAX_NOTE_LENGTH) throw BadRequestException("linkSeen.text is longer than a note can be")
-    return request.text?.let { optionalText(it, "text", MAX_DESCRIPTION_LENGTH) ?: throw BadRequestException("text must not be blank") }
+    return request.text?.let { optionalText(it, "text", MAX_DESCRIPTION_LENGTH).orEmpty() }
 }
 
 /**
  * What the person said, judged for the kind of [row] as it would be when typed by hand: a text ([text], from [requireFace]) fits a
- * description or an origin note (its limit), an origin fits an origin, a transformation fits a link to add or to change that is
- * DERIVED_FROM, and nothing fits a classification. A value that is the agent's own is no edit, and is dropped here.
+ * description, an origin note or the note of a reference to add (its limit), an origin fits an origin, a transformation fits a link
+ * to add or to change that is DERIVED_FROM, and nothing fits a classification. A blank text is "no note" for a reference and refused
+ * for the rest. A value that is the agent's own is no edit, and is dropped here.
  */
 private fun requireEdit(row: Ready, request: SuggestionApproveOneRequest, text: String?): Edit {
     if (request.transformation != null) {
@@ -109,9 +113,12 @@ private fun requireEdit(row: Ready, request: SuggestionApproveOneRequest, text: 
     val limit = when (row.kind) {
         SuggestionKind.DESCRIPTION -> MAX_DESCRIPTION_LENGTH
         SuggestionKind.ORIGIN_NOTE -> MAX_NOTE_LENGTH
+        SuggestionKind.REFERENCE -> MAX_NOTE_LENGTH.takeIf { row.action == SuggestionAction.ADD }
         else -> null
     }
     if (text != null && limit == null) throw BadRequestException("text does not fit a ${row.kind} suggestion")
+    // Clearing a field is for an agent to suggest and a person to reject; a reference without a note is still the one suggested.
+    if (text != null && text.isEmpty() && row.kind != SuggestionKind.REFERENCE) throw BadRequestException("text must not be blank")
     if (text != null && text.length > checkNotNull(limit)) throw BadRequestException("text must be at most $limit characters")
     if (request.origin != null && row.kind != SuggestionKind.ORIGIN) {
         throw BadRequestException("origin does not fit a ${row.kind} suggestion")
@@ -121,7 +128,7 @@ private fun requireEdit(row: Ready, request: SuggestionApproveOneRequest, text: 
         throw BadRequestException("ownerId does not fit a ${row.kind} ${row.action} suggestion")
     }
     return Edit(
-        text?.takeIf { it != row.text },
+        text?.takeIf { it != row.text.orEmpty() },
         request.origin?.takeIf { it != row.origin },
         request.transformation?.takeIf { it != row.transformation },
         request.ownerId?.takeIf { it != row.ownerId },
@@ -142,7 +149,8 @@ private fun requireLinkSeen(row: Ready, request: SuggestionApproveOneRequest) {
 
 private fun Ready.withEdit(edit: Edit) =
     copy(
-        text = edit.text ?: text,
+        // An empty edit takes the note of a reference away.
+        text = if (edit.text == null) text else edit.text.ifEmpty { null },
         origin = edit.origin ?: origin,
         transformation = edit.transformation ?: transformation,
         ownerId = edit.ownerId ?: ownerId,
@@ -252,7 +260,7 @@ internal suspend fun approveOneSuggestion(
     // here.
     edit.ownerId?.let { requireKnownOwner(it) }
     if (row.kind == SuggestionKind.LINK) return approveOneLink(row, applied, judged, request, actingUserId, events)
-    if (row.kind == SuggestionKind.REFERENCE) return approveOneReference(row, judged, request, actingUserId, events)
+    if (row.kind == SuggestionKind.REFERENCE) return approveOneReference(row, applied, judged, request, actingUserId, events)
     // The asset of a database that cannot be told (`DamagedRows`) is not found: `force` carries a person over a removed one, not this.
     if (raw == SuggestionCondition.ASSET_REMOVED && inDamagedDatabase(row.assetId)) throw SuggestionSkipReason.ASSET_REMOVED.conflict()
     val current = readCurrent(row.assetId)
@@ -277,7 +285,7 @@ private suspend fun inDamagedDatabase(id: UInt): Boolean =
 /** The conditions `force` carries a person over for a link: what changed since is for them to see, but an end that is gone is not. */
 private val LINK_FORCEABLE = setOf(SuggestionCondition.CHANGED_SINCE, SuggestionCondition.REJECTED_BEFORE, SuggestionCondition.RIVAL)
 
-private fun linkAlreadySo() = TypedConflictException("The link is already there; change it directly", LINK_ALREADY_SO_PROBLEM_TYPE)
+private fun linkAlreadySo() = TypedConflictException("The link is already there; change it directly", ALREADY_SO_PROBLEM_TYPE)
 
 /** The revision of the asset [id] as it is now; read, not locked: a link takes no revision, so nothing here waits for an edit. */
 internal suspend fun revisionOf(id: UInt): Long =

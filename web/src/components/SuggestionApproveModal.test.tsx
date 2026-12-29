@@ -834,7 +834,7 @@ describe("a suggested reference to Toadie", () => {
   const nowBlock = (dialog: HTMLElement) => within(dialog).getByText("What is there now (read just now)").parentElement!;
   const replacement = (dialog: HTMLElement) => within(dialog).getByText("What would replace it").parentElement!;
 
-  test("is not edited; an addition is shown beside the asset's own references, with what it would do to the owner", async () => {
+  test("approved anyway it is not edited; an addition is shown beside the asset's own references, with what it would do to the owner", async () => {
     const owner = ownerRef({ name: "Payments" });
     const reference = suggestedReference({ title: "Checkout service", ownerEffect: { toadieOwnerNow: null, toadieOwnerThen: owner } });
     const row = referenceSuggestion({ id: 30, reference, text: "Found in its README", condition: "RIVAL" });
@@ -979,5 +979,98 @@ describe("a suggested reference to Toadie", () => {
     expect(
       await within(dialog).findByText("This asset already has 50 Toadie references of its own, the most one takes."),
     ).toBeInTheDocument();
+  });
+
+  const noteField = (dialog: HTMLElement) => within(dialog).findByRole("textbox", { name: /Note on the reference/ });
+
+  test("its note is edited in a field, and is not shown a second time", async () => {
+    const row = referenceSuggestion({ id: 40, text: "Found in its README" });
+    const fetchMock = serve(row);
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    const field = await noteField(dialog);
+    expect(field).toHaveValue("Found in its README");
+    expect(replacement(dialog)).toHaveTextContent("Add a Toadie reference");
+    expect(replacement(dialog)).toHaveTextContent("Same asservice / checkout");
+    expect(replacement(dialog)).not.toHaveTextContent("Found in its README");
+    await user.clear(field);
+    await user.type(field, "Named in its README");
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ text: "Named in its README", revision: 9 }]);
+  });
+
+  test.each([
+    ["emptied", "Found in its README", "", { text: "", revision: 9 }],
+    ["left as spaces", "Found in its README", "   ", { text: "", revision: 9 }],
+    ["added where the agent gave none", null, "Seen by a person", { text: "Seen by a person", revision: 9 }],
+    ["spaces where the agent gave none", null, "   ", { revision: 9 }],
+  ])("a note %s is sent as what it is", async (_, agents, typed, body) => {
+    const row = referenceSuggestion({ id: 41, text: agents });
+    const fetchMock = serve(row);
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    const field = await noteField(dialog);
+    expect(field).toHaveAttribute("placeholder", "no note");
+    await user.clear(field);
+    if (typed) await user.type(field, typed);
+    expect(within(dialog).queryByText(/A text cannot be blank/)).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([body]);
+  });
+
+  test("characters that cannot be seen in its note are named", async () => {
+    const row = referenceSuggestion({ id: 42, text: "Read\u200bme" });
+    serve(row);
+    const { user } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    expect(await within(dialog).findByText("The text holds 1 character you cannot see")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Remove them" }));
+    expect(await noteField(dialog)).toHaveValue("Readme");
+  });
+
+  test("a note edited over what stands in the way is sent with force", async () => {
+    const row = referenceSuggestion({ id: 43, condition: "RIVAL" });
+    const fetchMock = serve(row);
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    await user.type(await noteField(dialog), "Mine");
+    await user.click(within(dialog).getByRole("button", { name: "Approve anyway" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ text: "Mine", revision: 9, force: true, conditionStamp: "stamp-1" }]);
+  });
+
+  test("one the asset has already is approved as it is, and another note is told to be impossible before it is sent", async () => {
+    const row = referenceSuggestion({ id: 44, text: "why", condition: "ALREADY_SO" });
+    const fetchMock = serve(row);
+    const { user, onClose } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    const words = /This asset has this reference already, and approving does not change its note/;
+    const field = await noteField(dialog);
+    expect(within(dialog).queryByText(words)).not.toBeInTheDocument();
+    await user.type(field, " not");
+    expect(within(dialog).getByText(words)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(within(dialog).queryByRole("button", { name: "Approve anyway" })).not.toBeInTheDocument();
+    await user.clear(field);
+    await user.type(field, "why");
+    expect(within(dialog).queryByText(words)).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(sentBodies(fetchMock)).toEqual([{ revision: 9 }]);
+  });
+
+  test("one that was added meanwhile is refused in words that speak of a reference", async () => {
+    const row = referenceSuggestion({ id: 45 });
+    serve(row, { approve: () => problem(409, "urn:hypatia:suggestion-already-so") });
+    const { user } = open(row, "edit");
+    const dialog = await dialogOf("Edit and approve");
+    await user.type(await noteField(dialog), "Mine");
+    await user.click(within(dialog).getByRole("button", { name: "Approve" }));
+    expect(
+      await within(dialog).findByText("This asset has this reference already, so approving cannot set its note. Nothing was changed."),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/link/i)).not.toBeInTheDocument();
   });
 });

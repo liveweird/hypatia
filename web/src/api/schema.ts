@@ -1432,12 +1432,14 @@ export interface paths {
          *     as there: what is approved becomes the catalog's metadata as if the approver had typed it (they are the author), the
          *     asset's history carries `suggestedBy`, the locks are the same and the condition is judged under them. Success is `204`.
          *
-         *     **The edit.** An absent field keeps what the agent suggested, and so does `null`. `text` is for a description or an origin
-         *     note and is judged as when typed by hand (the limits, no control characters); a blank `text` is `400`, because clearing
+         *     **The edit.** An absent field keeps what the agent suggested, and so does `null`. `text` is for a description, an origin
+         *     note or the note of a reference to Toadie to add, and is judged as when typed by hand (the limits, no control characters).
+         *     For that note, and only there, a blank `text` means no note (on a suggestion that has none it is no edit); for a
+         *     description and an origin note it is `400`, because clearing
          *     a field is for an agent to suggest and for a person to reject. `origin` is for an origin. A field that does not fit the
          *     suggestion's kind is `400`: a classification takes none, a link takes only a `transformation`, and only a link to add or
          *     to correct (`CHANGE`) of kind `DERIVED_FROM` (the note of a link, also of a corrected one, and a link to remove, take
-         *     none), and a reference to Toadie takes none. `ownerId` is for an owner suggestion that sets one (not for one
+         *     none), and a reference to Toadie takes only `text`, one to add only (one to remove takes none). `ownerId` is for an owner suggestion that sets one (not for one
          *     that takes the owner away) and names another owner than the agent's: one that does not exist or was deleted is `400`. An
          *     owner suggestion whose owner was deleted meanwhile is `OWNER_GONE` whatever the person picks: it is not approved, they set
          *     the owner by hand. A value equal to the agent's is no edit. The suggestion keeps what the agent suggested and its `edited`
@@ -1473,16 +1475,20 @@ export interface paths {
          *     moment, or none until a reading of Toadie brings one, as when a person types them. A link that is `ALREADY_SO`
          *     is approved with nothing written and without `edited`; one whose transformation the person changed is `409`
          *     (`already-so`) instead, because approving would drop what they asked for: change the link itself. The same holds when
-         *     somebody entered the edge of a link to add between the check and the write. A correction that the person changed to what
+         *     somebody entered the edge of a link to add between the check and the write. So it is with a reference to add that the
+         *     asset has already: approved as it is, nothing is written; with another note it is `409` (`already-so`), and nothing
+         *     changes. A correction that the person changed to what
          *     the link says already (and that was not `ALREADY_SO` as the agent made it) is approved with nothing written, without
          *     `force`, whatever its condition.
          *
          *     **The order of the answers**, each before the next: `400` for a request wrong on its face (`force` without `revision` or
-         *     `conditionStamp`, `conditionStamp` or `linkSeen` without `force`, a blank or malformed `text`); `404` (no such suggestion, one that was replaced or taken back, or one about an asset that is
-         *     DELETED, all alike whatever the body); `409` not pending (decided already); `400` for an edit that does not fit the kind,
+         *     `conditionStamp`, `conditionStamp` or `linkSeen` without `force`, a too long or malformed `text`); `404` (no such suggestion, one that was replaced or taken back, or one about an asset that is
+         *     DELETED, all alike whatever the body); `409` not pending (decided already); `400` for an edit that does not fit the kind
+         *     (a blank `text` among them, except for a reference's note),
          *     for `linkSeen` on what neither corrects nor removes a link and for a forced correction or removal without it;
          *     `409` for what `force` cannot pass (classification gone, owner gone, limit; for a link also the removed link of a correction,
-         *     `link-gone`, and a link that is there already when the person changed its transformation, `already-so`); `409` revision changed
+         *     `link-gone`, a link that is there already when the person changed its transformation and a reference that is there
+         *     already when they changed its note, `already-so`); `409` revision changed
          *     (the asset's `revision`, or the link's `linkSeen`); `409` for the conditions `force`
          *     passes (for a link and for a reference to Toadie: `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL`; `ASSET_REMOVED` it cannot pass):
          *     without `force` for the condition itself, with it `condition-changed`. An edit of the
@@ -3080,8 +3086,8 @@ export interface components {
              *     `LINK_CHANGED`, `LINK_REMOVED`, `REFERENCE_ADDED` or `REFERENCE_REMOVED` that applied suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
              *     once, in the order of their suggestions, joined with a comma and a space; a key's name may itself contain
              *     commas, so it is not a list to split); the event's user is the person who approved them. When that person
-             *     changed the value of a suggestion first (`approveSuggestion`; for a link its transformation), the event also has
-             *     `suggestionEdited` = `true`: the words are then the person's, not the agent's.
+             *     changed the value of a suggestion first (`approveSuggestion`; for a link its transformation, for a reference to
+             *     Toadie its note), the event also has `suggestionEdited` = `true`: the words are then the person's, not the agent's.
              */
             params: {
                 [key: string]: string;
@@ -4079,7 +4085,7 @@ export interface components {
          *     changed: it names the reference, whatever became of its entity).
          *     `REJECTED_BEFORE`: a person rejected the same content (the same fact of the same asset, action, origin and
          *     transformation, and a text that looks the same: equal after NFC and white space collapsed, U+200C and U+200D left out;
-         *     never the note of a link to add or remove, nor of a reference to Toadie; the note of a correction is compared like any text), whichever key suggested it, and no person approved that content, unedited, after that: what was
+         *     never the note of a link to add or remove, nor of a reference to Toadie; the note of a correction is compared like any text), whichever key suggested it, and no person approved that content, unedited, after that (for a reference to Toadie an approval with another note counts too): what was
          *     said no to stays refused until a person says yes to it or reopens the rejected suggestion. `earlierRejection` of the
          *     suggestion is the newest such rejection. `RIVAL`: another key's pending suggestion is about the same fact of the same asset and says something else (two keys
          *     that say the same are no rivals; a revoked key's counts); for a link also a pending suggestion to add the edge that a
@@ -4178,7 +4184,7 @@ export interface components {
             /** @description The owner Toadie would then give it by the same references; null when these would give none, for example because they name two teams. The asset then has what it inherits. */
             toadieOwnerThen: components["schemas"]["OwnerRef"] | null;
         };
-        /** @description The newest rejection of the same content as a pending suggestion that still stands (no approval of that content, unedited, since). */
+        /** @description The newest rejection of the same content as a pending suggestion that still stands (no approval of that content, unedited, since; for a reference to Toadie, no approval at all, since its note is no part of the content). */
         SuggestionEarlierRejection: {
             /** @description What the person said; null when they said nothing. */
             reason: string | null;
@@ -4325,7 +4331,7 @@ export interface components {
         };
         /** @description Every field is optional; an empty object approves the suggestion as it is. */
         SuggestionApproveOneRequest: {
-            /** @description Another description (up to 10000 characters) or origin note (up to 2000) than the agent suggested; never blank. Absent or null keeps the agent's. */
+            /** @description Another description (up to 10000 characters), origin note (up to 2000) or note of a reference to Toadie to add (up to 2000) than the agent suggested. Blank means no note for a reference and is `400` for the others. Absent or null keeps the agent's. */
             text?: string | null;
             origin?: components["schemas"]["DataOriginOrNull"];
             transformation?: components["schemas"]["LinkTransformationOrNull"];
@@ -7370,7 +7376,8 @@ export interface operations {
              *     `urn:hypatia:suggestion-link-gone` (the link a correction names was removed), `urn:hypatia:suggestion-limit` (the asset would have more than 50
              *     classifications, or more than 50 references to Toadie of its own),
              *     `urn:hypatia:suggestion-already-so` (a link that is there already, approved with another
-             *     transformation: change the link directly) or
+             *     transformation: change the link directly; or a reference to Toadie that the asset has already, approved with
+             *     another note) or
              *     `urn:hypatia:suggestion-revision-changed` (a `revision` that is not the asset's any more, or a `linkSeen` that is not
              *     what the link says any more), or `urn:hypatia:suggestion-condition-changed` (with `force`: the `conditionStamp` is not the
              *     suggestion's any more, because something changed that the person has not seen).

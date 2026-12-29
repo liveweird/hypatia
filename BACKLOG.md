@@ -9,8 +9,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 - [new] **A suggested reference to Toadie follows a rename.** One that waits keeps the names the agent gave. When the entity is renamed in
   Toadie meanwhile, it reads "Changed since", and the agent has to suggest it again.
-- [new] **Edit the note of a suggested reference to Toadie while approving it**, as a description can be edited. Today it is approved as it
-  is or rejected.
 - [new] **Names of Toadie read out by a limited key.** `get_asset` tells a key that sees only some databases how many use an entity, not
   who, but `toadieUsers` in `run_query` with `STARTS WITH` or `=~` gives the names letter by letter. Allow such a key whole names only.
 - [new] **A word before approving a suggested owner that differs from Toadie's.** The approval makes a new question today, and the dialog

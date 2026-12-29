@@ -348,8 +348,8 @@ data class SuggestionApproveRequest(val ids: List<UInt>)
  * (`urn:hypatia:suggestion-<name in lower case, with dashes>`) and whose text is [message]: a new reason is therefore added here and
  * nowhere else. For a reference to Toadie [ASSET_REMOVED] and [LIMIT] have words of its own (`approveOneReference`). The three more
  * `409`s of that route are a stale revision (`REVISION_CHANGED_PROBLEM_TYPE`), a forced approval of one whose conditions are not
- * what the person saw (`CONDITION_CHANGED_PROBLEM_TYPE`) and a changed link that is there already
- * (`LINK_ALREADY_SO_PROBLEM_TYPE`).
+ * what the person saw (`CONDITION_CHANGED_PROBLEM_TYPE`) and a changed link or reference that is there already
+ * (`ALREADY_SO_PROBLEM_TYPE`).
  */
 enum class SuggestionSkipReason(val message: String) {
     NOT_PENDING("This suggestion is not pending any more"),
@@ -376,10 +376,11 @@ const val REVISION_CHANGED_PROBLEM_TYPE = "urn:hypatia:suggestion-revision-chang
 const val CONDITION_CHANGED_PROBLEM_TYPE = "urn:hypatia:suggestion-condition-changed"
 
 /**
- * The problem `type` of approving one link to add with a change of its transformation when the link is there already: a
- * suggestion to add never changes a link that exists, so approving would drop what the person asked for.
+ * The problem `type` of approving one link to add with a change of its transformation, or one reference to add with a change of its
+ * note, when the link or the reference is there already: a suggestion to add never changes what exists, so approving would drop
+ * what the person asked for.
  */
-const val LINK_ALREADY_SO_PROBLEM_TYPE = "urn:hypatia:suggestion-already-so"
+const val ALREADY_SO_PROBLEM_TYPE = "urn:hypatia:suggestion-already-so"
 
 /**
  * What a person says to reopen a rejected suggestion: the `decidedAt` of the rejection as they saw it in the list, so that a
@@ -415,16 +416,17 @@ data class SuggestionDecisionResponse(val decided: Int, val changed: Int, val sk
 
 /**
  * What a person says to approve ONE suggestion, perhaps changing it first. A field left out (or null) keeps what the agent suggested;
- * [text] is for a description or an origin note, [origin] for an origin, [ownerId] for an owner to set (another owner than the agent's,
- * one that exists and is not deleted), [transformation] for a link to add or to change that is DERIVED_FROM, and
- * one that does not fit the suggestion's kind is a `400`. A [text] that is blank is a `400` too: clearing a field is the agent's to
- * suggest, a person rejects that. A value equal to the agent's is no edit. [force] approves over `CHANGED_SINCE`, `REJECTED_BEFORE`,
- * `RIVAL` and, for what is neither a link nor a reference to Toadie, `ASSET_REMOVED`, and needs the asset's [revision] as the person
- * saw it; a [revision] that is sent is checked with or without it, also for a link or a reference, which do not change it. An edit
- * does not lift `REJECTED_BEFORE`: what was rejected is the agent's content, and approving over that is what [force] says. [force]
- * also needs [conditionStamp], the suggestion's as the person saw it, and only [force] takes it: where [force] carries the suggestion
- * over a condition, a stamp that is not its stamp now means the person has not seen what they would pass. [linkSeen]
- * belongs to a forced correction or removal of a link, which needs it, and to nothing else.
+ * [text] is for a description, an origin note or the note of a reference to Toadie to add, [origin] for an origin, [ownerId] for an
+ * owner to set (another owner than the agent's, one that exists and is not deleted), [transformation] for a link to add or to change
+ * that is DERIVED_FROM, and one that does not fit the suggestion's kind is a `400`. A [text] that is blank means "no note" for a
+ * reference and is a `400` for the rest: clearing a field is the agent's to suggest, a person rejects that. A value equal to the
+ * agent's is no edit. [force] approves over `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL` and, for what is neither a link nor a
+ * reference to Toadie, `ASSET_REMOVED`, and needs the asset's [revision] as the person saw it; a [revision] that is sent is checked
+ * with or without it, also for a link or a reference, which do not change it. An edit does not lift `REJECTED_BEFORE`: what was
+ * rejected is the agent's content, and approving over that is what [force] says. [force] also needs [conditionStamp], the
+ * suggestion's as the person saw it, and only [force] takes it: where [force] carries the suggestion over a condition, a stamp that
+ * is not its stamp now means the person has not seen what they would pass. [linkSeen] belongs to a forced correction or removal of a
+ * link, which needs it, and to nothing else.
  */
 @Serializable
 data class SuggestionApproveOneRequest(

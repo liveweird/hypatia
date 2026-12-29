@@ -38,15 +38,17 @@ private val Ready.toToadie: ReadyReference get() = checkNotNull(reference) { "su
 
 /**
  * Removes and adds the references of [ready] (rows about references that may be applied, in id order) as [actingUserId]; [entities]
- * has the entity each one to add was judged to mean. The removals come first, in the order of the references, and make room; then the
- * additions, each only while its asset has room, so that one that does not fit is left and never the whole call refused. Rows that say
- * the same (two keys, one reference to add or to remove) make it once, with one history line that names both keys.
+ * has the entity each one to add was judged to mean, and [edited] says that a person changed the note of the one row there is. The
+ * removals come first, in the order of the references, and make room; then the additions, each only while its asset has room, so
+ * that one that does not fit is left and never the whole call refused. Rows that say the same (two keys, one reference to add or to
+ * remove) make it once, with one history line that names both keys.
  */
 internal suspend fun applyReferences(
     events: EventLog,
     ready: List<Ready>,
     entities: Map<UInt, Long>,
     actingUserId: UInt,
+    edited: Boolean = false,
 ): ReferencesApplied {
     val removals = ready.filter { it.action == SuggestionAction.REMOVE }.groupBy { checkNotNull(it.toToadie.referenceId) }.toSortedMap()
     val additions = ready.filter { it.action == SuggestionAction.ADD }
@@ -66,7 +68,7 @@ internal suspend fun applyReferences(
         val first = rows.first()
         val (kind, blueprint, identifier) = first.toToadie.names
         val request = ToadieReferenceRequest(kind, blueprint, identifier, first.text)
-        val item = ToadieReferenceToAdd(said.assetId, request, suggestionEventParams(rows, edited = false))
+        val item = ToadieReferenceToAdd(said.assetId, request, suggestionEventParams(rows, edited))
         created += storeToadieReference(events, item, entities[first.id], actingUserId)
         applied += rows
     }
@@ -84,14 +86,16 @@ private val REFERENCE_ACTIONS = setOf(SuggestionAction.ADD, SuggestionAction.REM
 
 /**
  * Approves one suggestion about a reference, whose condition was read under the locks ([judged]), as [actingUserId]. The answers in
- * the order of `SuggestionApproveOne.kt`: `409` for what no `force` passes (the asset is gone from its database, or has 50 references
- * already), then for a `revision` that is not the asset's (a reference takes none itself), then for the conditions of
- * [REFERENCE_FORCEABLE] without `force` and, with it, for a `conditionStamp` that is not the suggestion's now. One that is
- * `ALREADY_SO` is approved and nothing is written. A forced one to add means what its names mean now, also none, as when a person
- * types them. A person changes nothing about a reference first, so none is ever edited.
+ * the order of `SuggestionApproveOne.kt`: `409` for what no `force` passes (the asset is gone from its database, has the reference
+ * already when the person changed its note, or has 50 references already), then for a `revision` that is not the asset's (a
+ * reference takes none itself), then for the conditions of [REFERENCE_FORCEABLE] without `force` and, with it, for a
+ * `conditionStamp` that is not the suggestion's now. One that is `ALREADY_SO` is approved and nothing is written. A forced one to
+ * add means what its names mean now, also none, as when a person types them. [applied] is [row] with the person's note in it, which
+ * only one to add can have; an approval with another note than the agent's is `edited`.
  */
 internal suspend fun approveOneReference(
     row: Ready,
+    applied: Ready,
     judged: Judged,
     request: SuggestionApproveOneRequest,
     actingUserId: UInt,
@@ -101,7 +105,12 @@ internal suspend fun approveOneReference(
     if (condition == SuggestionCondition.ASSET_REMOVED) {
         throw TypedConflictException("The asset is no longer in its database", SuggestionSkipReason.ASSET_REMOVED.problemType)
     }
+    val edited = applied != row
     val writes = condition != SuggestionCondition.ALREADY_SO
+    // Nothing is written then, so approving would drop the note the person typed.
+    if (edited && !writes) {
+        throw TypedConflictException("The asset has this reference already; approving does not set its note", ALREADY_SO_PROBLEM_TYPE)
+    }
     if (writes && row.action == SuggestionAction.ADD && !hasRoomForToadieReference(row.assetId)) {
         throw TypedConflictException(TOO_MANY_TOADIE_REFERENCES, SuggestionSkipReason.LIMIT.problemType)
     }
@@ -111,12 +120,12 @@ internal suspend fun approveOneReference(
     val forced = request.force && condition in REFERENCE_FORCEABLE && row.action in REFERENCE_ACTIONS
     if (!forced) condition.skipReason()?.let { throw it.conflict() }
     if (forced) requireSeen(request.conditionStamp, judged.stamps[row.id])
-    val result = if (writes) applyReferences(events, listOf(row), judged.entities, actingUserId) else null
-    markDecided(setOf(row.id), SuggestionStatus.APPROVED, actingUserId, reason = null)
+    val result = if (writes) applyReferences(events, listOf(applied), judged.entities, actingUserId, edited) else null
+    markDecided(setOf(row.id), SuggestionStatus.APPROVED, actingUserId, reason = null, edited = edited)
     return SingleApproval(
         assetId = row.assetId,
         changed = result != null,
-        edited = false,
+        edited = edited,
         forced = forced,
         clientId = row.clientId,
         metadataChanged = false,
