@@ -28,7 +28,7 @@ internal suspend fun toadieTeamsOf(references: Collection<UInt>): Map<UInt, List
             "SELECT x.id AS reference, m.team AS identifier, n.title, n.id AS team_id, " +
             "row_number() OVER (PARTITION BY x.id ORDER BY LOWER(COALESCE(n.title, m.team)), m.team) AS place " +
             "FROM asset_toadie_references x JOIN toadie_entities e ON e.id = x.toadie_id AND e.gone_since IS NULL " +
-            "JOIN toadie_entity_teams m ON m.entity_id = e.id LEFT JOIN LATERAL ($TOADIE_TEAM_ENTITY) n ON TRUE " +
+            "JOIN toadie_entity_teams m ON m.entity_id = e.id LEFT JOIN LATERAL (${toadieTeamEntity("m.team")}) n ON TRUE " +
             "WHERE x.kind = '${ToadieReferenceKind.SAME}' AND x.id = ",
     ).bindAnyId(references)
         .sql(") f LEFT JOIN owners o ON o.toadie_team_id = f.team_id AND NOT o.marked_as_deleted ")

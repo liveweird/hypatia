@@ -1,5 +1,6 @@
 package ch.nokillswit.infra.db
 
+import ch.nokillswit.catalog.TOADIE_OWNER_MAP
 import io.r2dbc.spi.Row
 import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.json.JsonArray
@@ -11,6 +12,26 @@ import org.jetbrains.exposed.v1.core.LongColumnType
 import org.jetbrains.exposed.v1.core.TextColumnType
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
+
+/**
+ * A `WITH` query that an expression of this codebase reads by its [name]. A statement whose text holds the name gets it at its head
+ * ([SqlText.statement]), so that no caller of the expression can leave it out and it is built once however often the text names it.
+ * [definition] binds no value.
+ */
+class SharedQuery(val name: String, private val definition: String) {
+    /** [statement] with this query at its head, when it names it; before the `WITH` queries it has already. */
+    fun headOf(statement: String): String {
+        if (name !in statement) return statement
+        val query = "$name AS MATERIALIZED ($definition)"
+        val text = statement.trimStart()
+        val opening = WITH_OPENING.find(text)?.value ?: return "WITH $query $text"
+        return "$opening$query, ${text.removePrefix(opening)}"
+    }
+}
+
+private val WITH_OPENING = Regex("^WITH\\s+(RECURSIVE\\s+)?", RegexOption.IGNORE_CASE)
+
+private val SHARED_QUERIES = listOf(TOADIE_OWNER_MAP)
 
 /**
  * A SQL statement under construction: text with `?` placeholders and the values bound to them, in order. It exists for the
@@ -78,7 +99,7 @@ class SqlText(text: String = "") {
 
     /** Runs the statement in the caller's transaction and maps every row; a row [map] has no answer for (null) is left out. */
     suspend fun <T : Any> rows(map: (Row) -> T?): List<T> =
-        TransactionManager.current().exec(builder.toString(), args, StatementType.SELECT) { row -> map(row) }
+        TransactionManager.current().exec(statement(), args, StatementType.SELECT) { row -> map(row) }
             ?.toList().orEmpty().filterNotNull()
 
     /** The single value of a one-row, one-column statement (a `count(*)`). */
@@ -87,11 +108,15 @@ class SqlText(text: String = "") {
     /** Runs an INSERT, UPDATE or DELETE in the caller's transaction. */
     suspend fun execute() {
         val transaction = TransactionManager.current()
-        transaction.exec(builder.toString(), args, StatementType.UPDATE)
+        transaction.exec(statement(), args, StatementType.UPDATE)
         // Exposed keeps every statement with its parameters until the commit; those of a large import would fill the heap.
         transaction.clearExecutedStatements()
     }
 
+    /** The text as PostgreSQL gets it: what was written, with the [SharedQuery] it names at its head. */
+    fun statement(): String = SHARED_QUERIES.fold(builder.toString()) { text, shared -> shared.headOf(text) }
+
+    /** What was written: a fragment as well as a whole statement. */
     override fun toString(): String = builder.toString()
 }
 

@@ -1,5 +1,7 @@
 package ch.nokillswit.catalog
 
+import ch.nokillswit.infra.db.SharedQuery
+
 /*
  * Which owner a team of Toadie gives an asset (`.claude/docs/catalog-model.md` "Owners"): the one definition, in SQL. Worked out when
  * it is read and never written to `assets.owner_id`, so it takes no history line, no revision and no lock, and it goes by itself with
@@ -11,12 +13,15 @@ package ch.nokillswit.catalog
  */
 
 /**
- * The `_team` entity still there that the team `f.team` names, spelled exactly; the folded names are the index's. The lowest id of
- * them, which is the one a tie takes, so that an asset never has two.
+ * The `_team` entity still there that a team name means: its identifier spelled exactly as the SQL [name] yields it (text this
+ * codebase wrote), the lowest id of them; the folded names are the index's. `id` and `title`. The one definition for the reads: who a
+ * team is (`toadieUsersOf`, `toadieTeamsOf`, which also says why no owner follows) and which owner it gives ([TOADIE_OWNED]), so
+ * that the two never differ. The tie takes the same entity by the same rule (`OwnerService`, the write of a tie).
  */
-private const val TEAM_ENTITY = "SELECT t.id FROM toadie_entities t WHERE t.gone_since IS NULL " +
-    "AND LOWER(t.blueprint) = '_team' AND LOWER(t.identifier) = LOWER(f.team) " +
-    "AND t.blueprint = '_team' AND t.identifier = f.team ORDER BY t.id LIMIT 1"
+internal fun toadieTeamEntity(name: String): String =
+    "SELECT t.id, NULLIF(t.title, '') AS title FROM toadie_entities t WHERE t.gone_since IS NULL " +
+        "AND LOWER(t.blueprint) = '_team' AND LOWER(t.identifier) = LOWER($name) " +
+        "AND t.blueprint = '_team' AND t.identifier = $name ORDER BY t.id LIMIT 1"
 
 /**
  * The assets that Toadie gives an owner themselves, at most one row each: `asset_id`, `owner_id` and `team`, the identifier the
@@ -28,14 +33,23 @@ internal val TOADIE_OWNED: String = "SELECT f.asset_id, o.id AS owner_id, f.team
     "JOIN toadie_entities e ON e.id = said.toadie_id AND e.gone_since IS NULL " +
     "JOIN toadie_entity_teams m ON m.entity_id = e.id " +
     "WHERE c.id = 1 AND c.enabled GROUP BY said.asset_id HAVING count(DISTINCT m.team) = 1) f " +
-    "CROSS JOIN LATERAL ($TEAM_ENTITY) n " +
+    "CROSS JOIN LATERAL (${toadieTeamEntity("f.team")}) n " +
     "JOIN owners o ON o.toadie_team_id = n.id AND NOT o.marked_as_deleted"
 
 /**
+ * What [TOADIE_OWNED] gives, as one object from the asset's id to the owner's, NULL where it gives nothing. A statement that names it
+ * gets it at its head, where it runs (`SqlText`), and builds it once however often it asks.
+ */
+internal val TOADIE_OWNER_MAP = SharedQuery(
+    "toadie_owner_map",
+    "SELECT jsonb_object_agg(gives.asset_id, gives.owner_id) AS owners FROM ($TOADIE_OWNED) gives",
+)
+
+/**
  * The id of the owner that Toadie gives the asset whose id the SQL [id] yields (text this codebase wrote), NULL when it gives none.
- * [TOADIE_OWNED] is read whole, once for a statement however many assets are tested, into an object that each asset is looked up in:
- * the subquery does not depend on the row. A lookup of its own for every asset costs several times as much, and without Toadie
- * the object is NULL and nothing is looked up (figures: `.claude/docs/catalog-model.md` "Finding by owner").
+ * Each asset is looked up in [TOADIE_OWNER_MAP]: the subquery does not depend on the row. The map is built once for a statement,
+ * not once for each place that asks: a query of the language can ask hundreds of times, and a map for each took over a gigabyte
+ * (figures: `.claude/docs/catalog-model.md` "Finding by owner"). The text works only in a statement that `SqlText` runs.
  */
 internal fun toadieOwnerOf(id: String): String =
-    "CAST((SELECT jsonb_object_agg(gives.asset_id, gives.owner_id) FROM ($TOADIE_OWNED) gives) ->> CAST($id AS text) AS bigint)"
+    "CAST((SELECT owners FROM ${TOADIE_OWNER_MAP.name}) ->> CAST($id AS text) AS bigint)"

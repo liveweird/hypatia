@@ -247,29 +247,36 @@ then for `COALESCE(a.table_id, a.id)` among them, so that a column is found thro
 Over the whole catalog it is made a hashed set (`IN (…) IS TRUE`, `asHashedSet`): as a join, a prepared statement's generic plan asks
 the owner of every column in a nested loop, 1.3 s for 500,000 of them instead of 0.27 s. A list narrowed to a database, a schema or a
 table keeps the join, which asks only that part. `unowned` is a `NOT EXISTS` of its own, not a negated `IN`, so that it stays a join
-once most tables have an owner. The overview asks each table's own row and joins nothing. What Toadie gives is read once for each
-place the expression names it, into an object each asset is looked up in (`toadieOwnerOf`), and compiling is off on the pool
-(`.claude/docs/persistence.md` "No compiling (`jit`)").
+once most tables have an owner. The overview asks each table's own row and joins nothing. What Toadie gives is read once for a
+statement, into an object each asset is looked up in (`toadieOwnerOf`), a `WITH` query that `SqlText` puts at the head of every
+statement that names it (`TOADIE_OWNER_MAP`), and compiling is off on the pool (`.claude/docs/persistence.md` "No compiling (`jit`)").
 
-Measured through the API on PostgreSQL 18 with 100,000 tables, 500,000 columns and 400 owners, the median of nine runs after a warm-up,
-a developer's machine with 18 cores at a load of 6 to 15. A list is a count and a page. "Before" is the build without Toadie's owners,
-compiling on as it was; "never" is Toadie never connected; "connected" has 5,000 `SAME` references, each with a team that an owner is tied to.
+Measured through the API on PostgreSQL 18 with 100,000 tables, 500,000 columns and 400 owners, the median of seven runs after a
+warm-up, a developer's machine with 18 cores at a load of 6 to 14. A list is a count and a page. "Before" is the build without Toadie's
+owners, compiling on as it was; "never" is Toadie never connected; "connected" has 5,000 `SAME` references, each with a team that an
+owner is tied to.
 
 | Request | Before | Never | Connected |
 |---|---|---|---|
-| Tables, `owner=` | 270 ms | 190 ms | 310 ms |
-| Tables, `unowned` | 390 ms | 220 ms | 170 ms |
-| Columns, `owner=` | 390 ms | 300 ms | 340 ms |
-| Columns, `unowned` | 1020 ms | 910 ms | 690 ms |
-| Overview | 360 ms | 200 ms | 200 ms |
-| Graph of one database, `owner=` | 30 ms | 30 ms | 60 ms |
-| Graph of one database, `unowned` | 100 ms | 60 ms | 50 ms |
-| Query, `t.owner =` | 1110 ms | 140 ms | 180 ms |
-| Query, `t.toadieOwner =` | (new) | 30 ms | 50 ms |
-| Query, `c.owner =` | 3840 ms | 840 ms | 960 ms |
+| Tables, `owner=` | 300 ms | 210 ms | 200 ms |
+| Tables, `unowned` | 380 ms | 200 ms | 140 ms |
+| Columns, `owner=` | 380 ms | 270 ms | 270 ms |
+| Columns, `unowned` | 1020 ms | 900 ms | 560 ms |
+| Overview | 290 ms | 150 ms | 140 ms |
+| Graph of one database, `owner=` | 20 ms | 20 ms | 30 ms |
+| Graph of one database, `unowned` | 70 ms | 40 ms | 30 ms |
+| Query, `t.owner =` | 1030 ms | 120 ms | 130 ms |
+| Query, `t.toadieOwner =` | (new) | 20 ms | 50 ms |
+| Query, `c.owner =` | 4220 ms | 760 ms | 810 ms |
 
-`unowned` on columns counts and sorts every column it finds, and a query over `c.owner` asks the owner of each column: both take about
-a second at this size, with Toadie's owners or without.
+`unowned` on columns counts and sorts every column it finds, and a query over `c.owner` asks the owner of each column: both take up
+to a second at this size, with Toadie's owners or without.
+
+A query may ask for an owner as often as its text has room for, over a hundred times, and that is why the object is built once. With
+one built for each place, 20 mentions of `d.owner` took 0.9 s and 290 MB in the backend, and 130 ran out of the 5 s budget at 1.5 GB.
+Built once, 1, 20 and 130 mentions take 12, 12 and 24 ms and 33, 53 and 170 MB (peak resident memory of the backend, the statement
+alone, 5,000 references). Each place still holds a copy of the object until the statement ends, so this grows with the references:
+with 20,000 of them 51, 93 and 340 MB, the statements 50 to 80 ms.
 
 A bulk edit sets `ownerId` or `clearOwner` (both is `400`) on the assets it lists.
 

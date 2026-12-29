@@ -1,18 +1,23 @@
 package ch.nokillswit
 
 import ch.nokillswit.catalog.AssetKind
+import ch.nokillswit.catalog.AssetPage
 import ch.nokillswit.catalog.DatabaseResponse
 import ch.nokillswit.catalog.OwnerResponse
 import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.catalog.effectiveOwner
+import ch.nokillswit.query.MAX_QUERY_LENGTH
 import io.ktor.client.HttpClient
+import io.ktor.client.call.body
 import io.ktor.client.request.delete
+import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * The owner that a team of Toadie gives (`catalog/ToadieOwners.kt`), as the filters and the query language find it: the owner in
@@ -335,6 +340,55 @@ class ToadieOwnerTest {
             admin.say(tree.id(), store)
 
             assertEquals(everything(owner), admin.effective(tree, owner, other))
+        }
+    }
+
+    /** Over the whole catalog the filter is written another way than over one database (`asHashedSet`): both must find the same. */
+    @Test
+    fun `a list of the whole catalog finds Toadie's owner as a list of one database does`() = testApplication {
+        with(fixture) {
+            readingToadie()
+            val admin = administrator()
+            val payments = team("payments")
+            val store = entity("store", payments)
+            toadieSays(payments, store)
+            val owner = admin.tiedOwner(payments)
+            val tree = admin.tree()
+            admin.say(tree.id("public.orders"), store)
+
+            for (kind in listOf(AssetKind.TABLE, AssetKind.COLUMN)) {
+                val response = admin.get("/api/v1/assets?kind=$kind&owner=${owner.key}&pageSize=100")
+                assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+                val everywhere = response.body<AssetPage>().items.map { it.path }.toSet()
+
+                assertEquals(admin.listed(tree.db.id, kind, "owner=${owner.key}"), everywhere, "$kind")
+                assertTrue(everywhere.isNotEmpty(), "$kind")
+            }
+        }
+    }
+
+    /** The longest query is one PostgreSQL takes and answers. That it builds the map of owners once is pinned by [SharedQueryTest]. */
+    @Test
+    fun `a query that asks for the owner as often as its text has room for is answered`() = testApplication {
+        with(fixture) {
+            readingToadie()
+            val admin = administrator()
+            val payments = team("payments")
+            val store = entity("store", payments)
+            toadieSays(payments, store)
+            val owner = admin.tiedOwner(payments)
+            val tree = admin.tree()
+            admin.say(tree.id(), store)
+            val start = "MATCH (d:Database) WHERE d.name = '${tree.db.name}' AND (d.owner = '${owner.key}' "
+            val end = ") RETURN d"
+            // Each mention with a value of its own: PostgreSQL drops an OR arm that repeats another one.
+            val mentions = generateSequence(0) { it + 1 }.map { "OR d.owner<'$it'" }.runningReduce(String::plus)
+                .takeWhile { start.length + it.length + end.length <= MAX_QUERY_LENGTH }.toList()
+            assertTrue(mentions.size > 100, "${mentions.size}")
+
+            val found = admin.queryPage(start + mentions.last() + end)
+
+            assertEquals(listOf(tree.db.name), found.items.map { it.path })
         }
     }
 }

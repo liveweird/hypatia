@@ -252,6 +252,9 @@ postgres:
     # server ends a session left idle inside an open transaction, releasing its locks. Hypatia's
     # longest transaction is ~0.5 s, so 300 s is a very wide margin — see "Connection pool" in
     # persistence.md. Sent as a startup parameter; an `options=` already in the r2dbc URL wins.
+    # Every pooled connection sends `jit=off` beside it ("No compiling" there). A PgBouncer in front
+    # of PostgreSQL whose ignore_startup_parameters lacks `jit` refuses the connections, and the
+    # server does not start; where it ignores it, compiling is as the database server has it.
     idleInTransactionTimeoutSeconds: "$POSTGRES_POOL_IDLE_IN_TRANSACTION_TIMEOUT_SECONDS:300"
     # Bounding a HUNG database (one that accepts or holds connections but never answers), which
     # nothing else bounds: the driver has no socket read timeout. Every acquire validates the

@@ -159,8 +159,8 @@ fun ownClassified(matching: () -> SqlText): SqlText =
  * which add up), and a column has none of its own. NULL when there is none.
  * The one definition of "in effect" in SQL: the filters, the overview and the query language all read it.
  *
- * Toadie's owner of the table and of the schema is looked up by the id the row has, outside the subquery of their hand-set owner:
- * inside, PostgreSQL costs the object of [toadieOwnerOf] again for every row and then picks plans that are several times slower.
+ * Toadie's owner of the table and of the schema needs only the id the row has, so it is asked outside the subquery of their
+ * hand-set owner.
  */
 fun ownerInEffect(a: String): String {
     fun handSet(where: String) = "(SELECT h.owner_id FROM assets h WHERE $where)"

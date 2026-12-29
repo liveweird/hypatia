@@ -144,7 +144,7 @@
       "originNote": "Note about the origin",
       "classifications": "Classifications",
       "ownClassifications": "Classifications of its own",
-      "owner": "Owner (own or inherited)",
+      "owner": "Owner (own, from Toadie or inherited)",
       "ownOwner": "Owner of its own",
       "toadieOwner": "Owner according to Toadie",
       "toadieSameAs": "Same as (in Toadie)",
