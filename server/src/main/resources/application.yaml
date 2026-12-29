@@ -54,6 +54,7 @@ ktor:
       - ch.nokillswit.sync.SyncRoutesKt.configureSyncRoutes
       - ch.nokillswit.sync.ImportScheduleKt.configureImportSchedule
       - ch.nokillswit.catalog.AssetRoutesKt.configureAssetRoutes
+      - ch.nokillswit.catalog.OwnerQuestionRoutesKt.configureOwnerQuestionRoutes
       - ch.nokillswit.catalog.LinkRoutesKt.configureLinkRoutes
       - ch.nokillswit.catalog.ToadieReferenceRoutesKt.configureToadieReferenceRoutes
       # Reading Toadie: the copy and its clock, which runs always (the connection is a row an administrator sets), then its address of

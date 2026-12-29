@@ -109,6 +109,7 @@ data class AssetResponse(
     val owner: OwnerRef?,
     val toadieOwner: ToadieOwner?,
     val inheritedOwner: InheritedOwner?,
+    val ownerQuestion: OwnerQuestion?,
 )
 
 typealias AssetPage = PageResponse<AssetResponse>

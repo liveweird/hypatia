@@ -96,6 +96,8 @@ internal suspend fun changeMetadata(
         val params = eventParams(id) + encodeChanges(changes(before.metadata, after, keys, ownerKeys))
         events.createInTransaction(id, actingUserId, AssetEventType.METADATA_CHANGED.name, params)
     }
+    // A Keep was the answer for the owner an asset had: changed and changed back, the question is asked again.
+    removeOwnerKeepsOfAssets(wanted.filter { (id, after) -> after.ownerId != stored.getValue(id).metadata.ownerId }.keys)
     return wanted.keys
 }
 

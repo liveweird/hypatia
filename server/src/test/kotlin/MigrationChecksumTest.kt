@@ -50,6 +50,7 @@ class MigrationChecksumTest {
         "V28__create_toadie_connection.sql" to -1024599770,
         "V29__add_toadie_usage_relations.sql" to -422061959,
         "V30__add_owner_toadie_team.sql" to -1805953313,
+        "V31__add_asset_owner_keeps.sql" to 1201488879,
     )
 
     @Test

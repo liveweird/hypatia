@@ -386,6 +386,7 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         removeLinksOfDatabase(id, actingUserId)
         removeToadieReferencesOfDatabase(id)
         removeLineageExemptionsOfDatabase(id)
+        removeOwnerKeepsOfDatabase(id)
         removeKeyReachOfDatabase(id)
         // After removeLinksOfDatabase: its advisory lock is what serialises two deletes that name one cross-database suggestion row.
         closeSuggestionsOfDatabase(id, actingUserId)

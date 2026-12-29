@@ -2255,6 +2255,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/owner-questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The assets whose two owners a person has to decide between
+         * @description Any authenticated user. An asset is here when it has an owner set by hand and a team of Toadie gives the same asset
+         *     another owner (its own `SAME` references name exactly one team, an owner is tied to it, and the connection is on). The
+         *     hand-set owner counts meanwhile. `state=OPEN` (the default) lists the questions that wait; `state=KEPT` those where a
+         *     person has kept the hand-set owner of exactly this pair. A database, schema or table can be listed, also one that is gone
+         *     from its database. Ordered by path as the other lists of the catalog are (by database, then what is above a table, then the
+         *     name), then `id`; there is no `sort`. No integration key reaches this.
+         */
+        get: operations["listOwnerQuestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assets/{id}/owner-question/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep the hand-set owner although Toadie gives another one
+         * @description Any authenticated user. The body names the two owners the person saw. While the asset still has `ownerId` by hand and
+         *     Toadie still gives it `toadieOwnerId`, the question is not open; it is asked again when either owner changes. Only the
+         *     history gets a line (`OWNER_KEPT`): the metadata and the revision stay. A Keep of an earlier pair is replaced. `404`
+         *     when there is no such asset. `409` `urn:hypatia:owner-question-changed` when the pair is not the question now (another
+         *     owner on either side, or none) or is kept already; nothing is changed. `409` `urn:hypatia:database-busy` when the
+         *     asset's database is being imported or changed. No integration key reaches this.
+         */
+        post: operations["keepAssetOwner"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/assets/{id}/owner-question/follow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take the hand-set owner away so that Toadie's counts
+         * @description Any authenticated user. The body names the two owners the person saw. It is a metadata edit that clears the asset's own
+         *     owner: the revision moves and the history line (`METADATA_CHANGED`) says `owner.from` and `followedToadie`. Also for a
+         *     pair that was kept, which is how a Keep is taken back. `404` when there is no such asset. `409`
+         *     `urn:hypatia:owner-question-changed` when the pair is not the question now (another owner on either side, or none);
+         *     nothing is changed. `409` `urn:hypatia:database-busy` when the asset's database is being imported or changed. No
+         *     integration key reaches this.
+         */
+        post: operations["followToadieOwner"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2880,6 +2955,12 @@ export interface components {
              *     above has both, the one set by hand. In effect is `owner`, else `toadieOwner.owner`, else `inheritedOwner.owner`.
              */
             inheritedOwner: components["schemas"]["InheritedOwner"] | null;
+            /**
+             * @description Whether a person has to decide which owner counts: there where `owner` and `toadieOwner` are both set and differ,
+             *     else `null`. `OPEN` waits for an answer; `KEPT` was answered with "keep" for exactly this pair. The answers are
+             *     `keepAssetOwner` and `followToadieOwner`, which name `owner.id` and `toadieOwner.owner.id`.
+             */
+            ownerQuestion: components["schemas"]["OwnerQuestion"] | null;
         };
         AssetPage: {
             items: components["schemas"]["AssetResponse"][];
@@ -2954,7 +3035,7 @@ export interface components {
             /** @description Made over the MCP endpoint. */
             byAgent: boolean;
             /** @enum {string} */
-            type: "REMOVED" | "RESTORED" | "RENAMED" | "STRUCTURE_CHANGED" | "METADATA_CHANGED" | "LINK_ADDED" | "LINK_CHANGED" | "LINK_REMOVED" | "REFERENCE_ADDED" | "REFERENCE_REMOVED" | "EXEMPTION_ADDED" | "EXEMPTION_REMOVED";
+            type: "REMOVED" | "RESTORED" | "RENAMED" | "STRUCTURE_CHANGED" | "METADATA_CHANGED" | "LINK_ADDED" | "LINK_CHANGED" | "LINK_REMOVED" | "REFERENCE_ADDED" | "REFERENCE_REMOVED" | "EXEMPTION_ADDED" | "EXEMPTION_REMOVED" | "OWNER_KEPT";
             /**
              * @description `RENAMED`: `name.from`, `name.to`; for a table that moved to another schema both are `schema.table`.
              *     `STRUCTURE_CHANGED` and `METADATA_CHANGED`: `changed` names the fields, comma-separated, and
@@ -2971,7 +3052,10 @@ export interface components {
              *     `note` are the whole text (at most 2000 characters each), never cut and never named only. An entry written before
              *     these keys existed has no `changed`. `REFERENCE_*`: `kind` (a `ToadieReferenceKind`), `blueprint` and `identifier` of the
              *     entity of Toadie. `EXEMPTION_*` (on the result column): `classification` (its key), `other` and `otherId` (path
-             *     and id of the source column); never the decision's note. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED`,
+             *     and id of the source column); never the decision's note. `OWNER_KEPT`: `owner` (the key of the hand-set owner that was
+             *     kept) and `toadieOwner` (the key of the one Toadie gave). A `METADATA_CHANGED` that took the hand-set owner away to
+             *     follow Toadie (`followToadieOwner`) also has `followedToadie`, the key of the owner Toadie gave. `REMOVED` and
+             *     `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED`,
              *     `LINK_CHANGED` or `LINK_REMOVED` that applied suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
              *     once, in the order of their suggestions, joined with a comma and a space; a key's name may itself contain
              *     commas, so it is not a list to split); the event's user is the person who approved them. When that person
@@ -4837,6 +4921,34 @@ export interface components {
              *     Toadie, `PUT /api/v1/owners/{id}/toadie-team`). Absent otherwise.
              */
             instance?: string;
+        };
+        /** @description The question which of an asset's two owners counts. */
+        OwnerQuestion: {
+            state: components["schemas"]["OwnerQuestionState"];
+            /**
+             * Format: int64
+             * @description When the hand-set owner was kept; `null` while the question is open.
+             */
+            keptAt: number | null;
+            /** @description Who kept it; `null` while the question is open. */
+            keptByName: string | null;
+        };
+        /**
+         * @description A question that waits for an answer, or one that was answered with "keep".
+         * @enum {string}
+         */
+        OwnerQuestionState: "OPEN" | "KEPT";
+        OwnerQuestionAnswerRequest: {
+            /**
+             * Format: int32
+             * @description The owner set by hand on the asset, as the person saw it.
+             */
+            ownerId: number;
+            /**
+             * Format: int32
+             * @description The owner that Toadie gave the asset, as the person saw it.
+             */
+            toadieOwnerId: number;
         };
     };
     responses: {
@@ -8183,6 +8295,96 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listOwnerQuestions: {
+        parameters: {
+            query?: {
+                /** @description 1-based page index. Defaults to 1. */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page. Defaults to 20, maximum 100. */
+                pageSize?: components["parameters"]["PageSize"];
+                /** @description The questions that wait (the default) or those answered with "keep". */
+                state?: components["schemas"]["OwnerQuestionState"];
+                /** @description The database of the asset. An unknown id is an empty page. */
+                databaseId?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the assets */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    keepAssetOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnerQuestionAnswerRequest"];
+            };
+        };
+        responses: {
+            /** @description Kept */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ConflictOrDatabaseBusy"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    followToadieOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnerQuestionAnswerRequest"];
+            };
+        };
+        responses: {
+            /** @description The hand-set owner is gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ConflictOrDatabaseBusy"];
             500: components["responses"]["InternalServerError"];
         };
     };

@@ -114,6 +114,8 @@ class OwnerService(private val database: R2dbcDatabase) {
         if (row.teamId != null) throw OwnerTied()
         val used = SqlText(HOLDERS).sql(" AND a.owner_id = ").bind(id).long()
         if (used > 0) throw ConflictException("The owner is in use by $used assets")
+        // Untied by now, so Toadie gives it to nothing: an answer that was about it can never be asked for again.
+        removeOwnerKeepsOfToadieOwner(id)
         Owners.update({ Owners.id eq id }) { it[markedAsDeleted] = true }
     }
 

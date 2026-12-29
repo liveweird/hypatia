@@ -56,6 +56,7 @@ export function asset(overrides: Partial<Asset> = {}): Asset {
     owner: null,
     toadieOwner: null,
     inheritedOwner: null,
+    ownerQuestion: null,
     ...overrides,
   };
 }

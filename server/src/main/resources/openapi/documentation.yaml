@@ -3165,6 +3165,93 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/owner-questions:
+    get:
+      tags: [catalog]
+      operationId: listOwnerQuestions
+      summary: The assets whose two owners a person has to decide between
+      description: |
+        Any authenticated user. An asset is here when it has an owner set by hand and a team of Toadie gives the same asset
+        another owner (its own `SAME` references name exactly one team, an owner is tied to it, and the connection is on). The
+        hand-set owner counts meanwhile. `state=OPEN` (the default) lists the questions that wait; `state=KEPT` those where a
+        person has kept the hand-set owner of exactly this pair. A database, schema or table can be listed, also one that is gone
+        from its database. Ordered by path as the other lists of the catalog are (by database, then what is above a table, then the
+        name), then `id`; there is no `sort`. No integration key reaches this.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: state
+          in: query
+          schema: { $ref: '#/components/schemas/OwnerQuestionState' }
+          description: The questions that wait (the default) or those answered with "keep".
+        - name: databaseId
+          in: query
+          schema: { type: integer, format: int32, minimum: 0 }
+          description: The database of the asset. An unknown id is an empty page.
+      responses:
+        '200':
+          description: A page of the assets
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssetPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/assets/{id}/owner-question/keep:
+    post:
+      tags: [catalog]
+      operationId: keepAssetOwner
+      summary: Keep the hand-set owner although Toadie gives another one
+      description: |
+        Any authenticated user. The body names the two owners the person saw. While the asset still has `ownerId` by hand and
+        Toadie still gives it `toadieOwnerId`, the question is not open; it is asked again when either owner changes. Only the
+        history gets a line (`OWNER_KEPT`): the metadata and the revision stay. A Keep of an earlier pair is replaced. `404`
+        when there is no such asset. `409` `urn:hypatia:owner-question-changed` when the pair is not the question now (another
+        owner on either side, or none) or is kept already; nothing is changed. `409` `urn:hypatia:database-busy` when the
+        asset's database is being imported or changed. No integration key reaches this.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerQuestionAnswerRequest' }
+      responses:
+        '204': { description: Kept }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/ConflictOrDatabaseBusy' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/assets/{id}/owner-question/follow:
+    post:
+      tags: [catalog]
+      operationId: followToadieOwner
+      summary: Take the hand-set owner away so that Toadie's counts
+      description: |
+        Any authenticated user. The body names the two owners the person saw. It is a metadata edit that clears the asset's own
+        owner: the revision moves and the history line (`METADATA_CHANGED`) says `owner.from` and `followedToadie`. Also for a
+        pair that was kept, which is how a Keep is taken back. `404` when there is no such asset. `409`
+        `urn:hypatia:owner-question-changed` when the pair is not the question now (another owner on either side, or none);
+        nothing is changed. `409` `urn:hypatia:database-busy` when the asset's database is being imported or changed. No
+        integration key reaches this.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerQuestionAnswerRequest' }
+      responses:
+        '204': { description: The hand-set owner is gone }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/ConflictOrDatabaseBusy' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -3947,7 +4034,7 @@ components:
         tableId: { type: integer, format: int32, nullable: true }
     AssetResponse:
       type: object
-      required: [id, kind, name, path, state, databaseId, databaseName, engine, schemaId, schemaName, tableId, tableName, parentId, position, childCount, comment, tableType, rowEstimate, dataType, typeName, byteLength, charLength, numericPrecision, numericScale, nullable, defaultExpression, generated, inPrimaryKey, inUnique, inForeignKey, inIndex, allowedValues, description, origin, originNote, annotatedAt, annotatedByName, revision, classifications, inheritedClassifications, columnClassifications, owner, toadieOwner, inheritedOwner]
+      required: [id, kind, name, path, state, databaseId, databaseName, engine, schemaId, schemaName, tableId, tableName, parentId, position, childCount, comment, tableType, rowEstimate, dataType, typeName, byteLength, charLength, numericPrecision, numericScale, nullable, defaultExpression, generated, inPrimaryKey, inUnique, inForeignKey, inIndex, allowedValues, description, origin, originNote, annotatedAt, annotatedByName, revision, classifications, inheritedClassifications, columnClassifications, owner, toadieOwner, inheritedOwner, ownerQuestion]
       properties:
         id: { type: integer, format: int32 }
         kind: { $ref: '#/components/schemas/AssetKind' }
@@ -4009,6 +4096,13 @@ components:
           description: |
             The nearest owner above the asset (table, then schema, then database), whether or not it has its own; where an asset
             above has both, the one set by hand. In effect is `owner`, else `toadieOwner.owner`, else `inheritedOwner.owner`.
+        ownerQuestion:
+          allOf: [{ $ref: '#/components/schemas/OwnerQuestion' }]
+          nullable: true
+          description: |
+            Whether a person has to decide which owner counts: there where `owner` and `toadieOwner` are both set and differ,
+            else `null`. `OPEN` waits for an answer; `KEPT` was answered with "keep" for exactly this pair. The answers are
+            `keepAssetOwner` and `followToadieOwner`, which name `owner.id` and `toadieOwner.owner.id`.
     AssetPage:
       type: object
       required: [items, page, pageSize, total]
@@ -4084,7 +4178,7 @@ components:
         userName: { type: string }
         userDeleted: { type: boolean }
         byAgent: { type: boolean, description: Made over the MCP endpoint. }
-        type: { type: string, enum: [REMOVED, RESTORED, RENAMED, STRUCTURE_CHANGED, METADATA_CHANGED, LINK_ADDED, LINK_CHANGED, LINK_REMOVED, REFERENCE_ADDED, REFERENCE_REMOVED, EXEMPTION_ADDED, EXEMPTION_REMOVED] }
+        type: { type: string, enum: [REMOVED, RESTORED, RENAMED, STRUCTURE_CHANGED, METADATA_CHANGED, LINK_ADDED, LINK_CHANGED, LINK_REMOVED, REFERENCE_ADDED, REFERENCE_REMOVED, EXEMPTION_ADDED, EXEMPTION_REMOVED, OWNER_KEPT] }
         params:
           type: object
           additionalProperties: { type: string }
@@ -4104,7 +4198,10 @@ components:
             `note` are the whole text (at most 2000 characters each), never cut and never named only. An entry written before
             these keys existed has no `changed`. `REFERENCE_*`: `kind` (a `ToadieReferenceKind`), `blueprint` and `identifier` of the
             entity of Toadie. `EXEMPTION_*` (on the result column): `classification` (its key), `other` and `otherId` (path
-            and id of the source column); never the decision's note. `REMOVED` and `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED`,
+            and id of the source column); never the decision's note. `OWNER_KEPT`: `owner` (the key of the hand-set owner that was
+            kept) and `toadieOwner` (the key of the one Toadie gave). A `METADATA_CHANGED` that took the hand-set owner away to
+            follow Toadie (`followToadieOwner`) also has `followedToadie`, the key of the owner Toadie gave. `REMOVED` and
+            `RESTORED`: none. A `METADATA_CHANGED`, `LINK_ADDED`,
             `LINK_CHANGED` or `LINK_REMOVED` that applied suggestions also has `suggestedBy`: display text naming the integration keys whose suggestions it applied (each
             once, in the order of their suggestions, joined with a comma and a space; a key's name may itself contain
             commas, so it is not a list to split); the event's user is the person who approved them. When that person
@@ -6008,3 +6105,21 @@ components:
           description: |
             URI reference of the record that is in the way of a `409`, where the server knows it (today: the owner that has a team of
             Toadie, `PUT /api/v1/owners/{id}/toadie-team`). Absent otherwise.
+    OwnerQuestion:
+      type: object
+      required: [state, keptAt, keptByName]
+      description: The question which of an asset's two owners counts.
+      properties:
+        state: { $ref: '#/components/schemas/OwnerQuestionState' }
+        keptAt: { type: integer, format: int64, nullable: true, description: 'When the hand-set owner was kept; `null` while the question is open.' }
+        keptByName: { type: string, nullable: true, description: 'Who kept it; `null` while the question is open.' }
+    OwnerQuestionState:
+      type: string
+      description: A question that waits for an answer, or one that was answered with "keep".
+      enum: [OPEN, KEPT]
+    OwnerQuestionAnswerRequest:
+      type: object
+      required: [ownerId, toadieOwnerId]
+      properties:
+        ownerId: { type: integer, format: int32, minimum: 0, description: 'The owner set by hand on the asset, as the person saw it.' }
+        toadieOwnerId: { type: integer, format: int32, minimum: 0, description: 'The owner that Toadie gave the asset, as the person saw it.' }

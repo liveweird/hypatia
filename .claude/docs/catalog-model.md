@@ -273,6 +273,43 @@ a second at this size, with Toadie's owners or without.
 
 A bulk edit sets `ownerId` or `clearOwner` (both is `400`) on the assets it lists.
 
+## Owners to decide
+
+An asset with an owner set by hand, to which a team of Toadie gives **another** one on that same asset ("The owner a team gives"
+above), is a **question** for a person. It never changes the owner in effect: the hand-set one counts until it is taken away. The same
+owner on both sides is no question, nor is a hand-set owner on one level and Toadie's on another, and a column has none. A REMOVED asset
+keeps its question, as it keeps both owners. The one definition is `ownerQuestionsAmong` in `catalog/OwnerQuestions.kt`.
+
+Any signed-in person answers it (`POST /api/v1/assets/{id}/owner-question/keep` and `…/follow`), naming the two owners they saw
+(`ownerId`, `toadieOwnerId`). The answer is judged against what is there under its locks, not against the asset's revision, which moves
+for a description edit and stands still when Toadie changes: another pair, no question, or (for `keep`) a pair that is kept already is
+`409` `urn:hypatia:owner-question-changed` and changes nothing.
+
+- **Keep** stores the pair (`asset_owner_keeps`, one row per asset, V31). The asset's metadata and revision stay; its history says
+  `OWNER_KEPT` with `owner` and `toadieOwner`, both owners' keys.
+- **Follow Toadie** is an ordinary metadata edit that takes the hand-set owner away (`changeMetadata`): the revision moves, and the
+  history line says `owner.from` and `followedToadie`, the key of the owner Toadie gave. It is also allowed on a kept pair, which is how a
+  Keep is taken back.
+
+A Keep speaks only while the hand-set owner and the one Toadie gives are exactly the two it names.
+
+| What happens | The stored Keep |
+|---|---|
+| The hand-set owner changes or is cleared, by anyone (edit, bulk, `trusted` key, approved suggestion, Follow) | deleted in that transaction: changed and changed back asks again |
+| Toadie gives another owner (the team changed, the tie moved) | stays and says nothing; the new pair is an open question, and a new Keep replaces the row |
+| Toadie returns to the stored owner with no answer in between | speaks again, no new question (nothing on Toadie's side writes, so nothing could delete it) |
+| Toadie gives no owner: the owner untied, the reference removed, the entity gone, several teams, the connection off, the tie set aside | stays and says nothing; speaks again when the pair returns |
+| The owner Toadie gave is deleted (only once it is untied) | deleted with it, no history line |
+| The hand-set owner is deleted | cannot happen: `409` while an asset has it |
+| The team is renamed in Toadie | nothing: the tie is by the entity's id |
+| The database is deleted | deleted with it |
+
+`GET /api/v1/owner-questions` lists the assets with an open question, or with `state=KEPT` those with a kept one
+([list-endpoints.md](list-endpoints.md)). Every read of an asset says its question as `ownerQuestion` (`state`,
+`keptAt`, `keptByName`; `null` where there is none): `ownersOf` reads it in the one statement that reads the owners, so the pair a person
+sees and the question are of one moment. The query language cannot ask for it, and the graph, the overview and the integration keys
+say nothing of a question or a Keep.
+
 ## Suggestions
 
 An agent whose entries need approval does not change the catalog: it **suggests**, and a person decides (approves or rejects). Whose entries need approval is the key's scope: a `write` key's `annotate_assets` (descriptions, origins, classifications and owners), `add_links`, `update_links` and `remove_link` suggest, a `trusted` key's apply at once, and `import_schema` applies at once for both, with less for a `write` key (below, and `integration-api.md` "Suggesting and applying"). A suggestion
@@ -833,7 +870,7 @@ and never fails (`.claude/docs/persistence.md` "A damaged row"):
 - An import, and an update or deletion of a database, lock its `databases` row `FOR UPDATE`.
 - While an import runs, the database can neither be deleted nor be pointed at another server (`409`): what is read from the old one would
   come back with the old numbers.
-- Everything else that writes to assets, their links, their references or the decisions about their results locks the rows of the databases involved `FOR SHARE`, in id order
+- Everything else that writes to assets, their links, their references, the decisions about their results or the answers which owner counts locks the rows of the databases involved `FOR SHARE`, in id order
   (`shareDatabasesOf`). So metadata edits run side by side but never interleave with an import of that database.
 - None of these, nor the save or deletion of a database, waits for that row for long: after about 5 seconds, or up to twice that behind somebody else who waits
   for it, it changes nothing and answers

@@ -116,6 +116,7 @@ private fun AssetResponse.withMetadata(classifications: AssetClassificationRefs,
     owner = owners.own,
     toadieOwner = owners.toadie,
     inheritedOwner = owners.inherited,
+    ownerQuestion = owners.question,
 )
 
 internal fun Row.pathOf(): String = AssetPath.format(
@@ -178,6 +179,7 @@ private fun Row.toAsset(): AssetResponse? {
         owner = null,
         toadieOwner = null,
         inheritedOwner = null,
+        ownerQuestion = null,
     )
 }
 
@@ -229,17 +231,25 @@ internal fun Row.toClassificationRef(): ClassificationRef? {
     )
 }
 
-/** The owners an asset has itself, set by hand and given by Toadie, and the nearest one above it. */
-internal class AssetOwners(val own: OwnerRef?, val toadie: ToadieOwner?, val inherited: InheritedOwner?) {
+/**
+ * The owners an asset has itself, set by hand and given by Toadie, the nearest one above it, and the [question] which of its own two
+ * counts where they differ.
+ */
+internal class AssetOwners(
+    val own: OwnerRef?,
+    val toadie: ToadieOwner?,
+    val inherited: InheritedOwner?,
+    val question: OwnerQuestion?,
+) {
     val inEffect: OwnerRef? get() = effectiveOwner(own, toadie, inherited)
 }
 
-internal val NO_OWNERS = AssetOwners(null, null, null)
+internal val NO_OWNERS = AssetOwners(null, null, null, null)
 
 /**
  * The owners of every asset in [ids] that has one or sits below one: its own, the one Toadie gives it, and the nearest above (table,
- * schema, database), where the hand-set one comes before Toadie's on the same asset. One statement, so that the three are of one
- * moment, and [TOADIE_OWNED] is read once however many assets are asked about.
+ * schema, database), where the hand-set one comes before Toadie's on the same asset; and its question ([ownerQuestionsAmong]). One
+ * statement, so that all of it is of one moment, and [TOADIE_OWNED] is read once however many assets are asked about.
  */
 internal suspend fun ownersOf(ids: List<UInt>): Map<UInt, AssetOwners> {
     if (ids.isEmpty()) return emptyMap()
@@ -255,16 +265,20 @@ internal suspend fun ownersOf(ids: List<UInt>): Map<UInt, AssetOwners> {
                     SELECT h.*, '${OwnerSource.TOADIE}', g.owner_id, g.team FROM h JOIN g ON g.asset_id = h.holder_id),
            picked AS (SELECT DISTINCT ON (asset_id, own, (own AND source = '${OwnerSource.TOADIE}')) * FROM said
                        ORDER BY asset_id, own, (own AND source = '${OwnerSource.TOADIE}'),
-                                CASE holder_kind WHEN 'TABLE' THEN 1 WHEN 'SCHEMA' THEN 2 ELSE 3 END, source)
+                                CASE holder_kind WHEN 'TABLE' THEN 1 WHEN 'SCHEMA' THEN 2 ELSE 3 END, source),
+           q AS MATERIALIZED (${ownerQuestionsAmong("(SELECT * FROM g WHERE g.asset_id IN (SELECT p.id FROM p))")})
            SELECT x.asset_id, x.own, x.source, x.holder_id, x.holder_kind, x.holder_name, o.id, o.key, o.name, o.contact,
-                  x.team, w.title AS team_title
+                  x.team, w.title AS team_title, q.asset_id IS NOT NULL AS asked, q.kept_at, u.name AS kept_by_name
              FROM picked x JOIN owners o ON o.id = x.given
-             LEFT JOIN toadie_entities w ON x.source = '${OwnerSource.TOADIE}' AND w.id = o.toadie_team_id""",
+             LEFT JOIN toadie_entities w ON x.source = '${OwnerSource.TOADIE}' AND w.id = o.toadie_team_id
+             LEFT JOIN q ON q.asset_id = x.asset_id
+             LEFT JOIN users u ON u.id = q.kept_by""",
     ).rows { row ->
         val owner = OwnerRef(row.id("id"), row.text("key"), row.text("name"), row.textOrNull("contact"))
         val holder = OwnerHolder(row.id("holder_id"), AssetKind.valueOf(row.text("holder_kind")), row.text("holder_name"))
         val team = row.textOrNull("team")?.let { ToadieOwnerTeam(it, row.textOrNull("team_title").orEmpty()) }
-        OwnerRow(row.id("asset_id"), row.bool("own"), OwnerSource.valueOf(row.text("source")), owner, holder, team)
+        val question = if (row.bool("asked")) row.toOwnerQuestion() else null
+        OwnerRow(row.id("asset_id"), row.bool("own"), OwnerSource.valueOf(row.text("source")), owner, holder, team, question)
     }
     return rows.groupBy { it.assetId }.mapValues { (_, found) ->
         val (own, above) = found.partition { it.own }
@@ -272,11 +286,13 @@ internal suspend fun ownersOf(ids: List<UInt>): Map<UInt, AssetOwners> {
             own = own.firstOrNull { it.source == OwnerSource.HAND }?.owner,
             toadie = own.firstNotNullOfOrNull { row -> row.team?.let { ToadieOwner(row.owner, it) } },
             inherited = above.firstOrNull()?.let { InheritedOwner(it.owner, it.holder, it.source) },
+            // Every row of an asset says it; an asset with a question has rows of its own.
+            question = found.first().question,
         )
     }
 }
 
-/** [team] is there for a row of [OwnerSource.TOADIE] only. */
+/** [team] is there for a row of [OwnerSource.TOADIE] only; [question] is the asset's, the same on each of its rows. */
 private class OwnerRow(
     val assetId: UInt,
     val own: Boolean,
@@ -284,6 +300,7 @@ private class OwnerRow(
     val owner: OwnerRef,
     val holder: OwnerHolder,
     val team: ToadieOwnerTeam?,
+    val question: OwnerQuestion?,
 )
 
 /** The assets with [ids] by name and place; [ofDamagedDatabases] also those of a database that cannot be told (it is being removed). */
