@@ -462,6 +462,8 @@ class QueryBinderTest {
         bound("MATCH (a:Database|Schema|Table) WHERE a.ownOwner IS NULL RETURN a")
         bound("MATCH (a:Table|Column) WHERE a.ownOwner IS NULL RETURN a")
         assertEquals(QueryCode.UNKNOWN_PROPERTY.name, single("MATCH (c:Column) WHERE c.ownOwner IS NULL RETURN c").code)
+        bound("MATCH (a:Database|Schema|Table) WHERE a.toadieOwner IS NULL RETURN a")
+        assertEquals(QueryCode.UNKNOWN_PROPERTY.name, single("MATCH (c:Column) WHERE c.toadieOwner IS NULL RETURN c").code)
     }
 
     // --- Patterns that hang together -----------------------------------------------------------------------------------------------

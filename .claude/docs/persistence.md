@@ -53,6 +53,16 @@ A table may hard-delete only if it is listed here with its reason:
 - **Enforcement:** `PreparedStatementCacheTest` (the cache never holds more than the bound, the eldest is evicted, 0 leaves nothing prepared, the default keeps 100 distinct texts, an out-of-range value fails startup), `InListQuantizationTest`, `MultiRowInsertTest`. A new request-sized `IN` is checked by review.
 - **Exception:** pad only a membership test (`IN`, `= ANY`): a repeated value would count twice in a `VALUES` join, a `UNNEST` or an aggregate, so those keep their exact size and are chunked or sent as one JSON parameter.
 
+### No compiling (`jit`)
+
+- **Applies when:** touching the connect call in `infra/db/Database.kt`, reading a plan or a timing taken with `psql`, or putting a connection pooler between Hypatia and its PostgreSQL.
+- **Requirement:** every connection of the pool sends `jit=off` as a startup parameter, in `options` beside `idle_in_transaction_session_timeout`, so no read has to remember a `SET LOCAL`. Hypatia's reads are short and have many subqueries (`ownerInEffect`, the reach of a key): PostgreSQL costs them high enough to compile them, and compiling takes longer than running them. Measured on PostgreSQL 18 with 100,000 tables and 500,000 columns, through the API, the same build with compiling and without: the tables nobody answers for 570 and 293 ms, a page of the graph of them 168 and 85 ms, the overview 657 and 508 ms.
+- **What else it changes:** every statement of the application's database, not only the reads by owner; a long aggregate that compiling would have shortened now runs without it. Time a statement in `psql` after `SET jit = off`, or the figure is not the application's. A pooler in front of PostgreSQL that refuses unknown startup parameters has to let `jit` through, as it has to the other one.
+- **Not touched:** the connections to catalogued databases (their connectors have their own), Flyway's connection, `pg_dump`.
+- **Reference:** `infra/db/Database.kt` (`withoutJit`).
+- **Enforcement:** `ConnectionPoolTest`: a pooled connection answers `SHOW jit` with `off`, and the parameter goes beside the others.
+- **Exception:** an `options=` of the URL that sets `jit` itself wins (`?options=jit%3Don`). The lists of results to check set it once more with their own plan settings (`CHECK_PLAN_SETTINGS`), which holds whatever the URL says.
+
 ### Cold start: Flyway waits for PostgreSQL
 
 - **Applies when:** touching `infra/db/Flyway.kt`, `postgres.connectRetries`, the module order in `application.yaml`, `ktor.application.startupTimeoutMillis`, or the app's `startupProbe` in `k8s/app-deployment.yaml`. This section is the one home of the numbers below.

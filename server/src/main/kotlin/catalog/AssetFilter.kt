@@ -111,7 +111,11 @@ fun AssetFilter.conditions(a: String, reach: Reach): List<SqlText> = buildList {
         add(classified(a) { SqlText("c.key = ").bindAnyText(classificationKeys) })
     }
     if (unclassified) add(SqlText("NOT ").add(classified(a) { SqlText("TRUE") }))
-    if (ownerKeys.isNotEmpty()) add(ownedBy(a) { SqlText("o.key = ").bindAnyText(ownerKeys) })
+    if (ownerKeys.isNotEmpty()) {
+        val owned = ownedBy(a) { SqlText("o.key = ").bindAnyText(ownerKeys) }
+        val narrowed = listOfNotNull(parentId, databaseId, schemaId, tableId).isNotEmpty()
+        add(if (narrowed) owned else asHashedSet(owned))
+    }
     if (unowned) add(unowned(a))
     origin?.let { add(originCondition(a, it)) }
     described?.let { add(SqlText(if (it) "${description(a)} IS NOT NULL" else "${description(a)} IS NULL")) }
@@ -150,24 +154,40 @@ fun ownClassified(matching: () -> SqlText): SqlText =
         .add(matching())
 
 /**
- * The id of the owner in effect for the asset [a], whatever its kind: its own, else its table's, its schema's, its database's. The
- * nearest replaces the ones above (unlike classifications, which add up), and a column has none of its own. NULL when there is none.
+ * The id of the owner in effect for the asset [a], whatever its kind: its own, else the one Toadie gives it ([toadieOwnerOf]), else
+ * the same two of its table, then of its schema, then of its database. The nearest replaces the ones above (unlike classifications,
+ * which add up), and a column has none of its own. NULL when there is none.
  * The one definition of "in effect" in SQL: the filters, the overview and the query language all read it.
+ *
+ * Toadie's owner of the table and of the schema is looked up by the id the row has, outside the subquery of their hand-set owner:
+ * inside, PostgreSQL costs the object of [toadieOwnerOf] again for every row and then picks plans that are several times slower.
  */
 fun ownerInEffect(a: String): String {
-    fun owner(where: String) = "(SELECT h.owner_id FROM assets h WHERE $where)"
-    return "COALESCE($a.owner_id, ${owner("h.id = $a.table_id")}, ${owner("h.id = $a.schema_id")}, " +
-        owner("h.database_id = $a.database_id AND h.kind = 'DATABASE'") + ")"
+    fun handSet(where: String) = "(SELECT h.owner_id FROM assets h WHERE $where)"
+    val database = "(SELECT COALESCE(h.owner_id, ${toadieOwnerOf("h.id")}) FROM assets h " +
+        "WHERE h.database_id = $a.database_id AND h.kind = 'DATABASE')"
+    return "COALESCE($a.owner_id, ${toadieOwnerOf("$a.id")}, " +
+        "${handSet("h.id = $a.table_id")}, ${toadieOwnerOf("$a.table_id")}, " +
+        "${handSet("h.id = $a.schema_id")}, ${toadieOwnerOf("$a.schema_id")}, $database)"
 }
 
 /**
  * Whether the asset [a], or for a column its table, has an owner in effect for which [matching] (a condition over `owners o`) holds.
  * A column has the owner of its table, so only the assets above columns are asked; the subquery does not depend on [a], so
- * PostgreSQL evaluates it once and hashes it however many assets are tested. For the opposite see [unowned].
+ * PostgreSQL can evaluate it once however many assets are tested (over the whole catalog [asHashedSet] makes sure that it does).
+ * For the opposite see [unowned].
  */
 fun ownedBy(a: String, matching: () -> SqlText): SqlText =
     SqlText("COALESCE($a.table_id, $a.id) IN (SELECT x.id FROM assets x WHERE x.kind <> 'COLUMN' AND ${ownerInEffect("x")} IN (")
         .sql("SELECT o.id FROM owners o WHERE ").add(matching()).sql("))")
+
+/**
+ * The `IN` of [condition] as a set built once and probed by its hash, not a join that PostgreSQL chooses: for [ownedBy] over the
+ * whole catalog. A prepared statement's generic plan expects a few times fewer columns than there are, asks the owner of each in a
+ * nested loop and takes four times as long (measured with 500,000 columns: 1.3 s as a join, 0.27 s as a set). A list narrowed to
+ * a database, a schema or a table keeps the join, which asks only the owners of that part.
+ */
+private fun asHashedSet(condition: SqlText): SqlText = SqlText("(").add(condition).sql(") IS TRUE")
 
 /**
  * Whether nobody answers for the asset [a]. Not a negated [ownedBy]: PostgreSQL cannot join a `NOT IN`, and once most tables have an

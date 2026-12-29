@@ -255,6 +255,39 @@ class OwnerFindingTest {
             }
         }
 
+    // --- Toadie's owner --------------------------------------------------------------------------------------------------------------
+
+    @Test
+    fun `the owner that Toadie gives is found by owner and unowned as a hand-set one is, and columns by their table's`() = testApplication {
+        ScheduledCopyDatabase.emptyCopy()
+        val fixture = ToadieOwnerFixture()
+        with(fixture) {
+            readingToadie()
+            val admin = administrator()
+            val payments = team("payments")
+            val space = entity("space", payments)
+            toadieSays(payments, space)
+            val paid = admin.tiedOwner(payments)
+            val hand = admin.createOwner()
+            val tree = admin.tree()
+            admin.say(tree.id("public"), space)
+            admin.setOwner(tree.id("public", "orders"), hand.id)
+            val public = setOf(tree.path("public", "customers"), tree.path("public", "order_totals"))
+            val archive = setOf("customers", "orders", "order_totals").map { tree.path("archive", it) }.toSet()
+
+            assertEquals(public, admin.paths(tree, AssetKind.TABLE, "owner=${paid.key}"))
+            assertEquals(setOf(tree.path("public", "orders")), admin.paths(tree, AssetKind.TABLE, "owner=${hand.key}"))
+            assertEquals(public + tree.path("public", "orders"), admin.paths(tree, AssetKind.TABLE, "owner=${paid.key}&owner=${hand.key}"))
+            assertEquals(archive, admin.paths(tree, AssetKind.TABLE, "unowned=true"))
+            assertEquals(setOf(tree.path("public")), admin.paths(tree, AssetKind.SCHEMA, "owner=${paid.key}"))
+            assertEquals(setOf(tree.path("archive")), admin.paths(tree, AssetKind.SCHEMA, "unowned=true"))
+            assertEquals(setOf(tree.db), admin.paths(tree, AssetKind.DATABASE, "unowned=true"), "a schema's is below the database")
+            val columns = admin.paths(tree, AssetKind.COLUMN, "owner=${paid.key}")
+            assertEquals(public, columns.map { it.substringBeforeLast('.') }.toSet())
+            assertEquals(8L, admin.listed(tree, AssetKind.COLUMN, "unowned=true").total, "every column of archive")
+        }
+    }
+
     // --- The query language -----------------------------------------------------------------------------------------------------------
 
     @Test

@@ -179,22 +179,36 @@ internal val DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT: Duration = Duration.ofMinutes(
 private const val IDLE_IN_TRANSACTION_TIMEOUT = "idle_in_transaction_session_timeout"
 
 /**
- * [options] plus the `idle_in_transaction_session_timeout` startup parameter, unless the URL already set one (an operator's
- * `options=` wins). The driver takes `options` as a map or as its `key=value;key=value` string form.
+ * PostgreSQL's `jit` off for every pooled connection, sent as a startup parameter as the timeout above is. The reads are short and
+ * their statements long (the owner in effect alone is a dozen subqueries), so compiling one costs more than it saves: the planner's
+ * estimate passes the thresholds from a few ten thousand assets on, and a filter of 0.1 s then takes over a second
+ * (`.claude/docs/persistence.md` "No compiling (`jit`)"). It says nothing about the connections to catalogued databases.
  */
-internal fun withIdleInTransactionTimeout(options: ConnectionFactoryOptions, timeout: Duration): ConnectionFactoryOptions {
-    val millis = timeout.toMillis().toString()
+private const val JIT = "jit"
+
+/** [options] plus the `idle_in_transaction_session_timeout` startup parameter ([withStartupParameter]). */
+internal fun withIdleInTransactionTimeout(options: ConnectionFactoryOptions, timeout: Duration): ConnectionFactoryOptions =
+    withStartupParameter(options, IDLE_IN_TRANSACTION_TIMEOUT, timeout.toMillis().toString())
+
+/** [options] plus `jit=off` ([withStartupParameter]). */
+internal fun withoutJit(options: ConnectionFactoryOptions): ConnectionFactoryOptions = withStartupParameter(options, JIT, "off")
+
+/**
+ * [options] plus one startup parameter, unless the URL already set it (an operator's `options=` wins). The driver takes `options`
+ * as a map or as its `key=value;key=value` string form.
+ */
+private fun withStartupParameter(options: ConnectionFactoryOptions, name: String, value: String): ConnectionFactoryOptions {
     val existing = if (options.hasOption(STARTUP_OPTIONS)) options.getValue(STARTUP_OPTIONS) else null
     val alreadySet = when (existing) {
         null -> false
-        is Map<*, *> -> existing.containsKey(IDLE_IN_TRANSACTION_TIMEOUT)
-        else -> IDLE_IN_TRANSACTION_TIMEOUT in existing.toString()
+        is Map<*, *> -> existing.containsKey(name)
+        else -> existing.toString().split(';').any { it.substringBefore('=').trim() == name }
     }
     if (alreadySet) return options
     val merged: Any = when (existing) {
-        null -> mapOf(IDLE_IN_TRANSACTION_TIMEOUT to millis)
-        is Map<*, *> -> existing + (IDLE_IN_TRANSACTION_TIMEOUT to millis)
-        else -> "$existing;$IDLE_IN_TRANSACTION_TIMEOUT=$millis"
+        null -> mapOf(name to value)
+        is Map<*, *> -> existing + (name to value)
+        else -> "$existing;$name=$value"
     }
     return options.mutate().option(STARTUP_OPTIONS, merged).build()
 }
@@ -250,7 +264,7 @@ private fun Application.connectPooled(): R2dbcDatabase {
     val unpooledFactory = ResponseDeadlineConnectionFactory(
         StatementTimeoutCachingConnectionFactory(
             ConnectionFactories.get(
-                withIdleInTransactionTimeout(options, Duration.ofSeconds(bounds.idleInTransactionTimeoutSeconds)),
+                withoutJit(withIdleInTransactionTimeout(options, Duration.ofSeconds(bounds.idleInTransactionTimeoutSeconds))),
             ),
         ),
         Duration.ofSeconds(bounds.responseTimeoutSeconds),

@@ -377,8 +377,8 @@ class McpCatalogToolsTest {
             assertContains(language.data["syntax"]!!.jsonArray.first().jsonPrimitive.content, "MATCH")
             assertTrue(language.data.size > 1, "the vocabulary follows the syntax")
             val properties = language.data["labels"]!!.jsonArray.flatMap { it.jsonObject["properties"]!!.jsonArray }.map { it.jsonObject }
-            val owners = properties.filter { it["name"]!!.jsonPrimitive.content in setOf("owner", "ownOwner") }
-            assertEquals(7, owners.size, "owner on four labels, ownOwner on three")
+            val owners = properties.filter { it["name"]!!.jsonPrimitive.content in setOf("owner", "ownOwner", "toadieOwner") }
+            assertEquals(10, owners.size, "owner on four labels, ownOwner and toadieOwner on three")
             assertTrue(owners.all { "values" !in it }, "the keys of up to 500 owners are for list_owners, not for this text: $owners")
             assertFalse(owner.key in language.data.toString())
         }

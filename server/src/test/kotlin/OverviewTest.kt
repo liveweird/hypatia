@@ -128,6 +128,28 @@ class OverviewTest {
     }
 
     @Test
+    fun `a table that Toadie gives an owner counts among the owned tables`() = testApplication {
+        ScheduledCopyDatabase.emptyCopy()
+        val fixture = ToadieOwnerFixture()
+        with(fixture) {
+            readingToadie()
+            val admin = administrator()
+            val payments = team("payments")
+            val space = entity("space", payments)
+            toadieSays(payments, space)
+            admin.tiedOwner(payments)
+            val db = admin.shopDatabase()
+            val before = admin.overview().ownedTables
+
+            admin.say(admin.assetAt(db.id, "${db.name}.public").id, space)
+
+            assertEquals(before + 3, admin.overview().ownedTables)
+            connections().saveForTest(apiKey = null, enabled = false)
+            assertEquals(before, admin.overview().ownedTables)
+        }
+    }
+
+    @Test
     fun `a classification that is deleted is not listed, and a new one is`() = testApplication {
         usePostgresTestcontainer()
         val client = admin()

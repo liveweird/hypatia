@@ -55,8 +55,8 @@ class OverviewService(private val database: R2dbcDatabase) {
             .sql("${inSoundDatabase("a")} AND ")
             .add(classified("a") { SqlText("TRUE") }).long()
         val owned = SqlText("SELECT count(*) FROM assets a WHERE a.state = 'ACTIVE' AND a.kind = 'TABLE' AND ")
-            .sql("${inSoundDatabase("a")} AND ")
-            .add(ownedBy("a") { SqlText("TRUE") }).long()
+            // A table's own row has the whole answer: no join of the table with itself, as `ownedBy` needs for a column.
+            .sql("${inSoundDatabase("a")} AND ${ownerInEffect("a")} IS NOT NULL").long()
         val removed = SqlText(
             """SELECT count(*) FROM assets a WHERE a.state = 'REMOVED' AND ${inSoundDatabase("a")}
                   AND (a.description IS NOT NULL OR a.origin IS NOT NULL

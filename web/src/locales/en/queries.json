@@ -146,6 +146,7 @@
       "ownClassifications": "Classifications of its own",
       "owner": "Owner (own or inherited)",
       "ownOwner": "Owner of its own",
+      "toadieOwner": "Owner according to Toadie",
       "toadieSameAs": "Same as (in Toadie)",
       "toadieUsedBy": "Used by (in Toadie)",
       "engine": "Engine",

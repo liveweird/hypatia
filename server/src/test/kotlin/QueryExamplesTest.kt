@@ -44,7 +44,7 @@ class QueryExamplesTest {
     }
 
     @Test
-    fun `owner is a text of every label with the live keys of the owners, ownOwner only of what can have one`() = testApplication {
+    fun `owner is a text of every label with the live owner keys, ownOwner and toadieOwner only of what can have one`() = testApplication {
         usePostgresTestcontainer()
         val admin = seededClient("vocabulary-owner", UserRole.ADMIN)
         val owner = admin.createOwner()
@@ -57,8 +57,10 @@ class QueryExamplesTest {
             assertTrue(owner.key in inEffect.values.orEmpty(), "the keys of the owners are offered for ${label.name}")
             if (label.kind == AssetKind.COLUMN) {
                 assertEquals(null, properties["ownOwner"], "a column has none of its own")
+                assertEquals(null, properties["toadieOwner"], "a column has no reference of its own")
             } else {
                 assertEquals(inEffect.values, properties.getValue("ownOwner").values)
+                assertEquals(inEffect.values, properties.getValue("toadieOwner").values)
             }
         }
         assertTrue(vocabulary.examples.any { it.key == "unowned" && "owner IS NULL" in it.query })

@@ -4,6 +4,7 @@ import ch.nokillswit.infra.db.ConnectionPoolKey
 import ch.nokillswit.infra.db.DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT
 import ch.nokillswit.infra.db.DatabaseKey
 import ch.nokillswit.infra.db.withIdleInTransactionTimeout
+import ch.nokillswit.infra.db.withoutJit
 import ch.nokillswit.plugins.ProblemDetail
 import ch.nokillswit.users.UserRole
 import ch.nokillswit.users.UserService
@@ -779,6 +780,32 @@ class ConnectionPoolTest {
         assertEquals("search_path=public;$key=300000", withIdleInTransactionTimeout(asString, five).getValue(stringForm).toString())
         val stringOperatorSet = base.mutate().option(stringForm, "$key=1000").build()
         assertEquals("$key=1000", withIdleInTransactionTimeout(stringOperatorSet, five).getValue(stringForm).toString())
+    }
+
+    // ---- jit (no compiling of the short reads) -------------------------------------------------------
+
+    @Test
+    fun `no pooled connection compiles its statements`() = testApplication {
+        configureApp("postgres.pool.applicationName" to "pool-jit-${UUID.randomUUID()}")
+        startApplication()
+        val db = application.attributes[DatabaseKey]
+        val setting = suspendTransaction(db) { exec("SHOW jit") { it.get(0, String::class.java) }?.toList()?.single() }
+        assertEquals("off", setting)
+    }
+
+    @Test
+    fun `the jit startup option goes beside the others, and an operator's own setting of jit wins`() {
+        val opt = PostgresqlConnectionFactoryProvider.OPTIONS
+        val base = ConnectionFactoryOptions.parse("r2dbc:postgresql://localhost:5432/hypatia")
+        assertEquals(mapOf("jit" to "off"), withoutJit(base).getValue(opt))
+        val operatorSet = base.mutate().option(opt, mapOf("jit" to "on")).build()
+        assertEquals(mapOf("jit" to "on"), withoutJit(operatorSet).getValue(opt))
+        val stringForm = Option.valueOf<Any>("options")
+        // Another parameter whose name begins with the same letters is not a setting of jit.
+        val other = base.mutate().option(stringForm, "jit_above_cost=5").build()
+        assertEquals("jit_above_cost=5;jit=off", withoutJit(other).getValue(stringForm).toString())
+        val stringOperatorSet = base.mutate().option(stringForm, "search_path=public;jit=on").build()
+        assertEquals("search_path=public;jit=on", withoutJit(stringOperatorSet).getValue(stringForm).toString())
     }
 
     @Test

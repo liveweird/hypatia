@@ -9,6 +9,7 @@ import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.TableType
 import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.catalog.ownerInEffect
+import ch.nokillswit.catalog.toadieOwnerOf
 import ch.nokillswit.catalog.toadieReferenced
 import ch.nokillswit.catalog.toadieUsed
 import ch.nokillswit.infra.db.SqlText
@@ -66,7 +67,7 @@ internal const val CLASSIFICATIONS = "classifications"
 /** Only the classifications put on the asset itself. */
 internal const val OWN_CLASSIFICATIONS = "ownClassifications"
 
-/** The owner in effect: the asset's own, else the nearest above it. */
+/** The owner in effect: the asset's own or Toadie's, else the nearest above it (`ownerInEffect`). */
 private const val OWNER = "owner"
 
 /** The references to Toadie in effect: `SAME` ("is") and `USED_BY`. */
@@ -79,10 +80,21 @@ internal const val TOADIE_USERS = "toadieUsers"
 /** The owner of the asset itself. */
 internal const val OWN_OWNER = "ownOwner"
 
+/** The owner that Toadie's team gives the asset itself. */
+internal const val TOADIE_OWNER = "toadieOwner"
+
 /** The owner an asset has itself: its key, or null. */
 private val OWN_OWNER_PROPERTY = QueryProperty(
     OWN_OWNER, PropertyType.STRING, "Key of the owner put on the asset itself; a column has none.", ofOwners = true,
 ) { "(SELECT o.key FROM owners o WHERE o.id = $it.owner_id)" }
+
+/** The owner Toadie gives an asset itself, whether or not it also has one of its own: its key, or null. */
+private val TOADIE_OWNER_PROPERTY = QueryProperty(
+    TOADIE_OWNER, PropertyType.STRING,
+    "Key of the owner that the team in Toadie of what the asset itself is said to be the same as gives it, also where it has an " +
+        "owner of its own; a column has none.",
+    ofOwners = true,
+) { "(SELECT o.key FROM owners o WHERE o.id = ${toadieOwnerOf("$it.id")})" }
 
 private fun classificationList(name: String, description: String) = QueryProperty(name, PropertyType.LIST, description) {
     error("A list is read through its IN condition")
@@ -106,7 +118,9 @@ private val EVERY_ASSET = listOf(
     ),
     classificationList(OWN_CLASSIFICATIONS, "Keys of the classifications put on the asset itself."),
     QueryProperty(
-        OWNER, PropertyType.STRING, "Key of the owner in effect: the asset's own, else the nearest above it. A column has its table's.",
+        OWNER, PropertyType.STRING,
+        "Key of the owner in effect: the asset's own, else the one Toadie's team gives it, else the same of its table, schema or " +
+            "database, the nearest first. A column has its table's.",
         ofOwners = true,
     ) { "(SELECT o.key FROM owners o WHERE o.id = ${ownerInEffect(it)})" },
     toadieList(
@@ -136,17 +150,20 @@ private val TABLE = text("table", "Name of its table.") { "(SELECT b.name FROM a
 private val PROPERTIES: Map<AssetKind, List<QueryProperty>> = mapOf(
     AssetKind.DATABASE to EVERY_ASSET + listOf(
         OWN_OWNER_PROPERTY,
+        TOADIE_OWNER_PROPERTY,
         ENGINE,
         children("schemaCount", "Number of schemas."),
     ),
     AssetKind.SCHEMA to EVERY_ASSET + listOf(
         OWN_OWNER_PROPERTY,
+        TOADIE_OWNER_PROPERTY,
         DATABASE,
         ENGINE,
         children("tableCount", "Number of tables and views."),
     ),
     AssetKind.TABLE to EVERY_ASSET + listOf(
         OWN_OWNER_PROPERTY,
+        TOADIE_OWNER_PROPERTY,
         DATABASE,
         ENGINE,
         SCHEMA,

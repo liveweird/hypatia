@@ -2,6 +2,9 @@ package ch.nokillswit
 
 import ch.nokillswit.catalog.LineageExemptionRequest
 import ch.nokillswit.catalog.LineageExemptionResponse
+import ch.nokillswit.catalog.OwnerResponse
+import ch.nokillswit.integration.IntegrationClientServiceKey
+import ch.nokillswit.integration.KeyAccess
 import io.ktor.client.request.delete
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetPage
@@ -505,6 +508,52 @@ class SuggestionSeparationTest {
             assertTrue(approved.searchByOwner)
             assertEquals(owner.key, approved.getAssetOwner)
             assertEquals(owner.key, approved.lineageOwner)
+        }
+    }
+
+    /** The fields of the reads that say Toadie's owner are asked elsewhere; here what the filters, the query and the counts judge. */
+    @Test
+    fun `an owner that waits gives nothing beside the one Toadie gives, which counts until a person approves`() = testApplication {
+        ScheduledCopyDatabase.emptyCopy()
+        val fixture = ToadieOwnerFixture()
+        with(fixture) {
+            readingToadie("integration.enabled" to "true")
+            val (admin, adminId) = administratorAndId()
+            val payments = team("payments")
+            val store = entity("store", payments)
+            toadieSays(payments, store)
+            val paid = admin.tiedOwner(payments)
+            val suggested = admin.createOwner()
+            val db = admin.shopDatabase()
+            val table = admin.assetAt(db.id, "${db.name}.public.orders")
+            admin.say(table.id, store)
+            // A key of this application's own database, which the shared test clients do not write to.
+            val name = "agent-$tag"
+            val created = app.attributes[IntegrationClientServiceKey].create(name, adminId, KeyAccess.toEverything(IntegrationScope.WRITE))
+            val agent = McpAgent(jsonClient(), created.apiKey, created.id, name, created.serviceUserId)
+            val ownedTables = admin.get("/api/v1/overview").body<OverviewResponse>().ownedTables
+
+            suspend fun assertOwnedBy(owner: OwnerResponse, other: OwnerResponse) {
+                val orders = setOf(table.path)
+                assertEquals(orders, admin.listed(db.id, AssetKind.TABLE, "owner=${owner.key}"))
+                assertEquals(emptySet(), admin.listed(db.id, AssetKind.TABLE, "owner=${other.key}"))
+                assertFalse(table.path in admin.listed(db.id, AssetKind.TABLE, "unowned=true"))
+                assertEquals(orders, admin.asked(db.name, AssetKind.TABLE, "x.owner = '${owner.key}'"))
+                assertEquals(orders, admin.asked(db.name, AssetKind.TABLE, "x.toadieOwner = '${paid.key}'"))
+                assertEquals(ownedTables, admin.get("/api/v1/overview").body<OverviewResponse>().ownedTables)
+                val search = mcpArgs("kind" to "TABLE", "within" to db.name, "owner" to other.key)
+                assertEquals(emptyList(), agent.call("search_assets", search).items)
+            }
+
+            val item = mapOf("path" to table.path, "owner" to suggested.key)
+            assertEquals(1, agent.call("annotate_assets", mcpArgs("items" to listOf(item))).int("suggested"))
+            assertOwnedBy(paid, suggested)
+            assertEquals(emptySet(), admin.asked(db.name, AssetKind.TABLE, "x.ownOwner IS NOT NULL"))
+
+            val waiting = admin.get("/api/v1/suggestions?databaseId=${db.id}").body<SuggestionPage>().items.map { it.id }
+            val decision = admin.postJson("/api/v1/suggestions/approve", SuggestionApproveRequest(waiting))
+            assertEquals(1, decision.body<SuggestionDecisionResponse>().decided)
+            assertOwnedBy(suggested, paid)
         }
     }
 

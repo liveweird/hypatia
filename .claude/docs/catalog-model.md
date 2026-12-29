@@ -226,13 +226,51 @@ last knew (empty where it has none), `CURRENT` or `GONE`, and `goneSince`; also 
 owner takes the team's title as its **name**, where it can (`toadieTeam.nameFollows`), and its `PUT` keeps the name until it is untied
 (`persistence.md` "Toadie copy"). Two tied owners whose teams swapped their titles therefore both keep their names, with `nameFollows` false: untie one, rename it and tie it again, and both settle at the next reading. No key sees anything of a tie but that name.
 
-**Finding by owner** judges the owner in effect, in one definition, `ownerInEffect` in `AssetFilter.kt` (the id of the nearest owner of the
-asset, its table, its schema, its database): the list and graph filters `owner` (keys, any of them, at most 50) and `unowned` (both: nothing
+**The owner a team gives.** Toadie also gives owners, **worked out when read and never stored**: nothing writes `owner_id`, so there is no
+history line, no revision and no lock. An asset takes one when its own `SAME` references whose entity is still in Toadie point at entities
+that name **exactly one team** between them (an entity without a team adds nothing), the `_team` entity of that identifier, spelled
+exactly, is still there (the lowest id of two, as for a tie), an owner that is not deleted is tied to it, and the connection to Toadie is
+on. Only its own references: each level is judged by itself, and a hand-set owner comes before Toadie's at the same level. So a reference
+removed, an owner untied, an entity or team gone from Toadie, a tie set aside or the connection switched off takes the owner away at
+once, and it returns with its cause. A REMOVED asset keeps its references and so this owner; a `USED_BY` reference and a waiting
+suggestion give none, and a column has none of its own. What an edit writes, `ownOwner`, `assetCount` and OWNER suggestions stay about the
+hand-set owner. `owner` and `inheritedOwner` of the reads are hand-set ones only so far. The one definition is
+`catalog/ToadieOwners.kt`.
+
+**Finding by owner** judges the owner in effect, in one definition, `ownerInEffect` in `AssetFilter.kt` (the id of the nearest owner:
+the asset's own, else the one Toadie gives it, else the same two of its table, then of its schema, then of its database): the list and graph filters `owner` (keys, any of them, at most 50) and `unowned` (both: nothing
 matches; a key no owner has matches nothing), the overview's `ownedTables` (active tables with one), the graph node's `owner` and the query
-properties `owner` and `ownOwner`. The filters ask for the ids of the databases, schemas and tables whose owner in effect matches and
-then for `COALESCE(a.table_id, a.id)` among them, so that a column is found through its table; the subquery does not depend on the row,
-PostgreSQL hashes it once. `unowned` is a `NOT EXISTS` of its own, not a negated `IN`, so that it stays a join once most tables have
-an owner (measured with 100,000 owned tables and 500,000 columns: under 0.1 s). A bulk edit sets `ownerId` or `clearOwner` (both is `400`) on the assets it lists.
+properties `owner`, `ownOwner` (hand-set, on the asset itself) and `toadieOwner` (what Toadie gives the asset itself, also where it has one
+of its own). The filters ask for the ids of the databases, schemas and tables whose owner in effect matches and
+then for `COALESCE(a.table_id, a.id)` among them, so that a column is found through its table; the subquery does not depend on the row.
+Over the whole catalog it is made a hashed set (`IN (…) IS TRUE`, `asHashedSet`): as a join, a prepared statement's generic plan asks
+the owner of every column in a nested loop, 1.3 s for 500,000 of them instead of 0.27 s. A list narrowed to a database, a schema or a
+table keeps the join, which asks only that part. `unowned` is a `NOT EXISTS` of its own, not a negated `IN`, so that it stays a join
+once most tables have an owner. The overview asks each table's own row and joins nothing. What Toadie gives is read once for each
+place the expression names it, into an object each asset is looked up in (`toadieOwnerOf`), and compiling is off on the pool
+(`.claude/docs/persistence.md` "No compiling (`jit`)").
+
+Measured through the API on PostgreSQL 18 with 100,000 tables, 500,000 columns and 400 owners, the median of nine runs after a warm-up,
+a developer's machine with 18 cores at a load of 6 to 15. A list is a count and a page. "Before" is the build without Toadie's owners,
+compiling on as it was; "never" is Toadie never connected; "connected" has 5,000 `SAME` references, each with a team that an owner is tied to.
+
+| Request | Before | Never | Connected |
+|---|---|---|---|
+| Tables, `owner=` | 270 ms | 190 ms | 310 ms |
+| Tables, `unowned` | 390 ms | 220 ms | 170 ms |
+| Columns, `owner=` | 390 ms | 300 ms | 340 ms |
+| Columns, `unowned` | 1020 ms | 910 ms | 690 ms |
+| Overview | 360 ms | 200 ms | 200 ms |
+| Graph of one database, `owner=` | 30 ms | 30 ms | 60 ms |
+| Graph of one database, `unowned` | 100 ms | 60 ms | 50 ms |
+| Query, `t.owner =` | 1110 ms | 140 ms | 180 ms |
+| Query, `t.toadieOwner =` | (new) | 30 ms | 50 ms |
+| Query, `c.owner =` | 3840 ms | 840 ms | 960 ms |
+
+`unowned` on columns counts and sorts every column it finds, and a query over `c.owner` asks the owner of each column: both take about
+a second at this size, with Toadie's owners or without.
+
+A bulk edit sets `ownerId` or `clearOwner` (both is `400`) on the assets it lists.
 
 ## Suggestions
 

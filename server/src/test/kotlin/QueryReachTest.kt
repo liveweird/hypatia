@@ -377,6 +377,39 @@ class QueryReachTest {
         (1..4).map { page(query, reach, it, 1).let { found -> found.total to found.items } }
 
     @Test
+    fun `an owner that Toadie gives finds nothing in a database the key does not see`() = testApplication {
+        ScheduledCopyDatabase.emptyCopy()
+        val fixture = ToadieOwnerFixture()
+        with(fixture) {
+            readingToadie()
+            val admin = administrator()
+            val payments = team("payments")
+            val store = entity("store", payments)
+            toadieSays(payments, store)
+            val owner = admin.tiedOwner(payments)
+            val seen = admin.shopDatabase()
+            val hidden = admin.shopDatabase()
+            for (db in listOf(seen, hidden)) admin.say(admin.assetAt(db.id, db.name).id, store)
+            val queries = QueryService(ScheduledCopyDatabase.database)
+            val reach = Reach.of(seesAll = false, changesAll = false, listed = mapOf(seen.id to false))
+
+            suspend fun databases(condition: String, reach: Reach) =
+                queries.run("MATCH (a:Database) WHERE $condition RETURN a", PageRequest(1, 100, emptyList()), 1u, reach)
+                    .items.map { it.databaseId }.toSet()
+
+            for (condition in listOf(
+                "a.owner = '${owner.key}'",
+                "a.toadieOwner = '${owner.key}'",
+                "a.toadieOwner =~ '${owner.key}'",
+                "a.owner CONTAINS '${owner.key}'",
+            )) {
+                assertEquals(setOf(seen.id, hidden.id), databases(condition, Reach.EVERYTHING), condition)
+                assertEquals(setOf(seen.id), databases(condition, reach), condition)
+            }
+        }
+    }
+
+    @Test
     fun `a key that does not see a database is answered as if the database did not exist`() = testApplication {
         val f = fixture()
         val probes = probes(f)

@@ -206,6 +206,36 @@ class GraphTest {
         assertEquals(HttpStatusCode.BadRequest, client.graphResponse("tableType" to "SHEET").status)
     }
 
+    /** What a node says of its owner is read apart from what the filters judge, and is not asked here. */
+    @Test
+    fun `the owner and unowned filters choose the nodes by the owner that Toadie gives too`() = testApplication {
+        ScheduledCopyDatabase.emptyCopy()
+        val fixture = ToadieOwnerFixture()
+        with(fixture) {
+            readingToadie()
+            val admin = administrator()
+            val payments = team("payments")
+            val store = entity("store", payments)
+            toadieSays(payments, store)
+            val paid = admin.tiedOwner(payments)
+            val hand = admin.createOwner()
+            val db = admin.shopDatabase()
+            val assets = admin.assetsByPath(db.id).mapValues { it.value.id }
+            fun id(path: String) = assets.getValue("${db.name}.$path")
+            suspend fun nodes(filter: String) =
+                admin.graph("databaseId" to db.id, filter.substringBefore('=') to filter.substringAfter('=')).nodes.map { it.id }.toSet()
+            val tables = setOf(id("public.customers"), id("public.orders"), id("public.order_totals"))
+            assertEquals(tables, nodes("unowned=true"))
+
+            admin.say(assets.getValue(db.name), store)
+            admin.setOwner(id("public.orders"), hand.id)
+
+            assertEquals(tables - id("public.orders"), nodes("owner=${paid.key}"))
+            assertEquals(setOf(id("public.orders")), nodes("owner=${hand.key}"))
+            assertEquals(emptySet(), nodes("unowned=true"))
+        }
+    }
+
     @Test
     fun `a filter that leaves two tables shows only the links between them`() = testApplication {
         usePostgresTestcontainer()
