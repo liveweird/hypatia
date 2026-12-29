@@ -108,7 +108,10 @@ class ToadieRefresh(
     ): ToadieAttempt {
         val attempt = claimed(asked, accept)
         ended(attempt)
-        if (attempt is ToadieAttempt.Unchanged || attempt is ToadieAttempt.Published) resolveReferences()
+        if (attempt is ToadieAttempt.Unchanged || attempt is ToadieAttempt.Published) {
+            resolveReferences()
+            followTeamNames()
+        }
         return attempt
     }
 
@@ -204,6 +207,11 @@ class ToadieRefresh(
     /** A transaction of its own after the reading: what it misses or fails at, the next attempt finds. */
     private suspend fun resolveReferences() {
         catchingFailures({ store.resolveReferences() }) { logInternal("References to Toadie could not be matched to its entities", it) }
+    }
+
+    /** A name that fails now is taken by the next attempt. */
+    private suspend fun followTeamNames() {
+        catchingFailures({ store.followTeamNames() }) { logInternal("Owners did not take the names of their teams of Toadie", it) }
     }
 
     /** A database failure as its SQLSTATE and classes, anything else as its class: a message could hold text of Toadie or its address. */

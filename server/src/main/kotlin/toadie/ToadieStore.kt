@@ -222,6 +222,9 @@ internal class ToadieStore(private val database: R2dbcDatabase) {
         SqlText("SELECT id FROM toadie_status WHERE id = 1 FOR SHARE").rows { true }
         findNeverFoundReferences()
     }
+
+    /** Gives tied owners the names of their teams (`ToadieOwnerTies.kt`), each in a transaction of its own. */
+    suspend fun followTeamNames() = followToadieTeamNames(database)
 }
 
 /** Removes the staging rows whose reading is [comparison] [reading], in the caller's transaction. */

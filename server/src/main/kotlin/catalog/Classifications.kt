@@ -46,12 +46,15 @@ fun ClassificationRequest.sanitized(): ClassificationRequest = copy(
     description = optionalText(description, "description", MAX_NOTE_LENGTH),
 )
 
+/** Whether [name] has a length that a classification or an owner may be called by. */
+internal fun isName(name: String): Boolean = name.isNotBlank() && name.length <= MAX_NAME_LENGTH
+
 /** The key and name of a registry entry (classifications, owners). */
 internal fun requireKeyAndName(key: String, name: String) {
     if (key.length > MAX_KEY_LENGTH || !KEY_PATTERN.matches(key)) {
         throw BadRequestException("key must be lower-case letters, digits and single hyphens, at most $MAX_KEY_LENGTH characters")
     }
-    if (name.isBlank() || name.length > MAX_NAME_LENGTH) {
+    if (!isName(name)) {
         throw BadRequestException("name must be between 1 and $MAX_NAME_LENGTH characters")
     }
 }

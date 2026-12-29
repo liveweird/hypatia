@@ -56,6 +56,12 @@ import kotlinx.serialization.json.jsonPrimitive
  * tests have the schedule's own, empty it before each of them, and give every entity an id and a name of its own.
  */
 class OwnerTeamTieTest {
+    private companion object {
+        const val TAKEN = "urn:hypatia:toadie-team-taken"
+        const val NOT_READY = "urn:hypatia:toadie-not-ready"
+        const val TIED = "urn:hypatia:owner-tied"
+    }
+
     private val toadie = ChangingToadie()
     private lateinit var app: Application
     private val tag = freshName("tie")
@@ -125,12 +131,14 @@ class OwnerTeamTieTest {
         return read.toadieTeam
     }
 
-    private fun current(entity: ToadieEntity) = OwnerToadieTeam(entity.identifier, entity.title, ToadieTeamState.CURRENT, null)
+    private fun current(entity: ToadieEntity) = OwnerToadieTeam(entity.identifier, entity.title, ToadieTeamState.CURRENT, null, true)
 
-    private suspend fun HttpResponse.assertProblem(status: HttpStatusCode, detail: String): ProblemDetail {
+    /** A problem without a `type` of its own says `about:blank`. */
+    private suspend fun HttpResponse.assertProblem(status: HttpStatusCode, detail: String, type: String = "about:blank"): ProblemDetail {
         assertEquals(status, this.status, bodyAsText())
         val problem = body<ProblemDetail>()
         assertContains(problem.detail.orEmpty(), detail)
+        assertEquals(type, problem.type)
         return problem
     }
 
@@ -186,7 +194,8 @@ class OwnerTeamTieTest {
         val other = admin.addOwner()
         admin.tied(owner.id, payments.identifier)
 
-        val problem = admin.tie(other.id, payments.identifier).assertProblem(HttpStatusCode.Conflict, "Another owner has this team")
+        val problem = admin.tie(other.id, payments.identifier)
+            .assertProblem(HttpStatusCode.Conflict, "Another owner has this team", TAKEN)
 
         assertEquals("/api/v1/owners/${owner.id}", problem.instance)
         assertNull(admin.teamOf(other.id))
@@ -214,7 +223,7 @@ class OwnerTeamTieTest {
                 val second = async { admin.tie(loser.id, payments.identifier) }
                 awaitWaitingFor(first.pid)
                 withContext(Dispatchers.IO) { first.connection.commit() }
-                val problem = second.await().assertProblem(HttpStatusCode.Conflict, "Another owner has this team")
+                val problem = second.await().assertProblem(HttpStatusCode.Conflict, "Another owner has this team", TAKEN)
                 assertEquals("/api/v1/owners/${winner.id}", problem.instance)
             }
         } finally {
@@ -256,7 +265,7 @@ class OwnerTeamTieTest {
                 awaitAny("SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'LOCK TABLE owners %' AND wait_event_type = 'Lock'")
                 withContext(Dispatchers.IO) { first.connection.commit() }
                 givenUp.await()
-                val problem = second.await().assertProblem(HttpStatusCode.Conflict, "Another owner has this team")
+                val problem = second.await().assertProblem(HttpStatusCode.Conflict, "Another owner has this team", TAKEN)
                 assertNull(problem.instance)
             }
         } finally {
@@ -296,16 +305,17 @@ class OwnerTeamTieTest {
         val payments = team("$tag-payments")
         val owner = admin.addOwner()
 
-        admin.tie(owner.id, payments.identifier).assertProblem(HttpStatusCode.Conflict, "Toadie has not been read yet")
+        admin.tie(owner.id, payments.identifier).assertProblem(HttpStatusCode.Conflict, "Toadie has not been read yet", NOT_READY)
 
         toadieSays(payments)
         ScheduledCopyDatabase.sql("UPDATE toadie_status SET held_back = 'REVISION_WENT_BACK' WHERE id = 1")
-        admin.tie(owner.id, payments.identifier).assertProblem(HttpStatusCode.Conflict, "A reading of Toadie is held back")
+        admin.tie(owner.id, payments.identifier)
+            .assertProblem(HttpStatusCode.Conflict, "A reading of Toadie is held back", NOT_READY)
 
         ScheduledCopyDatabase.sql("UPDATE toadie_status SET held_back = NULL WHERE id = 1")
         app.attributes[ToadieConnectionServiceKey].saveForTest(apiKey = null, enabled = false)
-        val off = admin.tie(owner.id, payments.identifier).assertProblem(HttpStatusCode.Conflict, "not switched on")
-        assertEquals("urn:hypatia:toadie-not-enabled", off.type)
+        admin.tie(owner.id, payments.identifier)
+            .assertProblem(HttpStatusCode.Conflict, "not switched on", "urn:hypatia:toadie-not-enabled")
         assertNull(admin.teamOf(owner.id))
     }
 
@@ -327,7 +337,7 @@ class OwnerTeamTieTest {
                 // The status row first: whoever waits for it holds no owner, which the publish may still want.
                 assertOwnerRowFree(owner.id)
                 withContext(Dispatchers.IO) { publish.connection.commit() }
-                tie.await().assertProblem(HttpStatusCode.Conflict, "A reading of Toadie is held back")
+                tie.await().assertProblem(HttpStatusCode.Conflict, "A reading of Toadie is held back", NOT_READY)
             }
         } finally {
             publish.release()
@@ -427,7 +437,7 @@ class OwnerTeamTieTest {
         val owner = admin.addOwner()
         admin.tied(owner.id, payments.identifier)
 
-        admin.delete("/api/v1/owners/${owner.id}").assertProblem(HttpStatusCode.Conflict, "untie it first")
+        admin.delete("/api/v1/owners/${owner.id}").assertProblem(HttpStatusCode.Conflict, "untie it first", TIED)
         assertEquals(current(payments), admin.teamOf(owner.id))
 
         assertEquals(HttpStatusCode.NoContent, admin.untie(owner.id).status)
@@ -444,19 +454,20 @@ class OwnerTeamTieTest {
         admin.tied(owner.id, payments.identifier)
 
         ScheduledCopyDatabase.sql("UPDATE toadie_entities SET gone_since = 7 WHERE id = ${payments.id}")
-        val gone = OwnerToadieTeam(payments.identifier, payments.title, ToadieTeamState.GONE, 7)
+        val gone = OwnerToadieTeam(payments.identifier, payments.title, ToadieTeamState.GONE, 7, true)
         assertEquals(gone, admin.teamOf(owner.id))
 
         ScheduledCopyDatabase.sql("UPDATE toadie_entities SET gone_since = NULL WHERE id = ${payments.id}")
         setAside(owner.id, payments)
         assertEquals(gone.copy(goneSince = null), admin.teamOf(owner.id))
-        admin.delete("/api/v1/owners/${owner.id}").assertProblem(HttpStatusCode.Conflict, "untie it first")
+        admin.delete("/api/v1/owners/${owner.id}").assertProblem(HttpStatusCode.Conflict, "untie it first", TIED)
         val other = admin.addOwner()
         admin.tied(other.id, payments.identifier)
 
         assertEquals(HttpStatusCode.NoContent, admin.untie(owner.id).status)
         assertNull(admin.teamOf(owner.id))
-        assertEquals(current(payments), admin.teamOf(other.id))
+        // The first owner keeps the name it took, so the second cannot have it.
+        assertEquals(current(payments).copy(nameFollows = false), admin.teamOf(other.id))
     }
 
     @Test
@@ -497,7 +508,7 @@ class OwnerTeamTieTest {
     }
 
     @Test
-    fun `list_owners says nothing of the team of a tied owner`() = testApplication {
+    fun `list_owners says nothing of the team of a tied owner but the name it took`() = testApplication {
         readingToadie("integration.enabled" to "true")
         val (admin, adminId) = administratorAndId()
         val payments = team("$tag-payments", title = "$tag-title")
@@ -514,7 +525,7 @@ class OwnerTeamTieTest {
         while (listed == null) {
             val arguments = mcpArgs("page" to page++, "pageSize" to 100)
             val answer = agent.answer("list_owners", arguments)
-            for (word in listOf(payments.identifier, payments.title, "toadie")) {
+            for (word in listOf(payments.identifier, "toadie")) {
                 assertFalse(word in answer, "list_owners says $word")
             }
             val items = agent.call("list_owners", arguments).items
@@ -522,5 +533,6 @@ class OwnerTeamTieTest {
             listed = items.singleOrNull { it["key"]?.jsonPrimitive?.content == owner.key }
         }
         assertEquals(setOf("key", "name", "assets"), listed.keys)
+        assertEquals(payments.title, listed["name"]?.jsonPrimitive?.content)
     }
 }

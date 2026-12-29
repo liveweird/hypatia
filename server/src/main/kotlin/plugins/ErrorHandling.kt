@@ -429,7 +429,7 @@ fun Application.configureErrorHandling() {
             call.respondProblem(HttpStatusCode.Conflict, cause.message ?: "Conflict", instance = cause.instance)
         }
         exception<TypedConflictException> { call, cause ->
-            call.respondProblem(HttpStatusCode.Conflict, cause.message, type = cause.problemType)
+            call.respondProblem(HttpStatusCode.Conflict, cause.message, instance = cause.instance, type = cause.problemType)
         }
         exception<DatabaseBusyException> { call, cause ->
             call.respondProblem(HttpStatusCode.Conflict, cause.message, type = cause.problemType, databases = cause.databases)

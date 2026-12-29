@@ -46,6 +46,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
@@ -777,4 +778,78 @@ class SuggestionOwnerTest {
             }
         }
     }
+
+    /**
+     * As a publish of Toadie holds owners: it takes them `FOR NO KEY UPDATE` in id order. [approve] runs while [lowest] is held; an
+     * approval that shares its owners in one statement waits for it holding none of the [others], which the publish can then take.
+     */
+    private suspend fun assertOwnersSharedInOneStep(lowest: OwnerResponse, others: List<OwnerResponse>, approve: suspend () -> Unit) {
+        assertTrue(others.all { it.id > lowest.id }, "the held owner must be the first in id order")
+        val publish = holdLocks("SELECT id FROM owners WHERE id = ${lowest.id} FOR NO KEY UPDATE")
+        try {
+            coroutineScope {
+                val approval = async { approve() }
+                awaitBlockedBy(publish.pid)
+                withContext(Dispatchers.IO) {
+                    publish.connection.createStatement().use { statement ->
+                        val ids = others.joinToString { it.id.toString() }
+                        statement.execute("SELECT id FROM owners WHERE id IN ($ids) ORDER BY id FOR NO KEY UPDATE NOWAIT")
+                    }
+                    publish.connection.commit()
+                }
+                approval.await()
+            }
+        } finally {
+            publish.release()
+        }
+    }
+
+    @Test
+    fun `an approval shares the owner an asset gives up together with the one it takes`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { key ->
+                for (alone in listOf(false, true)) {
+                    val table = shop.asset(if (alone) "customers" else "orders")
+                    val current = shop.admin.createOwner()
+                    val suggested = shop.admin.createOwner()
+                    shop.admin.setOwner(table.id, current.id)
+                    key.suggest(SuggestedOwner(table.id, suggested.id))
+                    val id = key.ids().last()
+
+                    assertOwnersSharedInOneStep(current, listOf(suggested)) {
+                        if (alone) {
+                            assertEquals(HttpStatusCode.NoContent, shop.admin.approveOne(id).status)
+                        } else {
+                            assertEquals(1, shop.admin.approve(listOf(id)).decided)
+                        }
+                    }
+
+                    assertEquals(suggested.ref(), shop.admin.assetDetail(table.id).asset.owner)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `an approval with an owner the person picked shares that one in the same step`() = testApplication {
+        shop { shop ->
+            withSuggestingKey { key ->
+                val table = shop.asset("orders")
+                val picked = shop.admin.createOwner()
+                val current = shop.admin.createOwner()
+                val suggested = shop.admin.createOwner()
+                shop.admin.setOwner(table.id, current.id)
+                key.suggest(SuggestedOwner(table.id, suggested.id))
+                val id = key.ids().single()
+
+                assertOwnersSharedInOneStep(picked, listOf(current, suggested)) {
+                    val response = shop.admin.approveOne(id, SuggestionApproveOneRequest(ownerId = picked.id))
+                    assertEquals(HttpStatusCode.NoContent, response.status, response.bodyAsText())
+                }
+
+                assertEquals(picked.ref(), shop.admin.assetDetail(table.id).asset.owner)
+            }
+        }
+    }
+
 }

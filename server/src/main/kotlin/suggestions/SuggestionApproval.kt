@@ -20,13 +20,13 @@ import ch.nokillswit.infra.db.textOrNull
  * Approving suggestions, in the caller's transaction (`SuggestionService` opens it): where an agent's text becomes confirmed metadata,
  * so the order is the point. Locks first, in the global order (`.claude/docs/persistence.md`): the databases of both ends of every row
  * `FOR SHARE`, the suggestion rows `FOR UPDATE` in id order (`lockPendingForDecision`), the asset rows `FOR NO KEY UPDATE` in id order,
- * the classifications `FOR SHARE` in id order, the owners they set `FOR SHARE` in id order (last, as `changeMetadata` takes them: a
- * deletion
- * of an owner that came first is `OWNER_GONE`, one that comes later waits and then finds the owner in use), the rows of the links to
- * remove or change `FOR UPDATE` in id order. Only THEN, in a statement of
- * its own, is the condition of every row read; a condition read earlier could be overtaken by a hand edit that commits while this
- * waits for the asset row. Then ONE `changeMetadata` call writes all that was ready (one history event per asset), the links are
- * removed, changed and added (`SuggestionLinkApproval.kt`), and the rows are marked in the same transaction.
+ * the classifications `FOR SHARE` in id order, the owners `FOR SHARE` in id order (last, as `changeMetadata` takes them: every owner
+ * the write will share, those it sets and those it takes away, in one statement; a deletion of an owner that came first is
+ * `OWNER_GONE`, one that comes later waits and then finds the owner in use), the rows of the links to remove or change `FOR UPDATE`
+ * in id order. Only THEN, in a statement of its own, is the condition of every row read; a condition read earlier could be overtaken
+ * by a hand edit that commits while this waits for the asset row. Then ONE `changeMetadata` call writes all that was ready (one history
+ * event per asset), the links are removed, changed and added (`SuggestionLinkApproval.kt`), and the rows are marked in the same
+ * transaction.
  *
  * Every row of a request is judged against the catalog as it is when the locks are held, never as the request would leave it, so a
  * row never depends on another row of the request, with three exceptions that are decided here and nowhere else: two rival rows sent
@@ -84,15 +84,17 @@ internal suspend fun readRows(ids: Collection<UInt>): List<Ready> = SqlText(
  * The condition of [rows], read after the asset rows and the classifications they name, and the links to remove or change, are locked, in a
  * statement of its own: this is what makes the answer hold for the write that follows. All rows are read in this ONE statement,
  * before any is marked, so two rival rows of one request see each other pending. The assets of a link are not locked: what it needs
- * of them (that they are active) cannot change while their databases are shared, and a link takes no revision.
+ * of them (that they are active) cannot change while their databases are shared, and a link takes no revision. [picked] is an owner
+ * the person chose instead of the suggested one.
  */
-internal suspend fun judge(rows: List<Ready>): Map<UInt, SuggestionCondition> {
+internal suspend fun judge(rows: List<Ready>, picked: UInt? = null): Map<UInt, SuggestionCondition> {
     if (rows.isEmpty()) return emptyMap()
     val metadata = rows.filter { it.kind != SuggestionKind.LINK }
     lockAssetsAndClassifications(
         metadata.mapTo(HashSet()) { it.assetId },
         metadata.mapNotNullTo(HashSet()) { it.classificationId },
-        metadata.mapNotNullTo(HashSet()) { it.ownerId },
+        metadata.mapNotNullTo(HashSet()) { it.ownerId } + listOfNotNull(picked),
+        reowned = metadata.filter { it.kind == SuggestionKind.OWNER }.mapTo(HashSet()) { it.assetId },
     )
     lockLinkRows(rows.mapNotNullTo(HashSet()) { it.linkId })
     return SqlText("SELECT sg.id, $SUGGESTION_CONDITION AS suggestion_condition FROM assets a $SUGGESTION_JOINS WHERE sg.id = ")

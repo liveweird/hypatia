@@ -230,7 +230,7 @@ internal suspend fun approveOneSuggestion(
     val edit = requireEdit(row, request, text)
     requireLinkSeen(row, request)
     val applied = row.withEdit(edit)
-    val raw = judge(listOf(row))[id] ?: SuggestionCondition.ASSET_REMOVED
+    val raw = judge(listOf(row), picked = edit.ownerId)[id] ?: SuggestionCondition.ASSET_REMOVED
     // After the locks, the owner's row among them: the one the agent named is judged `OWNER_GONE`, the one the person picked is checked
     // here.
     edit.ownerId?.let { requireKnownOwner(it) }

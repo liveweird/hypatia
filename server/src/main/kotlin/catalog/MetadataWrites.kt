@@ -102,15 +102,19 @@ internal suspend fun changeMetadata(
 /**
  * What [changeMetadata] locks after the databases, taken ahead of it by a caller that must judge the metadata under the locks before
  * it changes any: the asset rows `FOR NO KEY UPDATE` in id order, then the classifications `FOR SHARE` in id order, then the owners
- * [ownerIds] `FOR SHARE` in id order, last as in [changeMetadata] (those classifications and owners too that were deleted, so that the
- * caller can see that they were). The same statements in the same order as [changeMetadata], whose own locks are then already held:
- * a deletion of an owner that comes first is judged `OWNER_GONE`, and one that comes later waits for the caller and finds the owner
- * in use. The caller shares the databases of [assetIds] first.
+ * `FOR SHARE` in id order, last as in [changeMetadata] (those classifications and owners too that were deleted, so that the caller can
+ * see that they were). A deletion of an owner that comes first is judged `OWNER_GONE`, and one that comes later waits for the caller
+ * and finds the owner in use. The caller shares the databases of [assetIds] first.
+ *
+ * The owners are [ownerIds], which the caller may give out, and those that the [reowned] assets have now, which it may take away:
+ * EVERY owner that its write will share, in ONE statement. A publish of Toadie locks several owners in id order
+ * (`toadie/ToadieOwnerTies.kt`), so whoever shares them in two steps can deadlock with it.
  */
 internal suspend fun lockAssetsAndClassifications(
     assetIds: Collection<UInt>,
     classificationIds: Collection<UInt>,
     ownerIds: Collection<UInt> = emptyList(),
+    reowned: Collection<UInt> = emptyList(),
 ) {
     if (assetIds.isNotEmpty()) {
         SqlText("SELECT id FROM assets WHERE state <> 'DELETED' AND ${inSoundDatabase("assets")} AND id = ").bindAnyId(assetIds)
@@ -120,8 +124,11 @@ internal suspend fun lockAssetsAndClassifications(
         SqlText("SELECT id FROM classifications WHERE id = ").bindAnyId(classificationIds).sql(" ORDER BY id FOR SHARE")
             .rows { it.id("id") }
     }
-    if (ownerIds.isNotEmpty()) {
-        SqlText("SELECT id FROM owners WHERE id = ").bindAnyId(ownerIds).sql(" ORDER BY id FOR SHARE").rows { it.id("id") }
+    if (ownerIds.isNotEmpty() || reowned.isNotEmpty()) {
+        // The assets are locked above, so their owners are the ones they keep until this transaction ends.
+        SqlText("SELECT id FROM owners WHERE id = ").bindAnyId(ownerIds)
+            .sql(" OR id IN (SELECT owner_id FROM assets WHERE id = ").bindAnyId(reowned)
+            .sql(") ORDER BY id FOR SHARE").rows { it.id("id") }
     }
 }
 

@@ -1,7 +1,6 @@
 package ch.nokillswit.catalog
 
 import ch.nokillswit.audit.audit
-import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.caller
 import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.authz.requireAdmin
@@ -58,10 +57,10 @@ fun Application.configureOwnerRoutes() {
             put<OwnersResource.Id> { route ->
                 val caller = call.caller()
                 requireAdmin(caller)
-                val request = call.receive<OwnerRequest>().sanitized()
-                validateOwner(request)
+                // Sanitized and judged by the service, which knows whether the name counts.
+                val request = call.receive<OwnerRequest>()
                 owners.update(route.id, request).orNotFound("Owner")
-                audit("owner.updated", *auditedOwner(caller.userId, route.id, request.key))
+                audit("owner.updated", *auditedOwner(caller.userId, route.id, request.key.trim()))
                 call.respond(HttpStatusCode.NoContent)
             }
             delete<OwnersResource.Id> { route ->
@@ -88,13 +87,13 @@ private fun Application.configureOwnerTeamRoutes(owners: OwnerService) {
                 )
                 val id = route.parent.id
                 when (val tie = owners.tie(id, identifier)) {
-                    is TeamTie.TakenBy -> throw ConflictException(
-                        TOADIE_TEAM_TAKEN, call.application.href(OwnersResource.Id(id = tie.ownerId)),
-                    )
+                    is TeamTie.TakenBy -> throw ToadieTeamTaken(call.application.href(OwnersResource.Id(id = tie.ownerId)))
                     is TeamTie.Tied ->
                         audit("owner.team_tied", *auditedTeam(caller.userId, id, tie.teamId, tie.previousTeamId))
                     TeamTie.Unchanged -> Unit
                 }
+                // Only now: a request that is cut while the name is taken has lost no event of its tie.
+                owners.takeTeamName(id)
                 call.respond(HttpStatusCode.NoContent)
             }
             delete<OwnersResource.Id.ToadieTeam> { route ->

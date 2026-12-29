@@ -222,8 +222,9 @@ team is still that team, and one team is one owner's (`409`, with the other owne
 before it was first read, or while a reading is held back (`409`): the copy is then not what a person sees in Toadie. Untying needs none of
 that. A tied owner cannot be deleted (`409`; untie it first). An owner says its team in `toadieTeam`: the `identifier` and `title` Hypatia
 last knew (empty where it has none), `CURRENT` or `GONE`, and `goneSince`; also where Toadie is no longer read. A tie may be **set aside**
-(the team it meant with its identifier and title, as a reference's), which reads as `GONE` and keeps no other owner from that team. No key
-sees anything of a tie.
+(the team it meant with its identifier and title, as a reference's), which reads as `GONE` and keeps no other owner from that team. A tied
+owner takes the team's title as its **name**, where it can (`toadieTeam.nameFollows`), and its `PUT` keeps the name until it is untied
+(`persistence.md` "Toadie copy"). Two tied owners whose teams swapped their titles therefore both keep their names, with `nameFollows` false: untie one, rename it and tie it again, and both settle at the next reading. No key sees anything of a tie but that name.
 
 **Finding by owner** judges the owner in effect, in one definition, `ownerInEffect` in `AssetFilter.kt` (the id of the nearest owner of the
 asset, its table, its schema, its database): the list and graph filters `owner` (keys, any of them, at most 50) and `unowned` (both: nothing
@@ -378,7 +379,7 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   ordinary `METADATA_CHANGED` with one more param, `suggestedBy`: display text naming the keys whose suggestions that line applied (a key's name may contain commas: not a list to split), each once, in the
   order of their first suggestion, comma and space apart (two keys' facts landing on one asset share one line and one list; the line does
   not say which key made which fact). Order, in `SuggestionApproval.kt`: refuse a service account; the databases `FOR SHARE`; the suggestion
-  rows `FOR UPDATE` in id order; the asset rows `FOR NO KEY UPDATE` in id order; the classifications `FOR SHARE` in id order; the suggested owners `FOR SHARE` in id order; THEN, in a
+  rows `FOR UPDATE` in id order; the asset rows `FOR NO KEY UPDATE` in id order; the classifications `FOR SHARE` in id order; the owners `FOR SHARE` in one statement, in id order (the suggested ones, the one the person picked and the one each asset with an OWNER row has now); THEN, in a
   statement of its own, `SUGGESTION_CONDITION` of every row at once; then ONE `changeMetadata` call (one event and one revision per asset,
   however many facts it took); then the rows are marked APPROVED, in the same transaction. Only `OK` is applied. `ALREADY_SO` is marked
   approved and writes no event and no revision. Every other condition is skipped with its reason, stays pending, and is judged again
@@ -765,7 +766,7 @@ entity ("A reference follows its entity" below); the row and the history keep th
   hashed form of `classified`: the ids that carry a reference are fetched once and the assets are tested against them (measured with
   200,000 columns and 4,800 references: the page and the count of every value, also `NONE`, in 15 to 130 ms, the graph in 10 to 30 ms, no new
   index; a text comparison joins the entity of each reference for its current names). A reference stays on an asset that left its database, so a REMOVED table is found by its own and its schema's. Agents see nothing
-  of a reference or of Toadie's titles in a tool's answer and no key can write one (the route is a person's); they may use the three lists in `run_query`, which
+  of a reference or of Toadie's titles in a tool's answer (but for one: the name of a tied owner is its team's title, ["Owners"](#owners)) and no key can write one (the route is a person's); they may use the three lists in `run_query`, which
   returns assets and never the references themselves.
 
 ## A damaged row

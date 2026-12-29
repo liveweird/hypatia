@@ -38,7 +38,8 @@ open class ConflictException(
  * `urn:hypatia:...` the route's contract lists (`plugins/ErrorHandling.kt` renders it). A [ConflictException] subclass, so an
  * unregistered handler would still render a plain 409.
  */
-open class TypedConflictException(message: String, val problemType: String) : ConflictException(message)
+open class TypedConflictException(message: String, val problemType: String, instance: String? = null) :
+    ConflictException(message, instance)
 
 /**
  * A change that gave up waiting for a database that an import, a deletion or another change holds, having changed nothing → typed

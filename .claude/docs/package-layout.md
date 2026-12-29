@@ -20,7 +20,7 @@ toadie/            reading the sister app Toadie: the connection an administrato
                    the one restart, the host check), `ToadieExchange` (the fixed queries, one request), `ToadieAnswers` (what is
                    judged before it is handed over). It calls Toadie through infra/fetch (`OperatorHttp.forToadie`). The copy of what it reads:
                    `ToadieRefresh` (one attempt and the status), `ToadieStore` (the claim, staging), `ToadiePublish` (staging into
-                   the copy), `ToadieReferenceIds` (which entity each reference means) and `ToadieSearch` (the entities a person picks from);
+                   the copy), `ToadieReferenceIds` (which entity each reference means), `ToadieOwnerTies` (the ties of owners through a publish, and the names they take) and `ToadieSearch` (the entities a person picks from);
                    `ToadieSchedule` (the wiring, the clock, "read now", a save taking effect, the audit of the outcomes) and `ToadieRoutes` (`/api/v1/toadie`)
 users/             accounts: ADMIN user management, own password and language, feature flags, SSO links
 catalog/           the catalog domain, and the template for a new feature (below): databases, assets, links,

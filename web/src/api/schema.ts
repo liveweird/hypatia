@@ -851,13 +851,16 @@ export interface paths {
         get: operations["getOwner"];
         /**
          * Replace an owner
-         * @description ADMIN only.
+         * @description ADMIN only. While the owner is tied to a team of Toadie (`toadieTeam` is not null, whatever its `state`) the stored
+         *     name is kept: the `name` that is sent is required all the same, but it is neither judged nor saved. Untie the owner to
+         *     rename it.
          */
         put: operations["updateOwner"];
         post?: never;
         /**
          * Delete an owner
-         * @description ADMIN only. `409` while any asset has it, and while it is tied to a team of Toadie (untie it first).
+         * @description ADMIN only. `409` while any asset has it, and while it is tied to a team of Toadie (untie it first): the latter with the
+         *     problem `type` `urn:hypatia:owner-tied`.
          */
         delete: operations["deleteOwner"];
         options?: never;
@@ -881,10 +884,13 @@ export interface paths {
          *     now; `GET /api/v1/toadie/entities?blueprint=_team` searches them. The tie holds the entity by Toadie's id, so a renamed team
          *     is still that team. One team is one owner's. Repeating it changes nothing, another identifier replaces the tie.
          *
-         *     `409` when Toadie is not read (with the problem `type` `urn:hypatia:toadie-not-enabled` while reading it is switched off),
-         *     while it has not been read yet and while a reading is held back; and when another owner has the team, then with that
-         *     owner's URI in `instance`, which is absent in the rare case that the owner can no longer be found (it gave the team up
-         *     while this request was refused).
+         *     The owner takes the team's title as its name, then and after each reading of Toadie, where it can
+         *     (`toadieTeam.nameFollows`). An untie leaves the last name.
+         *
+         *     `409`, told apart by the problem `type`: `urn:hypatia:toadie-not-enabled` while reading Toadie is switched off;
+         *     `urn:hypatia:toadie-not-ready` while it has not been read yet and while a reading is held back; and
+         *     `urn:hypatia:toadie-team-taken` when another owner has the team, with that owner's URI in `instance`, which is absent in
+         *     the rare case that the owner can no longer be found (it gave the team up while this request was refused).
          */
         put: operations["tieOwnerToToadieTeam"];
         post?: never;
@@ -3419,6 +3425,12 @@ export interface components {
              * @description Since when it is gone, where the copy still knows.
              */
             goneSince: number | null;
+            /**
+             * @description `false` where the team is in Toadie and the owner could not take its title as the name: another owner has that name,
+             *     or it is longer than 100 characters. The owner then keeps its name. `true` otherwise, also for a team that is gone,
+             *     of which there is nothing to take.
+             */
+            nameFollows: boolean;
         };
         OwnerTeamRequest: {
             /** @description The identifier of a `_team` entity of Toadie. */

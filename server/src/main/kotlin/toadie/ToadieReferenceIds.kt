@@ -253,5 +253,5 @@ private suspend fun giveToadieIds(meant: Collection<ToadieMeant>, skipLocked: Bo
     ).execute()
 }
 
-private fun <T> json(items: Collection<T>, fields: JsonObjectBuilder.(T) -> Unit): String =
+internal fun <T> json(items: Collection<T>, fields: JsonObjectBuilder.(T) -> Unit): String =
     buildJsonArray { items.forEach { item -> addJsonObject { fields(item) } } }.toString()

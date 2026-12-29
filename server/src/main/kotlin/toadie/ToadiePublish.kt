@@ -29,7 +29,8 @@ internal class ToadiePublisher(private val database: R2dbcDatabase) {
      * gone, and the next good reading brings everything back. The copy is current as of when the claim was taken, before Toadie was
      * asked: that is what a reference is compared with, and what an entity is gone since.
      *
-     * The references are written last, so that people who add or remove one do not wait for the entities and relations.
+     * The ties of owners (`ToadieOwnerTies.kt`) and then the references are written last, so that people who change one of
+     * either do not wait for the entities and relations.
      */
     suspend fun publish(
         claim: ToadieClaim,
@@ -52,14 +53,19 @@ internal class ToadiePublisher(private val database: R2dbcDatabase) {
         SqlText("ANALYZE toadie_staged_relations").execute()
         // Read from the copy as it is, before the reading renames anything.
         val before = if (hold == null) beforeOrdinaryPublish() else beforeAcceptedPublish(claim.number, hold)
+        val ties = if (hold == null) emptyList() else tiesBeforeAcceptedPublish()
         writeEntities(claim.number, claim.takenAt)
         writeTeams(claim.number)
         writeRelations(claim.number)
+        // Owners before references: the order of the locks.
+        writeOwnerTies(ties, before.renumbered)
         writeToadieReferences(before)
         // EXCEPT reads the references once whatever the planner believes of them; NOT EXISTS took seconds at thousands on stale statistics.
         SqlText(
             "DELETE FROM toadie_entities e USING (SELECT id FROM toadie_entities WHERE gone_since IS NOT NULL " +
-                "EXCEPT SELECT toadie_id FROM asset_toadie_references WHERE toadie_id IS NOT NULL) unused WHERE e.id = unused.id",
+                "EXCEPT SELECT toadie_id FROM asset_toadie_references WHERE toadie_id IS NOT NULL " +
+                "EXCEPT SELECT toadie_team_id FROM owners WHERE toadie_team_id IS NOT NULL AND NOT marked_as_deleted) unused " +
+                "WHERE e.id = unused.id",
         ).execute()
         SqlText("UPDATE toadie_status SET revision = ").bind(reading.revision)
             .sql(", source_address_sha256 = ").bind(address)

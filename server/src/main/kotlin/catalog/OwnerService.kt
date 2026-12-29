@@ -13,13 +13,14 @@ import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.plugins.violatesUnique
 import ch.nokillswit.toadie.ToadieNotEnabled
+import ch.nokillswit.toadie.followToadieTeamName
+import ch.nokillswit.toadie.lockOwnersToWrite
 import ch.nokillswit.toadie.shareToadieStatusOrGiveUp
 import ch.nokillswit.toadie.toadieIsRead
 import ch.nokillswit.toadie.toadieTransaction
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.util.AttributeKey
 import io.r2dbc.spi.Row
-import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.statements.UpdateBuilder
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
@@ -93,8 +94,15 @@ class OwnerService(private val database: R2dbcDatabase) {
             Owners.insert { it.fill(request) }[Owners.id].value
         }
 
-    suspend fun update(id: UInt, request: OwnerRequest): Int = suspendTransaction(database) {
-        Owners.update({ (Owners.id eq id) and (Owners.markedAsDeleted eq false) }) { it.fill(request) }
+    /**
+     * Replaces the owner; `0` = not found. While it is tied to a team of Toadie, set aside or not, it keeps its name, which is the
+     * team's, and the name in [sent] is not judged.
+     */
+    suspend fun update(id: UInt, sent: OwnerRequest): Int = suspendTransaction(database) {
+        val row = lockOwner(id)
+        val request = (if (row?.teamId == null) sent else sent.copy(name = row.name)).sanitized()
+        validateOwner(request)
+        if (row == null) 0 else Owners.update({ Owners.id eq id }) { it.fill(request) }
     }
 
     /**
@@ -103,7 +111,7 @@ class OwnerService(private val database: R2dbcDatabase) {
      */
     suspend fun delete(id: UInt): Int = suspendTransaction(database) {
         val row = lockOwner(id) ?: return@suspendTransaction 0
-        if (row.teamId != null) throw ConflictException("The owner is tied to a team in Toadie; untie it first")
+        if (row.teamId != null) throw OwnerTied()
         val used = SqlText(HOLDERS).sql(" AND a.owner_id = ").bind(id).long()
         if (used > 0) throw ConflictException("The owner is in use by $used assets")
         Owners.update({ Owners.id eq id }) { it[markedAsDeleted] = true }
@@ -120,8 +128,16 @@ class OwnerService(private val database: R2dbcDatabase) {
             if (!failure.violatesUnique(TOADIE_TEAM_INDEX)) throw failure
             // Another tie of the team committed first. This transaction is over, so its owner is looked up in a new one.
             val other = suspendTransaction(database) { otherOwnerOf(checkNotNull(wanted), id) }
-            TeamTie.TakenBy(other ?: throw ConflictException(TOADIE_TEAM_TAKEN))
+            TeamTie.TakenBy(other ?: throw ToadieTeamTaken())
         }
+    }
+
+    /**
+     * Gives a tied owner the name of its team, after [tie] and in a transaction of its own: a name that cannot be had must not undo
+     * the tie. It never fails; the next reading of Toadie takes what this did not.
+     */
+    suspend fun takeTeamName(id: UInt) {
+        followToadieTeamName(database, id)
     }
 
     /** The one transaction of [tie]; [found] is told the team before anything is written. */
@@ -155,21 +171,23 @@ class OwnerService(private val database: R2dbcDatabase) {
     }
 
     /** [tiedId] is the team it is tied to; [teamId] that one or the one a set aside tie meant. */
-    private class LockedOwner(val tiedId: Long?, val teamId: Long?)
+    private class LockedOwner(val name: String, val tiedId: Long?, val teamId: Long?)
 
-    /** The owner that is not deleted, locked until the caller commits. */
-    private suspend fun lockOwner(id: UInt): LockedOwner? =
-        SqlText("SELECT toadie_team_id, COALESCE(toadie_team_id, toadie_team_last_id) AS team_id FROM owners WHERE id = ").bind(id)
-            .sql(" AND NOT marked_as_deleted FOR UPDATE")
-            .rows { LockedOwner(it.longOrNull("toadie_team_id"), it.longOrNull("team_id")) }.singleOrNull()
+    /** The owner that is not deleted, locked until the caller commits; the table first ([lockOwnersToWrite]). */
+    private suspend fun lockOwner(id: UInt): LockedOwner? {
+        lockOwnersToWrite()
+        return SqlText("SELECT name, toadie_team_id, COALESCE(toadie_team_id, toadie_team_last_id) AS team_id FROM owners WHERE id = ")
+            .bind(id).sql(" AND NOT marked_as_deleted FOR UPDATE")
+            .rows { LockedOwner(it.text("name"), it.longOrNull("toadie_team_id"), it.longOrNull("team_id")) }.singleOrNull()
+    }
 
     private suspend fun requireReadCopy() {
         if (!toadieIsRead()) throw ToadieNotEnabled()
         SqlText("SELECT held_back IS NOT NULL AS held FROM toadie_status WHERE id = 1 AND last_success_at IS NOT NULL")
             .rows { it.bool("held") }.singleOrNull()
             .let { held ->
-                if (held == null) throw ConflictException("Toadie has not been read yet")
-                if (held) throw ConflictException("A reading of Toadie is held back")
+                if (held == null) throw ToadieNotReady("Toadie has not been read yet")
+                if (held) throw ToadieNotReady("A reading of Toadie is held back")
             }
     }
 
@@ -202,8 +220,11 @@ private fun Row.toOwner() = OwnerResponse(
 
 private fun Row.toToadieTeam(): OwnerToadieTeam? {
     if (longOrNull("team_id") == null) return null
-    val state = if (bool("team_current")) ToadieTeamState.CURRENT else ToadieTeamState.GONE
-    return OwnerToadieTeam(text("team_identifier"), text("team_title"), state, longOrNull("team_gone_since"))
+    val current = bool("team_current")
+    val state = if (current) ToadieTeamState.CURRENT else ToadieTeamState.GONE
+    val title = text("team_title")
+    val nameFollows = !current || ownerNameFrom(title) == text("name")
+    return OwnerToadieTeam(text("team_identifier"), title, state, longOrNull("team_gone_since"), nameFollows)
 }
 
 /** How a tie ended: made, there already, or refused because another owner has the team. */
