@@ -24,8 +24,8 @@ import kotlinx.serialization.json.put
  *  - set aside: `toadie_last_id`, `toadie_last_blueprint`, `toadie_last_identifier` and `toadie_last_title`: the entity it meant
  *    and what Hypatia knew it by. It reads as gone and comes back only when an entity that is there has that id and those names.
  *
- * Every function here runs in the caller's transaction, which holds or shares the status row ([toadieEntityToMean] takes its share
- * itself).
+ * Every function here runs in the caller's transaction, which holds or shares the status row, or gave up sharing it
+ * ([shareToadieStatusOrGiveUp]).
  */
 
 /** How long a new reference or tie waits for one lock that a publish holds. */
@@ -55,17 +55,15 @@ internal suspend fun shareToadieStatusOrGiveUp() {
 
 /**
  * The entity that a new reference of these names means, in the copy as it can be seen: null when the copy has none, or while a
- * reading is held back, since the copy is then not what a person sees in Toadie. It shares the status row first, so that no publish
- * prunes or renames until the reference is in ([shareToadieStatusOrGiveUp]). Without the share it looks all the same: the publish
- * does not see the new reference, whose id then follows the entity.
+ * reading is held back, since the copy is then not what a person sees in Toadie. The caller shares the status row first, once for all
+ * it adds, so that no publish prunes or renames until the references are in ([shareToadieStatusOrGiveUp]). Without the share this
+ * looks all the same: the publish does not see the new reference, whose id then follows the entity.
  */
-internal suspend fun toadieEntityToMean(blueprint: String, identifier: String): Long? {
-    shareToadieStatusOrGiveUp()
-    return SqlText("SELECT e.id FROM (SELECT CAST(").bind(blueprint).sql(" AS text) AS blueprint, CAST(").bind(identifier)
+internal suspend fun toadieEntityToMean(blueprint: String, identifier: String): Long? =
+    SqlText("SELECT e.id FROM (SELECT CAST(").bind(blueprint).sql(" AS text) AS blueprint, CAST(").bind(identifier)
         .sql(" AS text) AS identifier) w ")
         .add(namesake(SqlText("NOT EXISTS (SELECT 1 FROM toadie_status WHERE id = 1 AND held_back IS NOT NULL)")))
         .rows { it.id("id").toLong() }.singleOrNull()
-}
 
 /**
  * The lock that whoever adds a reference takes before it judges and inserts it, so that it waits for a publish that is writing

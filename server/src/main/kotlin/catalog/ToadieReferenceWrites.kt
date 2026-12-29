@@ -1,0 +1,221 @@
+package ch.nokillswit.catalog
+
+import ch.nokillswit.authz.ConflictException
+import ch.nokillswit.authz.NotFoundException
+import ch.nokillswit.infra.db.EventLog
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.text
+import ch.nokillswit.toadie.lockToadieReferencesToAdd
+import ch.nokillswit.toadie.shareToadieStatusOrGiveUp
+import ch.nokillswit.toadie.toadieCopyCanBeAsked
+import ch.nokillswit.toadie.toadieEntityToMean
+import ch.nokillswit.toadie.toadieIsRead
+import io.ktor.server.plugins.BadRequestException
+
+/*
+ * Writes of references to Toadie that run in the transaction of their caller and never open one. They take their locks themselves, in
+ * the order of `.claude/docs/persistence.md` "Locks and cooperating writers"; a caller that holds some of them already took them in
+ * that order.
+ */
+
+internal const val DUPLICATE_TOADIE_REFERENCE = "This reference already exists"
+internal const val TOO_MANY_TOADIE_REFERENCES = "An asset can have at most $MAX_TOADIE_REFERENCES_PER_ASSET references of its own"
+internal const val REFERENCE_NOT_FOUND = "Reference not found"
+private const val NO_COLUMN_REFERENCES = "A column has no references of its own: it shows those of its table and what is above it"
+
+/** Who enters a reference, which decides how it is judged ([addToadieReferences]). */
+internal enum class ToadieReferenceEntry {
+    /** An entity the copy does not have is no refusal, since Toadie may be ahead of it; the same reference again is one. */
+    PERSON,
+
+    /**
+     * The same reference again is left as it is, whatever it means by now. Any other of an entity that the copy does not have is
+     * refused while the copy can be asked ([toadieCopyCanBeAsked]). The note is judged as any text of an agent ([optionalAgentText]).
+     */
+    AGENT,
+}
+
+/** A reference to add to an asset. [eventParams] are added to the params of its history line; its own keys are never overwritten. */
+internal class ToadieReferenceToAdd(
+    val assetId: UInt,
+    val reference: ToadieReferenceRequest,
+    val eventParams: Map<String, String> = emptyMap(),
+)
+
+/**
+ * Adds every one of [items] or none, each with its history line, and returns their ids in the order of the items: null for one that its
+ * asset has already, which only an agent's [entry] leaves as it is (a person's is a `409`). An agent is told which item is refused.
+ *
+ * `404` for the first asset that is not there or that [reach] does not see, in the same words, then `403` for one it may not change.
+ * A reach with a limit is judged before anything else, so that a key never waits for a database it does not see, and again under the
+ * locks; without a limit a value that cannot be a reference (`400`) comes before the assets are looked for. Then `400` for a column,
+ * an asset that an import found gone from its database (as for a link) and an agent's entity that the copy does not have; then `409`
+ * for the same reference again or one too many.
+ *
+ * Locks: the databases `FOR SHARE`, the assets' rows `FOR NO KEY UPDATE` in id order, so that two writers cannot both count 49 and both
+ * add one, then, once for all items, the share of the copy's status row and the references' table. The caller's transaction is READ
+ * COMMITTED, so that what is read after waiting for a publish is what it committed.
+ *
+ * Where Toadie is read, a reference takes the id of the entity its names find in the copy ([toadieEntityToMean]); without one it is
+ * never found yet, and a reading gives it one. While a publish writes references this waits for it, and is a `409` when that takes
+ * too long.
+ */
+internal suspend fun addToadieReferences(
+    events: EventLog,
+    items: List<ToadieReferenceToAdd>,
+    actingUserId: UInt,
+    reach: Reach,
+    entry: ToadieReferenceEntry,
+): List<UInt?> {
+    val ids = items.mapTo(LinkedHashSet()) { it.assetId }
+    if (!reach.changesEverything) changeableAssets(ids, reach, entry)
+    val wanted = items.mapIndexed { index, item -> item.reference.normalized(entry, entry.at(index)) }
+    shareDatabasesOf(ids)
+    lockAssetsAndClassifications(ids, classificationIds = emptyList())
+    val assets = changeableAssets(ids, reach, entry)
+    items.forEachIndexed { index, item ->
+        val asset = assets.getValue(item.assetId)
+        if (asset.kind == AssetKind.COLUMN) throw BadRequestException(entry.at(index) + NO_COLUMN_REFERENCES)
+        if (asset.state != AssetState.ACTIVE) throw BadRequestException("${entry.at(index)}${asset.path} is no longer in its database")
+    }
+    val meant = entitiesToMean(wanted)
+    lockToadieReferencesToAdd()
+    val entities = if (entry == ToadieReferenceEntry.AGENT) entitiesOfAgent(items, wanted, meant) else meant
+    return items.mapIndexed { index, item ->
+        val reference = wanted[index]
+        if (exists(item.assetId, reference, entities[index])) {
+            if (entry == ToadieReferenceEntry.PERSON) throw ConflictException(DUPLICATE_TOADIE_REFERENCE)
+            return@mapIndexed null
+        }
+        // Those that this call has added are counted too.
+        val own = SqlText("SELECT count(*) FROM asset_toadie_references WHERE asset_id = ").bind(item.assetId).long()
+        if (own >= MAX_TOADIE_REFERENCES_PER_ASSET) throw ConflictException(entry.at(index) + TOO_MANY_TOADIE_REFERENCES)
+        val id = insertReference(item.assetId, reference, entities[index], actingUserId)
+        val params = item.eventParams + referenceParams(reference.kind, reference.blueprint, reference.identifier)
+        events.createInTransaction(item.assetId, actingUserId, AssetEventType.REFERENCE_ADDED.name, params)
+        id
+    }
+}
+
+/**
+ * Removes a reference (also one on an asset that an import found gone) and leaves its history line, with [eventParams] added as in
+ * [ToadieReferenceToAdd]. `404` when there is none, and in the same words when [reach] does not see its asset; `403` when [reach] may
+ * not change that. Both are judged before the lock on the database, for which a key that does not see it never waits, and again
+ * under it.
+ */
+internal suspend fun removeToadieReference(
+    events: EventLog,
+    id: UInt,
+    actingUserId: UInt,
+    reach: Reach,
+    eventParams: Map<String, String> = emptyMap(),
+) {
+    val assetId = assetOfReference(id)
+    if (!reach.changesEverything) requireReferenceInReach(assetId, reach)
+    shareDatabasesOf(listOf(assetId))
+    // Not with a lock on the row: that comes after the table's, which the deletion takes, or a publish could wait for this one.
+    if (!reach.changesEverything) requireReferenceInReach(assetOfReference(id), reach)
+    // Looked for again under the lock: a database that was being deleted has taken its references with it.
+    val gone = SqlText("DELETE FROM asset_toadie_references WHERE id = ").bind(id).sql(" RETURNING kind, blueprint, identifier")
+        .rows { referenceParams(ToadieReferenceKind.valueOf(it.text("kind")), it.text("blueprint"), it.text("identifier")) }
+        .singleOrNull() ?: throw NotFoundException(REFERENCE_NOT_FOUND)
+    events.createInTransaction(assetId, actingUserId, AssetEventType.REFERENCE_REMOVED.name, eventParams + gone)
+}
+
+/** What a refusal starts with: an agent gives several items at once and is told which one it is. */
+private fun ToadieReferenceEntry.at(index: Int) = if (this == ToadieReferenceEntry.AGENT) "items[$index]: " else ""
+
+/**
+ * The assets [ids], every one of them there and one that [reach] may change. The first in their order that is not there or not seen is
+ * the one refused, in the same words: neither which of several is named nor how tells a hidden asset from none.
+ */
+private suspend fun changeableAssets(ids: Set<UInt>, reach: Reach, entry: ToadieReferenceEntry): Map<UInt, AssetRef> {
+    val assets = assetRefs(ids)
+    for (id in ids) {
+        val missing = if (entry == ToadieReferenceEntry.PERSON) "Asset not found" else "Asset $id not found"
+        reach.requireSeen(listOf(assets[id] ?: throw NotFoundException(missing)), missing)
+    }
+    reach.requireChange(ids.map(assets::getValue))
+    return assets
+}
+
+/** The entity each of [references] means in the copy, null for none. */
+private suspend fun entitiesToMean(references: List<ToadieReferenceRequest>): List<Long?> {
+    if (!toadieIsRead()) return references.map { null }
+    shareToadieStatusOrGiveUp()
+    return references.map { toadieEntityToMean(it.blueprint, it.identifier) }
+}
+
+/**
+ * [meant], where none is `400` for an agent, unless the copy cannot be asked or the asset says the same already. Such an entity is
+ * looked for again, after it is known that the copy can be asked: a held back reading may have been accepted since the first look,
+ * which then saw no entity at all.
+ */
+private suspend fun entitiesOfAgent(
+    items: List<ToadieReferenceToAdd>,
+    references: List<ToadieReferenceRequest>,
+    meant: List<Long?>,
+): List<Long?> {
+    if (null !in meant || !toadieCopyCanBeAsked()) return meant
+    return meant.mapIndexed { index, entity ->
+        val reference = references[index]
+        val found = entity ?: toadieEntityToMean(reference.blueprint, reference.identifier)
+        if (found == null && !exists(items[index].assetId, reference, entity = null)) {
+            val names = "${reference.blueprint}/${reference.identifier}"
+            throw BadRequestException("${ToadieReferenceEntry.AGENT.at(index)}no entity $names in Hypatia's copy of Toadie")
+        }
+        found
+    }
+}
+
+/**
+ * Whether the asset already says this of [entity], where the names find one, else of these names. A reference goes by an id or by
+ * names: one never found by those it was typed with, one found by those its entity has now (only asked when [entity] is null),
+ * and one whose entity is gone, or that is set aside, by none, so that an entity that took its name can be added. Blueprint and
+ * identifier compare without case, as the unique index does: PostgreSQL's `lower`, never Kotlin's (one fold).
+ */
+private suspend fun exists(assetId: UInt, reference: ToadieReferenceRequest, entity: Long?): Boolean {
+    val found = SqlText(
+        "SELECT x.id FROM asset_toadie_references x LEFT JOIN toadie_entities e ON e.id = x.toadie_id AND e.gone_since IS NULL " +
+            "WHERE x.asset_id = ",
+    ).bind(assetId).sql(" AND x.kind = ").bind(reference.kind.name)
+        .sql(" AND (x.toadie_id IS NULL AND x.toadie_last_id IS NULL AND LOWER(x.blueprint) = LOWER(").bind(reference.blueprint)
+        .sql(") AND LOWER(x.identifier) = LOWER(").bind(reference.identifier).sql(")")
+    if (entity != null) {
+        found.sql(" OR x.toadie_id = ").bind(entity)
+    } else {
+        found.sql(" OR LOWER(e.blueprint) = LOWER(").bind(reference.blueprint)
+            .sql(") AND LOWER(e.identifier) = LOWER(").bind(reference.identifier).sql(")")
+    }
+    return found.sql(")").rows { it.id("id") }.isNotEmpty()
+}
+
+private suspend fun insertReference(assetId: UInt, reference: ToadieReferenceRequest, entity: Long?, actingUserId: UInt): UInt {
+    val insert = SqlText(
+        "INSERT INTO asset_toadie_references (asset_id, kind, blueprint, identifier, toadie_id, note, created_by, created_at) VALUES (",
+    ).bind(assetId).sql(", ").bind(reference.kind.name)
+        .sql(", ").bind(reference.blueprint).sql(", ").bind(reference.identifier).sql(", ")
+    entity?.let { insert.bind(it) } ?: insert.sql("NULL")
+    insert.sql(", ")
+    reference.note?.let { insert.bind(it) } ?: insert.sql("NULL")
+    return insert.sql(", ").bind(actingUserId).sql(", ").bind(System.currentTimeMillis()).sql(") RETURNING id")
+        .rows { it.id("id") }.single()
+}
+
+/** The asset the reference [id] is said on; `404` when there is no such reference. */
+private suspend fun assetOfReference(id: UInt): UInt =
+    SqlText("SELECT asset_id FROM asset_toadie_references WHERE id = ").bind(id).rows { it.id("asset_id") }.singleOrNull()
+        ?: throw NotFoundException(REFERENCE_NOT_FOUND)
+
+private suspend fun requireReferenceInReach(assetId: UInt, reach: Reach) {
+    // An asset in a database that cannot be told (`DamagedRows`) is not found, so what is said on it is not.
+    val asset = assetRefs(listOf(assetId))[assetId] ?: throw NotFoundException(REFERENCE_NOT_FOUND)
+    reach.requireSeen(listOf(asset), missing = REFERENCE_NOT_FOUND)
+    reach.requireChange(listOf(asset))
+}
+
+/** What the history of the asset says about a reference: which entity of Toadie, and how it relates. */
+private fun referenceParams(kind: ToadieReferenceKind, blueprint: String, identifier: String) =
+    mapOf("kind" to kind.name, "blueprint" to blueprint, "identifier" to identifier)

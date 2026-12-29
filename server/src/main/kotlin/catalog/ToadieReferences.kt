@@ -128,11 +128,15 @@ data class ToadieSettings(val browserUrl: String?, val reading: ToadieReadingSta
 /**
  * The request with its note cleaned up, and `400` when it cannot be a reference. The blueprint and the identifier are two separate
  * values wherever they are judged; neither is trimmed, and what was typed is kept as it was (both compare without case, as Toadie's do).
+ * The note of an agent's [entry] is judged as an agent's text. A refusal starts with [at], which says the item where there are several.
  */
-fun ToadieReferenceRequest.normalized(): ToadieReferenceRequest = copy(
-    blueprint = toadieName(blueprint, "blueprint", MAX_TOADIE_BLUEPRINT_LENGTH),
-    identifier = toadieName(identifier, "identifier", MAX_TOADIE_IDENTIFIER_LENGTH),
-    note = optionalText(note, "note", MAX_NOTE_LENGTH),
+internal fun ToadieReferenceRequest.normalized(entry: ToadieReferenceEntry, at: String): ToadieReferenceRequest = copy(
+    blueprint = toadieName(blueprint, "${at}blueprint", MAX_TOADIE_BLUEPRINT_LENGTH),
+    identifier = toadieName(identifier, "${at}identifier", MAX_TOADIE_IDENTIFIER_LENGTH),
+    note = when (entry) {
+        ToadieReferenceEntry.PERSON -> optionalText(note, "${at}note", MAX_NOTE_LENGTH)
+        ToadieReferenceEntry.AGENT -> optionalAgentText(note, "${at}note", MAX_NOTE_LENGTH)
+    },
 )
 
 /**

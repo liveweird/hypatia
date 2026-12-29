@@ -1,6 +1,7 @@
 package ch.nokillswit
 
 import ch.nokillswit.catalog.DatabaseService
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.catalog.ToadieReferenceRequest
 import ch.nokillswit.catalog.ToadieReferenceService
@@ -996,10 +997,10 @@ class ToadieRefreshTest {
                 val publish = async { refresh.refresh(asked = true, accept = REVISION_HOLD) }
                 awaitBlockedBy(pid)
 
-                withTimeout(5.seconds) { people.delete(removed.toUInt(), user) }
+                withTimeout(5.seconds) { people.delete(removed.toUInt(), user, Reach.EVERYTHING) }
                 // Adding waits for the publish to find its entity, no longer than it may, and goes in without an id.
                 val added = withTimeout(15.seconds) {
-                    people.create(asset.toUInt(), ToadieReferenceRequest(ToadieReferenceKind.SAME, "service", "b"), user)
+                    people.create(asset.toUInt(), ToadieReferenceRequest(ToadieReferenceKind.SAME, "service", "b"), user, Reach.EVERYTHING)
                 }
 
                 lock.rollback()

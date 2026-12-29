@@ -38,6 +38,13 @@ private const val KEY_FOR_ADDRESS = "apiKey is required for a new server address
 internal suspend fun toadieIsRead(): Boolean =
     SqlText("SELECT id FROM toadie_connection WHERE id = 1 AND enabled").rows { true }.isNotEmpty()
 
+/**
+ * Whether an entity that the copy does not have can be said not to be in Toadie, as far as its last reading knows: Toadie is read, it
+ * has been read, and no reading is held back. After a change of the server address that is still the last reading of the old one.
+ */
+internal suspend fun toadieCopyCanBeAsked(): Boolean = toadieIsRead() &&
+    SqlText("SELECT id FROM toadie_status WHERE id = 1 AND last_success_at IS NOT NULL AND held_back IS NULL").rows { true }.isNotEmpty()
+
 /** As [toadieIsRead], with the relations that mean use: null where Toadie is not read. */
 internal suspend fun toadieUsageRelations(): List<String>? =
     SqlText("SELECT usage_relations FROM toadie_connection WHERE id = 1 AND enabled").rows { it.textList("usage_relations") }

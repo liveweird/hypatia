@@ -46,11 +46,11 @@ fun Application.configureToadieReferenceRoutes() {
                 call.respond(references.matching(blueprint, identifier, paging))
             }
             get<AssetsResource.Id.ToadieReferences> { route ->
-                call.respond(references.listFor(route.parent.id).orNotFound("Asset"))
+                call.respond(references.listFor(route.parent.id, Reach.EVERYTHING).orNotFound("Asset"))
             }
             post<AssetsResource.Id.ToadieReferences> { route ->
                 val caller = call.caller()
-                val id = references.create(route.parent.id, call.receive<ToadieReferenceRequest>(), caller.userId)
+                val id = references.create(route.parent.id, call.receive<ToadieReferenceRequest>(), caller.userId, Reach.EVERYTHING)
                 audit("toadie_reference.created", "byUserId" to caller.userId.toLong(), "referenceId" to id.toLong())
                 call.response.header(HttpHeaders.Location, call.application.href(ToadieReferenceId(id)))
                 call.respond(HttpStatusCode.Created, references.read(id).orNotFound("Reference"))
@@ -60,7 +60,7 @@ fun Application.configureToadieReferenceRoutes() {
             }
             delete<ToadieReferenceId> { route ->
                 val caller = call.caller()
-                references.delete(route.id, caller.userId)
+                references.delete(route.id, caller.userId, Reach.EVERYTHING)
                 audit("toadie_reference.deleted", "byUserId" to caller.userId.toLong(), "referenceId" to route.id.toLong())
                 call.respond(HttpStatusCode.NoContent)
             }
