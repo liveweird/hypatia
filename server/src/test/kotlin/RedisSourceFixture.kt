@@ -102,7 +102,7 @@ class RedisSource private constructor(private val withTls: Boolean, private val 
 
     companion object {
         /** Redis 8.12 (`redis:8`), by its digest like nothing else is in a test that pulls an image: what the tests read is what it is. */
-        const val IMAGE = "redis@sha256:e490f9a6ba3361161b216cfd6f2fc4126c6e41d63b4c3611fb36dd3f14757030"
+        const val IMAGE = "redis@sha256:1a83f8503a70bf0197c8a1dbf96a12ade5954714e9170955cc6e9159431b7a71"
         private const val PORT = 6379
         private const val INSIDE_PORT = 6380
         private const val READABLE = 0b110_100_100
