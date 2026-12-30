@@ -204,7 +204,7 @@ async function pagesOf(request: APIRequestContext, shop: Seeded, userId: number)
   return [
     `/toadie/resource/${encodeURIComponent(identifier)}`, "/", "/databases", `/databases/${shop.databaseId}`, `/assets/${shop.assetId}`, `/assets/${table.id}`, `/assets/${column.id}`, "/explorer",
     "/tables", "/columns", "/duplicates", "/suggestions", `/graph?focusId=${table.id}`, `/lineage?focusId=${table.id}`, `/lineage?focusId=${table.id}&colorBy=owner`, `/lineage?view=paths&fromId=${table.id}`, `/results-to-check?databaseId=${shop.databaseId}`, `/owner-questions?databaseId=${shop.databaseId}`, "/query", "/classifications", "/owners", "/users", "/users/new",
-    `/users/${userId}/edit`, `/users/${userId}/features`, "/feature-flags", "/integration-clients", "/change-password", "/changelog", "/nowhere",
+    `/users/${userId}/edit`, `/users/${userId}/features`, "/feature-flags", "/integration-clients", "/settings", "/change-password", "/changelog", "/nowhere",
   ];
 }
 

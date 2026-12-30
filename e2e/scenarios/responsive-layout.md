@@ -45,7 +45,7 @@
    sign in as that person at desktop width.
    - *Expected*: the Overview in the person's language.
 2. At 390px open every page of the app: the lists, the graph and the lineage around a table (also coloured by owner), the list of paths from that table, the results to check of the database (one, with that classification), the owners to decide of the database (none), a database, the asset pages of the database, a table and a column, the forms of a user,
-   the administration pages, the changelog and an address that does not exist.
+   the administration pages (Settings among them), the changelog and an address that does not exist.
    - *Expected*: no page is wider than the screen, no badge in a table is cut, and each passes the axe scan (header and menu included).
 3. Open the menu with its button, which has a name and says whether the menu is open, and follow a link.
    - *Expected*: the links of the menu are hidden, from the keyboard too, until it is opened; the page opens and the menu is closed again.
