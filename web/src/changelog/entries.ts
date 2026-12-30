@@ -17,6 +17,32 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.33.4",
+    date: "2026-12-30",
+    en: `- **One busy agent no longer keeps the others out.** Hypatia answers four requests of agents at a time. One key now gets at most two of these places, and when several keys are waiting they take turns.
+- **An agent's request waits for its turn.** Before, a request that found every place taken was refused at once. Now it waits up to five seconds first, so an agent that makes several short calls together gets all its answers.
+- **A slow read by an agent stops after about five seconds**, in the database too. Before, most of them could keep the database working for up to 30 seconds.
+
+**Good to know**
+- An agent that works alone now has two requests running at once instead of four. The others wait for their turn.
+- Nothing changes for people who use Hypatia in the browser.
+
+**Before you update**
+- Take a backup of the database first, as always. This update changes nothing in the database if you already have 0.33.0 or newer.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Jeden zajęty agent nie blokuje już pozostałych.** Hypatia obsługuje jednocześnie cztery żądania agentów. Jeden klucz zajmuje teraz najwyżej dwa z tych miejsc, a gdy czeka kilka kluczy, obsługuje je na zmianę.
+- **Żądanie agenta czeka na swoją kolej.** Wcześniej, gdy wszystkie miejsca były zajęte, Hypatia od razu je odrzucała. Teraz żądanie czeka najpierw do pięciu sekund, więc agent, który wysyła naraz kilka krótkich wywołań, dostaje wszystkie odpowiedzi.
+- **Powolny odczyt agenta kończy się po około pięciu sekundach**, także w bazie danych. Wcześniej większość takich odczytów mogła zajmować bazę nawet przez 30 sekund.
+
+**Warto wiedzieć**
+- Agent, który pracuje sam, ma teraz naraz dwa działające żądania zamiast czterech. Pozostałe czekają na swoją kolej.
+- Dla osób, które korzystają z Hypatii w przeglądarce, nic się nie zmienia.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Jeśli masz już wersję 0.33.0 lub nowszą, ta aktualizacja niczego w niej nie zmienia.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.33.3",
     date: "2026-12-30",
     en: `- **The note of a link no longer gets lost with the link.** When an agent suggests removing a link, the list of suggestions and the asset's page now show the note that would go with it. A long note that nobody opened is counted before you approve several suggestions at once.

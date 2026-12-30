@@ -70,9 +70,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Pin the memory of four lineage reads at the cap** in the heap tests: the figures behind the limit come from a temporary test.
 - [blocked] **OpenTelemetry 1.69 with its Ktor instrumentation.** Waits for opentelemetry-java-instrumentation 2.35.0 on Maven Central; then bump the
   SDK, `opentelemetry-ktor` and semconv together and regenerate the locks and checksums. The SDK alone breaks startup (Dependabot #7, closed; #16, open).
-- [new] **A fair share of the agents' requests.** All keys together have four at once, so one busy key can keep the others waiting without
-  passing its own limit. And only `run_query` and `list_links` stop
-  their work in the database after 5 s; the other reads may go on for 30 s and answer only then.
 - [new] **Deleting a database while another one is being imported** can still wait 30 seconds and fail with a general error: both settle links
   between databases under one lock (`hypatia.asset_links`).
 - [new] **Remove deleted databases for good** after a time. Their rows stay, and a catalog that lost many large ones gets slower.
