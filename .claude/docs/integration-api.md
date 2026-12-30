@@ -438,7 +438,10 @@ Why these exist: the SDK transport answers `initialize`, `tools/list` and `ping`
 a parsed JSON tree costs far more memory than its bytes, so a 4 MiB array of tiny requests could exhaust the heap on any valid
 key. The body is therefore read once, bounded, scanned (`scanMcpBody`, built on `infra/validation/JsonShapeScan.kt`) and only then
 replayed to the transport (`replayMcpPreReadBody`); a compressed body would be scanned compressed and parsed inflated, which is
-why encodings are refused. One server and transport are built per request; no session survives it. Replies are encoded with the
+why encodings are refused. One server and transport are built per request; no session survives it. Since 0.17.0 the SDK also
+answers requests of the protocol `2026-07-28`, which come without a handshake and carry their version in `_meta`: they pass the same
+route, so the key, its scope, its allowance and the batch limit hold for them too. With the header `MCP-Protocol-Version: 2026-07-28`
+the transport still answers `400` and names the versions it takes. A tool that does not exist is the protocol error `-32602`. Replies are encoded with the
 SDK's own JSON (`encodeMcpResponsesWithMcpJson`) because the application's serializer writes explicit `null`s that the official
 TypeScript client's schemas reject.
 
