@@ -17,6 +17,22 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.33.1",
+    date: "2026-12-30",
+    en: `- **Signing in through your company account is more reliable.** Hypatia now sends the one-time sign-in code to the identity provider only once, also when the provider is busy. Before, a second attempt could make the sign-in fail.
+- **Limited integration keys learn less about Toadie.** A key that sees only some of the databases could work out the names of Toadie's entities letter by letter in the query language. It can now only ask for a whole name.
+
+**Before you update**
+- Take a backup of the database first, as always. This update changes nothing in the database if you already have 0.33.0.
+- If an agent with a limited key searches \`toadieUsers\` by part of a name, change its query to the whole name.`,
+    pl: `- **Logowanie kontem firmowym jest pewniejsze.** Hypatia wysyła jednorazowy kod logowania do dostawcy tożsamości tylko raz, także wtedy, gdy dostawca jest zajęty. Wcześniej druga próba mogła sprawić, że logowanie się nie udawało.
+- **Ograniczone klucze integracji dowiadują się mniej o Toadie.** Klucz, który widzi tylko część baz danych, mógł w języku zapytań odgadnąć nazwy encji Toadie litera po literze. Teraz może pytać tylko o całą nazwę.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Jeśli masz już wersję 0.33.0, ta aktualizacja niczego w niej nie zmienia.
+- Jeśli agent z ograniczonym kluczem szuka w \`toadieUsers\` po części nazwy, zmień jego zapytanie na całą nazwę.`,
+  },
+  {
     version: "0.33.0",
     date: "2026-12-30",
     en: `- **Suggested links follow a rename in Toadie.** When an entity is renamed while a suggested link to it waits, the suggestion still means that entity. It shows the new name, with the old one beneath, and you can approve it as usual.

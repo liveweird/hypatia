@@ -7,8 +7,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Integrations
 
-- [new] **Names of Toadie read out by a limited key.** `get_asset` tells a key that sees only some databases how many use an entity, not
-  who, but `toadieUsers` in `run_query` with `STARTS WITH` or `=~` gives the names letter by letter. Allow such a key whole names only.
 - [new] **A removed reference to Toadie whose entity was renamed twice.** A waiting suggestion of the same reference knows the entity's name of then and
   of now, not one in between, so a person who added and removed it under that name is not noticed, and a bulk approval adds it again.
 - [new] **Find a suggested reference by the entity's new name.** The search on the Suggestions page matches the names the agent gave, though
@@ -22,11 +20,12 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   there and the other reference shows it. It deserves words of its own, and could come back as soon as the other one is removed.
 - [new] **"It is the same Toadie at a new address" in the connection's form**, instead of the SQL statement of
   `.claude/docs/persistence.md` "Toadie copy (V27)": a changed server address is held back as another source today.
-- [new] **The sign-in exchange with the identity provider can be sent twice.** Its HTTP client repeats a POST after a `503` with `Retry-After: 0`, although "no retries" is documented; the same host gets it. `OperatorHttp.postJson` already sends once; `postForm` should too.
 - [parked] **GraphQL API** for other applications, as Toadie has.
 
 ## Importing
 
+- [new] **A read of ClickHouse can be sent twice.** Its HTTP client repeats a `GET` after a `503` with `Retry-After: 0`, after a `408` and after
+  some failed connections, to the same host and with the same query of the structure. `OperatorHttp` shows how to stop each.
 - [parked] **Redis Cluster and Sentinel.** The connector reads one standalone server and says so when `INFO` reports another mode. A cluster
   needs `SCAN` on every primary and follows `MOVED`.
 - [new] **Field names of Redis streams.** Only hashes and RedisJSON documents have columns. A stream's field names need `XRANGE`, which
@@ -68,9 +67,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Mail, single sign-on and the switches set in the app**, by an administrator, as the connection to Toadie is: first outgoing mail with a
   test mail, then agent access over MCP and telemetry, then single sign-on, where a wrong value can keep people from signing in. The
   database's own access, `DATA_ENCRYPTION_KEY`, `JWT_SECRET` and what the process needs to start stay outside the database.
-- [new] **An interrupted browser test run can make the next one stop a stack it did not start.** `e2e/global-teardown.ts` goes by a marker file
-  that an interrupted run leaves behind, and would then run `docker compose down` on whatever is there (the volume of the project
-  `hypatia` is kept). What this run started should decide.
 - [new] **The list of results to check with millions of them.** One classification that reaches 2 million results takes 8 to 12 s to a page and is
   answered `400`.
 - [new] **Pin the memory of four lineage reads at the cap** in the heap tests: the figures behind the limit come from a temporary test.
