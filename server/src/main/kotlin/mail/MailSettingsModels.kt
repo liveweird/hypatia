@@ -1,6 +1,7 @@
 package ch.nokillswit.mail
 
 import ch.nokillswit.authz.TypedConflictException
+import ch.nokillswit.infra.mail.MailEncryption
 import kotlinx.serialization.Serializable
 
 /** The active accounts of people who are sent a code by mail when they sign in with a password: they need mail that works. */

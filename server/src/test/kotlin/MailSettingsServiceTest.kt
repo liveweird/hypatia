@@ -3,8 +3,8 @@ package ch.nokillswit
 import ch.nokillswit.auth.hashPassword
 import ch.nokillswit.authz.DatabaseBusyException
 import ch.nokillswit.infra.crypto.FieldCipher
+import ch.nokillswit.infra.mail.MailEncryption
 import ch.nokillswit.mail.CodeByMail
-import ch.nokillswit.mail.MailEncryption
 import ch.nokillswit.mail.MailSettingsChanged
 import ch.nokillswit.mail.MailSettingsNow
 import ch.nokillswit.mail.MailSettingsRequest

@@ -9,6 +9,7 @@ import ch.nokillswit.infra.db.intOrNull
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.longOrNull
 import ch.nokillswit.infra.db.textOrNull
+import ch.nokillswit.infra.mail.MailEncryption
 import ch.nokillswit.plugins.isLockNotAvailable
 import ch.nokillswit.users.Feature
 import ch.nokillswit.users.UserRole

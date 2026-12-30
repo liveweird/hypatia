@@ -59,13 +59,14 @@ fun Application.configureMail() {
             if (host.isBlank()) {
                 error("mail.transport=smtp requires a non-blank SMTP_HOST (mail.smtp.host).")
             }
+            val startTls = environment.config.property("mail.smtp.startTls").getString().toBoolean()
             SmtpMailer(
                 host = host,
                 port = environment.config.property("mail.smtp.port").getString().toInt(),
                 user = environment.config.property("mail.smtp.user").getString(),
                 password = environment.config.property("mail.smtp.password").getString(),
                 from = environment.config.property("mail.from").getString(),
-                startTls = environment.config.property("mail.smtp.startTls").getString().toBoolean(),
+                encryption = if (startTls) MailEncryption.STARTTLS else MailEncryption.NONE,
             )
         }
         else -> error("Unknown mail.transport '$transport' — expected log, smtp, or disabled.")

@@ -1,6 +1,7 @@
 package ch.nokillswit
 
 import ch.nokillswit.infra.mail.LogMailer
+import ch.nokillswit.infra.mail.MailEncryption
 import ch.nokillswit.infra.mail.SmtpMailer
 import ch.nokillswit.infra.mail.mailer
 import io.ktor.server.application.Application
@@ -8,6 +9,7 @@ import io.ktor.server.testing.testApplication
 import jakarta.mail.MessagingException
 import java.util.UUID
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -92,6 +94,32 @@ class MailTransportTest {
     }
 
     @Test
+    fun `SMTP_STARTTLS chooses between a required STARTTLS and no encryption`() {
+        for (startTls in listOf(true, false)) {
+            SmtpServer().use { server ->
+                testApplication {
+                    configureApp(
+                        "mail.transport" to "smtp",
+                        "mail.smtp.host" to "localhost",
+                        "mail.smtp.port" to server.port.toString(),
+                        "mail.smtp.startTls" to startTls.toString(),
+                    )
+                    val app = captureApplication()
+                    startApplication()
+                    val mailer = assertNotNull(app().mailer())
+                    // The scripted server offers no STARTTLS, so only the mailer that does without it gets through.
+                    if (startTls) {
+                        assertFailsWith<MessagingException> { mailer.send("someone@hypatia.test", "Subject", "Body") }
+                    } else {
+                        mailer.send("someone@hypatia.test", "Subject", "Body")
+                    }
+                }
+                assertEquals(if (startTls) 0 else 1, server.received.size)
+            }
+        }
+    }
+
+    @Test
     fun `smtp delivery failure surfaces as a MessagingException`() = testApplication {
         // Port 1 is closed: the send path (message building + transport) runs and fails fast —
         // consumers own their handling (the password-reset port audits and keeps the old hash).
@@ -101,7 +129,7 @@ class MailTransportTest {
             user = "",
             password = "",
             from = "hypatia@localhost",
-            startTls = false,
+            encryption = MailEncryption.NONE,
         )
         assertFailsWith<MessagingException> {
             mailer.send("nobody@hypatia.test", "Will not arrive", "Body")

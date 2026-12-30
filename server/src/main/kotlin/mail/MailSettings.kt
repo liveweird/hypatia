@@ -2,6 +2,7 @@ package ch.nokillswit.mail
 
 import ch.nokillswit.auth.resetAppUrl
 import ch.nokillswit.connectors.isHostSyntax
+import ch.nokillswit.infra.mail.MailEncryption
 import io.ktor.server.plugins.BadRequestException
 import jakarta.mail.internet.AddressException
 import jakarta.mail.internet.InternetAddress
@@ -21,9 +22,6 @@ private const val SEAL_VERSION = "mail-v1"
 
 /** Where mail goes, as it is stored and chosen: nowhere, to a mail server, or to the application log (development only). */
 enum class MailTransport { OFF, SMTP, LOG }
-
-/** How the connection to the mail server is protected: not at all, by `STARTTLS`, which is then required, or by TLS from the start. */
-enum class MailEncryption { NONE, STARTTLS, TLS }
 
 /**
  * What sending needs of a mail server. [password] is a secret, empty where there is no sign-in ([username] null): [toString] masks it,
