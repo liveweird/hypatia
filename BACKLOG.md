@@ -83,7 +83,5 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Restoring a backup as ready commands**, and whether the repository ships a scheduled backup for Kubernetes.
 - [new] **Known weaknesses in npm packages stop a build**, as for Gradle. It can turn a build red for reasons outside this repository.
 - [new] **Who sees that an import is scheduled, and by whom.** Everybody who is signed in does today.
-- [new] **A server test that failed once without a known cause.** `LinkCatalogTest`, "a page of groups costs the statements of a page of
-  one", counted five statements instead of four in one run on GitHub on 2026-12-30, and four in every run since.
 - [new] **The server tests on GitHub take 15 to 20 minutes**, and took up to 24 with two test processes. Four instead of two helped little
   (`ci.yml`), so the machine is probably the limit. What is left is a larger machine, or two jobs with half of the classes each.

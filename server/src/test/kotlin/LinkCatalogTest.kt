@@ -15,6 +15,7 @@ import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.LinkUpdateRequest
 import ch.nokillswit.catalog.MAX_NOTE_LENGTH
 import ch.nokillswit.catalog.Reach
+import ch.nokillswit.catalog.noticeDamagedDatabases
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.infra.db.DatabaseKey
@@ -515,6 +516,8 @@ class LinkCatalogTest {
         val service = application.attributes[DuplicateCandidateServiceKey]
         val database = application.attributes[DatabaseKey]
         suspend fun statements(pageSize: Int) = suspendTransaction(database) {
+            // A read of assets looks for damaged databases every ten seconds, one statement more: it is done before the count starts.
+            noticeDamagedDatabases()
             val transaction = TransactionManager.current()
             val before = transaction.statementCount
             val groups = service.list(null, db.id, PageRequest(1, pageSize, emptyList()), Reach.EVERYTHING).items.size
