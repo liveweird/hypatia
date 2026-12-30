@@ -233,6 +233,10 @@ private suspend fun setAside(found: List<ToadieWasFound>) {
  */
 private suspend fun giveToadieIds(meant: Collection<ToadieMeant>, skipLocked: Boolean) {
     if (meant.isEmpty()) return
+    // Older statistics may say that the table is empty (autovacuum took them while many were being inserted) or that every reference
+    // has an entity (this transaction set them all aside since): the planner then expects one row and reads the whole table for
+    // every reference, which does not end within the statement timeout.
+    SqlText("ANALYZE asset_toadie_references").execute()
     val wanted = json(meant) {
         put("reference", it.reference)
         put("entity", it.entity)

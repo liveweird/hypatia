@@ -1070,8 +1070,17 @@ class ToadieRefreshTest {
         while (rows(waiting).single().toInt() < count) delay(20)
     }
 
+    /**
+     * Statistics that say the references have pages and no row, as an ANALYZE leaves them that comes while many are being inserted:
+     * it does not count rows that are not committed. Every plan then takes the table for empty.
+     */
+    private fun referencesLookEmpty() = sql(
+        "DELETE FROM pg_statistic WHERE starelid = 'asset_toadie_references'::regclass",
+        "UPDATE pg_class SET reltuples = 0, relpages = pg_relation_size(oid) / 8192 WHERE oid = 'asset_toadie_references'::regclass",
+    )
+
     @Test
-    fun `publishes with thousands of references at their limit of entities end in seconds`() = runBlocking<Unit> {
+    fun `publishes with thousands of references end in seconds whatever the statistics say`() = runBlocking<Unit> {
         val count = 10_000
         fun reading(offset: Int, renamed: String = "") =
             (0 until count).map { entity(offset + it + 1, "e$it", title = "Entity $it$renamed") }
@@ -1089,6 +1098,7 @@ class ToadieRefreshTest {
         )
         fun resolved() = rows("SELECT count(*) FROM asset_toadie_references WHERE toadie_id IS NOT NULL").single()
         suspend fun timed(what: String, attempt: suspend () -> ToadieAttempt) {
+            referencesLookEmpty()
             val started = TimeSource.Monotonic.markNow()
             val done = attempt()
             println("publish of $count entities and 10000 references, $what: ${started.elapsedNow()}")
