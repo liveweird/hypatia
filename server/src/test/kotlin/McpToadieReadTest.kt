@@ -252,7 +252,6 @@ class McpToadieReadTest {
                 "t.toadieUsedBy =~ '_(team|user) .*'" to (both to emptySet()),
                 "t.toadieUsedBy CONTAINS 'renamed'" to (setOf("orders") to emptySet()),
                 "t.toadieUsers IS NOT NULL" to (both to setOf("orders")),
-                "t.toadieUsers STARTS WITH '_team '" to (setOf("orders") to emptySet()),
                 "'service ${outside.identifier}' IN t.toadieUsers" to (setOf("customers") to emptySet()),
                 // What is no team is found by both.
                 "'resource ${store.identifier}' IN t.toadieSameAs" to (setOf("orders") to setOf("orders")),
@@ -267,6 +266,17 @@ class McpToadieReadTest {
                     assertEquals(expected.second, found.toSet(), "a key: $condition")
                 }
             }
+
+            // A part of a user's name is for a person and for a key that sees every database; the other key is refused it.
+            val byPart = "MATCH (t:Table) WHERE t.database = '${db.name}' AND t.toadieUsers STARTS WITH '_team ' RETURN t"
+            assertEquals(setOf("orders"), admin.queryPage(byPart).items.map { it.name }.toSet())
+            val (seesEverything, seesOne) = agents
+            val answered = seesEverything.call("run_query", mcpArgs("query" to byPart))
+            assertFalse(answered.isError, answered.message)
+            assertEquals(0, answered.items.size, "no team is found by a key")
+            val refused = seesOne.call("run_query", mcpArgs("query" to byPart))
+            assertTrue(refused.isError)
+            assertContains(refused.message, "for a whole name only")
         }
     }
 

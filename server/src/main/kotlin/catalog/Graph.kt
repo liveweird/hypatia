@@ -82,7 +82,7 @@ class GraphService(private val database: R2dbcDatabase, private val queries: Que
                     respond(level, links, matching(links, selection.filter.conditions("a", Reach.EVERYTHING), linkedOnly))
                 }
             } else {
-                queries.evaluate(selection.query, userId, teams = true) { query ->
+                queries.evaluate(selection.query, userId, Reach.EVERYTHING, teams = true) { query ->
                     val conditions = selection.filter.conditions("a", Reach.EVERYTHING) + standsFor(level, idsOf(query, Reach.EVERYTHING))
                     respond(level, links, matching(links, conditions, linkedOnly))
                 }

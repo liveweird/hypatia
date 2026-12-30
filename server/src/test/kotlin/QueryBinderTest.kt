@@ -1,6 +1,7 @@
 package ch.nokillswit
 
 import ch.nokillswit.catalog.AssetKind
+import ch.nokillswit.catalog.Reach
 import ch.nokillswit.query.BoundQuery
 import ch.nokillswit.query.QueryBinder
 import ch.nokillswit.query.QueryCode
@@ -19,14 +20,14 @@ class QueryBinderTest {
     private val owners = listOf("payments-squad", "retail")
 
     private fun diagnostics(text: String): List<QueryDiagnostic> {
-        val binder = QueryBinder(keys, owners, teams = true)
+        val binder = QueryBinder(keys, owners, teams = true, reach = Reach.EVERYTHING)
         val bound = binder.bind(parseQuery(text))
         assertEquals(bound == null, binder.diagnostics.isNotEmpty(), "bound exactly when nothing was found: $text")
         return binder.diagnostics
     }
 
     private fun bound(text: String): BoundQuery =
-        QueryBinder(keys, owners, teams = true).bind(parseQuery(text)) ?: error("`$text` should bind")
+        QueryBinder(keys, owners, teams = true, reach = Reach.EVERYTHING).bind(parseQuery(text)) ?: error("`$text` should bind")
 
     private fun codes(text: String) = diagnostics(text).map { it.code }
 
@@ -36,6 +37,67 @@ class QueryBinderTest {
 
     private val table = setOf(AssetKind.TABLE)
     private val column = setOf(AssetKind.COLUMN)
+
+    // --- A reach that hides databases ---------------------------------------------------------------------------------------------
+
+    private val limited = Reach.of(seesAll = false, changesAll = true, listed = mapOf(1u to false))
+
+    private fun diagnosticsOf(text: String, reach: Reach): List<QueryDiagnostic> {
+        val binder = QueryBinder(keys, owners, teams = true, reach = reach)
+        binder.bind(parseQuery(text))
+        return binder.diagnostics
+    }
+
+    private val partsOfAName = listOf("CONTAINS 'out'", "STARTS WITH 'service c'", "ENDS WITH 'out'", "=~ 'service c.*'")
+
+    @Test
+    fun `a reach that hides databases is refused a part or a pattern of a user's name, wherever the query has it`() {
+        for (operator in partsOfAName) {
+            val condition = "t.toadieUsers $operator"
+            for ((query, column) in listOf(
+                "MATCH (t:Table) WHERE $condition RETURN t" to 23,
+                "MATCH (t:Table) WHERE NOT $condition RETURN t" to 27,
+                "MATCH (t:Table) WHERE t.name = 'a' OR $condition RETURN t" to 39,
+                "MATCH (c:Column) WHERE EXISTS { (t:Table)-[:HAS]->(c) WHERE $condition } RETURN c" to 61,
+                "MATCH (t:Table) WHERE NOT EXISTS { (t)-[:HAS]->(c:Column) WHERE c.primaryKey AND $condition } RETURN t" to 82,
+                "MATCH (s:Table)-[:DERIVED_FROM*1..3]->(t:Table) WHERE $condition RETURN s" to 55,
+            )) {
+                val refused = diagnosticsOf(query, limited).single()
+                assertEquals(QueryCode.UNSUPPORTED.name, refused.code, query)
+                assertEquals(1 to column, refused.line to refused.column, query)
+                assertEquals(column + condition.length, refused.endColumn, query)
+                assertTrue("'service checkout' IN t.toadieUsers" in refused.message, refused.message)
+                assertEquals(emptyList(), diagnosticsOf(query, Reach.EVERYTHING), query)
+            }
+        }
+        // Against a property too, and then this is all that is said: a written-out text would be refused as well.
+        val againstProperty = diagnosticsOf("MATCH (t:Table) WHERE t.toadieUsers CONTAINS t.name RETURN t", limited)
+        assertEquals(listOf(QueryCode.UNSUPPORTED.name), againstProperty.map { it.code })
+    }
+
+    @Test
+    fun `a whole name, whether there is a user and the other lists stay, and so does a key that sees every database`() {
+        val wholeOrNone = listOf("'service checkout' IN t.toadieUsers", "t.toadieUsers IS NULL", "t.toadieUsers IS NOT NULL")
+        val otherLists = listOf("toadieSameAs", "toadieUsedBy", "classifications")
+            .flatMap { list -> partsOfAName.map { "t.$list $it" } }
+        for (condition in wholeOrNone + otherLists) {
+            assertEquals(emptyList(), diagnosticsOf("MATCH (t:Table) WHERE $condition RETURN t", limited), condition)
+        }
+        // It may change one database only, and it sees them all.
+        val changesOne = Reach.of(seesAll = true, changesAll = false, listed = mapOf(1u to true))
+        for (operator in partsOfAName) {
+            assertEquals(emptyList(), diagnosticsOf("MATCH (t:Table) WHERE t.toadieUsers $operator RETURN t", changesOne), operator)
+        }
+        // No other way reaches the list: not in a node's braces and not as one side of a comparison.
+        for (query in listOf(
+            "MATCH (t:Table {toadieUsers: 'service checkout'}) RETURN t",
+            "MATCH (t:Table) WHERE t.toadieUsers = t.name RETURN t",
+            "MATCH (t:Table) WHERE t.toadieUsers < 'service d' RETURN t",
+            "MATCH (t:Table) WHERE t.name CONTAINS t.toadieUsers RETURN t",
+        )) {
+            assertEquals(listOf(QueryCode.TYPE_MISMATCH.name), diagnosticsOf(query, limited).map { it.code }, query)
+        }
+    }
 
     // --- Labels and relationships -------------------------------------------------------------------------------------------------
 

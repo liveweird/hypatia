@@ -910,7 +910,8 @@ entity ("A reference follows its entity" below); the row and the history keep th
   - **Cost**, measured with 10,000 entities, 100,000 relations and 5,000 references over 600,000 assets: the references of a table with 52
     of them and 2,539 user lines in 34 ms; `'...' IN x.toadieUsers` over databases 50 ms, tables 69 ms, columns 280 ms (23,000 found),
     and `CONTAINS` over columns 360 ms (61,000 found). What grows is mostly the answer (a query of all 570,000 columns takes 1.6 s without
-    any condition). A key whose reach hides databases pays for judging each reference: 510 ms for that `CONTAINS` with half of 30 seen.
+    any condition). A key whose reach hides databases pays for judging each reference: half as much
+    again when measured (510 ms, with half of 30 databases seen, for that `CONTAINS`, which such a key is refused now).
 - **Code:** `catalog/ToadieReferences.kt` (the contract's shapes and validation), `ToadieReferenceService.kt`, `ToadieReferenceWrites.kt`, `ToadieReferenceRoutes.kt`, `ToadieReferenceCopy.kt`, `ToadieUsage.kt`; `toadie/ToadieRoutes.kt` and `ToadieSearch.kt` for `/api/v1/toadie`.
 - **Why no owner follows** (`catalog/ToadieReferenceTeams.kt`). A `SAME` reference says which teams its entity names (`teams`, at most
   10, by title, else identifier), each with the owner tied to the `_team` entity of exactly that identifier that is still there (the

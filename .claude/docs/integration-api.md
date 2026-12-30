@@ -96,7 +96,8 @@ above); a new key reaches everything unless the request says otherwise.
 - `list_databases`: only those databases, in `items` and `total`.
 - `search_assets`: only their assets, in `items` and `total`.
 - `run_query`: it answers as if the other databases did not exist, in every node, `EXISTS`, chain, link, total and page
-  ([query-language.md](query-language.md) "A key that does not see a database").
+  ([query-language.md](query-language.md) "A key that does not see a database"). A key that does not see every database is also refused
+  a search of `toadieUsers` by a part or a pattern of a name ("What a key's query leaves out" there).
 - **Every path a tool is given** (`get_asset`, `within` of `search_assets`, `list_links` and `list_suggestions`, `annotate_assets`, `add_links`, `add_toadie_references`): a
   path into a database the key does not see is `NOT_FOUND` with the very message of a path that leads nowhere, however it is spelled, so
   the answer does not tell the two apart, and both cost the same two lookups, so its time tells next to nothing. The audit trail does: `integration.limit_denied` ([observability.md](observability.md)).
@@ -104,8 +105,9 @@ above); a new key reaches everything unless the request says otherwise.
   `linksOutside` is how many more lead to a database the key does not see, all kinds together, absent when there is none. The number
   is all that is told of them: no path, note or constraint name. `toadieReferences` are said in the asset's own database, so the key
   reads them all, but **a key that does not see every database gets `usedByTotal` without `usedBy`**: an entity of Toadie that uses
-  another may stand for a database the key does not see. It can work a name out with `toadieUsers` in `run_query` all the same
-  ([security.md](security.md) "Reading Toadie").
+  another may stand for a database the key does not see. For the same reason `run_query` looks in `toadieUsers` for a whole name only
+  for such a key ([query-language.md](query-language.md) "What a key's query leaves out"), which still confirms a name that the key
+  guesses ([security.md](security.md) "Reading Toadie").
 - `list_links`: `items` and `total` hold only links with both ends seen. `linksOutside` is how many more links within `within`, at the
   `end` asked for, lead to a database the key does not see, absent when there is none. **`kind`, `provenance` and `noteContains` never
   narrow it**: a number that did would tell what a hidden link's note says, one guess at a time.
@@ -234,7 +236,8 @@ nearer owner**, in the databases it may change and never over an owner set by ha
   reference, which the asset says itself (`toadieOwner`), nor whatever another key has waiting.
 - **A query finds nothing by them either**: for a key, the lists `toadieSameAs`, `toadieUsedBy` and `toadieUsers` of `run_query` hold no team
   and no person (`KeyCatalog.runQuery`, [query-language.md](query-language.md) "What a key's query leaves out"), so `toadieUsers IS NULL` also holds where only teams use the
-  entity, which `usedByTotal` counts.
+  entity, which `usedByTotal` counts. A key that gets the number without `usedBy` searches `toadieUsers` by a whole name only (same
+  section).
 - Titles, names and notes are text of another system, of a person or of another agent, which the description says.
 - **At most 50 are listed** (`MAX_LISTED_TOADIE_REFERENCES`), then `toadieReferencesTruncated: true`. 150 can be in effect: 50 each for the table, schema and database. An asset's own come first and all fit, so a key always reads every `id` it could remove.
 

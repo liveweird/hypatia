@@ -436,6 +436,8 @@ private val QUERY_SYNTAX = listOf(
         "own relations, one of these. " +
         "None of the three holds a team or a person of Toadie. Compare them with a text in quotes, never with another property. " +
         "add_toadie_references and remove_toadie_reference change the first two.",
+    "A key that does not see every database looks in v.toadieUsers for a whole name only (IN, IS NULL, IS NOT NULL): CONTAINS, " +
+        "STARTS WITH, ENDS WITH and =~ on it are refused.",
     "EXISTS { (t)-[:HAS]->(c:Column) WHERE … } and NOT EXISTS { … } test for a pattern.",
     "Not supported: OPTIONAL MATCH, ORDER BY, WITH, functions, parameters, returning properties.",
 )

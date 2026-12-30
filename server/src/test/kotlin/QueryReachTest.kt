@@ -85,9 +85,9 @@ class QueryReachTest {
                 "$a.database_id IN (SELECT r.database_id FROM assets r WHERE r.kind = 'DATABASE' AND r.id IN ($carriers)), FALSE)"
         }
 
+        /** By a whole name: a reach that hides is refused the other comparisons of this list, so nothing of it stands in here. */
         private fun users(a: String): String {
-            val item = "u.blueprint || ' ' || u.identifier ~* ?"
-            val match = if (limited) "CASE WHEN ${seenAsset("x.asset_id")} THEN $item END" else item
+            val match = "LOWER(u.blueprint || ' ' || u.identifier) = LOWER(?)"
             val carriers = "SELECT x.asset_id FROM toadie_connection c JOIN toadie_relations r ON r.relation = ANY(c.usage_relations) " +
                 "JOIN toadie_entities u ON u.id = r.from_id AND u.gone_since IS NULL AND r.from_id <> r.to_id " +
                 "JOIN asset_toadie_references x ON x.toadie_id = r.to_id AND x.kind = 'SAME' " +
@@ -149,12 +149,12 @@ class QueryReachTest {
                 "((${guarded(values("v.item = ?"), seen("n0"))}) AND (${guarded(values("TRUE"), seen("n0"))}))",
 
             "SELECT DISTINCT r.id FROM assets n0, LATERAL (VALUES (n0.id)) r(id) WHERE ${node("n0", "TABLE")} AND " +
-                "(${guarded(users("n0"), seen("n0"))})",
+                "(${users("n0")})",
         )
     }
 
     private fun compiled(text: String, reach: Reach, teams: Boolean = true): String {
-        val binder = QueryBinder(listOf("x", "gdpr"), emptyList(), teams)
+        val binder = QueryBinder(listOf("x", "gdpr"), emptyList(), teams, reach)
         return idsOf(checkNotNull(binder.bind(parseQuery(text))) { binder.diagnostics.toString() }, reach).toString()
     }
 
@@ -177,13 +177,16 @@ class QueryReachTest {
         for (list in listOf("classifications", "ownClassifications", "toadieSameAs", "toadieUsedBy", "toadieUsers")) {
             // Against a property they would be read, hidden carriers too, once a row, and the time would tell how many there are.
             for (comparison in listOf("c.name IN c.$list", "c.$list CONTAINS c.name", "c.$list STARTS WITH c.name")) {
-                val binder = QueryBinder(emptyList(), emptyList(), teams = true)
+                val binder = QueryBinder(emptyList(), emptyList(), teams = true, reach = Reach.EVERYTHING)
                 assertNull(binder.bind(parseQuery("MATCH (c:Column) WHERE $comparison RETURN c")), comparison)
                 assertEquals(listOf(QueryCode.TYPE_MISMATCH.name), binder.diagnostics.map { it.code }, comparison)
             }
             for (comparison in listOf("'x' IN c.$list", "c.$list CONTAINS 'x'", "c.$list =~ 'x'", "c.$list IS NULL")) {
+                // A reach that hides is refused a part of a user's name (`QueryBinder`), so only another reach compiles one.
+                val refused = list == "toadieUsers" && ("CONTAINS" in comparison || "=~" in comparison)
                 for (teams in listOf(true, false)) {
-                    val found = lookUps(compiled("MATCH (c:Column) WHERE $comparison RETURN c", reach, teams))
+                    val asker = if (refused) Reach.EVERYTHING else reach
+                    val found = lookUps(compiled("MATCH (c:Column) WHERE $comparison RETURN c", asker, teams))
                     assertTrue(found.isNotEmpty(), comparison)
                     assertEquals(emptyList(), found.filter(row::containsMatchIn), "a look-up asks nothing of the row: $comparison")
                 }
@@ -463,7 +466,7 @@ class QueryReachTest {
             "MATCH (c:Column) WHERE c.classifications =~ 'g.*' OR 'x' IN c.ownClassifications RETURN c",
             "MATCH (t:Table) WHERE t.toadieUsedBy =~ 's.*' RETURN t",
             "MATCH (c:Column) WHERE 'a' IN c.allowedValues AND c.allowedValues IS NOT NULL RETURN c",
-            "MATCH (t:Table) WHERE t.toadieUsers =~ 's.*' RETURN t",
+            "MATCH (t:Table) WHERE 'service s' IN t.toadieUsers RETURN t",
         )
     }
 }

@@ -2,6 +2,7 @@ package ch.nokillswit.query
 
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.LinkKind
+import ch.nokillswit.catalog.Reach
 import java.util.IdentityHashMap
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -49,12 +50,14 @@ internal class BoundQuery(val block: BoundBlock, val returned: List<BoundNode>, 
 
 /**
  * Gives a parsed query its meaning: which variable is which kind of asset, which link a relationship is, whether every property
- * exists and every comparison makes sense. Reports everything it finds wrong, in source order; [bind] answers null then.
+ * exists and every comparison makes sense. Reports everything it finds wrong, in source order; [bind] answers null then. A [reach]
+ * that hides databases is refused what would tell it more than it may know, by the text of the query alone.
  */
 internal class QueryBinder(
     private val classificationKeys: List<String>,
     private val ownerKeys: List<String>,
     private val teams: Boolean,
+    private val reach: Reach,
 ) {
     private val found = mutableListOf<QueryDiagnostic>()
     private var aliases = 0
@@ -391,6 +394,17 @@ internal class QueryBinder(
         val left = resolve(expr.left, scope)
         val right = resolve(expr.right, scope)
         if (left == null || right == null) return
+        // Such a key is told how many use an asset, not who (the entities may stand for databases it does not see), and a search by
+        // parts would spell the names out. A whole name, by IN, stays.
+        if (left.property?.name == TOADIE_USERS && !reach.seesEverything) {
+            val variable = (expr.left as Operand.Property).variable
+            report(
+                QueryCode.UNSUPPORTED, expr.span,
+                "A key that does not see every database looks in $TOADIE_USERS for a whole name only, not by ${expr.op.text}: " +
+                    "write 'service checkout' IN $variable.$TOADIE_USERS",
+            )
+            return
+        }
         // A list property on the left is fine: one of its keys has to match.
         listOf(expr.left to left, expr.right to right)
             .filterNot { (operand, typed) ->

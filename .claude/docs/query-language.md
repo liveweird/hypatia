@@ -116,6 +116,16 @@ for every key, also one that sees every database, `toadieSameAs`, `toadieUsedBy`
 `_user`, by the name the entity has now, and `toadieUsers` nobody who uses a team. The lists read as if such references were not there: `IS NULL` holds where
 there is nothing else. A text operator is asked of no such item (`told`, a `CASE`), so that the time of a pattern tells nothing of its name.
 A reach cannot say this, since a key that sees everything has the reach of a person: `QueryService.run` and `evaluate` take `teams`, without a default.
+
+**A key that does not see every database searches `toadieUsers` by a whole name only.** `get_asset` tells it how many use an asset and
+not who, since an entity of Toadie that uses another may stand for a database it does not see; a part or a pattern would spell the
+names out, letter by letter. So `CONTAINS`, `STARTS WITH`, `ENDS WITH` and `=~` on that list are the diagnostic `UNSUPPORTED`, wherever
+they stand in the query, `EXISTS`, `NOT` and chains included, and the message says to write `'service checkout' IN t.toadieUsers`.
+`IN` a whole name, `IS NULL` and `IS NOT NULL` stay. The binder judges it (`QueryBinder.checkStringOp`) by the reach and the text of
+the query alone, so the refusal tells nothing of the data. **It does not keep a name secret from such a key**: a whole name that the
+key guesses is still confirmed, and a query holds several guesses. People, a key that sees every database, and `toadieSameAs` and
+`toadieUsedBy` (said in the asset's own database, which `get_asset` shows) are searched as ever.
+
 `QUERY_SYNTAX` tells the agent.
 
 ## Diagnostics

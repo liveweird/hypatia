@@ -650,16 +650,26 @@ class ToadieUsageTest {
                 val answer = agent.call("run_query", mcpArgs("query" to "MATCH (d:Database) WHERE $condition RETURN d"))
                 return answer.items.map { it["path"]!!.jsonPrimitive.content }
             }
+            suspend fun refusal(condition: String): String {
+                val answer = agent.call("run_query", mcpArgs("query" to "MATCH (d:Database) WHERE $condition RETURN d"))
+                assertTrue(answer.isError, "$condition was answered: ${answer.data}")
+                return answer.message
+            }
             assertEquals(listOf(seen.name), databases("'service ${both.identifier}' IN d.toadieUsers"))
-            assertEquals(listOf(seen.name), databases("d.toadieUsers =~ 'service both-$tag'"))
-            assertEquals(listOf(seen.name), databases("d.toadieUsers CONTAINS 'both-$tag'"))
             assertEquals(emptyList(), databases("'service ${hiddenOnly.identifier}' IN d.toadieUsers"))
-            assertEquals(emptyList(), databases("d.toadieUsers CONTAINS 'secret-$tag'"))
             assertEquals(listOf(seen.name), databases("d.toadieUsers IS NOT NULL AND d.name = '${seen.name}'"))
+
+            // A part or a pattern of a name is refused, in the same words whether anybody goes by it or not.
+            for (operator in listOf("CONTAINS", "STARTS WITH", "ENDS WITH", "=~")) {
+                val said = refusal("d.toadieUsers $operator 'service both-$tag'")
+                assertContains(said, "'service checkout' IN d.toadieUsers")
+                assertEquals(said, refusal("d.toadieUsers $operator 'service none-$tag'"), operator)
+            }
 
             val language = agent.call("describe_query_language").data.toString()
             assertContains(language, "v.toadieUsers")
             assertContains(language, "toadieSameAs, toadieUsedBy and toadieUsers")
+            assertContains(language, "looks in v.toadieUsers for a whole name only")
         }
     }
 }
