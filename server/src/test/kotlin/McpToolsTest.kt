@@ -18,6 +18,7 @@ import ch.nokillswit.integration.argString
 import ch.nokillswit.integration.guarded
 import ch.nokillswit.integration.items
 import ch.nokillswit.integration.mcpPageRequest
+import ch.nokillswit.integration.readBounded
 import ch.nokillswit.integration.requireString
 import ch.nokillswit.integration.stringProp
 import ch.nokillswit.integration.toolResult
@@ -26,6 +27,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.r2dbc.spi.R2dbcDataIntegrityViolationException
+import io.r2dbc.spi.R2dbcTimeoutException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -199,6 +201,9 @@ class McpToolsTest {
                 code(context.guarded("t") { throw R2dbcDataIntegrityViolationException("duplicate key", "23505") }),
             )
             assertEquals("TIMEOUT", code(context.guarded("t") { withTimeout(1) { delay(10_000); toolResult(buildJsonObject {}) } }))
+            // The database may stop a read's statement before the read's own deadline passes.
+            val stopped = context.guarded("t") { readBounded { throw R2dbcTimeoutException("canceling statement", "57014") } }
+            assertEquals("TIMEOUT", code(stopped))
             assertFailsWith<CancellationException> { context.guarded("t") { throw CancellationException("caller went away") } }
 
             val huge = buildJsonObject { put("blob", "x".repeat(4 * 1024 * 1024 + 1)) }

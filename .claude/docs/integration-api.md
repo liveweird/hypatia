@@ -18,7 +18,7 @@ domain the tools expose: [catalog-model.md](catalog-model.md); the language `run
   bits). Authentication is one conditional update on the non-revoked row that also stamps `last_used_at`, so a revoke that
   commits first wins; the scope and the reach are read after it, under the lock it holds on the row ([persistence.md](persistence.md)). A request already authorized may finish.
 - Order inside the route (`Integration.kt`): per-IP rate bucket, then authentication and the per-key allowance under a 5 s
-  deadline, and only then the admission permit. An unauthenticated flood therefore never touches the shared semaphore.
+  deadline, and only then the wait for a place ("Limits"). An unauthenticated flood therefore never takes one or waits for one.
 
 ## Keys and clients
 
@@ -407,9 +407,9 @@ Rules for tools:
   so a key never waits for, or reads the name of, a database it does not see.
 - **Annotations.** Read tools carry `readOnlyHint`; `import_schema` is destructive and idempotent; hints are advice, scope is the guard.
 - A read tool runs under its own 5 s deadline (`readBounded`), so a slow read cannot spend the whole request budget. The deadline
-  alone does not stop a statement the database is working on, and the answer waits for it: the statements of `list_links` have the
-  same 5 s of their own in the database
-  ([persistence.md](persistence.md) "The list of links").
+  alone does not stop a statement the database is working on, and the answer would wait for it, so `readBounded` gives every
+  statement of the read what is left of the 5 s in the database too ([persistence.md](persistence.md) "The time of an agent's read").
+  A new read tool goes through `readBounded`, and `McpBusyTest` names it.
 - A tool result larger than `MAX_RESPONSE_BYTES` (4 MiB) becomes `RESULT_TOO_LARGE` instead of being buffered whole.
 - A new tool: register it in the right file, declare the scope it needs with `needs = IntegrationScope.WRITE` (or higher) when it writes,
   and decide whether a `write` key suggests it or applies it, give it an input schema with
@@ -426,9 +426,9 @@ Rules for tools:
 |---|---|---|
 | per-IP bucket on `/integration/*` | `security.rateLimit.integrationPerMinute` (`INTEGRATION_RATE_LIMIT_PER_MINUTE`); blank = 300/min in production, 3000/min in development | `application.yaml`, `auth/AuthRoutes.kt` |
 | per-key allowance | 120 requests/min (`CLIENT_REQUESTS_PER_MINUTE`), a bounded LRU map of 1024 keys; `429` with `Retry-After`; audited `integration.rate_limited` | `IntegrationLimits.kt` |
-| concurrent requests | 4 (`MAX_CONCURRENT_REQUESTS`) in the process, shared by all keys, a semaphore, `429` when full, never queued | `IntegrationLimits.kt` |
+| concurrent requests | 4 in the process (`MAX_CONCURRENT_REQUESTS`), 2 of them for one key (`MAX_CONCURRENT_REQUESTS_PER_KEY`); a request waits up to 5 s for its turn (`ADMISSION_PATIENCE`), then `429` | `IntegrationLimits.kt`, `FairAdmission.kt` |
 | authentication deadline | 5 s, then `408` | `EXECUTION_TIMEOUT_MILLIS` |
-| whole request (receive plus tool) | 30 s (`MCP_REQUEST_TIMEOUT_MILLIS`), then `408` | `Mcp.kt` |
+| whole request once it has its place (receive plus tool) | 30 s (`MCP_REQUEST_TIMEOUT_MILLIS`), then `408` | `Mcp.kt` |
 | body | 4 MiB (`MCP_MAX_BODY_BYTES`), `413` | `Mcp.kt` |
 | suggestions waiting per key | 2,000 (`MAX_PENDING_PER_KEY`); a call that would leave more is `CONFLICT` and stores nothing | `suggestions/SuggestionModel.kt` |
 | JSON shape | at most 64 batch messages (`MCP_MAX_BATCH_SIZE`), 100 000 values, depth 512; `400` with a fixed text | `McpBodyScan.kt` |
@@ -445,6 +445,13 @@ the transport still answers `400` and names the versions it takes. A tool that d
 SDK's own JSON (`encodeMcpResponsesWithMcpJson`) because the application's serializer writes explicit `null`s that the official
 TypeScript client's schemas reject.
 
+**A fair share.** One key never holds every place, and a free place goes to the waiting key with the fewest requests running, of
+several such to the one whose last turn is longest ago; within a key the request that came first goes first. So a key that asks all
+the time takes turns with the others. A key that comes back after it had nothing here counts as one whose turn was just before the
+latest, so call after call does not overtake a key that goes on waiting. A request waits instead of being refused at once because agents make several short calls
+together, and most of their clients do not try again. While it waits its body is not read and it holds nothing of the database; how
+many wait is bounded by the allowance of their keys. The messages of a batch are one request: they run one after another in one place.
+
 The per-IP bucket sits above the per-key one, so several keys behind one NAT can still collide: raise it in that deployment.
 
 ## Tests
@@ -454,6 +461,7 @@ The per-IP bucket sits above the per-key one, so several keys behind one NAT can
 `McpToadieReadTest` (`toadieReferences`: what is in an item and what never is),
 `McpToadieWriteTest` (adding and removing references for both scopes, and that neither tells of teams and people),
 `McpReachTest` and `ReachTest` (what a key reaches, and that without a chosen list the statements are word for word the same),
-`IntegrationLimitsTest`, `ClientBudgetTest`, `IntegrationClientTest` (key management), `IntegrationClientSecurityTest` (reverse credentials, key
-handling). A test of a domain tool pins its scope, its all-or-none writes and its audit event; one that applies an entry uses a `trusted` key, because a `write` key suggests. The admission-permit count has one test seam, `integration.admissionPermits`, honoured in development mode only; zero
+`FairAdmissionTest` (whose turn it is, and that no place is lost), `McpBusyTest` (a slow key beside another over the wire, and every
+read tool stopped after its 5 s), `IntegrationLimitsTest`, `ClientBudgetTest`, `IntegrationClientTest` (key management), `IntegrationClientSecurityTest` (reverse credentials, key
+handling). A test of a domain tool pins its scope, its all-or-none writes and its audit event; one that applies an entry uses a `trusted` key, because a `write` key suggests. The admission-permit count has one test seam, `integration.admissionPermits`, honoured in development mode only, which also makes nobody wait; zero
 permits prove that admission runs after authentication.

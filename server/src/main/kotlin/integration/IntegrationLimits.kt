@@ -2,8 +2,9 @@ package ch.nokillswit.integration
 
 import io.ktor.util.AttributeKey
 import java.util.LinkedHashMap
-import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** The encoded size one tool result may have; a larger one is refused with `RESULT_TOO_LARGE` instead of being buffered whole. */
 internal const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -11,6 +12,12 @@ internal const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 /** Authentication (and a read tool's own work) must finish within this. */
 internal const val EXECUTION_TIMEOUT_MILLIS = 5_000L
 private const val MAX_CONCURRENT_REQUESTS = 4
+
+/** Of those, the most one key holds: never all of them. */
+private const val MAX_CONCURRENT_REQUESTS_PER_KEY = 2
+
+/** How long a request waits for its turn before it answers that the server is busy. */
+private val ADMISSION_PATIENCE = 5.seconds
 internal const val CLIENT_REQUESTS_PER_MINUTE = 120
 private const val CLIENT_BUCKET_CAPACITY = 1_024
 private const val WINDOW_MILLIS = 60_000L
@@ -71,7 +78,7 @@ internal class ClientBudget(
 
 /**
  * What the integration API's limits hold at this moment, for the telemetry panel: the admission permits taken of [permits], and the
- * requests turned away since the process started ([refusals]: admission full or a client's allowance used up). Counts only.
+ * requests turned away since the process started ([refusals]: no turn in time or a client's allowance used up). Counts only.
  */
 class IntegrationPressure(val inUse: Int, val permits: Int, val refusals: Long)
 
@@ -79,40 +86,27 @@ class IntegrationPressure(val inUse: Int, val permits: Int, val refusals: Long)
 val IntegrationPressureKey = AttributeKey<() -> IntegrationPressure>("IntegrationPressure")
 
 /**
- * Bounded admission (taken after authentication) and a bounded, authenticated-client-only request allowance. Invalid
- * credentials never become map keys, and saturation never queues a coroutine.
+ * Bounded admission, shared fairly among the keys and taken after authentication ([FairAdmission]), and a bounded request allowance.
+ * Only an authenticated client ever becomes a map key or waits.
  */
 internal class IntegrationLimits(
     nowMillis: () -> Long = System::currentTimeMillis,
-    concurrentRequests: Int = MAX_CONCURRENT_REQUESTS,
+    private val concurrentRequests: Int = MAX_CONCURRENT_REQUESTS,
     requestsPerMinute: Int = CLIENT_REQUESTS_PER_MINUTE,
     bucketCapacity: Int = CLIENT_BUCKET_CAPACITY,
+    patience: Duration = ADMISSION_PATIENCE,
 ) {
-    private val admission = Semaphore(concurrentRequests)
-    private val totalPermits = concurrentRequests
-    private val refused = AtomicLong()
+    private val admission = FairAdmission(concurrentRequests, MAX_CONCURRENT_REQUESTS_PER_KEY, patience)
+    private val overAllowance = AtomicLong()
     private val requestWindows = ClientBudget(nowMillis, requestsPerMinute, bucketCapacity)
 
-    internal class Lease(private val semaphore: Semaphore) : AutoCloseable {
-        private var closed = false
+    /** Runs [block] when it is [clientId]'s turn; a `429` when that does not come in time. */
+    suspend fun <T> admitted(clientId: UInt, block: suspend () -> T): T = admission.withPlace(clientId, block)
 
-        override fun close() {
-            if (!closed) {
-                closed = true
-                semaphore.release()
-            }
-        }
-    }
+    fun allow(clientId: UInt): Boolean = requestWindows.take(clientId).also { if (!it) overAllowance.incrementAndGet() }
 
-    fun tryAcquire(): Lease? {
-        if (admission.tryAcquire()) return Lease(admission)
-        refused.incrementAndGet()
-        return null
-    }
-
-    fun allow(clientId: UInt): Boolean = requestWindows.take(clientId).also { if (!it) refused.incrementAndGet() }
-
-    fun pressure(): IntegrationPressure = IntegrationPressure(totalPermits - admission.availablePermits(), totalPermits, refused.get())
+    fun pressure(): IntegrationPressure =
+        IntegrationPressure(admission.inUse(), concurrentRequests, admission.refusals + overAllowance.get())
 
     /** Whole seconds (1..60) until [clientId]'s request window reopens — the `Retry-After` of a per-key refusal. */
     fun retryAfterSeconds(clientId: UInt): Int = requestWindows.retryAfterSeconds(clientId)

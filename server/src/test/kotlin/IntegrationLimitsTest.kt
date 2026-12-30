@@ -3,21 +3,9 @@ package ch.nokillswit.integration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class IntegrationLimitsTest {
-    @Test
-    fun `admission has no queue and releases exactly once`() {
-        val limits = IntegrationLimits(concurrentRequests = 1)
-        val lease = assertNotNull(limits.tryAcquire())
-        assertNull(limits.tryAcquire())
-        lease.close()
-        lease.close()
-        assertNotNull(limits.tryAcquire())
-    }
-
     @Test
     fun `per-client windows reset and bucket storage remains bounded`() {
         var now = 1_000L

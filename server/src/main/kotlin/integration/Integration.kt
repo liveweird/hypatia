@@ -19,6 +19,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration
 
 /** Registers the separately authenticated MCP endpoint (`POST /integration/mcp`) when explicitly enabled. */
 fun Application.configureIntegration() {
@@ -30,11 +31,11 @@ fun Application.configureIntegration() {
     val clients = attributes[IntegrationClientServiceKey]
     val catalogs = KeyCatalog.Source(this)
     // The admission-permit count is a test seam only (never set in application.yaml): zero permits prove admission runs AFTER
-    // authentication. Honoured in development mode only and never negative, so production keeps the fixed bound.
+    // authentication, and nobody waits for one. Honoured in development mode only and never negative, so production keeps the fixed bound.
     val limits = environment.config.propertyOrNull("integration.admissionPermits")?.getString()?.toInt()
         ?.takeIf { developmentMode }
         ?.also { require(it >= 0) { "integration.admissionPermits must be >= 0" } }
-        ?.let { IntegrationLimits(concurrentRequests = it) }
+        ?.let { IntegrationLimits(concurrentRequests = it, patience = Duration.ZERO) }
         ?: IntegrationLimits()
     attributes.put(IntegrationPressureKey) { limits.pressure() }
 
@@ -47,7 +48,7 @@ fun Application.configureIntegration() {
                 replayMcpPreReadBody()
                 post {
                     val principal = call.authenticateIntegration(clients, limits) ?: return@post
-                    withAdmission(limits) {
+                    withAdmission(limits, principal) {
                         call.respondIntegrationMcp(principal, limits, catalogs)
                     }
                 }
@@ -58,7 +59,7 @@ fun Application.configureIntegration() {
 
 /**
  * Authentication and the per-client allowance under the five-second deadline, BEFORE any admission permit is taken: an
- * unauthenticated flood must never touch the shared semaphore. Answers the 408 itself and returns null when the deadline passes.
+ * unauthenticated flood must never take or wait for a place. Answers the 408 itself and returns null when the deadline passes.
  */
 internal suspend fun ApplicationCall.authenticateIntegration(
     clients: IntegrationClientService,
@@ -84,12 +85,13 @@ internal fun ApplicationCall.requireIdentityContentEncoding() {
     if (encodings.isNotEmpty()) throw BadRequestException("Content-Encoding is not supported on the integration API")
 }
 
-internal suspend fun RoutingContext.withAdmission(limits: IntegrationLimits, block: suspend () -> Unit) {
-    val lease = limits.tryAcquire() ?: throw TooManyRequestsException("Too many integration requests — retry shortly")
-    lease.use {
-        call.requireIdentityContentEncoding()
-        block()
-    }
+internal suspend fun RoutingContext.withAdmission(
+    limits: IntegrationLimits,
+    principal: IntegrationClientPrincipal,
+    block: suspend () -> Unit,
+) = limits.admitted(principal.clientId) {
+    call.requireIdentityContentEncoding()
+    block()
 }
 
 private fun integrationBearerToken(call: ApplicationCall): String? {

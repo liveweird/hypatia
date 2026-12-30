@@ -9,11 +9,14 @@ import ch.nokillswit.catalog.HiddenTeamException
 import ch.nokillswit.catalog.OutOfReachException
 import ch.nokillswit.catalog.OutOfSightException
 import ch.nokillswit.catalog.Reach
+import ch.nokillswit.infra.db.withStatementBudget
 import ch.nokillswit.infra.paging.DEFAULT_PAGE_SIZE
 import ch.nokillswit.infra.paging.MAX_PAGE_SIZE
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.SortField
+import ch.nokillswit.infra.translatingFailures
 import ch.nokillswit.infra.validation.InvalidPayloadException
+import ch.nokillswit.plugins.isQueryCanceled
 import ch.nokillswit.plugins.isUniqueViolation
 import io.ktor.server.plugins.BadRequestException
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
@@ -29,6 +32,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.slf4j.LoggerFactory
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The per-call context every tool handler closes over: the authenticated [IntegrationClientPrincipal] (its `scope` gates the
@@ -66,11 +70,18 @@ private val mcpLogger = LoggerFactory.getLogger("ch.nokillswit.integration.mcp")
 /** One deadline per READ tool call — a slow read must not consume the whole request's [MCP_REQUEST_TIMEOUT_MILLIS] budget. */
 internal const val MCP_READ_TOOL_TIMEOUT_MILLIS = EXECUTION_TIMEOUT_MILLIS
 
+/** The database stopped a statement of a read before the read's own deadline did: the same `TIMEOUT` for the agent. */
+internal class ReadStoppedException : RuntimeException("The read took longer than $EXECUTION_TIMEOUT_MILLIS ms")
+
 /**
- * Runs one READ tool's domain call under its own [MCP_READ_TOOL_TIMEOUT_MILLIS] deadline. The deadline's
- * [TimeoutCancellationException] is what [guarded] maps to the `TIMEOUT` tool error.
+ * Runs one READ tool's domain call under its own [MCP_READ_TOOL_TIMEOUT_MILLIS] deadline, which holds for its statements in the
+ * database too ([withStatementBudget]), so that nothing works on behind the answer. Either way of running out of time
+ * ([TimeoutCancellationException], [ReadStoppedException]) is what [guarded] maps to the `TIMEOUT` tool error.
  */
-internal suspend fun <T> readBounded(block: suspend () -> T): T = withTimeout(MCP_READ_TOOL_TIMEOUT_MILLIS) { block() }
+internal suspend fun <T> readBounded(block: suspend () -> T): T =
+    translatingFailures({ if (it !is CancellationException && it.isQueryCanceled()) ReadStoppedException() else null }) {
+        withTimeout(MCP_READ_TOOL_TIMEOUT_MILLIS) { withStatementBudget(MCP_READ_TOOL_TIMEOUT_MILLIS.milliseconds, block) }
+    }
 
 /**
  * The ONE outcome mapper every tool handler runs through: serializes the calls of one POST ([McpToolContext.withRequestLock]);
@@ -114,6 +125,8 @@ internal suspend fun McpToolContext.guarded(
             block()
         } catch (e: TimeoutCancellationException) {
             toolError("TIMEOUT", e.message ?: "Tool call timed out")
+        } catch (e: ReadStoppedException) {
+            toolError("TIMEOUT", e.message.orEmpty())
         } catch (e: CancellationException) {
             // The call still audits (ok=false) — a deadline-cancelled write may have committed —
             // and the cancellation then propagates unswallowed.

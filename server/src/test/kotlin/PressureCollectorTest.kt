@@ -1,5 +1,6 @@
 package ch.nokillswit
 
+import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.integration.IntegrationLimits
 import ch.nokillswit.integration.IntegrationPressure
 import ch.nokillswit.integration.IntegrationPressureKey
@@ -18,9 +19,11 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 
 /**
  * `telemetry/PressureCollector.kt`: every seam figure lands as a row of its metric, the refusal counters become per-interval deltas,
@@ -151,14 +154,15 @@ class PressureCollectorTest {
     }
 
     @Test
-    fun `the limits count the admissions they refuse and the permits taken`() {
-        val limits = IntegrationLimits(nowMillis = { 0L }, concurrentRequests = 1, requestsPerMinute = 1)
-        val lease = assertNotNull(limits.tryAcquire())
-        assertEquals(1, limits.pressure().inUse)
-        assertNull(limits.tryAcquire(), "the one permit is taken")
-        assertTrue(limits.allow(7u))
-        assertTrue(!limits.allow(7u), "the client's minute is used up")
-        lease.close()
+    fun `the limits count the admissions they refuse and the permits taken`() = runBlocking {
+        val limits =
+            IntegrationLimits(nowMillis = { 0L }, concurrentRequests = 1, requestsPerMinute = 1, patience = Duration.ZERO)
+        limits.admitted(7u) {
+            assertEquals(1, limits.pressure().inUse)
+            assertFailsWith<TooManyRequestsException>("the one permit is taken") { limits.admitted(8u) { } }
+            assertTrue(limits.allow(7u))
+            assertTrue(!limits.allow(7u), "the client's minute is used up")
+        }
         val after = limits.pressure()
         assertEquals(0, after.inUse)
         assertEquals(1, after.permits)
