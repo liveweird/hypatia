@@ -45,10 +45,23 @@ async function readNow(page: Page): Promise<void> {
   }).toPass({ timeout: 30_000 });
 }
 
+/**
+ * Reads until the page shows [shown]. Journeys that run side by side change the stand-in, and a reading that saw it change twice fails
+ * and says so. Hypatia reads again by itself, but an open page looks for that only every 30 s: so they press again, as the page says.
+ */
+async function readUntilShown(page: Page, shown: Locator): Promise<void> {
+  await expect(async () => {
+    await readNow(page);
+    await expect(shown).toBeVisible({ timeout: 12_000 });
+  }).toPass({ timeout: 90_000 });
+}
+
 test("an entity found by searching is linked to a table, is followed through a rename in Toadie, and the page Toadie opens finds the table under the new identifier only", async ({
   page,
   request,
 }) => {
+  // A reading that has to be asked for again takes its time.
+  test.setTimeout(150_000);
   await needsToadieStub(request);
   const address = await toadieAddress(request);
   expect(address, "the global setup gives an address for links into Toadie").not.toBeNull();
@@ -100,9 +113,9 @@ test("an entity found by searching is linked to a table, is followed through a r
       (window as unknown as { notReloaded?: boolean }).notReloaded = true;
     });
     await changeToadieEntity(request, entity, { identifier: renamed, title: newTitle, team: [team, "retail-tribe"] });
-    await readNow(page);
     const moved = toadie.getByRole("link", { name: `Open ${newTitle}, resource / ${renamed} in Toadie (Same as)` });
-    await expect(moved).toHaveText(newTitle, { timeout: 30_000 });
+    await readUntilShown(page, moved);
+    await expect(moved).toHaveText(newTitle);
     await expect(moved).toHaveAttribute("href", `${address}/entities/resource/${renamed}`);
     await expect(toadie.getByText(`resource / ${renamed}`, { exact: true })).toBeVisible();
     await expect(toadie.getByText(title)).toHaveCount(0);
