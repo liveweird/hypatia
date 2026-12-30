@@ -27,6 +27,7 @@ import okhttp3.Dns
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -43,6 +44,8 @@ internal const val TOADIE_QUEUE_CAPACITY = 2
 private val DEFAULT_OPERATOR_TIMEOUT = Duration.ofSeconds(OPERATOR_TIMEOUT_SECONDS)
 
 private val JSON_MEDIA_TYPE = "application/json".toMediaType()
+
+private const val RETRY_AFTER = "Retry-After"
 
 private fun daemonPool(name: String, workers: Int, queueCapacity: Int): Executor = ThreadPoolExecutor(
     workers,
@@ -112,6 +115,10 @@ class OperatorResponse(
  * for Toadie's (1 worker, 2 queued), so that a stalled server starves only its own callers.
  * Caller cancellation propagates unchanged.
  *
+ * "No retries" takes more than OkHttp's switch for it, which does stop a repeat after `408` but not after `503` with
+ * `Retry-After: 0`. A POST body forbids that one itself ([SentOnce]); a GET has no body, so the header that asks for it is
+ * kept from OkHttp.
+ *
  * Failures are one typed [OperatorHttpException]; any HTTP status is a normal [OperatorResponse]
  * (the token endpoint answers a failed exchange as a 400 carrying a JSON error the caller maps).
  * Nothing is logged and no audit event is emitted here — the caller audits. No failure
@@ -157,7 +164,7 @@ class OperatorHttp internal constructor(
         val form = FormBody.Builder().apply { fields.forEach { (name, value) -> add(name, value) } }.build()
         val request = baseRequest(target).apply {
             if (basicAuth != null) header("Authorization", basicAuthorization(basicAuth.first, basicAuth.second))
-        }.post(form).build()
+        }.post(SentOnce(form)).build()
         return execute(target, request)
     }
 
@@ -237,7 +244,7 @@ class OperatorHttp internal constructor(
 
 /**
  * A body that is sent once. Without it OkHttp repeats a request that was answered `503` with `Retry-After: 0`, which
- * `retryOnConnectionFailure(false)` does not stop.
+ * `retryOnConnectionFailure(false)` does not stop: the code of a sign-in, for one, would be sent for exchange twice.
  */
 private class SentOnce(private val body: RequestBody) : RequestBody() {
     override fun contentType() = body.contentType()
@@ -258,6 +265,9 @@ private class OperatorCall(
     private val cancelled = AtomicBoolean(false)
     private val call = AtomicReference<Call?>()
 
+    /** The `Retry-After` of the answer as it came, which the response itself no longer holds for a request without a body. */
+    private var retryAfterHeader: String? = null
+
     fun cancel() {
         cancelled.set(true)
         call.get()?.cancel()
@@ -275,7 +285,7 @@ private class OperatorCall(
             val response = newCall.execute()
             var completed = false
             try {
-                val retryAfter = response.header("Retry-After")?.trim()?.toLongOrNull()?.takeIf { it >= 0 }
+                val retryAfter = retryAfterHeader?.trim()?.toLongOrNull()?.takeIf { it >= 0 }
                 val result = OperatorResponse(response.code, readBody(response), retryAfter)
                 completed = true
                 return result
@@ -307,8 +317,19 @@ private class OperatorCall(
             .connectTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS)
             .readTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS)
             .writeTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS)
+            .addNetworkInterceptor(::holdRetryAfter)
         customizeClient(builder)
         return builder.build()
+    }
+
+    /**
+     * Notes the answer's `Retry-After`, and takes it off the answer to a request without a body before OkHttp reads it: on a
+     * `503` that says `0` OkHttp would ask again, and only a body can forbid that ([SentOnce]).
+     */
+    private fun holdRetryAfter(chain: Interceptor.Chain): Response {
+        val response = chain.proceed(chain.request())
+        retryAfterHeader = response.header(RETRY_AFTER)
+        return if (chain.request().body != null) response else response.newBuilder().removeHeader(RETRY_AFTER).build()
     }
 
     private fun readBody(response: Response): String =

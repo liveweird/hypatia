@@ -4,6 +4,7 @@ import ch.nokillswit.infra.fetch.MAX_FETCH_BYTES
 import ch.nokillswit.infra.fetch.OperatorHttp
 import ch.nokillswit.infra.fetch.OperatorHttpException
 import ch.nokillswit.infra.fetch.OperatorHttpFailure
+import ch.nokillswit.infra.fetch.OperatorResponse
 import ch.nokillswit.infra.fetch.TOADIE_QUEUE_CAPACITY
 import ch.nokillswit.infra.fetch.TOADIE_WORKERS
 import com.sun.net.httpserver.HttpExchange
@@ -373,6 +374,51 @@ class OperatorHttpTest {
         }
     }
 
+    // ---- sent once -------------------------------------------------------------------------
+
+    /**
+     * [call] against a server that answers [status] with `Retry-After: 0`, which invites another try at once. The server is
+     * asked once, and the answer keeps what it said.
+     */
+    private fun assertSentOnce(status: Int, call: suspend (OperatorHttp, String) -> OperatorResponse) {
+        val hits = AtomicInteger()
+        TlsFixture { server ->
+            server.createContext("/busy") { exchange ->
+                hits.incrementAndGet()
+                exchange.requestBody.readBytes()
+                exchange.responseHeaders.add("Retry-After", "0")
+                exchange.sendResponseHeaders(status, -1)
+                exchange.close()
+            }
+        }.use { fixture ->
+            val response = runBlocking { call(fixture.client(), "${fixture.base}/busy") }
+            assertEquals(status, response.status)
+            assertEquals(0L, response.retryAfterSeconds)
+            assertEquals(1, hits.get(), "requests answered $status")
+        }
+    }
+
+    @Test
+    fun `postForm sends once, also when the answer invites another try`() {
+        for (status in listOf(503, 408)) {
+            assertSentOnce(status) { client, url -> client.postForm(url, mapOf("code" to "x"), basicAuth = "id" to "secret") }
+        }
+    }
+
+    @Test
+    fun `getJson sends once, also when the answer invites another try`() {
+        for (status in listOf(503, 408)) {
+            assertSentOnce(status) { client, url -> client.getJson(url) }
+        }
+    }
+
+    @Test
+    fun `postJson sends once, also when the answer invites another try`() {
+        for (status in listOf(503, 408)) {
+            assertSentOnce(status) { client, url -> client.postJson(url, "{}", "key-123") }
+        }
+    }
+
     // ---- postJson and Toadie's client -------------------------------------------------------
 
     @Test
@@ -437,24 +483,6 @@ class OperatorHttpTest {
         } finally {
             origin.stop(0)
             elsewhere.stop(0)
-        }
-    }
-
-    @Test
-    fun `postJson sends once, also when the answer invites another try`() {
-        val hits = AtomicInteger()
-        TlsFixture { server ->
-            server.createContext("/busy") { exchange ->
-                hits.incrementAndGet()
-                exchange.requestBody.readBytes()
-                exchange.responseHeaders.add("Retry-After", "0")
-                exchange.sendResponseHeaders(503, -1)
-                exchange.close()
-            }
-        }.use { fixture ->
-            val response = runBlocking { fixture.client().postJson("${fixture.base}/busy", "{}", "key-123") }
-            assertEquals(503, response.status)
-            assertEquals(1, hits.get())
         }
     }
 
