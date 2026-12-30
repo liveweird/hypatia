@@ -7,9 +7,9 @@ import type { Suggestion } from "../api/suggestions";
 import i18n from "../i18n";
 import { ownerRef } from "../test/assetFixtures";
 import { renderWithProviders } from "../test/render";
-import { referenceSuggestion, suggestedReference } from "../test/suggestionFixtures";
+import { referenceSuggestion, suggestedReference, suggestion } from "../test/suggestionFixtures";
 
-// The line of a suggested reference to Toadie. The other kinds are read through the page's and the card's tests.
+// The line of a suggested reference to Toadie, and of a link to remove. The other kinds are read through the page's and the card's tests.
 
 afterEach(async () => {
   await i18n.changeLanguage("en");
@@ -200,5 +200,33 @@ describe("a suggested reference to Toadie", () => {
         screen.getByText(/^Jeśli to zatwierdzisz, odniesienia tego zasobu wskażą w Toadie więcej niż jeden zespół, więc właściciel Payments/),
       ).toBeInTheDocument();
     });
+  });
+});
+
+describe("a link to remove", () => {
+  const removal = (overrides: Partial<Suggestion> = {}) =>
+    suggestion({ kind: "LINK", action: "REMOVE", linkKind: "DERIVED_FROM", linkId: 5, text: null, current: current("Entered by a person"), ...overrides });
+
+  test("says the note that would go with it, as the link's and not as the agent's", () => {
+    renderWithProviders(<SuggestionChange suggestion={removal()} />);
+    expect(screen.getByText("Note on the link:").parentElement).toHaveTextContent("Entered by a person");
+    expect(screen.queryByText("Note:")).not.toBeInTheDocument();
+  });
+
+  test("has its note cut and opened by the caller, so that a cut one counts as unread", async () => {
+    const onOpenChange = vi.fn();
+    renderWithProviders(<SuggestionChange suggestion={removal({ current: current(LONG) })} disclosure={{ open: false, onOpenChange }} />);
+    expect(screen.queryByText(LONG)).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Show all/ }));
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+  });
+
+  test.each([
+    ["without a note", removal({ current: current(null) })],
+    ["already gone", removal({ condition: "ALREADY_SO", current: current(null) })],
+    ["decided", removal({ status: "REJECTED", condition: null })],
+  ])("says nothing of a note when it is %s", (_, row) => {
+    renderWithProviders(<SuggestionChange suggestion={row} />);
+    expect(screen.queryByText("Note on the link:")).not.toBeInTheDocument();
   });
 });

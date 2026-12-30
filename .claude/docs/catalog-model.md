@@ -597,7 +597,7 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
     transformation as they are now (`current`), for a removal too: they are what it would delete.
   - **Forcing a correction or a removal** says what was seen. An edit of a link moves no revision, so the source's revision does
     not show that somebody wrote on the link since the page was read; a person must not replace or delete words they never saw
-    (`LINK_REMOVED` carries no note, so a note deleted unseen could be in no history). A forced approval therefore carries
+    (the history keeps the note, but nobody would look for one they never knew of). A forced approval therefore carries
     `linkSeen` (`{text, transformation}`, the two of `current`; `400` without it, without `force` or on anything else), compared
     exactly under the link's row lock: a difference is `409` `revision-changed` and changes nothing. A removal whose link is gone
     already is `ALREADY_SO` (its id is never used again): nothing can be deleted unseen, so it is approved with nothing written
@@ -967,7 +967,7 @@ other silently. Bulk edits and agents add and remove instead of replacing, so th
 
 `asset_events` gets one row per asset and change, in the transaction of the change: who, when, whether an agent, and the fields with
 their old and new values. Long text is recorded as changed, without its content; the one exception is the note of a changed
-link, kept in full (`persistence.md` "Event tables"). An asset's first import is not an event, and an import
+or removed link, kept in full (`persistence.md` "Event tables"). An asset's first import is not an event, and an import
 that changes nothing writes none. What happened to a whole table or schema (removed, restored, moved) is one event on it, not one on each
 thing in it. A foreign key or a view's source that comes or goes is a change of the table that declares it. Deleting a database leaves
 a line at the other end of the links people and agents had drawn to it.

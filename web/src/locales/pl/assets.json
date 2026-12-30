@@ -492,6 +492,7 @@
     "suggestionEdited": "Osoba zatwierdzająca zmieniła propozycję przed zatwierdzeniem.",
     "noteBefore": "Przed zmianą:",
     "noteAfter": "Po zmianie:",
+    "noteRemoved": "Jego notatka:",
     "deletedUser": "{{name}} (konto usunięte)",
     "field": {
       "comment": "Komentarz w bazie danych",

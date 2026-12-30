@@ -5,11 +5,11 @@ type Row = Pick<Suggestion, "id" | "text"> & Partial<Pick<Suggestion, "kind" | "
 
 /**
  * A row and the texts it is read by: a suggestion the agent corrected is another text, and was not read in the form it has now. Of
- * a correction of a link the note it replaces is one of them, as is the note a removal of a reference to Toadie deletes, so a note
- * somebody wrote there since is unread again.
+ * a correction of a link the note it replaces is one of them, as is the note a removal of a link or of a reference to Toadie deletes, so
+ * a note somebody wrote there since is unread again.
  */
 const keyOf = (row: Row) => {
-  const loses = row.action === "CHANGE" || (row.kind === "REFERENCE" && row.action === "REMOVE");
+  const loses = row.action === "CHANGE" || (row.action === "REMOVE" && (row.kind === "LINK" || row.kind === "REFERENCE"));
   return `${row.id}\u0000${row.text ?? ""}\u0000${loses ? (row.current?.text ?? "") : ""}`;
 };
 

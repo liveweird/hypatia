@@ -94,7 +94,8 @@
   },
   "link": {
     "gone": "(nie ma już w katalogu)",
-    "note": "Notatka:"
+    "note": "Notatka:",
+    "noteNow": "Notatka przy powiązaniu:"
   },
   "correction": {
     "transformation": "Co dzieje się z danymi: {{from}} → {{to}}",

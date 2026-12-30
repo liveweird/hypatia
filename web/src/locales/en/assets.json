@@ -464,6 +464,7 @@
     "suggestionEdited": "The approver changed the suggestion before approving it.",
     "noteBefore": "Before:",
     "noteAfter": "After:",
+    "noteRemoved": "Its note:",
     "deletedUser": "{{name}} (account removed)",
     "field": {
       "comment": "Comment in the database",

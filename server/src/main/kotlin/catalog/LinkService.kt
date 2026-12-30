@@ -241,6 +241,7 @@ internal fun linkEventParams(kind: LinkKind, direction: String, other: AssetRef,
 }
 
 private class LostLink(
+    val id: UInt,
     val kind: LinkKind,
     val keptId: UInt,
     val lostId: UInt,
@@ -250,7 +251,7 @@ private class LostLink(
 
 /**
  * Removes every link of a database that leaves the catalog, in the caller's transaction. Assets of other databases stay, so
- * what people and agents entered about them has to be seen to go: it gets a line in their history.
+ * what people and agents entered about them has to be seen to go: it gets a line in their history, with the link's note.
  */
 internal suspend fun removeLinksOfDatabase(databaseId: UInt, actingUserId: UInt) {
     lockCrossDatabaseLinks()
@@ -264,6 +265,7 @@ internal suspend fun removeLinksOfDatabase(databaseId: UInt, actingUserId: UInt)
         val ends = listOf(row.id("source_id"), row.id("target_id"))
         val keptIsSource = row.bool("kept_is_source")
         LostLink(
+            id = row.id("id"),
             kind = LinkKind.valueOf(row.text("kind")),
             keptId = if (keptIsSource) ends.first() else ends.last(),
             lostId = if (keptIsSource) ends.last() else ends.first(),
@@ -274,17 +276,28 @@ internal suspend fun removeLinksOfDatabase(databaseId: UInt, actingUserId: UInt)
     // The end in the database that is removed is one of this one's, whether or not that database can be told any more.
     val refs = assetRefs(lost.mapTo(HashSet()) { it.lostId }, ofDamagedDatabases = true)
     val now = System.currentTimeMillis()
-    AssetEvents.insertRows(lost) {
-        val direction = if (it.keptIsSource) "OUT" else "IN"
-        this[AssetEvents.ownerId] = it.keptId
-        this[AssetEvents.userId] = actingUserId
-        this[AssetEvents.timestamp] = now
-        this[AssetEvents.eventType] = AssetEventType.LINK_REMOVED.name
-        this[AssetEvents.params] = encodeParams(linkEventParams(it.kind, direction, refs.getValue(it.lostId), it.transformation))
+    for (some in lost.chunked(NOTES_AT_A_TIME)) {
+        val notes = linkNotes(some.map { it.id })
+        AssetEvents.insertRows(some) {
+            val direction = if (it.keptIsSource) "OUT" else "IN"
+            val params = linkEventParams(it.kind, direction, refs.getValue(it.lostId), it.transformation) + removedNoteParams(notes[it.id])
+            this[AssetEvents.ownerId] = it.keptId
+            this[AssetEvents.userId] = actingUserId
+            this[AssetEvents.timestamp] = now
+            this[AssetEvents.eventType] = AssetEventType.LINK_REMOVED.name
+            this[AssetEvents.params] = encodeParams(params)
+        }
     }
     SqlText("DELETE FROM asset_links l USING assets a WHERE a.id IN (l.source_id, l.target_id) AND a.database_id = ").bind(databaseId)
         .execute()
 }
+
+/** A note has up to [MAX_NOTE_LENGTH] characters and a database any number of links: all of their notes at once could fill the heap. */
+internal const val NOTES_AT_A_TIME = 512
+
+private suspend fun linkNotes(ids: List<UInt>): Map<UInt, String> =
+    SqlText("SELECT id, note FROM asset_links WHERE note IS NOT NULL AND id = ").bindAnyId(ids)
+        .rows { it.id("id") to it.text("note") }.toMap()
 
 internal const val DUPLICATE_LINK = "This link already exists"
 

@@ -395,6 +395,8 @@ class SuggestionLinkTest {
                 val source = shop.id("orders.id")
                 val target = shop.id("customers.id")
                 val gone = shop.admin.addLink(LinkKind.REFERENCES, source, target)
+                val noted = shop.admin.putJson("/api/v1/links/${gone.id}", LinkUpdateRequest(note = "Entered by a person"))
+                assertEquals(HttpStatusCode.NoContent, noted.status)
                 val kept = shop.admin.addLink(LinkKind.REFERENCES, shop.id("orders.total"), shop.id("customers.name"))
                 settle()
                 key.suggest(SuggestedLinkRemoval(gone.id), SuggestedLinkRemoval(kept.id))
@@ -411,6 +413,7 @@ class SuggestionLinkTest {
                 )
                 assertEquals(gone.id, item.linkId)
                 assertEquals(SuggestionCondition.OK, item.condition)
+                assertEquals("Entered by a person", item.current.text, "the note the removal would delete")
                 val person = reviewer()
 
                 val answer = person.client.approved(listOf(removal))
@@ -421,6 +424,7 @@ class SuggestionLinkTest {
                     val event = shop.admin.lastEvent(end)
                     assertEquals(listOf(AssetEventType.LINK_REMOVED, person.id), listOf(event.type, event.userId))
                     assertEquals(listOf(direction, key.name), listOf(event.params["direction"], event.params["suggestedBy"]))
+                    assertEquals("Entered by a person", event.params["note"])
                 }
 
                 // A removal somebody made already is so, and writes nothing.

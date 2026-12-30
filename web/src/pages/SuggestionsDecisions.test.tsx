@@ -1215,4 +1215,15 @@ describe("the long notes of a suggested reference to Toadie", () => {
     await user.click(screen.getByRole("button", { name: /^Show all/ }));
     expect(screen.queryByText(warning)).not.toBeInTheDocument();
   });
+
+  test("so is the note of a link that a removal would delete", async () => {
+    const current = { text: LONG, origin: null, owner: null, transformation: null, toadieOwner: null };
+    stack({ items: [suggestion({ id: 4, kind: "LINK", action: "REMOVE", linkKind: "DERIVED_FROM", linkId: 9, text: null, current })] });
+    renderWithProviders(<Suggestions />, { route: "/suggestions" });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("checkbox", { name: /^Select: .*customers\.email$/ }));
+    expect(screen.getByText(warning)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Show all/ }));
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+  });
 });

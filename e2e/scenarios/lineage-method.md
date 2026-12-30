@@ -25,10 +25,13 @@
      new note, not the old one; the History says "Link changed", "What happens to the data: Copied as is → Aggregated", and the
      old note under "Before:" and the new one under "After:"; `list_links` gives the same `linkId`.
 7. The key suggests the link's removal with `remove_link`; the administrator rejects it with a reason.
-   - *Expected*: `mode: "suggested"`; the report says "1 suggestion rejected." and the row is gone.
+   - *Expected*: `mode: "suggested"`; the row shows the note that would go with the link, under "Note on the link:"; the report says
+     "1 suggestion rejected." and the row is gone.
 8. The administrator opens the column and the key reads its rejected suggestions.
    - *Expected*: the link is still there under the same id with the new note; `list_suggestions` gives the removal as REJECTED with
      the reason.
+9. The administrator removes the link after all (over the API) and reloads the column's page.
+   - *Expected*: the History says "Link removed" and, under "Its note:", the note the link had.
 
 ## Not covered here (and why)
 

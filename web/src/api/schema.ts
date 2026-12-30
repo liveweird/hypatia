@@ -3078,7 +3078,8 @@ export interface components {
              *     `LINK_CHANGED` also has `changed`, naming which of `transformation` and `note` changed, and `<field>.from`/`.to` with
              *     what each said before and says now: `.from` is absent where there was none, `.to` where it was cleared. Both sides of a
              *     `note` are the whole text (at most 2000 characters each), never cut and never named only. An entry written before
-             *     these keys existed has no `changed`. `REFERENCE_*`: `kind` (a `ToadieReferenceKind`), `blueprint` and `identifier` of the
+             *     these keys existed has no `changed`. A `LINK_REMOVED` also has `note`, the whole note that went with the link, if it had
+             *     one; an entry written before that key existed says nothing of a note. `REFERENCE_*`: `kind` (a `ToadieReferenceKind`), `blueprint` and `identifier` of the
              *     entity of Toadie. `EXEMPTION_*` (on the result column): `classification` (its key), `other` and `otherId` (path
              *     and id of the source column); never the decision's note. `OWNER_KEPT`: `owner` (the key of the hand-set owner that was
              *     kept) and `toadieOwner` (the key of the one Toadie gave). A `METADATA_CHANGED` that took the hand-set owner away to

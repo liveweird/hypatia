@@ -103,6 +103,19 @@ describe("what a correction is compared with", () => {
   });
 });
 
+describe("a link to remove", () => {
+  const current = { text: "Old note", origin: null, owner: null, transformation: null, toadieOwner: null };
+  const row = suggestion({ kind: "LINK", action: "REMOVE", linkKind: "DERIVED_FROM", text: null, current });
+
+  test("is read by the note that would go with it, while it waits and the link is there", () => {
+    expect(decidingText(row)).toBe("Old note");
+    expect(decidingText({ ...row, condition: "CHANGED_SINCE" })).toBe("Old note");
+    expect(decidingText({ ...row, current: { ...current, text: null } })).toBeNull();
+    expect(decidingText({ ...row, condition: "ALREADY_SO", current: { ...current, text: null } })).toBeNull();
+    expect(decidingText({ ...row, status: "REJECTED", condition: null })).toBeNull();
+  });
+});
+
 describe("a suggested reference to Toadie", () => {
   const owner = ownerRef();
   const row = referenceSuggestion();

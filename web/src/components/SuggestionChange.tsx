@@ -6,7 +6,7 @@ import type { ClassificationRef } from "../api/assets";
 import type { Suggestion } from "../api/suggestions";
 import type { ToadieReferenceKind } from "../api/toadie";
 import { useOwnerEffectWords } from "../hooks/useOwnerEffectWords";
-import { changeLabelKey } from "../utils/suggestionRules";
+import { changeLabelKey, linkAsItIs } from "../utils/suggestionRules";
 import { RELATION_LABELS, relationOf } from "../utils/assetLinks";
 import { toadieKeys, toadieTitle } from "../utils/toadieEntity";
 import { TOADIE_GROUP_LABELS } from "../utils/toadieKinds";
@@ -109,7 +109,7 @@ function OwnerChange({ suggestion }: { suggestion: Suggestion }) {
 
 /**
  * A link to add, correct or remove: how it reads from the asset, where it leads, what the agent says happens to the data, and its
- * note (of a correction, what would differ: `LinkCorrection`). A link
+ * note (of a correction, what would differ: `LinkCorrection`; of a removal, the one on the link now, which goes with it). A link
  * is about its source and names its target; `viewpoint` is the asset whose page shows it, and when that is the target the link reads
  * from there ("Referenced by", and the source is where it leads).
  */
@@ -117,6 +117,7 @@ function LinkChange({ suggestion, disclosure, viewpoint }: { suggestion: Suggest
   const { t } = useTranslation();
   const { linkKind, transformation, text, action } = suggestion;
   const correcting = action === "CHANGE";
+  const noteLost = action === "REMOVE" ? linkAsItIs(suggestion)?.text : null;
   const incoming = viewpoint !== undefined && suggestion.asset.id !== viewpoint && suggestion.target?.id === viewpoint;
   const target = incoming ? suggestion.asset : suggestion.target;
   return (
@@ -146,6 +147,11 @@ function LinkChange({ suggestion, disclosure, viewpoint }: { suggestion: Suggest
       {!correcting && text && (
         <LabelledText label={t("suggestions.link.note")}>
           <RawText text={text} size="xs" miw={0} {...disclosure} />
+        </LabelledText>
+      )}
+      {noteLost && (
+        <LabelledText label={t("suggestions.link.noteNow")}>
+          <RawText text={noteLost} size="xs" miw={0} {...disclosure} />
         </LabelledText>
       )}
     </Stack>

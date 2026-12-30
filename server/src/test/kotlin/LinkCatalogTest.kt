@@ -14,11 +14,14 @@ import ch.nokillswit.catalog.LinkResponse
 import ch.nokillswit.catalog.LinkTransformation
 import ch.nokillswit.catalog.LinkUpdateRequest
 import ch.nokillswit.catalog.MAX_NOTE_LENGTH
+import ch.nokillswit.catalog.NOTES_AT_A_TIME
 import ch.nokillswit.catalog.Reach
 import ch.nokillswit.catalog.noticeDamagedDatabases
 import ch.nokillswit.connectors.SchemaSnapshot
 import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.infra.db.DatabaseKey
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.PageResponse
 import ch.nokillswit.plugins.ProblemDetail
@@ -33,6 +36,7 @@ import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
@@ -293,13 +297,22 @@ class LinkCatalogTest {
         val source = admin.assetAt(db.id, "${db.name}.public.customers.email")
         val target = admin.assetAt(db.id, "${db.name}.public.customers.name")
 
+        // The whole note stays readable at both ends, however long it is: it goes with the link and could be read nowhere else.
+        val note = "Found by hand.\n" + "n".repeat(MAX_NOTE_LENGTH - 15)
         val link = user.addLink(LinkKind.DUPLICATES, source.id, target.id)
+        assertEquals(HttpStatusCode.NoContent, user.putJson("/api/v1/links/${link.id}", LinkUpdateRequest(note = note)).status)
         assertEquals(HttpStatusCode.NoContent, user.delete("/api/v1/links/${link.id}").status)
 
         assertEquals(HttpStatusCode.NotFound, admin.get("/api/v1/links/${link.id}").status)
         assertEquals(HttpStatusCode.NotFound, admin.delete("/api/v1/links/${link.id}").status)
         assertEquals(AssetEventType.LINK_REMOVED, admin.assetEvents(source.id).first().type)
         assertEquals(AssetEventType.LINK_REMOVED, admin.assetEvents(target.id).first().type)
+        for (end in listOf(source, target)) assertEquals(note, admin.assetEvents(end.id).first().params["note"])
+
+        // Where there was none, nothing is said of one.
+        val bare = admin.addLink(LinkKind.DUPLICATES, source.id, target.id)
+        assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/links/${bare.id}").status)
+        assertFalse("note" in admin.assetEvents(source.id).first().params)
         admin.addLink(LinkKind.DUPLICATES, source.id, target.id)
     }
 
@@ -336,6 +349,34 @@ class LinkCatalogTest {
     }
 
     @Test
+    fun `every link lost with a deleted database leaves its own note, also when they are read in several rounds`() = testApplication {
+        usePostgresTestcontainer()
+        val (admin, adminId) = catalogAdminAndId()
+        val kept = admin.shopDatabase()
+        val gone = admin.addDatabase()
+        val count = NOTES_AT_A_TIME + 1
+        val wide = TableSnapshot("wide", columns = (1..count).map { columnOf("c$it", "integer") })
+        admin.importSchemas(gone.id, SchemaSnapshot("public", tables = listOf(wide)))
+        val here = admin.assetAt(kept.id, "${kept.name}.public.customers.email")
+        suspendTransaction(sharedDatabaseForTests()) {
+            SqlText(
+                "INSERT INTO asset_links (kind, source_id, target_id, source_table_id, target_table_id, provenance, note, " +
+                    "created_by, created_at) SELECT 'DERIVED_FROM', v.id, h.id, v.table_id, h.table_id, 'USER', 'note of ' || h.id, ",
+            ).bind(adminId).sql(", 0 FROM assets v, assets h WHERE v.id = ").bind(here.id)
+                .sql(" AND h.kind = 'COLUMN' AND h.database_id = ").bind(gone.id).execute()
+        }
+
+        assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/databases/${gone.id}").status)
+
+        val told = suspendTransaction(sharedDatabaseForTests()) {
+            SqlText("SELECT count(*) AS n FROM asset_events WHERE event_type = 'LINK_REMOVED' AND asset_id = ").bind(here.id)
+                .sql(" AND CAST(params AS jsonb) ->> 'note' = 'note of ' || (CAST(params AS jsonb) ->> 'otherId')")
+                .rows { it.long("n") }.single()
+        }
+        assertEquals(count.toLong(), told)
+    }
+
+    @Test
     fun `a database that is deleted leaves a line in the history of what its links led to`() = testApplication {
         usePostgresTestcontainer()
         val admin = catalogAdmin()
@@ -343,7 +384,9 @@ class LinkCatalogTest {
         val gone = admin.shopDatabase()
         val here = admin.assetAt(kept.id, "${kept.name}.public.customers.email")
         val there = admin.assetAt(gone.id, "${gone.name}.public.customers.email")
-        admin.addLink(LinkKind.DERIVED_FROM, there.id, here.id)
+        val noted = admin.addLink(LinkKind.DERIVED_FROM, there.id, here.id)
+        val edited = admin.putJson("/api/v1/links/${noted.id}", LinkUpdateRequest(note = "Loaded at night"))
+        assertEquals(HttpStatusCode.NoContent, edited.status)
         val copy = admin.assetAt(kept.id, "${kept.name}.public.customers")
         admin.addLink(LinkKind.DERIVED_FROM, copy.id, admin.assetAt(gone.id, "${gone.name}.public.customers").id)
 
@@ -351,9 +394,12 @@ class LinkCatalogTest {
 
         val source = admin.assetEvents(here.id).first()
         assertEquals(AssetEventType.LINK_REMOVED, source.type)
-        val expected = mapOf("kind" to "DERIVED_FROM", "direction" to "IN", "other" to there.path, "otherId" to "${there.id}")
+        val expected = mapOf(
+            "kind" to "DERIVED_FROM", "direction" to "IN", "other" to there.path, "otherId" to "${there.id}", "note" to "Loaded at night",
+        )
         assertEquals(expected, source.params)
-        assertEquals("OUT", admin.assetEvents(copy.id).first().params["direction"])
+        val bare = admin.assetEvents(copy.id).first().params
+        assertEquals("OUT" to null, bare["direction"] to bare["note"])
         assertEquals(emptyList(), admin.linksOf(here.id).items)
         val inside = admin.assetAt(kept.id, "${kept.name}.public.orders")
         assertEquals(emptyList(), admin.assetEvents(inside.id), "nothing is written where nothing was lost")

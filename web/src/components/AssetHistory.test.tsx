@@ -178,6 +178,19 @@ describe("AssetHistory lines", () => {
     expect(after).toEqual(["After:no note", "After:Said now."]);
   });
 
+  test("a removed link says the note that went with it, whole, hidden characters marked, and nothing where there was none", async () => {
+    const params = { kind: "DERIVED_FROM", direction: "OUT" };
+    renderHistory([
+      event({ id: 1, type: "LINK_REMOVED", params: { ...params, note: "Loaded at night.\nBy hand\u200b." } }),
+      event({ id: 2, type: "LINK_REMOVED", params }),
+    ]);
+    const note = (await screen.findByText("Its note:")).parentElement!;
+    expect(note).toHaveTextContent("Loaded at night. By hand");
+    expect(within(note).getByRole("img", { name: /U\+200B/ })).toBeInTheDocument();
+    expect(note.textContent).not.toContain("\u200B");
+    expect(screen.queryByText(/no note|Before:|After:/)).not.toBeInTheDocument();
+  });
+
   test("an entry of a changed link from before the history said what changed reads as it did", async () => {
     renderHistory([event({ id: 1, type: "LINK_CHANGED", params: { kind: "DERIVED_FROM", direction: "OUT", transformation: "COPY" } })]);
     expect(await screen.findByText("Link changed (derives from)")).toBeInTheDocument();

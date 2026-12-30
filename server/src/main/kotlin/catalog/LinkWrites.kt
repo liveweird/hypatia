@@ -130,8 +130,9 @@ private suspend fun recordLink(
 )
 
 /**
- * Deletes a link people or agents entered and writes its history for both ends (with [eventParams] added, as [insertLink]); `404` when
- * there is none, `409` for a database's, and what [reach] does not allow as [editableLink] says.
+ * Deletes a link people or agents entered and writes its history for both ends (with [eventParams] added, as [insertLink], and the note
+ * that goes with the link, [removedNoteParams]); `404` when there is none, `409` for a database's, and what [reach] does not allow as
+ * [editableLink] says.
  */
 internal suspend fun removeEditableLink(
     events: EventLog,
@@ -142,8 +143,15 @@ internal suspend fun removeEditableLink(
 ) {
     val (link, source, target) = editableLink(id, reach)
     AssetLinks.deleteWhere { AssetLinks.id eq id }
-    recordLink(events, AssetEventType.LINK_REMOVED, link.kind, source, target, link.transformation, actingUserId, eventParams)
+    val params = eventParams + removedNoteParams(link.note)
+    recordLink(events, AssetEventType.LINK_REMOVED, link.kind, source, target, link.transformation, actingUserId, params)
 }
+
+/**
+ * What the history of a removed link keeps of its note: the whole of it, as [linkChanges] does of a replaced one and for the same
+ * reason; nothing where there was none.
+ */
+internal fun removedNoteParams(note: String?): Map<String, String> = if (note == null) emptyMap() else mapOf("note" to note)
 
 /**
  * Changes the note and the transformation of a link people or agents entered to what [change] says of the link as read under its

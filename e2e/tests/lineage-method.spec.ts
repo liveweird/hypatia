@@ -132,6 +132,9 @@ test("lineage an agent read from code is approved, corrected under the same link
     expect(removal.data).toMatchObject({ mode: "suggested", suggested: 1, pending: 1 });
     await page.goto("/suggestions");
     const removing = rowOf(table, "Remove a link", "orders.total", agent);
+    // The row shows the note that would go with the link.
+    await expect(removing).toContainText(said("Note on the link:", newMeaning));
+    await expect(removing).toContainText(newPlace);
     await removing.getByRole("button", { name: "Reject: Remove a link, orders.total", exact: true }).click();
     const dialog = await readyFormDialog(page, "Reject 1 suggestion");
     await dialog.getByRole("textbox", { name: "Reason (optional)" }).fill(reason);
@@ -152,6 +155,13 @@ test("lineage an agent read from code is approved, corrected under the same link
     await expect(links).toContainText(newMeaning);
     const refused = await mcpCall(request, writer.apiKey, "list_suggestions", { within: shop.name, status: "REJECTED" });
     expect(refused.data.items).toEqual([expect.objectContaining({ action: "REMOVE", status: "REJECTED", reason })]);
+
+    // Once a person removes it after all, the history still has the whole note.
+    const gone = await request.delete(`/api/v1/links/${linkId}`, { headers: bearer(shop.token) });
+    expect(gone.status(), "remove the link").toBe(204);
+    await page.reload();
+    await expect(history).toContainText("Link removed");
+    await expect(history).toContainText(said("Its note:", newMeaning));
   } finally {
     await withOwnApi(async (api, token) => {
       await revokeClient(api, token, writer.id);

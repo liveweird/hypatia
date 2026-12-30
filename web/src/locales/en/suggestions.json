@@ -94,7 +94,8 @@
   },
   "link": {
     "gone": "(no longer in the catalog)",
-    "note": "Note:"
+    "note": "Note:",
+    "noteNow": "Note on the link:"
   },
   "correction": {
     "transformation": "What happens to the data: from {{from}} to {{to}}",

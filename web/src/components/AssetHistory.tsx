@@ -157,6 +157,17 @@ function NoteChange({ params }: { params: Record<string, string> }) {
   );
 }
 
+/** The note that went with a removed link, whole and shown as [NoteChange] shows one; a link without a note says nothing of it. */
+function RemovedNote({ event }: { event: AssetEvent }) {
+  const { t } = useTranslation();
+  if (event.type !== "LINK_REMOVED" || !event.params.note) return null;
+  return (
+    <LabelledText label={t("assets.history.noteRemoved")}>
+      <LinkNoteValue note={event.params.note} size="sm" />
+    </LabelledText>
+  );
+}
+
 /**
  * Where an entry came from, when it came from suggestions: the keys whose suggestions it applied (the server's display text, which is
  * not a list to split: a key's name may hold a comma) and, when the person who approved it changed the value first, that. The param
@@ -205,6 +216,7 @@ export default function AssetHistory({ assetId }: { assetId: number }) {
         content: (
           <>
             <NoteChange params={event.params} />
+            <RemovedNote event={event} />
             <SuggestionOrigin event={event} />
             {event.params.other && event.params.otherId && (
               <Anchor component={RouterLink} to={`/assets/${event.params.otherId}`} size="sm" style={{ overflowWrap: "anywhere" }}>
