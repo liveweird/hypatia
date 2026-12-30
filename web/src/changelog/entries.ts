@@ -17,6 +17,28 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.33.2",
+    date: "2026-12-30",
+    en: `- **Up-to-date libraries.** Hypatia's pages and the interface for agents (MCP) use the current versions of the libraries they are built on.
+- **More rare characters in Hypatia's own font.** The new version of the Inter font covers more of them.
+
+**Good to know**
+- An agent that calls a tool Hypatia does not have now gets an error of the MCP protocol (\`-32602\`) instead of a tool result marked as an error.
+
+**Before you update**
+- Take a backup of the database first, as always. This update changes nothing in the database if you already have 0.33.0 or 0.33.1.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Aktualne biblioteki.** Strony Hypatii i interfejs dla agentów (MCP) korzystają z bieżących wersji bibliotek, na których są zbudowane.
+- **Więcej rzadkich znaków we własnym kroju pisma Hypatii.** Nowa wersja kroju Inter obejmuje ich więcej.
+
+**Warto wiedzieć**
+- Agent, który wywoła narzędzie, jakiego Hypatia nie ma, dostaje teraz błąd protokołu MCP (\`-32602\`), a nie wynik narzędzia oznaczony jako błąd.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Jeśli masz już wersję 0.33.0 lub 0.33.1, ta aktualizacja niczego w niej nie zmienia.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.33.1",
     date: "2026-12-30",
     en: `- **Signing in through your company account is more reliable.** Hypatia now sends the one-time sign-in code to the identity provider only once, also when the provider is busy. Before, a second attempt could make the sign-in fail.
