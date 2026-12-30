@@ -23,7 +23,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * POST /api/v1/password-reset. The test app uses the dev-default `log` mail transport, so
+ * POST /api/v1/password-reset. The test app sends its mail to the log ([configureApp]), so
  * delivered email is captured with LogCapture on the `ch.nokillswit.mail` logger (the
  * AuditTest pattern); the endpoint's work is asynchronous, so assertions await the audit
  * events that the worker emits as completion barriers.
@@ -223,12 +223,8 @@ class PasswordResetTest {
     @Test
     fun `a delivery failure is audited and leaves the old password working`() = testApplication {
         // Real SMTP transport pointed at a closed port: send() throws AFTER the 202.
-        configureApp(
-            "mail.transport" to "smtp",
-            "mail.smtp.host" to "localhost",
-            "mail.smtp.port" to "1",
-            "mail.smtp.startTls" to "false",
-        )
+        configureApp()
+        mailThrough(unreachableMailer())
         startApplication()
         val email = uniqueEmail("reset-sendfail")
         TestUsers.seed(email = email, password = "old-password-123")

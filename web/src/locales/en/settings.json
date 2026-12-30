@@ -23,7 +23,7 @@
       "TLS": "with TLS"
     },
     "unreadableTitle": "The stored mail settings cannot be read",
-    "unreadable": "What is stored for the mail server can no longer be read: the server's encryption key changed, or the settings were changed outside Hypatia. Nothing is sent until they are saved again, with the password where there is a sign-in.",
+    "unreadable": "What is stored for the mail server can no longer be read: the server's encryption key changed, or the settings were changed outside Hypatia. Nothing is sent until they are saved again. First check that the host, port, encryption and username are the ones you expect: the password you enter goes to that server.",
     "unusableTitle": "No mail goes out",
     "unusable": "A stored value cannot be used. Open the settings, check them and save them again.",
     "noPublicUrlTitle": "No public address",

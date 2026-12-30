@@ -281,3 +281,18 @@ export function createPgTlsShopSchema(schema: string): void {
 export function dropPgTlsSchema(schema: string): void {
   psql(SOURCE_DATABASE, `DROP SCHEMA IF EXISTS ${schema} CASCADE;`, {}, "postgres-tls");
 }
+
+/**
+ * Whether a container of the project publishes the port of [url] on this machine. The name of a project says nothing about what
+ * answers at an address: another installation may hold the default port while the project runs on others.
+ */
+export function projectAnswersAt(url: string): boolean {
+  const { port, protocol } = new URL(url);
+  const wanted = port || (protocol === "https:" ? "443" : "80");
+  const published = execFileSync(
+    "docker",
+    ["ps", "--filter", `label=com.docker.compose.project=${PROJECT}`, "--format", "{{.Ports}}"],
+    { encoding: "utf8", timeout: 30_000 },
+  );
+  return published.includes(`:${wanted}->`);
+}

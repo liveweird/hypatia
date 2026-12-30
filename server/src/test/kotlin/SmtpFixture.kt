@@ -1,5 +1,8 @@
 package ch.nokillswit
 
+import ch.nokillswit.infra.mail.MailEncryption
+import ch.nokillswit.infra.mail.Mailer
+import ch.nokillswit.infra.mail.SmtpMailer
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
@@ -11,6 +14,16 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
+
+/** A mailer whose server takes no connection (port 1 is closed): every send fails fast. */
+internal fun unreachableMailer(): Mailer = SmtpMailer(
+    host = "127.0.0.1",
+    port = 1,
+    user = "",
+    password = "",
+    from = "hypatia@localhost",
+    encryption = MailEncryption.NONE,
+)
 
 /** How the scripted server answers; every command that is not named here is answered as a happy server would. */
 class SmtpScript(

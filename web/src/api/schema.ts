@@ -1758,9 +1758,9 @@ export interface paths {
          *     **Email MFA (opt-in via the `MFA` feature flag):** when the account has MFA enabled,
          *     correct credentials answer `200` with an `MfaChallengeResponse` instead of tokens — a
          *     6-digit code is emailed to the account, and the client exchanges it together with the
-         *     `challengeId` at `POST /api/v1/login/mfa` for the ordinary `LoginResponse`. On a
-         *     deployment without outbound email (`MAIL_TRANSPORT=disabled`) an MFA-enabled login
-         *     fails closed with `503`. Pending MFA challenges have an atomic per-instance ceiling
+         *     `challengeId` at `POST /api/v1/login/mfa` for the ordinary `LoginResponse`. While
+         *     the deployment cannot send email (mail is off, unusable or cannot be read, see
+         *     `/api/v1/mail/settings`) an MFA-enabled login fails closed with `503`. Pending MFA challenges have an atomic per-instance ceiling
          *     of 10,000 live entries. At capacity, login returns `429` without issuing a challenge
          *     or queuing email; existing challenges remain usable and expiry/consumption frees space.
          */
@@ -1810,8 +1810,9 @@ export interface paths {
          *     (`SSO_ENABLED=false`, the default) answers `{"sso": null, ...}` instead of `404`. With SSO
          *     enabled, `sso.label` is the provider name for the "Sign in with ..." button
          *     (`SSO_LABEL`, default `Okta`). `mailEnabled` says whether the deployment sends mail at all, for what is offered only
-         *     where mail can go out. Never cached (`Cache-Control: no-store`); deliberately outside the SSO rate-limit bucket, since
-         *     the answer is a constant.
+         *     where mail can go out; it is a hint, at most 5 s old (a save of the mail settings counts at once on the instance that took
+         *     it). Never cached (`Cache-Control: no-store`); deliberately outside the SSO rate-limit bucket, since the answer costs
+         *     at most one read of the settings in 5 s.
          */
         get: operations["getLoginOptions"];
         put?: never;
@@ -1989,10 +1990,10 @@ export interface paths {
          *     unknown addresses, and rate-limited per client IP. A soft-deleted account is unknown
          *     here (no link is minted, no email sent; the `202` stays uniform), and so is a
          *     passwordless (SSO-only) account: no link is minted and no email is sent, with the same
-         *     uniform `202`. Answers `503` on
-         *     deployments without outbound email or a valid `MAIL_APP_URL` (HTTPS in production;
-         *     HTTP is allowed in development; no subpath, userinfo, query, or fragment). The URL
-         *     is configured, never derived from Host headers. Responses are no-store.
+         *     uniform `202`. Answers `503` while
+         *     the deployment cannot send email or the mail settings have no valid `publicUrl` (HTTPS
+         *     in production; HTTP is allowed in development; no subpath, userinfo, query, or
+         *     fragment). An administrator sets it; it is never derived from Host headers. Responses are no-store.
          *     Multiple requested links may coexist; completing one invalidates all of them.
          */
         post: operations["requestPasswordReset"];
@@ -2186,7 +2187,7 @@ export interface paths {
          *     themselves only: an administrator is refused like anybody else** (`403`), so that nobody can sign somebody else up for mail; a
          *     service account never has it. The mail comes at most once in 24 hours, only when a pending suggestion that was first made after
          *     the last mail has waited an hour, says how many wait in total and per database (the same numbers the list of suggestions
-         *     shows, never a suggested text) and links to the Suggestions page when the deployment has an address (`MAIL_APP_URL`). It is
+         *     shows, never a suggested text) and links to the Suggestions page when the mail settings have a `publicUrl`. It is
          *     written in the person's language. Switching it off and on again does not get around the 24 hours; switching it on makes
          *     everything that waits news again.
          *
@@ -4779,7 +4780,7 @@ export interface components {
             hasPassword: boolean;
         };
         LoginOptionsResponse: {
-            /** @description Whether this deployment sends mail at all (`MAIL_TRANSPORT` is not `disabled`). What is offered only where mail can go out (the switch for the mail about suggestions) asks it here. */
+            /** @description Whether this deployment sends mail at all (the mail settings, a hint at most 5 s old). What is offered only where mail can go out (the switch for the mail about suggestions) asks it here. */
             mailEnabled: boolean;
             /** @description The single sign-on option; null when SSO is disabled on this deployment. */
             sso: {

@@ -52,6 +52,7 @@ internal suspend fun ApplicationTestBuilder.ssoApp(
         "sso.issuer" to stub.issuer,
         "sso.clientId" to stub.clientId,
         "sso.clientSecret" to stub.clientSecret,
+        "sso.redirectUri" to "$TEST_PUBLIC_URL/api/v1/login/sso/callback",
         *overrides,
     )
     if (production) serverConfig { developmentMode = false }

@@ -529,6 +529,26 @@ class SuggestionMailTest {
     }
 
     @Test
+    fun `a switch-off in the middle of a round counts before the next claim`() = scenario { admin, shop, key ->
+        person { first ->
+            person { second ->
+                key.suggest(SuggestedDescription(admin.column(shop, "customers.email"), "The address"))
+                key.madeAt(base + MINUTE)
+                // Off as soon as one of the two has been written to.
+                val switchedOff = SuggestionMail(
+                    store,
+                    { if (post.to(first).size + post.to(second).size > 0) null else MailNow(post, null) },
+                ) { now }
+                run(base + 2 * HOUR, switchedOff)
+                assertEquals(1, post.to(first).size + post.to(second).size)
+                val other = if (post.to(first).isEmpty()) first else second
+                assertEquals(0, other.nextAt(), "not claimed")
+                assertEquals(base, other.toldUntil())
+            }
+        }
+    }
+
+    @Test
     fun `a subject says the total only, in the person's language with the forms of Polish`() {
         assertEquals("Hypatia: 1 suggestion waits for a decision", suggestionMailSubject(1, "en"))
         assertEquals("Hypatia: 2 suggestions wait for a decision", suggestionMailSubject(2, "en"))

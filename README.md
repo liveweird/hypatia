@@ -38,10 +38,43 @@ You need Docker.
 docker compose up --build
 ```
 
-Open <http://localhost:8092> and sign in as `admin@hypatia.local` with `changeme`. Mail the app sends lands in Mailpit at
-<http://localhost:8032>. Everything binds to 127.0.0.1 and runs in development mode on plain http, with the demo database and admin passwords and keys it generated for itself: this is not a production setup.
+Open <http://localhost:8092> and sign in as `admin@hypatia.local` with `changeme`. Everything binds to 127.0.0.1 and runs in development mode on plain http, with the demo database and admin passwords and keys it generated for itself: this is not a production setup.
 
-Then: **Databases → Add database**, enter a connection, test it, import. To try it on Hypatia's own database use host `postgres`, port
+### Mail
+
+Password reset, sign-in codes and notices go by mail, which an administrator sets in the app, never in the environment. Nothing is
+preset. On the compose stack, fill in the mail form once, under **Settings → Outgoing mail → Set up mail**:
+
+| Field | Value |
+|---|---|
+| How mail leaves | Mail server |
+| Host | `mailpit` |
+| Port | `1025` |
+| Encryption | None |
+| Username | empty |
+| From address | `hypatia@localhost` |
+| Public address | `http://localhost:8092` |
+
+The mail then lands in Mailpit at <http://localhost:8032>. Until then the compose app writes each mail, sign-in codes and reset
+links included, to its log (`docker compose logs app`); a production deployment sends none until the form is filled in.
+
+**Locked out because no mail arrives.** Whoever signs in with a mailed code cannot sign in while mail is off or its settings are wrong. With access to the
+database, switch the code off for one administrator, sign in with the password and repair the settings:
+
+```sh
+docker compose exec postgres psql -U hypatia -d hypatia -c \
+  "INSERT INTO user_disabled_features (user_id, feature)
+   SELECT id, 'MFA' FROM users WHERE email = 'admin@hypatia.local' AND NOT marked_as_deleted
+   ON CONFLICT DO NOTHING"
+```
+
+`INSERT 0 1` says that it was done, `INSERT 0 0` that no such account was found or that its code was off already. Switch **Email
+MFA** on again for the account afterwards, under **Users**. On Kubernetes the same statement goes through
+`kubectl -n hypatia exec deploy/postgres -- psql -U <user> -d hypatia -c "…"`.
+
+### The first database
+
+**Databases → Add database**, enter a connection, test it, import. To try it on Hypatia's own database use host `postgres`, port
 5432, database, user and password `hypatia`.
 
 ### What the database account needs
@@ -116,9 +149,10 @@ foreign keys only: comments and lineage (`derivedFrom`) are left out and counted
 
 Every setting is an environment variable with its default and reason in
 [application.yaml](server/src/main/resources/application.yaml). A production deployment (`KTOR_DEVELOPMENT=false`) must set `POSTGRES_PASSWORD`,
-`JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `ADMIN_INITIAL_PASSWORD` and a mail transport, and refuses to start on a blank or demo value. Keep
+`JWT_SECRET`, `DATA_ENCRYPTION_KEY` and `ADMIN_INITIAL_PASSWORD`, and refuses to start on a blank or demo value. Mail is set in the
+app ("Mail" above). Keep
 `DATA_ENCRYPTION_KEY` with your backups: it encrypts the passwords of the catalogued databases, each sealed with the settings of its
-connection, and the key of Toadie, sealed with its server address (on a local stack see "Keys" below). On a PostgreSQL of your own set a `temp_file_limit`, so that a heavy query cannot fill
+connection, the key of Toadie, sealed with its server address, and the password of the mail server (on a local stack see "Keys" below). On a PostgreSQL of your own set a `temp_file_limit`, so that a heavy query cannot fill
 its disk ([persistence.md](.claude/docs/persistence.md) "Temporary files"). Kubernetes manifests are in `k8s/`, single
 sign-on over OpenID Connect is described in [security.md](.claude/docs/security.md).
 
@@ -217,6 +251,25 @@ else echo "no old key found in the history: nothing started" >&2; fi; unset old
 
 (For a `./gradlew :server:run` that used the default key, the old key is in the history of `application.yaml` in git, before this change.)
 Everybody is signed out once, because the signing secret is new.
+
+### Upgrading to 0.34.0
+
+- **Mail is set in the app.** `MAIL_TRANSPORT`, `MAIL_FROM`, `MAIL_APP_URL` and the `SMTP_…` variables are no longer read, and nothing
+  is copied from them. Until an administrator fills in **Settings → Outgoing mail** ("Mail" above), a production deployment sends no
+  mail: password reset is unavailable, and **whoever signs in with a mailed code cannot sign in**.
+- **Before upgrading a production deployment**, make sure that one administrator can sign in without a mailed code (switch **Email
+  MFA** off for the account under **Users**, or use single sign-on). Afterwards fill in the form, send the test mail, and switch it on
+  again. If it is too late for that, use the statement under "Mail" above.
+- **Single sign-on needs `SSO_REDIRECT_URI`** (`https://<host>/api/v1/login/sso/callback`). It used to be derived from `MAIL_APP_URL`;
+  without it an installation with `SSO_ENABLED=true` does not start.
+- **Delete the old values.** Nothing uses them any more, the password above all. On Kubernetes, where they are there (a key that is not
+  there makes the command fail and change nothing, so leave it out):
+
+  ```sh
+  kubectl -n hypatia patch secret hypatia-secrets --type json \
+    -p '[{"op":"remove","path":"/data/SMTP_USER"},{"op":"remove","path":"/data/SMTP_PASSWORD"}]'
+  kubectl -n hypatia patch configmap hypatia-config --type json -p '[{"op":"remove","path":"/data/MAIL_APP_URL"}]'
+  ```
 
 ### Upgrading to 0.28.1
 

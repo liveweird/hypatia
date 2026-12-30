@@ -17,7 +17,7 @@
 # published port, used for /authorize only); the app reaches it in-network at http://stub-idp:...
 # (discovery, /token, /jwks). The stub's issuer must equal the app's SSO_ISSUER byte for byte.
 #
-# SSO_REDIRECT_URI defaults to the compose app's own origin; a verification stack on other ports
+# The app does not start with SSO on and no SSO_REDIRECT_URI. It defaults here to the compose app's own origin; a verification stack on other ports
 # (the `-p hypatia-sandbox` override) sets it, e.g. SSO_REDIRECT_URI=http://localhost:18092/api/v1/login/sso/callback.
 #
 # Sign-out: Hypatia ends the provider session too (RP-initiated logout), landing back on the post-logout

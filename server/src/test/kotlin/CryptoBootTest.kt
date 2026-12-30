@@ -56,7 +56,7 @@ class CryptoBootTest {
         try {
             testApplication {
                 configureApp(
-                    "jwt.secret" to strongJwtSecret(), "mail.transport" to "disabled",
+                    "jwt.secret" to strongJwtSecret(),
                     "security.localKeys.dir" to directory.toString(),
                 )
                 serverConfig { developmentMode = false }
@@ -73,7 +73,7 @@ class CryptoBootTest {
         val published = strongEncryptionKey()
         withPublished(published) {
             for (key in listOf(published, published.uppercase())) testApplication {
-                configureApp("jwt.secret" to strongJwtSecret(), "mail.transport" to "disabled", "security.encryption.key" to key)
+                configureApp("jwt.secret" to strongJwtSecret(), "security.encryption.key" to key)
                 serverConfig { developmentMode = false }
                 assertStartupFails("Data encryption key") { startApplication() }
             }
@@ -84,7 +84,7 @@ class CryptoBootTest {
     fun `production mode refuses a database password anybody can read in the repository`() {
         for (password in listOf("", "hypatia", "CHANGE-ME")) testApplication {
             configureApp(
-                "jwt.secret" to strongJwtSecret(), "mail.transport" to "disabled", "security.encryption.key" to strongEncryptionKey(),
+                "jwt.secret" to strongJwtSecret(), "security.encryption.key" to strongEncryptionKey(),
                 "postgres.password" to password,
             )
             serverConfig { developmentMode = false }
@@ -94,7 +94,7 @@ class CryptoBootTest {
 
     @Test
     fun `production mode refuses a blank key`() = testApplication {
-        configureApp("jwt.secret" to strongJwtSecret(), "mail.transport" to "disabled", "security.encryption.key" to "")
+        configureApp("jwt.secret" to strongJwtSecret(), "security.encryption.key" to "")
         serverConfig { developmentMode = false }
         assertStartupFails("Data encryption key") { startApplication() }
     }
@@ -134,7 +134,7 @@ class CryptoBootTest {
         withPublished(published) {
             for (previous in listOf(published, published.uppercase())) testApplication {
                 configureApp(
-                    "jwt.secret" to strongJwtSecret(), "mail.transport" to "disabled", "security.encryption.key" to strongEncryptionKey(),
+                    "jwt.secret" to strongJwtSecret(), "security.encryption.key" to strongEncryptionKey(),
                     "security.encryption.previousKey" to previous,
                 )
                 serverConfig { developmentMode = false }

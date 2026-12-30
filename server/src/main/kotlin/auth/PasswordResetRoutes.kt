@@ -3,6 +3,7 @@ package ch.nokillswit.auth
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.authz.UnauthorizedException
+import ch.nokillswit.infra.catchingFailures
 import ch.nokillswit.infra.mail.mail
 import ch.nokillswit.plugins.normalizedPath
 import ch.nokillswit.plugins.respondProblem
@@ -72,7 +73,12 @@ fun Application.configurePasswordResetRoutes() {
                     throw BadRequestException("email must be at most $MAX_EMAIL_LENGTH characters")
                 }
                 validateEmail(email)
-                val mailNow = call.application.mail().now()
+                // Settings that cannot be read are mail that cannot be sent, as for a sign-in code: the same refusal for every address.
+                val mailNow = catchingFailures({ call.application.mail().now() }) { failure ->
+                    val kind = failure.javaClass.simpleName
+                    call.application.log.error("The mail settings could not be read for a password reset ({})", kind)
+                    null
+                }
                 val appUrl = resetAppUrl(mailNow?.publicUrl, call.application.developmentMode)
                 if (mailNow == null || appUrl == null) {
                     call.respondProblem(HttpStatusCode.ServiceUnavailable, "Password reset email is not configured")

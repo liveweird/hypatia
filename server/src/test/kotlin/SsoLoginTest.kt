@@ -670,8 +670,6 @@ class SsoLoginTest {
                         "bootstrap.adminInitialPassword" to "rotated-${UUID.randomUUID()}",
                         "jwt.secret" to "strong-${UUID.randomUUID()}",
                         "security.encryption.key" to strongEncryptionKey(),
-                        "mail.transport" to "disabled",
-                        "mail.appUrl" to "https://hypatia.example.com",
                         production = true,
                     )
                     val browser = browser()

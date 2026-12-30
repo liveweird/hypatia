@@ -2,6 +2,7 @@ package ch.nokillswit.auth
 
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.TooManyRequestsException
+import ch.nokillswit.infra.catchingFailures
 import ch.nokillswit.infra.mail.LocalizedText
 import ch.nokillswit.infra.mail.mail
 import ch.nokillswit.infra.mail.respondMailUnavailable
@@ -60,11 +61,15 @@ internal suspend fun issueMfaChallenge(
     userId: UInt,
     user: User,
 ) {
-    val mailer = call.application.mail().now()?.mailer
+    // Settings that cannot be read are mail that cannot be sent: the same refusal, never a 500 and never a factor that is skipped.
+    val mailer = catchingFailures({ call.application.mail().now()?.mailer }) { failure ->
+        call.application.log.error("The mail settings could not be read for a sign-in code ({})", failure.javaClass.simpleName)
+        null
+    }
     if (mailer == null) {
         // Fail closed (the password-reset 503 precedent): silently skipping the
         // second factor would downgrade security on a config change. The
-        // features PUT still works, so an admin can always flip the flag back.
+        // features PUT still works for an administrator who is signed in; where none can sign in, the way back is in the README ("Mail").
         audit("login.mfa_unavailable", "email" to user.email, "userId" to userId.toLong())
         call.respondMailUnavailable("multi-factor login")
         return

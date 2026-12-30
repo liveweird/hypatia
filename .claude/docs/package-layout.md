@@ -13,6 +13,8 @@ authz/             CallerPrincipal, requireAdmin / requireSelfOrAdmin / requireS
                    the error handler maps to 401/403/404/409/429
 auth/              login, refresh, logout, MFA by email, password reset, login/reset throttles, token blocklist
 auth/sso/          optional OIDC sign-in (SSO_ENABLED); its own bounded HTTP client lives in infra/fetch
+mail/              the mail settings an administrator sets (`MailSettings` and the seal, `MailSettingsModels`, `MailSettingsService`,
+                   `MailSettingsGate`: the gate over the row, `MailCheck`: the test mail, `MailStart`: what a start does, `MailRoutes`)
 toadie/            reading the sister app Toadie: the connection an administrator sets (`ToadieConnection` and its seal,
                    `ToadieConnectionService`, `ToadieConnectionModels`, `ToadieConnectionCheck`: the test, `ToadieStart`: what a start
                    does for it) and the reader:
@@ -64,14 +66,15 @@ infra/db/          Flyway bootstrap, the R2DBC pool and composition root (Databa
                    SqlText.kt (query builders and folding helpers), InListQuantization, MultiRowInsert, JsonParams,
                    EventLog + EventChanges (history tables), Locking (lockingTransaction)
 infra/crypto/      FieldCipher (AES-256-GCM for stored secrets), the key check at boot and the local keys development mode generates
-infra/mail/        Mailer (smtp / log / disabled transport), localized text (`LocalizedText`, `CountedText` with the forms of Polish) and `withoutControls`
+infra/mail/        MailGate (asked at every use), Mailer (SMTP, and the log in development), the sign-in page's hint of mail, localized text
+                   (`LocalizedText`, `CountedText` with the forms of Polish) and `withoutControls`
 infra/paging/      PageRequest, parsePaging, PageResponse, strict query-parameter readers
 infra/validation/  sanitizeSingleLine and friends, InvalidPayloadException, JsonShapeScan
 infra/concurrency/ BoundedExecution (awaitBounded), BoundedTtlStore (instance-local TTL maps)
 infra/fetch/       OperatorHttp (endpoints the operator names only: the SSO issuer and Toadie), CappedBody, DirectSocketFactory
 ```
 
-Module order in `application.yaml` is load-bearing: base plugins, then infrastructure (mail, crypto, Flyway, database, bootstrap), then health, then the feature route modules, then `RoutingKt.configureRouting` last (the SPA catch-all). A new cross-cutting concern is a `configureXxx()` extension under `plugins/` registered there, never called from `main.kt`. There is no DI framework: `infra/db/Database.kt` builds every service and publishes it under an `AttributeKey`; a route module reads it back from `attributes`.
+Module order in `application.yaml` is load-bearing: base plugins, then infrastructure (crypto, Flyway, database, bootstrap), then health, then the feature route modules, then `RoutingKt.configureRouting` last (the SPA catch-all). A new cross-cutting concern is a `configureXxx()` extension under `plugins/` registered there, never called from `main.kt`. There is no DI framework: `infra/db/Database.kt` builds every service and publishes it under an `AttributeKey`; a route module reads it back from `attributes`.
 
 ### Feature template
 

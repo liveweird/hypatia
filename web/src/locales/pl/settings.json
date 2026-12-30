@@ -23,7 +23,7 @@
       "TLS": "z szyfrowaniem TLS"
     },
     "unreadableTitle": "Nie można odczytać zapisanych ustawień poczty",
-    "unreadable": "Tego, co zapisano dla serwera pocztowego, nie da się już odczytać: zmienił się klucz szyfrujący serwera albo ktoś zmienił ustawienia poza Hypatią. Nic nie zostanie wysłane, dopóki ustawienia nie zostaną zapisane ponownie (z hasłem, jeśli serwer wymaga logowania).",
+    "unreadable": "Tego, co zapisano dla serwera pocztowego, nie da się już odczytać: zmienił się klucz szyfrujący serwera albo ktoś zmienił ustawienia poza Hypatią. Nic nie zostanie wysłane, dopóki ustawienia nie zostaną zapisane ponownie. Najpierw sprawdź, czy host, port, szyfrowanie i nazwa użytkownika są takie, jak powinny: wpisane hasło trafi na ten serwer.",
     "unusableTitle": "E-maile nie wychodzą",
     "unusable": "Jednej z zapisanych wartości nie można użyć. Otwórz ustawienia, sprawdź je i zapisz ponownie.",
     "noPublicUrlTitle": "Brak adresu publicznego",

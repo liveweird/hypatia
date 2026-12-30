@@ -1,6 +1,5 @@
 package ch.nokillswit.auth.sso
 
-import ch.nokillswit.auth.resetAppUrl
 import io.ktor.server.config.ApplicationConfig
 import java.net.URI
 import java.net.URISyntaxException
@@ -70,10 +69,10 @@ class SsoConfig internal constructor(
     companion object {
         /**
          * Reads `sso.*`; null when the flag is off. Every violation throws [SsoConfigException] naming the
-         * property, never its value (the client secret above all). [mailAppUrl] is `mail.appUrl`, the
-         * fallback origin for the redirect URI.
+         * property, never its value (the client secret above all). The redirect URI is always configured: it is
+         * never derived from a setting of the database, and never from the Host header.
          */
-        fun fromConfig(config: ApplicationConfig, development: Boolean, mailAppUrl: String?): SsoConfig? {
+        fun fromConfig(config: ApplicationConfig, development: Boolean): SsoConfig? {
             fun read(key: String): String = config.propertyOrNull("sso.$key")?.getString().orEmpty()
             if (!read("enabled").trim().toBoolean()) return null
 
@@ -92,7 +91,7 @@ class SsoConfig internal constructor(
             requireUrl("sso.issuer", issuer, development)
             if (issuer.length > MAX_ISSUER_LENGTH) throw SsoConfigException("sso.issuer must be at most $MAX_ISSUER_LENGTH characters")
 
-            val redirectUri = redirectUriOf(read("redirectUri").trim(), mailAppUrl, development)
+            val redirectUri = redirectUriOf(read("redirectUri").trim(), development)
             val postLogoutRedirectUri = read("postLogoutRedirectUri").trim().ifEmpty { null }
                 ?.also { requireUrl("sso.postLogoutRedirectUri", it, development) }
                 ?: (originOf(redirectUri) + POST_LOGOUT_PATH)
@@ -113,22 +112,17 @@ class SsoConfig internal constructor(
             )
         }
 
-        private fun redirectUriOf(configured: String, mailAppUrl: String?, development: Boolean): String {
-            if (configured.isNotEmpty()) {
-                requireUrl("sso.redirectUri", configured, development)
-                // EQUAL, not a suffix: the attempt cookie is `Path=/` and the callback's Location is root-relative, so a
-                // sub-path deployment cannot work (the same no-sub-path rule as `resetAppUrl`).
-                if (URI(configured).rawPath.orEmpty() != SSO_CALLBACK_PATH) {
-                    throw SsoConfigException("sso.redirectUri must have exactly the path $SSO_CALLBACK_PATH")
-                }
-                return configured
+        private fun redirectUriOf(configured: String, development: Boolean): String {
+            if (configured.isEmpty()) {
+                throw SsoConfigException("sso.redirectUri is required when SSO is enabled (SSO_REDIRECT_URI)")
             }
-            // The same origin rule as the reset/MFA email links (https; http in development): never the Host header.
-            val origin = resetAppUrl(mailAppUrl, development)
-                ?: throw SsoConfigException(
-                    "sso.redirectUri (SSO_REDIRECT_URI) is required when SSO is enabled and MAIL_APP_URL is not a usable origin",
-                )
-            return origin + SSO_CALLBACK_PATH
+            requireUrl("sso.redirectUri", configured, development)
+            // EQUAL, not a suffix: the attempt cookie is `Path=/` and the callback's Location is root-relative, so a
+            // sub-path deployment cannot work (the same no-sub-path rule as `resetAppUrl`).
+            if (URI(configured).rawPath.orEmpty() != SSO_CALLBACK_PATH) {
+                throw SsoConfigException("sso.redirectUri must have exactly the path $SSO_CALLBACK_PATH")
+            }
+            return configured
         }
 
         /** `scheme://authority` of an already validated URL (it has a host and no userinfo). */

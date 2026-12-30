@@ -163,33 +163,7 @@ spec:
                   name: hypatia-secrets
                   key: SSO_CLIENT_SECRET
                   optional: true
-            # Outbound email (password reset, email MFA, notices of scheduled imports). Ships disabled — set "smtp" plus real
-            # SMTP_HOST/MAIL_FROM to enable (production refuses the `log` transport). SMTP
-            # credentials come from the Secret, the public URL from the ConfigMap below.
-            - name: MAIL_TRANSPORT
-              value: "disabled"
-            - name: SMTP_HOST
-              value: ""
-            - name: SMTP_PORT
-              value: "587"
-            - name: SMTP_STARTTLS
-              value: "true"
-            - name: MAIL_FROM
-              value: "hypatia@localhost"
-            # The public URL the emails link to — keep in step with the Ingress host
-            # (k8s/templates/app-ingress.yaml) and the certificate SAN. Sourced from the
-            # out-of-band `hypatia-config` ConfigMap (key MAIL_APP_URL) so no per-deployment
-            # hostname is baked into this file — `kubectl apply -f k8s/` is then safe to run
-            # repeatedly without reverting a substituted host. optional: true → a missing key
-            # leaves it blank, which the server tolerates with a startup WARN (link-less emails),
-            # never a crash. Create it beside hypatia-secrets, e.g.:
-            #   kubectl -n hypatia create configmap hypatia-config --from-literal=MAIL_APP_URL=https://$HOST
-            - name: MAIL_APP_URL
-              valueFrom:
-                configMapKeyRef:
-                  name: hypatia-config
-                  key: MAIL_APP_URL
-                  optional: true
+            # Outbound email has no setting here: an administrator sets it in the app. Until then production mode sends none.
             # OpenTelemetry passthrough. The literals equal the code's
             # own defaults (core/.../OpenTelemetry.kt), so they change nothing until edited. To ship
             # to a collector, also set OTEL_EXPORTER_OTLP_ENDPOINT (and OTEL_EXPORTER_OTLP_PROTOCOL
@@ -201,18 +175,6 @@ spec:
               value: "none"
             - name: OTEL_LOGS_EXPORTER
               value: "console"
-            - name: SMTP_USER
-              valueFrom:
-                secretKeyRef:
-                  name: hypatia-secrets
-                  key: SMTP_USER
-                  optional: true
-            - name: SMTP_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: hypatia-secrets
-                  key: SMTP_PASSWORD
-                  optional: true
           # Built locally with `docker build -t hypatia-app:latest .`; OrbStack's
           # Kubernetes shares the Docker image store, so IfNotPresent uses it
           # directly (`:latest` would otherwise default to Always → registry pull).

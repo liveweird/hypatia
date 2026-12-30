@@ -69,10 +69,11 @@ spec:
 # namespace the implementation names. The Ingress and this policy move together.
 #
 # No egress policy selects the app: the schema sync opens connections to the database servers an
-# ADMIN names, on any host and port, and the app also reaches PostgreSQL, DNS, the SMTP relay and
-# the OIDC provider (and may reach an OTLP collector). A deny-by-default egress would break every
-# sync with a connection error, and the host cannot be listed in advance. An operator who knows the
-# address ranges of the databases adds an egress policy of their own for pods labelled
+# ADMIN names, on any host and port, and the app also reaches PostgreSQL, DNS, the mail server an
+# ADMIN sets in the app (any host and port) and the OIDC provider (and may reach an OTLP collector).
+# A deny-by-default egress would break every sync with a connection error, and the hosts cannot be
+# listed in advance. An operator who knows the address ranges of the databases and of the mail
+# server adds an egress policy of their own for pods labelled
 # `io.kompose.service: app` and lists those ranges plus the targets above, DNS included (UDP and
 # TCP 53 to kube-dns).
 apiVersion: networking.k8s.io/v1

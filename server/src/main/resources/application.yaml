@@ -28,7 +28,6 @@ ktor:
       - ch.nokillswit.plugins.AutoHeadResponseKt.configureAutoHeadResponse
       - ch.nokillswit.plugins.ResourcesKt.configureResources
       # — infrastructure
-      - ch.nokillswit.infra.mail.MailKt.configureMail
       - ch.nokillswit.infra.crypto.CryptoKt.configureCrypto
       - ch.nokillswit.infra.db.FlywayKt.configureFlyway
       - ch.nokillswit.infra.db.DatabaseKt.configureDatabase
@@ -71,7 +70,7 @@ ktor:
       - ch.nokillswit.query.QueryRoutesKt.configureQueryRoutes
       - ch.nokillswit.query.SavedQueryRoutesKt.configureSavedQueryRoutes
       - ch.nokillswit.suggestions.SuggestionRoutesKt.configureSuggestionRoutes
-      # The clock of the mail about waiting suggestions (suggestions/SuggestionMail.kt): needs the mailer and the database, both published above.
+      # The clock of the mail about waiting suggestions (suggestions/SuggestionMail.kt): needs the database and the mail gate, published above.
       - ch.nokillswit.suggestions.SuggestionMailKt.configureSuggestionMail
       - ch.nokillswit.integration.IntegrationClientRoutesKt.configureIntegrationClientRoutes
       - ch.nokillswit.integration.IntegrationKt.configureIntegration
@@ -192,24 +191,6 @@ web:
   # the SPA on :5183; set to /app/web inside the Docker image.
   staticDir: "$WEB_STATIC_DIR:"
 
-mail:
-  # Outbound-email transport (infra/mail/Mail.kt): `log` (dev default — messages,
-  # including generated passwords, go to the ch.nokillswit.mail logger instead of
-  # being sent; production startup REFUSES it), `smtp` (real delivery; blank host
-  # refuses startup in any mode), or `disabled` (the Docker image default — email
-  # features answer 503).
-  transport: "$MAIL_TRANSPORT:log"
-  smtp:
-    host: "$SMTP_HOST:"
-    port: "$SMTP_PORT:587"
-    user: "$SMTP_USER:"
-    password: "$SMTP_PASSWORD:"
-    startTls: "$SMTP_STARTTLS:true"
-  from: "$MAIL_FROM:hypatia@localhost"
-  # Optional absolute URL of this deployment (e.g. https://hypatia.example.com);
-  # when set, outbound emails include a sign-in link.
-  appUrl: "$MAIL_APP_URL:"
-
 imports:
   # How often the schedules of databases are looked at (sync/ImportSchedule.kt). 0 turns scheduled imports off in this instance.
   scheduleTickSeconds: "$IMPORT_SCHEDULE_TICK_SECONDS:60"
@@ -306,7 +287,7 @@ integration:
 
 # OIDC single sign-on (auth/sso/, `.claude/docs/security.md` "SSO login (OIDC)"): authorization code + PKCE S256, confidential client.
 # OFF by default — the flow routes are not registered and GET /api/v1/login/options answers {"sso":null}. When enabled the app REFUSES to
-# start without an issuer, client id, client secret and a redirect URI (explicit, or derived from MAIL_APP_URL); in production the issuer
+# start without an issuer, client id, client secret and a redirect URI; in production the issuer
 # and redirect URI must be https. The client secret is never logged.
 sso:
   enabled: "$SSO_ENABLED:false"
@@ -316,7 +297,7 @@ sso:
   issuer: "$SSO_ISSUER:"
   clientId: "$SSO_CLIENT_ID:"
   clientSecret: "$SSO_CLIENT_SECRET:"
-  # Blank = derived from MAIL_APP_URL + /api/v1/login/sso/callback. Must equal a redirect URI registered at the IdP.
+  # Required with SSO on: <the app's public address>/api/v1/login/sso/callback, exactly as registered at the IdP.
   redirectUri: "$SSO_REDIRECT_URI:"
   # Where the provider returns the browser after "sign out of Okta too" (RP-initiated logout). Blank = the redirect URI's origin + /login.
   # Must be registered at the IdP as a sign-out redirect URI. Only used when the provider's discovery advertises an end_session_endpoint.

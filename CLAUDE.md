@@ -59,7 +59,7 @@ The Gradle wrapper is `./gradlew`. JDK 21 comes through foojay; the local JDK an
 
 ## Running the full stack
 
-`docker compose up --build` serves everything at `http://localhost:8092` (sign in as `admin@hypatia.local` / `changeme`). For development:
+`docker compose up --build` serves everything at `http://localhost:8092` (sign in as `admin@hypatia.local` / `changeme`). No mail is preset: the app writes it to its log until an administrator fills in the mail settings (Mailpit: host `mailpit`, port 1025, no encryption, address `http://localhost:8092`; `README.md` "Run it"). For development:
 `docker compose up postgres mailpit`, `./gradlew :server:run` and `cd web && npm run dev` (Vite on 5183, proxying `/api`).
 
 | | Host port |
@@ -73,8 +73,8 @@ The ports leave room for the sister apps and bind to 127.0.0.1 only: the demo pa
 Kubernetes (OrbStack, namespace `hypatia`): `.claude/skills/run-stack/SKILL.md`.
 
 Settings are environment variables read in `server/src/main/resources/application.yaml`, each with its default and reason. The ones a
-deployment must set: `POSTGRES_PASSWORD`, `JWT_SECRET`, `DATA_ENCRYPTION_KEY` (encrypts the passwords of catalogued databases and the key of Toadie; rotate it with
-`DATA_ENCRYPTION_KEY_PREVIOUS`), `ADMIN_INITIAL_PASSWORD`, `MAIL_TRANSPORT`. Production mode refuses to start on a blank or demo value of any of
+deployment must set: `POSTGRES_PASSWORD`, `JWT_SECRET`, `DATA_ENCRYPTION_KEY` (encrypts the passwords of catalogued databases, the key of Toadie and the password of the mail server; rotate it with
+`DATA_ENCRYPTION_KEY_PREVIOUS`), `ADMIN_INITIAL_PASSWORD`. Mail is not among them: an administrator sets it in the app (`.claude/docs/security.md` "Outbound email"). Production mode refuses to start on a blank or demo value of any of
 them. No key is committed: in development mode (compose, `:server:run`) a blank `DATA_ENCRYPTION_KEY` and `JWT_SECRET` are generated on the first
 start and kept in a volume or `.local/keys` (`.claude/docs/security.md` "Local keys"). `INTEGRATION_ENABLED=true` turns the MCP endpoint on. `SUGGESTION_MAIL_TICK_SECONDS` (default 300) is how often Hypatia looks whom to mail about waiting suggestions; `0` leaves that to another instance (`.claude/docs/catalog-model.md` "Suggestions"). `TELEMETRY_ENABLED` (default `true`), `TELEMETRY_SAMPLE_INTERVAL_SECONDS` and `TELEMETRY_STORAGE_INTERVAL_SECONDS` steer the administrator's telemetry panel (`.claude/docs/observability.md` "Telemetry").
 

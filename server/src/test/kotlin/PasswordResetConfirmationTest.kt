@@ -1,6 +1,7 @@
 package ch.nokillswit
 
 import ch.nokillswit.auth.*
+import ch.nokillswit.infra.mail.LogMailer
 import ch.nokillswit.users.Feature
 import io.ktor.client.call.body
 import io.ktor.http.HttpStatusCode
@@ -10,7 +11,8 @@ import kotlin.test.*
 class PasswordResetConfirmationTest {
     @Test
     fun `missing reset origin fails closed without issuing a grant`() = testApplication {
-        configureApp("mail.appUrl" to "")
+        configureApp()
+        mailThrough(LogMailer(), publicUrl = null)
         val email = uniqueEmail("reset-no-origin")
         val id = TestUsers.seed(email = email, password = "old-password")
         assertEquals(HttpStatusCode.ServiceUnavailable, jsonClient().postJson(
@@ -52,8 +54,8 @@ class PasswordResetConfirmationTest {
 
     @Test
     fun `notification failure does not undo confirmation and logs no token or password`() = testApplication {
-        configureApp("mail.transport" to "smtp", "mail.smtp.host" to "localhost",
-            "mail.smtp.port" to "1", "mail.smtp.startTls" to "false")
+        configureApp()
+        mailThrough(unreachableMailer())
         val email = uniqueEmail("reset-notify-fail")
         val id = TestUsers.seed(email = email, password = "old-password")
         val token = assertNotNull(newPasswordResetService().issue(id, 0))

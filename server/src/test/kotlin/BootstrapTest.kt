@@ -25,7 +25,6 @@ class BootstrapTest {
             "bootstrap.adminInitialPassword" to password,
             "jwt.secret" to "strong-${UUID.randomUUID()}",
             "security.encryption.key" to strongEncryptionKey(),
-            "mail.transport" to "disabled",
         )
         serverConfig { developmentMode = false }
         withSeedRestored {
@@ -77,8 +76,6 @@ class BootstrapTest {
         configureApp(
             "jwt.secret" to "strong-${UUID.randomUUID()}",
             "security.encryption.key" to strongEncryptionKey(),
-            // The dev-default `log` mail transport is refused in production (see infra/mail).
-            "mail.transport" to "disabled",
         )
         serverConfig { developmentMode = false }
         withSeedRestored {
@@ -93,8 +90,6 @@ class BootstrapTest {
             "bootstrap.adminInitialPassword" to newPassword,
             "jwt.secret" to "strong-${UUID.randomUUID()}",
             "security.encryption.key" to strongEncryptionKey(),
-            // The dev-default `log` mail transport is refused in production (see infra/mail).
-            "mail.transport" to "disabled",
         )
         serverConfig { developmentMode = false }
         withSeedRestored {
@@ -137,7 +132,6 @@ class BootstrapTest {
                         "bootstrap.adminInitialPassword" to obsolete,
                         "jwt.secret" to "strong-${UUID.randomUUID()}",
                         "security.encryption.key" to strongEncryptionKey(),
-                        "mail.transport" to "disabled",
                     )
                     serverConfig { developmentMode = false }
                     startApplication()

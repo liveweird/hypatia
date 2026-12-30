@@ -5,6 +5,7 @@ import ch.nokillswit.auth.LoginResponse
 import ch.nokillswit.auth.hashPassword
 import ch.nokillswit.infra.db.SEED_ADMIN_EMAIL
 import ch.nokillswit.infra.db.SEED_PASSWORD_HASH
+import ch.nokillswit.infra.mail.LogMailer
 import ch.nokillswit.infra.mail.MailGate
 import ch.nokillswit.infra.mail.MailGateOverrideKey
 import ch.nokillswit.infra.mail.MailNow
@@ -60,7 +61,7 @@ internal fun fixedMail(mailer: Mailer, publicUrl: String? = TEST_PUBLIC_URL): Ma
 }
 
 /**
- * Puts [gate] in place of the gate of the configuration, before the application starts. It is asked at every use, so a gate whose
+ * Puts [gate] in place of the one [configureApp] gives, before the application starts. It is asked at every use, so a gate whose
  * answer changes is followed by the running application.
  */
 internal fun ApplicationTestBuilder.mailGate(gate: MailGate) = application { attributes.put(MailGateOverrideKey, gate) }
@@ -73,10 +74,17 @@ internal fun ApplicationTestBuilder.mailThrough(mailer: Mailer, publicUrl: Strin
     mailGate(fixedMail(mailer, publicUrl))
 
 /**
+ * The application under test asks its own gate, the one over the mail settings in the database, instead of the fixed one of
+ * [configureApp], which has to come first. Only for a database of the test's own: the shared one's row is nobody's.
+ */
+internal fun ApplicationTestBuilder.storedMail() = application { attributes.remove(MailGateOverrideKey) }
+
+/**
  * Points the app at the shared Testcontainers Postgres (with CSRF off) WITHOUT starting it —
  * callers that assert startup behavior (fail-closed checks) add their own overrides and call
  * `startApplication()` themselves. Later duplicate keys win in [MapApplicationConfig], so
- * [overrides] may replace the defaults listed first.
+ * [overrides] may replace the defaults listed first. Its mail goes to the log with [TEST_PUBLIC_URL] through a fixed gate, so that
+ * no test depends on the row of the mail settings in the shared database ([mailOff], [mailThrough], [mailGate], [storedMail]).
  */
 fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) {
     environment {
@@ -90,7 +98,6 @@ fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) 
                 // application.yaml has no JWT secret (development mode would make one per start); the tests that forge a token sign it
                 // with this one, as they did with the old default. A burned value: production-mode boots set their own.
                 "jwt.secret" to "secret",
-                "mail.appUrl" to TEST_PUBLIC_URL,
                 // Every test class shares one database: a clock of its own would run the schedules of the others.
                 "imports.scheduleTickSeconds" to "0",
                 // Likewise for the mail about waiting suggestions: its tests build the schedule directly or opt in.
@@ -101,6 +108,10 @@ fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) 
                 *overrides,
             )
         )
+    }
+    application {
+        // A gate that the test put there itself stays, whichever of the two came first.
+        if (!attributes.contains(MailGateOverrideKey)) attributes.put(MailGateOverrideKey, fixedMail(LogMailer()))
     }
 }
 

@@ -17,7 +17,7 @@ Package the server with `./gradlew :server:installDist` (output under `server/bu
 
 Compose publishes the app, PostgreSQL and Mailpit on **127.0.0.1 only**. That is a security boundary: the demo database and admin passwords and the captured reset/MFA mail must not be reachable from a LAN. Recreate existing containers to apply changed bindings; keep their volume.
 
-- **One command:** `docker compose up --build` builds the SPA and the server, starts PostgreSQL and Mailpit, runs Flyway on boot and serves everything at `http://localhost:8092` (Swagger UI at `/openapi`; sign in as `admin@hypatia.local` / `changeme`). Mailpit is at `http://localhost:8032`. `docker compose down` stops it; `-v` also drops the database volume and the `app-keys` volume (and the stored connection passwords with them).
+- **One command:** `docker compose up --build` builds the SPA and the server, starts PostgreSQL and Mailpit, runs Flyway on boot and serves everything at `http://localhost:8092` (Swagger UI at `/openapi`; sign in as `admin@hypatia.local` / `changeme`). Mailpit is at `http://localhost:8032`. No mail is preset: the app writes it to its log (`docker compose logs app`) until an administrator fills in the mail settings (host `mailpit`, port 1025, no encryption, no username, from `hypatia@localhost`, public address `http://localhost:8092`; `README.md` "Mail"). `docker compose down` stops it; `-v` also drops the database volume and the `app-keys` volume (and the stored connection passwords with them).
 - **Local development:** `docker compose up postgres` (host port **5442**) + `./gradlew :server:run` + `cd web && npm run dev` (Vite on **5183**, proxying `/api` to 8092). The ports avoid Lettuce's (8080, 5432, 5173, 8025), so both stacks can run side by side. `POSTGRES_CONNECT_RETRIES=0 ./gradlew :server:run` without PostgreSQL up fails at once instead of waiting.
 - **CI:** `.github/workflows/e2e.yml` owns a disposable `hypatia-ci` Compose project on a fresh runner (with the SSO overlay), collects diagnostics and removes only that project's volume. Never point it at a shared daemon.
 
@@ -29,17 +29,17 @@ The manifests in `k8s/` are the local-proof reference for a TLS-terminating ingr
 
 1. `docker build -t hypatia-app:latest .` (OrbStack's cluster shares the Docker image store; `imagePullPolicy: IfNotPresent`).
 2. Install an ingress controller once and read its LoadBalancer address; pick the host `hypatia.<that-ip>.nip.io`.
-3. `kubectl create namespace hypatia`, then create the out-of-band config BEFORE applying: the Secret `hypatia-secrets` (command in `k8s/templates/secret.yaml`: `JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `POSTGRES_USER`/`POSTGRES_PASSWORD`, `ADMIN_INITIAL_PASSWORD`, optional `SMTP_USER`/`SMTP_PASSWORD`), the TLS Secret `hypatia-tls` (recipe in `k8s/templates/tls-secret.yaml`), and the ConfigMap `hypatia-config` with the public URL: `kubectl -n hypatia create configmap hypatia-config --from-literal=MAIL_APP_URL=https://$HOST`.
+3. `kubectl create namespace hypatia`, then create the out-of-band config BEFORE applying: the Secret `hypatia-secrets` (command in `k8s/templates/secret.yaml`: `JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `POSTGRES_USER`/`POSTGRES_PASSWORD`, `ADMIN_INITIAL_PASSWORD`), the TLS Secret `hypatia-tls` (recipe in `k8s/templates/tls-secret.yaml`), and the ConfigMap `hypatia-config` for the optional settings, empty at first: `kubectl -n hypatia create configmap hypatia-config`. Mail has no setting here: an administrator sets it in the app after the first start (public address `https://$HOST`); until then none is sent.
 4. `kubectl apply -f k8s/` (non-recursive on purpose: `k8s/templates/` must never be applied, because `kubectl apply` over an existing Secret replaces its values and would swap the real keys for placeholders). Then the Ingress from its template: `sed "s#hypatia.example.com#$HOST#g" k8s/templates/app-ingress.yaml | kubectl apply -f -`.
    `k8s/network-policies.yaml` comes with it: only the app reaches PostgreSQL, only the `ingress-nginx` controller (namespace and pod labels) reaches the app. Another controller needs both selectors changed first; OrbStack's built-in Kubernetes may not enforce NetworkPolicies without a plugin that does (Calico, Cilium). The rules and the check: `.claude/docs/security.md` "Network policies".
 5. After rebuilding the image: `kubectl -n hypatia rollout restart deployment/app`.
 
-The Ingress host (twice), `MAIL_APP_URL` and the certificate SAN must agree. The Deployment runs production mode with `HTTP_BEHIND_PROXY=true` and `HTTP_PROXY_HOPS=1`. Probes use `/healthz` (liveness, never touches the database) and `/readyz` (readiness: `SELECT 1`, bounded to 2 s, `plugins/Health.kt`), and every probe sends `X-Forwarded-Proto: https`, because production mode answers a plain-HTTP request with a redirect the kubelet would follow into a refused port. The `startupProbe` (30 x 5 s) must stay above Ktor's startup timeout, which covers Flyway waiting for PostgreSQL (`.claude/docs/persistence.md` "Cold start: Flyway waits for PostgreSQL"; pinned by `web/src/test/infrastructure.test.js`). For pod-direct API checks send `-H 'X-Forwarded-Proto: https'`.
+The Ingress host (twice), the public address in the app's mail settings, `SSO_REDIRECT_URI` where SSO is on and the certificate SAN must agree. The Deployment runs production mode with `HTTP_BEHIND_PROXY=true` and `HTTP_PROXY_HOPS=1`. Probes use `/healthz` (liveness, never touches the database) and `/readyz` (readiness: `SELECT 1`, bounded to 2 s, `plugins/Health.kt`), and every probe sends `X-Forwarded-Proto: https`, because production mode answers a plain-HTTP request with a redirect the kubelet would follow into a refused port. The `startupProbe` (30 x 5 s) must stay above Ktor's startup timeout, which covers Flyway waiting for PostgreSQL (`.claude/docs/persistence.md` "Cold start: Flyway waits for PostgreSQL"; pinned by `web/src/test/infrastructure.test.js`). For pod-direct API checks send `-H 'X-Forwarded-Proto: https'`.
 
 - The database password lives inside PostgreSQL once the volume is initialised. Rotate it in both places (`ALTER ROLE` + new Secret + restart), never by deleting the volume.
 - `DATA_ENCRYPTION_KEY` must be kept: without it the stored connection passwords cannot be decrypted (`k8s/BACKUP-RESTORE.md`).
 - Teardown: `kubectl delete -f k8s/` removes the workloads and the database volume. To stop but keep the data: `kubectl -n hypatia scale deployment app postgres --replicas=0`.
-- Opt in to the MCP endpoint by adding `INTEGRATION_ENABLED: "true"` to `hypatia-config` (patch, do not replace `MAIL_APP_URL`) and restarting the app (`.claude/docs/integration-api.md`).
+- Opt in to the MCP endpoint by adding `INTEGRATION_ENABLED: "true"` to `hypatia-config` (patch, do not replace the other keys) and restarting the app (`.claude/docs/integration-api.md`).
 - Growing an existing claim: before re-applying `k8s/` to a claim created with a smaller request, follow `k8s/BACKUP-RESTORE.md`, confirm the StorageClass allows expansion and take a verified backup.
 
 ### Image
@@ -53,17 +53,17 @@ SSO is off by default (`SSO_ENABLED`) and adds a "Sign in with Okta" button abov
 **1. Okta admin console.** Applications > Create App Integration > OIDC > Web Application.
 
 - Grant type: Authorization Code. Enable **Require PKCE** (the server always sends S256).
-- Sign-in redirect URI: `https://<host>/api/v1/login/sso/callback`, exactly, same origin as `MAIL_APP_URL`. Production needs https; plain http only with `KTOR_DEVELOPMENT=true`.
+- Sign-in redirect URI: `https://<host>/api/v1/login/sso/callback`, exactly, with the address people open Hypatia at. Production needs https; plain http only with `KTOR_DEVELOPMENT=true`.
 - Sign-out redirect URI: `https://<host>/login` (or `SSO_POST_LOGOUT_REDIRECT_URI`). Sign-out sends the browser to Okta's end-session endpoint; an unregistered URI shows an Okta error page there.
 - Assignments decide who can sign in at all, because an account is created on first sign-in for any admitted user. Assign deliberately and also set `SSO_ALLOWED_EMAIL_DOMAINS` (blank = any domain, logged as a boot warning).
 - Copy the client id and secret from the General tab.
 
 **2. Issuer.** `https://<org>.okta.com/oauth2/default` or `https://<org>.okta.com`; it must equal the `issuer` in `<issuer>/.well-known/openid-configuration` byte for byte.
 
-**3. Configuration.** Required once enabled: `SSO_ISSUER`, `SSO_CLIENT_ID`, `SSO_CLIENT_SECRET`, and `SSO_REDIRECT_URI` (or a correct `MAIL_APP_URL`). Optional: `SSO_LABEL` (default `Okta`), `SSO_SCOPES` (default `openid email profile`), `SSO_ALLOWED_EMAIL_DOMAINS`, `SSO_POST_LOGOUT_REDIRECT_URI`. An incomplete set makes the app refuse to start; read the boot log, do not work around it.
+**3. Configuration.** Required once enabled: `SSO_ISSUER`, `SSO_CLIENT_ID`, `SSO_CLIENT_SECRET` and `SSO_REDIRECT_URI` (there is no default: the app does not start without it). Optional: `SSO_LABEL` (default `Okta`), `SSO_SCOPES` (default `openid email profile`), `SSO_ALLOWED_EMAIL_DOMAINS`, `SSO_POST_LOGOUT_REDIRECT_URI`. An incomplete set makes the app refuse to start; read the boot log, do not work around it.
 
 - Compose: add the variables to the `app` service's `environment` (or an untracked override). Never commit the client secret.
-- Kubernetes: the Deployment reads all keys as optional. Patch without replacing `MAIL_APP_URL`:
+- Kubernetes: the Deployment reads all keys as optional. Patch without replacing the other keys:
 
   ```bash
   kubectl -n hypatia patch configmap hypatia-config --type merge -p \

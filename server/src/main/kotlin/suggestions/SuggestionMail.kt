@@ -96,13 +96,14 @@ internal class SuggestionMail(
 
     /**
      * Writes to everybody due now and returns how many mails left. One person that fails never stops the others. The gate is asked
-     * first: where mail is off, nobody is claimed.
+     * before EACH claim, so that a correction or a switch-off in the middle of a round counts at once: where mail is off, nobody
+     * (more) is claimed.
      */
     suspend fun runDue(): Int {
-        val now = mail.now() ?: return 0
         var sent = 0
         var after = 0u
         while (true) {
+            val now = mail.now() ?: return sent
             val claim = store.claimNext(clock(), after) ?: return sent
             after = claim.userId
             if (tell(claim, now)) sent++

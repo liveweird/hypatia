@@ -49,13 +49,18 @@ node --test scripts/backup-restore/*.test.mjs
   (`createPgTlsShopSchema`) and drops it in `finally`; the app reaches the service at `postgres-tls`. It needs `openssl` on the machine
   that runs the suite. Teardown works as for the Redis: with a stack the suite started everything goes, otherwise only this service (always the suite's).
 - **Mailpit** at `E2E_MAILPIT_URL` (default `http://localhost:8032`) holds the password-reset and MFA mail the journeys read.
+  Mail is set in the app, so `global-setup.ts` saves it through the API (`connectMail` in `tests/mailSetup.ts`): host `mailpit`,
+  port 1025, no encryption, no sign-in, from `hypatia@localhost`, the public address the origin of `E2E_BASE_URL`. It saves only
+  on a stack that is the suite's to set (as for Toadie, below), only where the settings differ and only where Mailpit answers, and
+  it stops the run rather than replace another mail server. On a stack it leaves alone, set the mail form yourself (README, "Run
+  it") or the journeys that read mail fail.
 - `E2E_WORKERS` (default 4) sets how many spec files run in parallel. `CI` turns on two retries and fails a flaky test anyway.
 - **SSO.** `sso.spec.ts` needs the stub identity provider: start the stack with the overlay, from the repository root,
   `docker compose -p hypatia-e2e -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build`. Without it the journeys skip
   locally and fail under `CI`.
 - **Toadie.** The connection to Toadie is set in the app, so `global-setup.ts` sets it through the API, once for all workers
   (`connectToadie` in `tests/toadieStub.ts`). It saves only on a stack that is the suite's to set: one the run started itself, or one
-  named by `E2E_BASE_URL` or `E2E_COMPOSE_PROJECT`. On any other (a stack found at the default `:8092`, which may be your own
+  named by `E2E_BASE_URL`, or by `E2E_COMPOSE_PROJECT` where a container of that project publishes the address. On any other (a stack found at the default `:8092`, which may be your own
   installation) it saves nothing, says so, and the journeys that need the connection skip. The journeys on references check links that
   start at the address for links and follow none: a stack that has none gets a host that does not exist, one that has one keeps it.
 - **Reading Toadie** needs the [stand-in Toadie](#the-stand-in-toadie): start the stack with its overlay. Without it those journeys skip
@@ -126,6 +131,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`password-reset.spec.ts`](scenarios/password-reset.md): reset by mailed link, single use, no account enumeration.
 - [`password-reveal-readiness.spec.ts`](scenarios/password-reveal-readiness.md): the one-time password is captured only once its dialog is ready.
 - [`users.spec.ts`](scenarios/users.md): an administrator manages users; a regular user has no management surface.
+- [`mail-settings.spec.ts`](scenarios/mail-settings.md): an administrator tests the typed mail settings, which arrive at their own address, saves another from address with no question and the next password reset carries it; a server that cannot be reached is said in words and asked about before a save, and going back saves nothing; no entry and no page for anybody else; the page and the dialog in Polish.
 - [`sso.spec.ts`](scenarios/sso.md): single sign-on through the stub identity provider (needs the overlay).
 - [`i18n.spec.ts`](scenarios/i18n.md): the language choice persists across reload and a fresh device.
 - [`integration-clients.spec.ts`](scenarios/integration-clients.md): an MCP key is created, used, hidden from non-admins and revoked, and a revoked key still leads to its waiting suggestions; a key that sees one of two databases finds that one only, with a link into the other as a number, and the same key follows each change an administrator makes to its scope and lists, a save over a change made meanwhile writing nothing.

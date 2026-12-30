@@ -8,6 +8,7 @@ import ch.nokillswit.auth.SSO_RATE_LIMIT
 import ch.nokillswit.auth.authResponse
 import ch.nokillswit.authz.UnauthorizedException
 import ch.nokillswit.infra.fetch.OperatorHttp
+import ch.nokillswit.infra.mail.MailEnabledHintKey
 import ch.nokillswit.infra.mail.mail
 import ch.nokillswit.plugins.JwtConfigKey
 import ch.nokillswit.plugins.normalizedPath
@@ -60,19 +61,19 @@ private class SeamClock(private val application: Application) : Clock() {
  * with `sso.enabled=true`; with it, a missing or unsafe configuration refuses to start (a [SsoConfigException]).
  */
 fun Application.configureSso() {
-    // The origin the redirect URI may be derived from is fixed at start, unlike whether mail is sent.
-    val config = SsoConfig.fromConfig(environment.config, developmentMode, environment.config.propertyOrNull("mail.appUrl")?.getString())
+    val config = SsoConfig.fromConfig(environment.config, developmentMode)
+    val mailHint = attributes[MailEnabledHintKey]
     // Setup also covers a rate-limit rejection before any handler runs (the password-reset idiom): none of these
     // responses may ever be cached — they carry codes, redirects and the sign-in options.
     intercept(ApplicationCallPipeline.Setup) {
         if (call.request.normalizedPath() in NO_STORE_PATHS) call.response.header("Cache-Control", "no-store")
     }
     val sso = config?.let { SsoOption(it.label) }
-    // Outside the `sso` bucket on purpose: a cheap answer, and many people signing in behind one NAT
-    // must never lose the SSO button to a 429 (the `/healthz` posture).
+    // Outside the `sso` bucket on purpose: a cheap answer (whether mail is sent is read at most once in 5 s, `MailEnabledHint`), and
+    // many people signing in behind one NAT must never lose the SSO button to a 429 (the `/healthz` posture).
     routing {
         get(LOGIN_OPTIONS_PATH) {
-            call.respond(HttpStatusCode.OK, LoginOptionsResponse(sso, call.application.mail().now() != null))
+            call.respond(HttpStatusCode.OK, LoginOptionsResponse(sso, mailHint.enabled(call.application.mail())))
         }
     }
     if (config == null) {

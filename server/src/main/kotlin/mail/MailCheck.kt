@@ -17,8 +17,11 @@ private val logger = LoggerFactory.getLogger(MailCheck::class.java)
 /** Each test makes the server connect somewhere and send a mail, so there are only so many a minute. */
 internal const val MAIL_TESTS_A_MINUTE = 10
 
-/** How long the send of a test may take, whatever the mail server does: an administrator waits for the answer. */
-private const val TEST_LIMIT_MILLIS = 30_000L
+/**
+ * How long the send of a test may take, whatever the mail server does. Shorter than the 30 s after which the browser gives a request
+ * up, so that the answer still finds the administrator.
+ */
+private const val TEST_LIMIT_MILLIS = 25_000L
 
 private const val TEST_WINDOW_MILLIS = 60_000L
 private const val BUSY_RETRY_SECONDS = 5

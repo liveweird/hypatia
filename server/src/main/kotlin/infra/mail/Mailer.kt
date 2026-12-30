@@ -294,7 +294,7 @@ class SmtpMailer(
 /**
  * Development transport: writes the whole message to the `ch.nokillswit.mail` logger instead of
  * sending it (the Django console-backend idea). The body can contain reset-link credentials
- * and MFA codes, so production mode refuses this transport at startup (see configureMail).
+ * and MFA codes, so the mail settings offer and honour it in development mode only (`MailSettingsService`).
  */
 class LogMailer : Mailer {
     private val log = LoggerFactory.getLogger("ch.nokillswit.mail")

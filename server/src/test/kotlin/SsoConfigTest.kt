@@ -34,34 +34,30 @@ class SsoConfigTest {
         "sso.issuer" to "https://tenant.okta.com/oauth2/default",
         "sso.clientId" to "client-1",
         "sso.clientSecret" to "super-secret-value",
+        "sso.redirectUri" to "http://localhost:8092/api/v1/login/sso/callback",
     )
 
-    private fun config(
-        vararg overrides: Pair<String, String>,
-        development: Boolean = true,
-        mailAppUrl: String? = "http://localhost:8092",
-    ): SsoConfig? = SsoConfig.fromConfig(MapApplicationConfig(*base, *overrides), development, mailAppUrl)
+    /** What a production configuration needs in place of the development redirect URI of [base]. */
+    private val httpsRedirect = "sso.redirectUri" to "https://hypatia.example.com/api/v1/login/sso/callback"
 
-    private fun refused(
-        vararg overrides: Pair<String, String>,
-        development: Boolean = true,
-        mailAppUrl: String? = "http://localhost:8092",
-    ): String = assertFailsWith<SsoConfigException> {
-        config(*overrides, development = development, mailAppUrl = mailAppUrl)
-    }.message.orEmpty()
+    private fun config(vararg overrides: Pair<String, String>, development: Boolean = true): SsoConfig? =
+        SsoConfig.fromConfig(MapApplicationConfig(*base, *overrides), development)
+
+    private fun refused(vararg overrides: Pair<String, String>, development: Boolean = true): String =
+        assertFailsWith<SsoConfigException> { config(*overrides, development = development) }.message.orEmpty()
 
     // ---- the configuration -------------------------------------------------------------------------------------------------
 
     @Test
     fun `the flag off reads nothing, however incomplete the rest is`() {
-        assertNull(SsoConfig.fromConfig(MapApplicationConfig(), development = false, mailAppUrl = null))
-        assertNull(SsoConfig.fromConfig(MapApplicationConfig("sso.enabled" to "false", "sso.issuer" to "not a url"), false, null))
-        assertNull(SsoConfig.fromConfig(MapApplicationConfig("sso.enabled" to "", "sso.clientSecret" to ""), false, null))
+        assertNull(SsoConfig.fromConfig(MapApplicationConfig(), development = false))
+        assertNull(SsoConfig.fromConfig(MapApplicationConfig("sso.enabled" to "false", "sso.issuer" to "not a url"), false))
+        assertNull(SsoConfig.fromConfig(MapApplicationConfig("sso.enabled" to "", "sso.clientSecret" to ""), false))
     }
 
     @Test
-    fun `a minimal enabled configuration takes the documented defaults and derives the redirect URI from MAIL_APP_URL`() {
-        val sso = assertNotNull(config(mailAppUrl = "http://localhost:8092/"))
+    fun `a minimal enabled configuration takes the documented defaults and the configured redirect URI`() {
+        val sso = assertNotNull(config())
         assertEquals("Okta", sso.label)
         assertEquals("openid email profile", sso.scopes)
         assertEquals("http://localhost:8092/api/v1/login/sso/callback", sso.redirectUri)
@@ -96,25 +92,27 @@ class SsoConfigTest {
         assertTrue("sso.clientId" in refused("sso.clientId" to ""))
         val noSecret = refused("sso.clientSecret" to "  ")
         assertTrue("sso.clientSecret" in noSecret)
-        // Neither a missing redirect source nor an unusable MAIL_APP_URL lets the app guess one.
-        assertTrue("sso.redirectUri" in refused(mailAppUrl = null))
-        assertTrue("sso.redirectUri" in refused(mailAppUrl = "not a url"))
-        assertTrue("sso.redirectUri" in refused(mailAppUrl = "http://hypatia.example.com", development = false))
+    }
+
+    @Test
+    fun `a missing redirect URI refuses the boot with a message that names the variable, in either mode`() {
+        for (development in listOf(true, false)) {
+            val message = refused("sso.redirectUri" to " ", development = development)
+            assertTrue("sso.redirectUri" in message && "SSO_REDIRECT_URI" in message, message)
+        }
     }
 
     @Test
     fun `production requires an https issuer and an https redirect URI, development allows http`() {
-        val httpsOrigin = "https://hypatia.example.com"
         val httpIssuer = "sso.issuer" to "http://tenant.okta.com/oauth2/default"
-        assertTrue("https" in refused(httpIssuer, development = false, mailAppUrl = httpsOrigin))
+        assertTrue("https" in refused(httpIssuer, httpsRedirect, development = false))
         assertTrue(
             "https" in refused(
                 "sso.redirectUri" to "http://hypatia.example.com/api/v1/login/sso/callback",
                 development = false,
-                mailAppUrl = "https://hypatia.example.com",
             ),
         )
-        val production = assertNotNull(config(development = false, mailAppUrl = "https://hypatia.example.com"))
+        val production = assertNotNull(config(httpsRedirect, development = false))
         assertEquals("https://hypatia.example.com/api/v1/login/sso/callback", production.redirectUri)
         assertFalse(production.allowHttp)
         assertNotNull(config("sso.issuer" to "http://127.0.0.1:9000/realms/x", development = true))
@@ -153,16 +151,16 @@ class SsoConfigTest {
             assertNotNull(
                 config(
                     "sso.postLogoutRedirectUri" to " https://hypatia.example.com/signed-out ",
+                    httpsRedirect,
                     development = false,
-                    mailAppUrl = "https://hypatia.example.com",
                 ),
             ).postLogoutRedirectUri,
         )
         // Production: https only; always no credentials, query or fragment — the message names the property, never the value.
         val http = refused(
             "sso.postLogoutRedirectUri" to "http://hypatia.example.com/login",
+            httpsRedirect,
             development = false,
-            mailAppUrl = "https://hypatia.example.com",
         )
         assertTrue("sso.postLogoutRedirectUri" in http && "hypatia.example.com" !in http)
         refused("sso.postLogoutRedirectUri" to "https://user:pw@hypatia.example.com/login")
@@ -183,7 +181,7 @@ class SsoConfigTest {
     fun `the flag is read like every other boolean flag and the client secret is trimmed like its siblings`() {
         assertNotNull(config("sso.enabled" to "TRUE"))
         assertNotNull(config("sso.enabled" to "True"))
-        assertNull(SsoConfig.fromConfig(MapApplicationConfig("sso.enabled" to "yes", "sso.clientSecret" to ""), false, null))
+        assertNull(SsoConfig.fromConfig(MapApplicationConfig("sso.enabled" to "yes", "sso.clientSecret" to ""), false))
         assertEquals("padded", assertNotNull(config("sso.clientSecret" to "  padded \n")).clientSecret)
     }
 
@@ -245,7 +243,6 @@ class SsoConfigTest {
             "bootstrap.adminInitialPassword" to "rotated-${java.util.UUID.randomUUID()}",
             "jwt.secret" to "strong-${java.util.UUID.randomUUID()}",
             "security.encryption.key" to strongEncryptionKey(),
-            "mail.transport" to "disabled",
         )
         serverConfig { developmentMode = false }
         withSeedRestored {

@@ -27,8 +27,9 @@ services:
       retries: 5
 
   mailpit:
-    # Local mail catcher for the demo: password-reset and MFA email lands here.
-    # Read it at http://localhost:8032; the SMTP port (1025) stays inside the compose network.
+    # Local mail catcher for the demo. Read it at http://localhost:8032; the SMTP port (1025) stays inside the compose network.
+    # Nothing is preset: until an administrator fills in the mail settings (server mailpit, port 1025, no encryption, address
+    # http://localhost:8092) the app writes its mail to its log (`docker compose logs app`). README, "Run it".
     image: axllent/mailpit:v1.35@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
     container_name: hypatia-mailpit
     restart: unless-stopped
@@ -64,22 +65,13 @@ services:
       # secret. Blank here (no key is committed to the repository): development mode generates each on the first start and keeps it in the `app-keys` volume
       # (LOCAL_KEYS_DIR below), so `docker compose up` needs no setup. Set your own (`openssl rand -hex 32`) to override, and for any
       # real deployment (production mode refuses a blank). `docker compose down -v` removes the keys with the database; copy them out
-      # first when the database is kept (README, "Keys"). Losing the data key means re-entering every connection password and the key
-      # of Toadie.
+      # first when the database is kept (README, "Keys"). Losing the data key means re-entering every connection password, the key
+      # of Toadie and the password of the mail server.
       DATA_ENCRYPTION_KEY: "${DATA_ENCRYPTION_KEY:-}"
       # Only during a rotation: the key the stored passwords were encrypted with before, removed again after the start that rewrote them.
       DATA_ENCRYPTION_KEY_PREVIOUS: "${DATA_ENCRYPTION_KEY_PREVIOUS:-}"
       JWT_SECRET: "${JWT_SECRET:-}"
       LOCAL_KEYS_DIR: /app/keys
-      # Real SMTP delivery into the bundled Mailpit (the image default is MAIL_TRANSPORT=disabled).
-      MAIL_TRANSPORT: smtp
-      SMTP_HOST: mailpit
-      SMTP_PORT: "1025"
-      SMTP_STARTTLS: "false"
-      MAIL_FROM: hypatia@localhost
-      # The URL password-reset / MFA / import-notice emails link to. localhost is right for the one-machine
-      # demo only — set MAIL_APP_URL to the address other people reach the stack at.
-      MAIL_APP_URL: "${MAIL_APP_URL:-http://localhost:8092}"
       # OpenTelemetry passthrough. The defaults equal the code's own
       # (core/.../OpenTelemetry.kt), so leaving these unset changes nothing. To ship to a collector,
       # also set OTEL_EXPORTER_OTLP_ENDPOINT (and OTEL_EXPORTER_OTLP_PROTOCOL when not http/protobuf)

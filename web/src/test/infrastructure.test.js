@@ -96,7 +96,6 @@ describe("deployment and verification safety defaults", () => {
     expect(services.app.ports).toEqual(["127.0.0.1:8092:8092"]);
     expect(services.postgres.ports).toEqual(["127.0.0.1:5442:5432"]);
     expect(services.mailpit.ports).toEqual(["127.0.0.1:8032:8025"]);
-    expect(services.app.environment.SMTP_HOST).toBe("mailpit");
     expect(applicationYamlSource).toContain("jdbc:postgresql://localhost:5442/hypatia");
   });
 
@@ -758,6 +757,18 @@ describe("deployment and verification safety defaults", () => {
     expect(sso.find((entry) => entry.name === "SSO_CLIENT_SECRET").valueFrom).toHaveProperty("secretKeyRef");
     // SSO exists in compose only through the e2e overlay.
     expect(composeSource).not.toContain("SSO_");
+  });
+
+  it("sets mail in the app, not in the deployment", () => {
+    // No mail setting in anything a deployment or CI is made of, comments included: a server that reads none of them must not
+    // be given one.
+    const overlays = [ssoOverlaySource, toadieOverlaySource, redisOverlaySource, pgTlsOverlaySource];
+    const deployment = [composeSource, ...overlays, appDeploymentSource, secretTemplateSource, e2eSource];
+    for (const source of [...deployment, dockerfileSource, applicationYamlSource]) {
+      expect(source).not.toMatch(/(?<![A-Z_])(MAIL_TRANSPORT|SMTP_[A-Z]+|MAIL_FROM|MAIL_APP_URL)(?![A-Z_])/);
+    }
+    // The stack still has the catcher an administrator can name.
+    expect(parse(composeSource).services).toHaveProperty("mailpit");
   });
 
   it("connects Toadie in the app, not in the deployment", () => {

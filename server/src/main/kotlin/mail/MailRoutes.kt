@@ -4,6 +4,7 @@ import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.UnauthorizedException
 import ch.nokillswit.authz.caller
 import ch.nokillswit.authz.requireAdmin
+import ch.nokillswit.infra.mail.MailEnabledHintKey
 import ch.nokillswit.users.UserServiceKey
 import io.ktor.resources.Resource
 import io.ktor.server.application.Application
@@ -36,6 +37,7 @@ fun Application.configureMailRoutes() {
     val settings = attributes[MailSettingsServiceKey]
     val users = attributes[UserServiceKey]
     val check = MailCheck(settings)
+    val hint = attributes[MailEnabledHintKey]
 
     routing {
         authenticate {
@@ -47,6 +49,8 @@ fun Application.configureMailRoutes() {
                 val caller = call.caller()
                 requireAdmin(caller)
                 val saved = settings.save(call.receive<MailSettingsRequest>(), caller.userId)
+                // The sign-in page of this instance is told at once.
+                hint.forget()
                 audit(
                     "mail.settings_updated",
                     "byUserId" to caller.userId.toLong(),

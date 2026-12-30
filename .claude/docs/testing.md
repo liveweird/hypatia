@@ -16,12 +16,15 @@ changes shared state restores it in `finally` (`withSeedRestored`, `TestSeedStat
 Use it instead of hand-rolling setup.
 - `configureApp(vararg overrides)` points the app at the shared container (CSRF off) without starting it; a later duplicate key
   wins. Tests of startup behaviour add overrides and call `startApplication()` themselves; `usePostgresTestcontainer()` is the
-  configure-and-start shorthand. `assertStartupFails(part) { }` is the fail-closed idiom (JWT secret, seed password, `log` mail
-  transport, encryption key). A production-mode boot also overrides `mail.transport` to `disabled`, because `log` is refused
-  there (`MailTransportTest`).
-- Outgoing mail: a consumer asks `mail().now()` at every use, so a test replaces the gate and needs no setting. `mailOff()` sends
-  nothing, `mailThrough(mailer, publicUrl)` sends through a mailer of the test's, `mailGate { }` changes its answer while the
-  application runs (`MailGateTest`); all three come before `startApplication()`. A schedule built directly takes `fixedMail(mailer)`.
+  configure-and-start shorthand. `assertStartupFails(part) { }` is the fail-closed idiom (JWT secret, seed password,
+  encryption key, database password).
+- Outgoing mail: a consumer asks `mail().now()` at every use. `configureApp` puts a fixed gate in place (the log transport with
+  `TEST_PUBLIC_URL`), so that no test depends on the row of the mail settings in the shared database, which nobody writes.
+  `mailOff()` sends nothing, `mailThrough(mailer, publicUrl)` sends through a mailer of the test's, `mailGate { }` changes its
+  answer while the application runs (`MailGateTest`); all come before `startApplication()`. A schedule built directly takes
+  `fixedMail(mailer)`. A test of the stored settings takes a database of its own (`MailSettingsDatabase`) and, to have the
+  application ask it, `storedMail()` after `configureApp` (`MailTransportTest`). `mailEnabled` is a hint kept 5 s: a test that
+  changes the gate moves its clock (`MailHintClockKey`).
 - `jsonClient()` and `authedClient(email, password)` are the standard HTTP clients; both install `hypatiaTestClientDefaults()`
   (JSON, `application/problem+json`, and the OpenAPI conformance plugin). `authedClient` logs in and attaches the bearer.
   `seededClient(prefix, role)` is seed plus login in one line (default role `USER`). `postJson`/`putJson`/`HttpClient.login` are

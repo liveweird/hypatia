@@ -29,7 +29,7 @@ internal fun isBurnedDataKey(key: String): Boolean = sha256Hex(key.lowercase()) 
 /**
  * Builds the [FieldCipher] used for application-level encryption of sensitive columns at rest
  * (a catalogued database's connection password) and publishes it as [FieldCipherKey]. Registered in
- * application.yaml right after configureMail and BEFORE configureDatabase, so the composition
+ * application.yaml BEFORE configureDatabase, so the composition
  * root can hand it to any service owning encrypted columns.
  *
  * Mirrors the JWT-secret fail-closed check in plugins/Security.kt (one check per concern file):

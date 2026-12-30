@@ -303,7 +303,6 @@ class ClientDisconnectTest {
                 "-P:bootstrap.adminInitialPassword=rotated-${UUID.randomUUID()}",
                 "-P:jwt.secret=strong-${UUID.randomUUID()}",
                 "-P:security.encryption.key=${strongEncryptionKey()}",
-                "-P:mail.transport=disabled",
                 "-P:http.behindProxy=true",
                 "-P:web.staticDir=${assets.toAbsolutePath()}",
             ),

@@ -44,8 +44,13 @@ import ch.nokillswit.connectors.MySqlConnector
 import ch.nokillswit.connectors.PostgresConnector
 import ch.nokillswit.connectors.RedisConnector
 import ch.nokillswit.infra.crypto.FieldCipherKey
+import ch.nokillswit.infra.mail.MailEnabledHint
+import ch.nokillswit.infra.mail.MailEnabledHintKey
+import ch.nokillswit.infra.mail.MailGateKey
+import ch.nokillswit.infra.mail.MailHintClockKey
 import ch.nokillswit.mail.MailSettingsService
 import ch.nokillswit.mail.MailSettingsServiceKey
+import ch.nokillswit.mail.mailSettingsGate
 import ch.nokillswit.integration.IntegrationClientService
 import ch.nokillswit.integration.IntegrationClientServiceKey
 import ch.nokillswit.query.QueryService
@@ -343,7 +348,16 @@ suspend fun Application.configureDatabase() {
         ttlMillis = environment.config.property("security.passwordReset.tokenTtlSeconds").getString().toLong()
             .also { require(it in 1..3600) { "Password reset TTL must be between 1 and 3600 seconds" } } * 1000,
     ))
+    publishMail(database)
     publishCatalog(database)
+}
+
+/** The mail settings, the gate that everything which sends mail asks, and the sign-in page's hint of it. */
+private fun Application.publishMail(database: R2dbcDatabase) {
+    val settings = MailSettingsService(database, attributes[FieldCipherKey], developmentMode)
+    attributes.put(MailSettingsServiceKey, settings)
+    attributes.put(MailGateKey, mailSettingsGate(settings))
+    attributes.put(MailEnabledHintKey, MailEnabledHint { attributes.getOrNull(MailHintClockKey)?.invoke() ?: System.nanoTime() })
 }
 
 private fun Application.publishCatalog(database: R2dbcDatabase) {
@@ -361,7 +375,6 @@ private fun Application.publishCatalog(database: R2dbcDatabase) {
     attributes.put(LinkServiceKey, LinkService(database))
     attributes.put(ToadieReferenceServiceKey, ToadieReferenceService(database))
     attributes.put(ToadieConnectionServiceKey, ToadieConnectionService(database, attributes[FieldCipherKey], developmentMode))
-    attributes.put(MailSettingsServiceKey, MailSettingsService(database, attributes[FieldCipherKey], developmentMode))
     attributes.put(LineageExemptionServiceKey, LineageExemptionService(database))
     attributes.put(LineageCheckServiceKey, LineageCheckService(database))
     attributes.put(ClassificationServiceKey, ClassificationService(database))
