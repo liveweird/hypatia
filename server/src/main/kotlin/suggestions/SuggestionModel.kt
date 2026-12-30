@@ -192,13 +192,16 @@ data class SuggestionCurrent(
 data class EarlierRejection(val reason: String?, val rejectedAt: Long, val rejectedByName: String)
 
 /**
- * The reference to Toadie a suggestion adds or removes ([referenceId] is the one to remove, null for an addition). While the
- * reference to remove is there, [blueprint], [identifier], [title], [toadieState] and [goneSince] are what its asset's own list says
- * of it now. Otherwise [blueprint] and [identifier] are what was suggested (as the agent gave them, for a removal as the reference
- * read at that time), and the other three are of the entity still in Toadie that the names mean, so never GONE: `CURRENT`, `UNKNOWN`
- * where the copy can be asked and has none, `NOT_READ` where it cannot (Toadie is not read, or a reading is held back). What a key
- * reads of its own suggestion (`factName`) names a removal by the reference's id, never by these. [ownerEffect] is for people only
- * (`markOwnerEffects`): what approving a pending `SAME` one would do to the owner that Toadie gives the asset, null when nothing.
+ * The reference to Toadie a suggestion adds or removes ([referenceId] is the one to remove, null for an addition), for people. While
+ * the reference to remove is there, [blueprint], [identifier], [title], [toadieState] and [goneSince] are what its asset's own list
+ * says of it now. Otherwise, for an addition, [blueprint] and [identifier] are the names that the entity the suggestion means has
+ * now (`SuggestionReferenceReads.kt`: the one it kept the id of, through renames, else the one its names mean), or, where it means
+ * none, the names the agent gave; for a removal, the names the reference had when it was suggested. The other three are of that
+ * entity, still in Toadie, so never GONE: `CURRENT`, `UNKNOWN` where the copy can be asked and has none, `NOT_READ` where it cannot
+ * (Toadie is not read, or a reading is held back). [suggestedAs] are the names the agent gave a PENDING addition, only where
+ * [blueprint] or [identifier] is not byte for byte what it gave. A key is never told any of these: its own suggestion is worded by
+ * the names it gave, a removal by the reference's id (`factName`). [ownerEffect] is for people only too (`markOwnerEffects`): what
+ * approving a pending `SAME` one would do to the owner that Toadie gives the asset, null when nothing.
  */
 @Serializable
 data class SuggestedReference(
@@ -210,7 +213,12 @@ data class SuggestedReference(
     val toadieState: ToadieState,
     val goneSince: Long?,
     val ownerEffect: ToadieOwnerEffect? = null,
+    val suggestedAs: SuggestedAs? = null,
 )
+
+/** The blueprint and identifier a suggested reference was made with, where the entity it means goes by others now. */
+@Serializable
+data class SuggestedAs(val blueprint: String, val identifier: String)
 
 /**
  * The owner that Toadie gives an asset by its own references ([toadieOwnerNow]) and the one it would give after a suggested change

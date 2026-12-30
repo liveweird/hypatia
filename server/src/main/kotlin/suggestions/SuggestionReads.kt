@@ -178,27 +178,29 @@ private const val NEWEST_FIRST = "ORDER BY rj.decided_at DESC, rj.id DESC LIMIT 
  * the same, whichever key suggested it), and no person approved that content, unedited, after that (for a reference to Toadie an
  * approval with another note counts too, since the note is no part of its content): what was said no to stays refused until a
  * person says yes to it (`standingRejection` in `SuggestionMemory.kt`, the one definition, which the check of a repeat suggestion
- * uses too). Uses `idx_suggestions_asset (asset_id, subject)`: the texts are compared only for the rows of the same asset and
- * subject.
+ * uses too). Uses `idx_suggestions_asset (asset_id, subject)` and, for a row that kept an entity, `idx_suggestions_entity (asset_id,
+ * toadie_id)` (V33): the texts are compared only for the rows of the same asset that are about the same fact.
  */
 private val REJECTED_BEFORE = "EXISTS (SELECT 1 $REJECTIONS)"
 
 /**
  * The rivals `r` of `sg`, each way of being one as a `FROM ... WHERE` of its own: another pending suggestion about the same fact of
- * the same asset that says something else (another action, text, origin or link
- * detail, NULL equal to NULL): of another key, since a key has one. Two keys that suggest the SAME content are not rivals, and a
- * revoked key's row counts. A link has a second kind of rival, because "add this edge" and "remove that link" have different subjects:
- * a pending suggestion to add the edge (kind, source, target) that a pending one to remove a link of that edge would take away, or
- * the reverse, whatever key made it (a key may hold both, once somebody entered the link in between). A pending removal counts only
- * while its link is still there: once it is gone the removal is already so, and an addition of the edge is nobody's rival. A
- * correction is no part of this second kind (an addition of its edge is already so, and must not dispute it); it shares the subject of
- * a removal of its link, so the two, and two corrections that say different things, are rivals of the first kind. A reference to
- * Toadie to remove has a rival of the second kind too ([REFERENCE_RIVALS]). Its names are not compared in the first kind: the
- * subject says them, without case.
+ * the same asset that says something else (another action, text, origin or link detail, NULL equal to NULL): of another key, since a
+ * key has one. Two references to add that were written with the same names and keep two different entities of one era are not about
+ * one fact ([otherEntities]). Two keys that suggest the SAME content are not rivals, and a revoked key's row counts. A link has a
+ * second kind of rival, because "add this edge" and "remove that link" have different subjects: a pending suggestion to add the edge
+ * (kind, source, target) that a pending one to remove a link of that edge would take away, or the reverse, whatever key made it (a
+ * key may hold both, once somebody entered the link in between). A pending removal counts only while its link is still there: once
+ * it is gone the removal is already so, and an addition of the edge is nobody's rival. A correction is no part of this second kind
+ * (an addition of its edge is already so, and must not dispute it); it shares the subject of a removal of its link, so the two, and
+ * two corrections that say different things, are rivals of the first kind. A reference to Toadie to remove has a rival of the second
+ * kind too ([REFERENCE_RIVALS]). Its names are not compared in the first kind: the subject says them, without case. One to add has a
+ * third kind: another subject that means the same entity and has another note ([REFERENCE_NOTE_RIVALS]), also of the same key.
  */
 private val RIVALS = listOf(
     """FROM suggestions r
     WHERE r.status = 'PENDING' AND r.asset_id = sg.asset_id AND r.subject = sg.subject AND r.id <> sg.id
+      AND NOT ${otherEntities("r", "sg")}
       AND NOT (r.action = sg.action AND r.text_value IS NOT DISTINCT FROM sg.text_value AND r.origin IS NOT DISTINCT FROM sg.origin
         AND r.link_kind IS NOT DISTINCT FROM sg.link_kind AND r.target_id IS NOT DISTINCT FROM sg.target_id
         AND r.owner_id IS NOT DISTINCT FROM sg.owner_id AND r.transformation IS NOT DISTINCT FROM sg.transformation
@@ -208,6 +210,7 @@ private val RIVALS = listOf(
           AND r.link_kind = sg.link_kind AND r.action <> sg.action AND 'CHANGE' NOT IN (sg.action, r.action)
           AND (r.action = 'ADD' OR EXISTS (SELECT 1 FROM asset_links rl WHERE rl.id = r.link_id))""",
     REFERENCE_RIVALS,
+    REFERENCE_NOTE_RIVALS,
 )
 
 /** `sg` has a rival ([RIVALS]). */
@@ -267,7 +270,7 @@ private const val STAMPED = "'ASSET_REMOVED', 'ALREADY_SO', 'CHANGED_SINCE', 'RE
  * what they say, which never changes in a row; the states of the asset and of the other end of a link; how many events the asset's
  * history has since `sg.created_at` and the greatest of their ids (both, because a smaller id can commit later; an older event
  * changes no condition, and is not read); for the removal of a link whether the database has declared its edge since
- * ([DECLARED_SINCE]); and for a reference to add the entity its names mean now.
+ * ([DECLARED_SINCE]); and for a reference to add the entity it means now.
  * Each is asked whatever [SUGGESTION_CONDITION] stops at; only where its name already says whether [CHANGED] holds, that is not
  * asked twice. A JSON array, so that a NULL is told apart from an empty value.
  *
@@ -373,8 +376,13 @@ internal suspend fun pendingAbout(clientId: UInt, assetId: UInt, limit: Int, rea
     return PendingAbout(listedRows(filter.copy(clientId = clientId), newestFirst, reach), own, others)
 }
 
-/** A suggestion as the list answers, with its stored `subject` (which `SuggestionResponse` does not carry) beside it. */
-internal class ListedSuggestion(val response: SuggestionResponse, val subject: String)
+/** A suggestion as the list answers, with what `SuggestionResponse` does not carry beside it: its stored `subject` among them. */
+internal class ListedSuggestion(
+    val response: SuggestionResponse,
+    val subject: String,
+    /** The names a suggested reference was made with, which its key is told; [response] has the ones people see. */
+    val asWritten: ReferenceNames? = null,
+)
 
 /** What the suggestions of a page name, found before their rows are read. [toToadie]: it is about a reference to Toadie. */
 private class Ends(val assetId: UInt, val tableId: UInt?, val targetId: UInt?, val classificationId: UInt?, val toToadie: Boolean)
@@ -420,7 +428,10 @@ private suspend fun listed(ids: List<UInt>): List<ListedSuggestion> {
     }.associateBy { it.response.id }
     // Read after the statement that made the stamps, so that what is shown of Toadie is never older than the stamp beside it.
     val references = suggestedReferences(ends.filterValues { it.toToadie }.keys)
-    return ids.mapNotNull(byId::get).map { ListedSuggestion(it.response.copy(reference = references[it.response.id]), it.subject) }
+    return ids.mapNotNull(byId::get).map {
+        val read = references[it.response.id]
+        ListedSuggestion(it.response.copy(reference = read?.reference), it.subject, read?.written)
+    }
 }
 
 private suspend fun classificationRefs(ids: Collection<UInt>): Map<UInt, ClassificationRef> {

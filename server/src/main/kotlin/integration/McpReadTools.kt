@@ -467,10 +467,10 @@ private fun Server.addListDuplicateCandidates(context: McpToolContext, catalog: 
 
 private const val SUGGESTION_CONDITIONS =
     "OK, ALREADY_SO, CHANGED_SINCE, REJECTED_BEFORE, ASSET_REMOVED, CLASSIFICATION_GONE, OWNER_GONE, LINK_GONE: " +
-        "what a person will see; nothing for you to do, except about a reference to Toadie that is CHANGED_SINCE: its names mean " +
-        "another entity than when you suggested it, or none that Hypatia can find now, or somebody has taken such a reference off " +
-        "since. If it still does after the next reading of Toadie, withdraw it, and suggest the entity by its present name if it is " +
-        "still right."
+        "what a person will see; nothing for you to do, except about a reference to Toadie that is CHANGED_SINCE: the entity you " +
+        "meant is gone, or Hypatia cannot tell it now, or somebody has taken such a reference off since (a rename alone changes " +
+        "nothing). If it still is after the next reading of Toadie, withdraw it, and suggest the entity by its present name if it " +
+        "is still right."
 
 /** What `get_asset` says of a key's own suggestions: apart from the confirmed fields, and only a count of the others'. */
 private const val SUGGESTIONS_ABOUT_HELP = "suggestions: your own waiting ones about it or its links (at most $MAX_LISTED_SUGGESTIONS; " +

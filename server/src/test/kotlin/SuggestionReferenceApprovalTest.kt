@@ -295,7 +295,8 @@ class SuggestionReferenceApprovalTest {
             )
             reject(of(two).id)
             two.suggest(adding(orders.id, argued, note = "two"))
-            toadieSays(store, moves.copy(identifier = "renamed-$tag"), argued, refused)
+            // The one that was meant is gone and another has its name.
+            toadieSays(store, entity("moves"), argued, refused)
             keepOnlyOrders()
 
             val decision = approve(*list("&clientId=${one.clientId}").items.map { it.id }.toUIntArray())
@@ -326,7 +327,7 @@ class SuggestionReferenceApprovalTest {
             reject(of(two).id)
             two.suggest(adding(orders.id, gone, note = "a rival"))
             val heir = entity("taken").copy(title = "The heir")
-            toadieSays(taken.copy(identifier = "renamed-$tag"), heir, refused)
+            toadieSays(heir, refused)
 
             for (row in list("&clientId=${one.clientId}").items) {
                 val why = if (row.condition == SuggestionCondition.REJECTED_BEFORE) "rejected-before" else "changed-since"
@@ -674,7 +675,8 @@ class SuggestionReferenceApprovalTest {
             val orders = asset("orders")
             key().suggest(adding(orders.id, store))
             val id = only().id
-            ScheduledCopyDatabase.sql("UPDATE suggestions SET action = 'SET' WHERE id = $id")
+            // The table keeps an entity on a suggestion to add only, so the damage takes that too.
+            ScheduledCopyDatabase.sql("UPDATE suggestions SET action = 'SET', toadie_id = NULL, toadie_ids_era = NULL WHERE id = $id")
 
             assertEquals(0, approve(id).decided)
             force(id).assertConflict("changed-since")
@@ -719,7 +721,7 @@ class SuggestionReferenceApprovalTest {
     // --- Locks ------------------------------------------------------------------------------------------------------------------
 
     @Test
-    fun `an approval waits for a publish and adds what the names mean then`() = shop { shop ->
+    fun `an approval waits for a publish and adds what the row means then, under the names of then`() = shop { shop ->
         with(shop) {
             val store = entity("store")
             toadieSays(store)
@@ -738,12 +740,12 @@ class SuggestionReferenceApprovalTest {
                         publish.connection.commit()
                     }
                     publish.release()
-                    assertEquals(listOf(SuggestionSkip(id, SuggestionSkipReason.CHANGED_SINCE)), approval.await().skipped)
+                    assertEquals(1, approval.await().changed)
                 }
             } finally {
                 publish.release()
             }
-            assertEquals(emptyList(), references(orders.id))
+            assertEquals("renamed-$tag", admin.lastEvent(orders.id).params["identifier"])
         }
     }
 

@@ -253,7 +253,8 @@ nearer owner**, in the databases it may change and never over an owner set by ha
   reference twice in one call is one fact, the first wins.
 - **An entity that the copy does not have is refused** ("no entity `<blueprint>/<identifier>` in Hypatia's copy of Toadie, read
   `<time>`"), which a person's is not: an agent guesses names. Not while the copy cannot be asked (no connection, no reading yet, one held
-  back): the names are then taken as given.
+  back): the names are then taken as given. A `write` key is also not refused for names it has this very suggestion waiting under (a rename
+  since): a rerun counts it in `alreadyWaiting`, or with another note replaces the row, which goes on meaning the same entity.
 - **The order of answers** of adding: unreadable (`BAD_REQUEST`), a path that leads nowhere or is hidden (`NOT_FOUND`), one the key may not change
   (`FORBIDDEN`), what an item says (`BAD_REQUEST`: a team or person, bad names, hidden characters in the note, a column, an entity that is not there), more than
   50 on one asset (`CONFLICT`, for a `trusted` key; for a `write` key a person's approval judges it). `BUSY` of a database comes after the
@@ -371,7 +372,7 @@ waits and what a person decided (`suggestions/SuggestionModel.kt` `OwnSuggestion
   `action` (`SET`, `CLEAR`, `ADD`, `REMOVE`, `CHANGE`), the value it suggested (`text`, `origin`, `owner` (its key), `transformation`; what is null is left out), and
   - for a waiting one the `condition` (`SUGGESTION_CONDITION`, the one definition the list and a decision use): `OK`, `ALREADY_SO`,
     `CHANGED_SINCE`, `REJECTED_BEFORE`, `ASSET_REMOVED`, `CLASSIFICATION_GONE`, `OWNER_GONE`, `LINK_GONE`. The tool description only names them: they tell what a
-    person will see, and the agent need do nothing about any of them, except about a reference to Toadie that stays `CHANGED_SINCE`: withdraw it, and suggest the entity by its present name. **`RIVAL` is withheld**: a row that is one reads `OK`
+    person will see, and the agent need do nothing about any of them, except about a reference to Toadie that stays `CHANGED_SINCE` (the entity it meant is gone or cannot be told, or such a reference was taken off; a rename alone changes nothing): withdraw it, and suggest the entity by its present name. **`RIVAL` is withheld**: a row that is one reads `OK`
     (`toOwn` in `SuggestionService.kt`, the one place). Otherwise a key could change its own value and see from `RIVAL` or `OK` what
     another key has waiting about the same fact, which is another key's content. `REJECTED_BEFORE` only says that a person rejected
     the same content, which `refused` says too, and never whose;

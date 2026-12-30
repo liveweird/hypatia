@@ -1022,7 +1022,7 @@ describe("a suggested reference to Toadie", () => {
     serve(row, { approve: () => problem(409, "urn:hypatia:suggestion-changed-since") });
     const { user } = open(row, "force");
     const dialog = await dialogOf("Approve anyway");
-    const words = /these names may mean another entity of Toadie or none, or somebody removed this reference/;
+    const words = /the entity of Toadie that was meant may be gone, another one may have its name, or somebody removed this reference/;
     await user.click(await within(dialog).findByRole("button", { name: "Approve anyway" }));
     expect(await within(dialog).findByText("Not approved")).toBeInTheDocument();
     // the badge's description, the notice and the refusal: each the words of a reference

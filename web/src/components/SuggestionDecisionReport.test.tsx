@@ -24,7 +24,7 @@ describe("why a suggestion was left as it was", () => {
     ]);
     const [limit, changed] = screen.getAllByRole("listitem");
     expect(limit).toHaveTextContent("Add a Toadie reference (profiler). This asset already has 50 Toadie references of its own, the most one takes.");
-    expect(changed).toHaveTextContent("these names may mean another entity of Toadie or none, or somebody removed this reference.");
+    expect(changed).toHaveTextContent("the entity of Toadie that was meant may be gone, another one may have its name, or somebody removed this reference.");
   });
 
   test("says that a reference whose asset is gone cannot be approved", () => {

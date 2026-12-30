@@ -99,13 +99,13 @@ internal suspend fun readRows(ids: Collection<UInt>): List<Ready> = SqlText(
 }
 
 /**
- * What [judge] found: the condition of each row, the entity that the names of each reference to add mean, where they mean one, and
+ * What [judge] found: the condition of each row, the entity that each reference to add means, with its names, where it means one, and
  * the stamp of each row where it was asked for (`CONDITION_STAMP`). All are of one statement, so what is added is what was judged,
  * also when a reading is published in between, and the stamp is of the condition it stands beside.
  */
 internal class Judged(
     val conditions: Map<UInt, SuggestionCondition>,
-    val entities: Map<UInt, Long>,
+    val entities: Map<UInt, MeantEntity>,
     val stamps: Map<UInt, String>,
 )
 
@@ -134,14 +134,17 @@ internal suspend fun judge(rows: List<Ready>, picked: UInt? = null, stamped: Boo
     )
     lockLinkRows(rows.mapNotNullTo(HashSet()) { it.linkId })
     if (references.isNotEmpty()) lockToadieReferences(references.mapNotNullTo(HashSet()) { it.referenceId })
-    val entities = HashMap<UInt, Long>()
+    val entities = HashMap<UInt, MeantEntity>()
     val stamps = HashMap<UInt, String>()
     val stamp = if (stamped) CONDITION_STAMP else "NULL"
     val conditions = SqlText(
-        "SELECT sg.id, cnd.said AS suggestion_condition, $REFERENCE_ENTITY AS entity, $stamp AS condition_stamp " +
-            "FROM assets a $SUGGESTION_JOINS $CONDITION_SAID WHERE sg.id = ",
+        "SELECT sg.id, cnd.said AS suggestion_condition, meant.entity, meant.blueprint AS meant_blueprint, " +
+            "meant.identifier AS meant_identifier, $stamp AS condition_stamp " +
+            "FROM assets a $SUGGESTION_JOINS $CONDITION_SAID $REFERENCE_MEANT_JOIN WHERE sg.id = ",
     ).bindAnyId(rows.map { it.id }).rows { row ->
-        row.longOrNull("entity")?.let { entities[row.id("id")] = it }
+        row.longOrNull("entity")?.let {
+            entities[row.id("id")] = MeantEntity(it, row.text("meant_blueprint"), row.text("meant_identifier"))
+        }
         row.textOrNull("condition_stamp")?.let { stamps[row.id("id")] = it }
         row.id("id") to SuggestionCondition.valueOf(row.text("suggestion_condition"))
     }.toMap()

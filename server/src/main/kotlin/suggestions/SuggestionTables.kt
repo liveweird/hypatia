@@ -33,6 +33,8 @@ internal object Suggestions : UIntIdTable("suggestions") {
     val toadieBlueprint = varchar("toadie_blueprint", 100).nullable()
     val toadieIdentifier = varchar("toadie_identifier", 200).nullable()
     val referenceId = uinteger("reference_id").nullable()
+    val toadieId = long("toadie_id").nullable()
+    val toadieIdsEra = integer("toadie_ids_era").nullable()
     val baseHash = varchar("base_hash", 32).nullable()
     val status = enumerationByName<SuggestionStatus>("status", 10)
     val createdAt = long("created_at")

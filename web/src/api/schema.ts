@@ -1471,8 +1471,9 @@ export interface paths {
          *     no longer in its database (`ASSET_REMOVED` for these two), a suggestion
          *     that is not pending, or an asset that is DELETED (`404`); nor a correction whose link was removed (`LINK_GONE`). A link is applied as `approveSuggestions` applies it. A `revision` that
          *     is sent is checked against the link's source like any other (a link takes no revision itself, nor does
-         *     a reference to Toadie, whose asset's is checked). A reference to add that is approved over `CHANGED_SINCE` means the entity its names mean at that
-         *     moment, or none until a reading of Toadie brings one, as when a person types them. A link that is `ALREADY_SO`
+         *     a reference to Toadie, whose asset's is checked). A reference to add that is approved over `CHANGED_SINCE` means what the suggestion means at that
+         *     moment (`SuggestedReference`), or no entity until a reading of Toadie brings one, as when a person types its names. A
+         *     reference that is added is stored with the names its entity has then. A link that is `ALREADY_SO`
          *     is approved with nothing written and without `edited`; one whose transformation the person changed is `409`
          *     (`already-so`) instead, because approving would drop what they asked for: change the link itself. The same holds when
          *     somebody entered the edge of a link to add between the check and the write. So it is with a reference to add that the
@@ -4078,10 +4079,11 @@ export interface components {
          *     else stays changed); for a link to add or to remove, the history of its source shows that somebody
          *     added, changed or removed this very edge since (a link added and taken back again, or one to remove that was changed),
          *     or, for a removal, the link says another note or transformation than when the removal was made, or the database declared
-         *     the same edge since; for a reference to Toadie to add, its names meant an entity when the suggestion was made and mean
-         *     another or none now, which is also so while the server does not read Toadie or holds back a reading of it, or they
-         *     meant none and its copy, which can be asked now, has none, or the
-         *     history of the asset shows that a reference of that kind and those names was removed since (one to remove is never
+         *     the same edge since; for a reference to Toadie to add, it meant an entity when the suggestion was made and means
+         *     another or none now (`SuggestedReference`; a rename alone changes nothing), which is also so while the server does not
+         *     read Toadie or holds back a reading of it, or it meant none and its copy, which can be asked now, has none, or the
+         *     history of the asset shows that a reference of that kind, by the suggested names or by those the entity it meant has now,
+         *     was removed since (one to remove is never
          *     changed: it names the reference, whatever became of its entity).
          *     `REJECTED_BEFORE`: a person rejected the same content (the same fact of the same asset, action, origin and
          *     transformation, and a text that looks the same: equal after NFC and white space collapsed, U+200C and U+200D left out;
@@ -4131,11 +4133,18 @@ export interface components {
         /**
          * @description The reference to Toadie a suggestion adds or removes. `kind` is what was suggested and never changes. While a reference to
          *     remove is still there, `blueprint`, `identifier`, `title`, `toadieState` and `goneSince` are what
-         *     `GET /api/v1/assets/{id}/toadie-references` says of it now. For any other, `blueprint` and `identifier` are what was
-         *     suggested, and `title`, `toadieState` and `goneSince` are of the entity still in Toadie that the names mean: `CURRENT`;
-         *     `UNKNOWN`, without a title, where the last reading has none, also when the entity was there before (never `GONE`);
-         *     `NOT_READ` where that cannot be said, because the server does not read Toadie, has not read it yet, or holds back a
-         *     reading.
+         *     `GET /api/v1/assets/{id}/toadie-references` says of it now.
+         *
+         *     A suggestion to add one means the entity its names meant when it was suggested, for as long as that entity is in Toadie,
+         *     through renames; an entity that takes the old name is not meant. Where that entity is gone, where the server has accepted a
+         *     reading of another or a restored Toadie since, and for a suggestion that kept no entity (it meant none then, or is older
+         *     than this), it means what the names mean now. `blueprint` and `identifier` are the names that entity has now, or, where
+         *     there is none, the suggested ones (`suggestedAs`).
+         *
+         *     For a removal whose reference is gone, `blueprint` and `identifier` are what was suggested. In all but the first case
+         *     `title`, `toadieState` and `goneSince` are of the entity still in Toadie that is meant: `CURRENT`; `UNKNOWN`, without a
+         *     title, where the last reading has none, also when the entity was there before (never `GONE`); `NOT_READ` where that cannot
+         *     be said, because the server does not read Toadie, has not read it yet, or holds back a reading.
          * @example {
          *       "kind": "SAME",
          *       "blueprint": "resource",
@@ -4152,14 +4161,15 @@ export interface components {
          *           "name": "Payments",
          *           "contact": null
          *         }
-         *       }
+         *       },
+         *       "suggestedAs": null
          *     }
          */
         SuggestedReference: {
             kind: components["schemas"]["ToadieReferenceKind"];
-            /** @description For a reference to remove that is there, the name it goes by now; else as suggested: as the agent gave it, or as that reference went by then. */
+            /** @description The name it goes by now: of the reference to remove that is there, or of the entity that a suggestion to add means. Else as suggested: as the agent gave it, or as the removed reference went by then. */
             blueprint: string;
-            /** @description For a reference to remove that is there, the name it goes by now; else as suggested: as the agent gave it, or as that reference went by then. */
+            /** @description The name it goes by now: of the reference to remove that is there, or of the entity that a suggestion to add means. Else as suggested: as the agent gave it, or as the removed reference went by then. */
             identifier: string;
             /**
              * Format: int32
@@ -4180,6 +4190,23 @@ export interface components {
              *     `ALREADY_SO` or `ASSET_REMOVED`. It is for a person to see before deciding and is not checked when they approve.
              */
             ownerEffect: components["schemas"]["ToadieOwnerEffect"] | null;
+            /**
+             * @description The names the agent gave a suggestion to add a reference, pending or decided, only where `blueprint` or `identifier`
+             *     above differs from what it gave, in case too: of a decided one those are what its entity goes by now, not what anybody
+             *     suggested or approved. Null otherwise, and for a removal.
+             */
+            suggestedAs: components["schemas"]["SuggestedReferenceNames"] | null;
+        };
+        /**
+         * @description The blueprint and identifier a suggested reference was made with.
+         * @example {
+         *       "blueprint": "resource",
+         *       "identifier": "orders-database"
+         *     }
+         */
+        SuggestedReferenceNames: {
+            blueprint: string;
+            identifier: string;
         };
         /**
          * @description The owner that Toadie gives an asset by the asset's own `SAME` references, before and after a change of them. It counts for

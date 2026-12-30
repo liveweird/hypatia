@@ -35,8 +35,9 @@ import kotlinx.serialization.json.put
 /*
  * What `suggest()` does for the facts about references to Toadie, in the caller's transaction (`SuggestionWrites.kt` calls these in
  * the order its own header gives). A reference to add is judged as one an agent adds at once (`addToadieReferences`), and refused in
- * the same words. Nothing of the copy of Toadie is locked: a suggestion binds no entity, it remembers which one its names meant
- * (`base_hash`), and a reading that is published meanwhile is seen when the suggestion is judged (`SuggestionReferenceReads.kt`).
+ * the same words. Nothing of the copy of Toadie is locked: a suggestion remembers which entity its names meant (`toadie_id` with
+ * `toadie_ids_era`, and `base_hash` of it), and a reading that is published meanwhile is seen when the suggestion is judged
+ * (`SuggestionReferenceReads.kt`).
  */
 
 /** The references a call is about, before any lock: those to add, their names and note judged, and those to remove with their asset. */
@@ -73,9 +74,10 @@ internal suspend fun referenceProposals(asked: ReferencesAskedFor, refs: Map<UIn
     additionProposals(asked.additions, refs, reach) + removalProposals(asked.removals, refs, reach)
 
 /**
- * `400` for a column, for an asset that is no longer in its database, and for an entity that the copy does not have while it can be
- * asked; one the asset says already is not refused for that. All is asked of the copy in ONE statement, so that a reading that is
- * accepted meanwhile is seen by the whole answer or by none of it.
+ * `400` for a column and for an asset that is no longer in its database. An entity that the copy does not have while it can be asked
+ * is noted with its refusal, which the caller raises unless the key has the suggestion waiting; one the asset says already is not
+ * refused for that. All is asked of the copy in ONE statement, so that a reading that is
+ * accepted meanwhile is seen by the whole answer or by none of it: an entity's id, its hash and the era of the id are of one reading.
  */
 private suspend fun additionProposals(
     additions: List<SuggestedReferenceAddition>,
@@ -95,7 +97,8 @@ private suspend fun additionProposals(
     }
     return SqlText(
         "SELECT w.ord, md5(LOWER(w.blueprint) || chr(31) || LOWER(w.identifier)) AS names_hash, " +
-            "${entityHash("w.entity")} AS entity_hash, $SAME_REFERENCE_SQL AS said, " +
+            "${entityHash("w.entity")} AS entity_hash, w.entity, (SELECT ids_era FROM toadie_status WHERE id = 1) AS ids_era, " +
+            "$SAME_REFERENCE_SQL AS said, " +
             "w.entity IS NULL AND $TOADIE_COPY_CAN_BE_ASKED AS missing, $TOADIE_LAST_READ_AT AS read_at FROM (SELECT f.*, " +
             "${toadieEntityNow("f.blueprint", "f.identifier")} AS entity FROM jsonb_to_recordset(CAST(",
     ).bind(wanted)
@@ -104,14 +107,19 @@ private suspend fun additionProposals(
             val index = row.int("ord")
             val addition = additions[index]
             val said = row.bool("said")
-            if (row.bool("missing") && !said) throw noSuchEntity(addition.reference, entry.at(index), row.longOrNull("read_at"))
+            val missing = row.bool("missing") && !said
             Proposal(
                 assetId = addition.assetId,
                 kind = SuggestionKind.REFERENCE,
                 action = SuggestionAction.ADD,
                 subject = "ref:${addition.reference.kind}:${row.text("names_hash")}",
                 text = addition.reference.note,
-                reference = ProposedReference(addition.reference.names(), saidByCatalog = said),
+                reference = ProposedReference(
+                    addition.reference.names(),
+                    saidByCatalog = said,
+                    meant = row.longOrNull("entity")?.let { KeptEntity(it, row.int("ids_era")) },
+                    unknown = if (missing) noSuchEntity(addition.reference, entry.at(index), row.longOrNull("read_at")) else null,
+                ),
                 readBase = row.text("entity_hash"),
             )
         }.distinctBy(Proposal::fact)

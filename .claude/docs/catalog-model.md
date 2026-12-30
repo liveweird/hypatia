@@ -401,31 +401,51 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
 - **Owner** (`SuggestedOwner`, kind `OWNER`, actions `SET` and `CLEAR`, subject `owner`: one fact per asset; V23 adds `suggestions.owner_id`, a foreign key `ON DELETE RESTRICT` that only an OWNER SET row has, `ck_suggestions_owner_sets_one` and `ck_suggestions_owner_only_for_owner`). Only a database, schema or table has one (`requireOwnable`), and the owner must exist and not be deleted when it is suggested. Its base is the md5 of the asset's OWN `owner_id` as text (`md5('')` says it had none; no base is `CHANGED_SINCE`, failing closed), so an owner whose key was renamed is still the same one. The asset's own owner judges `ALREADY_SO` (a CLEAR is already so when it has none of its own, whatever it inherits), `CHANGED_SINCE` (the identity differs from the base) and `RIVAL` (another owner or the clearing); what was rejected is the same asset, action and owner. `OWNER_GONE` (the suggested owner is deleted) comes right after `CLASSIFICATION_GONE`: it cannot be approved, not with `force` and not with an edit to another owner (`409` `owner-gone`; reject it). An approval locks the suggested owners `FOR SHARE` after the classifications and the owner delete locks the owner `FOR UPDATE`, so a delete that races an approval either comes first (the row is `OWNER_GONE`) or finds the owner in use. **Approving one** takes `ownerId` as the edit of an OWNER SET row (another owner; `400` for an unknown or deleted one, or on another kind); the history line is the ordinary `owner.from`/`owner.to` with `suggestedBy` and, for an edit, `suggestionEdited`. An agent reads its own as the owner's key (`OwnSuggestion.owner`; `factName` is `owner`), and the list shows `owner` (the suggested one) and `current.owner` (the asset's own). For a PENDING one the people's list also says `current.toadieOwner`, the owner that a team of Toadie gives the asset itself, never an inherited one (`markToadieOwners`: one statement for a page, none where no row asks, and no key reads it), so that a person sees before approving that another owner makes a question ("Owners to decide"). It warns and is not checked when they approve. Nothing that reads confirmed metadata reads it: `SuggestionSeparationTest` pins it for the lists, the detail, the query language, the overview, the graph and the tools.
 - **Reference to Toadie** (`SuggestedReferenceAddition`, `SuggestedReferenceRemoval`, kind `REFERENCE`, actions `ADD` and `REMOVE`; `SuggestionReferenceWrites.kt`
   and `SuggestionReferenceReads.kt`; V32 adds `suggestions.toadie_kind`, `toadie_blueprint`, `toadie_identifier` and `reference_id`, which only such a row has,
-  the last one only a REMOVE). An agent makes one with `add_toadie_references` and `remove_toadie_reference` ([integration-api.md](integration-api.md) "Adding and removing references to Toadie").
-  - **It is words, bound to no entity.** The row keeps the names as they were given (a REMOVE those the reference went by when it was suggested), and what they
-    mean is asked of the copy whenever the row is read (`toadieEntityNow`, `toadie/ToadieReferenceIds.kt`: none while the server does not read Toadie or a
-    reading is held back). No reading of Toadie touches a waiting row. The subject is `ref:<KIND>:<md5 of the two names without case>` or `unref:<reference id>`.
+  the last one only a REMOVE; V33 adds `toadie_id` and `toadie_ids_era`, which only an ADD may have). An agent makes one with `add_toadie_references` and `remove_toadie_reference` ([integration-api.md](integration-api.md) "Adding and removing references to Toadie").
+  - **What it means.** The row keeps the names as they were given (a REMOVE those the reference went by when it was suggested), and an ADD whose
+    names meant an entity also keeps that entity's id (`toadie_id`) with the era of ids it is one of (`toadie_ids_era`). What a waiting ADD means is
+    worked out whenever the row is read, one definition (`SuggestionReferenceReads.kt`): **the entity of that id** while the era is the copy's own, the
+    entity is there, Toadie is read and no reading is held back; **else what the names mean** (`toadieEntityMeant`, `toadie/ToadieReferenceIds.kt`:
+    none while the server does not read Toadie or a reading is held back). So a rename changes nothing, an entity that takes the old name is not
+    meant, and after an accepted reading (another Toadie, or a restored one, whose ids may be other entities') only the names count. A row without
+    an id (it meant none when it was suggested, or is from before V33) is judged by its names alone. No reading of Toadie writes a suggestion.
+    The subject is `ref:<KIND>:<md5 of the two names as given, without case>` or `unref:<reference id>`: a key that names the same entity by its
+    new name makes a second row, and whichever is approved first makes the other `ALREADY_SO`. Waiting rows that mean one entity, under whatever names,
+    make one reference when approved together if they have one note; with other notes (none and a blank one are the same) they are `RIVAL`, also
+    of one key, so that no note is lost unseen. Two rows written with the same names that keep two different entities of one era are about two
+    facts, and no rivals.
   - **Adding one** is judged as one an agent adds at once: a column, an asset that is not ACTIVE, bad names or a hidden character in the note are a `400`, and so is
-    an entity that the copy does not have while it can be asked, unless the asset says that reference already. While the copy cannot be asked the names are taken as
-    they are. A team or a person of Toadie is refused before anything is looked up. A **removal** names a reference of the asset by its id: `404` for one that is not there,
+    an entity that the copy does not have while it can be asked, unless the asset says that reference already, or the key has that very suggestion waiting (the same asset,
+    relation and names, without case: its entity was renamed since), so that a rerun is not refused: it counts as already waiting, or with another
+    note replaces the row, which keeps its base, id and era. While the copy cannot be asked the names are taken as they are. A team or a person of Toadie is refused before anything is looked up. A **removal** names a reference of the asset by its id: `404` for one that is not there,
     and for one that means a team or a person.
-  - **`base_hash`** of an ADD is the md5 of the id of the entity its names meant (`md5('')` for none; a reworded repeat keeps it, unless it was none: then it takes the one the names mean by now); a REMOVE has none, since the id of a reference is never used again.
+  - **`base_hash`** of an ADD is the md5 of the id of the entity its names meant (`md5('')` for none; a reworded repeat keeps it, and the id and era with it, unless it was none: then it takes all three from the reading of that call. Where the names of the repeat mean ANOTHER entity than the kept
+    one, the row keeps the base and drops the id and era: it goes by its names, which the old hash does not match, so it reads `CHANGED_SINCE`,
+    as a fresh look at the names would otherwise be passed off as the old one); a REMOVE has none, since the id of a reference is never used again. It judges what the row means now, so an entity that is gone whose name another one took reads as changed.
   - `ALREADY_SO`: the asset has the same reference of its own (`SAME_REFERENCE_SQL`, the rule of the references themselves, so by the entity and whatever the note),
-    or the one to remove is gone. `CHANGED_SINCE`, for an ADD only: its names meant an entity and mean another or none now, which is also so while the copy cannot be
-    asked (an ADD without a base fails closed), or they mean none while the copy can be asked (one suggested while it could not be), or a reference of that kind and those names was removed from the asset since (`REFERENCE_REMOVED` in its history); names that
+    or the one to remove is gone. `CHANGED_SINCE`, for an ADD only: it meant an entity and means another or none now (a rename alone is neither), which is also so while the copy cannot be
+    asked (an ADD without a base fails closed), or it means none while the copy can be asked (one suggested while it could not be), or a reference of that kind was removed from the asset since (`REFERENCE_REMOVED` in its history) under the names given or those the kept entity has now (the history has names only: one entered under a name the entity had only in between is not found, and one taken off under the given names counts also where it meant another entity that had taken them, which fails closed); names that
     meant none may have come to mean one, as a reading does for every reference. `RIVAL`: another
-    key's waiting row for the same names with another note, and for a REMOVE also a waiting ADD of the same reference, whichever key made it.
-  - What was rejected is the asset, the kind and the names (a REMOVE: the reference), **whatever the note**, as for a link to add.
+    key's waiting row for the same names with another note (not one that keeps another entity of the same era); for an ADD also a waiting ADD of
+    the same relation under other names that means the same entity and has another note, whichever key made it; and for a REMOVE also a waiting
+    ADD of the same reference, whichever key made it.
+  - What was rejected is the asset, the relation and **the entity the row kept**, **whatever the note**, as for a link to add (a REMOVE: the reference).
+    So it stays refused under the entity's new name, and an entity that takes the old name is not refused for it. Where either of the two rows kept
+    none (from before V33, or made while its names meant none or could not be asked), or their ids are of two eras, the names as given count: then a
+    rename frees them, and whoever takes the name inherits the no. A decision about a row whose entity has left Toadie by then is about its
+    names, which may already show a newcomer: the row gives up its id as it is decided (`KEPT_ENTITY_LEFT`; not while the copy cannot be asked).
   - The list shows `reference` (read for the whole page in one statement, `suggestedReferences`): names, title and state, the last two always of NOW. Of a reference to
-    remove that is still there it says what the asset's own list says, its names of now and `GONE` included; otherwise the names of the row and what they mean: `CURRENT`, `UNKNOWN` (never `GONE`), or `NOT_READ`
-    while the copy cannot be asked. `current.owner` is the asset's own owner, because a `SAME` reference can bring one from Toadie, and `current.text` of a REMOVE is the note on the reference as it is now (null once it is gone; what a key reads of its own has no `current`). An agent reads the
+    remove that is still there it says what the asset's own list says, its names of now and `GONE` included; of an ADD the names that the entity it means has now, or
+    those given where it means none; of a removal whose reference is gone those of the row. Then title and state are of the entity meant: `CURRENT`, `UNKNOWN`
+    (never `GONE`), or `NOT_READ` while the copy cannot be asked. `suggestedAs` (`blueprint`, `identifier`) has the names given to an ADD, pending or decided, where the names
+    shown are not byte for byte those; null otherwise. A key is told none of this: `OwnSuggestion.fact` keeps the names it wrote. `current.owner` is the asset's own owner, because a `SAME` reference can bring one from Toadie, and `current.text` of a REMOVE is the note on the reference as it is now (null once it is gone; what a key reads of its own has no `current`). An agent reads the
     fact as `reference:<KIND>:<blueprint>/<identifier>` or `unreference:<reference id>`.
-  - **Approving** (`SuggestionReferenceApproval.kt`) writes the reference as the approver's own (`created_by`, so `byAgent` is false), with the note of the suggestion and
-    the entity its names meant in the statement that judged it, and one `REFERENCE_ADDED` or `REFERENCE_REMOVED` line with `suggestedBy`; no revision. Removals come first, then
+  - **Approving** (`SuggestionReferenceApproval.kt`) writes the reference as the approver's own (`created_by`, so `byAgent` is false), with the note of the suggestion,
+    the entity the row means in the statement that judged it and **the names that entity has then**, as a person would have typed them (the names given where it means none), and one `REFERENCE_ADDED` or `REFERENCE_REMOVED` line with `suggestedBy`; no revision. Removals come first, then
     the additions in id order, each only while the asset has fewer than 50 of its own: in bulk the rest are `LIMIT`, and one alone is a `409` (`limit`) that names
     references. Rows that say the same (one entity, or the same names where they mean none; one reference to remove) make one change whose line names every key.
-    `force` passes `CHANGED_SINCE`, `REJECTED_BEFORE` and `RIVAL`, never `ASSET_REMOVED` nor the limit; what is added is what the names mean NOW, also none, as
-    when a person types them. **The one thing a person may change is the note of one to add** (`text` of approving one; the rules
+    `force` passes `CHANGED_SINCE`, `REJECTED_BEFORE` and `RIVAL`, never `ASSET_REMOVED` nor the limit; what is added is what the row means NOW, also none, as
+    when a person types its names. **The one thing a person may change is the note of one to add** (`text` of approving one; the rules
     of a note typed by hand; a blank one is no note, the same words as the agent's are no edit): the entity and the relation are
     what was suggested, and one to remove takes nothing (`400`). The line then also has `suggestionEdited`. A reference the asset
     has already keeps its note, so approving with another one is a `409` (`already-so`). A bulk approval changes nothing.
@@ -469,7 +489,7 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   events; a link row and a reference to Toadie have their own, "Links" below and "Reference to Toadie" above), `REJECTED_BEFORE` (a person rejected this content, whichever key suggested it, and no
   unedited approval of it came after; for a reference to Toadie no approval at all, with the agent's note or another: "What was rejected stays refused" below), `RIVAL` (another PENDING row with the same asset and
   `subject` that says something else: another action, text, origin or link detail; two keys that say the SAME are no rivals; only another key's row can be one, since a key has one per fact, and a revoked
-  key's row still is), `OK`. A decided row has none. They are judged in the order `ALREADY_SO`,
+  key's row still is; a link and a reference to Toadie have more kinds, in their own sections), `OK`. A decided row has none. They are judged in the order `ALREADY_SO`,
   `CHANGED_SINCE`, `REJECTED_BEFORE`, `RIVAL`. Of two contradicting rows the one that is already so is marked approved, and the other is
   judged on its own afterwards, which a bulk approval may then apply. `ALREADY_SO` also goes before `REJECTED_BEFORE`: somebody entered
   by hand what was once rejected, so approving it changes nothing and counts as the newer decision about that content.
@@ -642,7 +662,8 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   route a key can reach calls it).
 - **What was rejected stays refused, until a person approves it** (or reopens that row: its own rejection then no longer stands,
   while every other rejection of the same content does). `suggest()` compares each fact with the REJECTED rows of the same asset
-  and fact (`subject`), of any key, with the same action and value (for a link to add or remove: its transformation, never its note,
+  and fact (`subject`; a reference to Toadie to add by the entity its row kept, where both rows kept one of one era, "Reference to Toadie"
+  above), of any key, with the same action and value (for a link to add or remove: its transformation, never its note,
   which is words about the link and not part of what was said no to; a key's own pending row with another note is still a
   correction of that row. For a correction of a link the note IS what was proposed and is compared like any text). **Two texts
   are the same when they look the same**: equal after removing U+200C and U+200D, Unicode normalization form C and collapsing every run
@@ -653,7 +674,7 @@ whose suggestion it was; of another key's suggestions an agent learns only how m
   rule makes the pending rows of ANY key that have the content a person rejected `REJECTED_BEFORE`: bulk approval skips them, a list
   shows them with `earlierRejection`, and approving one needs `force` (problem type `rejected-before`) until a person approves that
   content or reopens the rejected suggestion, after which the others are judged on their own again. **The newest decision wins**: a
-  rejection no longer counts once a person APPROVED the same content (same asset, subject, action, value) after it, so an agent that asks again is not refused; an
+  rejection no longer counts once a person APPROVED the same content (same asset, fact, action, value) after it, so an agent that asks again is not refused; an
   approval a person edited first (`edited = true`) does not count, because they did not approve that content; of a reference to
   Toadie it counts, because only its note can be edited and the note is no part of the content. A rejection after the
   approval counts again. (Ordered by when decided, by id within one millisecond.) The same content is not stored and comes back in

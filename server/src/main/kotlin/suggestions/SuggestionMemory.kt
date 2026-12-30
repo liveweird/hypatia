@@ -24,15 +24,30 @@ internal fun lookAlike(column: String): String =
     """btrim(regexp_replace(normalize(regexp_replace($column, '[\u200C\u200D]', '', 'g'), NFC), '[$SPACES]+', ' ', 'g'))"""
 
 /**
+ * Whether [left] and [right] are about one fact of their asset: the same subject, except for two references to add that both keep an
+ * entity of one era, which are about that entity in that relation, under whatever names. So a rename neither frees what a person said
+ * no to nor hands it to the entity that takes the old name. A row without an id (from before V33, or made while its names meant none
+ * or could not be asked) and two rows of two eras go by the names, which the subject says.
+ */
+private fun sameFact(left: String, right: String): String =
+    "(($left.toadie_ids_era = $right.toadie_ids_era AND $left.toadie_id = $right.toadie_id " +
+        "AND $left.toadie_kind = $right.toadie_kind) " +
+        "OR (($left.toadie_ids_era = $right.toadie_ids_era) IS NOT TRUE AND $left.subject = $right.subject))"
+
+/** Whether [left] and [right] keep two different entities of one era: then one subject is not one fact ([sameFact]). */
+internal fun otherEntities(left: String, right: String): String =
+    "(($left.toadie_ids_era = $right.toadie_ids_era AND $left.toadie_id <> $right.toadie_id) IS TRUE)"
+
+/**
  * Whether the suggestion rows [left] and [right] (SQL aliases of `suggestions`, or of a recordset with the same column names and
- * `kind`) are the same CONTENT: the same fact of the same asset (asset and subject), the same action, origin, owner and transformation,
- * and a text that looks the same ([lookAlike]). Never who suggested it. The note of a link to add or to remove is no part of it: a
- * link that was said no to does not come back with other words. Nor is that of a reference to Toadie, whose kind and names are its
- * subject. The note of a correction (`CHANGE`) IS its content: what was said
- * no to is those words, and other words are another suggestion.
+ * `kind`) are the same CONTENT: the same fact of the same asset (asset and [sameFact]), the same action, origin, owner and
+ * transformation, and a text that looks the same ([lookAlike]). Never who suggested it. The note of a link to add or to remove is no
+ * part of it: a link that was said no to does not come back with other words. Nor is that of a reference to Toadie, where the fact is
+ * the relation with the entity, or with the names. The note of a correction (`CHANGE`) IS its content: what was said no to is those
+ * words, and other words are another suggestion.
  */
 internal fun sameContent(left: String, right: String): String =
-    "$left.asset_id = $right.asset_id AND $left.subject = $right.subject AND $left.action = $right.action " +
+    "$left.asset_id = $right.asset_id AND ${sameFact(left, right)} AND $left.action = $right.action " +
         "AND $left.origin IS NOT DISTINCT FROM $right.origin AND $left.transformation IS NOT DISTINCT FROM $right.transformation " +
         "AND $left.owner_id IS NOT DISTINCT FROM $right.owner_id " +
         "AND (($left.kind = 'LINK' AND $left.action <> 'CHANGE') OR ($left.kind = 'REFERENCE' AND $left.action IN ('ADD', 'REMOVE')) " +

@@ -79,13 +79,17 @@ internal fun skippedAsNotPending(ids: List<UInt>, decided: Set<UInt>): List<Sugg
 
 /**
  * Marks locked rows [ids] as decided by [decidedBy] now; the reason is null unless a person rejected them with one, and [edited] is
- * true only for one approval whose person changed the value (the row's own content stays the agent's).
+ * true only for one approval whose person changed the value (the row's own content stays the agent's). A reference whose entity left
+ * ([KEPT_ENTITY_LEFT]) was decided by its names, perhaps of another entity by then, so the row keeps the id no longer and the
+ * decision is remembered by the names (`sameContent`).
  */
 internal suspend fun markDecided(ids: Set<UInt>, status: SuggestionStatus, decidedBy: UInt, reason: String?, edited: Boolean = false) {
     if (ids.isEmpty()) return
-    val sql = SqlText("UPDATE suggestions SET status = ").bind(status.name).sql(", decided_by = ").bind(decidedBy)
+    val sql = SqlText("UPDATE suggestions sg SET status = ").bind(status.name).sql(", decided_by = ").bind(decidedBy)
         .sql(", edited = ").bind(edited).sql(", decided_at = ").bind(System.currentTimeMillis()).sql(", reason = ")
-    (reason?.let { sql.bind(it) } ?: sql.sql("NULL")).sql(" WHERE id = ").bindAnyId(ids).execute()
+    (reason?.let { sql.bind(it) } ?: sql.sql("NULL"))
+        .sql(", toadie_id = CASE WHEN $KEPT_ENTITY_LEFT THEN NULL ELSE sg.toadie_id END")
+        .sql(", toadie_ids_era = CASE WHEN $KEPT_ENTITY_LEFT THEN NULL ELSE sg.toadie_ids_era END WHERE sg.id = ").bindAnyId(ids).execute()
 }
 
 /** The keys that made the suggestions [ids], each once, in order: what the audit event of a decision names. */

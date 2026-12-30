@@ -35,6 +35,22 @@ function effecting(
 }
 
 describe("a suggested reference to Toadie", () => {
+  test("says what the entity was called when it was suggested, where Toadie renamed it since", () => {
+    const reference = suggestedReference({ identifier: "payments", suggestedAs: { blueprint: "service", identifier: "check\u202Eout" } });
+    renderWithProviders(<SuggestionChange suggestion={referenceSuggestion({ reference })} />);
+    expect(screen.getByText("service / payments")).toBeInTheDocument();
+    expect(screen.getByText(/^When suggested:/)).toHaveTextContent("service / check");
+    expect(screen.getByText(/^When suggested:/).textContent).not.toContain("\u202E");
+  });
+
+  test.each([
+    ["it goes by the names that were suggested", null],
+    ["only the case of a letter differs", { blueprint: "Service", identifier: "CHECKOUT" }],
+  ])("says nothing of it where %s", (_case, suggestedAs) => {
+    renderWithProviders(<SuggestionChange suggestion={referenceSuggestion({ reference: suggestedReference({ suggestedAs }) })} />);
+    expect(screen.queryByText(/When suggested/)).not.toBeInTheDocument();
+  });
+
   test("says the action, the relation, the entity by its title and names, and the agent's note", () => {
     const reference = suggestedReference({ kind: "USED_BY", title: "Checkout service" });
     renderWithProviders(<SuggestionChange suggestion={referenceSuggestion({ reference, text: "Found in its README" })} />);

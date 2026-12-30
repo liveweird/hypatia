@@ -50,6 +50,7 @@ export function suggestedReference(overrides: Partial<NonNullable<Suggestion["re
     toadieState: "CURRENT",
     goneSince: null,
     ownerEffect: null,
+    suggestedAs: null,
     ...overrides,
   };
 }

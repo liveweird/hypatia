@@ -14,8 +14,9 @@ import org.flywaydb.core.Flyway
 
 /**
  * V32 on a database whose queue already holds a suggestion of every earlier kind, in a database of its own: every row stays as it was
- * and valid (the new columns are NULL in all of them), and the two rules it adds refuse what a suggested reference may not be.
- * `MigrationChecksumTest` pins the file; this pins what it does to data.
+ * and valid (the new columns are NULL in all of them), and the two rules it adds refuse what a suggested reference may not be. V33 and
+ * V34 the same way: a waiting reference keeps no entity, and only a suggestion to add one may keep one, with its era.
+ * `MigrationChecksumTest` pins the files; this pins what they do to data.
  */
 class ReferenceSuggestionMigrationTest {
     private fun Connection.rows(sql: String): List<List<String?>> = createStatement().use { statement ->
@@ -70,6 +71,37 @@ class ReferenceSuggestionMigrationTest {
                 acceptsReferences(statement)
                 refusesWrongShapes(statement)
                 refusesAReferenceOnAnotherKind(statement)
+            }
+        }
+
+    @Test
+    fun `V33 and V34 keep every suggestion as it was, without an entity, which only a suggestion to add a reference may keep`() =
+        onADatabaseOfItsOwn { db, url ->
+            migrateTo(url, "32")
+            db.createStatement().use { statement ->
+                suggestOneOfEachKind(statement)
+                statement.execute(referenceSql("ADD", "ref:SAME:1"))
+                statement.execute(referenceSql("REMOVE", "unref:7", reference = "7"))
+            }
+            val all = "SELECT to_jsonb(s) - 'toadie_id' - 'toadie_ids_era' FROM suggestions s ORDER BY id"
+            val before = db.rows(all)
+            assertEquals(8, before.size)
+
+            migrateTo(url, "34")
+
+            assertEquals(before, db.rows(all))
+            val kept = db.rows("SELECT DISTINCT toadie_id, toadie_ids_era FROM suggestions")
+            assertEquals(listOf(listOf<String?>(null, null)), kept, "nothing is filled in")
+            assertEquals(listOf(listOf<String?>("1")), db.rows("SELECT ids_era FROM toadie_status"))
+            db.createStatement().use { statement ->
+                val added = "subject = 'ref:SAME:1'"
+                statement.execute("UPDATE suggestions SET toadie_id = 4294967295, toadie_ids_era = 1 WHERE $added")
+                val rule = "ck_suggestions_reference_entity"
+                statement.refused(rule, "UPDATE suggestions SET toadie_id = NULL WHERE $added")
+                statement.refused(rule, "UPDATE suggestions SET toadie_ids_era = NULL WHERE $added")
+                for (other in listOf("kind = 'DESCRIPTION'", "kind = 'LINK'", "kind = 'OWNER'", "subject = 'unref:7'")) {
+                    statement.refused(rule, "UPDATE suggestions SET toadie_id = 1, toadie_ids_era = 1 WHERE $other")
+                }
             }
         }
 

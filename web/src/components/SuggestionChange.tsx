@@ -181,8 +181,20 @@ export function ReferenceName({
   );
 }
 
+/** The names the agent gave the entity, where it goes by others now: a person may know it only by those. Not for another case of a letter, which Toadie does not tell apart. */
+function SuggestedAs({ reference }: { reference: NonNullable<Suggestion["reference"]> }) {
+  const { t } = useTranslation();
+  const { suggestedAs } = reference;
+  if (!suggestedAs || toadieKeys(suggestedAs).toLowerCase() === toadieKeys(reference).toLowerCase()) return null;
+  return (
+    <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
+      {t("suggestions.wasAt")} <MarkedName text={toadieKeys(suggestedAs)} />
+    </Text>
+  );
+}
+
 /**
- * A reference to Toadie to add or to remove: the entity, what is wrong with it now, and a note. To add, the note is the agent's,
+ * A reference to Toadie to add or to remove: the entity, what it was called when suggested, what is wrong with it now, and a note. To add, the note is the agent's,
  * which a dialog that has it in a field leaves out (`addedNote`); to remove, it is the one on the reference now (`current.text`),
  * which goes with it and which a dialog that shows it elsewhere leaves out (`removedNote`). `disclosure` controls whichever it is. `effect` says what an approval would do to the owner.
  */
@@ -206,6 +218,7 @@ export function ReferenceChange({
   return (
     <Stack gap={4}>
       <ReferenceName reference={reference} />
+      <SuggestedAs reference={reference} />
       <ToadieStateNote state={reference.toadieState} goneSince={reference.goneSince} bare />
       {reference.toadieState === "NOT_READ" && (
         <Text size="xs" c="dimmed">

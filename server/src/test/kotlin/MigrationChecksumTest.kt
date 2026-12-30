@@ -52,6 +52,8 @@ class MigrationChecksumTest {
         "V30__add_owner_toadie_team.sql" to -1805953313,
         "V31__add_asset_owner_keeps.sql" to 1201488879,
         "V32__add_reference_suggestions.sql" to -265214719,
+        "V33__keep_suggested_reference_entity.sql" to -1672021228,
+            "V34__add_toadie_ids_era.sql" to 258916730,
     )
 
     @Test

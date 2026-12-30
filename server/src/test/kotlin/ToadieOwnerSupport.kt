@@ -14,6 +14,7 @@ import ch.nokillswit.integration.KeyAccess
 import ch.nokillswit.toadie.ToadieAttempt
 import ch.nokillswit.toadie.ToadieConnectionServiceKey
 import ch.nokillswit.toadie.ToadieEntity
+import ch.nokillswit.toadie.ToadieProblem
 import ch.nokillswit.toadie.ToadieScheduleKey
 import ch.nokillswit.toadie.ToadieSourceKey
 import ch.nokillswit.users.User
@@ -83,6 +84,28 @@ internal class ToadieOwnerFixture {
     suspend fun toadieSays(vararg entities: ToadieEntity) {
         toadie.says(entities.toList())
         val attempt = checkNotNull(app.attributes[ToadieScheduleKey].refresher()).refresh(asked = true)
+        assertTrue(attempt is ToadieAttempt.Published, "$attempt")
+    }
+
+    /** As a restored Toadie: its revision went back, and a person accepts the reading. */
+    suspend fun toadieRestored(vararg entities: ToadieEntity) {
+        hold("REVISION_WENT_BACK")
+        toadie.says(entities.toList())
+        accept(ToadieProblem.REVISION_WENT_BACK)
+    }
+
+    /** As another Toadie at another address: held first, then accepted. */
+    suspend fun anotherToadie(vararg entities: ToadieEntity) {
+        connections().saveForTest(baseUrl = "https://$tag.example")
+        ScheduledCopyDatabase.postponeClock()
+        toadie.says(entities.toList())
+        val held = checkNotNull(app.attributes[ToadieScheduleKey].refresher()).refresh(asked = true)
+        assertEquals(ToadieAttempt.Failed(ToadieProblem.SOURCE_IS_ANOTHER), held)
+        accept(ToadieProblem.SOURCE_IS_ANOTHER)
+    }
+
+    private suspend fun accept(hold: ToadieProblem) {
+        val attempt = checkNotNull(app.attributes[ToadieScheduleKey].refresher()).refresh(asked = true, accept = hold)
         assertTrue(attempt is ToadieAttempt.Published, "$attempt")
     }
 

@@ -31,7 +31,10 @@ internal class ReferencesApplied(
     val limited: List<Ready>,
 )
 
-/** A reference to add as its asset tells them apart: by the entity its names mean, else by the names without case ([means]). */
+/** The entity a suggestion to add a reference means, under the names it goes by now, which are what an approval writes. */
+internal class MeantEntity(val id: Long, val blueprint: String, val identifier: String)
+
+/** A reference to add as its asset tells them apart: by the entity it means, else by the names without case ([means]). */
 private data class Said(val assetId: UInt, val kind: ToadieReferenceKind, val means: String)
 
 private val Ready.toToadie: ReadyReference get() = checkNotNull(reference) { "suggestion $id names no reference" }
@@ -41,18 +44,20 @@ private val Ready.toToadie: ReadyReference get() = checkNotNull(reference) { "su
  * has the entity each one to add was judged to mean, and [edited] says that a person changed the note of the one row there is. The
  * removals come first, in the order of the references, and make room; then the additions, each only while its asset has room, so
  * that one that does not fit is left and never the whole call refused. Rows that say the same (two keys, one reference to add or to
- * remove) make it once, with one history line that names both keys.
+ * remove; also two that named one entity differently with one note) make it once, with that note and one history line that names
+ * both keys; with other notes they are rivals and never come here together. A reference to add takes the names its entity has now,
+ * and the suggested ones where it means none.
  */
 internal suspend fun applyReferences(
     events: EventLog,
     ready: List<Ready>,
-    entities: Map<UInt, Long>,
+    entities: Map<UInt, MeantEntity>,
     actingUserId: UInt,
     edited: Boolean = false,
 ): ReferencesApplied {
     val removals = ready.filter { it.action == SuggestionAction.REMOVE }.groupBy { checkNotNull(it.toToadie.referenceId) }.toSortedMap()
     val additions = ready.filter { it.action == SuggestionAction.ADD }
-        .groupBy { Said(it.assetId, it.toToadie.names.kind, entities[it.id]?.toString() ?: it.toToadie.subject) }
+        .groupBy { Said(it.assetId, it.toToadie.names.kind, entities[it.id]?.id?.toString() ?: it.toToadie.subject) }
     for ((id, rows) in removals) {
         val params = suggestionEventParams(rows, edited = false)
         removeToadieReference(events, id, actingUserId, Reach.EVERYTHING, ToadieReferenceEntry.PERSON, params)
@@ -66,10 +71,12 @@ internal suspend fun applyReferences(
             continue
         }
         val first = rows.first()
-        val (kind, blueprint, identifier) = first.toToadie.names
-        val request = ToadieReferenceRequest(kind, blueprint, identifier, first.text)
+        val names = first.toToadie.names
+        val meant = entities[first.id]
+        val request =
+            ToadieReferenceRequest(names.kind, meant?.blueprint ?: names.blueprint, meant?.identifier ?: names.identifier, first.text)
         val item = ToadieReferenceToAdd(said.assetId, request, suggestionEventParams(rows, edited))
-        created += storeToadieReference(events, item, entities[first.id], actingUserId)
+        created += storeToadieReference(events, item, meant?.id, actingUserId)
         applied += rows
     }
     return ReferencesApplied(created, removals.keys.toList(), applied.mapTo(HashSet()) { it.assetId }, applied, limited)
@@ -90,7 +97,8 @@ private val REFERENCE_ACTIONS = setOf(SuggestionAction.ADD, SuggestionAction.REM
  * already when the person changed its note, or has 50 references already), then for a `revision` that is not the asset's (a
  * reference takes none itself), then for the conditions of [REFERENCE_FORCEABLE] without `force` and, with it, for a
  * `conditionStamp` that is not the suggestion's now. One that is `ALREADY_SO` is approved and nothing is written. A forced one to
- * add means what its names mean now, also none, as when a person types them. [applied] is [row] with the person's note in it, which
+ * add means what the row means now (`SuggestionReferenceReads.kt`), also none, with the suggested names then, as when a person types
+ * them. [applied] is [row] with the person's note in it, which
  * only one to add can have; an approval with another note than the agent's is `edited`.
  */
 internal suspend fun approveOneReference(

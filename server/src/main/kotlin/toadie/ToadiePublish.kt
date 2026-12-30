@@ -7,7 +7,8 @@ import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 /*
  * Moving a staged reading into the copy: one transaction that holds the status row from its first statement to its commit
  * (`.claude/docs/persistence.md` "Toadie copy"). Only what differs is written. Teams and relations are compared with `EXCEPT`,
- * which sorts or hashes whatever the planner believes about the tables.
+ * which sorts or hashes whatever the planner believes about the tables. A publish never writes `suggestions`: an approval locks
+ * suggestion rows and then shares the status row, so the other order could deadlock.
  */
 
 /** How a publish ended. */
@@ -25,9 +26,10 @@ internal class ToadiePublisher(private val database: R2dbcDatabase) {
      * Publishes what [claim] staged, which [reading] read from [address], when the claim is still the last one. A reading from
      * another source or of an older revision is held back unless [accepted] is that very hold and it was recorded before. An
      * accepted one also looks for the references' entities again (`ToadieReferenceIds.kt`), because the ids belonged to what was
-     * there before. A reading of no entity at all is published like any other: entities that references point at are only marked
-     * gone, and the next good reading brings everything back. The copy is current as of when the claim was taken, before Toadie was
-     * asked: that is what a reference is compared with, and what an entity is gone since.
+     * there before, and begins a new era of ids (`ids_era`), so that an id a waiting suggestion keeps no longer counts. A reading
+     * of no entity at all is published like any other: entities that references point at are only marked gone, and the next good
+     * reading brings everything back. The copy is current as of when the claim was taken, before Toadie was asked: that is what a
+     * reference is compared with, and what an entity is gone since.
      *
      * The ties of owners (`ToadieOwnerTies.kt`) and then the references are written last, so that people who change one of
      * either do not wait for the entities and relations.
@@ -71,6 +73,7 @@ internal class ToadiePublisher(private val database: R2dbcDatabase) {
             .sql(", source_address_sha256 = ").bind(address)
             .sql(", last_success_at = ").bind(claim.takenAt)
             .sql(", next_reading_at = ").bind(next)
+            .sql(if (hold == null) "" else ", ids_era = ids_era + 1")
             .sql(", problem = NULL, held_back = NULL, revision_hold_covered = FALSE, claimed_until = NULL, ")
             .sql("entity_count = (SELECT count(*) FROM toadie_entities WHERE gone_since IS NULL) WHERE id = 1")
             .execute()

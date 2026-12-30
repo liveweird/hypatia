@@ -286,8 +286,8 @@ class SuggestionReferenceTest {
                 assertEquals(1, agent.suggest(adding(orders.id, store, note = "reworded")).suggested)
                 val reworded = list("&assetId=${orders.id}").items.single()
                 assertEquals(md5(store.id.toString()), rowOf(reworded.id).baseHash, "it means one by now")
-                toadieSays(store.copy(identifier = "renamed-$tag"), entity("store"))
-                assertEquals(SuggestionCondition.CHANGED_SINCE, list("&assetId=${orders.id}").items.single().condition)
+                toadieSays(entity("store"))
+                assertEquals(SuggestionCondition.CHANGED_SINCE, list("&assetId=${orders.id}").items.single().condition, "it is gone")
             }
         }
 
@@ -399,7 +399,7 @@ class SuggestionReferenceTest {
     // --- Conditions -----------------------------------------------------------------------------------------------------------
 
     @Test
-    fun `names that meant an entity and mean another or none are changed since`() = shop { shop ->
+    fun `an entity that was meant and is gone, or cannot be told, is changed since`() = shop { shop ->
         with(shop) {
             val store = entity("store").titled("The store")
             toadieSays(store)
@@ -411,9 +411,12 @@ class SuggestionReferenceTest {
             assertEquals(Triple(SuggestionCondition.OK, ToadieState.CURRENT, "Another title"), now())
 
             toadieSays(store.copy(identifier = "renamed-$tag"))
-            assertEquals(Triple(SuggestionCondition.CHANGED_SINCE, ToadieState.UNKNOWN, null), now(), "renamed")
+            assertEquals(Triple(SuggestionCondition.OK, ToadieState.CURRENT, "The store"), now(), "renamed")
 
-            toadieSays(store.copy(identifier = "renamed-$tag"), entity("store").titled("The heir"))
+            toadieSays(entity("other"))
+            assertEquals(Triple(SuggestionCondition.CHANGED_SINCE, ToadieState.UNKNOWN, null), now(), "gone")
+
+            toadieSays(entity("store").titled("The heir"))
             assertEquals(Triple(SuggestionCondition.CHANGED_SINCE, ToadieState.CURRENT, "The heir"), now(), "the name is another's")
 
             toadieSays(store)

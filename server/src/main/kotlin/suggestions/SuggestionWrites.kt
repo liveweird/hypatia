@@ -24,6 +24,7 @@ import ch.nokillswit.infra.db.idOrNull
 import ch.nokillswit.infra.db.insertRows
 import ch.nokillswit.infra.db.int
 import ch.nokillswit.infra.db.long
+import ch.nokillswit.infra.db.longOrNull
 import ch.nokillswit.infra.db.optionalEnum
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
@@ -38,7 +39,7 @@ import kotlinx.serialization.json.put
  * changes: a correction deletes the key's pending row and inserts a new one with a new id, so approving id N always approves what
  * the reviewer saw for id N. The new row INHERITS the base hash and the creation time of the row it replaces (what it would replace,
  * and when the fact was first suggested): a reworded rerun must not renew the protection against what somebody changed since. Only
- * a withdrawal and a new suggestion start again. A row about a link differs in its base, not in its time ([baseHashOf]). What an
+ * a withdrawal and a new suggestion start again. A row about a link differs in its base, not in its time ([baseOf]). What an
  * agent wrote is judged like what a person types, and in addition refused when it hides characters
  * (`requireNoInvisibleCharacters`). Nothing here puts the text of a suggestion in a message.
  */
@@ -68,7 +69,8 @@ internal class Proposal(
     val reference: ProposedReference? = null,
     /**
      * What the row remembers of the reading the proposal was made of: for a link to remove or correct the hash of what it said
-     * ([linkContents]), for a reference to add that of the entity its names mean. A text's or an owner's is its asset's.
+     * ([linkContents]), for a reference to add that of the entity its names mean, whose id is in [ProposedReference.meant]. A text's or
+     * an owner's is its asset's.
      */
     val readBase: String? = null,
 ) {
@@ -94,10 +96,26 @@ internal class ProposedLink(
 )
 
 /**
- * What a reference to add or to remove says: its [names], the [referenceId] of one to remove, and whether the asset says the same
- * already ([saidByCatalog], of one to add).
+ * What a reference to add or to remove says: its [names], the [referenceId] of one to remove, and, of one to add, the entity those
+ * names [meant] in the reading of `readBase` and whether the asset says the same already ([saidByCatalog]). [unknown] is the refusal
+ * of names that the copy does not have, raised unless the key has this suggestion waiting.
  */
-internal class ProposedReference(val names: ReferenceNames, val referenceId: UInt? = null, val saidByCatalog: Boolean = false)
+internal class ProposedReference(
+    val names: ReferenceNames,
+    val referenceId: UInt? = null,
+    val saidByCatalog: Boolean = false,
+    val meant: KeptEntity? = null,
+    val unknown: BadRequestException? = null,
+)
+
+/** Toadie's id of an entity and the era of ids it is one of (`toadie_status.ids_era`): they are stored together or not at all. */
+internal data class KeptEntity(val id: Long, val era: Int)
+
+/** What a row remembers of one reading: the base [hash] and, for a reference to add, the [entity] that hash is of. */
+private class Base(val hash: String?, val entity: KeptEntity? = null) {
+    /** This, without the entity where the names now [meant] another one. None (they mean nothing, or it cannot be said) keeps it. */
+    fun unlessAnother(meant: KeptEntity?): Base = if (entity != null && meant != null && meant.id != entity.id) Base(hash) else this
+}
 
 internal fun SuggestedMetadata.toProposal(): Proposal = when (this) {
     is SuggestedDescription -> textProposal(SuggestionKind.DESCRIPTION, SUBJECT_DESCRIPTION, "description", MAX_DESCRIPTION_LENGTH, text)
@@ -152,7 +170,7 @@ private class PendingRow(
     val transformation: LinkTransformation?,
     val ownerId: UInt?,
     val toadieKind: ToadieReferenceKind?,
-    val baseHash: String?,
+    val base: Base,
     val createdAt: Long,
 )
 
@@ -168,8 +186,8 @@ private class Rejection(val reason: String?, val rejectedAt: Long)
 private fun Proposal.refusedBy(rejection: Rejection) =
     SuggestionRefusal(assetId, kind, action, subject, rejection.reason, rejection.rejectedAt, reference?.names)
 
-/** A row to store: [baseHash] and [createdAt] are the replaced row's where it keeps them ([plan]); [createdAt] null is now. */
-private data class Insert(val proposal: Proposal, val baseHash: String?, val createdAt: Long?)
+/** A row to store: [base] and [createdAt] are the replaced row's where it keeps them ([plan]); [createdAt] null is now. */
+private data class Insert(val proposal: Proposal, val base: Base, val createdAt: Long?)
 
 /** What one call will do, worked out before anything is written, so the cap can refuse the whole call. */
 private class Plan(
@@ -240,6 +258,7 @@ internal suspend fun storeSuggestions(
     requireKnownOwners(wanted)
     lockKey(clientId)
     val pending = lockPending(clientId, wanted)
+    requireEntities(wanted, pending)
     // After the lock, in a later statement: a person rejecting this very row just now is seen, and the repeat is refused.
     val plan = plan(wanted, readConfirmed(assetIds), pending, readRejections(wanted))
     val pendingNow = pendingCount(clientId)
@@ -284,6 +303,14 @@ private suspend fun requireKnownClassifications(wanted: List<Proposal>) {
     ids.firstOrNull { it !in known }?.let { throw BadRequestException("Unknown classification: $it") }
 }
 
+/**
+ * `400` for a reference to add whose names the copy does not have, the first in the call, unless the key has that very suggestion
+ * waiting: its entity was renamed since, and a rerun of the call must not be refused for it.
+ */
+private fun requireEntities(wanted: List<Proposal>, pending: Map<Pair<UInt, String>, PendingRow>) {
+    wanted.firstNotNullOfOrNull { proposal -> proposal.reference?.unknown?.takeIf { proposal.fact !in pending } }?.let { throw it }
+}
+
 /** One lock per key to the end of the transaction, so the cap is exact however many requests a key makes at once. */
 internal suspend fun lockKey(clientId: UInt) {
     SqlText("SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext('hypatia.suggestions'), CAST(").bind(clientId.toInt().toLong())
@@ -297,7 +324,7 @@ internal suspend fun lockKey(clientId: UInt) {
 private suspend fun lockPending(clientId: UInt, wanted: List<Proposal>): Map<Pair<UInt, String>, PendingRow> {
     return SqlText(
         "SELECT s.id, s.asset_id, s.subject, s.action, s.text_value, s.origin, s.transformation, s.owner_id, s.toadie_kind, " +
-            "s.base_hash, s.created_at ",
+            "s.base_hash, s.toadie_id, s.toadie_ids_era, s.created_at ",
     )
         .sql("FROM suggestions s JOIN ")
         .sql("jsonb_to_recordset(CAST(").bind(factsJson(wanted)).sql(" AS jsonb)) AS f(asset_id bigint, subject text) ")
@@ -312,7 +339,10 @@ private suspend fun lockPending(clientId: UInt, wanted: List<Proposal>): Map<Pai
                 transformation = row.optionalEnum<LinkTransformation>("transformation", StoredRow("Suggestion", row.id("id"))),
                 ownerId = row.idOrNull("owner_id"),
                 toadieKind = row.optionalEnum<ToadieReferenceKind>("toadie_kind", StoredRow("Suggestion", row.id("id"))),
-                baseHash = row.textOrNull("base_hash"),
+                base = Base(
+                    row.textOrNull("base_hash"),
+                    row.longOrNull("toadie_id")?.let { KeptEntity(it, row.int("toadie_ids_era")) },
+                ),
                 createdAt = row.long("created_at"),
             )
         }.toMap()
@@ -337,6 +367,9 @@ private fun contentsJson(wanted: List<Proposal>): String = JsonArray(
             put("origin", proposal.origin?.name)
             put("transformation", proposal.transformation?.name)
             put("owner_id", proposal.ownerId?.toLong())
+            put("toadie_kind", proposal.reference?.names?.kind?.name)
+            put("toadie_id", proposal.reference?.meant?.id)
+            put("toadie_ids_era", proposal.reference?.meant?.era)
         }
     },
 ).toString()
@@ -351,7 +384,8 @@ private fun contentsJson(wanted: List<Proposal>): String = JsonArray(
 private suspend fun readRejections(wanted: List<Proposal>): Map<Int, Rejection> =
     SqlText("SELECT DISTINCT ON (f.ord) f.ord, s.reason, s.decided_at FROM jsonb_to_recordset(CAST(").bind(contentsJson(wanted))
         .sql(" AS jsonb)) AS f(ord bigint, asset_id bigint, subject text, action text, kind text, text_value text, origin text, ")
-        .sql("transformation text, owner_id bigint) JOIN suggestions s ON ${standingRejection("s", "f")} ")
+        .sql("transformation text, owner_id bigint, toadie_kind text, toadie_id bigint, toadie_ids_era integer) ")
+        .sql("JOIN suggestions s ON ${standingRejection("s", "f")} ")
         .sql("ORDER BY f.ord, s.decided_at DESC, s.id DESC")
         .rows { row -> row.int("ord") to Rejection(row.textOrNull("reason"), row.long("decided_at")) }.toMap()
 
@@ -388,7 +422,7 @@ private suspend fun readConfirmed(assetIds: Set<UInt>): Map<UInt, Confirmed> {
  * person rejected before (by any key) is refused with the newest reason, and the key's pending row, if any, stays as it is; the same
  * as the key's pending row is left alone, with its old base (a repeat never renews it: a blind rerun must not hide that the field
  * changed since); anything else replaces that row, with ITS base and creation time (a reworded rerun is no fresh look at the field
- * either; which base a row about a link gets is [baseHashOf]), or is new.
+ * either; which base a row about a link gets is [baseOf]), or is new.
  */
 private fun plan(
     wanted: List<Proposal>,
@@ -417,8 +451,8 @@ private fun plan(
             waiting != null && waiting.sameAs(proposal) -> alreadyWaiting++
             else -> {
                 waiting?.let { deletes += it.id }
-                // A correction keeps when the row it replaces was first suggested, and what that one remembers ([baseHashOf]).
-                inserts += Insert(proposal, baseHashOf(proposal, waiting, present), waiting?.createdAt)
+                // A correction keeps when the row it replaces was first suggested, and what that one remembers ([baseOf]).
+                inserts += Insert(proposal, baseOf(proposal, waiting, present), waiting?.createdAt)
             }
         }
     }
@@ -427,9 +461,11 @@ private fun plan(
 
 /**
  * What the row of [proposal] remembers, when it replaces [waiting] or is new. A text's, an owner's and a reference's base is the
- * replaced row's: the row holds nothing of a later reading. Only a reference whose names meant no entity yet remembers the one they
- * mean by now, which protects more and hides nothing. A row about a link does hold something of it (a correction keeps fields of the
- * link as just read), so:
+ * replaced row's: the row holds nothing of a later reading. A reference's entity and era go with its base, never one of another
+ * reading beside it (a row from before ids were kept stays without). Where the names of the new call mean ANOTHER entity than the
+ * one kept, the row keeps the base and loses the id and era: it goes by its names, which the old hash does not match, and so reads
+ * as changed. Only a reference whose names meant no entity yet remembers the one they mean by now, which protects more and hides
+ * nothing. A row about a link does hold something of it (a correction keeps fields of the link as just read), so:
  *
  * - replacing a row with another action (a removal and a correction of one link), it has the base of its own reading. It keeps the
  *   date all the same, from which a removal is judged by the history too: a removal that replaces a correction reads
@@ -439,18 +475,21 @@ private fun plan(
  *   suggested), and the newer one would renew the protection. A correction without a base reads `CHANGED_SINCE` until it is
  *   withdrawn.
  */
-private fun baseHashOf(proposal: Proposal, waiting: PendingRow?, confirmed: Confirmed): String? = when {
-    waiting == null -> proposal.readBase ?: confirmed.hashes[proposal.kind]
-    proposal.kind == SuggestionKind.REFERENCE && waiting.baseHash == NO_ENTITY_HASH -> proposal.readBase
-    proposal.kind != SuggestionKind.LINK -> waiting.baseHash
-    waiting.action != proposal.action -> proposal.readBase
-    else -> waiting.baseHash.takeIf { it == proposal.readBase }
+private fun baseOf(proposal: Proposal, waiting: PendingRow?, confirmed: Confirmed): Base {
+    val read = Base(proposal.readBase ?: confirmed.hashes[proposal.kind], proposal.reference?.meant)
+    return when {
+        waiting == null -> read
+        proposal.kind == SuggestionKind.REFERENCE && waiting.base.hash == NO_ENTITY_HASH -> read
+        proposal.kind != SuggestionKind.LINK -> waiting.base.unlessAnother(read.entity)
+        waiting.action != proposal.action -> Base(proposal.readBase)
+        else -> Base(waiting.base.hash.takeIf { it == proposal.readBase })
+    }
 }
 
 private suspend fun write(clientId: UInt, suggestedBy: UInt, plan: Plan, paths: Map<UInt, String>) {
     if (plan.deletes.isNotEmpty()) SqlText("DELETE FROM suggestions WHERE id = ").bindAnyId(plan.deletes).execute()
     val now = System.currentTimeMillis()
-    Suggestions.insertRows(plan.inserts) { (proposal, baseHash, createdAt) ->
+    Suggestions.insertRows(plan.inserts) { (proposal, base, createdAt) ->
         this[Suggestions.clientId] = clientId
         this[Suggestions.suggestedBy] = suggestedBy
         this[Suggestions.assetId] = proposal.assetId
@@ -471,7 +510,9 @@ private suspend fun write(clientId: UInt, suggestedBy: UInt, plan: Plan, paths: 
         this[Suggestions.toadieBlueprint] = proposal.reference?.names?.blueprint
         this[Suggestions.toadieIdentifier] = proposal.reference?.names?.identifier
         this[Suggestions.referenceId] = proposal.reference?.referenceId
-        this[Suggestions.baseHash] = baseHash
+        this[Suggestions.toadieId] = base.entity?.id
+        this[Suggestions.toadieIdsEra] = base.entity?.era
+        this[Suggestions.baseHash] = base.hash
         this[Suggestions.status] = SuggestionStatus.PENDING
         this[Suggestions.createdAt] = createdAt ?: now
     }
