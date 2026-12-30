@@ -7,12 +7,12 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Integrations
 
-- [new] **A suggested reference to Toadie follows a rename.** One that waits keeps the names the agent gave. When the entity is renamed in
-  Toadie meanwhile, it reads "Changed since", and the agent has to suggest it again.
 - [new] **Names of Toadie read out by a limited key.** `get_asset` tells a key that sees only some databases how many use an entity, not
   who, but `toadieUsers` in `run_query` with `STARTS WITH` or `=~` gives the names letter by letter. Allow such a key whole names only.
-- [new] **An owner and a "Same as" reference suggested for one asset, approved together.** The warning about an owner that Toadie does not
-  name compares with what Toadie says now, not with what it says once that reference is approved too.
+- [new] **A removed reference to Toadie whose entity was renamed twice.** A waiting suggestion of the same reference knows the entity's name of then and
+  of now, not one in between, so a person who added and removed it under that name is not noticed, and a bulk approval adds it again.
+- [new] **Find a suggested reference by the entity's new name.** The search on the Suggestions page matches the names the agent gave, though
+  the list shows the present ones after a rename.
 - [new] **At most about 20 mentions of an owner in one query.** Each keeps a copy of the map of Toadie's owners in PostgreSQL until the query
   ends: a query of the greatest length takes 170 MB with 5,000 links to Toadie and 340 MB with 20,000, and four may run at once.
 - [new] **A reference added while Toadie is away.** It takes the entity that had the name at the last reading. When that entity was renamed
@@ -87,5 +87,3 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Restoring a backup as ready commands**, and whether the repository ships a scheduled backup for Kubernetes.
 - [new] **Known weaknesses in npm packages stop a build**, as for Gradle. It can turn a build red for reasons outside this repository.
 - [new] **Who sees that an import is scheduled, and by whom.** Everybody who is signed in does today.
-- [new] **The server tests on GitHub take 16 to 18 minutes**, 13 at 0.29.0, and a slow machine needed more than 20. The build could run them in
-  two processes there, as `-PtestForks` does here.

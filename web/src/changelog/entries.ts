@@ -17,6 +17,34 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.33.0",
+    date: "2026-12-30",
+    en: `- **Suggested links follow a rename in Toadie.** When an entity is renamed while a suggested link to it waits, the suggestion still means that entity. It shows the new name, with the old one beneath, and you can approve it as usual.
+- **A "no" follows a rename too.** When you reject a suggested link, the same link stays refused after the entity gets another name.
+- **Owners and links approved together.** When you approve an owner together with "Same as" links for the same asset, the warning now looks at the owner that Toadie will name afterwards. Where that cannot be known, it says "may".
+- **No note gets lost.** When two agents suggest a link to the same entity with different notes, you choose which one to keep, also when they call the entity by its old and its new name.
+
+**Good to know**
+- Links that were already waiting before this update do not follow a rename. They are judged by their names, as before.
+
+**Before you update**
+- Take a backup of the database first, as always. This update adds columns when Hypatia starts. Your data stays as it is.
+- Stop the old version before you start the new one. The two must not run on the same database at the same time.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Proponowane odniesienia podążają za zmianą nazwy w Toadie.** Gdy encja zmieni nazwę, a odniesienie do niej czeka na decyzję, propozycja nadal dotyczy tej samej encji. Pokazuje nową nazwę, a pod nią starą, i można ją zatwierdzić jak zwykle.
+- **Odmowa też podąża za zmianą nazwy.** Gdy odrzucisz proponowane odniesienie, to samo odniesienie pozostaje odrzucone także po zmianie nazwy encji.
+- **Właściciele i odniesienia zatwierdzane razem.** Gdy zatwierdzasz właściciela razem z odniesieniami „To samo co” dla tego samego zasobu, ostrzeżenie bierze pod uwagę właściciela, którego Toadie wskaże potem. Tam, gdzie nie da się tego ustalić, mówi, że „może”.
+- **Żadna notatka nie ginie.** Gdy dwa agenty proponują odniesienie do tej samej encji z różnymi notatkami, wybierasz, którą zachować, także wtedy, gdy nazywają encję starą i nową nazwą.
+
+**Warto wiedzieć**
+- Odniesienia, które czekały już przed tą aktualizacją, nie podążają za zmianą nazwy. Są oceniane po nazwach, tak jak dotąd.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja dodaje kolumny przy starcie Hypatii. Twoje dane pozostają bez zmian.
+- Zatrzymaj starą wersję, zanim uruchomisz nową. Nie mogą działać jednocześnie na tej samej bazie danych.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.32.0",
     date: "2026-12-29",
     en: `- **See how many owners wait for a decision.** The menu shows the number beside "Owners to decide", and the overview has a line with a link to them. Both appear only where Hypatia reads Toadie.
