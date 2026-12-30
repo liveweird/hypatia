@@ -44,6 +44,20 @@
    - *Expected*: `204`; **Metadata** says "Toadie says <team>." and offers **Follow Toadie**; the menu's **Owners to decide** has a
      number (its value is not judged).
 
+## Scenario: a suggested reference follows its entity through a rename in Toadie, and approving it with another owner says which one Toadie will name
+
+1. With a team, its entity and a tied owner as above, the agent suggests that a table is the same as the entity, and another owner for
+   the table. Then the entity gets another identifier and title in Toadie, and Hypatia reads it.
+2. The administrator opens the suggestions of the database.
+   - *Expected*: the row of the reference shows the new title, and beneath "When suggested:" with the old names; it does not say
+     "Changed since".
+3. They select the suggestion of the owner alone, then the one of the reference too.
+   - *Expected*: no warning at first, since Toadie names no owner yet; with both, that one of them sets an owner other than the one
+     Toadie will name, and "Show them" names the team's owner.
+4. They approve both and open the table's page.
+   - *Expected*: `200` and "2 suggestions approved."; the **Toadie** card has the entity by its new names, and **Metadata** says
+     "Toadie says <team>."
+
 ## Scenario: an agent with a trusted key adds a reference at once, the page says it came through an agent, and the agent removes it again
 
 1. With a team, its entity and a tied owner as above, the agent calls `add_toadie_references` twice with the same item.

@@ -1,10 +1,10 @@
 import type { APIRequestContext } from "@playwright/test";
 import { apiLogin, bearer, createClient, createOwner, deleteOwner, mcpCall, revokeClient, seedShop, tableOf, withOwnApi } from "./catalog";
 import { cardOf, expect, login, openSuggestionsOf, pickOption, test, uniqueText, waitForApi } from "./helpers";
-import { addToadieEntity, awaitInCopy, needsToadieStub, removeToadieEntities } from "./toadieStub";
+import { addToadieEntity, awaitInCopy, changeToadieEntity, needsToadieStub, removeToadieEntities } from "./toadieStub";
 
-// Owns, per journey: one throwaway database (e2e-agentref-…, e2e-agentref-now-…, e2e-agentref-edit-…) with a source schema of its own, one key
-// (revoked in `finally`), one owner (key e2e-own-agentref-…; the journey that edits has a second, e2e-own-agentother-…) and a team of the stand-in Toadie (identifier e2e-agentref-…) with entities of it.
+// Owns, per journey: one throwaway database (e2e-agentref-…, e2e-agentref-now-…, e2e-agentref-edit-…, e2e-agentref-moved-…) with a source schema of its own, one key
+// (revoked in `finally`), one owner (key e2e-own-agentref-…; the journeys that edit and rename have a second, e2e-own-agentother-…) and a team of the stand-in Toadie (identifier e2e-agentref-…) with entities of it.
 
 /** A team with an owner tied to it and one entity of the team, all read by Hypatia; `undo` takes them away, also after a timeout. */
 async function ownedEntity(request: APIRequestContext, token: string) {
@@ -21,9 +21,10 @@ async function ownedEntity(request: APIRequestContext, token: string) {
     });
     await deleteOwner(owner.id);
   };
+  let entityId;
   try {
     await addToadieEntity(request, { blueprint: "_team", identifier, title: team });
-    await addToadieEntity(request, { ...entity, team: identifier });
+    entityId = await addToadieEntity(request, { ...entity, team: identifier });
     await awaitInCopy(request, token, identifier, team);
     await awaitInCopy(request, token, entity.identifier, entity.title);
     expect((await request.put(tie, { headers: bearer(token), data: { identifier } })).status(), "tie the owner, by API").toBe(204);
@@ -31,7 +32,7 @@ async function ownedEntity(request: APIRequestContext, token: string) {
     await undo();
     throw error;
   }
-  return { team, teamIdentifier: identifier, entity, undo };
+  return { team, teamIdentifier: identifier, entity, entityId, undo };
 }
 
 /** The path of the request that approves the one suggestion of the key that waits about an asset. */
@@ -181,6 +182,71 @@ test("a person rewrites the note of a suggested reference while approving it, an
     await expect(cardOf(page, "Metadata")).toContainText(`Toadie says ${team}.`);
     await expect(cardOf(page, "Metadata").getByRole("button", { name: "Follow Toadie", exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: /^Owners to decide \d+\+? waiting for a decision$/ })).toBeVisible();
+  } finally {
+    await withOwnApi((api, own) => revokeClient(api, own, writer.id));
+    await shop.cleanup();
+    await deleteOwner(other.id);
+    await undo();
+  }
+});
+
+test("a suggested reference follows its entity through a rename in Toadie, and approving it with another owner says which one Toadie will name", async ({
+  page,
+  request,
+}) => {
+  // Three waits for Hypatia's next reading of the stand-in, each of up to 30 s.
+  test.setTimeout(150_000);
+  await needsToadieStub(request);
+  const token = await apiLogin(request);
+  const { team, entity, entityId, undo } = await ownedEntity(request, token);
+  const key = uniqueText("e2e-own-agentother");
+  const other = await createOwner(request, token, { key, name: `E2E other owner ${key}` });
+  const shop = await seedShop(request, "agentref-moved");
+  const agent = uniqueText("e2e-agentref-mover");
+  const writer = await createClient(request, token, agent, "write");
+  try {
+    const table = await tableOf(request, shop, "customers");
+    const reference = { path: table.path, kind: "SAME", blueprint: entity.blueprint, identifier: entity.identifier };
+    const suggested = await mcpCall(request, writer.apiKey, "add_toadie_references", { items: [reference] });
+    expect(suggested.data).toMatchObject({ mode: "suggested", suggested: 1 });
+    const owned = await mcpCall(request, writer.apiKey, "annotate_assets", { items: [{ path: table.path, owner: key }] });
+    expect(owned.data).toMatchObject({ mode: "suggested", suggested: 1 });
+
+    const renamed = { identifier: `${entity.identifier}-moved`, title: `${entity.title} moved` };
+    await changeToadieEntity(request, entityId, renamed);
+    await awaitInCopy(request, token, renamed.identifier, renamed.title);
+
+    // The entity goes by its new names, with the one the agent knew beneath, and is ready to approve: nothing reads "Changed since".
+    await login(page);
+    const list = await openSuggestionsOf(page, shop);
+    const row = list.getByRole("row", { name: `Add a Toadie reference: customers, key ${agent}` });
+    await expect(row).toContainText(renamed.title);
+    await expect(row).toContainText(`When suggested: ${entity.blueprint} / ${entity.identifier}`);
+    await expect(row).not.toContainText("Changed since");
+
+    // Toadie names no owner yet, so the owner alone is nothing to warn about; with the reference it is.
+    await list.getByRole("row", { name: `Set the owner: customers, key ${agent}` }).getByRole("checkbox").check();
+    const warning = page.getByText(/^1 of them sets an owner other than the one Toadie will name once these are approved/);
+    await expect(page.getByRole("region", { name: "Decide on the selected suggestions" })).toBeVisible();
+    await expect(warning).toHaveCount(0);
+    await row.getByRole("checkbox").check();
+    await expect(warning).toBeVisible();
+    await page.getByRole("button", { name: /^Show them/ }).click();
+    await expect(page.getByRole("group", { name: "What they can do to owners" })).toContainText(`Toadie will name ${team} for it`);
+    const [approved] = await Promise.all([
+      waitForApi(page, { method: "POST", path: "/api/v1/suggestions/approve" }),
+      page
+        .getByRole("region", { name: "Decide on the selected suggestions" })
+        .getByRole("button", { name: "Approve 2", exact: true })
+        .click(),
+    ]);
+    expect(approved.status()).toBe(200);
+    await expect(page.getByRole("group", { name: "What the decision did" })).toContainText("2 suggestions approved.");
+
+    // What was said is what happens: the table is the renamed entity, and its owner waits for a decision.
+    await page.goto(`/assets/${table.id}`);
+    await expect(cardOf(page, "Toadie").getByText(`${entity.blueprint} / ${renamed.identifier}`, { exact: true })).toBeVisible();
+    await expect(cardOf(page, "Metadata")).toContainText(`Toadie says ${team}.`);
   } finally {
     await withOwnApi((api, own) => revokeClient(api, own, writer.id));
     await shop.cleanup();
