@@ -44,6 +44,8 @@ import ch.nokillswit.connectors.MySqlConnector
 import ch.nokillswit.connectors.PostgresConnector
 import ch.nokillswit.connectors.RedisConnector
 import ch.nokillswit.infra.crypto.FieldCipherKey
+import ch.nokillswit.mail.MailSettingsService
+import ch.nokillswit.mail.MailSettingsServiceKey
 import ch.nokillswit.integration.IntegrationClientService
 import ch.nokillswit.integration.IntegrationClientServiceKey
 import ch.nokillswit.query.QueryService
@@ -359,6 +361,7 @@ private fun Application.publishCatalog(database: R2dbcDatabase) {
     attributes.put(LinkServiceKey, LinkService(database))
     attributes.put(ToadieReferenceServiceKey, ToadieReferenceService(database))
     attributes.put(ToadieConnectionServiceKey, ToadieConnectionService(database, attributes[FieldCipherKey], developmentMode))
+    attributes.put(MailSettingsServiceKey, MailSettingsService(database, attributes[FieldCipherKey], developmentMode))
     attributes.put(LineageExemptionServiceKey, LineageExemptionService(database))
     attributes.put(LineageCheckServiceKey, LineageCheckService(database))
     attributes.put(ClassificationServiceKey, ClassificationService(database))

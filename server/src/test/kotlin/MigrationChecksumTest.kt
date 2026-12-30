@@ -54,6 +54,7 @@ class MigrationChecksumTest {
         "V32__add_reference_suggestions.sql" to -265214719,
         "V33__keep_suggested_reference_entity.sql" to -1672021228,
             "V34__add_toadie_ids_era.sql" to 258916730,
+        "V35__create_mail_settings.sql" to -1817151686,
     )
 
     @Test

@@ -4,6 +4,7 @@ import ch.nokillswit.auth.hashPassword
 import ch.nokillswit.auth.passwordValidationError
 import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.infra.crypto.LocalKeysKey
+import ch.nokillswit.mail.settleMailSettings
 import ch.nokillswit.sync.SyncServiceKey
 import ch.nokillswit.toadie.settleToadieConnection
 import ch.nokillswit.users.UserServiceKey
@@ -38,6 +39,7 @@ suspend fun Application.configureBootstrap() {
     val userService = attributes[UserServiceKey]
     settleCatalog()
     settleToadieConnection()
+    settleMailSettings()
 
     val adminInitialPassword = environment.config
         .propertyOrNull("bootstrap.adminInitialPassword")?.getString()?.takeIf { it.isNotBlank() }
