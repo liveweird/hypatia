@@ -210,7 +210,8 @@ class PasswordResetTest {
 
     @Test
     fun `disabled mail transport answers 503`() = testApplication {
-        configureApp("mail.transport" to "disabled")
+        configureApp()
+        mailOff()
         startApplication()
         val response = jsonClient().post("/api/v1/password-reset") {
             contentType(ContentType.Application.Json)

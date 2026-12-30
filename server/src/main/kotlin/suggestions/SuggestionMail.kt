@@ -4,10 +4,10 @@ import ch.nokillswit.audit.audit
 import ch.nokillswit.infra.db.DatabaseKey
 import ch.nokillswit.infra.mail.CountedText
 import ch.nokillswit.infra.mail.LocalizedText
+import ch.nokillswit.infra.mail.MailGate
 import ch.nokillswit.infra.mail.MailNotSentException
-import ch.nokillswit.infra.mail.Mailer
-import ch.nokillswit.infra.mail.mailAppUrl
-import ch.nokillswit.infra.mail.mailer
+import ch.nokillswit.infra.mail.MailNow
+import ch.nokillswit.infra.mail.mail
 import ch.nokillswit.infra.mail.withoutControls
 import ch.nokillswit.plugins.safeForLog
 import io.ktor.server.application.Application
@@ -88,21 +88,24 @@ internal fun suggestionMailBody(name: String, waiting: WaitingNow, appUrl: Strin
  */
 internal class SuggestionMail(
     private val store: SuggestionMailStore,
-    private val mailer: Mailer,
-    private val appUrl: String?,
+    private val mail: MailGate,
     /** Read for each claim and for the time of a retry, so that the day and the time told of count from the person's own mail. */
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
 
-    /** Writes to everybody due now and returns how many mails left. One person that fails never stops the others. */
+    /**
+     * Writes to everybody due now and returns how many mails left. One person that fails never stops the others. The gate is asked
+     * first: where mail is off, nobody is claimed.
+     */
     suspend fun runDue(): Int {
+        val now = mail.now() ?: return 0
         var sent = 0
         var after = 0u
         while (true) {
             val claim = store.claimNext(clock(), after) ?: return sent
             after = claim.userId
-            if (tell(claim)) sent++
+            if (tell(claim, now)) sent++
         }
     }
 
@@ -112,9 +115,9 @@ internal class SuggestionMail(
     // Mail-send boundary: one person that cannot be written to must not stop the round, and a provider's text is never logged
     // (security.md): the class of the failure is all that is said.
     @Suppress("TooGenericExceptionCaught")
-    private suspend fun tell(claim: MailClaim): Boolean {
+    private suspend fun tell(claim: MailClaim, now: MailNow): Boolean {
         val composed = try {
-            compose(claim)
+            compose(claim, now.publicUrl)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -126,7 +129,7 @@ internal class SuggestionMail(
             return false
         }
         try {
-            mailer.sendOnce(claim.email, composed.subject, composed.body)
+            now.mailer.sendOnce(claim.email, composed.subject, composed.body)
         } catch (e: CancellationException) {
             throw e
         } catch (e: MailNotSentException) {
@@ -143,7 +146,7 @@ internal class SuggestionMail(
         return true
     }
 
-    private suspend fun compose(claim: MailClaim): Composed? {
+    private suspend fun compose(claim: MailClaim, appUrl: String?): Composed? {
         val waiting = store.waitingNow()
         if (waiting.total == 0L) return null
         return Composed(
@@ -184,14 +187,13 @@ internal class SuggestionMail(
 }
 
 /**
- * Starts the clock of the mail about waiting suggestions; `suggestions.mailTickSeconds: 0` leaves it to another instance. Nothing runs
- * where mail is disabled.
+ * Starts the clock of the mail about waiting suggestions; `suggestions.mailTickSeconds: 0` leaves it to another instance. Where mail is
+ * off, the clock runs and each round does nothing (`SuggestionMail.runDue`).
  */
 fun Application.configureSuggestionMail() {
     val tick = environment.config.property("suggestions.mailTickSeconds").getString().toInt()
     require(tick >= 0) { "suggestions.mailTickSeconds must not be negative" }
-    val mailer = mailer() ?: return
-    val schedule = SuggestionMail(SuggestionMailStore(attributes[DatabaseKey]), mailer, mailAppUrl())
+    val schedule = SuggestionMail(SuggestionMailStore(attributes[DatabaseKey]), { mail().now() })
     attributes.put(SuggestionMailKey, schedule)
     if (tick == 0) return
     val clock = launch {

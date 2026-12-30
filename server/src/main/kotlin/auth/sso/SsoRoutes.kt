@@ -8,8 +8,7 @@ import ch.nokillswit.auth.SSO_RATE_LIMIT
 import ch.nokillswit.auth.authResponse
 import ch.nokillswit.authz.UnauthorizedException
 import ch.nokillswit.infra.fetch.OperatorHttp
-import ch.nokillswit.infra.mail.mailAppUrl
-import ch.nokillswit.infra.mail.mailer
+import ch.nokillswit.infra.mail.mail
 import ch.nokillswit.plugins.JwtConfigKey
 import ch.nokillswit.plugins.normalizedPath
 import ch.nokillswit.users.UserServiceKey
@@ -61,17 +60,20 @@ private class SeamClock(private val application: Application) : Clock() {
  * with `sso.enabled=true`; with it, a missing or unsafe configuration refuses to start (a [SsoConfigException]).
  */
 fun Application.configureSso() {
-    val config = SsoConfig.fromConfig(environment.config, developmentMode, mailAppUrl())
+    // The origin the redirect URI may be derived from is fixed at start, unlike whether mail is sent.
+    val config = SsoConfig.fromConfig(environment.config, developmentMode, environment.config.propertyOrNull("mail.appUrl")?.getString())
     // Setup also covers a rate-limit rejection before any handler runs (the password-reset idiom): none of these
     // responses may ever be cached — they carry codes, redirects and the sign-in options.
     intercept(ApplicationCallPipeline.Setup) {
         if (call.request.normalizedPath() in NO_STORE_PATHS) call.response.header("Cache-Control", "no-store")
     }
-    val options = LoginOptionsResponse(config?.let { SsoOption(it.label) }, mailer() != null)
-    // Outside the `sso` bucket on purpose: a constant answer costs nothing, and many people signing in behind one NAT
+    val sso = config?.let { SsoOption(it.label) }
+    // Outside the `sso` bucket on purpose: a cheap answer, and many people signing in behind one NAT
     // must never lose the SSO button to a 429 (the `/healthz` posture).
     routing {
-        get(LOGIN_OPTIONS_PATH) { call.respond(HttpStatusCode.OK, options) }
+        get(LOGIN_OPTIONS_PATH) {
+            call.respond(HttpStatusCode.OK, LoginOptionsResponse(sso, call.application.mail().now() != null))
+        }
     }
     if (config == null) {
         log.info("SSO login disabled (sso.enabled=false)")

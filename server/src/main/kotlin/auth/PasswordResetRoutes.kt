@@ -3,8 +3,7 @@ package ch.nokillswit.auth
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.authz.UnauthorizedException
-import ch.nokillswit.infra.mail.mailAppUrl
-import ch.nokillswit.infra.mail.mailer
+import ch.nokillswit.infra.mail.mail
 import ch.nokillswit.plugins.normalizedPath
 import ch.nokillswit.plugins.respondProblem
 import ch.nokillswit.users.MAX_EMAIL_LENGTH
@@ -52,8 +51,6 @@ internal fun resetAppUrl(value: String?, development: Boolean): String? {
 fun Application.configurePasswordResetRoutes() {
     val users = attributes[UserServiceKey]
     val resets = attributes[PasswordResetServiceKey]
-    val mailer = mailer()
-    val appUrl = resetAppUrl(mailAppUrl(), developmentMode)
     val ttlSeconds = environment.config.property("security.passwordReset.tokenTtlSeconds").getString().toLong()
     val throttle = PasswordResetThrottle(
         minIntervalMillis = environment.config.property("security.passwordReset.minIntervalSeconds").getString().toLong() * 1000,
@@ -75,7 +72,9 @@ fun Application.configurePasswordResetRoutes() {
                     throw BadRequestException("email must be at most $MAX_EMAIL_LENGTH characters")
                 }
                 validateEmail(email)
-                if (mailer == null || appUrl == null) {
+                val mailNow = call.application.mail().now()
+                val appUrl = resetAppUrl(mailNow?.publicUrl, call.application.developmentMode)
+                if (mailNow == null || appUrl == null) {
                     call.respondProblem(HttpStatusCode.ServiceUnavailable, "Password reset email is not configured")
                     return@post
                 }
@@ -85,7 +84,7 @@ fun Application.configurePasswordResetRoutes() {
                 }
                 audit("password_reset.requested", "email" to email)
                 val app = call.application
-                app.launch { processPasswordReset(app, users, resets, mailer, appUrl, ttlSeconds, email) }
+                app.launch { processPasswordReset(app, users, resets, mailNow.mailer, appUrl, ttlSeconds, email) }
                 call.respond(HttpStatusCode.Accepted)
             }
         }
@@ -100,10 +99,8 @@ fun Application.configurePasswordResetRoutes() {
                 validatePassword(req.password)
                 val userId = resets.complete(req.token, hashPassword(req.password)) ?: reject()
                 audit("password_reset.completed", "userId" to userId.toLong())
-                if (mailer != null) {
-                    val app = call.application
-                    app.launch { notifyPasswordReset(app, users, mailer, userId) }
-                }
+                val app = call.application
+                app.launch { notifyPasswordReset(app, users, userId) }
                 call.respond(HttpStatusCode.NoContent)
             }
         }

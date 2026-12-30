@@ -3,6 +3,7 @@ package ch.nokillswit.auth
 import ch.nokillswit.audit.audit
 import ch.nokillswit.infra.mail.LocalizedText
 import ch.nokillswit.infra.mail.Mailer
+import ch.nokillswit.infra.mail.mail
 import ch.nokillswit.users.UserService
 import io.ktor.server.application.Application
 import io.ktor.server.application.log
@@ -83,8 +84,10 @@ internal suspend fun processPasswordReset(
 /** A notification failure cannot roll back a confirmed password change or turn its 204 into 500. */
 // Mail-send boundary: any provider failure is classified and audited without its text (security.md), cancellation is rethrown above.
 @Suppress("TooGenericExceptionCaught")
-internal suspend fun notifyPasswordReset(app: Application, users: UserService, mailer: Mailer, userId: UInt) {
+internal suspend fun notifyPasswordReset(app: Application, users: UserService, userId: UInt) {
     try {
+        // Asked here, not by the route: nothing about mail may fail the confirmation.
+        val mailer = app.mail().now()?.mailer ?: return
         val user = users.read(userId) ?: return
         mailer.send(user.email, COMPLETED_SUBJECT.of(user.language), COMPLETED_BODY.of(user.language))
     } catch (e: CancellationException) {

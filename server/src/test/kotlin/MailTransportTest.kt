@@ -3,7 +3,7 @@ package ch.nokillswit
 import ch.nokillswit.infra.mail.LogMailer
 import ch.nokillswit.infra.mail.MailEncryption
 import ch.nokillswit.infra.mail.SmtpMailer
-import ch.nokillswit.infra.mail.mailer
+import ch.nokillswit.infra.mail.mail
 import io.ktor.server.application.Application
 import io.ktor.server.testing.testApplication
 import jakarta.mail.MessagingException
@@ -31,6 +31,9 @@ class MailTransportTest {
         return { assertNotNull(app, "application must have started") }
     }
 
+    /** What the gate of the configuration answers to send with. */
+    private suspend fun Application.configuredMailer() = mail().now()?.mailer
+
     @Test
     fun `production mode refuses to start with the log transport`() = testApplication {
         // Strong JWT secret so the earlier configureSecurity check passes; configureMail runs
@@ -53,11 +56,11 @@ class MailTransportTest {
     }
 
     @Test
-    fun `disabled transport publishes a null mailer`() = testApplication {
+    fun `disabled transport makes the gate answer null`() = testApplication {
         configureApp("mail.transport" to "disabled")
         val app = captureApplication()
         startApplication()
-        assertNull(app().mailer(), "disabled must publish no mailer")
+        assertNull(app().mail().now(), "disabled must answer no mail")
     }
 
     @Test
@@ -65,7 +68,7 @@ class MailTransportTest {
         configureApp() // mail.transport defaults to `log`; tests run in development mode
         val app = captureApplication()
         startApplication()
-        val mailer = assertIs<LogMailer>(app().mailer())
+        val mailer = assertIs<LogMailer>(app().configuredMailer())
         val capture = LogCapture("ch.nokillswit.mail")
         try {
             mailer.send("someone@hypatia.test", "Test subject", "Body line one")
@@ -81,7 +84,7 @@ class MailTransportTest {
     }
 
     @Test
-    fun `smtp transport publishes an SmtpMailer`() = testApplication {
+    fun `smtp transport answers with an SmtpMailer`() = testApplication {
         configureApp(
             "mail.transport" to "smtp",
             "mail.smtp.host" to "localhost",
@@ -90,7 +93,7 @@ class MailTransportTest {
         )
         val app = captureApplication()
         startApplication()
-        assertIs<SmtpMailer>(app().mailer())
+        assertIs<SmtpMailer>(app().configuredMailer())
     }
 
     @Test
@@ -106,7 +109,7 @@ class MailTransportTest {
                     )
                     val app = captureApplication()
                     startApplication()
-                    val mailer = assertNotNull(app().mailer())
+                    val mailer = assertNotNull(app().configuredMailer())
                     // The scripted server offers no STARTTLS, so only the mailer that does without it gets through.
                     if (startTls) {
                         assertFailsWith<MessagingException> { mailer.send("someone@hypatia.test", "Subject", "Body") }

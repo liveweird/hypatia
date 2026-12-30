@@ -35,7 +35,8 @@ class PasswordResetConfirmationTest {
 
     @Test
     fun `UTF8 ceiling does not consume a valid grant and completion still works with mail disabled`() = testApplication {
-        configureApp("mail.transport" to "disabled")
+        configureApp()
+        mailOff()
         val email = uniqueEmail("reset-confirm-disabled")
         val id = TestUsers.seed(email = email, password = "old-password")
         val resets = newPasswordResetService()

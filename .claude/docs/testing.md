@@ -19,6 +19,9 @@ Use it instead of hand-rolling setup.
   configure-and-start shorthand. `assertStartupFails(part) { }` is the fail-closed idiom (JWT secret, seed password, `log` mail
   transport, encryption key). A production-mode boot also overrides `mail.transport` to `disabled`, because `log` is refused
   there (`MailTransportTest`).
+- Outgoing mail: a consumer asks `mail().now()` at every use, so a test replaces the gate and needs no setting. `mailOff()` sends
+  nothing, `mailThrough(mailer, publicUrl)` sends through a mailer of the test's, `mailGate { }` changes its answer while the
+  application runs (`MailGateTest`); all three come before `startApplication()`. A schedule built directly takes `fixedMail(mailer)`.
 - `jsonClient()` and `authedClient(email, password)` are the standard HTTP clients; both install `hypatiaTestClientDefaults()`
   (JSON, `application/problem+json`, and the OpenAPI conformance plugin). `authedClient` logs in and attaches the bearer.
   `seededClient(prefix, role)` is seed plus login in one line (default role `USER`). `postJson`/`putJson`/`HttpClient.login` are

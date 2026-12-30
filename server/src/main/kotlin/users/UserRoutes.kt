@@ -13,7 +13,7 @@ import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.authz.requireAdmin
 import ch.nokillswit.authz.requireSelf
 import ch.nokillswit.authz.requireSelfOrAdmin
-import ch.nokillswit.infra.mail.mailer
+import ch.nokillswit.infra.mail.mail
 import ch.nokillswit.infra.mail.respondMailUnavailable
 import ch.nokillswit.infra.db.orVanished
 import ch.nokillswit.infra.paging.optionalBoolean
@@ -94,7 +94,6 @@ class Users {
 
 fun Application.configureUserRoutes() {
     val userService = attributes[UserServiceKey]
-    val canSendMail = mailer() != null
 
     routing {
         authenticate {
@@ -335,7 +334,9 @@ fun Application.configureUserRoutes() {
                 val caller = call.caller()
                 requireSelf(caller, route.parent.id)
                 val req = call.receive<UserSuggestionMailRequest>()
-                if (req.enabled && !canSendMail) return@put call.respondMailUnavailable("the mail about suggestions")
+                if (req.enabled && call.application.mail().now() == null) {
+                    return@put call.respondMailUnavailable("the mail about suggestions")
+                }
                 val existing = userService.setSuggestionMail(route.parent.id, req.enabled).orNotFound("User")
                 if (req.enabled != existing.suggestionMail) {
                     audit(

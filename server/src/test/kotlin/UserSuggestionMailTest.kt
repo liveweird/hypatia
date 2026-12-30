@@ -146,7 +146,8 @@ class UserSuggestionMailTest {
 
     @Test
     fun `a deployment that cannot send mail does not take it on, takes it off, and says so in the sign-in options`() = testApplication {
-        configureApp("mail.transport" to "disabled")
+        configureApp()
+        mailOff()
         startApplication()
         val email = uniqueEmail("mail-none")
         val id = TestUsers.seed(email, "pw-123456789", role = UserRole.USER)

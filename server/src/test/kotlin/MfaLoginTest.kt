@@ -283,7 +283,8 @@ class MfaLoginTest {
 
     @Test
     fun `a mail-less deployment fails an MFA-enabled login closed with 503`() = testApplication {
-        configureApp("mail.transport" to "disabled")
+        configureApp()
+        mailOff()
         startApplication()
         val email = uniqueEmail("mfa-nomail")
         seedMfaUser(email, "pw-123456789")
@@ -318,9 +319,10 @@ class MfaLoginTest {
         val challenges = MfaChallenges(ttlMillis = 5 * 60_000L, maxAttempts = 5, maxTracked = 1)
         val email = uniqueEmail("mfa-capacity")
         val user = User(name = "Capacity Test", email = email, passwordHash = "unused")
+        mailThrough(countingMailer)
         routing {
             post("/test/mfa-capacity") {
-                issueMfaChallenge(call, challenges, countingMailer, codeTtlMinutes = 5, userId = 1u, user = user)
+                issueMfaChallenge(call, challenges, codeTtlMinutes = 5, userId = 1u, user = user)
             }
         }
         usePostgresTestcontainer()
@@ -335,12 +337,7 @@ class MfaLoginTest {
 
     @Test
     fun `a mail-provider exception's message never reaches the audit trail or the application log`() = testApplication {
-        // configureAuthRoutes captures its Mailer once at module-load time (`val mailer =
-        // mailer()`), so overriding the MailerKey attribute after startApplication() cannot
-        // reach the real /login route (the SsoHttpKey test-seam idiom doesn't apply
-        // here). Instead, call the worker under test — issueMfaChallenge — directly, through a
-        // throwaway test-only route, with a mailer whose send() throws an exception carrying
-        // the sign-in code in its message (the leak this test pins never happening again).
+        // The exception of the send carries the sign-in code in its message: the leak this test pins never happening again.
         val leakingMessage = "SECRET-CODE-123456 leaked body"
         val failingMailer = object : Mailer {
             @Suppress("TooGenericExceptionThrown") // deliberate: pins the class-name-only fallback for the generic
@@ -349,19 +346,14 @@ class MfaLoginTest {
                 throw RuntimeException(leakingMessage)
             }
         }
-        val challenges = MfaChallenges(ttlMillis = 5 * 60_000L, maxAttempts = 5)
-        val email = uniqueEmail("mfa-leak")
-        val user = User(name = "Leak Test", email = email, passwordHash = "unused")
-        routing {
-            post("/test/mfa-send-failure") {
-                issueMfaChallenge(call, challenges, failingMailer, codeTtlMinutes = 5, userId = 1u, user = user)
-            }
-        }
+        mailThrough(failingMailer)
         usePostgresTestcontainer()
+        val email = uniqueEmail("mfa-leak")
+        seedMfaUser(email, "pw-123456789")
         val auditEvents = LogCapture("ch.nokillswit.audit")
         val appLog = LogCapture("io.ktor.server.Application")
         try {
-            val response = jsonClient().post("/test/mfa-send-failure")
+            val response = jsonClient().login(email, "pw-123456789")
             assertEquals(HttpStatusCode.OK, response.status)
             val event = auditEvents.awaitEvent {
                 it.message == "login.mfa_send_failed" && it.hasKeyValue("email", email)

@@ -118,7 +118,7 @@ class ImportScheduleTest {
     private val connectors = CONNECTABLE_ENGINES.associateWith { if (it == source.engine) source else Source(it) }
     private val sync = SyncService(database, databases, connectors)
     private val post = Post()
-    private val schedule = ImportSchedule(databases, sync, ImportNotices(UserService(database), post, "https://hypatia.example"))
+    private val schedule = ImportSchedule(databases, sync, ImportNotices(UserService(database), fixedMail(post, "https://hypatia.example")))
 
     @AfterTest
     fun close() = sync.close()
@@ -259,7 +259,8 @@ class ImportScheduleTest {
     fun `a password that can no longer be read fails the run and says so`() = scheduled(1) { id, _, _ ->
         val other = DatabaseService(database, FieldCipher(strongEncryptionKey()))
         SyncService(database, other, connectors).use { strange ->
-            ImportSchedule(other, strange, ImportNotices(UserService(database), post, null)).runDue(checkNotNull(next(id)))
+            val notices = ImportNotices(UserService(database), fixedMail(post, publicUrl = null))
+            ImportSchedule(other, strange, notices).runDue(checkNotNull(next(id)))
         }
         val run = runs(id).single()
         assertEquals(ConnectionProblem.PASSWORD_UNREADABLE, run.problem, "said as what it is, not as a server that refused it")

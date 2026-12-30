@@ -5,6 +5,10 @@ import ch.nokillswit.auth.LoginResponse
 import ch.nokillswit.auth.hashPassword
 import ch.nokillswit.infra.db.SEED_ADMIN_EMAIL
 import ch.nokillswit.infra.db.SEED_PASSWORD_HASH
+import ch.nokillswit.infra.mail.MailGate
+import ch.nokillswit.infra.mail.MailGateOverrideKey
+import ch.nokillswit.infra.mail.MailNow
+import ch.nokillswit.infra.mail.Mailer
 import ch.nokillswit.users.User
 import ch.nokillswit.users.UserRole
 import ch.nokillswit.users.UserService
@@ -46,6 +50,28 @@ import org.jetbrains.exposed.v1.r2dbc.selectAll
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import org.jetbrains.exposed.v1.r2dbc.update
 
+/** The public URL of the application under test, for the links in its mail. */
+const val TEST_PUBLIC_URL = "http://localhost:8092"
+
+/** A gate that always sends through [mailer], both parts from one answer. */
+internal fun fixedMail(mailer: Mailer, publicUrl: String? = TEST_PUBLIC_URL): MailGate {
+    val answer = MailNow(mailer, publicUrl)
+    return MailGate { answer }
+}
+
+/**
+ * Puts [gate] in place of the gate of the configuration, before the application starts. It is asked at every use, so a gate whose
+ * answer changes is followed by the running application.
+ */
+internal fun ApplicationTestBuilder.mailGate(gate: MailGate) = application { attributes.put(MailGateOverrideKey, gate) }
+
+/** The application under test sends no mail. */
+internal fun ApplicationTestBuilder.mailOff() = mailGate { null }
+
+/** The application under test sends its mail through [mailer]. */
+internal fun ApplicationTestBuilder.mailThrough(mailer: Mailer, publicUrl: String? = TEST_PUBLIC_URL) =
+    mailGate(fixedMail(mailer, publicUrl))
+
 /**
  * Points the app at the shared Testcontainers Postgres (with CSRF off) WITHOUT starting it —
  * callers that assert startup behavior (fail-closed checks) add their own overrides and call
@@ -64,7 +90,7 @@ fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) 
                 // application.yaml has no JWT secret (development mode would make one per start); the tests that forge a token sign it
                 // with this one, as they did with the old default. A burned value: production-mode boots set their own.
                 "jwt.secret" to "secret",
-                "mail.appUrl" to "http://localhost:8092",
+                "mail.appUrl" to TEST_PUBLIC_URL,
                 // Every test class shares one database: a clock of its own would run the schedules of the others.
                 "imports.scheduleTickSeconds" to "0",
                 // Likewise for the mail about waiting suggestions: its tests build the schedule directly or opt in.

@@ -215,7 +215,7 @@ imports:
 suggestions:
   # How often the people who asked for the mail about waiting suggestions are looked at (suggestions/SuggestionMail.kt). Each person gets
   # at most one mail in 24 hours whatever this is; 5 minutes only bounds how late after the hour of waiting it can come. 0 turns the
-  # clock off in this instance (another one may run it); nothing runs where mail is disabled.
+  # clock off in this instance (another one may run it); where mail is off a round claims nobody.
   mailTickSeconds: "$SUGGESTION_MAIL_TICK_SECONDS:300"
 
 postgres:

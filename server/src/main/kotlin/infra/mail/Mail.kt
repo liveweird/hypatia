@@ -6,21 +6,27 @@ import io.ktor.server.application.*
 import io.ktor.util.AttributeKey
 
 /**
- * The configured [Mailer], or null when `mail.transport` is `disabled` — consumers (the
- * password-reset endpoint and email MFA) treat null as
- * "email features unavailable" and answer 503.
+ * How mail leaves at one moment: the [mailer] and the deployment's public URL, for the links in a message (null when there is none).
+ * A consumer takes both from ONE answer of the [MailGate].
  */
-internal val MailerKey = AttributeKey<MailerHolder>("Mailer")
+class MailNow(val mailer: Mailer, val publicUrl: String?)
 
-/** AttributeKey cannot hold a nullable type, so the optional mailer travels in a holder. */
-internal class MailerHolder(val mailer: Mailer?)
+/**
+ * Whether this deployment sends mail, asked at the moment of use and never kept: null when mail is off or unusable, and then the
+ * consumers (password reset, email MFA, the mail about suggestions and about imports) treat email features as unavailable. No
+ * database transaction is open while a message of the answer is sent.
+ */
+fun interface MailGate {
+    suspend fun now(): MailNow?
+}
 
-/** The configured mailer, or null when `mail.transport` is `disabled`. */
-fun Application.mailer(): Mailer? = attributes[MailerKey].mailer
+private val MailGateKey = AttributeKey<MailGate>("MailGate")
 
-/** The deployment's public URL for sign-in links in emails, or null when unconfigured. */
-fun Application.mailAppUrl(): String? =
-    environment.config.propertyOrNull("mail.appUrl")?.getString()?.takeIf { it.isNotBlank() }
+/** The test seam: a gate put here is asked instead of the one of the configuration. It is read at every use. */
+internal val MailGateOverrideKey = AttributeKey<MailGate>("MailGateOverride")
+
+/** The gate to ask. Call it where a message is about to be sent or refused, not when a module is configured. */
+fun Application.mail(): MailGate = attributes.getOrNull(MailGateOverrideKey) ?: attributes[MailGateKey]
 
 /** The uniform 503 for email-dependent features on a `mail.transport=disabled` deployment. */
 suspend fun ApplicationCall.respondMailUnavailable(feature: String) =
@@ -30,9 +36,9 @@ suspend fun ApplicationCall.respondMailUnavailable(feature: String) =
     )
 
 /**
- * Selects the outbound-email transport from the `mail:` config block and publishes it as
- * [MailerKey]. Registered in application.yaml at the top of the infrastructure group, before
- * the feature modules that will consume it.
+ * Selects the outbound-email transport from the `mail:` config block and publishes the [MailGate]
+ * that answers with it and with `mail.appUrl`. Registered in application.yaml at the top of the
+ * infrastructure group, before the feature modules that will consume it.
  *
  * Transports:
  *  - `log` (dev default) — messages go to the `ch.nokillswit.mail` logger instead of being sent.
@@ -40,7 +46,7 @@ suspend fun ApplicationCall.respondMailUnavailable(feature: String) =
  *    transport at startup (same fail-closed family as the JWT-secret and seed-password checks).
  *  - `smtp` — real delivery via `mail.smtp.*`; a blank host refuses startup in ANY mode (it
  *    cannot possibly work, and failing late would drop transactional emails silently).
- *  - `disabled` (the Docker image default) — email features off; a null mailer is published.
+ *  - `disabled` (the Docker image default) — email features off; the gate answers null.
  */
 fun Application.configureMail() {
     val transport = environment.config.property("mail.transport").getString().trim().lowercase()
@@ -71,5 +77,7 @@ fun Application.configureMail() {
         }
         else -> error("Unknown mail.transport '$transport' — expected log, smtp, or disabled.")
     }
-    attributes.put(MailerKey, MailerHolder(mailer))
+    val publicUrl = environment.config.propertyOrNull("mail.appUrl")?.getString()?.takeIf { it.isNotBlank() }
+    val now = mailer?.let { MailNow(it, publicUrl) }
+    attributes.put(MailGateKey, MailGate { now })
 }

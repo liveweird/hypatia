@@ -3,7 +3,7 @@ package ch.nokillswit.auth
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.infra.mail.LocalizedText
-import ch.nokillswit.infra.mail.Mailer
+import ch.nokillswit.infra.mail.mail
 import ch.nokillswit.infra.mail.respondMailUnavailable
 import ch.nokillswit.users.User
 import io.ktor.server.application.ApplicationCall
@@ -56,12 +56,12 @@ internal fun mfaEmailBody(name: String, code: String, ttlMinutes: Long, language
 internal suspend fun issueMfaChallenge(
     call: ApplicationCall,
     challenges: MfaChallenges,
-    challengeMailer: Mailer?,
     codeTtlMinutes: Long,
     userId: UInt,
     user: User,
 ) {
-    if (challengeMailer == null) {
+    val mailer = call.application.mail().now()?.mailer
+    if (mailer == null) {
         // Fail closed (the password-reset 503 precedent): silently skipping the
         // second factor would downgrade security on a config change. The
         // features PUT still works, so an admin can always flip the flag back.
@@ -81,7 +81,7 @@ internal suspend fun issueMfaChallenge(
     val app = call.application
     app.launch {
         try {
-            challengeMailer.send(
+            mailer.send(
                 to = user.email,
                 subject = MFA_EMAIL_SUBJECT.of(user.language),
                 body = mfaEmailBody(user.name, challenge.code, codeTtlMinutes, user.language),

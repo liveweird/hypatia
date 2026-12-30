@@ -3,8 +3,6 @@ package ch.nokillswit.auth
 import ch.nokillswit.audit.audit
 import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.authz.UnauthorizedException
-import ch.nokillswit.infra.mail.mailAppUrl
-import ch.nokillswit.infra.mail.mailer
 import ch.nokillswit.plugins.JwtConfig
 import ch.nokillswit.plugins.JwtConfigKey
 import ch.nokillswit.users.Feature
@@ -164,9 +162,6 @@ fun Application.configureAuthRoutes() {
         lockoutMillis = environment.config.property("security.lockout.durationSeconds").getString().toLong() * 1000,
     )
 
-    val mailer = mailer()
-    val mailAppUrl = mailAppUrl()
-
     // Email MFA: pending challenges for MFA-enabled accounts mid-login. In-memory,
     // per-instance, like the throttles above. The issuance worker itself lives beside the
     // email content (auth/MfaEmail.kt — route files stay declarative registrars).
@@ -315,7 +310,7 @@ fun Application.configureAuthRoutes() {
                 // Email MFA (opt-in via the MFA feature flag, read straight off the DB record —
                 // no JWT exists yet): correct credentials answer with a challenge, not tokens.
                 if (Feature.MFA !in user.disabledFeatures) {
-                    issueMfaChallenge(call, mfaChallenges, mailer, mfaTtlMinutes, userId, user)
+                    issueMfaChallenge(call, mfaChallenges, mfaTtlMinutes, userId, user)
                     return@post
                 }
                 val response = jwtConfig.authResponse(userId, user, sessions)

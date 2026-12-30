@@ -5,6 +5,7 @@ import ch.nokillswit.infra.db.DamagedRows
 import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.mail.MailNotSentException
+import ch.nokillswit.infra.mail.MailNow
 import ch.nokillswit.infra.mail.Mailer
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.SortField
@@ -27,13 +28,13 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -82,7 +83,7 @@ class SuggestionMailTest {
     /** The time of the schedules under test: each round reads it afresh, as it reads the clock. */
     @Volatile
     private var now = base
-    private val schedule = SuggestionMail(store, post, "https://hypatia.example/") { now }
+    private val schedule = SuggestionMail(store, fixedMail(post, "https://hypatia.example/")) { now }
 
     private suspend fun run(at: Long, round: SuggestionMail = schedule): Int {
         now = at
@@ -324,7 +325,7 @@ class SuggestionMailTest {
                 key.suggest(SuggestedDescription(admin.column(shop, "customers.email"), "The address"))
                 key.madeAt(base + 10 * MINUTE)
                 val at = base + 2 * HOUR
-                val decided = SuggestionMail(NothingWaits(database), post, null) { at }
+                val decided = SuggestionMail(NothingWaits(database), fixedMail(post, publicUrl = null)) { at }
                 assertEquals(0, decided.runDue())
                 assertEquals(emptyList(), post.to(me))
                 assertEquals(0, post.attempts.get())
@@ -367,7 +368,7 @@ class SuggestionMailTest {
             key.madeAt(base + 10 * MINUTE)
             val at = base + 2 * HOUR
             now = at
-            val rivals = List(8) { SuggestionMail(SuggestionMailStore(database), post, null) { at } }
+            val rivals = List(8) { SuggestionMail(SuggestionMailStore(database), fixedMail(post, publicUrl = null)) { at } }
             withTimeout(60_000) {
                 coroutineScope { rivals.map { async(Dispatchers.Default) { it.runDue() } }.awaitAll() }
             }
@@ -480,10 +481,10 @@ class SuggestionMailTest {
     }
 
     @Test
-    fun `the clock writes to whoever is due, and a deployment that cannot send mail has none`() = testApplication {
+    fun `the clock writes to whoever is due`() = testApplication {
         configureApp("suggestions.mailTickSeconds" to "1")
         startApplication()
-        assertNotNull(application.attributes.getOrNull(SuggestionMailKey), "the log transport is a mailer")
+        assertNotNull(application.attributes.getOrNull(SuggestionMailKey))
         val admin = catalogAdmin()
         shopWith(admin) { shop ->
             withSuggestingKey { key ->
@@ -498,10 +499,33 @@ class SuggestionMailTest {
     }
 
     @Test
-    fun `nothing runs where mail is disabled`() = testApplication {
-        configureApp("suggestions.mailTickSeconds" to "1", "mail.transport" to "disabled")
+    fun `while mail is off a round claims nothing, and the running clock writes once it is on`() = testApplication {
+        val rounds = AtomicInteger()
+        val gate = AtomicReference<MailNow?>(null)
+        configureApp("suggestions.mailTickSeconds" to "1")
+        mailGate {
+            rounds.incrementAndGet()
+            gate.get()
+        }
         startApplication()
-        assertNull(application.attributes.getOrNull(SuggestionMailKey))
+        val admin = catalogAdmin()
+        shopWith(admin) { shop ->
+            withSuggestingKey { key ->
+                key.suggest(SuggestedDescription(admin.column(shop, "customers.email"), "The address"))
+                key.madeAt(System.currentTimeMillis() - 2 * HOUR)
+                person(settled = false) { me ->
+                    // Two more rounds ask: the first of them began after the person was due, and has ended when the second asks.
+                    val before = rounds.get()
+                    withTimeout(30_000) { while (rounds.get() < before + 2) delay(100) }
+                    assertEquals(0, me.nextAt(), "nobody was claimed")
+                    assertEquals(0, me.toldUntil())
+
+                    gate.set(MailNow(post, "https://hypatia.example"))
+                    withTimeout(30_000) { while (post.to(me).isEmpty()) delay(100) }
+                    assertContains(post.to(me).single().third, "https://hypatia.example/suggestions")
+                }
+            }
+        }
     }
 
     @Test

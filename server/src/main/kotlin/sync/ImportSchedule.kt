@@ -5,8 +5,7 @@ import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.catalog.DatabaseService
 import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.catalog.DueImport
-import ch.nokillswit.infra.mail.mailAppUrl
-import ch.nokillswit.infra.mail.mailer
+import ch.nokillswit.infra.mail.mail
 import ch.nokillswit.plugins.safeForLog
 import ch.nokillswit.users.UserServiceKey
 import io.ktor.server.application.Application
@@ -80,7 +79,7 @@ class ImportSchedule(private val databases: DatabaseService, private val sync: S
 
 /** Starts the clock of the schedules; `imports.scheduleTickSeconds: 0` leaves them to another instance. */
 fun Application.configureImportSchedule() {
-    val notices = ImportNotices(attributes[UserServiceKey], mailer(), mailAppUrl())
+    val notices = ImportNotices(attributes[UserServiceKey]) { mail().now() }
     val schedule = ImportSchedule(attributes[DatabaseServiceKey], attributes[SyncServiceKey], notices)
     attributes.put(ImportScheduleKey, schedule)
     val tick = environment.config.property("imports.scheduleTickSeconds").getString().toInt()

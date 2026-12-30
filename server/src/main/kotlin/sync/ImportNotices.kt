@@ -5,6 +5,7 @@ import ch.nokillswit.catalog.AssetCounts
 import ch.nokillswit.catalog.DueImport
 import ch.nokillswit.catalog.TrustedCertificate
 import ch.nokillswit.infra.mail.LocalizedText
+import ch.nokillswit.infra.mail.MailGate
 import ch.nokillswit.infra.mail.MailNotSentException
 import ch.nokillswit.infra.mail.Mailer
 import ch.nokillswit.infra.mail.withoutControls
@@ -68,7 +69,7 @@ private sealed interface Delivery {
 }
 
 /** Writes to whoever scheduled an import when it brought something worth knowing: changes, or a failure they do not know of. */
-class ImportNotices(private val users: UserService, private val mailer: Mailer?, private val appUrl: String?) {
+class ImportNotices(private val users: UserService, private val mail: MailGate) {
     private val logger = LoggerFactory.getLogger(javaClass)
 
     /**
@@ -79,16 +80,17 @@ class ImportNotices(private val users: UserService, private val mailer: Mailer?,
     @Suppress("TooGenericExceptionCaught")
     internal suspend fun tell(due: DueImport, outcome: ScheduledImport): Boolean {
         val news = if (outcome.run.status == SyncStatus.FAILED) due.tellFailure else due.mail && outcome.changed
-        if (mailer == null || !news) return false
+        if (!news) return false
         return try {
+            val now = mail.now() ?: return false
             // The account is gone or no administrator's any more; the schedule goes on until somebody takes it over.
             val user = users.read(due.setBy)?.takeIf { it.role == UserRole.ADMIN } ?: return false
             val subject = if (outcome.run.status == SyncStatus.FAILED) FAILED_SUBJECT else CHANGED_SUBJECT
             val delivery = deliver(
-                mailer,
+                now.mailer,
                 user.email,
                 subject.of(user.language).format(due.databaseName),
-                importNoticeBody(user.name, due.databaseName, outcome.run, appUrl, user.language),
+                importNoticeBody(user.name, due.databaseName, outcome.run, now.publicUrl, user.language),
             )
             settle(delivery, due.setBy, "the notice about import ${outcome.run.id}")
         } catch (e: CancellationException) {
@@ -109,14 +111,15 @@ class ImportNotices(private val users: UserService, private val mailer: Mailer?,
     // Mail-send boundary, as above.
     @Suppress("TooGenericExceptionCaught")
     internal suspend fun tellExpiring(due: DueImport, certificates: List<TrustedCertificate>): Boolean {
-        if (mailer == null || !due.mail || certificates.isEmpty()) return false
+        if (!due.mail || certificates.isEmpty()) return false
         return try {
+            val now = mail.now() ?: return false
             val user = users.read(due.setBy)?.takeIf { it.role == UserRole.ADMIN } ?: return false
             val delivery = deliver(
-                mailer,
+                now.mailer,
                 user.email,
                 EXPIRING_SUBJECT.of(user.language).format(due.databaseName),
-                expiringBody(user.name, due, certificates, appUrl, user.language),
+                expiringBody(user.name, due, certificates, now.publicUrl, user.language),
             )
             if (delivery is Delivery.Sent) {
                 audit(
