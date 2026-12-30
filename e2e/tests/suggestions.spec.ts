@@ -704,7 +704,8 @@ test("the lists of tables and columns say how many suggestions wait, can be narr
     await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), shop.name, { type: true });
     await pickOption(page, page.getByRole("combobox", { name: "Waiting suggestions", exact: true }), "Has some");
     const tables = page.getByRole("table", { name: "Tables", exact: true });
-    await expect(tables.getByRole("link", { name: "orders", exact: true })).toBeVisible();
+    // The list of before stays until the narrowed one is there, and the journeys beside this one have tables of the same names.
+    await expect(tables.getByRole("link", { name: "orders", exact: true })).toHaveCount(1);
     await expect(tables.getByRole("link", { name: "products", exact: true })).toHaveCount(0);
     const tableBadge = tables.getByRole("link", { name: /^4 suggested/ });
     await expect(tableBadge).toBeVisible();
@@ -725,8 +726,8 @@ test("the lists of tables and columns say how many suggestions wait, can be narr
     await pickOption(page, page.getByRole("combobox", { name: "Database", exact: true }), shop.name, { type: true });
     await pickOption(page, page.getByRole("combobox", { name: "Waiting suggestions", exact: true }), "Has some");
     const columns = page.getByRole("table", { name: "Columns", exact: true });
-    await expect(columns.getByRole("link", { name: "total", exact: true })).toBeVisible();
-    await expect(columns.getByRole("link", { name: "unit_price", exact: true })).toBeVisible();
+    await expect(columns.getByRole("link", { name: "total", exact: true })).toHaveCount(1);
+    await expect(columns.getByRole("link", { name: "unit_price", exact: true })).toHaveCount(1);
     await expect(columns.getByRole("link", { name: "email", exact: true })).toHaveCount(0);
     const rowOfColumn = (name: string) => columns.getByRole("row").filter({ has: page.getByRole("link", { name, exact: true }) });
     await expect(rowOfColumn("total").getByRole("link", { name: /^2 suggested/ })).toBeVisible();
