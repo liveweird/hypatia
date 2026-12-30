@@ -133,6 +133,9 @@ export async function logout(): Promise<string | null> {
 
 export type LoginOptions = components["schemas"]["LoginOptionsResponse"];
 
+/** Under which the public options are cached: read again when something that they say is changed. */
+export const LOGIN_OPTIONS_KEY = ["loginOptions"] as const;
+
 /** Public read of what the sign-in page may offer besides the password form (the SSO button); never sends a JWT. */
 export async function loginOptions(): Promise<LoginOptions> {
   const res = await fetch(`${API_BASE}/api/v1/login/options`, { signal: timeoutSignal() });

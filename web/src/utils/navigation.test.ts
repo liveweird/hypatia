@@ -48,6 +48,7 @@ describe("sectionsFor", () => {
       "/users",
       "/feature-flags",
       "/integration-clients",
+      "/settings",
     ]);
   });
 

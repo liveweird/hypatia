@@ -57,6 +57,7 @@ const FeatureFlags = lazy(() => import("./pages/FeatureFlags"));
 const IntegrationClients = lazy(() => import("./pages/IntegrationClients"));
 const CreateUser = lazy(() => import("./pages/CreateUser"));
 const EditUser = lazy(() => import("./pages/EditUser"));
+const Settings = lazy(() => import("./pages/Settings"));
 const ChangePassword = lazy(() => import("./pages/ChangePassword"));
 const Changelog = lazy(() => import("./pages/Changelog"));
 const NotFound = lazy(() => import("./pages/NotFound"));
@@ -262,6 +263,7 @@ export const appRoutes = createRoutesFromElements(
         <Route path="users/:id/features" element={<UserFeatures />} />
         <Route path="feature-flags" element={<FeatureFlags />} />
         <Route path="integration-clients" element={<IntegrationClients />} />
+        <Route path="settings" element={<Settings />} />
         <Route path="change-password" element={<ChangePassword />} />
         <Route path="changelog" element={<Changelog />} />
         {/* The authenticated catch-all — LAST child, never feature-gated. */}

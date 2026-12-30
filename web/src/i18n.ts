@@ -21,6 +21,7 @@ import enIntegration from "./locales/en/integration.json";
 import enLineage from "./locales/en/lineage.json";
 import enOwners from "./locales/en/owners.json";
 import enQueries from "./locales/en/queries.json";
+import enSettings from "./locales/en/settings.json";
 import enSuggestions from "./locales/en/suggestions.json";
 import enTelemetry from "./locales/en/telemetry.json";
 import enUsers from "./locales/en/users.json";
@@ -74,6 +75,7 @@ export const en = {
   lineage: enLineage,
   owners: enOwners,
   queries: enQueries,
+  settings: enSettings,
   suggestions: enSuggestions,
   telemetry: enTelemetry,
   users: enUsers,

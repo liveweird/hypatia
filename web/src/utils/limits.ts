@@ -23,6 +23,13 @@ export const TOADIE_USAGE_RELATIONS_MAX = 20;
 export const TOADIE_RELATION_NAME_MAX = 100;
 /** The longest time between two readings of Toadie, in seconds (the shortest is the server's to say). */
 export const TOADIE_REFRESH_MAX_SECONDS = 3600;
+/** The mail settings: `MailSettingsRequest`, and the same of `MailSettingsTestRequest`. */
+export const MAIL_HOST_MAX = 253;
+export const MAIL_PORT_MAX = 65535;
+export const MAIL_USERNAME_MAX = 320;
+export const MAIL_PASSWORD_MAX = 1000;
+export const MAIL_FROM_MAX = 254;
+export const MAIL_PUBLIC_URL_MAX = 2048;
 /** The name of a saved query: `SavedQueryRequest.name`. */
 export const SAVED_QUERY_NAME_MAX = 100;
 

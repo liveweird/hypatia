@@ -4,7 +4,7 @@ import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Anchor, Button, Center, Divider, PasswordInput, PinInput, Stack, Text, TextInput } from "@mantine/core";
 import { isEmail, isNotEmpty, useForm } from "@mantine/form";
-import { isMfaChallenge, login, loginOptions, startSsoLogin, verifyMfa, type MfaChallenge } from "../api/auth";
+import { LOGIN_OPTIONS_KEY, isMfaChallenge, login, loginOptions, startSsoLogin, verifyMfa, type MfaChallenge } from "../api/auth";
 import { saveErrorMessage } from "../utils/saveError";
 import { forgetSignedOut, internalReturnLocation, isSignedOutFlagged, notifyAuthChange } from "../auth";
 import AuthCard from "../components/AuthCard";
@@ -33,7 +33,7 @@ export default function Login() {
   // Read once from the fragment, which the effect below then strips from the address bar.
   const [ssoError, setSsoError] = useState<SsoError | null>(() => ssoErrorFromHash(location.hash));
   // A failed read just hides the button: the password form never depends on it.
-  const options = useQuery({ queryKey: ["loginOptions"], queryFn: loginOptions, retry: false, staleTime: 60_000 });
+  const options = useQuery({ queryKey: LOGIN_OPTIONS_KEY, queryFn: loginOptions, retry: false, staleTime: 60_000 });
   const sso = options.data?.sso ?? null;
 
   useEffect(forgetSignedOut, []);

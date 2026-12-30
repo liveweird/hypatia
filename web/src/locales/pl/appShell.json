@@ -21,6 +21,7 @@
     "changePassword": "Zmiana hasła",
     "featureFlags": "Flagi funkcji",
     "integrationClients": "Klienci integracyjni",
+    "settings": "Ustawienia",
     "changelog": "Historia zmian",
     "waiting": "{{label}} {{n}}, do decyzji"
   },

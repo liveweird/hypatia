@@ -9,6 +9,7 @@ import type { Owner } from "../api/owners";
 import ClassificationFormModal from "../components/ClassificationFormModal";
 import DatabaseFormModal from "../components/DatabaseFormModal";
 import LineageExemptionModal from "../components/LineageExemptionModal";
+import MailSettingsModal from "../components/MailSettingsModal";
 import OwnerFormModal from "../components/OwnerFormModal";
 import ResultsDecisionModal from "../components/ResultsDecisionModal";
 import SavedQueryModal from "../components/SavedQueryModal";
@@ -16,6 +17,7 @@ import SchemaDocumentModal from "../components/SchemaDocumentModal";
 import { theme } from "../theme";
 import { classificationRef, database } from "./databaseFixtures";
 import { jsonResponse } from "./http";
+import { mailSettings } from "./mailFixtures";
 import { render, screen } from "./render";
 
 /*
@@ -54,6 +56,12 @@ const DIALOGS: { dialog: string; field: RegExp; starts: (name: string) => string
     field: /^Name/,
     starts: (name) => name,
     draw: (opened, name) => <OwnerFormModal opened={opened} owner={owner(name)} onClose={nothing} />,
+  },
+  {
+    dialog: "mail settings",
+    field: /^Public address/,
+    starts: (name) => name,
+    draw: (opened, name) => <MailSettingsModal opened={opened} settings={mailSettings({ publicUrl: name })} onClose={nothing} />,
   },
   {
     dialog: "saved query",

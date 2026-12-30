@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { loginOptions } from "../api/auth";
+import { LOGIN_OPTIONS_KEY, loginOptions } from "../api/auth";
 import { getUserId } from "../api/session";
 import { getUser, setUserSuggestionMail, type UserResponse } from "../api/users";
 
@@ -32,7 +32,7 @@ export function useSuggestionMail(): SuggestionMail {
   const queryClient = useQueryClient();
   const key = ["user", userId];
   const user = useQuery({ queryKey: key, queryFn: () => getUser(userId!), enabled: userId !== null });
-  const options = useQuery({ queryKey: ["loginOptions"], queryFn: loginOptions, retry: false, staleTime: 5 * 60_000 });
+  const options = useQuery({ queryKey: LOGIN_OPTIONS_KEY, queryFn: loginOptions, retry: false, staleTime: 5 * 60_000 });
   const save = useMutation({
     mutationFn: (enabled: boolean) => setUserSuggestionMail(userId!, enabled),
     onSuccess: (_, enabled) => queryClient.setQueryData<UserResponse>(key, (old) => old && { ...old, suggestionMail: enabled }),
