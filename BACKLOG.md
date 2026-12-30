@@ -18,14 +18,14 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   or pasted names could wait for the next reading.
 - [new] **Two references of one asset that turn out to mean one entity.** The later one reads "No longer in Toadie", though the entity is
   there and the other reference shows it. It deserves words of its own, and could come back as soon as the other one is removed.
+- [new] **The note of a removed reference to Toadie.** The suggestions show it before the removal, but "Toadie reference removed" in the
+  history does not carry it, as "Link removed" does since 0.33.3.
 - [new] **"It is the same Toadie at a new address" in the connection's form**, instead of the SQL statement of
   `.claude/docs/persistence.md` "Toadie copy (V27)": a changed server address is held back as another source today.
 - [parked] **GraphQL API** for other applications, as Toadie has.
 
 ## Importing
 
-- [new] **A read of ClickHouse can be sent twice.** Its HTTP client repeats a `GET` after a `503` with `Retry-After: 0`, after a `408` and after
-  some failed connections, to the same host and with the same query of the structure. `OperatorHttp` shows how to stop each.
 - [parked] **Redis Cluster and Sentinel.** The connector reads one standalone server and says so when `INFO` reports another mode. A cluster
   needs `SCAN` on every primary and follows `MOVED`.
 - [new] **Field names of Redis streams.** Only hashes and RedisJSON documents have columns. A stream's field names need `XRANGE`, which
@@ -40,8 +40,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **A CA bundle for the deployment**, ported from Flow's `CaBundle.kt`, for an authority that many connections share. Today it is the
   trust store of the JVM, or the certificate pasted into each connection.
 - [new] **Remove old decided suggestions** after a time. They all stay, because a rejected one must not come back.
-- [new] **The note of a link that an ordinary approval removes.** The list, a bulk approval and the keyboard do not show it, only the dialog
-  does, and "Link removed" in the history does not carry it, so it can be lost without anybody having seen it.
 
 ## Finding things
 

@@ -17,6 +17,32 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.33.3",
+    date: "2026-12-30",
+    en: `- **The note of a link no longer gets lost with the link.** When an agent suggests removing a link, the list of suggestions and the asset's page now show the note that would go with it. A long note that nobody opened is counted before you approve several suggestions at once.
+- **The history keeps the note of a removed link**, in full and on both of its ends, whoever removed it. This also holds when a link goes because its database was deleted from the catalog.
+- **ClickHouse gets each question of an import once.** Before, Hypatia could ask again by itself when the server was busy or the connection broke.
+
+**Good to know**
+- What somebody writes in a note stays readable in the history after the link is removed. Do not put passwords or other secrets in notes.
+- Notes of links that were removed before this update cannot be brought back.
+
+**Before you update**
+- Take a backup of the database first, as always. This update changes nothing in the database if you already have 0.33.0 or newer.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Notatka powiązania nie ginie już razem z nim.** Gdy agent proponuje usunięcie powiązania, lista propozycji i strona zasobu pokazują teraz notatkę, która zniknęłaby razem z nim. Długa notatka, której nikt nie rozwinął, jest liczona, zanim zatwierdzisz kilka propozycji naraz.
+- **Historia zachowuje notatkę usuniętego powiązania**, w całości i po obu jego stronach, niezależnie od tego, kto je usunął. Dotyczy to także powiązań, które znikają, bo ich bazę danych usunięto z katalogu.
+- **ClickHouse dostaje każde pytanie importu tylko raz.** Wcześniej Hypatia mogła sama zapytać ponownie, gdy serwer był zajęty albo połączenie się zerwało.
+
+**Warto wiedzieć**
+- To, co ktoś wpisze w notatce, można przeczytać w historii także po usunięciu powiązania. Nie wpisuj w notatkach haseł ani innych poufnych danych.
+- Notatek powiązań usuniętych przed tą aktualizacją nie da się odzyskać.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Jeśli masz już wersję 0.33.0 lub nowszą, ta aktualizacja niczego w niej nie zmienia.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.33.2",
     date: "2026-12-30",
     en: `- **Up-to-date libraries.** Hypatia's pages and the interface for agents (MCP) use the current versions of the libraries they are built on.
