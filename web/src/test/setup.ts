@@ -1,7 +1,12 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach, vi } from "vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import i18n from "../i18n";
+
+// `waitFor` and `findBy*` give up after one second by default. A filter waits 300 ms for the typing to end before it asks, and a busy
+// machine needs more than the rest for what follows. What never comes still fails, later; it stays below the limit of a test
+// (`testTimeout` in vite.config.ts), so that the failure says what was waited for.
+configure({ asyncUtilTimeout: 5_000 });
 
 // Every Mantine Transition is SYNCHRONOUS under test: `useTransition` skips its rAF→rAF→setTimeout
 // chain and sets the status directly when the theme respects reduced motion AND the hook reports

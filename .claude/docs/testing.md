@@ -56,7 +56,9 @@ Use it instead of hand-rolling setup.
   table's absolute content, no fixed path under `build/` (use `Files.createTemp*`), no fixed port (`ServerSocket(0)`), and a bounded
   wait is sized for a loaded machine. The OpenAPI coverage report is merged across JVMs.
 - **Reference:** `server/build.gradle.kts`, `PostgresTestSupport.kt`, `OpenApiConformance.kt`.
-- **Enforcement:** the full `:server:test` in CI runs under the default forks, so a cross-fork assumption fails there; the rest is manual review.
+- **On GitHub** the Backend job asks for four (`ci.yml`): its machine has four processors, and the tests are 30 minutes of many short
+  classes, so they take about as long as their sum over the forks.
+- **Enforcement:** the full `:server:test` in CI runs with four forks, so a cross-fork assumption fails there; the rest is manual review.
 - **Exception:** none.
 
 #### Heap budget tests

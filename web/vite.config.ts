@@ -80,6 +80,8 @@ export default defineConfig({
     globals: true,
     environment: 'happy-dom',
     setupFiles: ['./src/test/setup.ts'],
+    // The default of 5 s fails long tests of whole pages on a busy machine; what one of them waits for has a shorter limit (setup.ts).
+    testTimeout: 20_000,
     css: true,
     coverage: {
       provider: 'v8',
