@@ -17,6 +17,40 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.34.0",
+    date: "2026-12-31",
+    en: `- **Mail is set in the app.** An administrator finds the new page **Settings** under Administration and sets there which mail server Hypatia uses, from which address it writes and which address its links start with. A save counts at once, without a restart.
+- **Send a test mail before you save.** It goes to your own address with the values you typed. If it does not go, Hypatia says what to check: the host, the encryption, the password or the address.
+- **A warning before a mistake that locks people out.** Before you switch mail off or save settings without a successful test, Hypatia says how many people sign in with a code sent by mail, and how many of them are administrators.
+- **Mail servers with TLS from the start** (usually port 465) work too, beside STARTTLS.
+- **Fewer lost and double mails.** Hypatia now tells better whether a mail server took a mail before it sends it again.
+
+**Good to know**
+- The mail password is stored encrypted, is never shown again, and is only used for the server it was entered for. If you change the server, you enter it again.
+- A mail server with a certificate of your own authority still needs that authority in the trust store of the server.
+
+**Before you update**
+- Take a backup of the database first, as always. This update adds a table.
+- **Fill in the mail form after the update.** The old settings (\`MAIL_…\` and \`SMTP_…\` variables) are no longer read and nothing is copied from them. Until then a production installation sends no mail: nobody can reset a password, and whoever signs in with a mailed code cannot sign in. Make sure first that one administrator can sign in without a code.
+- If you use single sign-on, set \`SSO_REDIRECT_URI\` before the update. Without it Hypatia does not start.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Pocztę ustawia się w aplikacji.** Administrator/ka ma w części Administracja nową stronę **Ustawienia**, a na niej: przez jaki serwer pocztowy Hypatia wysyła e-maile, z jakiego adresu i od jakiego adresu zaczynają się linki. Zapis działa od razu, bez ponownego uruchamiania.
+- **Przed zapisem wyślij testowy e-mail.** Trafi na Twój adres, z wpisanymi właśnie wartościami. Jeśli nie wyjdzie, Hypatia powie, co sprawdzić: host, szyfrowanie, hasło czy adres.
+- **Ostrzeżenie przed pomyłką, która odcina ludzi od aplikacji.** Zanim wyłączysz pocztę albo zapiszesz ustawienia bez udanego testu, Hypatia powie, ile osób loguje się kodem wysyłanym e-mailem i ile z tych kont to konta administratorów.
+- **Serwery pocztowe z TLS od początku połączenia** (zwykle port 465) też już działają, obok STARTTLS.
+- **Mniej zgubionych i podwójnych e-maili.** Hypatia lepiej rozpoznaje, czy serwer pocztowy przyjął e-mail, zanim wyśle go ponownie.
+
+**Warto wiedzieć**
+- Hasło do poczty jest zapisane w postaci zaszyfrowanej, nie jest już nigdzie pokazywane i służy tylko do serwera, dla którego je wpisano. Po zmianie serwera trzeba je wpisać ponownie.
+- Serwer pocztowy z certyfikatem Twojego własnego urzędu nadal wymaga dodania tego urzędu do magazynu zaufanych certyfikatów serwera.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja dodaje jedną tabelę.
+- **Po aktualizacji wypełnij formularz poczty.** Dawne ustawienia (zmienne \`MAIL_…\` i \`SMTP_…\`) nie są już czytane i nic się z nich nie przenosi. Do tego czasu instalacja produkcyjna nie wysyła e-maili: nikt nie zresetuje hasła, a kto loguje się kodem z e-maila, nie zaloguje się. Najpierw upewnij się, że choć jedno konto administratora może się zalogować bez kodu.
+- Jeśli używasz logowania jednokrotnego (SSO), ustaw \`SSO_REDIRECT_URI\` przed aktualizacją. Bez tego Hypatia się nie uruchomi.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.33.4",
     date: "2026-12-30",
     en: `- **One busy agent no longer keeps the others out.** Hypatia answers four requests of agents at a time. One key now gets at most two of these places, and when several keys are waiting they take turns.

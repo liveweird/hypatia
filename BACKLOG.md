@@ -62,9 +62,9 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Operations
 
-- [new] **Mail, single sign-on and the switches set in the app**, by an administrator, as the connection to Toadie is: first outgoing mail with a
-  test mail, then agent access over MCP and telemetry, then single sign-on, where a wrong value can keep people from signing in. The
-  database's own access, `DATA_ENCRYPTION_KEY`, `JWT_SECRET` and what the process needs to start stay outside the database.
+- [new] **Single sign-on and the switches set in the app**, by an administrator, as mail is: first agent access over MCP and telemetry, then
+  single sign-on, where a wrong value can keep people from signing in (its redirect address can then start with the public address of the
+  mail settings). The database's own access, `DATA_ENCRYPTION_KEY`, `JWT_SECRET` and what the process needs to start stay outside the database.
 - [new] **The list of results to check with millions of them.** One classification that reaches 2 million results takes 8 to 12 s to a page and is
   answered `400`.
 - [new] **Pin the memory of four lineage reads at the cap** in the heap tests: the figures behind the limit come from a temporary test.
@@ -73,8 +73,8 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Deleting a database while another one is being imported** can still wait 30 seconds and fail with a general error: both settle links
   between databases under one lock (`hypatia.asset_links`).
 - [new] **Remove deleted databases for good** after a time. Their rows stay, and a catalog that lost many large ones gets slower.
-- [new] **Mail settings from the ConfigMap** in Kubernetes. An unset key would fall back to a transport that production refuses, so it
-  needs a decision on the default.
+- [new] **A mail server with a certificate of a private authority**, trusted for mail alone, as a database connection can. Today the authority has
+  to be put into the trust store of the JVM, for everything.
 - [new] **Restoring a backup as ready commands**, and whether the repository ships a scheduled backup for Kubernetes.
 - [new] **Known weaknesses in npm packages stop a build**, as for Gradle. It can turn a build red for reasons outside this repository.
 - [new] **Who sees that an import is scheduled, and by whom.** Everybody who is signed in does today.
