@@ -52,7 +52,7 @@
     "CHANGED_SINCE": "Ktoś zmienił to po zgłoszeniu propozycji, więc agent proponował to na podstawie czegoś innego. Zobacz, co jest teraz.",
     "REJECTED_BEFORE": "Osoba odrzuciła już tę samą propozycję, z tego klucza lub z innego. Pozostaje odrzucona, dopóki osoba jej nie zatwierdzi albo nie otworzy ponownie tej odrzuconej.",
     "RIVAL": "Inny klucz proponuje co innego w tej samej sprawie. Którąkolwiek zatwierdzisz, drugą trzeba potem ocenić osobno.",
-    "referenceChanged": "Po zgłoszeniu propozycji coś się zmieniło: te nazwy mogą teraz oznaczać inną encję Toadie albo żadną, albo ktoś usunął to odniesienie. Sprawdź, zanim zatwierdzisz.",
+    "referenceChanged": "Po zgłoszeniu propozycji coś się zmieniło: encji Toadie, o którą chodziło, może już nie być, jej nazwę może mieć inna, albo ktoś usunął to odniesienie. Sprawdź, zanim zatwierdzisz.",
     "referenceAssetRemoved": "Tego, czego dotyczy ta propozycja, nie ma już w bazie danych, więc nie można jej zatwierdzić. Odrzuć ją."
   },
   "change": {
@@ -79,7 +79,9 @@
   "owner": {
     "change": "Zmiana: {{from}} → {{to}}",
     "none": "brak własnego właściciela",
-    "toadieDiffers": "Toadie wskazuje dla tego zasobu właściciela {{name}}, więc po zatwierdzeniu zasób trafi na listę {{page}} i poczeka tam, aż ktoś rozstrzygnie. Do tego czasu liczy się zatwierdzony właściciel."
+    "toadieDiffers": "Toadie wskazuje dla tego zasobu właściciela {{name}}, więc po zatwierdzeniu zasób trafi na listę {{page}} i poczeka tam, aż ktoś rozstrzygnie. Do tego czasu liczy się zatwierdzony właściciel.",
+    "toadieWillDiffer": "Po zatwierdzeniu także propozycji „To samo co” dla tego zasobu, która jest wśród nich, Toadie wskaże dla niego właściciela {{name}}, więc zasób trafi na listę {{page}} i poczeka tam, aż ktoś rozstrzygnie. Do tego czasu liczy się zatwierdzony właściciel.",
+    "toadieMayDiffer": "Po zatwierdzeniu także propozycji „To samo co” dla tego zasobu, które są wśród nich, Toadie może wskazać dla niego innego właściciela: co razem zrobią, nie jest tu wyliczone. Jeśli tak będzie, zasób trafi na listę {{page}} i poczeka tam, aż ktoś rozstrzygnie. Do tego czasu liczy się zatwierdzony właściciel."
   },
   "reference": {
     "noteNow": "Notatka przy odniesieniu:",
@@ -241,7 +243,16 @@
     "ownerDiffers_few": "{{formatted}} z nich ustawiają właściciela innego, niż wskazuje Toadie, więc te zasoby trafią potem na listę {{page}}.",
     "ownerDiffers_many": "{{formatted}} z nich ustawia właściciela innego, niż wskazuje Toadie, więc te zasoby trafią potem na listę {{page}}.",
     "ownerDiffers_other": "{{formatted}} z nich ustawia właściciela innego, niż wskazuje Toadie, więc te zasoby trafią potem na listę {{page}}.",
+    "ownerWillDiffer_one": "{{formatted}} z nich ustawia właściciela innego, niż wskaże Toadie po ich zatwierdzeniu, więc ten zasób trafi potem na listę {{page}}.",
+    "ownerWillDiffer_few": "{{formatted}} z nich ustawiają właściciela innego, niż wskaże Toadie po ich zatwierdzeniu, więc te zasoby trafią potem na listę {{page}}.",
+    "ownerWillDiffer_many": "{{formatted}} z nich ustawia właściciela innego, niż wskaże Toadie po ich zatwierdzeniu, więc te zasoby trafią potem na listę {{page}}.",
+    "ownerWillDiffer_other": "{{formatted}} z nich ustawia właściciela innego, niż wskaże Toadie po ich zatwierdzeniu, więc te zasoby trafią potem na listę {{page}}.",
+    "ownerMayDiffer_one": "{{formatted}} z nich może ustawić właściciela innego, niż wskaże Toadie po ich zatwierdzeniu, więc ten zasób może potem trafić na listę {{page}}.",
+    "ownerMayDiffer_few": "{{formatted}} z nich mogą ustawić właściciela innego, niż wskaże Toadie po ich zatwierdzeniu, więc te zasoby mogą potem trafić na listę {{page}}.",
+    "ownerMayDiffer_many": "{{formatted}} z nich może ustawić właściciela innego, niż wskaże Toadie po ich zatwierdzeniu, więc te zasoby mogą potem trafić na listę {{page}}.",
+    "ownerMayDiffer_other": "{{formatted}} z nich może ustawić właściciela innego, niż wskaże Toadie po ich zatwierdzeniu, więc te zasoby mogą potem trafić na listę {{page}}.",
     "ownerEachAlone": "Co każda zrobiłaby sama:",
+    "ownerWithReferences": "Zatwierdzane razem z propozycjami „To samo co” spośród nich:",
     "ownerList": "Co mogą zrobić z właścicielami"
   },
   "all": {

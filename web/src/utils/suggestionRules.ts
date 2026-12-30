@@ -89,13 +89,14 @@ function mayGiveAnOwnerOnceRead({ action, reference, current, status, condition 
  * The owner that Toadie names for the asset, where approving an owner suggestion with the owner `ownerId` (the suggested one, or the
  * one the person picked) would leave the asset with a question to decide; else null. Toadie's own owner answers a question instead
  * of making one, and the one the asset has already is not written. Taking the owner away makes none either, and a suggestion of a
- * deleted owner cannot be approved.
+ * deleted owner cannot be approved. `named` is the owner Toadie names: now, unless the caller knows what it names after what else
+ * is approved (`ownerRisks`).
  */
 export function toadieOwnerPassedOver(
   { kind, action, condition, current }: Suggestion,
   ownerId: number | undefined,
+  named: Suggestion["current"]["toadieOwner"] = current.toadieOwner,
 ): Suggestion["current"]["toadieOwner"] {
-  const named = current.toadieOwner;
   if (kind !== "OWNER" || action !== "SET" || condition === "OWNER_GONE" || !named || ownerId === undefined) return null;
   return ownerId === named.id || ownerId === current.owner?.id ? null : named;
 }
@@ -132,16 +133,64 @@ export function canChangeOwner({ reference, current }: Suggestion): boolean {
 /** An asset that several of the rows about `SAME` references are about, and how many of them. */
 export type OwnerTogether = { asset: Suggestion["asset"]; count: number };
 
+/**
+ * A row that sets an owner other than the one Toadie names once everything sent with it is approved. `NOW`: nothing sent with it
+ * changes what Toadie names. `THEN`: the one `SAME` row of its asset does, and Toadie will name `name`. `MAY`: several may do so
+ * together, so which owner Toadie will name is not known, and it may be another.
+ */
+export type OwnerDiffering = { row: Suggestion } & ({ toadie: "NOW" | "MAY" } | { toadie: "THEN"; name: string });
+
 /** What approving several rows can do to owners: see `ownerRisks`. */
-export type OwnerRisks = { changing: Suggestion[]; together: OwnerTogether[]; differing: Suggestion[] };
+export type OwnerRisks = { changing: Suggestion[]; together: OwnerTogether[]; differing: OwnerDiffering[] };
+
+type OwnerEffect = NonNullable<NonNullable<Suggestion["reference"]>["ownerEffect"]>;
+
+/** A `SAME` row that would be written: whether it takes a reference away, and what it changes on its own about the owner Toadie gives. */
+type SameWritten = { removes: boolean; effect: OwnerEffect | null };
+
+function sameWrittenByAsset(ready: ReadonlyArray<Suggestion>): Map<number, SameWritten[]> {
+  const byAsset = new Map<number, SameWritten[]>();
+  for (const { asset, action, condition, reference } of ready) {
+    if (condition !== "OK" || reference?.kind !== "SAME") continue;
+    byAsset.set(asset.id, [...(byAsset.get(asset.id) ?? []), { removes: action === "REMOVE", effect: reference.ownerEffect ?? null }]);
+  }
+  return byAsset;
+}
+
+/** Whether approving the row gives its asset an owner set by hand that it does not have yet. */
+function writesAnOwner({ kind, action, owner, current }: Suggestion): boolean {
+  return kind === "OWNER" && action === "SET" && owner != null && owner.id !== current.owner?.id;
+}
+
+/**
+ * The row with what Toadie will name, where its owner is another one, or may be; else null. `beside` are the `SAME` rows of its
+ * asset. Toadie names an owner where all the references of an asset name one team, so what several rows do together:
+ *
+ * - additions only: an owner it names then is the one it names now or one that some addition gives alone, so only those are compared;
+ * - with a removal among them: any owner. The team that is left, or that an addition brings in place of the one taken away, may show
+ *   in the effect of none of them alone.
+ */
+function differingOwner(row: Suggestion, beside: ReadonlyArray<SameWritten>): OwnerDiffering | null {
+  if (row.condition !== "OK") return null;
+  const passed = (named: Suggestion["current"]["toadieOwner"]) => toadieOwnerPassedOver(row, row.owner?.id, named);
+  const effects = beside.flatMap(({ effect }) => effect ?? []);
+  if (beside.length > 1 && beside.some(({ removes }) => removes)) return writesAnOwner(row) ? { row, toadie: "MAY" } : null;
+  if (effects.length === 0) return passed(row.current.toadieOwner) ? { row, toadie: "NOW" } : null;
+  if (beside.length === 1) {
+    const then = passed(effects[0].toadieOwnerThen);
+    return then ? { row, toadie: "THEN", name: then.name } : null;
+  }
+  const possible = [row.current.toadieOwner, ...effects.map((effect) => effect.toadieOwnerThen)];
+  return possible.some((named) => passed(named)) ? { row, toadie: "MAY" } : null;
+}
 
 /**
  * What an approval of several can do to owners, for the rows it would send: those that each approved on its own would change one
- * (`canChangeOwner`), those that write an owner other than Toadie's (`toadieOwnerPassedOver`), and the assets that two or more rows
- * about `SAME` references are about. What the latter do together the server
+ * (`canChangeOwner`), those that write an owner other than the one Toadie will name (`OwnerDiffering`), and the assets that two or
+ * more rows about `SAME` references are about. What the latter do together the server
  * does not work out: two removals of one team's references may change the owner though neither alone does, and two additions of two
- * teams give none though each alone gives one. An owner set by hand stays, so such an asset is in neither; one that is already so
- * writes nothing, so it does nothing together with another.
+ * teams give none though each alone gives one. An owner set by hand stays, so such an asset is in neither of the two about
+ * references; a row that is already so writes nothing, so it does nothing together with another.
  */
 export function ownerRisks(ready: ReadonlyArray<Suggestion>): OwnerRisks {
   const same = new Map<number, OwnerTogether>();
@@ -149,10 +198,11 @@ export function ownerRisks(ready: ReadonlyArray<Suggestion>): OwnerRisks {
     if (condition !== "OK" || reference?.kind !== "SAME" || current.owner) continue;
     same.set(asset.id, { asset, count: (same.get(asset.id)?.count ?? 0) + 1 });
   }
+  const beside = sameWrittenByAsset(ready);
   return {
     changing: ready.filter(canChangeOwner),
     together: [...same.values()].filter(({ count }) => count > 1),
-    differing: ready.filter((row) => row.condition === "OK" && toadieOwnerPassedOver(row, row.owner?.id) !== null),
+    differing: ready.flatMap((row) => differingOwner(row, beside.get(row.asset.id) ?? []) ?? []),
   };
 }
 

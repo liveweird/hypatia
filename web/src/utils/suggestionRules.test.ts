@@ -252,7 +252,108 @@ describe("an owner other than Toadie's", () => {
       { ...row, id: 4, current: at(third, named) },
     ];
     const risks = ownerRisks(rows);
-    expect(risks.differing.map((r) => r.id)).toEqual([1, 4]);
+    expect(risks.differing.map(({ row }) => row.id)).toEqual([1, 4]);
     expect([risks.changing, risks.together]).toEqual([[], []]);
+  });
+});
+
+describe("an owner approved together with a reference of its asset", () => {
+  const named = ownerRef({ name: "Payments" });
+  const other = ownerRef({ id: 4, key: "data", name: "Data platform" });
+  const third = ownerRef({ id: 5, key: "core", name: "Core" });
+  const asset = ref({ id: 7, kind: "TABLE", name: "orders", path: "billing.public.orders" });
+
+  type Owner = typeof named | null;
+
+  /** A suggestion to set the owner `set`, where Toadie names `now` and the asset's owner set by hand is `hand`. */
+  function setting(set: typeof named, now: Owner, hand: Owner = null) {
+    const current = { text: null, origin: null, owner: hand, transformation: null, toadieOwner: now };
+    return suggestion({ id: 1, asset, kind: "OWNER", action: "SET", text: null, owner: set, current });
+  }
+
+  /** A `SAME` row of the same asset after which Toadie names `then` in place of `now`. */
+  function moving(id: number, now: Owner, then: Owner, overrides: Parameters<typeof referenceSuggestion>[0] = {}) {
+    const reference = suggestedReference({ ownerEffect: { toadieOwnerNow: now, toadieOwnerThen: then } });
+    return referenceSuggestion({ id, asset, reference, ...overrides });
+  }
+
+  const differing = (...rows: ReturnType<typeof moving>[]) =>
+    ownerRisks(rows).differing.map((entry) => ({ id: entry.row.id, toadie: entry.toadie === "THEN" ? entry.name : entry.toadie }));
+
+  test("is compared with what Toadie will name, not with what it names now", () => {
+    expect(differing(setting(other, other), moving(2, other, named))).toEqual([{ id: 1, toadie: "Payments" }]);
+    expect(differing(setting(other, null), moving(2, null, named))).toEqual([{ id: 1, toadie: "Payments" }]);
+    expect(differing(setting(third, named), moving(2, named, other, { action: "REMOVE" }))).toEqual([{ id: 1, toadie: "Data platform" }]);
+  });
+
+  test("says nothing where the two agree, or Toadie will name none", () => {
+    expect(differing(setting(other, named), moving(2, named, other))).toEqual([]);
+    expect(differing(setting(other, named), moving(2, named, null, { action: "REMOVE" }))).toEqual([]);
+  });
+
+  test("is compared also where the asset has an owner set by hand, which the owner row replaces", () => {
+    expect(differing(setting(other, other, third), moving(2, other, named))).toEqual([{ id: 1, toadie: "Payments" }]);
+    expect(differing(setting(other, named, third), moving(2, named, other))).toEqual([]);
+  });
+
+  test.each([
+    ["the reference is skipped", { condition: "RIVAL" as const }],
+    ["the reference is already there", { condition: "ALREADY_SO" as const }],
+    ["the reference is of another asset", { asset: ref({ id: 8 }) }],
+    ["the reference changes nothing", { reference: suggestedReference() }],
+  ])("stays about now where %s", (_case, overrides) => {
+    expect(differing(setting(other, other), moving(2, other, named, overrides))).toEqual([]);
+    expect(differing(setting(other, named), moving(2, named, other, overrides))).toEqual([{ id: 1, toadie: "NOW" }]);
+  });
+
+  test("may differ where several references change it and any owner Toadie may name is another", () => {
+    // the one it names now
+    expect(differing(setting(other, named), moving(2, named, other), moving(3, named, other))).toEqual([{ id: 1, toadie: "MAY" }]);
+    // one of those it would name after one of them alone, the first or the second
+    expect(differing(setting(other, other), moving(2, other, named), moving(3, other, null))).toEqual([{ id: 1, toadie: "MAY" }]);
+    expect(differing(setting(other, other), moving(2, other, null), moving(3, other, named))).toEqual([{ id: 1, toadie: "MAY" }]);
+    // every one is the suggested owner or none
+    expect(differing(setting(other, null), moving(2, null, other), moving(3, null, other))).toEqual([]);
+    expect(differing(setting(other, other), moving(2, other, null), moving(3, other, null))).toEqual([]);
+    // additions that change nothing alone change nothing together
+    const idle = { reference: suggestedReference() };
+    expect(differing(setting(other, named), moving(2, null, null, idle), moving(3, null, null, idle))).toEqual([{ id: 1, toadie: "NOW" }]);
+  });
+
+  test("may differ where one reference takes the owner and another, without an effect alone, may keep it", () => {
+    const gone = moving(2, named, null, { action: "REMOVE" });
+    const same = moving(3, null, null, { reference: suggestedReference() });
+    expect(differing(setting(other, named), gone, same)).toEqual([{ id: 1, toadie: "MAY" }]);
+    expect(differing(setting(other, named, third), same, gone)).toEqual([{ id: 1, toadie: "MAY" }]);
+  });
+
+  test("may differ whenever a reference is taken off beside another change, whatever each does alone", () => {
+    const off = (id: number, then: Owner | "idle") =>
+      moving(id, other, then === "idle" ? null : then, { action: "REMOVE", ...(then === "idle" && { reference: suggestedReference() }) });
+    // one team's reference is replaced by another team's: alone, each leaves none
+    expect(differing(setting(other, other), off(2, null), moving(3, other, null))).toEqual([{ id: 1, toadie: "MAY" }]);
+    // two removals without an effect alone may leave none, or a team that nothing names now
+    expect(differing(setting(other, named), off(2, "idle"), off(3, "idle"))).toEqual([{ id: 1, toadie: "MAY" }]);
+    expect(differing(setting(other, null), off(2, "idle"), off(3, "idle"))).toEqual([{ id: 1, toadie: "MAY" }]);
+    // the row that takes the owner away asks nothing
+    expect(differing({ ...setting(other, named), action: "CLEAR", owner: null }, off(2, null), off(3, null))).toEqual([]);
+  });
+
+  test("counts no reference that is skipped", () => {
+    const gone = moving(2, named, null, { action: "REMOVE" });
+    const same = moving(3, null, null, { reference: suggestedReference() });
+    expect(differing(setting(other, named), gone, { ...same, condition: "RIVAL" })).toEqual([]);
+  });
+
+  test("lists a row once, beside the references it is compared after", () => {
+    const rows = [setting(third, named), moving(2, named, other), moving(3, named, null)];
+    const risks = ownerRisks(rows);
+    expect(risks.differing).toHaveLength(1);
+    expect(risks.changing.map((row) => row.id)).toEqual([2, 3]);
+  });
+
+  test("leaves the words of a single row about now", () => {
+    expect(ownerEffectOf(setting(other, named))).toEqual({ key: "suggestions.owner.toadieDiffers", name: "Payments" });
+    expect(ownerEffectOf(setting(other, other))).toBeNull();
   });
 });

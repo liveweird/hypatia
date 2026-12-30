@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { batchesOf, summarizeRun } from "./suggestionRun";
-import { ownerRef } from "../test/assetFixtures";
+import { ownerRef, ref } from "../test/assetFixtures";
 import { referenceSuggestion, suggestedReference, suggestion } from "../test/suggestionFixtures";
 
 const LONG = `${"A long explanation of the column. ".repeat(12)}The end.`;
@@ -57,7 +57,20 @@ describe("summarizeRun", () => {
     const current = { text: null, origin: null, owner: null, transformation: null, toadieOwner: ownerRef({ id: 4 }) };
     const differing = { kind: "OWNER" as const, text: null, owner: ownerRef(), current };
     const rows = [suggestion({ id: 1, ...differing }), suggestion({ id: 2, ...differing, condition: "CHANGED_SINCE" })];
-    expect(summarizeRun(rows, () => true).ownerDiffering.map((row) => row.id)).toEqual([1]);
+    expect(summarizeRun(rows, () => true).ownerDiffering.map(({ row }) => row.id)).toEqual([1]);
+  });
+
+  test("compares a suggested owner with the one Toadie will name after the references sent with it", () => {
+    const asset = ref({ id: 7, kind: "TABLE" });
+    const now = ownerRef({ id: 4 });
+    const current = { text: null, origin: null, owner: null, transformation: null, toadieOwner: now };
+    const reference = suggestedReference({ ownerEffect: { toadieOwnerNow: now, toadieOwnerThen: ownerRef() } });
+    const owner = suggestion({ id: 1, asset, kind: "OWNER", text: null, owner: ownerRef(), current });
+    const summary = (other: Partial<typeof owner>) =>
+      summarizeRun([owner, referenceSuggestion({ id: 2, asset, reference, ...other })], () => true).ownerDiffering;
+    expect(summary({})).toEqual([]);
+    // a reference that the approval does not send leaves the comparison with what Toadie names now
+    expect(summary({ condition: "RIVAL" })).toEqual([{ row: owner, toadie: "NOW" }]);
   });
 
   test("names the assets several of the rows an approval sends are about the owner of", () => {

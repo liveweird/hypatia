@@ -9,7 +9,8 @@ Part of the frontend guide, `web/CLAUDE.md`, which has the rules for every scree
 `inheritedOwner.owner`, and `inheritedInEffect(asset)` is `inheritedOwner` where that is the one that counts. Every screen that
 works it out from an asset uses them; no screen reads `owner ?? inheritedOwner` itself. The graph and the lineage answers come with the
 owner already worked out. What is about the hand-set owner alone reads `owner`: the editor and its draft, the bulk action, and what an
-owner suggestion replaces.
+owner suggestion replaces. What is said before suggested owners are approved, and which owner of Toadie it is compared with when a
+"Same as" reference is approved with one: `suggestions.md`.
 
 In lists (`AssetsTable`, the page Toadie opens) the asset's own, by hand or from Toadie, is plain text and one from above is an outlined
 badge that says where it is set.

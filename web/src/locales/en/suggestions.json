@@ -52,7 +52,7 @@
     "CHANGED_SINCE": "Somebody changed this after the agent made its suggestion, so the agent suggested it against something else. Look at what is there now.",
     "REJECTED_BEFORE": "A person rejected this same suggestion before, from this key or another. It stays refused until a person approves it or reopens the rejected one.",
     "RIVAL": "Another key suggests something different for the same thing. Whichever you approve, the other is judged on its own afterwards.",
-    "referenceChanged": "Something changed after this was suggested: these names may mean another entity of Toadie or none, or somebody removed this reference. Look before you approve.",
+    "referenceChanged": "Something changed after this was suggested: the entity of Toadie that was meant may be gone, another one may have its name, or somebody removed this reference. Look before you approve.",
     "referenceAssetRemoved": "What this suggestion is about is no longer in its database, so it cannot be approved. Reject it."
   },
   "change": {
@@ -79,7 +79,9 @@
   "owner": {
     "change": "From {{from}} to {{to}}",
     "none": "none of its own",
-    "toadieDiffers": "Toadie names {{name}} for this asset, so once this is approved the asset waits under {{page}} until somebody chooses. Until then the approved owner counts."
+    "toadieDiffers": "Toadie names {{name}} for this asset, so once this is approved the asset waits under {{page}} until somebody chooses. Until then the approved owner counts.",
+    "toadieWillDiffer": "Once the “Same as” suggestion for this asset among these is approved too, Toadie will name {{name}} for it, so the asset then waits under {{page}} until somebody chooses. Until then the approved owner counts.",
+    "toadieMayDiffer": "Once the “Same as” suggestions for this asset among these are approved too, Toadie may name another owner for it: what they do together is not worked out here. If it does, the asset waits under {{page}} until somebody chooses. Until then the approved owner counts."
   },
   "reference": {
     "noteNow": "Note on the reference:",
@@ -215,7 +217,12 @@
     "ownerTogetherAsset_other": "{{formatted}} of these are about this asset. What they do to its owner together is not worked out here. Approve them one at a time to see it.",
     "ownerDiffers_one": "{{formatted}} of them sets an owner other than the one Toadie names, so its asset then waits under {{page}}.",
     "ownerDiffers_other": "{{formatted}} of them set an owner other than the one Toadie names, so their assets then wait under {{page}}.",
+    "ownerWillDiffer_one": "{{formatted}} of them sets an owner other than the one Toadie will name once these are approved, so its asset then waits under {{page}}.",
+    "ownerWillDiffer_other": "{{formatted}} of them set an owner other than the one Toadie will name once these are approved, so their assets then wait under {{page}}.",
+    "ownerMayDiffer_one": "{{formatted}} of them may set an owner other than the one Toadie will name once these are approved, so its asset may then wait under {{page}}.",
+    "ownerMayDiffer_other": "{{formatted}} of them may set an owner other than the one Toadie will name once these are approved, so their assets may then wait under {{page}}.",
     "ownerEachAlone": "What each would do on its own:",
+    "ownerWithReferences": "Approved together with the “Same as” suggestions among these:",
     "ownerList": "What they can do to owners"
   },
   "all": {

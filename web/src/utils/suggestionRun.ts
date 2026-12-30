@@ -1,5 +1,5 @@
 import { DECISION_LIMIT, decidingText, SUGGESTION_KINDS, type Suggestion, type SuggestionKind } from "../api/suggestions";
-import { isReady, ownerRisks, type OwnerTogether } from "./suggestionRules";
+import { isReady, ownerRisks, type OwnerDiffering, type OwnerTogether } from "./suggestionRules";
 import { isCut } from "./visibleText";
 
 /** The rows in groups of at most `size` (a decision takes `DECISION_LIMIT`), in their order. */
@@ -18,10 +18,10 @@ export type RunSummary = {
   needsLook: number;
   /** Of the ones an approval would send: how many have a long text that was shown cut and that nobody opened in full. */
   unread: number;
-  /** Of the same: those that can change who owns something, the assets whose rows together may, and those that set an owner other than Toadie's (`ownerRisks`). */
+  /** Of the same: those that can change who owns something, the assets whose rows together may, and those that set an owner other than the one Toadie will name (`ownerRisks`). */
   ownerChanging: Suggestion[];
   ownerTogether: OwnerTogether[];
-  ownerDiffering: Suggestion[];
+  ownerDiffering: OwnerDiffering[];
 };
 
 export function summarizeRun(rows: ReadonlyArray<Suggestion>, wasOpened: (row: Suggestion) => boolean): RunSummary {

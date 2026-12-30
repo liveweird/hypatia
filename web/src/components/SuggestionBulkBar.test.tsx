@@ -221,3 +221,112 @@ describe("the owners that a bulk approval can change", () => {
     expect(screen.getByRole("button", { name: "Pokaż je" })).toBeInTheDocument();
   });
 });
+
+/** A suggestion to set the owner of the table `name`, the asset 1, to Data platform, where Toadie names `now`. */
+function toData(name: string, now: Suggestion["current"]["owner"]) {
+  const current = { text: null, origin: null, owner: null, transformation: null, toadieOwner: now };
+  return suggestion({ id: 1, kind: "OWNER", action: "SET", text: null, owner: data, asset: table(1, name), table: null, current });
+}
+
+/** A `SAME` addition on the asset 1 after which Toadie names `then` in place of `now`. */
+function moving(id: number, now: Suggestion["current"]["owner"], then: Suggestion["current"]["owner"]) {
+  const reference = suggestedReference({ identifier: "orders", ownerEffect: { toadieOwnerNow: now, toadieOwnerThen: then } });
+  return referenceSuggestion({ id, asset: table(1, "orders"), reference });
+}
+
+const DIFFERS = /other than the one Toadie/;
+
+describe("an owner approved together with a reference of its asset", () => {
+  const listed = () => screen.getAllByRole("listitem").map((item) => item.textContent);
+
+  test("says which owner Toadie will name, apart from what the rows do on their own", async () => {
+    bar([toData("orders", data), moving(2, data, payments)]);
+    expect(
+      screen.getByText(
+        "1 of them sets an owner other than the one Toadie will name once these are approved, so its asset then waits under Owners to decide.",
+      ),
+    ).toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Show them" }));
+
+    const [alone, together] = screen.getAllByRole("list");
+    expect(within(alone).getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByText("Approved together with the “Same as” suggestions among these:")).toBeInTheDocument();
+    expect(within(together).getByRole("listitem")).toHaveTextContent(
+      "billing.public.orders: Set the owner. Once the “Same as” suggestion for this asset among these is approved too, Toadie " +
+        "will name Payments for it, so the asset then waits under Owners to decide until somebody chooses. Until then the " +
+        "approved owner counts.",
+    );
+    expect(listed()).toHaveLength(2);
+  });
+
+  test("says nothing about a difference where Toadie will name the suggested owner", async () => {
+    bar([toData("orders", payments), moving(2, payments, data)]);
+    expect(screen.queryByText(DIFFERS)).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Show it" }));
+    expect(listed()).toHaveLength(1);
+    expect(screen.queryByText(/Approved together with/)).not.toBeInTheDocument();
+  });
+
+  test("counts with them a row that differs now, in one number", () => {
+    bar([toData("orders", data), moving(2, data, payments), setting(3, "invoices")]);
+    expect(
+      screen.getByText(
+        "2 of them set an owner other than the one Toadie will name once these are approved, so their assets then wait under Owners to decide.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(DIFFERS)).toHaveLength(1);
+  });
+
+  test("says may where several references can change it, in its own number", async () => {
+    bar([toData("orders", data), moving(2, data, payments), moving(3, data, null), setting(4, "invoices")]);
+    expect(
+      screen.getByText("1 of them sets an owner other than the one Toadie names, so its asset then waits under Owners to decide."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "1 of them may set an owner other than the one Toadie will name once these are approved, so its asset may then wait " +
+          "under Owners to decide.",
+      ),
+    ).toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Show them" }));
+
+    const lists = screen.getAllByRole("list");
+    expect(within(lists[lists.length - 1]).getByRole("listitem")).toHaveTextContent(
+      "Once the “Same as” suggestions for this asset among these are approved too, Toadie may name another owner for it: " +
+        "what they do together is not worked out here. If it does, the asset waits under Owners to decide until somebody " +
+        "chooses. Until then the approved owner counts.",
+    );
+  });
+
+  test("speaks Polish about the owner Toadie will name", async () => {
+    await i18n.changeLanguage("pl");
+    bar([toData("orders", data), moving(2, data, payments)]);
+    expect(
+      screen.getByText(
+        "1 z nich ustawia właściciela innego, niż wskaże Toadie po ich zatwierdzeniu, więc ten zasób trafi potem na listę " +
+          "Właściciele do rozstrzygnięcia.",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Pokaż je" }));
+    expect(screen.getByText("Zatwierdzane razem z propozycjami „To samo co” spośród nich:")).toBeInTheDocument();
+    expect(listed()[1]).toContain(
+      "Po zatwierdzeniu także propozycji „To samo co” dla tego zasobu, która jest wśród nich, Toadie wskaże dla niego " +
+        "właściciela Payments, więc zasób trafi na listę Właściciele do rozstrzygnięcia",
+    );
+  });
+
+  test("speaks Polish about what may differ", async () => {
+    await i18n.changeLanguage("pl");
+    bar([toData("orders", data), moving(2, data, payments), moving(3, data, null)]);
+    expect(
+      screen.getByText(
+        "1 z nich może ustawić właściciela innego, niż wskaże Toadie po ich zatwierdzeniu, więc ten zasób może potem trafić " +
+          "na listę Właściciele do rozstrzygnięcia.",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Pokaż je" }));
+    expect(screen.getByText(/Toadie może wskazać dla niego innego właściciela/)).toBeInTheDocument();
+  });
+});
