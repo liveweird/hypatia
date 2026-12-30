@@ -415,4 +415,40 @@ class ClickHouseConnectorTest {
         assertEquals(1, secure.queries.size)
         assertEquals(emptyList(), elsewhere.queries.toList(), "somebody came")
     }
+
+    /** OkHttp would send a `GET` again by itself after either of these; `Retry-After: 0` is what invites it after a `503`. */
+    @Test
+    fun `a statement is sent once, also when the answer invites another try`() {
+        for (status in listOf(503, 408)) {
+            val busy = stub().apply { fault = StubFault.Fails(status, retryAfter = "0") }
+            assertEquals(ConnectionProblem.FAILED, problemOf { connector.read(busy.target()) }, "$status")
+            assertEquals(1, busy.queries.size, "statements sent to a server that answers $status")
+        }
+    }
+
+    /** Behind a load balancer another connection could lead to another replica, which may know other tables. */
+    @Test
+    fun `the statements of an import come on one connection`() {
+        val plain = stub()
+        connector.read(plain.target())
+        assertEquals(3, plain.clientPorts.size)
+        assertEquals(1, plain.clientPorts.toSet().size, "connections of one import")
+    }
+
+    /** The second statement of an import: on a connection that has been used, OkHttp takes a lost answer for a stale connection. */
+    @Test
+    fun `a statement whose connection is lost is not sent again`() {
+        val dropping = stub().apply { fault = StubFault.Drops("FROM system.tables") }
+        assertEquals(ConnectionProblem.UNREACHABLE, problemOf { connector.read(dropping.target()) })
+        assertEquals(1, dropping.queries.count { "FROM system.tables" in it })
+        assertEquals(2, dropping.queries.size)
+    }
+
+    /** Going on to the next address of a host is no second sending: nothing was sent to the first. */
+    @Test
+    fun `a host whose first address does not answer is reached by the next one`() {
+        val plain = stub()
+        assertEquals("24.8.4.13", connector.test(plain.target(host = TestNameResolver.FIRST_ADDRESS_CLOSED)).version)
+        assertEquals(2, plain.queries.size)
+    }
 }

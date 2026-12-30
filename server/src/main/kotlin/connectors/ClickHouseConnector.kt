@@ -63,6 +63,8 @@ class ClickHouseConnector : SchemaConnector {
         // HTTP Basic puts the password in every request, whatever the mode: a server that may not have it is not asked anything at all.
         if (!target.mayHandOverPassword) throw ConnectorException(ConnectionProblem.PASSWORD_WITHHELD)
         requireConnectableHost(target.host)
+        // Kept from one statement to the next, which follows at once: behind a load balancer another connection could lead to another
+        // replica, and the columns of one server would be read into the tables of another.
         val pool = ConnectionPool()
         return try {
             block(Session(client(target, pool), target))
@@ -75,6 +77,12 @@ class ClickHouseConnector : SchemaConnector {
         }
     }
 
+    /**
+     * Sends every statement once. OkHttp repeats a `GET` by itself after some failed connections and after a `408`, which
+     * `retryOnConnectionFailure(false)` stops, and after a `503` with `Retry-After: 0`, which only an answer without that header
+     * does (as in `OperatorHttp`). The addresses of a host are still tried one after the other until one takes the connection; from
+     * then on a connection that is lost fails the import.
+     */
     private fun client(target: ConnectionTarget, pool: ConnectionPool): OkHttpClient {
         val builder = OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)
@@ -82,6 +90,8 @@ class ClickHouseConnector : SchemaConnector {
             .connectionPool(pool)
             .followRedirects(false)
             .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .addNetworkInterceptor { chain -> chain.proceed(chain.request()).newBuilder().removeHeader("Retry-After").build() }
             .cookieJar(CookieJar.NO_COOKIES)
             .authenticator(Authenticator.NONE)
             .connectTimeout(CONNECT_TIMEOUT)

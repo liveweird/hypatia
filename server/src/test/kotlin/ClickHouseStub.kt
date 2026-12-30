@@ -20,8 +20,11 @@ import okhttp3.tls.HeldCertificate
 
 /** What the next answers of a [ClickHouseStub] do instead of answering from its tables. */
 sealed interface StubFault {
-    /** An error status, with ClickHouse's own code in its header when [exceptionCode] is given. */
-    class Fails(val status: Int, val exceptionCode: Int? = null) : StubFault
+    /** An error status, with ClickHouse's own code in its header when [exceptionCode] is given, and `Retry-After` when [retryAfter] is. */
+    class Fails(val status: Int, val exceptionCode: Int? = null, val retryAfter: String? = null) : StubFault
+
+    /** A statement with [part] in it is read and the connection closed without an answer; every other one is answered. */
+    class Drops(val part: String) : StubFault
 
     /** A redirect to [location], before the stub looks at who asks. */
     class Redirects(val location: String) : StubFault
@@ -72,6 +75,9 @@ class ClickHouseStub(
     val databasesSeen = CopyOnWriteArrayList<String>()
     val encodingsAsked = CopyOnWriteArrayList<String>()
 
+    /** The client's port of every statement: the same one for statements that came on one connection. */
+    val clientPorts = CopyOnWriteArrayList<Int>()
+
     @Volatile
     var fault: StubFault? = null
 
@@ -103,6 +109,7 @@ class ClickHouseStub(
             }
             val sql = parameters["query"].orEmpty()
             queries += sql
+            clientPorts += it.remoteAddress.port
             databasesSeen += parameters["database"].orEmpty()
             encodingsAsked += it.requestHeaders.getFirst("Accept-Encoding")
             val authenticated = it.requestHeaders.getFirst("Authorization") ==
@@ -112,6 +119,7 @@ class ClickHouseStub(
                 it.requestMethod != "GET" -> respond(it, 405, "GET only")
                 planned is StubFault.Fails -> {
                     planned.exceptionCode?.let { code -> it.responseHeaders.add("X-ClickHouse-Exception-Code", code.toString()) }
+                    planned.retryAfter?.let { seconds -> it.responseHeaders.add("Retry-After", seconds) }
                     respond(it, planned.status, "Code: ${planned.exceptionCode}. DB::Exception: with the password $password in it")
                 }
                 planned is StubFault.Redirects -> {
@@ -122,6 +130,8 @@ class ClickHouseStub(
                     it.responseHeaders.add("X-ClickHouse-Exception-Code", "516")
                     respond(it, 403, "Code: 516. DB::Exception: $user: Authentication failed: password is incorrect")
                 }
+                // Closed by `use`, with nothing sent.
+                planned is StubFault.Drops && planned.part in sql -> Unit
                 planned is StubFault.Garbage -> respond(it, 200, planned.body)
                 planned is StubFault.OneRow -> respond(it, 200, "[\"${"x".repeat(planned.length)}\"]" + if (planned.ended) "\n" else "")
                 planned is StubFault.Huge -> {

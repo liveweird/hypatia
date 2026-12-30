@@ -16,7 +16,11 @@ class TestNameResolver : InetAddressResolverProvider() {
         val builtin = configuration.builtinResolver()
         return object : InetAddressResolver {
             override fun lookupByName(host: String, policy: InetAddressResolver.LookupPolicy): Stream<InetAddress> =
-                if (host in NAMES) Stream.of(InetAddress.getByAddress(host, LOOPBACK)) else builtin.lookupByName(host, policy)
+                when (host) {
+                    in NAMES -> Stream.of(InetAddress.getByAddress(host, LOOPBACK))
+                    FIRST_ADDRESS_CLOSED -> Stream.of(NOBODY, LOOPBACK).map { InetAddress.getByAddress(host, it) }
+                    else -> builtin.lookupByName(host, policy)
+                }
 
             override fun lookupByAddress(addr: ByteArray): String = builtin.lookupByAddress(addr)
         }
@@ -27,12 +31,18 @@ class TestNameResolver : InetAddressResolverProvider() {
     companion object {
         private val LOOPBACK = byteArrayOf(127, 0, 0, 1)
 
+        /** `::1`, where a stub that listens on 127.0.0.1 is not. */
+        private val NOBODY = ByteArray(16).also { it[15] = 1 }
+
         /** Names with an underscore, the one with a trailing dot, and one a certificate can name by its common name alone. */
         const val UNDERSCORE = "my_db"
         const val UNDERSCORE_DOMAIN = "my_db.internal"
         const val UNDERSCORE_SUB = "my_db.db.internal"
         const val TRAILING_DOT = "localhost."
         const val PLAIN = "plain-db.internal"
+
+        /** Two addresses, and nothing listens at the first. */
+        const val FIRST_ADDRESS_CLOSED = "two-addresses.internal"
         val NAMES = setOf(UNDERSCORE, UNDERSCORE_DOMAIN, UNDERSCORE_SUB, TRAILING_DOT, PLAIN, "MY_DB")
     }
 }
