@@ -61,6 +61,8 @@ ktor:
       # links, its state, "read now" and the connection (`.claude/docs/security.md` "Reading Toadie").
       - ch.nokillswit.toadie.ToadieScheduleKt.configureToadieSchedule
       - ch.nokillswit.toadie.ToadieRoutesKt.configureToadieRoutes
+      # The mail settings that an administrator sets, and their test mail (mail/MailRoutes.kt).
+      - ch.nokillswit.mail.MailRoutesKt.configureMailRoutes
       - ch.nokillswit.catalog.ClassificationRoutesKt.configureClassificationRoutes
       - ch.nokillswit.catalog.OwnerRoutesKt.configureOwnerRoutes
       - ch.nokillswit.catalog.GraphRoutesKt.configureGraphRoutes

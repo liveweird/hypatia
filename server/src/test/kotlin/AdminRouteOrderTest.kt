@@ -44,6 +44,8 @@ class AdminRouteOrderTest {
         HttpMethod.Post to "/api/v1/toadie/refresh",
         HttpMethod.Put to "/api/v1/toadie/connection",
         HttpMethod.Post to "/api/v1/toadie/connection-test",
+        HttpMethod.Put to "/api/v1/mail/settings",
+        HttpMethod.Post to "/api/v1/mail/settings-test",
     )
 
     private suspend fun HttpClient.sendGarbage(method: HttpMethod, path: String) = request(path) {

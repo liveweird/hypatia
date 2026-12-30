@@ -2,6 +2,7 @@ package ch.nokillswit.mail
 
 import ch.nokillswit.authz.TypedConflictException
 import ch.nokillswit.infra.mail.MailEncryption
+import ch.nokillswit.infra.mail.MailProblem
 import kotlinx.serialization.Serializable
 
 /** The active accounts of people who are sent a code by mail when they sign in with a password: they need mail that works. */
@@ -65,6 +66,10 @@ class MailSettingsTestRequest(
 ) {
     override fun toString(): String = "MailSettingsTestRequest(password=${password?.let { "***" }})"
 }
+
+/** What a test found: [ok], or one [problem] and never a word of the mail server's. */
+@Serializable
+data class MailSettingsTestResponse(val ok: Boolean, val problem: MailProblem?)
 
 /** The settings were saved by somebody else since the form was loaded. */
 class MailSettingsChanged : TypedConflictException(

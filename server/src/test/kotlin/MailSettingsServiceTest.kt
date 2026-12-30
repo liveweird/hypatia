@@ -50,7 +50,7 @@ private const val ROW = "SELECT transport, host, port, encryption, username, pas
     "FROM mail_settings"
 
 /** The settings are one row, and what is in it would send the mail of every other test, so these have a database of their own. */
-private object MailSettingsDatabase {
+internal object MailSettingsDatabase {
     private val name = "mail_settings_${UUID.randomUUID().toString().replace("-", "").take(10)}"
 
     val jdbcUrl: String by lazy {

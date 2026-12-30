@@ -13,6 +13,8 @@ import jakarta.mail.internet.AddressException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.UnknownHostException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLSocketFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,8 +22,14 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.tls.HandshakeCertificates
+
+/** A time limit of a send that is waited out: no server of these tests ends its answer before it. */
+private const val SHORT_LIMIT_MILLIS = 500L
 
 /**
  * What a failure of the SMTP transport proves, how its connection is protected, where it may lead and what is said of a failure.
@@ -47,6 +55,27 @@ class SmtpMailerTest {
         lookup: (String) -> Array<InetAddress> = InetAddress::getAllByName,
         from: String = "hypatia@localhost",
     ) = SmtpMailer(host, port, user, if (user.isEmpty()) "" else "a password", from, encryption, timeoutMillis, lookup, trust)
+
+    /** A mailer whose sends have the time until [timeUp] returns, with read timeouts that nothing here runs into. */
+    private fun limited(
+        port: Int,
+        encryption: MailEncryption = MailEncryption.NONE,
+        lookup: (String) -> Array<InetAddress> = InetAddress::getAllByName,
+        timeUp: suspend () -> Unit = { delay(SHORT_LIMIT_MILLIS) },
+    ) = SmtpMailer(
+        "localhost", port, "", "", "hypatia@localhost", encryption, timeoutMillis = 10_000, lookup, trusting, timeUp,
+    )
+
+    /** `sendOnce` with a bound of its own, far beyond every limit of a test: a send that does not end fails here. */
+    private fun ended(mailer: SmtpMailer) = runBlocking {
+        withTimeout(20.seconds) { mailer.sendOnce("someone@example.com", "Subject", "Body") }
+    }
+
+    private fun server(script: SmtpScript, encryption: MailEncryption) = SmtpServer(
+        script,
+        certificateFor("localhost").takeIf { encryption != MailEncryption.NONE },
+        implicitTls = encryption == MailEncryption.TLS,
+    )
 
     private fun sendOnce(mailer: SmtpMailer) = runBlocking { mailer.sendOnce("someone@example.com", "Subject", "Body") }
 
@@ -293,6 +322,102 @@ class SmtpMailerTest {
                 assertEquals(problem, mailProblemOf(failure))
                 assertFalse(secret in failure.message.orEmpty())
             }
+        }
+    }
+
+    @Test
+    fun `a greeting that trickles is a timeout, however short each wait is`() {
+        for (encryption in listOf(MailEncryption.NONE, MailEncryption.TLS)) {
+            server(SmtpScript(endlessAt = "GREETING", bytePauseMillis = 20), encryption).use { server ->
+                val failure = assertFailsWith<MailNotSentException> { ended(limited(server.port, encryption)) }
+                assertEquals(MailProblem.TIMEOUT, mailProblemOf(failure), "$encryption")
+            }
+        }
+    }
+
+    @Test
+    fun `an answer without an end is read up to a number of bytes, in the clear and over TLS`() {
+        // The greeting in the clear and with TLS from the start, and after STARTTLS the first answer that is waited for.
+        val cases = listOf(MailEncryption.NONE to "GREETING", MailEncryption.TLS to "GREETING", MailEncryption.STARTTLS to "MAIL")
+        for ((encryption, at) in cases) {
+            server(SmtpScript(endlessAt = at), encryption).use { server ->
+                // No limit of time comes near: it is the bytes that end this.
+                val failure = assertFailsWith<MailNotSentException> { ended(limited(server.port, encryption) { delay(60_000) }) }
+                assertEquals(MailProblem.UNREACHABLE, mailProblemOf(failure), "$encryption")
+                val causes = generateSequence<Throwable>(failure) { it.cause }.mapNotNull { it.message }.toList()
+                assertTrue(causes.any { "more than is read" in it }, "$encryption $causes")
+                assertEquals(emptyList(), server.received)
+            }
+        }
+    }
+
+    @Test
+    fun `a send that runs out of time before the message is offered is a timeout`() {
+        for (encryption in MailEncryption.entries) {
+            server(SmtpScript(stallAt = "MAIL", stallMillis = 8_000), encryption).use { server ->
+                // The time is up when the server has the command that it does not answer.
+                val failure = assertFailsWith<MailNotSentException> {
+                    ended(limited(server.port, encryption) { server.stalled.await() })
+                }
+                assertEquals(MailProblem.TIMEOUT, mailProblemOf(failure), "$encryption")
+                assertEquals(emptyList(), server.received)
+            }
+        }
+    }
+
+    @Test
+    fun `a send that is ended after the message was offered proves nothing, by the time or by the bytes`() {
+        for (encryption in MailEncryption.entries) {
+            server(SmtpScript(endlessAt = ".", bytePauseMillis = 20), encryption).use { server ->
+                // The time is up when the server has read the message.
+                val failure = assertFailsWith<MessagingException> {
+                    ended(limited(server.port, encryption) { server.read.await() })
+                }
+                assertEquals(MailProblem.NOT_CONFIRMED, mailProblemOf(failure), "$encryption")
+                assertEquals(1, server.received.size)
+            }
+            server(SmtpScript(endlessAt = "."), encryption).use { server ->
+                val failure = assertFailsWith<MessagingException> { ended(limited(server.port, encryption) { delay(60_000) }) }
+                assertEquals(MailProblem.NOT_CONFIRMED, mailProblemOf(failure), "$encryption")
+                assertEquals(1, server.received.size)
+            }
+        }
+    }
+
+    @Test
+    fun `a goodbye without an end changes nothing about a message the server took`() {
+        SmtpServer(SmtpScript(endlessAt = "QUIT", bytePauseMillis = 20)).use { server ->
+            // The time is up when the server has begun its goodbye.
+            ended(limited(server.port) { server.stalled.await() })
+            assertEquals(1, server.received.size)
+        }
+    }
+
+    @Test
+    fun `an ordinary send goes in all three modes, within its limits`() {
+        for (encryption in MailEncryption.entries) {
+            server(SmtpScript(), encryption).use { server ->
+                ended(limited(server.port, encryption) { delay(60_000) })
+                assertEquals(1, server.received.size, "$encryption")
+            }
+        }
+    }
+
+    @Test
+    fun `a lookup of the host that does not come back does not hold the send`() {
+        val held = CountDownLatch(1)
+        try {
+            SmtpServer().use { server ->
+                val mailer = limited(server.port, lookup = {
+                    held.await(30, TimeUnit.SECONDS)
+                    InetAddress.getAllByName(it)
+                })
+                val failure = assertFailsWith<MailNotSentException> { ended(mailer) }
+                assertEquals(MailProblem.TIMEOUT, mailProblemOf(failure))
+                assertEquals(0, server.connections.size)
+            }
+        } finally {
+            held.countDown()
         }
     }
 

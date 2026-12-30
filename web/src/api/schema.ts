@@ -636,6 +636,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mail/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The mail settings
+         * @description Administrators only. How and where Hypatia sends mail. The password is never in an answer: `hasPassword` says that one
+         *     of a sign-in is stored, and `passwordUnreadable` that what is stored can no longer be read (the server's encryption key
+         *     was lost or changed, or the stored host, port, encryption or username was changed outside the application), in which
+         *     case nothing is sent until the settings are saved again, with the password where there is a sign-in. `unusable` says
+         *     that a mail server is chosen and nothing can be sent by it, for that or for any other stored value that may not be used.
+         *     `codeByMail` counts who cannot sign in with a password while no mail arrives.
+         */
+        get: operations["getMailSettings"];
+        /**
+         * Set the mail settings
+         * @description Administrators only. Replaces the settings. `transport` `SMTP` needs `host`, `port`, `encryption` and `from`; `LOG` is
+         *     taken in development mode only (`logAllowed`); `OFF` keeps what else is sent. No server is asked: a test is its own
+         *     operation.
+         *
+         *     `revision` is the one the form was loaded with: `409` `urn:hypatia:mail-settings-changed` when the settings were saved
+         *     meanwhile, `409` `urn:hypatia:database-busy` (`databases` empty) when they were being written for longer than about five
+         *     seconds. Nothing is changed then.
+         *
+         *     The password is sealed to `host` (without case), `port`, `encryption` and `username`. A change of any of the four needs
+         *     `password` in the same request (`400` naming `password`); while they are the same, a blank or absent `password` keeps the
+         *     stored one. A blank `username` means no sign-in, and then no `password` is taken. A `username` needs `host`, `port` and
+         *     `encryption`, also with `OFF`. Outside development a sign-in needs `STARTTLS` or `TLS` where `transport` is `SMTP`. A
+         *     `400` names the member and never quotes its value.
+         */
+        put: operations["updateMailSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mail/settings-test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test mail
+         * @description Administrators only. Sends one mail with the settings of the request, which are not saved, to the caller's own address:
+         *     nothing of the request says where it goes. The mail is a fixed text in the caller's language, without a link. Without
+         *     `password` (or with a blank one) the stored password is used, only when `host`, `port`, `encryption` and `username` are
+         *     the stored ones: otherwise `400` naming `password`, so the stored password is never sent anywhere else. Outside
+         *     development a `username` with the `encryption` `NONE` is `400`.
+         *
+         *     A mail that does not go is a `200` with `ok` false and a `problem`, never a word of the mail server's. The answer comes
+         *     within about half a minute. In an instance one test runs at a time, and at most 10 are run in a minute: another is `429`
+         *     with `Retry-After`. A test that is refused `400` or `429` is not counted.
+         */
+        post: operations["testMailSettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/toadie/entities": {
         parameters: {
             query?: never;
@@ -3497,6 +3566,124 @@ export interface components {
          * @enum {string|null}
          */
         ToadieProblemOrNull: "AUTHENTICATION_FAILED" | "RATE_LIMITED" | "UPSTREAM_UNAVAILABLE" | "TIMEOUT" | "GRAPHQL_ERROR" | "INVALID_RESPONSE" | "SOURCE_CHANGED" | "LIMIT_EXCEEDED" | "REVISION_WENT_BACK" | "SOURCE_IS_ANOTHER" | "INTERNAL_FAILURE" | null;
+        /**
+         * @description Where mail goes: nowhere (`OFF`), to a mail server (`SMTP`), or to the application log instead of being sent (`LOG`, development mode only).
+         * @enum {string}
+         */
+        MailTransport: "OFF" | "SMTP" | "LOG";
+        /**
+         * @description How the connection to the mail server is protected: not at all, by `STARTTLS`, which is then required, or by TLS from the start.
+         * @enum {string}
+         */
+        MailEncryption: "NONE" | "STARTTLS" | "TLS";
+        /**
+         * @description `MailEncryption`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.
+         * @enum {string|null}
+         */
+        MailEncryptionOrNull: "NONE" | "STARTTLS" | "TLS" | null;
+        /**
+         * @description Why a mail did not go. `HOST_NOT_ALLOWED`: the host is a link-local, unspecified, multicast or cloud metadata address.
+         *     `UNREACHABLE`: the server could not be asked, or did not answer as a mail server does. `TIMEOUT`: it did not answer in
+         *     time, and was not offered the mail. `TLS_FAILED`: the certificate, the handshake or `STARTTLS`. `SIGN_IN_REFUSED`,
+         *     `SENDER_REFUSED`, `RECIPIENT_REFUSED`, `MESSAGE_REFUSED`: what the server refused. `NOT_CONFIRMED`: the mail was offered
+         *     and nothing refused it, so it may arrive. `INTERNAL_FAILURE`: Hypatia itself failed.
+         * @enum {string}
+         */
+        MailProblem: "HOST_NOT_ALLOWED" | "UNREACHABLE" | "TIMEOUT" | "TLS_FAILED" | "SIGN_IN_REFUSED" | "SENDER_REFUSED" | "RECIPIENT_REFUSED" | "MESSAGE_REFUSED" | "NOT_CONFIRMED" | "INTERNAL_FAILURE";
+        /**
+         * @description `MailProblem`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.
+         * @enum {string|null}
+         */
+        MailProblemOrNull: "HOST_NOT_ALLOWED" | "UNREACHABLE" | "TIMEOUT" | "TLS_FAILED" | "SIGN_IN_REFUSED" | "SENDER_REFUSED" | "RECIPIENT_REFUSED" | "MESSAGE_REFUSED" | "NOT_CONFIRMED" | "INTERNAL_FAILURE" | null;
+        /** @description The active accounts of people that have a password and the feature MFA on: signing in with the password sends them a code by mail. */
+        CodeByMail: {
+            /**
+             * Format: int32
+             * @description All of them, administrators included.
+             */
+            people: number;
+            /**
+             * Format: int32
+             * @description The administrators among them.
+             */
+            administrators: number;
+        };
+        /** @description The mail settings. The password is never part of it. */
+        MailSettingsState: {
+            /** @description As it acts: what was never chosen reads `LOG` in development mode and `OFF` otherwise, and so does a stored `LOG` outside development. */
+            transport: components["schemas"]["MailTransport"];
+            /** @description The mail server; null where none is stored. */
+            host: string | null;
+            /** Format: int32 */
+            port: number | null;
+            encryption: components["schemas"]["MailEncryptionOrNull"];
+            /** @description The name of the sign-in; null without one. */
+            username: string | null;
+            /** @description A password of a sign-in is stored. */
+            hasPassword: boolean;
+            /** @description What is stored cannot be read for the stored host, port, encryption and username; nothing is sent by the mail server until the settings are saved again. */
+            passwordUnreadable: boolean;
+            /** @description A mail server is chosen and nothing can be sent by it, whatever the reason. False where mail is off or goes to the log. */
+            unusable: boolean;
+            /** @description The address mail is sent from. */
+            from: string | null;
+            /** @description The address of this deployment, which the links in its mail start with. */
+            publicUrl: string | null;
+            /** @description Whether `LOG` may be chosen (development mode only). */
+            logAllowed: boolean;
+            codeByMail: components["schemas"]["CodeByMail"];
+            /**
+             * Format: int64
+             * @description Sent back with a save; 0 before the first.
+             */
+            revision: number;
+            /**
+             * Format: int64
+             * @description When they were last saved, in epoch milliseconds.
+             */
+            updatedAt: number | null;
+            /** @description Who saved them last. */
+            updatedByName: string | null;
+        };
+        MailSettingsRequest: {
+            transport: components["schemas"]["MailTransport"];
+            /** @description A host name or an IP address and nothing else; null or blank for none. A link-local, unspecified, multicast or cloud metadata address is stored and never connected to. */
+            host: string | null;
+            /** Format: int32 */
+            port: number | null;
+            encryption: components["schemas"]["MailEncryptionOrNull"];
+            /** @description The name to sign in with; null or blank for no sign-in. */
+            username: string | null;
+            /** @description Kept as typed. Null or blank keeps the stored one, which is possible only while host, port, encryption and username stay the same. */
+            password?: string | null;
+            /** @description One e-mail address of ASCII characters without a name; null or blank for none. */
+            from: string | null;
+            /** @description The address people open Hypatia at: `https` (`http` in development mode only), nothing after the host and the port; null or blank for none. */
+            publicUrl: string | null;
+            /**
+             * Format: int64
+             * @description The `revision` the form was loaded with.
+             */
+            revision: number;
+        };
+        MailSettingsTestRequest: {
+            /** @description As in `MailSettingsRequest`. */
+            host: string;
+            /** Format: int32 */
+            port: number;
+            encryption: components["schemas"]["MailEncryption"];
+            /** @description As in `MailSettingsRequest`. */
+            username: string | null;
+            /** @description The password to try; null or blank tries the stored one, only for the stored host, port, encryption and username. */
+            password?: string | null;
+            /** @description As in `MailSettingsRequest`. */
+            from: string;
+        };
+        MailSettingsTestResponse: {
+            /** @description The mail server took the mail. */
+            ok: boolean;
+            problem: components["schemas"]["MailProblemOrNull"];
+        };
         LinkRequest: {
             kind: components["schemas"]["LinkKind"];
             /** Format: int32 */
@@ -5157,7 +5344,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
             };
         };
-        /** @description Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on /login), or too many imports, catalog queries, path searches, reads of the results to check or pictures of the lineage are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted, or a reading of Toadie was asked for a moment ago, or a connection test of Toadie is running or ten were run within a minute. */
+        /** @description Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on /login), or too many imports, catalog queries, path searches, reads of the results to check or pictures of the lineage are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted, or a reading of Toadie was asked for a moment ago, or a connection test of Toadie is running or ten were run within a minute, and likewise for a test of the mail settings. */
         TooManyRequests: {
             headers: {
                 [name: string]: unknown;
@@ -6180,6 +6367,95 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getMailSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailSettingsState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    updateMailSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The settings as they are now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailSettingsState"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description `urn:hypatia:mail-settings-changed` (saved meanwhile; `revision` is not the stored one) or `urn:hypatia:database-busy` (the settings are being written). Nothing was changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
+                };
+            };
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    testMailSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailSettingsTestRequest"];
+            };
+        };
+        responses: {
+            /** @description The outcome */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailSettingsTestResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalServerError"];
         };
     };

@@ -2,6 +2,7 @@ package ch.nokillswit.infra.mail
 
 import ch.nokillswit.connectors.ConnectorException
 import ch.nokillswit.connectors.requireConnectableHost
+import ch.nokillswit.infra.catchingFailures
 import jakarta.mail.AuthenticationFailedException
 import jakarta.mail.Message
 import jakarta.mail.MessagingException
@@ -17,8 +18,15 @@ import java.net.UnknownHostException
 import java.util.Properties
 import javax.net.ssl.SSLSocketFactory
 import kotlinx.coroutines.CopyableThrowable
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import org.eclipse.angus.mail.smtp.SMTPSendFailedException
 import org.eclipse.angus.mail.smtp.SMTPTransport
@@ -80,11 +88,21 @@ private class OfferedMessage(session: Session) : MimeMessage(session) {
 /** The `4xx` and `5xx` answers, the only ones that refuse something. */
 internal val SMTP_REFUSALS = 400..599
 
+/** How long one send may take, from the lookup of the host to the server's goodbye. */
+private const val SEND_LIMIT_MILLIS = 60_000L
+
+/** What has to happen beside a send, and may outlast it: its time limit and a lookup that cannot be interrupted. */
+private val beside = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
 /**
  * SMTP transport (Jakarta Mail / Eclipse Angus). Sign-in is used only when [user] is non-blank. Over TLS, from the start or by
  * `STARTTLS`, the certificate has to be trusted and be for [host]. Before every connection [host] is judged as the host of a database
  * is ([requireConnectableHost], with [lookup]), in a lookup of its own, so it is not pinned against DNS rebinding. [trust] is for
  * tests: null, as in production, is the JVM's trust store. Blocking JavaMail I/O is confined to [Dispatchers.IO].
+ *
+ * [timeoutMillis] is for one read or write. A whole send has a limit too: when [timeUp] returns, its connection is closed
+ * whatever it is doing, and no more than a set number of bytes is read from the server ([SmtpConnection]). Before the message
+ * is offered the first reads as a timeout and the second as a server that cannot be reached; afterwards neither proves anything.
  */
 class SmtpMailer(
     private val host: String,
@@ -96,8 +114,9 @@ class SmtpMailer(
     private val timeoutMillis: Int = DEFAULT_TIMEOUT_MILLIS,
     private val lookup: (String) -> Array<InetAddress> = InetAddress::getAllByName,
     private val trust: SSLSocketFactory? = null,
+    private val timeUp: suspend () -> Unit = { delay(SEND_LIMIT_MILLIS) },
 ) : Mailer {
-    private val session: Session by lazy {
+    private fun session(connection: SmtpConnection): Session {
         val props = Properties().apply {
             put("mail.smtp.host", host)
             put("mail.smtp.port", port.toString())
@@ -105,19 +124,22 @@ class SmtpMailer(
             put("mail.smtp.starttls.enable", startTls)
             // Refuse to silently downgrade: when STARTTLS is on, require the server to support it.
             put("mail.smtp.starttls.required", startTls)
-            put("mail.smtp.ssl.enable", (encryption == MailEncryption.TLS).toString())
+            val implicit = encryption == MailEncryption.TLS
+            put("mail.smtp.ssl.enable", implicit.toString())
             // Said here rather than left to the library's default: a trusted certificate for another name is not the server's.
             put("mail.smtp.ssl.checkserveridentity", "true")
+            // The sockets of the connection, which count and can be closed; TLS is layered over one by the second factory.
+            put("mail.smtp.socketFactory", connection.plain)
+            put("mail.smtp.ssl.socketFactory", connection.tls(trust ?: SSLSocketFactory.getDefault() as SSLSocketFactory, implicit))
             // A connection that a given socket factory could not make is not tried again with another one.
             put("mail.smtp.socketFactory.fallback", "false")
-            trust?.let { put("mail.smtp.ssl.socketFactory", it) }
             put("mail.smtp.auth", (user.isNotBlank()).toString())
             put("mail.smtp.connectiontimeout", timeoutMillis.toString())
             put("mail.smtp.timeout", timeoutMillis.toString())
             put("mail.smtp.writetimeout", timeoutMillis.toString())
         }
         // No Authenticator: the sign-in is given to `connect`, and with one a refused sign-in would be tried a second time.
-        Session.getInstance(props)
+        return Session.getInstance(props)
     }
 
     /** Throws what the transport threw, as it always did: whoever calls this cannot tell a refusal from an answer that never came. */
@@ -141,35 +163,52 @@ class SmtpMailer(
      * send: the server has answered by then, whether it still says goodbye or not.
      */
     private suspend fun transmit(to: String, subject: String, body: String) {
-        withContext(Dispatchers.IO) {
-            val message: OfferedMessage
-            val transport: Transport
+        val connection = SmtpConnection()
+        // Not a child of the caller: a send goes on when the caller gives up on it, and has to end all the same.
+        val limit = beside.launch {
+            timeUp()
+            connection.expire()
+        }
+        try {
+            withContext(Dispatchers.IO) { deliver(to, subject, body, connection, limit) }
+        } finally {
+            limit.cancel()
+        }
+    }
+
+    private suspend fun deliver(to: String, subject: String, body: String, connection: SmtpConnection, limit: Job) {
+        val message: OfferedMessage
+        val transport: Transport
+        try {
+            val session = session(connection)
+            message = compose(session, to, subject, body)
+            transport = session.getTransport("smtp")
+        } catch (e: MessagingException) {
+            // An address that cannot be parsed, a message that cannot be made: nothing was offered to anybody.
+            throw MailNotSentException(e)
+        }
+        try {
+            catchingFailures({
+                judgeHost(limit)
+                connect(transport)
+            }) { failure -> throw notSent(failure, connection) }
+            offer(transport, message, connection)
+        } finally {
             try {
-                message = compose(to, subject, body)
-                transport = session.getTransport("smtp")
-            } catch (e: MessagingException) {
-                // An address that cannot be parsed, a message that cannot be made: nothing was offered to anybody.
-                throw MailNotSentException(e)
-            }
-            try {
-                try {
-                    connect(transport)
-                } catch (e: MessagingException) {
-                    throw MailNotSentException(e)
-                }
-                offer(transport, message)
-            } finally {
-                try {
-                    transport.close()
-                } catch (_: MessagingException) {
-                    // Whatever the server did after its answer is of no interest to the answer.
-                }
+                transport.close()
+            } catch (_: MessagingException) {
+                // Whatever the server did after its answer is of no interest to the answer.
             }
         }
     }
 
+    /** What a failure before the message was offered is thrown as; one that is not of the mail stays what it is. */
+    private fun notSent(failure: Exception, connection: SmtpConnection): Exception {
+        val cause = connection.ended() ?: failure as? MessagingException ?: return failure
+        return MailNotSentException(cause)
+    }
+
     private fun connect(transport: Transport) {
-        judgeHost()
         try {
             transport.connect(host, port, user.ifBlank { null }, password.ifBlank { null })
         } catch (e: MessagingException) {
@@ -177,26 +216,38 @@ class SmtpMailer(
         }
     }
 
-    private fun offer(transport: Transport, message: OfferedMessage) {
-        try {
-            transport.sendMessage(message, message.allRecipients)
-        } catch (e: MessagingException) {
-            if (!message.offered || refused(e)) throw MailNotSentException(e)
-            throw e
+    private fun offer(transport: Transport, message: OfferedMessage, connection: SmtpConnection) {
+        catchingFailures({ transport.sendMessage(message, message.allRecipients) }) { failure ->
+            throw when {
+                !message.offered -> notSent(failure, connection)
+                failure is MessagingException && refused(failure) -> MailNotSentException(failure)
+                // The server may have taken the message.
+                else -> connection.ended() ?: failure
+            }
         }
     }
 
     private fun refused(failure: MessagingException): Boolean =
         failure is SendFailedException && failure.validSentAddresses.isNullOrEmpty() && !unanswered(failure)
 
-    /** A name that does not resolve stays what it was, a server that cannot be reached; an address that is refused is told apart. */
-    private fun judgeHost() {
-        try {
-            requireConnectableHost(host, lookup)
-        } catch (e: ConnectorException) {
-            val unknown = e.cause as? UnknownHostException ?: throw MailHostNotAllowedException()
-            throw MessagingException("The host name of the mail server does not resolve", unknown)
+    /**
+     * A name that does not resolve stays what it was, a server that cannot be reached; an address that is refused is told apart.
+     * The system's resolver cannot be interrupted, so a lookup that outlasts the [limit] of the send is left behind.
+     */
+    private suspend fun judgeHost(limit: Job) {
+        val judged = beside.async<Exception?>(Dispatchers.IO) {
+            catchingFailures({
+                requireConnectableHost(host, lookup)
+                null
+            }) { it }
         }
+        val failure = select<Exception?> {
+            judged.onAwait { it }
+            limit.onJoin { MessagingException("The host name of the mail server was not looked up in time") }
+        } ?: return
+        if (failure !is ConnectorException) throw failure
+        val unknown = failure.cause as? UnknownHostException ?: throw MailHostNotAllowedException()
+        throw MessagingException("The host name of the mail server does not resolve", unknown)
     }
 
     /**
@@ -217,7 +268,7 @@ class SmtpMailer(
         failure is SMTPSendFailedException && failure.command == END_OF_MESSAGE && failure.returnCode !in SMTP_REFUSALS
 
     // No `apply {}` here: inside it, `from`/`subject` would resolve to MimeMessage's own (empty) properties instead of the parameters.
-    private fun compose(to: String, subject: String, body: String): OfferedMessage {
+    private fun compose(session: Session, to: String, subject: String, body: String): OfferedMessage {
         val message = OfferedMessage(session)
         message.setFrom(sender())
         message.setRecipient(Message.RecipientType.TO, InternetAddress(to))
