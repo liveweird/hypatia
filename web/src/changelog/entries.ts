@@ -21,12 +21,14 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
     date: "2026-12-30",
     en: `- **Signing in through your company account is more reliable.** Hypatia now sends the one-time sign-in code to the identity provider only once, also when the provider is busy. Before, a second attempt could make the sign-in fail.
 - **Limited integration keys learn less about Toadie.** A key that sees only some of the databases could work out the names of Toadie's entities letter by letter in the query language. It can now only ask for a whole name.
+- **Reading Toadie with thousands of links no longer gets stuck.** Right after many links were added at once, a reading could run out of time and had to be repeated later.
 
 **Before you update**
 - Take a backup of the database first, as always. This update changes nothing in the database if you already have 0.33.0.
 - If an agent with a limited key searches \`toadieUsers\` by part of a name, change its query to the whole name.`,
     pl: `- **Logowanie kontem firmowym jest pewniejsze.** Hypatia wysyła jednorazowy kod logowania do dostawcy tożsamości tylko raz, także wtedy, gdy dostawca jest zajęty. Wcześniej druga próba mogła sprawić, że logowanie się nie udawało.
 - **Ograniczone klucze integracji dowiadują się mniej o Toadie.** Klucz, który widzi tylko część baz danych, mógł w języku zapytań odgadnąć nazwy encji Toadie litera po literze. Teraz może pytać tylko o całą nazwę.
+- **Odczyt Toadie przy tysiącach odniesień już się nie zacina.** Tuż po dodaniu wielu odniesień naraz odczyt mógł przekroczyć limit czasu i trzeba go było później powtórzyć.
 
 **Przed aktualizacją**
 - Jak zawsze najpierw zrób kopię zapasową bazy danych. Jeśli masz już wersję 0.33.0, ta aktualizacja niczego w niej nie zmienia.
