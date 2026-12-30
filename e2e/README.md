@@ -19,8 +19,10 @@ node --test scripts/backup-restore/*.test.mjs
 
 - **The stack.** `global-setup.ts` reuses an app that already answers at `E2E_BASE_URL` (default `http://localhost:8092`) and
   otherwise runs `docker compose up -d --build` for the Compose project `hypatia-e2e` (override with `E2E_COMPOSE_PROJECT`; a
-  stack that is already running is used under the project that owns it). Only a stack the suite started is taken down
-  afterwards, with its volume (`down -v`). A project named `hypatia` is stopped the same way but keeps its volume (no `-v`).
+  stack that is already running is used under the project that owns it). Only a stack that this very run
+  started is taken down afterwards, with its volume (`down -v`) unless the project had one before; one that an interrupted run left
+  keeps running, and the next run uses it and leaves it. A project that has containers while nothing answers is somebody's (just
+  started, or without its app): the suite waits two minutes for it and then stops with a message, and never starts or removes it. A project named `hypatia` is stopped the same way but keeps its volume (no `-v`).
   The app makes its own keys on the first start into the `app-keys` volume of the project (no setup step), so `down -v` removes
   them with the database and a kept `hypatia` volume keeps both.
 - **The source databases.** The journeys catalogue real schemas. `stack.ts` creates a database `e2e_shop` inside the stack's own
@@ -34,7 +36,8 @@ node --test scripts/backup-restore/*.test.mjs
   docker-compose.yaml -f e2e/compose.redis.yaml up -d --wait redis`, and the same for `redis-open`), the journeys fill a logical database of their own through
   `docker compose exec` (`seedRedis`, `seedRedisOpen`) and flush it in `finally`, and the app reaches them at the Compose-internal hosts `redis` and `redis-open`. A stack
   the suite starts takes them down with everything else; for one that was already running the teardown removes only the Redis service
-  that the suite itself started (one marker for each, so a stack that had `redis` already keeps it and loses only `redis-open`).
+  that the suite itself started (one marker file for each and for each project, with the id of the container the suite made, so a stack that had `redis` already keeps it and loses only `redis-open`, and
+  a service that an interrupted run left goes with the next run on that project).
 - **The PostgreSQL with TLS.** `postgres-tls.spec.ts` catalogues a PostgreSQL that serves TLS, so that the browser shows a verified
   connection. It is one more service of the stack's own project, `postgres-tls` in `compose.pg-tls.yaml` (an e2e-only overlay: the image
   of the stack's own PostgreSQL by tag and digest, no published port, no volume, a throwaway password, the `e2e_shop` database).

@@ -63,6 +63,18 @@ export function compose(args: string[], options: { input?: string; inherit?: boo
   });
 }
 
+/** The containers and volumes that Docker has of the project, also stopped ones and those of no service the suite knows. */
+export function leftOfProject(): { containers: boolean; volumes: boolean } {
+  const some = (args: string[]) =>
+    execFileSync("docker", [...args, "-q", "--filter", `label=com.docker.compose.project=${PROJECT}`], { encoding: "utf8" }).trim() !== "";
+  return { containers: some(["ps", "-a"]), volumes: some(["volume", "ls"]) };
+}
+
+/** The id of the container of a service of the project, running or not; empty for none. */
+export function containerOf(service: string): string {
+  return compose(["ps", "-a", "-q", service]).trim();
+}
+
 /** Runs SQL in a database of the stack's PostgreSQL, through `docker compose exec`. Throws on the first error. */
 export function psql(database: string, sql: string, variables: Record<string, string> = {}, service = "postgres"): string {
   const args = ["exec", "-T", service, "psql", "-X", "-q", "-A", "-t", "-U", "hypatia", "-d", database];
