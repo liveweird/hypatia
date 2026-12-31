@@ -1,6 +1,8 @@
 package ch.nokillswit
 
 import ch.nokillswit.auth.hashPassword
+import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.text
 import ch.nokillswit.integration.IntegrationClientCreateResponse
 import ch.nokillswit.integration.IntegrationClientService
 import ch.nokillswit.integration.IntegrationClientServiceKey
@@ -9,6 +11,8 @@ import ch.nokillswit.switches.AppSwitchRequest
 import ch.nokillswit.switches.AppSwitchService
 import ch.nokillswit.switches.agentAccessAtStart
 import ch.nokillswit.telemetry.TelemetryCurrent
+import ch.nokillswit.telemetry.TelemetryOverrides
+import ch.nokillswit.telemetry.TelemetryOverridesKey
 import ch.nokillswit.users.User
 import ch.nokillswit.users.UserRole
 import ch.nokillswit.users.UserService
@@ -38,10 +42,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 private const val SWITCH_PATH = "/api/v1/switches/AGENT_ACCESS"
 private const val UNKNOWN_KEY = "hypatia_int_0000000000000000000000000000000000000000000"
@@ -65,6 +72,8 @@ class AgentAccessTest {
             *overrides,
         )
         storedSwitches()
+        // The telemetry's first tick, 5 s after the start, reads the switches too and would wait for a lock that a test holds.
+        application { attributes.put(TelemetryOverridesKey, TelemetryOverrides(firstTickDelayMillis = Long.MAX_VALUE / 4)) }
         startApplication()
     }
 
@@ -89,6 +98,11 @@ class AgentAccessTest {
         header(HttpHeaders.Accept, "application/json, text/event-stream")
         key?.let { header(HttpHeaders.Authorization, "Bearer $it") }
         setBody("""{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}""")
+    }
+
+    /** The statements that wait for the locks of [holder]. */
+    private suspend fun waitingFor(holder: LockHolder): List<String> = suspendTransaction(AppSwitchDatabase.database) {
+        SqlText("SELECT query FROM pg_stat_activity WHERE ${holder.pid} = ANY(pg_blocking_pids(pid))").rows { it.text("query") }
     }
 
     private suspend fun HttpClient.turnAgentAccess(on: Boolean) {
@@ -280,17 +294,27 @@ class AgentAccessTest {
     }
 
     @Test
-    fun `the switch is read inside the deadline of authentication`() = testApplication {
-        // The database is the one to give up the held read, after the five seconds of the deadline are over.
-        overStoredSwitches("postgres.statementTimeoutSeconds" to "8")
+    fun `a held switch and a held key are answered after the deadline of authentication, and nothing waits on`() = testApplication {
+        overStoredSwitches()
         val owner = AppSwitchDatabase.administrator("Ada")
         switches.set(AppSwitch.AGENT_ACCESS, true, owner)
         val agent = agent(owner)
-        val holder = holdLocks("LOCK TABLE app_switches IN ACCESS EXCLUSIVE MODE", url = AppSwitchDatabase.jdbcUrl)
-        try {
-            assertEquals(HttpStatusCode.RequestTimeout, jsonClient().knock(agent.key).status)
-        } finally {
-            holder.release()
+        val http = jsonClient()
+        val locks = listOf(
+            "LOCK TABLE app_switches IN ACCESS EXCLUSIVE MODE",
+            "SELECT id FROM integration_clients WHERE id = ${agent.clientId} FOR UPDATE",
+        )
+        for (lock in locks) {
+            val holder = holdLocks(lock, url = AppSwitchDatabase.jdbcUrl)
+            try {
+                val asked = TimeSource.Monotonic.markNow()
+                assertEquals(HttpStatusCode.RequestTimeout, http.knock(agent.key).status, lock)
+                // The deadline is 5 s; a statement alone has 30 s, which is what a wait for it would take.
+                assertTrue(asked.elapsedNow() < 15.seconds, "$lock: ${asked.elapsedNow()}")
+                assertEquals(emptyList(), waitingFor(holder), "$lock: no statement works on behind the answer")
+            } finally {
+                holder.release()
+            }
         }
         assertNull(assertNotNull(clients().read(agent.clientId)).lastUsedAt)
     }

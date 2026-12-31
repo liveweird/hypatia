@@ -107,12 +107,12 @@ A table may hard-delete only if it is listed here with its reason:
 
 ### The time of an agent's read
 
-- **Applies when:** touching `infra/db/StatementBudget.kt`, `readBounded`, a transaction's `queryTimeout`, or upgrading Exposed.
-- **Requirement:** a read tool has 5 s, and cancelling its coroutine does not stop a statement: the rollback waits for it, up to the 30 s any statement has. `withStatementBudget` puts the end of that time into the coroutine's context, and `StatementBudgetInterceptor`, which Exposed asks before every statement, lowers the transaction's `queryTimeout` to the whole seconds that are left (at least 1, since 0 is no limit). So it holds for every transaction the read opens, in whatever service, and the same services give a person's request its usual 30 s. A transaction whose own `queryTimeout` is shorter keeps it. An answer that runs out of time comes about a second after the 5 s at the latest.
+- **Applies when:** touching `infra/db/StatementBudget.kt`, `readBounded`, `authenticateIntegration`, a transaction's `queryTimeout`, or upgrading Exposed.
+- **Requirement:** a read tool has 5 s, and so have the switch and the sign-in of a key before any tool (`authenticateIntegration`), and cancelling its coroutine does not stop a statement: the rollback waits for it, up to the 30 s any statement has. `withStatementBudget` puts the end of that time into the coroutine's context, and `StatementBudgetInterceptor`, which Exposed asks before every statement, lowers the transaction's `queryTimeout` to the whole seconds that are left (at least 1, since 0 is no limit). So it holds for every transaction the read opens, in whatever service, and the same services give a person's request its usual 30 s. A transaction whose own `queryTimeout` is shorter keeps it. An answer that runs out of time comes about a second after the 5 s at the latest.
 - **How it is found:** Exposed loads the interceptor through `META-INF/services/org.jetbrains.exposed.v1.r2dbc.statements.GlobalSuspendStatementInterceptor`. Without that file nothing fails to start and the limit is gone, which the tests below see. It relies on Exposed asking its interceptors before it reads `queryTimeout` (true of 1.6.2, read from the bytecode).
 - **Reference:** `infra/db/StatementBudget.kt`, `integration/McpTools.kt` (`readBounded`).
-- **Enforcement:** `StatementBudgetTest` (what PostgreSQL has as the timeout, and that it stops a statement); `McpBusyTest` (every read tool under held locks: `TIMEOUT`, and no backend works on).
-- **Exception:** the reads that a write tool makes before it writes have the time of the request (30 s), and so has the sign-in of a key.
+- **Enforcement:** `StatementBudgetTest` (what PostgreSQL has as the timeout, and that it stops a statement); `McpBusyTest` (every read tool under held locks: `TIMEOUT`, and no backend works on); `AgentAccessTest` (a held switch and a held key: `408`, and the same).
+- **Exception:** the reads that a write tool makes before it writes have the time of the request (30 s).
 
 ### A damaged row
 

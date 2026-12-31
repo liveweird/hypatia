@@ -23,7 +23,8 @@ domain the tools expose: [catalog-model.md](catalog-model.md); the language `run
   bits). Authentication is one conditional update on the non-revoked row that also stamps `last_used_at`, so a revoke that
   commits first wins; the scope and the reach are read after it, under the lock it holds on the row ([persistence.md](persistence.md)). A request already authorized may finish.
 - Order inside the route (`Integration.kt`): per-IP rate bucket, then the switch, authentication and the per-key allowance under
-  one 5 s deadline, and only then the wait for a place ("Limits"). An unauthenticated flood therefore never takes one or waits for
+  one 5 s deadline, which holds for their statements in the database too ([persistence.md](persistence.md) "The time of an agent's
+  read"), and only then the wait for a place ("Limits"). An unauthenticated flood therefore never takes one or waits for
   one. The bucket counts, and answers its `429`, while agent access is off too; every path under `/integration/` shares it, so its
   headers do not tell the endpoint from a path that is not there. Other methods than `POST` answer that same `404`,
   on or off.

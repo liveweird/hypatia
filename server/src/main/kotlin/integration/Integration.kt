@@ -5,7 +5,9 @@ import ch.nokillswit.auth.INTEGRATION_RATE_LIMIT
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.authz.UnauthorizedException
+import ch.nokillswit.infra.db.withStatementBudget
 import ch.nokillswit.plugins.NO_INTEGRATION_ENDPOINT
+import ch.nokillswit.plugins.isQueryCanceled
 import ch.nokillswit.plugins.respondProblem
 import ch.nokillswit.switches.AppSwitch
 import ch.nokillswit.switches.appSwitchGate
@@ -22,8 +24,10 @@ import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.r2dbc.spi.R2dbcException
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Registers the separately authenticated MCP endpoint (`POST /integration/mcp`). The route is always there; whether it answers is
@@ -61,16 +65,25 @@ fun Application.configureIntegration() {
 
 /**
  * The switch, authentication and the per-client allowance under the one five-second deadline, BEFORE any admission permit is
- * taken: an unauthenticated flood must never take or wait for a place. Answers the 408 itself and returns null when the deadline
- * passes. The switch is judged here only: a call that passed it runs to its end, one that still waits for its place included.
+ * taken: an unauthenticated flood must never take or wait for a place. The deadline holds for the statements in the database too
+ * ([withStatementBudget]), or one that waits for a lock would keep its connection, and the answer, past it. Answers the 408 itself and
+ * returns null when the deadline passes, whichever of the two notices first. The switch is judged here only: a call that passed it
+ * runs to its end, one that still waits for its place included.
  */
 internal suspend fun ApplicationCall.authenticateIntegration(
     clients: IntegrationClientService,
     limits: IntegrationLimits,
 ): IntegrationClientPrincipal? {
-    val principal = withTimeoutOrNull(EXECUTION_TIMEOUT_MILLIS) {
-        requireAgentAccess()
-        integrationCaller(clients).also { requireRateAllowance(limits, it) }
+    val principal = try {
+        withTimeoutOrNull(EXECUTION_TIMEOUT_MILLIS) {
+            withStatementBudget(EXECUTION_TIMEOUT_MILLIS.milliseconds) {
+                requireAgentAccess()
+                integrationCaller(clients).also { requireRateAllowance(limits, it) }
+            }
+        }
+    } catch (failure: R2dbcException) {
+        if (!failure.isQueryCanceled()) throw failure
+        null
     }
     if (principal == null) respondProblem(HttpStatusCode.RequestTimeout, "Integration request timed out")
     return principal
