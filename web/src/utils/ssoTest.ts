@@ -21,6 +21,11 @@ const SSO_TEST_CODES = [
 ] as const;
 export type SsoTestCode = (typeof SSO_TEST_CODES)[number];
 
+/** The ends that do not prove that nothing was recorded, or will be: a test may still be finishing on the server. */
+const UNSURE: ReadonlyArray<SsoTestCode> = ["expired", "failed", "not_returned"];
+
+export const isUnsureSsoTest = (code: SsoTestCode): boolean => UNSURE.includes(code);
+
 /** The code of a fragment; an absent one is null, one that is not known reads as `failed`. */
 export function ssoTestCodeFromHash(hash: string): SsoTestCode | null {
   const code = new URLSearchParams(hash.slice(1)).get("sso_test");
@@ -49,7 +54,8 @@ export function forgetSsoTest(): void {
   }
 }
 
-function hasStartedSsoTest(): boolean {
+/** Whether this person is known to have started a test in this tab. Not known where storage is blocked. */
+export function hasStartedSsoTest(): boolean {
   try {
     const stored = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? "null") as { userId?: unknown; at?: unknown } | null;
     return stored !== null && stored.userId === getUserId() && Date.now() - Number(stored.at) < REMEMBERED_MILLIS;

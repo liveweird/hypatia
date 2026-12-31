@@ -39,7 +39,6 @@ import {
 import { isDatabaseBusy, loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import {
   draftOf,
-  issuerHost,
   judgeSso,
   rebaseSso,
   refusedSsoField,
@@ -218,11 +217,14 @@ function secretDescription(stored: SsoSettings, judged: Judged): ParseKeys {
   return stored.clientSecretUnreadable ? "settings.sso.form.secretUnreadable" : "settings.sso.form.secretKeep";
 }
 
-/** How many accounts another issuer would keep out: said as soon as the one typed is not the one in use. */
-function strandedBy(issuer: string, stored: SsoSettings): { count: number; host: string } | null {
+/**
+ * How many accounts another issuer may keep out: said as soon as the one typed is not the one in use. The count is of links to
+ * any issuer, so it does not say how many of them.
+ */
+function strandedBy(issuer: string, stored: SsoSettings): { count: number } | null {
   const typed = issuer.trim();
   if (stored.inUse === null || typed === "" || typed === stored.inUse.issuer || stored.linkedAccounts === 0) return null;
-  return { count: stored.linkedAccounts, host: issuerHost(stored.inUse.issuer) };
+  return { count: stored.linkedAccounts };
 }
 
 /** The name on the sign-in page, and what a test sign-in is run with. */

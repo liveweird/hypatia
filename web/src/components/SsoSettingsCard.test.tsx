@@ -37,7 +37,10 @@ function setup(initial: Partial<SsoSettings> = {}, { extra = [] as MockRoute[], 
       method: "PUT",
       match: PATH,
       respond: (_url, init) => {
-        const sent = JSON.parse(String(init?.body)) as { enabled: boolean };
+        const sent = JSON.parse(String(init?.body)) as { enabled: boolean; revision: number };
+        if (sent.revision !== state.settings.revision) {
+          return jsonResponse(409, { status: 409, type: "urn:hypatia:sso-settings-changed" });
+        }
         const inEffect = sent.enabled;
         state.settings = { ...state.settings, enabled: sent.enabled, inEffect, revision: state.settings.revision + 1 };
         return jsonResponse(200, state.settings);
@@ -48,7 +51,7 @@ function setup(initial: Partial<SsoSettings> = {}, { extra = [] as MockRoute[], 
   vi.stubGlobal("fetch", fetchMock);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-  renderWithProviders(
+  const { unmount } = renderWithProviders(
     <>
       <SsoSettingsCard />
       <LocationProbe />
@@ -56,8 +59,11 @@ function setup(initial: Partial<SsoSettings> = {}, { extra = [] as MockRoute[], 
     { queryClient, route },
   );
   const invalidated = () => invalidate.mock.calls.map(([filters]) => filters?.queryKey);
-  return { fetchMock, state, queryClient, invalidated, user: userEvent.setup() };
+  return { fetchMock, state, queryClient, invalidated, unmount, user: userEvent.setup() };
 }
+
+/** What this tab remembers of a test that the signed-in administrator (7) started. */
+const rememberTest = (userId = 7) => sessionStorage.setItem("hypatia.sso.test", JSON.stringify({ userId, at: Date.now() }));
 
 /** Leaves the app's address where it is and takes what the card would have left it for. */
 function stubAssign() {
@@ -190,6 +196,98 @@ describe("The card of single sign-on", () => {
     expect(alertTitled("Changes wait for a test sign-in")).not.toBeInTheDocument();
   });
 
+  const IN_USE = ssoSettings().inUse!;
+  const waitingAlert = () => alertTitled("Changes wait for a test sign-in");
+  const differences = () => within(waitingAlert()!).getAllByRole("listitem").map((item) => item.textContent);
+
+  test.each<[string, Partial<SsoSettings>, string[]]>([
+    ["the issuer, by its host", { issuer: "https://other.example.test/realms/a" }, ["Issuer: other.example.test"]],
+    ["the issuer, whole where the host is the same", { issuer: "https://id.example.test/realms/b" }, [
+      "Issuer: https://id.example.test/realms/b",
+    ]],
+    ["the client ID", { clientId: "another" }, ["Client ID: another"]],
+    ["an issuer and a client ID that were cleared", { issuer: null, clientId: null }, ["Issuer: none", "Client ID: none"]],
+    ["the scopes", { scopes: "openid groups" }, ["Scopes: openid groups"]],
+    ["the public address, which is gone", { redirectUri: null }, [
+      "There is no public address now, so there is no redirect address.",
+    ]],
+    ["nothing that can be read, so the client secret", {}, ["The client secret."]],
+  ])("names what waits for a test: %s", async (_what, overrides, expected) => {
+    setup({ tested: false, ...overrides });
+    await waitFor(() => expect(waitingAlert()).toBeInTheDocument());
+    expect(waitingAlert()).toHaveTextContent("Different from the tested settings:");
+    expect(differences()).toEqual(expected);
+  });
+
+  test("names what waits for a test in Polish", async () => {
+    await i18n.changeLanguage("pl");
+    setup({ tested: false, issuer: "https://other.example.test", clientId: "another", scopes: "openid", inUse: IN_USE });
+    const alert = await screen.findByRole("alert", { name: "Zmiany czekają na test logowania" });
+    expect(alert).toHaveTextContent("Inne niż w przetestowanych ustawieniach:");
+    expect(within(alert).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Wydawca: other.example.test",
+      "Identyfikator klienta: another",
+      "Zakresy: openid",
+    ]);
+  });
+
+  test.each<[string, Partial<SsoSettings>, string, string, string, string]>([
+    [
+      "some domains and no new accounts",
+      { allowedEmailDomains: ["example.test", "example.org"], autoProvision: false },
+      "Admitted e-mail domains: example.test, example.org",
+      "No account is created at the first sign-in: only people who have an account can sign in.",
+      "Dopuszczone domeny e-mail: example.test, example.org",
+      "Przy pierwszym logowaniu konto nie powstaje: logują się tylko osoby, które mają konto.",
+    ],
+    [
+      "every domain and new accounts",
+      { allowedEmailDomains: [], autoProvision: true },
+      "Every e-mail domain is admitted.",
+      "An account is created at the first sign-in.",
+      "Dopuszczona jest każda domena e-mail.",
+      "Przy pierwszym logowaniu powstaje konto.",
+    ],
+  ])("says whom it admits: %s", async (_what, overrides, domains, accounts, polishDomains, polishAccounts) => {
+    setup(overrides);
+    expect(await screen.findByText(domains)).toBeInTheDocument();
+    expect(screen.getByText(accounts)).toBeInTheDocument();
+    await i18n.changeLanguage("pl");
+    expect(await screen.findByText(polishDomains)).toBeInTheDocument();
+    expect(screen.getByText(polishAccounts)).toBeInTheDocument();
+  });
+
+  const HTTPS_CALLBACK = "https://hypatia.example.test/api/v1/login/sso/callback";
+
+  test.each<[string, Partial<SsoSettings>]>([
+    ["issuer", { inUse: { ...IN_USE, issuer: "http://id.example.test", redirectUri: HTTPS_CALLBACK } }],
+    ["redirect address", { inUse: { ...IN_USE, redirectUri: "http://hypatia.example.test/api/v1/login/sso/callback" } }],
+  ])("sees while it is off that the tested %s is an http one that is not allowed", async (_what, overrides) => {
+    setup({ enabled: false, inEffect: false, tested: false, httpAllowed: false, ...overrides });
+    await waitFor(() => expect(alertTitled("The tested settings cannot be used")).toBeInTheDocument());
+    // Switching it on would use nothing, so nothing is said to wait.
+    expect(waitingAlert()).not.toBeInTheDocument();
+    expect(screen.getByRole("switch")).toBeDisabled();
+    expect(screen.getByRole("switch")).toHaveAccessibleDescription(
+      "The tested settings cannot be used. Single sign-on can be switched on after a new test sign-in has passed.",
+    );
+    await i18n.changeLanguage("pl");
+    await waitFor(() =>
+      expect(screen.getByRole("switch")).toHaveAccessibleDescription(
+        "Nie można użyć przetestowanych ustawień. Logowanie jednokrotne można włączyć po nowym udanym teście logowania.",
+      ),
+    );
+  });
+
+  test.each<[string, Partial<SsoSettings>]>([
+    ["an http one where that is allowed", { inUse: { ...IN_USE, issuer: "http://id.example.test" } }],
+    ["https ones where it is not", { httpAllowed: false, inUse: { ...IN_USE, redirectUri: HTTPS_CALLBACK } }],
+  ])("takes the addresses in use for usable: %s", async (_what, overrides) => {
+    setup({ enabled: false, inEffect: false, ...overrides });
+    expect(await theSwitch()).toBeEnabled();
+    expect(alertTitled("The tested settings cannot be used")).not.toBeInTheDocument();
+  });
+
   test("says which redirect address to register when the public address moved", async () => {
     setup({ tested: false, redirectUri: "https://new.example.test/api/v1/login/sso/callback" });
     await waitFor(() => expect(alertTitled("Changes wait for a test sign-in")).toBeInTheDocument());
@@ -241,6 +339,29 @@ describe("The test sign-in of the card", () => {
     expect(screen.queryByRole("button", { name: "Test sign-in" })).not.toBeInTheDocument();
   });
 
+  const INCOMPLETE_WORDS = /^A test sign-in needs the issuer, the client ID and the client secret\./;
+
+  test.each<[string, Partial<SsoSettings>]>([
+    ["no issuer", { issuer: null }],
+    ["no client ID", { clientId: null }],
+    ["no client secret", { hasClientSecret: false }],
+  ])("says why there is no button where saved settings have %s", async (_what, overrides) => {
+    setup(overrides);
+    expect(await screen.findByText(INCOMPLETE_WORDS)).toBeInTheDocument();
+    await i18n.changeLanguage("pl");
+    expect(await screen.findByText(/^Test logowania wymaga wydawcy/)).toBeInTheDocument();
+  });
+
+  test.each<[string, Partial<SsoSettings>]>([
+    ["nothing was saved", NO_SSO],
+    ["all is there", {}],
+    ["the secret cannot be read, which a warning says", { clientSecretUnreadable: true }],
+  ])("says nothing of missing values where %s", async (_what, overrides) => {
+    setup(overrides);
+    await screen.findByRole("switch");
+    expect(screen.queryByText(INCOMPLETE_WORDS)).not.toBeInTheDocument();
+  });
+
   test("starts with the revision of the values that are shown, remembers the test and leaves for the provider", async () => {
     const assign = stubAssign();
     const { user, fetchMock, state } = setup();
@@ -260,6 +381,26 @@ describe("The test sign-in of the card", () => {
     expect(alertTitled("Test from the public address")).toHaveTextContent(
       `Hypatia is open at ${window.location.origin}, but the provider returns the browser to https://hypatia.example.test.`,
     );
+  });
+
+  test("says that a test cannot pass where only http against https keeps the two apart", async () => {
+    setup({ redirectUri: `https://${window.location.host}/api/v1/login/sso/callback` });
+    await testButton();
+    expect(alertTitled("Test from the public address")).toHaveTextContent("A test started here cannot pass");
+  });
+
+  test("says of another port only that the browser comes back there, for cookies know no port", async () => {
+    const there = `${window.location.protocol}//${window.location.hostname}:9999`;
+    setup({ redirectUri: `${there}/api/v1/login/sso/callback` });
+    await testButton();
+    expect(alertTitled("The test returns to another address")).toHaveTextContent(
+      `The test ends there, and you may have to sign in there first.`,
+    );
+    expect(alertTitled("Test from the public address")).not.toBeInTheDocument();
+    expect(screen.queryByText(/cannot pass/)).not.toBeInTheDocument();
+    await i18n.changeLanguage("pl");
+    await waitFor(() => expect(alertTitled("Test wraca pod inny adres")).toBeInTheDocument());
+    expect(alertTitled("Test wraca pod inny adres")).toHaveTextContent(`odsyła przeglądarkę na ${there}.`);
   });
 
   test("gives no such warning where the two are one", async () => {
@@ -340,9 +481,9 @@ describe("The test sign-in of the card", () => {
 });
 
 describe("The return of a test sign-in", () => {
-  const CODES: Array<[string, RegExp, RegExp]> = [
+  type Code = [code: string, english: RegExp, polish: RegExp];
+  const DEFINITE: Code[] = [
     ["cancelled", /sign-in at the provider was cancelled/, /zostało anulowane/],
-    ["expired", /changed after the test started/, /Po rozpoczęciu testu zmieniły się/],
     ["provider_error", /provider answered with an error/, /Dostawca odpowiedział błędem/],
     ["token_refused", /refused to exchange the sign-in for a token/, /odmówił wymiany logowania na token/],
     ["token_invalid", /token did not pass the checks/, /nie przeszedł weryfikacji/],
@@ -350,31 +491,51 @@ describe("The return of a test sign-in", () => {
     ["domain_not_admitted", /not among the admitted domains/, /nie należy do dopuszczonych domen/],
     ["unavailable", /could not be reached while the test was finishing/, /Pod koniec testu nie udało się połączyć/],
     ["not_administrator", /no longer an active administrator/, /nie jest już aktywnym kontem administratora/],
-    ["failed", /The test did not finish\./, /Test się nie zakończył\./],
+  ];
+  const UNSURE: Code[] = [
+    ["expired", /changed after the test started/, /Po rozpoczęciu testu zmieniły się/],
+    ["failed", /could not finish handling this return/, /nie zdołała do końca obsłużyć powrotu/],
     ["not_returned", /ended at the sign-in page/, /skończył się na stronie logowania/],
-    ["something_new", /The test did not finish\./, /Test się nie zakończył\./],
+    ["something_new", /could not finish handling this return/, /nie zdołała do końca obsłużyć powrotu/],
   ];
 
-  test.each(CODES)("#sso_test=%s says what happened, in both languages, and leaves the address", async (code, english, polish) => {
+  async function comesBack(code: string, english: RegExp) {
+    rememberTest();
     // Nothing tested, so that no code can be taken for a success.
     const { fetchMock, invalidated } = setup({ tested: false }, { route: `/settings#sso_test=${code}` });
     const said = await screen.findByText(english);
-    expect(said).toHaveTextContent("What people sign in with did not change. Test again.");
-    expect(screen.getByText("The test sign-in did not pass")).toBeInTheDocument();
     expect(screen.queryByText("The test sign-in passed")).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(/^\/settings$/));
     // The state is read again after every code.
     expect(invalidated()).toContainEqual(["ssoSettings"]);
     expect(invalidated()).toContainEqual(["loginOptions"]);
     expect(reads(fetchMock)).toBeGreaterThanOrEqual(1);
+    return said;
+  }
+
+  test.each(DEFINITE)("#sso_test=%s says what happened, in both languages, and leaves the address", async (code, english, polish) => {
+    const said = await comesBack(code, english);
+    expect(said).toHaveTextContent("What people sign in with did not change. Test again.");
+    expect(screen.getByText("The test sign-in did not pass")).toBeInTheDocument();
     await i18n.changeLanguage("pl");
     expect(await screen.findByText(polish)).toBeInTheDocument();
     expect(screen.getByText("Test logowania się nie udał")).toBeInTheDocument();
   });
 
+  test.each(UNSURE)("#sso_test=%s does not claim that nothing changed, in both languages", async (code, english, polish) => {
+    const said = await comesBack(code, english);
+    expect(said).toHaveTextContent("It may still be finishing on the server: the card shows what counts, and reads it again shortly.");
+    expect(said).not.toHaveTextContent("did not change");
+    expect(screen.getByText("The test sign-in gave no clear result")).toBeInTheDocument();
+    await i18n.changeLanguage("pl");
+    expect(await screen.findByText(polish)).toHaveTextContent("Serwer może go jeszcze kończyć");
+    expect(screen.getByText("Test logowania nie dał jasnego wyniku")).toBeInTheDocument();
+  });
+
   test.each(["expired", "failed", "not_returned"])(
     "#sso_test=%s of settings that have passed a test says that the result is not clear",
     async (code) => {
+      rememberTest();
       setup({}, { route: `/settings#sso_test=${code}` });
       expect(await screen.findByText("The test sign-in gave no clear result")).toBeInTheDocument();
       expect(screen.getByText(/have passed a test sign-in all the same/)).toBeInTheDocument();
@@ -382,7 +543,76 @@ describe("The return of a test sign-in", () => {
     },
   );
 
+  test.each<[string, () => void]>([
+    ["nothing is remembered", () => {}],
+    ["another account started one", () => rememberTest(8)],
+    [
+      "storage is blocked",
+      () => {
+        const blocked = () => {
+          throw new DOMException("blocked", "SecurityError");
+        };
+        vi.stubGlobal("sessionStorage", { getItem: blocked, setItem: blocked, removeItem: blocked, clear: () => {} });
+      },
+    ],
+  ])("only reports a failure of a link, and loses none, where %s", async (_what, arrange) => {
+    arrange();
+    setup({ tested: false }, { route: "/settings#sso_test=token_refused" });
+    const note = await screen.findByRole("note", { name: "A report of a test sign-in" });
+    expect(note).toHaveTextContent(
+      "No test sign-in is known to have been started in this tab, so this may come from an old link. The report: " +
+        "The provider refused to exchange the sign-in for a token. Check the client ID and the client secret. " +
+        "The card shows what counts.",
+    );
+    expect(screen.queryByText(/did not pass|did not change/)).not.toBeInTheDocument();
+    await i18n.changeLanguage("pl");
+    expect(await screen.findByRole("note", { name: "Informacja o teście logowania" })).toHaveTextContent(
+      "Dostawca odmówił wymiany logowania na token.",
+    );
+  });
+
+  test.each<[string, boolean]>([
+    ["expired", true],
+    ["failed", true],
+    ["not_returned", true],
+    ["something_new", true],
+    ["cancelled", false],
+    ["ok", false],
+  ])("reads the settings once more some seconds after #sso_test=%s: %s", async (code, again) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      rememberTest();
+      const { fetchMock, state } = setup({ tested: false }, { route: `/settings#sso_test=${code}` });
+      await screen.findByRole("note");
+      await vi.advanceTimersByTimeAsync(1_000);
+      const before = reads(fetchMock);
+      // A first callback that was still finishing has recorded the pass by now.
+      state.settings = ssoSettings();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(reads(fetchMock)).toBe(before + (again ? 1 : 0));
+      if (again) await waitFor(() => expect(screen.getByRole("note")).toHaveTextContent("have passed a test sign-in all the same"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("does not read once more after the card is gone", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      rememberTest();
+      const { invalidated, unmount } = setup({ tested: false }, { route: "/settings#sso_test=failed" });
+      await screen.findByRole("note");
+      const before = invalidated().length;
+      unmount();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(invalidated()).toHaveLength(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("a definite failure stays one for settings that were tested before", async () => {
+    rememberTest();
     setup({}, { route: "/settings#sso_test=cancelled" });
     expect(await screen.findByText("The test sign-in did not pass")).toBeInTheDocument();
   });
@@ -491,6 +721,52 @@ describe("The switch of single sign-on", () => {
     state.settings = ssoSettings({ passwordlessAccounts: 8 });
     await user.click(screen.getByRole("switch"));
     await waitFor(() => expect(screen.getByRole("dialog")).toHaveTextContent("8 accounts have no password"));
+  });
+
+  test("switches what was shown when the question opened, never what was saved meanwhile", async () => {
+    const { user, fetchMock, state } = setup(OFF_STATE);
+    await theSwitch();
+    // Another administrator saves before the question opens: the card has not read it.
+    const meanwhile = { label: "Another", issuer: "https://other.example.test", revision: 6, passwordAdministrators: 7 };
+    state.settings = ssoSettings({ ...OFF_STATE, ...meanwhile });
+    await user.click(screen.getByRole("switch"));
+    const dialog = await screen.findByRole("dialog");
+    // The counts are of the fresh read; the words about the settings are of those that were looked at.
+    await waitFor(() => expect(dialog).toHaveTextContent("7 administrators have a password"));
+    expect(dialog).toHaveTextContent("Sign in with Okta");
+    await user.click(within(dialog).getByRole("button", { name: "Switch on" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("so nothing was switched");
+    expect(bodies(fetchMock, "PUT", PATH)).toEqual([
+      expect.objectContaining({ label: "Okta", issuer: "https://id.example.test", revision: 5 }),
+    ]);
+    expect(state.settings.enabled).toBe(false);
+    // Asked again, after looking at the card, it is the new one that is switched on.
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("switch"));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Switch on" }));
+    await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
+    expect(bodies(fetchMock, "PUT", PATH).at(-1)).toEqual(expect.objectContaining({ label: "Another", revision: 6 }));
+  });
+
+  test("keeps the keyboard at the reason when switching off leaves the switch disabled", async () => {
+    const { user } = setup({ passwordAdministrators: 0 });
+    await user.click(await theSwitch());
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Switch off" }));
+    await waitFor(() => expect(screen.getByRole("switch")).toBeDisabled());
+    const reason = screen.getByText("It can be switched on only while an administrator has a password.");
+    await waitFor(() => expect(reason).toHaveFocus());
+    // Past the moment in which the closed dialog hands the keyboard back.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(reason).toHaveFocus();
+  });
+
+  test("leaves the keyboard on a switch that can be used again", async () => {
+    const { user } = setup();
+    await user.click(await theSwitch());
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Switch off" }));
+    await waitFor(() => expect(screen.getByRole("switch")).not.toBeChecked());
+    await waitFor(() => expect(screen.getByRole("switch")).toHaveFocus());
   });
 
   test("changes nothing when the question is answered with Cancel", async () => {

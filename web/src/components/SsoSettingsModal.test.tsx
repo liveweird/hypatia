@@ -16,7 +16,7 @@ afterEach(async () => {
 
 const PATH = "/api/v1/sso/settings";
 const SECRET = "correct-horse-battery";
-const LINKED = "Linked accounts would be kept out";
+const LINKED = "Linked accounts may be kept out";
 
 /** The server's state, which a save changes; `extra` routes come first. */
 function setup(initial: Partial<SsoSettings> = {}, extra: MockRoute[] = []) {
@@ -213,14 +213,15 @@ describe("The dialog of single sign-on", () => {
   });
 
   test.each([
-    [1, "1 account is linked to an identity at id.example.test."],
-    [4, "4 accounts are linked to identities at id.example.test."],
-  ])("warns that another issuer keeps %i linked accounts out", async (linkedAccounts, words) => {
+    [1, "1 account is linked to a single sign-on identity. If that identity is of another issuer than this one,"],
+    [4, "4 accounts are linked to single sign-on identities. The owners of those linked at another issuer than this one"],
+  ])("warns that another issuer may keep %i linked accounts out, claiming nothing about where they are linked", async (linkedAccounts, words) => {
     const { user } = setup({ linkedAccounts });
     const form = await open(user);
     expect(form.inside.queryByText(LINKED)).not.toBeInTheDocument();
     await user.type(form.issuer(), "/realm");
     expect(form.inside.getByRole("note", { name: LINKED })).toHaveTextContent(words);
+    expect(form.inside.getByRole("note", { name: LINKED })).not.toHaveTextContent("id.example.test");
     await retype(user, form.issuer(), "https://id.example.test");
     expect(form.inside.queryByText(LINKED)).not.toBeInTheDocument();
   });
@@ -277,7 +278,8 @@ describe("The dialog of single sign-on", () => {
     ["scopes must be space-separated scope tokens including openid", "scopes", /refused these scopes/],
     ["allowedEmailDomains has an invalid domain entry", "domains", /refused these domains/],
   ] as const)("shows the refusal \"%s\" at the field it names, until that field changes", async (detail, field, words) => {
-    const { user } = setup({}, [saveAnswers({ status: 400, body: { status: 400, detail } })]);
+    // Not a development installation, where the refusal of an issuer speaks of https alone.
+    const { user } = setup({ httpAllowed: false }, [saveAnswers({ status: 400, body: { status: 400, detail } })]);
     const form = await open(user);
     await user.click(form.save());
     await waitFor(() => expect(form[field]()).toHaveAccessibleDescription(words));
@@ -293,6 +295,22 @@ describe("The dialog of single sign-on", () => {
     const form = await open(user);
     await user.click(form.save());
     await waitFor(() => expect(form.issuer()).toHaveAccessibleDescription(/Give an http or https address/));
+  });
+
+  test("tells the address rule of a refused issuer, in both languages", async () => {
+    const detail = "issuer must not be a link-local, unspecified, multicast or cloud metadata address";
+    const { user } = setup({}, [saveAnswers({ status: 400, body: { status: 400, detail } })]);
+    const form = await open(user);
+    await user.click(form.save());
+    await waitFor(() =>
+      expect(form.issuer()).toHaveAccessibleDescription(
+        /Link-local, unspecified, multicast and cloud metadata addresses are not admitted, and an IPv4 address is written as four decimal numbers\./,
+      ),
+    );
+    for (const key of ["settings.sso.refused.issuer", "settings.sso.refused.issuerHttp"] as const) {
+      expect(i18n.getFixedT("pl")(key)).toContain("metadanych chmury");
+      expect(i18n.getFixedT("pl")(key)).toContain("cztery liczby");
+    }
   });
 
   test.each<[string, number, object, RegExp]>([
@@ -385,14 +403,14 @@ describe("The dialog of single sign-on", () => {
     await user.click(await screen.findByRole("button", { name: "Edytuj logowanie jednokrotne" }));
     const form = within(await screen.findByRole("dialog", { name: "Ustawienia logowania jednokrotnego" }));
     await user.type(form.getByRole("textbox", { name: "Wydawca" }), "/x");
-    expect(form.getByRole("note", { name: "Połączone konta stracą dostęp" })).toHaveTextContent("4 konta są połączone");
+    expect(form.getByRole("note", { name: "Połączone konta mogą stracić dostęp" })).toHaveTextContent("4 konta są połączone");
     expect(form.getByRole("switch", { name: "Twórz konto przy pierwszym logowaniu" })).toBeInTheDocument();
     expect(form.getByRole("button", { name: "Kopiuj adres przekierowania" })).toHaveTextContent("Kopiuj");
     for (const [count, words] of [
       [1, "1 konto jest połączone"],
       [5, "5 kont jest połączonych"],
     ] as const) {
-      expect(i18n.t("settings.sso.form.linked", { count, host: "h" })).toContain(words);
+      expect(i18n.t("settings.sso.form.linked", { count })).toContain(words);
     }
   });
 });

@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Stack, Switch, Text } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ParseKeys, TFunction } from "i18next";
@@ -14,7 +14,7 @@ import {
   type SsoSettings,
 } from "../api/sso";
 import { isDatabaseBusy, saveErrorMessage } from "../utils/saveError";
-import { ssoSwitchRequest } from "../utils/ssoSettings";
+import { inUseForbidden, ssoSwitchRequest } from "../utils/ssoSettings";
 import { showSuccessToast } from "../utils/toast";
 import ConfirmActionModal from "./ConfirmActionModal";
 
@@ -22,6 +22,7 @@ import ConfirmActionModal from "./ConfirmActionModal";
 function blockedBy(settings: SsoSettings): ParseKeys | null {
   if (settings.enabled) return null;
   if (settings.inUse === null || settings.inUse.unreadable) return "settings.sso.switch.needsTest";
+  if (inUseForbidden(settings)) return "settings.sso.switch.needsUsable";
   return settings.passwordAdministrators === 0 ? "settings.sso.switch.needsAdministrator" : null;
 }
 
@@ -53,8 +54,11 @@ export default function SsoSwitch({ settings, onAsk }: { settings: SsoSettings; 
   const queryClient = useQueryClient();
   // The state that is asked about.
   const [asking, setAsking] = useState<boolean | null>(null);
+  // The settings as they were shown when the question opened. What is switched is what was looked at: a save made meanwhile has
+  // another revision and is refused. The read that the question starts is for its counts only.
+  const [shown, setShown] = useState(settings);
   const save = useMutation({
-    mutationFn: (enabled: boolean) => saveSsoSettings(ssoSwitchRequest(settings, enabled)),
+    mutationFn: (enabled: boolean) => saveSsoSettings(ssoSwitchRequest(shown, enabled)),
     onSuccess: async (saved, enabled) => {
       // An answer that is under way was given before the save: it must not take the settings back.
       await queryClient.cancelQueries({ queryKey: SSO_SETTINGS_KEY });
@@ -68,6 +72,14 @@ export default function SsoSwitch({ settings, onAsk }: { settings: SsoSettings; 
   });
   const blocked = blockedBy(settings);
   const why = useId();
+  const reason = useRef<HTMLParagraphElement>(null);
+  const { data: saved, reset } = save;
+  useEffect(() => {
+    // A disabled switch takes no focus back from the dialog, so the keyboard goes to the reason.
+    if (asking !== null || blocked === null || saved === undefined || blockedBy(saved) === null) return;
+    reason.current?.focus();
+    reset();
+  }, [asking, blocked, saved, reset]);
   const close = () => {
     setAsking(null);
     save.reset();
@@ -85,13 +97,14 @@ export default function SsoSwitch({ settings, onAsk }: { settings: SsoSettings; 
           onChange={(event) => {
             onAsk();
             save.reset();
+            setShown(settings);
             // The counts in the question are read anew.
             void queryClient.invalidateQueries({ queryKey: SSO_SETTINGS_KEY });
             setAsking(event.currentTarget.checked);
           }}
         />
         {blocked !== null && (
-          <Text id={why} size="sm" c="dimmed">
+          <Text id={why} ref={reason} tabIndex={-1} size="sm" c="dimmed">
             {t(blocked)}
           </Text>
         )}
@@ -103,7 +116,7 @@ export default function SsoSwitch({ settings, onAsk }: { settings: SsoSettings; 
           opened={asking === enabled}
           onClose={close}
           title={t(enabled ? "settings.sso.switch.confirmOn.title" : "settings.sso.switch.confirmOff.title")}
-          message={enabled ? <WhatStarts settings={settings} /> : <WhatStops settings={settings} />}
+          message={enabled ? <WhatStarts shown={shown} counts={settings} /> : <WhatStops counts={settings} />}
           cancelLabel={t("common.action.cancel")}
           confirmLabel={t(enabled ? "settings.sso.switch.confirmOn.action" : "settings.sso.switch.confirmOff.action")}
           confirmColor={enabled ? "hypatia" : "red"}
@@ -124,17 +137,17 @@ export default function SsoSwitch({ settings, onAsk }: { settings: SsoSettings; 
   );
 }
 
-function WhatStarts({ settings }: { settings: SsoSettings }) {
+function WhatStarts({ shown, counts }: { shown: SsoSettings; counts: SsoSettings }) {
   const { t } = useTranslation();
   return (
     <>
       <Text component="span" display="block">
-        {t("settings.sso.switch.confirmOn.message", { label: settings.label })}
+        {t("settings.sso.switch.confirmOn.message", { label: shown.label })}
       </Text>
       <Text component="span" display="block">
-        {t("settings.sso.switch.confirmOn.administrators", { count: settings.passwordAdministrators })}
+        {t("settings.sso.switch.confirmOn.administrators", { count: counts.passwordAdministrators })}
       </Text>
-      {!settings.tested && (
+      {!shown.tested && (
         <Text component="span" display="block">
           {t("settings.sso.switch.confirmOn.tested")}
         </Text>
@@ -143,7 +156,7 @@ function WhatStarts({ settings }: { settings: SsoSettings }) {
   );
 }
 
-function WhatStops({ settings }: { settings: SsoSettings }) {
+function WhatStops({ counts }: { counts: SsoSettings }) {
   const { t } = useTranslation();
   return (
     <>
@@ -151,7 +164,7 @@ function WhatStops({ settings }: { settings: SsoSettings }) {
         {t("settings.sso.switch.confirmOff.message")}
       </Text>
       <Text component="span" display="block">
-        {t("settings.sso.switch.confirmOff.passwordless", { count: settings.passwordlessAccounts })}
+        {t("settings.sso.switch.confirmOff.passwordless", { count: counts.passwordlessAccounts })}
       </Text>
     </>
   );

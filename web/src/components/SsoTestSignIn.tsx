@@ -7,8 +7,8 @@ import { ApiError } from "../api/http";
 import { SSO_SETTINGS_CHANGED, SsoTooSoonError, type SsoSettings, type SsoTestProblem } from "../api/sso";
 import type { SsoTestRound } from "../hooks/useSsoTest";
 import { saveErrorMessage } from "../utils/saveError";
-import { originOf } from "../utils/ssoSettings";
-import type { SsoTestCode } from "../utils/ssoTest";
+import { cookieKeptFrom, originOf } from "../utils/ssoSettings";
+import { isUnsureSsoTest, type SsoTestCode } from "../utils/ssoTest";
 
 const PROBLEM_LABELS: Record<SsoTestProblem, ParseKeys> = {
   INCOMPLETE: "settings.sso.problem.INCOMPLETE",
@@ -35,38 +35,47 @@ const CODE_LABELS: Record<Exclude<SsoTestCode, "ok">, ParseKeys> = {
   not_returned: "settings.sso.result.codes.not_returned",
 };
 
-/** The ends that do not prove that nothing was recorded: a repeat of a passed test, or a return that was never seen. */
-const UNSURE: ReadonlyArray<SsoTestCode> = ["expired", "failed", "not_returned"];
-
 /** Whether a test can be started at all: what it signs in with is saved, and there is an address to come back to. */
 function testable(settings: SsoSettings): boolean {
   return settings.issuer !== null && settings.clientId !== null && settings.hasClientSecret &&
     !settings.clientSecretUnreadable && settings.redirectUri !== null;
 }
 
+/** Whether settings were saved and lack something that a test signs in with. */
+function incomplete(settings: SsoSettings): boolean {
+  return settings.revision > 0 && (settings.issuer === null || settings.clientId === null || !settings.hasClientSecret);
+}
+
 /**
  * How the test sign-in came back. The region is on the card before the settings are read, so that what it comes to say is
  * announced.
  */
-export function SsoTestReturn({ settings, code }: { settings: SsoSettings | undefined; code: SsoTestCode | null }) {
-  return <div role="status">{settings && code && <Returned code={code} settings={settings} />}</div>;
+export function SsoTestReturn({ settings, round }: { settings: SsoSettings | undefined; round: SsoTestRound }) {
+  const { returned, started } = round;
+  return <div role="status">{settings && returned && <Returned code={returned} started={started} settings={settings} />}</div>;
 }
 
 /** The button of the test sign-in of the card, and why one did not start. */
 export default function SsoTestSignIn({ settings, round }: { settings: SsoSettings; round: SsoTestRound }) {
   const { t } = useTranslation();
   const hint = useId();
-  // The browser returns to the origin of the redirect address, where only a test that was started there is recognised.
+  // The browser returns to the origin of the redirect address, where a test is recognised by its cookie alone.
   const there = settings.redirectUri === null ? null : originOf(settings.redirectUri);
-  const elsewhere = there !== null && there !== window.location.origin;
+  const elsewhere = there !== null && there !== window.location.origin ? there : null;
+  const lost = elsewhere !== null && cookieKeptFrom(elsewhere, window.location);
   return (
     <>
+      {incomplete(settings) && (
+        <Text size="sm" c="dimmed">
+          {t("settings.sso.test.incomplete")}
+        </Text>
+      )}
       {testable(settings) && (
         <Stack gap="xs" align="flex-start">
-          {elsewhere && (
-            <Alert color="orange" variant="light" title={t("settings.sso.test.originTitle")}>
+          {elsewhere !== null && (
+            <Alert color="orange" variant="light" title={t(lost ? "settings.sso.test.originTitle" : "settings.sso.test.portTitle")}>
               <Text size="sm" style={{ overflowWrap: "anywhere" }}>
-                {t("settings.sso.test.origin", { here: window.location.origin, there })}
+                {t(lost ? "settings.sso.test.origin" : "settings.sso.test.port", { here: window.location.origin, there: elsewhere })}
               </Text>
             </Alert>
           )}
@@ -112,8 +121,11 @@ function startErrorMessage(error: unknown, t: TFunction): string {
   });
 }
 
-/** How the test ended, in words; that it passed is said only where the settings say so. */
-function Returned({ code, settings }: { code: SsoTestCode; settings: SsoSettings }) {
+/**
+ * How the test ended, in words; that it passed is said only where the settings say so. A failure that no test of this tab is
+ * known to stand behind is only reported: anybody can link to one, and a real one must not be lost where storage is blocked.
+ */
+function Returned({ code, started, settings }: { code: SsoTestCode; started: boolean; settings: SsoSettings }) {
   const { t } = useTranslation();
   if (code === "ok") {
     return settings.tested ? (
@@ -126,14 +138,23 @@ function Returned({ code, settings }: { code: SsoTestCode; settings: SsoSettings
       </Outcome>
     );
   }
-  const passedAllTheSame = UNSURE.includes(code) && settings.tested;
+  if (!started) {
+    return (
+      <Outcome color="gray" title={t("settings.sso.result.unknownTitle")}>
+        {t("settings.sso.result.unknown")} {t(CODE_LABELS[code])} {t("settings.sso.result.cardCounts")}
+      </Outcome>
+    );
+  }
+  if (isUnsureSsoTest(code)) {
+    return (
+      <Outcome color="orange" title={t("settings.sso.result.unclearTitle")}>
+        {t(CODE_LABELS[code])} {t(settings.tested ? "settings.sso.result.testedAllTheSame" : "settings.sso.result.mayFinish")}
+      </Outcome>
+    );
+  }
   return (
-    <Outcome
-      color={passedAllTheSame ? "orange" : "red"}
-      title={t(passedAllTheSame ? "settings.sso.result.unclearTitle" : "settings.sso.result.failedTitle")}
-    >
-      {t(CODE_LABELS[code])}{" "}
-      {passedAllTheSame ? t("settings.sso.result.testedAllTheSame") : t("settings.sso.result.again")}
+    <Outcome color="red" title={t("settings.sso.result.failedTitle")}>
+      {t(CODE_LABELS[code])} {t("settings.sso.result.again")}
     </Outcome>
   );
 }

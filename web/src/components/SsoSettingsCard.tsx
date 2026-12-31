@@ -1,4 +1,4 @@
-import { Alert, Anchor, Badge, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Group, List, Paper, Stack, Text, Title } from "@mantine/core";
 import { IconKey, IconPencil } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -9,7 +9,7 @@ import { useModalTarget } from "../hooks/useModalTarget";
 import { useSsoTest } from "../hooks/useSsoTest";
 import { MAIL_SETTINGS_BUTTON_ID } from "../utils/mailSettings";
 import { loadErrorMessage } from "../utils/saveError";
-import { issuerHost } from "../utils/ssoSettings";
+import { inUseForbidden, issuerApartFrom, issuerHost } from "../utils/ssoSettings";
 import LoadingBlock from "./LoadingBlock";
 import SsoSettingsModal from "./SsoSettingsModal";
 import SsoSwitch from "./SsoSwitch";
@@ -67,7 +67,7 @@ export default function SsoSettingsCard() {
             <Summary settings={stored} />
           </>
         )}
-        <SsoTestReturn settings={stored} code={round.returned} />
+        <SsoTestReturn settings={stored} round={round} />
         {stored && (
           <>
             <SsoTestSignIn settings={stored} round={round} />
@@ -97,8 +97,9 @@ function Warnings({ settings }: { settings: SsoSettings }) {
   const { t } = useTranslation();
   const { enabled, inEffect, inUse, clientSecretUnreadable, redirectUri } = settings;
   const inUseUnreadable = inUse?.unreadable === true;
-  // Switched on and the tested settings open, and still not in effect: they hold what this installation does not allow.
-  const unusable = enabled && !inEffect && inUse !== null && !inUseUnreadable;
+  // The tested settings open and still nobody can sign in with them: they hold what this installation does not allow. An `http`
+  // address is seen here while single sign-on is off too; anything else only shows as "switched on and not in effect".
+  const unusable = inUse !== null && !inUseUnreadable && (inUseForbidden(settings) || (enabled && !inEffect));
   const waiting = inUse !== null && !settings.tested && !inUseUnreadable && !unusable;
   return (
     <>
@@ -114,12 +115,8 @@ function Warnings({ settings }: { settings: SsoSettings }) {
       )}
       {waiting && (
         <Alert color="orange" variant="light" title={t("settings.sso.warning.waitingTitle")}>
-          <Text size="sm" style={{ overflowWrap: "anywhere" }}>
-            {t(enabled ? "settings.sso.warning.waitingOn" : "settings.sso.warning.waitingOff")}
-            {redirectUri !== null && redirectUri !== inUse.redirectUri && (
-              <> {t("settings.sso.warning.newAddress", { url: redirectUri })}</>
-            )}
-          </Text>
+          <Text size="sm">{t(enabled ? "settings.sso.warning.waitingOn" : "settings.sso.warning.waitingOff")}</Text>
+          <Differences settings={settings} inUse={inUse} />
         </Alert>
       )}
       {redirectUri === null && (
@@ -152,7 +149,40 @@ function Warnings({ settings }: { settings: SsoSettings }) {
   );
 }
 
-/** Where things stand, in words: on or off, the name on the sign-in page, the provider and its test, and who saved last. */
+/** What of the settings as entered differs from the copy in use: what a test sign-in would try, and put into use. */
+function Differences({ settings, inUse }: { settings: SsoSettings; inUse: NonNullable<SsoSettings["inUse"]> }) {
+  const { t } = useTranslation();
+  const none = t("settings.sso.form.none");
+  const { issuer, clientId, scopes, redirectUri } = settings;
+  const differences: string[] = [];
+  if (issuer !== inUse.issuer) {
+    const value = issuer === null ? none : issuerApartFrom(issuer, inUse.issuer);
+    differences.push(t("settings.sso.warning.differs.issuer", { value }));
+  }
+  if (clientId !== inUse.clientId) differences.push(t("settings.sso.warning.differs.clientId", { value: clientId ?? none }));
+  if (scopes !== inUse.scopes) differences.push(t("settings.sso.warning.differs.scopes", { value: scopes }));
+  if (redirectUri === null) differences.push(t("settings.sso.warning.differs.noAddress"));
+  else if (redirectUri !== inUse.redirectUri) differences.push(t("settings.sso.warning.newAddress", { url: redirectUri }));
+  // All that can be read is the same, so it is what cannot.
+  if (differences.length === 0) differences.push(t("settings.sso.warning.differs.secret"));
+  return (
+    <>
+      <Text size="sm" mt={4}>
+        {t("settings.sso.warning.differs.title")}
+      </Text>
+      <List size="sm" style={{ overflowWrap: "anywhere" }}>
+        {differences.map((difference) => (
+          <List.Item key={difference}>{difference}</List.Item>
+        ))}
+      </List>
+    </>
+  );
+}
+
+/**
+ * Where things stand, in words: on or off, the name on the sign-in page, whom it admits, the provider and its test, and who saved
+ * last. The domains and the accounts count as soon as they are saved, unlike what the provider is asked with.
+ */
 function Summary({ settings }: { settings: SsoSettings }) {
   const { t } = useTranslation();
   let state = t("settings.sso.card.off");
@@ -161,7 +191,17 @@ function Summary({ settings }: { settings: SsoSettings }) {
   return (
     <>
       <Line>{state}</Line>
-      {settings.revision > 0 && <Line>{t("settings.sso.card.label", { label: settings.label })}</Line>}
+      {settings.revision > 0 && (
+        <>
+          <Line>{t("settings.sso.card.label", { label: settings.label })}</Line>
+          <Line>
+            {settings.allowedEmailDomains.length === 0
+              ? t("settings.sso.card.anyDomain")
+              : t("settings.sso.card.domains", { domains: settings.allowedEmailDomains.join(", ") })}
+          </Line>
+          <Line>{t(settings.autoProvision ? "settings.sso.card.accountsCreated" : "settings.sso.card.accountsNotCreated")}</Line>
+        </>
+      )}
       <Provider settings={settings} />
       {settings.updatedAt !== null && (
         <Text size="sm" c="dimmed">

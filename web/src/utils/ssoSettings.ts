@@ -158,3 +158,24 @@ export function originOf(address: string): string | null {
     return null;
   }
 }
+
+/** Whether the copy in use holds an `http` address where this installation does not allow one: nobody can sign in with it. */
+export function inUseForbidden({ inUse, httpAllowed }: SsoSettings): boolean {
+  if (httpAllowed || inUse === null) return false;
+  return [inUse.issuer, inUse.redirectUri].some((address) => address.toLowerCase().startsWith("http:"));
+}
+
+/**
+ * Whether the browser keeps a cookie that was set at [here] from [address]: another host name, or http against https. Another
+ * port does not, for cookies know none.
+ */
+export function cookieKeptFrom(address: string, here: { hostname: string; protocol: string }): boolean {
+  const there = new URL(address);
+  return there.hostname !== here.hostname || there.protocol !== here.protocol;
+}
+
+/** The host of [issuer], or all of it where [other] has the same host: enough to tell it from that one. */
+export function issuerApartFrom(issuer: string, other: string): string {
+  const host = issuerHost(issuer);
+  return host === issuerHost(other) ? issuer : host;
+}

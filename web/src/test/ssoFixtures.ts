@@ -3,7 +3,10 @@ import type { SsoSettings } from "../api/sso";
 /** The redirect address of an installation that is opened where the tests run, so that a test sign-in can come back. */
 export const REDIRECT_URI = `${window.location.origin}/api/v1/login/sso/callback`;
 
-/** Single sign-on set up, tested and on, in a deployment that is not in development mode. */
+/**
+ * Single sign-on set up, tested and on. The redirect address is an `http` one where the tests run, which only an installation in
+ * development mode has, so it is one.
+ */
 export function ssoSettings(overrides: Partial<SsoSettings> = {}): SsoSettings {
   return {
     enabled: true,
@@ -18,7 +21,7 @@ export function ssoSettings(overrides: Partial<SsoSettings> = {}): SsoSettings {
     autoProvision: false,
     redirectUri: REDIRECT_URI,
     postLogoutRedirectUri: `${window.location.origin}/login`,
-    httpAllowed: false,
+    httpAllowed: true,
     tested: true,
     inUse: {
       issuer: "https://id.example.test",
