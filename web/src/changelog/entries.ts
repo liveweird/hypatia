@@ -17,6 +17,44 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.36.0",
+    date: "2026-12-31",
+    en: `- **Single sign-on is set in the app.** An administrator fills in a form on the page **Settings**: the provider (Okta, for example), the client ID and the client secret. The form shows the two addresses to register at the provider, ready to copy. No restart is needed.
+- **Only what was tested is used.** A test sign-in goes to the provider and comes back. If it passes, these settings are the ones people sign in with. If it does not, Hypatia says what to check, and nothing changes for anybody. A later change of the provider waits for its own test, and people go on signing in as before.
+- **You decide who gets an account.** Hypatia creates an account at the first sign-in only if you allow it, and you can limit it to the e-mail domains you name. At first it is off: only people who already have an account can sign in.
+- **An administrator can always get in with a password.** Single sign-on can be switched on only while an administrator has a password, and the last administrator who has one can be neither deleted nor made an ordinary user.
+- **Questions before you switch.** Before you switch single sign-on off, Hypatia says how many accounts have no password and cannot sign in without it.
+
+**Good to know**
+- The client secret is stored encrypted, is never shown again, and is only used for the provider and client ID it was entered for. If you change one of them, you enter it again.
+- If you move to another provider, people linked to the old one cannot sign in through the new one until an administrator unlinks their accounts on the page **Users**. The form warns you about it.
+- Switching single sign-on off signs nobody out.
+
+**Before you update**
+- Take a backup of the database first, as always. This update adds a table.
+- **If you use single sign-on, set it up again after the update.** It is off until an administrator fills in the form, passes the test and switches it on. The old settings (\`SSO_…\` variables) are no longer read, and nothing is copied from them. Until then, people without a password cannot sign in.
+- Make sure first that one administrator has a password and can sign in with it, and have the client secret at hand.
+- If accounts were created at the first sign-in until now, switch that on in the form. It is off after the update.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Logowanie jednokrotne (SSO) ustawia się w aplikacji.** Administrator/ka wypełnia formularz na stronie **Ustawienia**: dostawca (na przykład Okta), identyfikator klienta i sekret klienta. Formularz pokazuje dwa adresy do zarejestrowania u dostawcy, gotowe do skopiowania. Nie trzeba niczego uruchamiać ponownie.
+- **Działa tylko to, co przeszło test.** Test logowania prowadzi do dostawcy i z powrotem. Jeśli się uda, ludzie logują się właśnie z tymi ustawieniami. Jeśli nie, Hypatia mówi, co sprawdzić, i dla nikogo nic się nie zmienia. Późniejsza zmiana dostawcy czeka na własny test, a ludzie logują się dalej tak jak dotąd.
+- **Decydujesz, kto dostaje konto.** Hypatia tworzy konto przy pierwszym logowaniu tylko wtedy, gdy na to pozwolisz, a krąg osób możesz ograniczyć do wskazanych domen e-mail. Na początku jest to wyłączone: logują się tylko osoby, które mają już konto.
+- **Administrator/ka zawsze może się zalogować hasłem.** Logowanie jednokrotne da się włączyć tylko wtedy, gdy jakieś konto administratora ma hasło, a ostatniego takiego konta nie można usunąć ani zmienić w zwykłe konto.
+- **Pytanie przed przełączeniem.** Zanim wyłączysz logowanie jednokrotne, Hypatia powie, ile kont nie ma hasła i bez niego się nie zaloguje.
+
+**Warto wiedzieć**
+- Sekret klienta jest zapisany w postaci zaszyfrowanej, nie jest już nigdzie pokazywany i służy tylko do dostawcy i identyfikatora klienta, dla których go wpisano. Po zmianie jednego z nich trzeba go wpisać ponownie.
+- Po przejściu do innego dostawcy osoby połączone z poprzednim nie zalogują się przez nowego, dopóki administrator/ka nie odłączy ich kont na stronie **Użytkownicy**. Formularz o tym ostrzega.
+- Wyłączenie logowania jednokrotnego nikogo nie wylogowuje.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja dodaje jedną tabelę.
+- **Jeśli używasz logowania jednokrotnego, po aktualizacji ustaw je na nowo.** Jest wyłączone, dopóki administrator/ka nie wypełni formularza, nie przejdzie testu i go nie włączy. Dawne ustawienia (zmienne \`SSO_…\`) nie są już czytane i nic się z nich nie przenosi. Do tego czasu osoby bez hasła się nie zalogują.
+- Najpierw upewnij się, że choć jedno konto administratora ma hasło i da się na nie zalogować, i przygotuj sekret klienta.
+- Jeśli dotąd konta powstawały przy pierwszym logowaniu, włącz to w formularzu. Po aktualizacji jest wyłączone.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.35.1",
     date: "2026-12-31",
     en: `- **Hypatia asks before you turn agent access on.** It says how many API keys start working at once, and how many of them write without approval. If a key should no longer work, you can revoke it first.

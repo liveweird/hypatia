@@ -64,9 +64,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Operations
 
-- [next] **Single sign-on set in the app**, by an administrator, as mail is. A wrong value can keep people from signing in; its redirect
-  address can then start with the public address of the mail settings. The database's own access, `DATA_ENCRYPTION_KEY`, `JWT_SECRET` and
-  what the process needs to start stay outside the database.
 - [new] **The list of results to check with millions of them.** One classification that reaches 2 million results takes 8 to 12 s to a page and is
   answered `400`.
 - [new] **Pin the memory of four lineage reads at the cap** in the heap tests: the figures behind the limit come from a temporary test.
@@ -81,6 +78,15 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   are not: whoever can write to the database can change where the links in mail lead, without an audit event. Seal them too, or keep the
   limit that `.claude/docs/security.md` "Outbound email" states.
 - [next] **Restoring a backup as ready commands**, and whether the repository ships a scheduled backup for Kubernetes.
+- [new] **Sign everybody out**, for an administrator. Switching single sign-on off or changing its provider ends no session.
+- [new] **Forget the tested settings of single sign-on.** After leaving a provider they stay stored, its client secret encrypted, and can be
+  switched on again without a test. Clear them only while single sign-on is off, with an audit event.
+- [new] **An account without a password, for single sign-on.** With automatic accounts off an administrator makes the account, and the form asks
+  for a password today.
+- [new] **Rare IPv6 forms of an IPv4 address** (`64:ff9b:1::/48`, 6to4, IPv4-compatible and IPv4-translated) pass the address rule of outbound
+  calls (`connectors/SchemaConnector.kt`). It matters only behind a gateway that translates them.
+- [new] **The second name lookup** of the PostgreSQL, MySQL, ClickHouse and mail clients, after an address was judged. ClickHouse could take the
+  judged lookup (`judgedDns`) as it is.
 - [new] **Known weaknesses in npm packages stop a build**, as for Gradle. It can turn a build red for reasons outside this repository.
 - [new] **Who sees that an import is scheduled, and by whom.** Everybody who is signed in does today.
 - [new] **The server tests on GitHub take 15 to 20 minutes**, and took up to 24 with two test processes. Four instead of two helped little

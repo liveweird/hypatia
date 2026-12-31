@@ -273,8 +273,11 @@ Everybody is signed out once, because the signing secret is new.
   - redirect address: `<public address>/api/v1/login/sso/callback`,
   - sign-out address: `<public address>/login`.
 - **Accounts are no longer created at a first sign-in** unless you switch that on in the form, where it is off at first.
-- **Delete the old values** from your `.env` or compose override, the client secret above all. On Kubernetes, from the Secret and the
-  ConfigMap (a key that is not there is left alone):
+- **Going back to 0.35.1** works on the upgraded database, and that version reads the variables again. Keep them until single sign-on
+  works in the app: they are the way back when nobody can sign in with a password. With them set, 0.35.1 offers single sign-on as they
+  say, whatever was switched off or narrowed in the app, and creates an account at every first sign-in.
+- **Delete the old values when single sign-on works in the app**, from your `.env` or compose override, the client secret above all. On
+  Kubernetes, from the Secret and the ConfigMap (a key that is not there is left alone):
 
   ```sh
   kubectl -n hypatia patch secret hypatia-secrets --type merge -p '{"data":{"SSO_CLIENT_SECRET":null}}'
