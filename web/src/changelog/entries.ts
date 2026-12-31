@@ -17,6 +17,30 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.35.0",
+    date: "2026-12-31",
+    en: `- **Agent access is a switch in the app.** An administrator turns the access of agents over MCP on and off on the page **Settings**. It counts at once, without a restart. The card shows the address that agents use. Before you turn it off, Hypatia says how many API keys stop working.
+- **Telemetry is a switch too**, on the same page. While it is off, Hypatia collects no figures about itself; those collected earlier stay. The time it was off is not counted when you turn it on again.
+- **Integration clients** and the telemetry panel say so when their switch is off.
+- Signing up for the mail about suggestions now says that mail is unavailable when the mail settings cannot be read, instead of a general error.
+
+**Before you update**
+- Take a backup of the database first, as always. This update adds a table.
+- **Turn agent access on after the update.** It is off until an administrator turns it on once, so agents stop until then. Their keys are kept.
+- \`INTEGRATION_ENABLED\` and \`TELEMETRY_ENABLED\` are no longer read, and nothing is copied from them. Telemetry is on after the update, also where it was off before.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Dostęp agentów to teraz przełącznik w aplikacji.** Administrator/ka włącza i wyłącza dostęp agentów przez MCP na stronie **Ustawienia**. Zmiana działa od razu, bez ponownego uruchamiania. Karta pokazuje adres, z którego korzystają agenci. Zanim wyłączysz dostęp, Hypatia powie, ile kluczy API przestanie działać.
+- **Telemetria też ma swój przełącznik**, na tej samej stronie. Gdy jest wyłączona, Hypatia nie zbiera pomiarów własnego działania, a zebrane wcześniej zostają. Po ponownym włączeniu czas przerwy nie jest wliczany.
+- Strona **Klienci integracyjni** i panel telemetrii informują, gdy ich przełącznik jest wyłączony.
+- Gdy nie da się odczytać ustawień poczty, zapis na e-maile o sugestiach mówi teraz, że poczta jest niedostępna, a nie pokazuje ogólnego błędu.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja dodaje jedną tabelę.
+- **Po aktualizacji włącz dostęp agentów.** Jest wyłączony, dopóki administrator/ka nie włączy go jeden raz, więc do tego czasu agenci nie działają. Ich klucze zostają.
+- Zmienne \`INTEGRATION_ENABLED\` i \`TELEMETRY_ENABLED\` nie są już czytane i nic się z nich nie przenosi. Telemetria jest po aktualizacji włączona, także tam, gdzie wcześniej była wyłączona.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.34.0",
     date: "2026-12-31",
     en: `- **Mail is set in the app.** An administrator finds the new page **Settings** under Administration and sets there which mail server Hypatia uses, from which address it writes and which address its links start with. A save counts at once, without a restart.

@@ -62,7 +62,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Operations
 
-- [next] **The switches for agent access (MCP) and telemetry set in the app**, by an administrator, as mail is.
 - [new] **Single sign-on set in the app**, by an administrator, as mail is. A wrong value can keep people from signing in; its redirect
   address can then start with the public address of the mail settings. The database's own access, `DATA_ENCRYPTION_KEY`, `JWT_SECRET` and
   what the process needs to start stay outside the database.
@@ -81,8 +80,8 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   limit that `.claude/docs/security.md` "Outbound email" states.
 - [new] **An agent's request before its call can hold a database connection for 30 s.** The switch and the key are read under a limit of 5 s, but
   PostgreSQL ends a statement that waits for a lock only after 30 s, and the answer waits with it. `withStatementBudget` would bound both.
-- [new] **Server tests that fail only because the computer is busy.** Five hit their time limit (one minute, in one case 20 s) in a full local
-  build beside other projects' containers (2026-12-30, 55 minutes), and passed on GitHub and alone. A longer limit for local runs would do.
+- [new] **A question before agent access is turned on**, as there is one before it is turned off: every key that was not revoked works at
+  once, `trusted` ones included. It would say how many.
 - [new] **Restoring a backup as ready commands**, and whether the repository ships a scheduled backup for Kubernetes.
 - [new] **Known weaknesses in npm packages stop a build**, as for Gradle. It can turn a build red for reasons outside this repository.
 - [new] **Who sees that an import is scheduled, and by whom.** Everybody who is signed in does today.
