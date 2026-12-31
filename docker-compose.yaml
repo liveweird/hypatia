@@ -59,12 +59,13 @@ services:
       # below. Any real deployment runs the image as shipped (KTOR_DEVELOPMENT=false), which
       # fail-closes on a blank or published key and on the seeded 'changeme' password.
       KTOR_DEVELOPMENT: "true"
-      # Field-encryption key for the stored connection passwords of catalogued databases and the key of Toadie, and the JWT signing
-      # secret. Blank here (no key is committed to the repository): development mode generates each on the first start and keeps it in the `app-keys` volume
-      # (LOCAL_KEYS_DIR below), so `docker compose up` needs no setup. Set your own (`openssl rand -hex 32`) to override, and for any
-      # real deployment (production mode refuses a blank). `docker compose down -v` removes the keys with the database; copy them out
+      # Field-encryption key for the stored connection passwords of catalogued databases, the key of Toadie, the password of the
+      # mail server and the client secrets of single sign-on, and the JWT signing secret. Blank here (no key is committed to the
+      # repository): development mode generates each on the first start and keeps it in the `app-keys` volume (LOCAL_KEYS_DIR
+      # below), so `docker compose up` needs no setup. Set your own (`openssl rand -hex 32`) to override, and for any real
+      # deployment (production mode refuses a blank). `docker compose down -v` removes the keys with the database; copy them out
       # first when the database is kept (README, "Keys"). Losing the data key means re-entering every connection password, the key
-      # of Toadie and the password of the mail server.
+      # of Toadie, the password of the mail server and the client secret of single sign-on, which is then tested again.
       DATA_ENCRYPTION_KEY: "${DATA_ENCRYPTION_KEY:-}"
       # Only during a rotation: the key the stored passwords were encrypted with before, removed again after the start that rewrote them.
       DATA_ENCRYPTION_KEY_PREVIOUS: "${DATA_ENCRYPTION_KEY_PREVIOUS:-}"

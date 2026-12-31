@@ -154,9 +154,11 @@ Every setting is an environment variable with its default and reason in
 app ("Mail" above), and so is
 whether agent access and telemetry are on (**Settings**). Keep
 `DATA_ENCRYPTION_KEY` with your backups: it encrypts the passwords of the catalogued databases, each sealed with the settings of its
-connection, the key of Toadie, sealed with its server address, and the password of the mail server (on a local stack see "Keys" below). On a PostgreSQL of your own set a `temp_file_limit`, so that a heavy query cannot fill
-its disk ([persistence.md](.claude/docs/persistence.md) "Temporary files"). Kubernetes manifests are in `k8s/`, single
-sign-on over OpenID Connect is described in [security.md](.claude/docs/security.md).
+connection, the key of Toadie, sealed with its server address, the password of the mail server and the two client secrets of single
+sign-on (as entered and in use), each sealed with the settings it belongs to (on a local stack see "Keys" below). On a PostgreSQL of
+your own set a `temp_file_limit`, so that a heavy query cannot fill its disk ([persistence.md](.claude/docs/persistence.md)
+"Temporary files"). Kubernetes manifests are in `k8s/`, single sign-on over OpenID Connect is described in
+[security.md](.claude/docs/security.md).
 
 Hypatia works with [Toadie](https://github.com/liveweird/toadie) without any setting of its deployment: an administrator sets the
 connection in the app, under **Integration clients**, on the card **Reading Toadie**, and a change takes effect at once, without a
@@ -202,10 +204,11 @@ its owner can read: in the `app-keys` volume of the compose project (`/app/keys`
 for `./gradlew :server:run`. Nothing to set up. A variable you set always wins, and a deployment (production mode) never generates
 anything: it refuses to start without its own keys.
 
-The data key encrypts the passwords of the catalogued databases and the key of Toadie, so **a backup of the database needs it too**, and the database and its
-key go together: `docker compose down -v` removes both. Copy the keys out of the volume, and put them back on a new machine
-(before its first start; the volume is named `<project>_app-keys`, `hypatia_app-keys` for a clone called `hypatia`; Compose warns once that
-a volume made with `docker volume create` was not made by Compose, which is harmless):
+The data key encrypts the passwords of the catalogued databases, the key of Toadie, the password of the mail server and the client
+secrets of single sign-on, so **a backup of the database needs it too**, and the database and its key go together: `docker compose
+down -v` removes both. Copy the keys out of the volume, and put them back on a new machine (before its first start; the volume is
+named `<project>_app-keys`, `hypatia_app-keys` for a clone called `hypatia`; Compose warns once that a volume made with `docker
+volume create` was not made by Compose, which is harmless):
 
 ```sh
 (umask 077; docker run --rm -v hypatia_app-keys:/keys:ro alpine tar -C /keys -cf - . > hypatia-keys.tar)                 # copy out
@@ -214,7 +217,8 @@ docker volume create hypatia_app-keys && docker run --rm -i -v hypatia_app-keys:
 ```
 
 For `./gradlew :server:run` copy `.local/keys`. A restored database with another key keeps everything but the stored connection
-passwords and the key of Toadie: each is entered again (the first start says which databases, in one warning).
+passwords, the key of Toadie, the password of the mail server and the client secrets of single sign-on: each is entered again, and
+single sign-on is tested again (the first start says which databases, in one warning).
 
 **Two runners, one database.** The compose app and `./gradlew :server:run` each generate their own keys, so `:server:run` against the compose
 PostgreSQL (port 5442) cannot read the connection passwords the app stored, and the other way round. Give `:server:run` the keys of the

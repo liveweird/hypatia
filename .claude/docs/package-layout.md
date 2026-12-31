@@ -12,7 +12,10 @@ audit/             audit(event, fields...): AUDIT-marked structured logs (observ
 authz/             CallerPrincipal, requireAdmin / requireSelfOrAdmin / requireSelf / requireFeatureEnabled, the typed exceptions
                    the error handler maps to 401/403/404/409/429
 auth/              login, refresh, logout, MFA by email, password reset, login/reset throttles, token blocklist
-auth/sso/          optional OIDC sign-in (SSO_ENABLED); its own bounded HTTP client lives in infra/fetch
+auth/sso/          optional OIDC sign-in (SSO_ENABLED); its own bounded HTTP client lives in infra/fetch. `SsoGate` is what the flow
+                   asks at every use, `SsoProviders` what is kept of each issuer. The settings an administrator sets: `SsoSettings`
+                   (limits, what a value is held to, the seals), `SsoSettingsModels`, `SsoSettingsService` (the one row),
+                   `SsoStart` (what a start does), `SsoSettingsRoutes`
 mail/              the mail settings an administrator sets (`MailSettings` and the seal, `MailSettingsModels`, `MailSettingsService`,
                    `MailSettingsGate`: the gate over the row, `MailCheck`: the test mail, `MailStart`: what a start does, `MailRoutes`)
 switches/          what an administrator turns on and off while the application runs (`AppSwitch` and its wire shapes in

@@ -37,6 +37,8 @@ tags:
     description: What people say ties a database, schema or table to an entity of Toadie.
   - name: mail
     description: The outgoing mail that an administrator sets.
+  - name: sso
+    description: Single sign-on that an administrator sets.
   - name: switches
     description: What an administrator turns on and off while the application runs.
   - name: classifications
@@ -961,6 +963,71 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/sso/settings:
+    get:
+      tags: [sso]
+      operationId: getSsoSettings
+      summary: The single sign-on settings
+      description: |
+        Administrators only. The settings as entered, and in `inUse` those that people sign in with: the ones the last test
+        sign-in that passed ran with. No client secret is ever in an answer: `hasClientSecret` says that one is stored, and
+        `clientSecretUnreadable` and `inUse.unreadable` that a stored one can no longer be read (the server's encryption key was
+        lost or changed, or what it is stored with was changed outside the application). `passwordlessAccounts` counts who could
+        not sign in without single sign-on. The answer is never cached (`Cache-Control: no-store`).
+      responses:
+        '200':
+          description: The settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SsoSettingsState' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [sso]
+      operationId: updateSsoSettings
+      summary: Set the single sign-on settings
+      description: |
+        Administrators only. Replaces the settings as entered; `inUse` changes only when a test sign-in passes. `label`,
+        `allowedEmailDomains`, `autoProvision` and `enabled` need no test.
+
+        `revision` is the one the form was loaded with: `409` `urn:hypatia:sso-settings-changed` when the settings were saved, or
+        a test sign-in passed, meanwhile, `409` `urn:hypatia:database-busy` (`databases` empty) when they, or the account of
+        whoever saves, were being written for longer than about five seconds.
+
+        `enabled` true, where it was false, is `409` `urn:hypatia:sso-not-tested` without an `inUse` that can be used, and `409`
+        `urn:hypatia:sso-needs-password-administrator` while no active administrator has a password. A save that leaves it true or
+        sets it false is held to neither.
+
+        `clientSecret` is sealed to `issuer` and `clientId`. A change of either needs it in the same request (`400` naming
+        `clientSecret`); while they are the same, a blank or absent one keeps the stored one. Without an `issuer` or a `clientId`
+        no `clientSecret` is taken, and a stored one is forgotten. A value sent back as it is stored is not judged again.
+        Nothing is changed when a save is refused. A `400` names the member and never quotes its value.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SsoSettingsRequest' }
+      responses:
+        '200':
+          description: The settings as they are now
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SsoSettingsState' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: >-
+            `urn:hypatia:sso-settings-changed` (`revision` is not the stored one), `urn:hypatia:sso-not-tested`,
+            `urn:hypatia:sso-needs-password-administrator` or `urn:hypatia:database-busy` (the settings, or the account of whoever
+            saves, are being written).
+            Nothing was changed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/DatabaseBusyProblem' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/switches:
@@ -5024,6 +5091,115 @@ components:
       properties:
         ok: { type: boolean, description: The mail server took the mail. }
         problem: { $ref: '#/components/schemas/MailProblemOrNull' }
+    SsoInUse:
+      type: object
+      description: The settings that people sign in with, as the last test sign-in that passed ran with them.
+      required: [issuer, clientId, scopes, redirectUri, testedAt, testedByName, unreadable]
+      properties:
+        issuer: { type: string }
+        clientId: { type: string }
+        scopes: { type: string }
+        redirectUri: { type: string }
+        testedAt: { type: integer, format: int64, description: 'When the test passed, in epoch milliseconds.' }
+        testedByName: { type: string, description: Who ran it. }
+        unreadable:
+          type: boolean
+          description: The client secret of this copy cannot be read; single sign-on is not in effect.
+    SsoSettingsState:
+      type: object
+      description: The single sign-on settings. No client secret is part of it.
+      required: [enabled, inEffect, label, issuer, clientId, hasClientSecret, clientSecretUnreadable, scopes, allowedEmailDomains,
+                 autoProvision, redirectUri, postLogoutRedirectUri, httpAllowed, tested, inUse, passwordAdministrators,
+                 passwordlessAccounts, linkedAccounts, revision, updatedAt, updatedByName]
+      properties:
+        enabled: { type: boolean, description: Single sign-on is switched on. }
+        inEffect: { type: boolean, description: It is switched on and `inUse` can be used. }
+        label: { type: string, description: The name of the provider on the sign-in page. }
+        issuer: { type: string, nullable: true, description: 'The provider, as entered; null where none is stored.' }
+        clientId: { type: string, nullable: true }
+        hasClientSecret: { type: boolean, description: A client secret is stored with the settings as entered. }
+        clientSecretUnreadable: { type: boolean, description: The stored client secret cannot be read and is to be entered again. }
+        scopes: { type: string, description: Space-separated. }
+        allowedEmailDomains:
+          type: array
+          description: The e-mail domains that are admitted; empty for any.
+          items: { type: string }
+        autoProvision: { type: boolean, description: A person without an account gets one at the first sign-in. }
+        redirectUri:
+          type: string
+          nullable: true
+          description: >-
+            The redirect address to register at the provider, made from the public address of the mail settings as it is now;
+            null without one that may be used.
+        postLogoutRedirectUri:
+          type: string
+          nullable: true
+          description: The address to register for the return after a sign-out; null where `redirectUri` is.
+        httpAllowed: { type: boolean, description: Whether the addresses may be `http` (development mode only). }
+        tested:
+          type: boolean
+          description: What is entered, with `redirectUri` as it is now, is what `inUse` holds.
+        inUse:
+          nullable: true
+          description: Null until a test sign-in has passed.
+          allOf: [{ $ref: '#/components/schemas/SsoInUse' }]
+        passwordAdministrators: { type: integer, format: int32, minimum: 0, description: Active administrators with a password. }
+        passwordlessAccounts:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Active accounts of people without a password, who sign in by single sign-on only.
+        linkedAccounts: { type: integer, format: int32, minimum: 0, description: Active accounts linked to an identity of a provider. }
+        revision: { type: integer, format: int64, minimum: 0, description: Sent back with a save; 0 before the first. }
+        updatedAt: { type: integer, format: int64, nullable: true, description: 'When they were last saved, in epoch milliseconds.' }
+        updatedByName: { type: string, nullable: true, description: Who saved them last. }
+    SsoSettingsRequest:
+      type: object
+      additionalProperties: false
+      required: [label, issuer, clientId, scopes, allowedEmailDomains, autoProvision, enabled, revision]
+      properties:
+        label:
+          type: string
+          nullable: true
+          maxLength: 50
+          description: Without control characters; null or blank for the default, `Okta`.
+        issuer:
+          type: string
+          nullable: true
+          maxLength: 512
+          description: >-
+            The issuer of the provider, exactly as the provider writes it: `https` (`http` in development mode only), without
+            credentials, query or fragment; null or blank for none. A link-local, unspecified, multicast or cloud metadata address
+            is `400`.
+        clientId:
+          type: string
+          nullable: true
+          maxLength: 255
+          description: Without control characters; null or blank for none.
+        clientSecret:
+          type: string
+          nullable: true
+          writeOnly: true
+          maxLength: 1000
+          description: >-
+            Without control characters; spaces around it are dropped. Null or blank keeps the stored one, which is possible only
+            while `issuer` and `clientId` stay the same.
+        scopes:
+          type: string
+          nullable: true
+          maxLength: 500
+          description: Space-separated scope tokens including `openid`; null or blank for `openid email profile`.
+        allowedEmailDomains:
+          type: array
+          maxItems: 100
+          items: { type: string, maxLength: 253 }
+          description: >-
+            The e-mail domains to admit; empty for any. One domain to an entry, of the letters `a` to `z`, digits, `.` and `-`,
+            beginning and ending with a letter or a digit; an international name in its `xn--` form. Stored in lower case without a
+            leading `@`, blank entries and repeats left out.
+        autoProvision: { type: boolean }
+        enabled: { type: boolean }
+        revision: { type: integer, format: int64, minimum: 0, description: The `revision` the form was loaded with. }
     LinkRequest:
       type: object
       required: [kind, sourceId, targetId]

@@ -45,9 +45,10 @@ spec:
                 secretKeyRef:
                   name: hypatia-secrets
                   key: JWT_SECRET
-            # AES-256-GCM key that encrypts the stored connection passwords of catalogued
-            # databases and the key of Toadie. Not optional: production mode refuses a blank or published key (it never generates
-            # one). Losing it means re-entering every connection password and the key of Toadie.
+            # AES-256-GCM key that encrypts the stored connection passwords of catalogued databases, the key of Toadie, the password
+            # of the mail server and the client secrets of single sign-on. Not optional: production mode refuses a blank or
+            # published key (it never generates one). Losing it means re-entering every one of them, and testing single sign-on
+            # again.
             - name: DATA_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:

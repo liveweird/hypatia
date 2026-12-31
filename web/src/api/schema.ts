@@ -705,6 +705,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sso/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The single sign-on settings
+         * @description Administrators only. The settings as entered, and in `inUse` those that people sign in with: the ones the last test
+         *     sign-in that passed ran with. No client secret is ever in an answer: `hasClientSecret` says that one is stored, and
+         *     `clientSecretUnreadable` and `inUse.unreadable` that a stored one can no longer be read (the server's encryption key was
+         *     lost or changed, or what it is stored with was changed outside the application). `passwordlessAccounts` counts who could
+         *     not sign in without single sign-on. The answer is never cached (`Cache-Control: no-store`).
+         */
+        get: operations["getSsoSettings"];
+        /**
+         * Set the single sign-on settings
+         * @description Administrators only. Replaces the settings as entered; `inUse` changes only when a test sign-in passes. `label`,
+         *     `allowedEmailDomains`, `autoProvision` and `enabled` need no test.
+         *
+         *     `revision` is the one the form was loaded with: `409` `urn:hypatia:sso-settings-changed` when the settings were saved, or
+         *     a test sign-in passed, meanwhile, `409` `urn:hypatia:database-busy` (`databases` empty) when they, or the account of
+         *     whoever saves, were being written for longer than about five seconds.
+         *
+         *     `enabled` true, where it was false, is `409` `urn:hypatia:sso-not-tested` without an `inUse` that can be used, and `409`
+         *     `urn:hypatia:sso-needs-password-administrator` while no active administrator has a password. A save that leaves it true or
+         *     sets it false is held to neither.
+         *
+         *     `clientSecret` is sealed to `issuer` and `clientId`. A change of either needs it in the same request (`400` naming
+         *     `clientSecret`); while they are the same, a blank or absent one keeps the stored one. Without an `issuer` or a `clientId`
+         *     no `clientSecret` is taken, and a stored one is forgotten. A value sent back as it is stored is not judged again.
+         *     Nothing is changed when a save is refused. A `400` names the member and never quotes its value.
+         */
+        put: operations["updateSsoSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/switches": {
         parameters: {
             query?: never;
@@ -3768,6 +3810,102 @@ export interface components {
             ok: boolean;
             problem: components["schemas"]["MailProblemOrNull"];
         };
+        /** @description The settings that people sign in with, as the last test sign-in that passed ran with them. */
+        SsoInUse: {
+            issuer: string;
+            clientId: string;
+            scopes: string;
+            redirectUri: string;
+            /**
+             * Format: int64
+             * @description When the test passed, in epoch milliseconds.
+             */
+            testedAt: number;
+            /** @description Who ran it. */
+            testedByName: string;
+            /** @description The client secret of this copy cannot be read; single sign-on is not in effect. */
+            unreadable: boolean;
+        };
+        /** @description The single sign-on settings. No client secret is part of it. */
+        SsoSettingsState: {
+            /** @description Single sign-on is switched on. */
+            enabled: boolean;
+            /** @description It is switched on and `inUse` can be used. */
+            inEffect: boolean;
+            /** @description The name of the provider on the sign-in page. */
+            label: string;
+            /** @description The provider, as entered; null where none is stored. */
+            issuer: string | null;
+            clientId: string | null;
+            /** @description A client secret is stored with the settings as entered. */
+            hasClientSecret: boolean;
+            /** @description The stored client secret cannot be read and is to be entered again. */
+            clientSecretUnreadable: boolean;
+            /** @description Space-separated. */
+            scopes: string;
+            /** @description The e-mail domains that are admitted; empty for any. */
+            allowedEmailDomains: string[];
+            /** @description A person without an account gets one at the first sign-in. */
+            autoProvision: boolean;
+            /** @description The redirect address to register at the provider, made from the public address of the mail settings as it is now; null without one that may be used. */
+            redirectUri: string | null;
+            /** @description The address to register for the return after a sign-out; null where `redirectUri` is. */
+            postLogoutRedirectUri: string | null;
+            /** @description Whether the addresses may be `http` (development mode only). */
+            httpAllowed: boolean;
+            /** @description What is entered, with `redirectUri` as it is now, is what `inUse` holds. */
+            tested: boolean;
+            /** @description Null until a test sign-in has passed. */
+            inUse: components["schemas"]["SsoInUse"] | null;
+            /**
+             * Format: int32
+             * @description Active administrators with a password.
+             */
+            passwordAdministrators: number;
+            /**
+             * Format: int32
+             * @description Active accounts of people without a password, who sign in by single sign-on only.
+             */
+            passwordlessAccounts: number;
+            /**
+             * Format: int32
+             * @description Active accounts linked to an identity of a provider.
+             */
+            linkedAccounts: number;
+            /**
+             * Format: int64
+             * @description Sent back with a save; 0 before the first.
+             */
+            revision: number;
+            /**
+             * Format: int64
+             * @description When they were last saved, in epoch milliseconds.
+             */
+            updatedAt: number | null;
+            /** @description Who saved them last. */
+            updatedByName: string | null;
+        };
+        SsoSettingsRequest: {
+            /** @description Without control characters; null or blank for the default, `Okta`. */
+            label: string | null;
+            /** @description The issuer of the provider, exactly as the provider writes it: `https` (`http` in development mode only), without credentials, query or fragment; null or blank for none. A link-local, unspecified, multicast or cloud metadata address is `400`. */
+            issuer: string | null;
+            /** @description Without control characters; null or blank for none. */
+            clientId: string | null;
+            /** @description Without control characters; spaces around it are dropped. Null or blank keeps the stored one, which is possible only while `issuer` and `clientId` stay the same. */
+            clientSecret?: string | null;
+            /** @description Space-separated scope tokens including `openid`; null or blank for `openid email profile`. */
+            scopes: string | null;
+            /** @description The e-mail domains to admit; empty for any. One domain to an entry, of the letters `a` to `z`, digits, `.` and `-`, beginning and ending with a letter or a digit; an international name in its `xn--` form. Stored in lower case without a leading `@`, blank entries and repeats left out. */
+            allowedEmailDomains: string[];
+            autoProvision: boolean;
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description The `revision` the form was loaded with.
+             */
+            revision: number;
+        };
         LinkRequest: {
             kind: components["schemas"]["LinkKind"];
             /** Format: int32 */
@@ -6542,6 +6680,66 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getSsoSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoSettingsState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    updateSsoSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SsoSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The settings as they are now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoSettingsState"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description `urn:hypatia:sso-settings-changed` (`revision` is not the stored one), `urn:hypatia:sso-not-tested`, `urn:hypatia:sso-needs-password-administrator` or `urn:hypatia:database-busy` (the settings, or the account of whoever saves, are being written). Nothing was changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
+                };
+            };
             500: components["responses"]["InternalServerError"];
         };
     };

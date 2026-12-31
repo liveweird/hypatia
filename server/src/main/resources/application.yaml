@@ -46,6 +46,8 @@ ktor:
       # OIDC sign-in (`.claude/docs/security.md` "SSO login (OIDC)"): after configureAuthRoutes, which installs the RateLimit plugin and
       # registers the `sso` bucket these routes mount. All its routes are always registered; while SSO is off the flow routes refuse.
       - ch.nokillswit.auth.sso.SsoRoutesKt.configureSso
+      # The single sign-on settings that an administrator sets (auth/sso/SsoSettingsRoutes.kt).
+      - ch.nokillswit.auth.sso.SsoSettingsRoutesKt.configureSsoSettingsRoutes
       # The ADMIN telemetry reads (`.claude/docs/observability.md` "Telemetry"): after configureAuthRoutes, which installs the
       # RateLimit plugin and registers the per-user `telemetry` bucket the routes mount; the import and integration seams are read per request.
       - ch.nokillswit.telemetry.TelemetryRoutesKt.configureTelemetryRoutes
@@ -124,9 +126,10 @@ security:
     enabled: "$SECURITY_CSRF_ENABLED:false"
 
   # Application-level encryption at rest (infra/crypto/): an AES-256-GCM key (64 hex chars, `openssl rand -hex 32`) for the
-  # connection passwords of catalogued databases. Blank has no default in the repository: in development mode a key is generated on
-  # the first start and kept under `localKeys.dir` (below); in production mode a blank key refuses the start.
-  # LOSING THIS KEY MEANS RE-ENTERING EVERY CONNECTION PASSWORD.
+  # connection passwords of catalogued databases, the key of Toadie, the password of the mail server and the client secrets of single
+  # sign-on. Blank has no default in the repository: in development mode a key is generated on the first start and kept under
+  # `localKeys.dir` (below); in production mode a blank key refuses the start.
+  # LOSING THIS KEY MEANS RE-ENTERING EVERY ONE OF THEM, AND TESTING SINGLE SIGN-ON AGAIN.
   encryption:
     key: "$DATA_ENCRYPTION_KEY:"
     # Decrypt-only fallback for key rotation: set the OLD key here and the new one above, boot once (every stored password is

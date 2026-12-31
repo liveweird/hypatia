@@ -55,6 +55,25 @@ private const val IN_USE = "SELECT used_issuer, used_client_id, used_client_secr
     "tested_by FROM sso_settings"
 private const val NOTHING_IN_USE = "-|-|-|-|-|-|-"
 
+/** The single sign-on and mail rows of [ScheduledCopyDatabase] as its migrations left them. */
+internal fun emptySsoAndMailSettings() = ScheduledCopyDatabase.sql(
+    "UPDATE sso_settings SET enabled = FALSE, label = 'Okta', auto_provision = FALSE, allowed_email_domains = '', " +
+        "issuer = NULL, client_id = NULL, client_secret_enc = NULL, scopes = DEFAULT, used_issuer = NULL, " +
+        "used_client_id = NULL, used_client_secret_enc = NULL, used_scopes = NULL, used_redirect_uri = NULL, tested_at = NULL, " +
+        "tested_by = NULL, revision = 0, updated_at = NULL, updated_by = NULL",
+    "UPDATE mail_settings SET transport = NULL, public_url = NULL, revision = 0, updated_at = NULL, updated_by = NULL",
+)
+
+/** Each row of [ScheduledCopyDatabase] that [query] answers, as its columns with a bar between them. */
+internal fun ssoRows(query: String): List<String> = ScheduledCopyDatabase.connect().use { db ->
+    db.createStatement().use { statement ->
+        statement.executeQuery(query).use { result ->
+            val width = result.metaData.columnCount
+            generateSequence { if (result.next()) (1..width).joinToString("|") { result.getString(it) ?: "-" } else null }.toList()
+        }
+    }
+}
+
 /**
  * The single sign-on settings that an administrator sets (`auth/sso/SsoSettingsService.kt`): the settings as entered beside the copy
  * in use, what each client secret is tied to, what is refused and what is said of it. The settings are one row, so these run on a
@@ -68,36 +87,18 @@ class SsoSettingsServiceTest {
 
     @BeforeTest
     fun emptySettings() {
-        reset()
+        emptySsoAndMailSettings()
         ScheduledCopyDatabase.sql("UPDATE mail_settings SET public_url = '$PUBLIC_URL'")
     }
 
     /** The other tests of this database expect the rows and the accounts as they were. */
     @AfterTest
     fun leaveNothing() {
-        reset()
+        emptySsoAndMailSettings()
         ScheduledCopyDatabase.sql("UPDATE users SET marked_as_deleted = TRUE WHERE email LIKE 'sso-settings-%'")
     }
 
-    private fun reset() = ScheduledCopyDatabase.sql(
-        "UPDATE sso_settings SET enabled = FALSE, label = 'Okta', auto_provision = FALSE, allowed_email_domains = '', " +
-            "issuer = NULL, client_id = NULL, client_secret_enc = NULL, scopes = DEFAULT, used_issuer = NULL, " +
-            "used_client_id = NULL, used_client_secret_enc = NULL, used_scopes = NULL, used_redirect_uri = NULL, tested_at = NULL, " +
-            "tested_by = NULL, revision = 0, updated_at = NULL, updated_by = NULL",
-        "UPDATE mail_settings SET transport = NULL, public_url = NULL, revision = 0, updated_at = NULL, updated_by = NULL",
-    )
-
-    /** Each row as its columns with a bar between them. */
-    private fun rows(query: String): List<String> = ScheduledCopyDatabase.connect().use { db ->
-        db.createStatement().use { statement ->
-            statement.executeQuery(query).use { result ->
-                val width = result.metaData.columnCount
-                generateSequence { if (result.next()) (1..width).joinToString("|") { result.getString(it) ?: "-" } else null }.toList()
-            }
-        }
-    }
-
-    private fun value(query: String): String = rows(query).single()
+    private fun value(query: String): String = ssoRows(query).single()
 
     private fun form() = value(FORM)
 
@@ -575,7 +576,7 @@ class SsoSettingsServiceTest {
     fun `switching on needs an administrator with a password`() = runBlocking<Unit> {
         val admin = development.savedAndTested()
         account(UserRole.USER)
-        val hashes = rows("SELECT id, password_hash FROM users WHERE \"role\" = 'ADMIN' AND password_hash IS NOT NULL")
+        val hashes = ssoRows("SELECT id, password_hash FROM users WHERE \"role\" = 'ADMIN' AND password_hash IS NOT NULL")
             .map { it.substringBefore('|') to it.substringAfter('|') }
         try {
             ScheduledCopyDatabase.sql("UPDATE users SET password_hash = NULL WHERE \"role\" = 'ADMIN'")
