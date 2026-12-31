@@ -62,9 +62,10 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Operations
 
-- [new] **Single sign-on and the switches set in the app**, by an administrator, as mail is: first agent access over MCP and telemetry, then
-  single sign-on, where a wrong value can keep people from signing in (its redirect address can then start with the public address of the
-  mail settings). The database's own access, `DATA_ENCRYPTION_KEY`, `JWT_SECRET` and what the process needs to start stay outside the database.
+- [next] **The switches for agent access (MCP) and telemetry set in the app**, by an administrator, as mail is.
+- [new] **Single sign-on set in the app**, by an administrator, as mail is. A wrong value can keep people from signing in; its redirect
+  address can then start with the public address of the mail settings. The database's own access, `DATA_ENCRYPTION_KEY`, `JWT_SECRET` and
+  what the process needs to start stay outside the database.
 - [new] **The list of results to check with millions of them.** One classification that reaches 2 million results takes 8 to 12 s to a page and is
   answered `400`.
 - [new] **Pin the memory of four lineage reads at the cap** in the heap tests: the figures behind the limit come from a temporary test.
