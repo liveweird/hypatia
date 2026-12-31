@@ -14,6 +14,7 @@ import {
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconChecklist, IconKey, IconKeyOff, IconPencil, IconPlus } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
+import AgentAccessNotice from "../components/AgentAccessNotice";
 import DataTable from "../components/DataTable";
 import {
   createIntegrationClient,
@@ -186,6 +187,8 @@ export default function IntegrationClients() {
   return (
     <Stack gap="md">
       <PageHeader title={t("integration.title")} description={t("integration.hint")} />
+
+      <AgentAccessNotice />
 
       <Paper withBorder p="md" radius="md">
         <Stack gap="sm">

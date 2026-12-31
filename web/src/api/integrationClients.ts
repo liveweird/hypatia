@@ -24,6 +24,21 @@ export async function listIntegrationClients(page: number, pageSize: number): Pr
   return jsonRequest<IntegrationClientPage>(`/api/v1/integration-clients?${query}`);
 }
 
+const COUNTING_PAGE = 100;
+
+/**
+ * How many keys are active (not revoked). The list keeps the revoked ones and has no filter, so every page is read; a key that
+ * two pages list is counted once.
+ */
+export async function countActiveIntegrationClients(): Promise<number> {
+  const active = new Set<number>();
+  for (let page = 1; ; page += 1) {
+    const result = await listIntegrationClients(page, COUNTING_PAGE);
+    for (const client of result.items) if (!client.revoked) active.add(client.id);
+    if (result.items.length === 0 || page * COUNTING_PAGE >= result.total) return active.size;
+  }
+}
+
 /** One key by its id (ADMIN only: a person who is not one is refused, so ask only as an administrator). The key itself is never in it. */
 export async function getIntegrationClient(id: number): Promise<IntegrationClient> {
   return jsonRequest<IntegrationClient>(`/api/v1/integration-clients/${id}`);

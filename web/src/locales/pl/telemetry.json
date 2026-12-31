@@ -149,5 +149,10 @@
     "message": "Coś w panelu nie wyświetliło się poprawnie. Zamknij go i otwórz ponownie z menu konta.",
     "close": "Zamknij panel"
   },
-  "refreshFailed": "Nie udało się odświeżyć wartości, mogą być nieaktualne"
+  "refreshFailed": "Nie udało się odświeżyć wartości, mogą być nieaktualne",
+  "off": {
+    "title": "Telemetria jest wyłączona",
+    "message": "Gdy jest wyłączona, nic nie jest zbierane. Zebrane wcześniej wartości zostają.",
+    "link": "Włącz ją w Ustawieniach"
+  }
 }

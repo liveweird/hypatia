@@ -10,6 +10,8 @@ import { renderWithProviders } from "../test/render";
 
 // The card about reading Toadie asks for itself; it has its own tests (`ToadieConnectionCard.test.tsx`), and these count their requests.
 vi.mock("../components/ToadieConnectionCard", () => ({ default: () => null }));
+// So does the notice about agent access (`AgentAccessNotice.test.tsx`): here only that the page has it.
+vi.mock("../components/AgentAccessNotice", () => ({ default: () => "The notice about agent access" }));
 
 type FetchMock = ReturnType<typeof vi.fn>;
 
@@ -143,6 +145,7 @@ describe("IntegrationClients page", () => {
     renderWithProviders(<IntegrationClients />);
 
     expect(await screen.findByText("warehouse-sync")).toBeInTheDocument();
+    expect(screen.getByText("The notice about agent access")).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Integration clients" })).toBeInTheDocument();
     expect(screen.getByText("old-reporting")).toBeInTheDocument();
     expect(screen.getByText("Active")).toBeInTheDocument();

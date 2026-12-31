@@ -92,5 +92,10 @@
     "createFailed": "Client creation failed. Check your connection and try again.",
     "revokeFailedStatus": "API key revocation failed ({{status}})",
     "revokeFailed": "API key revocation failed. Check your connection and try again."
+  },
+  "agentAccessOff": {
+    "title": "Agent access is off",
+    "message": "You can prepare keys here, but they do not work until agent access is turned on.",
+    "link": "Turn it on in Settings"
   }
 }

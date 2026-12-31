@@ -5,6 +5,7 @@ import { AppShell } from "@mantine/core";
 import type { TelemetryCurrent } from "../api/telemetry";
 import { jsonResponse } from "../test/http";
 import { renderWithProviders, screen, within } from "../test/render";
+import { switches } from "../test/switchFixtures";
 import { currentFixture, historyFixture, MB, processFixture, SAMPLED_AT, seriesFixture } from "../test/telemetryFixtures";
 import { formatDateTime } from "../utils/relativeTime";
 import TelemetryPanel from "./TelemetryPanel";
@@ -16,8 +17,9 @@ vi.mock("@mantine/charts", () => ({
 }));
 
 
-function stubApi(current: TelemetryCurrent = currentFixture()) {
+function stubApi(current: TelemetryCurrent = currentFixture(), collecting = true) {
   const fetchMock = vi.fn((url: string) => {
+    if (url === "/api/v1/switches") return Promise.resolve(jsonResponse(200, switches({ TELEMETRY: collecting })));
     if (url.startsWith("/api/v1/telemetry/current")) return Promise.resolve(jsonResponse(200, current));
     const query = new URL(url, "http://x").searchParams;
     const group = query.get("group") as "memory";
@@ -364,5 +366,73 @@ describe("TelemetryPanel", () => {
     expect(screen.queryByRole("button", { name: "Memory" })).not.toBeInTheDocument();
     // Only `current` was asked for: no section's history is requested behind a failed load.
     expect(fetchMock.mock.calls.every(([url]) => String(url).startsWith("/api/v1/telemetry/current"))).toBe(true);
+  });
+
+  describe("while telemetry is switched off", () => {
+    const stale = () => currentFixture({ processes: [processFixture({ stale: true })] });
+    const asAdmin = () => localStorage.setItem("hypatia.auth.roles", JSON.stringify(["ADMIN"]));
+
+    test("says so above the figures, which stay, leads to Settings, and reports no process as stopped", async () => {
+      asAdmin();
+      const fetchMock = stubApi(stale(), false);
+      renderPanel();
+      const table = await screen.findByRole("table", { name: /^Memory of hypatia-1 / });
+      const notice = await screen.findByRole("alert");
+      expect(notice).toHaveTextContent("Telemetry is offNothing is collected while it is off. The figures collected earlier stay.");
+      expect(notice.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Turn it on in Settings" })).toHaveAttribute("href", "/settings");
+      expect(screen.queryByText("A process has stopped reporting")).not.toBeInTheDocument();
+      expect(calls(fetchMock, "/api/v1/switches")).toHaveLength(1);
+    });
+
+    test("reads the switch once, not with every refresh", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      asAdmin();
+      const fetchMock = stubApi(stale(), false);
+      renderPanel();
+      await screen.findByText("Telemetry is off");
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(calls(fetchMock, "/api/v1/telemetry/current").length).toBeGreaterThan(1);
+      expect(calls(fetchMock, "/api/v1/switches")).toHaveLength(1);
+    });
+
+    test("makes way for Settings where it covers the page", async () => {
+      asAdmin();
+      stubApi(currentFixture(), false);
+      const onClose = vi.fn();
+      const user = userEvent.setup();
+      // The test window is narrower than `lg`.
+      renderPanel(onClose);
+      await user.click(await screen.findByRole("link", { name: "Turn it on in Settings" }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    test("stays open beside Settings on a wide screen", async () => {
+      asAdmin();
+      stubApi(currentFixture(), false);
+      const onClose = vi.fn();
+      const user = userEvent.setup();
+      const real = window.matchMedia.bind(window);
+      const wide = vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+        const list = real(query);
+        return query.startsWith("(min-width:") ? Object.defineProperty(list, "matches", { value: true }) : list;
+      });
+      try {
+        renderPanel(onClose);
+        await user.click(await screen.findByRole("link", { name: "Turn it on in Settings" }));
+        expect(onClose).not.toHaveBeenCalled();
+      } finally {
+        wide.mockRestore();
+      }
+    });
+
+    test("says nothing of it while telemetry is on", async () => {
+      asAdmin();
+      const fetchMock = stubApi(stale());
+      renderPanel();
+      expect(await screen.findByText("A process has stopped reporting")).toBeInTheDocument();
+      expect(calls(fetchMock, "/api/v1/switches")).toHaveLength(1);
+      expect(screen.queryByText("Telemetry is off")).not.toBeInTheDocument();
+    });
   });
 });

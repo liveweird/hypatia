@@ -2,10 +2,25 @@ import { useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import type { ParseKeys } from "i18next";
 import { useQuery } from "@tanstack/react-query";
-import { Accordion, ActionIcon, Alert, AppShell, Group, ScrollArea, SegmentedControl, Stack, Text, Title } from "@mantine/core";
+import {
+  Accordion,
+  ActionIcon,
+  Alert,
+  Anchor,
+  AppShell,
+  Group,
+  ScrollArea,
+  SegmentedControl,
+  Stack,
+  Text,
+  Title,
+  useMantineTheme,
+} from "@mantine/core";
 import { IconX } from "@tabler/icons-react";
+import { Link as RouterLink } from "react-router-dom";
 import { getTelemetryCurrent, type TelemetryCurrent, type TelemetryRange } from "../api/telemetry";
 import { isOneOf, useStoredState } from "../hooks/useStoredState";
+import { useSwitchedOff } from "../hooks/useSwitch";
 import { formatDateTime } from "../utils/relativeTime";
 import LoadingBlock from "./LoadingBlock";
 import TelemetryCatalogSection from "./TelemetryCatalogSection";
@@ -52,7 +67,8 @@ const isSectionList = (value: unknown): value is SectionId[] =>
  * The telemetry panel (ADMIN only, the shell's right-hand aside): the latest sample of Hypatia's own process in five accordion
  * sections - memory, catalog, pressure, requests, JVM - each with its 24 h / 7 d / 90 d trend. The range and the expanded
  * sections are remembered on this device. The component is mounted only while the panel is open, so the one-minute refresh of
- * `current` stops with it, and a section's history is only requested while it is expanded.
+ * `current` stops with it, and a section's history is only requested while it is expanded. While telemetry is switched off the
+ * panel says so above the figures, which stay; the switch is read once on opening and is not polled.
  */
 export default function TelemetryPanel({ onClose }: { onClose: () => void }) {
   const { t, i18n } = useTranslation();
@@ -69,6 +85,7 @@ export default function TelemetryPanel({ onClose }: { onClose: () => void }) {
   // only while it is expanded (`active`).
   const [opened, setOpened] = useState<ReadonlySet<SectionId>>(() => new Set(expanded));
   const data = current.data;
+  const off = useSwitchedOff("TELEMETRY");
   const sampled = data?.processes.reduce<number | null>((newest, p) => (p.sampledAt == null ? newest : Math.max(newest ?? 0, p.sampledAt)), null);
   return (
     <>
@@ -101,10 +118,12 @@ export default function TelemetryPanel({ onClose }: { onClose: () => void }) {
       </AppShell.Section>
       <AppShell.Section grow component={ScrollArea} type="hover" scrollbarSize={6}>
         <Stack p="md" gap="sm">
+          {off && <OffNotice onClose={onClose} />}
           {current.isError && data === undefined && <TelemetryLoadError error={current.error} />}
           {current.isError && data !== undefined && <TelemetryLoadError error={current.error} title={t("telemetry.refreshFailed")} />}
           {data === undefined && !current.isError && <LoadingBlock />}
-          {data?.processes
+          {/* With telemetry off no process sends samples, and that is no process that stopped. */}
+          {!off && data?.processes
             .filter((process) => process.stale)
             .map((process) => (
               <Alert key={process.id} color="orange" variant="light" title={t("telemetry.stale.title")}>
@@ -136,5 +155,28 @@ export default function TelemetryPanel({ onClose }: { onClose: () => void }) {
         </Stack>
       </AppShell.Section>
     </>
+  );
+}
+
+/** That nothing is collected now, with the way to the switch. */
+function OffNotice({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
+  const { breakpoints } = useMantineTheme();
+  return (
+    <Alert color="orange" variant="light" title={t("telemetry.off.title")}>
+      <Text size="sm">{t("telemetry.off.message")}</Text>
+      <Anchor
+        component={RouterLink}
+        to="/settings"
+        size="sm"
+        fw={600}
+        onClick={() => {
+          // Below `lg` the panel covers the page (App.tsx): it makes way for the page that the link opens.
+          if (!window.matchMedia(`(min-width: ${breakpoints.lg})`).matches) onClose();
+        }}
+      >
+        {t("telemetry.off.link")}
+      </Anchor>
+    </Alert>
   );
 }

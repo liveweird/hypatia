@@ -96,5 +96,10 @@
     "createFailed": "Nie udało się utworzyć klienta. Sprawdź połączenie i spróbuj ponownie.",
     "revokeFailedStatus": "Nie udało się unieważnić klucza API ({{status}})",
     "revokeFailed": "Nie udało się unieważnić klucza API. Sprawdź połączenie i spróbuj ponownie."
+  },
+  "agentAccessOff": {
+    "title": "Dostęp agentów jest wyłączony",
+    "message": "Możesz tu przygotować klucze, ale zaczną działać dopiero po włączeniu dostępu agentów.",
+    "link": "Włącz go w Ustawieniach"
   }
 }

@@ -123,5 +123,41 @@
       "saveAnyway": "Save anyway",
       "back": "Go back"
     }
+  },
+  "switches": {
+    "on": "On",
+    "off": "Off",
+    "loadFailed": "This setting could not be loaded",
+    "busy": "Somebody else is changing this switch, so nothing changed. Try again shortly.",
+    "changedBy": "Last changed by {{name}},",
+    "changed": "Last changed",
+    "agentAccess": {
+      "title": "Agent access (MCP)",
+      "description": "AI agents and other systems work with the catalog over MCP, each with its own API key. While this is off, none of them can connect; keys are kept and work again once it is on.",
+      "switch": "Allow agent access",
+      "turnedOn": "Agent access turned on",
+      "turnedOff": "Agent access turned off",
+      "address": "Address for agents:",
+      "copy": "Copy address",
+      "copied": "Address copied",
+      "clients": "Manage API keys in Integration clients",
+      "confirm": {
+        "title": "Turn off agent access?",
+        "stops_zero": "No API key is active, so nothing stops working.",
+        "stops_one": "{{count}} active API key stops working.",
+        "stops_other": "{{count}} active API keys stop working.",
+        "stopsAll": "Every active API key stops working.",
+        "kept": "Keys are kept and work again when agent access is turned on.",
+        "action": "Turn off",
+        "failed": "Agent access was not turned off"
+      }
+    },
+    "telemetry": {
+      "title": "Telemetry",
+      "description": "Hypatia collects figures about itself (memory, load, requests and the size of the catalog) for the telemetry panel. While this is off, nothing is collected, and the figures collected so far stay.",
+      "switch": "Collect telemetry",
+      "turnedOn": "Telemetry turned on",
+      "turnedOff": "Telemetry turned off"
+    }
   }
 }

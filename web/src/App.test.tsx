@@ -9,6 +9,7 @@ import { APP_VERSION } from "./changelog/version";
 import { asset, page } from "./test/assetFixtures";
 import { classification, overview } from "./test/databaseFixtures";
 import { jsonResponse, mockFetch } from "./test/http";
+import { switches } from "./test/switchFixtures";
 import { currentFixture, historyFixture } from "./test/telemetryFixtures";
 
 // The telemetry panel's lazy chart chunk draws with recharts, which has no layout under happy-dom.
@@ -270,6 +271,7 @@ describe("App shell", () => {
         const fetchMock = mockFetch([
           { match: "/api/v1/telemetry/current", respond: { status: 200, body: current } },
           { match: "/api/v1/telemetry/history", respond: { status: 200, body: historyFixture("memory", "24h", []) } },
+          { match: "/api/v1/switches", respond: { status: 200, body: switches() } },
         ]);
         vi.stubGlobal("fetch", fetchMock);
         return fetchMock;

@@ -149,5 +149,10 @@
     "message": "Something in the panel failed to draw. Close it, then open it again from the account menu.",
     "close": "Close panel"
   },
-  "refreshFailed": "The figures could not be refreshed and may be out of date"
+  "refreshFailed": "The figures could not be refreshed and may be out of date",
+  "off": {
+    "title": "Telemetry is off",
+    "message": "Nothing is collected while it is off. The figures collected earlier stay.",
+    "link": "Turn it on in Settings"
+  }
 }

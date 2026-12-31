@@ -7,6 +7,7 @@ import IntegrationClients from "../pages/IntegrationClients";
 import { page, toadieConnection, toadieSettings } from "../test/assetFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { act, renderWithProviders, screen, waitFor, within } from "../test/render";
+import { switches } from "../test/switchFixtures";
 import ToadieConnectionCard from "./ToadieConnectionCard";
 
 afterEach(async () => {
@@ -503,6 +504,7 @@ describe("The connection to Toadie", () => {
       "fetch",
       mockFetch([
         { match: "/api/v1/integration-clients", respond: () => jsonResponse(200, page([])) },
+        { match: "/api/v1/switches", respond: () => jsonResponse(200, switches()) },
         { match: "/api/v1/toadie", respond: () => jsonResponse(200, toadieSettings(null)) },
         { match: "/api/v1/toadie/connection", respond: () => jsonResponse(200, toadieConnection(NEVER)) },
       ]),

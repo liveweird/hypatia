@@ -131,5 +131,43 @@
       "saveAnyway": "Zapisz mimo to",
       "back": "Wróć"
     }
+  },
+  "switches": {
+    "on": "Włączone",
+    "off": "Wyłączone",
+    "loadFailed": "Nie udało się wczytać tego ustawienia",
+    "busy": "Ktoś inny właśnie zmienia ten przełącznik, więc nic się nie zmieniło. Spróbuj ponownie za chwilę.",
+    "changedBy": "Ostatnia zmiana: {{name}},",
+    "changed": "Ostatnia zmiana:",
+    "agentAccess": {
+      "title": "Dostęp agentów (MCP)",
+      "description": "Agenci AI i inne systemy pracują z katalogiem przez MCP, każdy z własnym kluczem API. Gdy dostęp jest wyłączony, żaden się nie połączy; klucze zostają i zaczną działać po włączeniu.",
+      "switch": "Zezwalaj na dostęp agentów",
+      "turnedOn": "Włączono dostęp agentów",
+      "turnedOff": "Wyłączono dostęp agentów",
+      "address": "Adres dla agentów:",
+      "copy": "Kopiuj adres",
+      "copied": "Skopiowano adres",
+      "clients": "Zarządzaj kluczami API na stronie Klienci integracyjni",
+      "confirm": {
+        "title": "Wyłączyć dostęp agentów?",
+        "stops_zero": "Żaden klucz API nie jest aktywny, więc nic nie przestanie działać.",
+        "stops_one": "{{count}} aktywny klucz API przestanie działać.",
+        "stops_few": "{{count}} aktywne klucze API przestaną działać.",
+        "stops_many": "{{count}} aktywnych kluczy API przestanie działać.",
+        "stops_other": "{{count}} aktywnego klucza API przestanie działać.",
+        "stopsAll": "Wszystkie aktywne klucze API przestaną działać.",
+        "kept": "Klucze zostają i zaczną znowu działać po włączeniu dostępu agentów.",
+        "action": "Wyłącz",
+        "failed": "Nie wyłączono dostępu agentów"
+      }
+    },
+    "telemetry": {
+      "title": "Telemetria",
+      "description": "Hypatia zbiera pomiary własnego działania (pamięć, obciążenie, żądania i rozmiar katalogu) dla panelu telemetrii. Gdy telemetria jest wyłączona, nic nie jest zbierane, a zebrane dotąd wartości zostają.",
+      "switch": "Zbieraj telemetrię",
+      "turnedOn": "Włączono telemetrię",
+      "turnedOff": "Wyłączono telemetrię"
+    }
   }
 }
