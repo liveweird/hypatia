@@ -75,6 +75,13 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Remove deleted databases for good** after a time. Their rows stay, and a catalog that lost many large ones gets slower.
 - [new] **A mail server with a certificate of a private authority**, trusted for mail alone, as a database connection can. Today the authority has
   to be put into the trust store of the JVM, for everything.
+- [new] **Mail settings changed in the database, not in the app.** The password is sealed to its server, but the sender and the public address
+  are not: whoever can write to the database can change where the links in mail lead, without an audit event. Seal them too, or keep the
+  limit that `.claude/docs/security.md` "Outbound email" states.
+- [new] **Signing up for the mail about suggestions while the mail settings cannot be read** answers `500`; sign-in and password reset answer
+  `503` (`users/UserRoutes.kt`).
+- [new] **Server tests that fail only because the computer is busy.** Five hit their time limit (one minute, in one case 20 s) in a full local
+  build beside other projects' containers (2026-12-30, 55 minutes), and passed on GitHub and alone. A longer limit for local runs would do.
 - [new] **Restoring a backup as ready commands**, and whether the repository ships a scheduled backup for Kubernetes.
 - [new] **Known weaknesses in npm packages stop a build**, as for Gradle. It can turn a build red for reasons outside this repository.
 - [new] **Who sees that an import is scheduled, and by whom.** Everybody who is signed in does today.
