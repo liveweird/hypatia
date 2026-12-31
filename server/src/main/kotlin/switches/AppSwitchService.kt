@@ -33,6 +33,12 @@ class AppSwitchService(private val database: R2dbcDatabase) : AppSwitchGate {
 
     override suspend fun isOn(switch: AppSwitch): Boolean = transaction { stored(switch) ?: false }
 
+    override suspend fun current(switch: AppSwitch): AppSwitchNow = transaction {
+        SqlText("SELECT enabled, updated_at FROM app_switches WHERE name = ").bind(switch.name)
+            .rows { AppSwitchNow(it.bool("enabled"), it.longOrNull("updated_at")) }.singleOrNull()
+            ?: AppSwitchNow(on = false, changedAt = null)
+    }
+
     /** Every switch, in the order of [AppSwitch]. */
     suspend fun states(): List<AppSwitchState> = transaction {
         val stored = SqlText(

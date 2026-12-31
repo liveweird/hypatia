@@ -111,7 +111,8 @@ internal fun ApplicationTestBuilder.storedSwitches() = application { attributes.
  * `startApplication()` themselves. Later duplicate keys win in [MapApplicationConfig], so
  * [overrides] may replace the defaults listed first. Its mail goes to the log with [TEST_PUBLIC_URL] through a fixed gate, so that
  * no test depends on the row of the mail settings in the shared database ([mailOff], [mailThrough], [mailGate], [storedMail]).
- * The switches are a fixed answer for the same reason ([fixedSwitches]; [agentAccessOff], [switchGate], [storedSwitches]).
+ * The switches are a fixed answer for the same reason ([fixedSwitches]; [agentAccessOff], [switchGate], [storedSwitches]). It has
+ * telemetry off, so that the sampler of no test application writes into the shared database (.claude/docs/testing.md "Telemetry").
  */
 fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) {
     environment {
@@ -129,9 +130,6 @@ fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) 
                 "imports.scheduleTickSeconds" to "0",
                 // Likewise for the mail about waiting suggestions: its tests build the schedule directly or opt in.
                 "suggestions.mailTickSeconds" to "0",
-                // The suite starts no telemetry sampler: no test application may sample into the one shared container
-                // (.claude/docs/testing.md "Telemetry"); telemetry tests build the sampler directly or opt in with "true".
-                "telemetry.enabled" to "false",
                 *overrides,
             )
         )

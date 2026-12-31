@@ -4,6 +4,8 @@ import ch.nokillswit.infra.db.ConnectionPoolKey
 import ch.nokillswit.infra.db.DatabaseKey
 import ch.nokillswit.integration.IntegrationPressureKey
 import ch.nokillswit.plugins.MetricRegistryKey
+import ch.nokillswit.switches.AppSwitch
+import ch.nokillswit.switches.appSwitchGate
 import ch.nokillswit.sync.SyncServiceKey
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStarted
@@ -40,15 +42,15 @@ class TelemetryOverrides(
 val TelemetryOverridesKey = AttributeKey<TelemetryOverrides>("TelemetryOverrides")
 
 /**
- * The telemetry sampler's module (`.claude/docs/observability.md` "Telemetry"). `telemetry.*` is validated on every boot, enabled
- * or not; the sampler itself starts on [ApplicationStarted] (so a test's `application {}` overrides are visible and every module,
- * the pressure seams - `SyncServiceKey`, `IntegrationPressureKey` - has published its keys) and is cancelled on
- * [ApplicationStopping], before the connection pool is disposed (`ApplicationStopped`, `infra/db/Database.kt`).
+ * The telemetry sampler's module (`.claude/docs/observability.md` "Telemetry"). `telemetry.*` is validated on every boot; the
+ * sampler always starts, and asks the switch `TELEMETRY` at every tick. It starts on [ApplicationStarted] (so a test's
+ * `application {}` overrides are visible and every module, the pressure seams - `SyncServiceKey`, `IntegrationPressureKey` -
+ * has published its keys) and is cancelled on [ApplicationStopping], before the connection pool is disposed
+ * (`ApplicationStopped`, `infra/db/Database.kt`).
  * Registered right after `configureBootstrap` (`application.yaml`): it reads `DatabaseKey` and `ConnectionPoolKey`.
  */
 fun Application.configureTelemetry() {
     val config = readTelemetryConfig(environment.config)
-    if (!config.enabled) return
 
     monitor.subscribe(ApplicationStarted) { app ->
         val overrides = app.attributes.getOrNull(TelemetryOverridesKey) ?: TelemetryOverrides()
@@ -69,10 +71,10 @@ fun Application.configureTelemetry() {
                 ProcessCollector("pressure", commit = pressure::commit) { pressure.collect() },
             ),
             heavyCollectors = heavyCollectors(config),
-            firstTickDelayMillis = overrides.firstTickDelayMillis,
+            collecting = { app.appSwitchGate().isOn(AppSwitch.TELEMETRY) },
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        sampler.start(scope)
+        sampler.start(scope, overrides.firstTickDelayMillis)
         app.attributes.put(TelemetrySamplerKey, sampler)
         app.monitor.subscribe(ApplicationStopping) {
             val rootJob = scope.coroutineContext[Job]

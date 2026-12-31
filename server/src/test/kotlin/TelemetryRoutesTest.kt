@@ -12,6 +12,9 @@ import ch.nokillswit.telemetry.TelemetryOverrides
 import ch.nokillswit.telemetry.TelemetryOverridesKey
 import ch.nokillswit.telemetry.TelemetryReads
 import ch.nokillswit.telemetry.TelemetrySeries
+import ch.nokillswit.switches.AppSwitch
+import ch.nokillswit.switches.AppSwitchGate
+import ch.nokillswit.switches.AppSwitchNow
 import ch.nokillswit.sync.SyncServiceKey
 import ch.nokillswit.telemetry.hourFloor
 import ch.nokillswit.users.UserRole
@@ -36,8 +39,8 @@ private const val PINNED_BASE_MILLIS = 1_678_881_600_000L
 
 /**
  * The telemetry read API (`telemetry/TelemetryRoutes.kt`, `GET /api/v1/telemetry/current` and `/history`): ADMIN only, 403 before
- * 400, and the shapes the panel reads - over rows seeded straight into the telemetry tables, never over a running sampler (the
- * suite boots none, `telemetry.enabled` is false).
+ * 400, and the shapes the panel reads - over rows seeded straight into the telemetry tables, never over a running sampler (its
+ * first tick is put off past the test). The switch `TELEMETRY` is on unless a test says otherwise, and was never changed.
  *
  * The clock is pinned (`TelemetryOverridesKey`) to a FIXED instant in the past (`PINNED_BASE_MILLIS`), hour-aligned plus 20
  * minutes, so the windows are fixed.
@@ -57,10 +60,29 @@ class TelemetryRoutesTest {
     /** The newest completed raw bucket at the pinned `now`. */
     private val latest = now - 5 * TELE_MINUTE
 
-    private suspend fun ApplicationTestBuilder.boot(vararg overrides: Pair<String, String>, clock: Long = now) {
+    /** What the running application is told: each may change under it. */
+    private var telemetry = AppSwitchNow(on = true, changedAt = null)
+    private var agentAccess = true
+    private var clockNow = now
+
+    private val switches = object : AppSwitchGate {
+        override suspend fun isOn(switch: AppSwitch) = current(switch).on
+
+        override suspend fun current(switch: AppSwitch) = when (switch) {
+            AppSwitch.TELEMETRY -> telemetry
+            AppSwitch.AGENT_ACCESS -> AppSwitchNow(agentAccess, changedAt = null)
+        }
+    }
+
+    private suspend fun ApplicationTestBuilder.boot(vararg overrides: Pair<String, String>) {
         configureApp(*overrides)
-        val clockNow = clock
-        application { attributes.put(TelemetryOverridesKey, TelemetryOverrides(clock = { clockNow })) }
+        switchGate(switches)
+        application {
+            attributes.put(
+                TelemetryOverridesKey,
+                TelemetryOverrides(clock = { clockNow }, firstTickDelayMillis = Long.MAX_VALUE / 4),
+            )
+        }
         startApplication()
     }
 
@@ -126,7 +148,7 @@ class TelemetryRoutesTest {
 
     @Test
     fun `current reports the live bounds as limits, the integration ones null while agent access is off`() = testApplication {
-        agentAccessOff()
+        agentAccess = false
         boot()
         val limits = seededClient("telemetry-limits", UserRole.ADMIN).current().limits
 
@@ -376,6 +398,7 @@ class TelemetryRoutesTest {
             reads,
             { TelemetryLimits(1, 1, 1, false, null, 1) },
             TELE_RAW_SECONDS,
+            { telemetry },
         )
 
         val current = report.build(now)
@@ -428,6 +451,125 @@ class TelemetryRoutesTest {
         assertTrue(processes.getValue(futureTick).stale, "nor is a tick four intervals ahead")
     }
 
+    // ---- current and the switch ----------------------------------------------------------------------------------------
+
+    /** A process that reported until [lastSeen], with one sample in the bucket before it. */
+    private suspend fun reporting(lastSeen: Long): Int {
+        val id = store.seedProcess(lastSeen = lastSeen, startedAt = lastSeen - TELE_HOUR)
+        store.put(rawRow(id, lastSeen - TELE_RAW_SECONDS * 1000L, TelemetryMetrics.HEAP_USED, 1.0))
+        return id
+    }
+
+    private suspend fun HttpClient.listed(): Map<Int, Boolean> = current().processes.associate { it.id to it.stale }
+
+    @Test
+    fun `current says whether telemetry is on`() = testApplication {
+        boot()
+        val admin = seededClient("telemetry-switch-said", UserRole.ADMIN)
+        assertTrue(admin.current().telemetryEnabled)
+        telemetry = AppSwitchNow(on = false, changedAt = now)
+        assertFalse(admin.current().telemetryEnabled)
+    }
+
+    @Test
+    fun `while telemetry is off the processes stand as they did when it was turned off`() = testApplication {
+        boot()
+        val turnedOff = now - 5 * TELE_HOUR
+        val first = reporting(turnedOff - 10_000)
+        val second = reporting(turnedOff - TELE_MINUTE)
+        val stopped = reporting(turnedOff - 30 * TELE_MINUTE) // had stopped before: stale, and unseen for over an hour by now
+        val admin = seededClient("telemetry-paused", UserRole.ADMIN)
+
+        telemetry = AppSwitchNow(on = false, changedAt = turnedOff)
+        val current = admin.current()
+        assertEquals(mapOf(first to false, second to false), current.processes.associate { it.id to it.stale }, "$stopped")
+        assertEquals(1L, current.processes.first().memory.heapUsedBytes, "the figures stay")
+
+        // The same rows with telemetry on and never changed: nobody has reported for hours, and only the newest is kept.
+        telemetry = AppSwitchNow(on = true, changedAt = null)
+        assertEquals(mapOf(first to true), admin.listed())
+    }
+
+    @Test
+    fun `a process that stopped just before the pause stays stale through it`() = testApplication {
+        boot()
+        val turnedOff = now - 10 * TELE_MINUTE
+        val live = reporting(turnedOff - 10_000)
+        val stopped = reporting(turnedOff - 20 * TELE_MINUTE)
+        telemetry = AppSwitchNow(on = false, changedAt = turnedOff)
+
+        assertEquals(mapOf(live to false, stopped to true), seededClient("telemetry-paused-stale", UserRole.ADMIN).listed())
+    }
+
+    @Test
+    fun `paused or not, a process leaves the list a day after it was last seen`() = testApplication {
+        boot()
+        val turnedOff = now - 30 * TELE_HOUR
+        reporting(turnedOff - 10_000)
+        telemetry = AppSwitchNow(on = false, changedAt = turnedOff)
+
+        assertEquals(emptyMap(), seededClient("telemetry-paused-day", UserRole.ADMIN).listed())
+    }
+
+    @Test
+    fun `turned on again, a process has three intervals from the change before it counts as stale`() = testApplication {
+        boot()
+        val limit = 3 * TELE_RAW_SECONDS * 1000L
+        val turnedOn = now
+        val back = reporting(now - TELE_HOUR / 2 - 10_000)
+        val gone = reporting(now - TELE_HOUR / 2)
+        // Ticking, its sampler never managed a sample: its age too is counted from the change.
+        val silent = store.seedProcess(lastSeen = now - TELE_HOUR / 2, startedAt = now - 3 * TELE_HOUR)
+        val admin = seededClient("telemetry-resumed", UserRole.ADMIN)
+        telemetry = AppSwitchNow(on = true, changedAt = turnedOn)
+
+        assertEquals(mapOf(back to false, gone to false, silent to false), admin.listed(), "nobody was late before the change")
+
+        // One has reported since; the others are given until three intervals after the change, and not a millisecond more.
+        store.touchProcess(back, turnedOn + limit, null)
+        store.put(rawRow(back, turnedOn + limit - 10_000, TelemetryMetrics.HEAP_USED, 2.0))
+        clockNow = turnedOn + limit
+        assertEquals(mapOf(back to false, gone to false, silent to false), admin.listed())
+        clockNow = turnedOn + limit + 1
+        assertEquals(mapOf(back to false, gone to true, silent to true), admin.listed(), "seen within the hour: listed, flagged")
+
+        clockNow = turnedOn + TELE_HOUR
+        store.touchProcess(back, clockNow - 10_000, null)
+        store.put(rawRow(back, clockNow - TELE_RAW_SECONDS * 1000L, TelemetryMetrics.HEAP_USED, 3.0))
+        assertEquals(mapOf(back to false), admin.listed(), "and then they go")
+    }
+
+    @Test
+    fun `after a long pause every process that reported when it began has its three intervals, not only the first one back`() =
+        testApplication {
+            boot()
+            val paused = now - 5 * TELE_HOUR
+            val first = reporting(paused)
+            val second = reporting(paused - 10_000)
+            reporting(paused - 2 * TELE_HOUR) // replaced long before the pause
+            val admin = seededClient("telemetry-long-pause", UserRole.ADMIN)
+            telemetry = AppSwitchNow(on = true, changedAt = now)
+            assertEquals(mapOf(first to false, second to false), admin.listed())
+
+            clockNow = now + 60_000
+            store.touchProcess(first, clockNow, null)
+            store.put(rawRow(first, clockNow, TelemetryMetrics.HEAP_USED, 2.0))
+            assertEquals(mapOf(first to false, second to false), admin.listed(), "the other one has not had its turn yet")
+
+            clockNow = now + 3 * TELE_RAW_SECONDS * 1000L + 1
+            store.touchProcess(first, clockNow, null)
+            store.put(rawRow(first, clockNow, TelemetryMetrics.HEAP_USED, 3.0))
+            assertEquals(mapOf(first to false), admin.listed(), "it never came")
+        }
+
+    @Test
+    fun `a change written by an instance whose clock runs ahead makes nobody stale`() = testApplication {
+        boot()
+        val process = reporting(now - 10_000)
+        telemetry = AppSwitchNow(on = true, changedAt = now + 4 * TELE_RAW_SECONDS * 1000L)
+        assertEquals(mapOf(process to false), seededClient("telemetry-ahead", UserRole.ADMIN).listed())
+    }
+
     @Test
     fun `at most as many processes are listed as the spec declares, the most recently seen kept`() = testApplication {
         boot()
@@ -476,7 +618,7 @@ class TelemetryRoutesTest {
 
     @Test
     fun `current shows no integration figure while agent access is off, whatever the newest tick holds`() = testApplication {
-        agentAccessOff()
+        agentAccess = false
         boot()
         val id = store.seedProcess(lastSeen = now - 10_000, startedAt = now - TELE_HOUR)
         val m = TelemetryMetrics
@@ -768,7 +910,8 @@ class TelemetryRoutesTest {
         val bucket = 216_000L // 72 s * ceil(86400 / (400 * 72)) = 3 samples per bucket
         // A clock 100 s into a bucket: the range starts 100 s into one too, so a full day touches 401 buckets (the first partial).
         val clock = Math.floorDiv(now, bucket) * bucket + 100_000
-        boot("telemetry.sampleIntervalSeconds" to "72", clock = clock)
+        clockNow = clock
+        boot("telemetry.sampleIntervalSeconds" to "72")
         val from = clock - TELE_DAY
         val alignedFrom = from - Math.floorMod(from, bucket)
         assertTrue(alignedFrom < from)

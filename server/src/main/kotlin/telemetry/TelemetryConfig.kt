@@ -10,10 +10,10 @@ internal const val MAX_STORAGE_INTERVAL_SECONDS = 86_400
 
 /**
  * The `telemetry.*` block (`application.yaml`, `.claude/docs/observability.md` "Telemetry"). Read and validated on EVERY boot in
- * every mode - a malformed value refuses startup naming its key even when `enabled` is false, the `postgres.pool.*` idiom.
+ * every mode - a malformed value refuses startup naming its key, the `postgres.pool.*` idiom. Whether anything is collected is not
+ * here: that is the switch `TELEMETRY`, which an administrator sets in the app.
  */
 data class TelemetryConfig(
-    val enabled: Boolean,
     /**
      * The sample cadence (60..1800, a divisor of 3600): the stored raw `resolution`, and the request timers' window
      * (capped at 5 minutes, `plugins/Monitoring.kt`).
@@ -31,17 +31,9 @@ data class TelemetryConfig(
     val heavyBudgetMillis: Long get() = sampleIntervalMillis * 2 / 5
 }
 
-fun readTelemetryConfig(config: ApplicationConfig): TelemetryConfig {
-    val enabledKey = "telemetry.enabled"
-    val rawEnabled = config.property(enabledKey).getString()
-    // true/false in any letter case (an operator's TELEMETRY_ENABLED=False); anything else refuses boot.
-    val enabled = rawEnabled.lowercase().toBooleanStrictOrNull()
-    require(enabled != null) { "$enabledKey must be true or false (was \"$rawEnabled\")" }
-    return TelemetryConfig(
-        enabled = enabled,
-        sampleIntervalSeconds = telemetrySampleIntervalSeconds(config),
-        storageIntervalSeconds = boundedIntProperty(
-            config, "telemetry.storageIntervalSeconds", min = MIN_STORAGE_INTERVAL_SECONDS, max = MAX_STORAGE_INTERVAL_SECONDS,
-        ),
-    )
-}
+fun readTelemetryConfig(config: ApplicationConfig): TelemetryConfig = TelemetryConfig(
+    sampleIntervalSeconds = telemetrySampleIntervalSeconds(config),
+    storageIntervalSeconds = boundedIntProperty(
+        config, "telemetry.storageIntervalSeconds", min = MIN_STORAGE_INTERVAL_SECONDS, max = MAX_STORAGE_INTERVAL_SECONDS,
+    ),
+)

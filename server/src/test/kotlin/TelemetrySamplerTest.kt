@@ -39,7 +39,7 @@ import kotlin.test.assertTrue
 class TelemetrySamplerTest {
     private val store = telemetryStore()
     private val interval = 300_000L
-    private val config = TelemetryConfig(enabled = true, sampleIntervalSeconds = 300, storageIntervalSeconds = 3600)
+    private val config = TelemetryConfig(sampleIntervalSeconds = 300, storageIntervalSeconds = 3600)
 
     // Hour-aligned, plus an offset so the tick time is NOT on a bucket boundary.
     private val base = hourFloor(1_800_000_000_000L)

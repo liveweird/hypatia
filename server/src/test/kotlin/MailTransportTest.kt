@@ -10,16 +10,13 @@ import ch.nokillswit.mail.MailSettingsRequest
 import ch.nokillswit.mail.MailSettingsService
 import ch.nokillswit.mail.MailTransport
 import ch.nokillswit.mail.mailSettingsGate
-import ch.nokillswit.mail.removedMailVariablesWarning
 import io.ktor.server.application.Application
 import io.ktor.server.testing.testApplication
 import jakarta.mail.MessagingException
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -170,20 +167,5 @@ class MailTransportTest {
         assertFailsWith<MessagingException> {
             unreachableMailer().send("nobody@hypatia.test", "Will not arrive", "Body")
         }
-    }
-
-    @Test
-    fun `variables that mail was once set with are named at a start, never their values`() {
-        assertNull(removedMailVariablesWarning(mapOf("POSTGRES_USER" to "hypatia", "SUGGESTION_MAIL_TICK_SECONDS" to "0")))
-        val old = listOf(
-            "MAIL_TRANSPORT", "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "SMTP_STARTTLS", "MAIL_FROM", "MAIL_APP_URL",
-        )
-        val warning = assertNotNull(removedMailVariablesWarning(old.associateWith { "secret-value-of-$it" }))
-        old.forEach { assertContains(warning, it) }
-        assertFalse("secret-value" in warning, warning)
-        // One that is set to nothing is still set.
-        val blank = assertNotNull(removedMailVariablesWarning(mapOf("SMTP_USER" to "")))
-        assertContains(blank, "SMTP_USER")
-        assertFalse("SMTP_HOST" in blank, blank)
     }
 }

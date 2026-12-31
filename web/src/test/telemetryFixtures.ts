@@ -57,6 +57,7 @@ export function currentFixture(overrides: Partial<TelemetryCurrent> = {}): Telem
   return {
     generatedAt: GENERATED_AT,
     sampleIntervalSeconds: 300,
+    telemetryEnabled: true,
     limits: {
       importPermits: 2,
       connectorWorkers: 2,

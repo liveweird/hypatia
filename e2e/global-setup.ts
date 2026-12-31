@@ -16,6 +16,7 @@ import {
   startPgTlsSource,
   startRedisSource,
 } from "./stack";
+import { turnOnAgentAccess } from "./tests/agentAccessSetup";
 import { connectMail } from "./tests/mailSetup";
 import { connectToadie, TOADIE_LEFT_ALONE } from "./tests/toadieStub";
 
@@ -123,24 +124,30 @@ export default async function globalSetup(): Promise<void> {
   } catch (error) {
     throw new Error(`[e2e] Cannot start the PostgreSQL with TLS of Compose project "${PROJECT}": ${(error as Error).message}`);
   }
-  // Mail and the connection to Toadie are set in the app, so they are set here, once for all workers: the mail to Mailpit, the
-  // address links into Toadie start at, and the reading of the stand-in where the stack has it. Also a run of one file or with
-  // `--no-deps` passes here. They are settings of the whole stack, so only one that is the suite's to set gets them: started just
+  // Agent access, mail and the connection to Toadie are set in the app, so they are set here, once for all workers: agents allowed,
+  // the mail to Mailpit, the address links into Toadie start at, and the reading of the stand-in where the stack has it. Also a run of
+  // one file or with `--no-deps` passes here. They are settings of the whole stack, so only one that is the suite's to set gets them: started just
   // now, or named by whoever runs the suite: by its address, or by its project where that is what answers there. What merely answers
   // at the default address may be somebody's own installation.
   const named = process.env.E2E_BASE_URL || (process.env.E2E_COMPOSE_PROJECT && projectAnswersAt(BASE_URL));
   if (!startedHere && !named) {
     process.env[TOADIE_LEFT_ALONE] = "1";
     console.log(
-      `[e2e] Nothing is saved about mail or Toadie at ${BASE_URL}: the suite did not start this stack and neither E2E_BASE_URL nor ` +
-        "an E2E_COMPOSE_PROJECT that publishes this port names it. The journeys that need the connection to Toadie skip, and those that read mail need the " +
-        "stack's mail settings to send to Mailpit; set one of the two for a stack of the suite's own.",
+      `[e2e] Nothing is saved about agent access, mail or Toadie at ${BASE_URL}: the suite did not start this stack and neither ` +
+        "E2E_BASE_URL nor an E2E_COMPOSE_PROJECT that publishes this port names it. The journeys that need the connection to Toadie " +
+        "skip, those of agents need agent access on, and those that read mail need the stack's mail settings to send to Mailpit; set " +
+        "one of the two for a stack of the suite's own.",
     );
     return;
   }
   try {
     // A stack that was found running may answer before it is ready.
     await waitForReady(BASE_URL, 60_000);
+    await turnOnAgentAccess();
+  } catch (error) {
+    throw new Error(`[e2e] Cannot turn agent access on at ${BASE_URL}: ${(error as Error).message}`);
+  }
+  try {
     await connectMail();
   } catch (error) {
     throw new Error(`[e2e] Cannot set the mail settings at ${BASE_URL}: ${(error as Error).message}`);

@@ -20,7 +20,6 @@ import { IconX } from "@tabler/icons-react";
 import { Link as RouterLink } from "react-router-dom";
 import { getTelemetryCurrent, type TelemetryCurrent, type TelemetryRange } from "../api/telemetry";
 import { isOneOf, useStoredState } from "../hooks/useStoredState";
-import { useSwitchedOff } from "../hooks/useSwitch";
 import { formatDateTime } from "../utils/relativeTime";
 import LoadingBlock from "./LoadingBlock";
 import TelemetryCatalogSection from "./TelemetryCatalogSection";
@@ -68,7 +67,8 @@ const isSectionList = (value: unknown): value is SectionId[] =>
  * sections - memory, catalog, pressure, requests, JVM - each with its 24 h / 7 d / 90 d trend. The range and the expanded
  * sections are remembered on this device. The component is mounted only while the panel is open, so the one-minute refresh of
  * `current` stops with it, and a section's history is only requested while it is expanded. While telemetry is switched off the
- * panel says so above the figures, which stay; the switch is read once on opening and is not polled.
+ * panel says so above the figures, which stay; `current` itself says whether it is, so the notice and the figures are of one
+ * answer.
  */
 export default function TelemetryPanel({ onClose }: { onClose: () => void }) {
   const { t, i18n } = useTranslation();
@@ -85,7 +85,6 @@ export default function TelemetryPanel({ onClose }: { onClose: () => void }) {
   // only while it is expanded (`active`).
   const [opened, setOpened] = useState<ReadonlySet<SectionId>>(() => new Set(expanded));
   const data = current.data;
-  const off = useSwitchedOff("TELEMETRY");
   const sampled = data?.processes.reduce<number | null>((newest, p) => (p.sampledAt == null ? newest : Math.max(newest ?? 0, p.sampledAt)), null);
   return (
     <>
@@ -118,12 +117,11 @@ export default function TelemetryPanel({ onClose }: { onClose: () => void }) {
       </AppShell.Section>
       <AppShell.Section grow component={ScrollArea} type="hover" scrollbarSize={6}>
         <Stack p="md" gap="sm">
-          {off && <OffNotice onClose={onClose} />}
+          {data?.telemetryEnabled === false && <OffNotice onClose={onClose} />}
           {current.isError && data === undefined && <TelemetryLoadError error={current.error} />}
           {current.isError && data !== undefined && <TelemetryLoadError error={current.error} title={t("telemetry.refreshFailed")} />}
           {data === undefined && !current.isError && <LoadingBlock />}
-          {/* With telemetry off no process sends samples, and that is no process that stopped. */}
-          {!off && data?.processes
+          {data?.processes
             .filter((process) => process.stale)
             .map((process) => (
               <Alert key={process.id} color="orange" variant="light" title={t("telemetry.stale.title")}>

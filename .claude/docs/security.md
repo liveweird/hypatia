@@ -98,7 +98,7 @@ Hypatia stores the STRUCTURE of other databases (names, types, keys, comments) a
 
 **Swagger/OpenAPI gate** (`plugins/Http.kt`). `/openapi` is served in development mode, or when `http.exposeOpenApi` (`$HTTP_EXPOSE_OPENAPI`) is `true`; blank follows the mode, `false` hides it everywhere. A bearer token cannot protect a page load, hence a gate.
 
-**Outbound email** (`mail/`, `infra/mail/`). How mail leaves is one row, `mail_settings`, that an administrator sets in the app (`/api/v1/mail/settings` and `/settings-test`, `requireAdmin`, guard before body). No environment variable sets it; a start names, in one WARN and without values, the variables of before 0.34.0 that are still set.
+**Outbound email** (`mail/`, `infra/mail/`). How mail leaves is one row, `mail_settings`, that an administrator sets in the app (`/api/v1/mail/settings` and `/settings-test`, `requireAdmin`, guard before body). No environment variable sets it; a start names, in one WARN and without values, the variables that are still set and no longer read, those of mail among them (`infra/RemovedVariables.kt`).
 - **Applies when:** touching `mail/`, `infra/mail/`, anything that sends a message, or `mailEnabled` of `GET /api/v1/login/options`.
 - **Requirement:**
   - **Asked at every use** (`mail().now()`, `mail/MailSettingsGate.kt`): nothing is kept, the transaction is over before anything is sent, a save counts on every instance at its next use and a message on its way finishes with what it began with. No answer (off, unusable) makes the email features unavailable (`503`, `respondMailUnavailable`); the mail about waiting suggestions asks before each claim.

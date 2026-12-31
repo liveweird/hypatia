@@ -74,6 +74,10 @@ internal class FailureLog(private val log: org.slf4j.Logger) {
  * under `interval / 2` and the heavy one under `2/5 interval`, and nothing it does touches readiness or request handling.
  * [clock] and the probes are the test seams
  * (`TelemetryOverridesKey`), the collector lists are constructor parameters.
+ *
+ * [collecting] is the switch, asked at the start of every tick. While it says no, the tick collects and writes nothing, and the first
+ * tick after it stores only what describes its own moment ([TelemetryMetrics.coversInterval]) and takes every baseline anew, so
+ * nothing of the pause is counted. A tick that cannot read it does nothing either, and keeps the baselines, like a failed write.
  */
 class TelemetrySampler internal constructor(
     private val store: TelemetryStore,
@@ -86,7 +90,7 @@ class TelemetrySampler internal constructor(
     extraProcessCollectors: List<ProcessCollector> = emptyList(),
     private val clusterCollectors: List<ClusterCollector> = emptyList(),
     private val heavyCollectors: List<HeavyCollector> = emptyList(),
-    private val firstTickDelayMillis: Long = FIRST_TICK_DELAY_MILLIS,
+    private val collecting: suspend () -> Boolean = { true },
 ) {
     private val log = LoggerFactory.getLogger(TelemetrySampler::class.java)
     private val failures = FailureLog(log)
@@ -115,6 +119,13 @@ class TelemetrySampler internal constructor(
             ProcessCollector("pool") { poolReadings() },
         ) + extraProcessCollectors
 
+    /**
+     * The process collectors (by name) whose baseline reaches back into a pause: each stays here until a read of its own has
+     * succeeded, so one that throws on the first tick after the pause does not report the pause on the next one. Touched by the
+     * sampling coroutine only.
+     */
+    private val rebaseline = ConcurrentHashMap.newKeySet<String>()
+
     private val retention = ClusterCollector("retention") { now ->
         if (rollupHourly(now, rollupSettleMillis(config.sampleIntervalMillis))) pruneTelemetry(now)
         emptyList()
@@ -130,7 +141,7 @@ class TelemetrySampler internal constructor(
         private set
 
     /** The loop: the first tick [firstTickDelayMillis] after start, then one per aligned interval. Cancelling [scope] stops it. */
-    fun start(scope: CoroutineScope) {
+    fun start(scope: CoroutineScope, firstTickDelayMillis: Long = FIRST_TICK_DELAY_MILLIS) {
         loop = scope.launch {
             delay(firstTickDelayMillis)
             while (isActive) {
@@ -145,7 +156,7 @@ class TelemetrySampler internal constructor(
      * One tick: the light phase (this process's samples and the cluster section) under its `interval / 2` budget, then the heavy
      * phase of whatever the cluster section claimed under [heavyBudgetMillis] of its own - so a slow count sweep can neither roll
      * back the cheap collectors nor delay the next tick past the cadence. A failure is one WARN per episode (`FailureLog`), never an
-     * escape.
+     * escape. With the switch off it does nothing; the switch is read once, so turning it off lets a running tick finish.
      */
     internal suspend fun tick() {
         var claims: List<HeavyClaim> = emptyList()
@@ -158,6 +169,11 @@ class TelemetrySampler internal constructor(
 
     /** The light phase; the heavy collectors it claimed (committed with its readings) are returned for [runHeavy]. */
     private suspend fun collectLight(): List<HeavyClaim> {
+        val on = guarded("switch") { collecting() } ?: return emptyList()
+        if (!on) {
+            processCollectors.forEach { rebaseline += it.name }
+            return emptyList()
+        }
         val now = clock()
         val bucket = now - Math.floorMod(now, config.sampleIntervalMillis)
         // A bucket at or before the newest one already stored (the wall clock stepped back, or a second tick in the same bucket)
@@ -167,7 +183,7 @@ class TelemetrySampler internal constructor(
             ensureProcess(now)
             return emptyList()
         }
-        val collected = processCollectors.mapNotNull { c -> guarded(c.name) { c.collect() }?.let { c to it } }
+        val collected = processCollectors.mapNotNull { c -> guarded(c.name) { c.collect() }?.let { c to sinceResumed(c, it) } }
         val id = ensureProcess(now) ?: return emptyList()
         val rows = collected.flatMap { it.second }.mapNotNull { it.toRow(bucket, id) }
         val stored = rows.isEmpty() || guarded("store") { store.transaction { insertSampleRows(rows) } } != null
@@ -177,6 +193,17 @@ class TelemetrySampler internal constructor(
             collected.forEach { (c, _) -> guarded("${c.name}-commit") { c.commit() } }
         }
         return guarded("cluster") { runClusterSection(id, now, bucket) }.orEmpty()
+    }
+
+    /**
+     * What may be stored of [readings]: after a pause, a collector's first read since it covers the pause, so the figures over an
+     * interval are dropped and its baseline is taken here, whether or not the rest is then stored.
+     */
+    private suspend fun sinceResumed(collector: ProcessCollector, readings: List<Reading>): List<Reading> {
+        if (collector.name !in rebaseline) return readings
+        guarded("${collector.name}-commit") { collector.commit() }
+        rebaseline -= collector.name
+        return readings.filterNot { TelemetryMetrics.coversInterval(it.metric) }
     }
 
     /**

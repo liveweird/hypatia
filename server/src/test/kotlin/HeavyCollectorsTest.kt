@@ -32,7 +32,7 @@ private const val MILLIS_PER_5_MINUTES = 300_000L
 class HeavyCollectorsTest {
     private val store = telemetryStore()
     private val identity = testIdentity()
-    private val config = TelemetryConfig(enabled = true, sampleIntervalSeconds = 300, storageIntervalSeconds = 3600)
+    private val config = TelemetryConfig(sampleIntervalSeconds = 300, storageIntervalSeconds = 3600)
     private val samplerLog = TelemetrySampler::class.java.name
 
     @Before

@@ -59,7 +59,7 @@ The Gradle wrapper is `./gradlew`. JDK 21 comes through foojay; the local JDK an
 
 ## Running the full stack
 
-`docker compose up --build` serves everything at `http://localhost:8092` (sign in as `admin@hypatia.local` / `changeme`). No mail is preset: the app writes it to its log until an administrator fills in the mail settings (Mailpit: host `mailpit`, port 1025, no encryption, address `http://localhost:8092`; `README.md` "Run it"). For development:
+`docker compose up --build` serves everything at `http://localhost:8092` (sign in as `admin@hypatia.local` / `changeme`). No mail is preset: the app writes it to its log until an administrator fills in the mail settings (Mailpit: host `mailpit`, port 1025, no encryption, address `http://localhost:8092`; `README.md` "Run it"). Agent access is off too until turned on under Settings. For development:
 `docker compose up postgres mailpit`, `./gradlew :server:run` and `cd web && npm run dev` (Vite on 5183, proxying `/api`).
 
 | | Host port |
@@ -76,7 +76,7 @@ Settings are environment variables read in `server/src/main/resources/applicatio
 deployment must set: `POSTGRES_PASSWORD`, `JWT_SECRET`, `DATA_ENCRYPTION_KEY` (encrypts the passwords of catalogued databases, the key of Toadie and the password of the mail server; rotate it with
 `DATA_ENCRYPTION_KEY_PREVIOUS`), `ADMIN_INITIAL_PASSWORD`. Mail is not among them: an administrator sets it in the app (`.claude/docs/security.md` "Outbound email"). Production mode refuses to start on a blank or demo value of any of
 them. No key is committed: in development mode (compose, `:server:run`) a blank `DATA_ENCRYPTION_KEY` and `JWT_SECRET` are generated on the first
-start and kept in a volume or `.local/keys` (`.claude/docs/security.md` "Local keys"). `INTEGRATION_ENABLED=true` turns the MCP endpoint on. `SUGGESTION_MAIL_TICK_SECONDS` (default 300) is how often Hypatia looks whom to mail about waiting suggestions; `0` leaves that to another instance (`.claude/docs/catalog-model.md` "Suggestions"). `TELEMETRY_ENABLED` (default `true`), `TELEMETRY_SAMPLE_INTERVAL_SECONDS` and `TELEMETRY_STORAGE_INTERVAL_SECONDS` steer the administrator's telemetry panel (`.claude/docs/observability.md` "Telemetry").
+start and kept in a volume or `.local/keys` (`.claude/docs/security.md` "Local keys"). Agent access (the MCP endpoint) and telemetry are not set here: an administrator switches them in the app, under Settings (agent access starts off, telemetry on). `SUGGESTION_MAIL_TICK_SECONDS` (default 300) is how often Hypatia looks whom to mail about waiting suggestions; `0` leaves that to another instance (`.claude/docs/catalog-model.md` "Suggestions"). `TELEMETRY_SAMPLE_INTERVAL_SECONDS` and `TELEMETRY_STORAGE_INTERVAL_SECONDS` set how often the figures of the administrator's telemetry panel are taken (`.claude/docs/observability.md` "Telemetry").
 
 ## Architecture
 

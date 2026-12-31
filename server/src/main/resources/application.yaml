@@ -275,17 +275,13 @@ monitoring:
 
 telemetry:
   # The in-app telemetry sampler (telemetry/, `.claude/docs/observability.md` "Telemetry"): the process writes its own
-  # memory/JVM/pool/pressure/requests/catalog-size figures to telemetry_samples. All values are validated on every boot, enabled or not.
-  enabled: "$TELEMETRY_ENABLED:true"
+  # memory/JVM/pool/pressure/requests/catalog-size figures to telemetry_samples. Whether it collects is not set here: an
+  # administrator switches telemetry on the Settings page. The values below are validated on every boot.
   # How often the process samples itself (whole seconds, 60..1800 and a divisor of 3600, so an hour's samples tile it); stored as
   # the raw rows' `resolution`. Also the window of the request timers, capped at 300.
   sampleIntervalSeconds: "$TELEMETRY_SAMPLE_INTERVAL_SECONDS:300"
   # How often the catalog's sizes and row counts are measured (900..86400).
   storageIntervalSeconds: "$TELEMETRY_STORAGE_INTERVAL_SECONDS:3600"
-
-# The MCP endpoint (POST /integration/mcp); admin key management remains available when disabled.
-integration:
-  enabled: "$INTEGRATION_ENABLED:false"
 
 # OIDC single sign-on (auth/sso/, `.claude/docs/security.md` "SSO login (OIDC)"): authorization code + PKCE S256, confidential client.
 # OFF by default — the flow routes are not registered and GET /api/v1/login/options answers {"sso":null}. When enabled the app REFUSES to

@@ -10,12 +10,11 @@ import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
  * `telemetry.*` (`application.yaml`, `telemetry/TelemetryConfig.kt`, `plugins/Monitoring.kt`): shipped defaults, the inclusive
- * range edges, and a boot refused for any value outside them - validated even when the sampler is off.
+ * range edges, and a boot refused for any value outside them - validated even when telemetry is switched off.
  */
 class TelemetryConfigTest {
     private fun parsed(vararg overrides: Pair<String, String>) =
@@ -24,7 +23,6 @@ class TelemetryConfigTest {
     @Test
     fun `the shipped defaults`() {
         val config = parsed()
-        assertTrue(config.enabled)
         assertEquals(300, config.sampleIntervalSeconds)
         assertEquals(3600, config.storageIntervalSeconds)
         assertEquals(120_000L, config.heavyBudgetMillis, "two fifths of the 300 s interval")
@@ -39,9 +37,6 @@ class TelemetryConfigTest {
         }
         assertEquals(900, parsed("telemetry.storageIntervalSeconds" to "900").storageIntervalSeconds)
         assertEquals(86_400, parsed("telemetry.storageIntervalSeconds" to "86400").storageIntervalSeconds)
-        assertFalse(parsed("telemetry.enabled" to "false").enabled)
-        for (spelling in listOf("TRUE", "True", "tRuE")) assertTrue(parsed("telemetry.enabled" to spelling).enabled, spelling)
-        for (spelling in listOf("FALSE", "False")) assertFalse(parsed("telemetry.enabled" to spelling).enabled, spelling)
     }
 
     @Test
@@ -64,21 +59,21 @@ class TelemetryConfigTest {
                 assertTrue(key in failure.message.orEmpty(), failure.message)
             }
         }
-        for (value in listOf("yes", "1", "", "TRUE ")) {
-            val failure = assertFailsWith<IllegalArgumentException>("enabled=$value") { parsed("telemetry.enabled" to value) }
-            assertTrue("telemetry.enabled" in failure.message.orEmpty())
-        }
     }
 
     @Test
-    fun `a bad value refuses the boot, also with the sampler off`() {
+    fun `whether to collect is not configured - a leftover telemetry_enabled is not read`() {
+        assertEquals(parsed(), parsed("telemetry.enabled" to "maybe"))
+    }
+
+    @Test
+    fun `a bad value refuses the boot, also with telemetry off`() {
         listOf(
             "telemetry.sampleIntervalSeconds" to "30",
             "telemetry.storageIntervalSeconds" to "10",
-            "telemetry.enabled" to "maybe",
         ).forEach { (key, value) ->
             testApplication {
-                configureApp("telemetry.enabled" to "false", key to value)
+                configureApp(key to value)
                 assertStartupFails(key) { startApplication() }
             }
         }

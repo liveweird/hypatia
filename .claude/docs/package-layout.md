@@ -64,6 +64,8 @@ telemetry/         the process's own vital signs (observability.md "Telemetry"):
                    TelemetryCurrent, TelemetryHistory, TelemetryWire). The TOP layer: it reaches everything below through
                    attribute keys and nothing outside it imports it (TelemetryLayeringTest)
 infra/Failures.kt  catchingFailures: the cancellation-safe catch
+infra/RemovedVariables.kt
+                   the one warning of a start about variables that are still set and no longer read
 infra/db/          Flyway bootstrap, the R2DBC pool and composition root (Database.kt publishes every service into
                    Application.attributes), statement-timeout cache, response deadline, seed-admin bootstrap, Sql.kt /
                    SqlText.kt (query builders and folding helpers), InListQuantization, MultiRowInsert, JsonParams,

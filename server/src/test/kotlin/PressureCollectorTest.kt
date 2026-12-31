@@ -107,8 +107,8 @@ class PressureCollectorTest {
         lateinit var app: Application
         var metrics = emptySet<String>()
         testApplication {
-            configureApp("telemetry.enabled" to "true")
-            if (!agentAccess) agentAccessOff()
+            configureApp()
+            switchGate(fixedSwitches(agentAccess = agentAccess, telemetry = true))
             application {
                 app = this
                 attributes.put(TelemetryOverridesKey, TelemetryOverrides(identity = identity, firstTickDelayMillis = Long.MAX_VALUE / 4))

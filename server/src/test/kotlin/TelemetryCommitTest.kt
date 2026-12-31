@@ -35,7 +35,7 @@ class TelemetryCommitTest {
     private val store = telemetryStore()
     private val identity = testIdentity()
     private val interval = 300_000L
-    private val config = TelemetryConfig(enabled = true, sampleIntervalSeconds = 300, storageIntervalSeconds = 3600)
+    private val config = TelemetryConfig(sampleIntervalSeconds = 300, storageIntervalSeconds = 3600)
     private var now = 1_800_000_000_000L + 123_456
 
     /** A metric whose name Postgres refuses (a NUL byte), so a tick that carries it fails its whole insert. */

@@ -13,6 +13,8 @@ data class TelemetryCurrent(
     val generatedAt: Long,
     /** The cadence of the raw samples (`telemetry.sampleIntervalSeconds`) - also the `requests` window. */
     val sampleIntervalSeconds: Int,
+    /** The switch `TELEMETRY` at the time of the answer: false, and nothing is collected. */
+    val telemetryEnabled: Boolean,
     /** The bounds the pressure figures are "n of N" against, read from the live seams and the configuration. */
     val limits: TelemetryLimits,
     val processes: List<TelemetryProcess>,
@@ -47,7 +49,7 @@ data class TelemetryProcess(
     val lastSeenAt: Long,
     /** The bucket of the sample the figures below come from; null when none is retained. */
     val sampledAt: Long?,
-    /** No sample for more than three sample intervals: the process is gone or wedged. */
+    /** No sample for more than three sample intervals, a pause of telemetry aside: the process is gone or wedged. */
     val stale: Boolean,
     val version: String?,
     val commit: String?,

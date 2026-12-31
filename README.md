@@ -124,7 +124,8 @@ Send its structure as a document, in the UI or over the API (`POST /api/v1/datab
 
 ### Connect an agent
 
-Set `INTEGRATION_ENABLED=true` (the compose stack does), create a key under **Integration clients**, and:
+Agent access is off until an administrator turns it on under **Settings → Agent access (MCP)**, on the compose stack too. Turn it
+on, create a key under **Integration clients**, and:
 
 ```sh
 claude mcp add --transport http hypatia http://localhost:8092/integration/mcp --header "Authorization: Bearer <key>"
@@ -150,7 +151,8 @@ foreign keys only: comments and lineage (`derivedFrom`) are left out and counted
 Every setting is an environment variable with its default and reason in
 [application.yaml](server/src/main/resources/application.yaml). A production deployment (`KTOR_DEVELOPMENT=false`) must set `POSTGRES_PASSWORD`,
 `JWT_SECRET`, `DATA_ENCRYPTION_KEY` and `ADMIN_INITIAL_PASSWORD`, and refuses to start on a blank or demo value. Mail is set in the
-app ("Mail" above). Keep
+app ("Mail" above), and so is
+whether agent access and telemetry are on (**Settings**). Keep
 `DATA_ENCRYPTION_KEY` with your backups: it encrypts the passwords of the catalogued databases, each sealed with the settings of its
 connection, the key of Toadie, sealed with its server address, and the password of the mail server (on a local stack see "Keys" below). On a PostgreSQL of your own set a `temp_file_limit`, so that a heavy query cannot fill
 its disk ([persistence.md](.claude/docs/persistence.md) "Temporary files"). Kubernetes manifests are in `k8s/`, single
@@ -251,6 +253,20 @@ else echo "no old key found in the history: nothing started" >&2; fi; unset old
 
 (For a `./gradlew :server:run` that used the default key, the old key is in the history of `application.yaml` in git, before this change.)
 Everybody is signed out once, because the signing secret is new.
+
+### Upgrading to 0.35.0
+
+- **Agent access and telemetry are switched in the app.** `INTEGRATION_ENABLED` and `TELEMETRY_ENABLED` are no longer read, and
+  nothing is copied from them. A start names those that are still set.
+- **Agent access is off after the upgrade, so agents stop** until an administrator turns it on once, under **Settings → Agent access
+  (MCP)**. Their keys are kept.
+- **Telemetry is on after the upgrade**, also where `TELEMETRY_ENABLED` was `false`: turn it off again under **Settings → Telemetry**.
+- **Delete the old values** from your `.env` or compose override, and on Kubernetes from the ConfigMap, where they are there (a key
+  that is not there makes the command fail and change nothing):
+
+  ```sh
+  kubectl -n hypatia patch configmap hypatia-config --type json -p '[{"op":"remove","path":"/data/INTEGRATION_ENABLED"}]'
+  ```
 
 ### Upgrading to 0.34.0
 

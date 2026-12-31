@@ -4,6 +4,7 @@ import ch.nokillswit.auth.hashPassword
 import ch.nokillswit.auth.passwordValidationError
 import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.infra.crypto.LocalKeysKey
+import ch.nokillswit.infra.removedVariablesWarning
 import ch.nokillswit.mail.settleMailSettings
 import ch.nokillswit.sync.SyncServiceKey
 import ch.nokillswit.toadie.settleToadieConnection
@@ -37,6 +38,7 @@ private fun validateBootstrapPassword(password: String) {
  */
 suspend fun Application.configureBootstrap() {
     val userService = attributes[UserServiceKey]
+    removedVariablesWarning(System.getenv())?.let { log.warn(it) }
     settleCatalog()
     settleToadieConnection()
     settleMailSettings()

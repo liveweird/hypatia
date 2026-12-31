@@ -296,7 +296,8 @@ class LatencyCollectorTest {
         var labels = emptySet<String>()
         var metrics = emptySet<String>()
         testApplication {
-            configureApp("telemetry.enabled" to "true")
+            configureApp()
+            switchGate(fixedSwitches(telemetry = true))
             application {
                 app = this
                 syntheticRoutes()

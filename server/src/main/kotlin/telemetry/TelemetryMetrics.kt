@@ -109,6 +109,12 @@ object TelemetryMetrics {
      */
     val STORAGE_TICK = gauge("telemetry.storage_ms", MetricUnit.MILLISECONDS, MetricGroup.TELEMETRY)
 
+    /**
+     * Whether a figure of [metric] describes the time since the previous read rather than the moment of the read: every delta and
+     * percentile, and the two gauges that are taken over the interval. The sampler drops these from its first tick after a pause.
+     */
+    fun coversInterval(metric: MetricDef): Boolean = metric.kind != MetricKind.GAUGE || metric == CPU_RATIO || metric == OLD_GEN_PEAK
+
     val all: List<MetricDef> by lazy {
         listOf(
             HEAP_USED, HEAP_COMMITTED, OLD_GEN_PEAK, NON_HEAP_USED, DIRECT_BUFFERS, RSS, CGROUP_CURRENT, CGROUP_ANON,

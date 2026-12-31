@@ -1,6 +1,7 @@
 package ch.nokillswit.telemetry
 
 import ch.nokillswit.plugins.timerWindowSeconds
+import ch.nokillswit.switches.AppSwitchNow
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -30,25 +31,55 @@ private val PROCESS_METRICS: List<MetricDef> = TelemetryMetrics.all.filter {
 /**
  * `GET /api/v1/telemetry/current`: the processes with their latest sample, the capacities the pressure figures are measured
  * against, the newest catalog measurement and the busiest routes of the latest interval. Everything comes from the telemetry
- * tables (`TelemetryReads`) except [limits], which reads the live seams and the configuration.
+ * tables (`TelemetryReads`) except [limits], which reads the live seams and the configuration, and [switch], the switch
+ * `TELEMETRY` with the time of its last change.
  */
 internal class TelemetryCurrentReport(
     private val reads: TelemetryReads,
     private val limits: suspend () -> TelemetryLimits,
     private val intervalSeconds: Int,
+    private val switch: suspend () -> AppSwitchNow,
 ) {
+    /**
+     * The instants a process's age is counted by. While telemetry is off nobody is asked to report, so the processes are judged
+     * as of the moment it was turned off ([asOf]); once it is on again nobody was late before that change ([resumedAt]). Both
+     * are the plain clock where the switch was never changed.
+     */
+    private class Judged(val asOf: Long, val resumedAt: Long?)
+
+    private fun judged(switch: AppSwitchNow, now: Long): Judged = when {
+        // Never later than now: the instance that wrote the change may run ahead of this one.
+        switch.on -> Judged(now, switch.changedAt?.let { minOf(it, now) })
+        else -> Judged(switch.changedAt?.let { minOf(it, now) } ?: now, null)
+    }
+
+    /**
+     * Since when a process must have been seen to be listed on its own. Just after a pause that is longer than the usual reach,
+     * it is the moment the reporting stopped, as the newest process seen before the change tells it: all that reported then are
+     * given their intervals, not only the first to report again.
+     */
+    private fun freshSince(judged: Judged, seen: List<ProcessRow>): Long {
+        val limit = STALE_AFTER_INTERVALS * intervalSeconds * 1000L
+        val usual = judged.asOf - maxOf(WEDGED_VISIBLE_MILLIS, limit)
+        val resumedAt = judged.resumedAt?.takeIf { judged.asOf - it <= limit } ?: return usual
+        val stopped = seen.filter { it.lastSeen < resumedAt }.maxOfOrNull { it.lastSeen } ?: return usual
+        return minOf(usual, stopped - limit)
+    }
+
     suspend fun build(now: Long): TelemetryCurrent {
+        val telemetry = switch()
+        val judged = judged(telemetry, now)
         val seen = reads.processesSeenSince(now - LISTED_FOR_MILLIS)
         // Only a process that can show FRESH figures is sampled together: after a restart the previous run stays in `seen` for a
         // day, and its old `last_seen` must not drag the read's `ts` floor back over the live process's whole history. A process
         // last seen before `freshSince` is stale by its last tick alone; the single newest of those is listed only when nothing
         // fresher exists, and its sample is read by a small query of its own.
-        val freshSince = now - maxOf(WEDGED_VISIBLE_MILLIS, STALE_AFTER_INTERVALS * intervalSeconds * 1000L)
+        val freshSince = freshSince(judged, seen)
         val (fresh, older) = seen.partition { it.lastSeen >= freshSince }
         val oldest = if (fresh.isEmpty()) listOfNotNull(older.maxByOrNull { it.lastSeen }) else emptyList()
         val considered = fresh + oldest
         val samples = reads.latestPerProcess(fresh, PROCESS_METRICS) + reads.latestPerProcess(oldest, PROCESS_METRICS)
-        val stale = considered.filter { isStale(it, samples[it.id], now) }.map { it.id }.toSet()
+        val stale = considered.filter { isStale(it, samples[it.id], judged) }.map { it.id }.toSet()
         val processes = visibleProcesses(considered, stale, now)
         val cluster = reads.latestCluster(with(TelemetryMetrics) { listOf(DB_SIZE, DB_GROUP_SIZE, CATALOG_ROWS) })
         // Requests merge over the LIVE processes only: a stale one's last interval is not "the latest interval".
@@ -57,6 +88,7 @@ internal class TelemetryCurrentReport(
         return TelemetryCurrent(
             generatedAt = now,
             sampleIntervalSeconds = intervalSeconds,
+            telemetryEnabled = telemetry.on,
             limits = capacities,
             processes = processes.map { it.toWire(samples[it.id], it.id in stale, capacities.integrationEnabled) },
             catalog = catalog(cluster),
@@ -68,11 +100,13 @@ internal class TelemetryCurrentReport(
      * Stale = nothing for more than three sample intervals: no tick (`last_seen`), or ticks without a sample - the newest sample's
      * bucket is that old (the band between three and five intervals, where `last_seen` is still fresh enough to read it), or none
      * is retained for a process older than that (a sampler whose inserts fail while it still ticks). The age is absolute, so a
-     * timestamp in the FUTURE beyond the limit (a skewed clock) is stale too instead of looking forever fresh.
+     * timestamp in the FUTURE beyond the limit (a skewed clock) is stale too instead of looking forever fresh. A pause of
+     * telemetry counts against nobody ([Judged]).
      */
-    private fun isStale(process: ProcessRow, sample: ProcessSample?, now: Long): Boolean {
+    private fun isStale(process: ProcessRow, sample: ProcessSample?, judged: Judged): Boolean {
         val limit = STALE_AFTER_INTERVALS * intervalSeconds * 1000L
-        return abs(now - process.lastSeen) > limit || (sample?.let { abs(now - it.ts) > limit } ?: (now - process.startedAt > limit))
+        fun age(at: Long) = judged.asOf - maxOf(at, judged.resumedAt ?: at)
+        return abs(age(process.lastSeen)) > limit || (sample?.let { abs(age(it.ts)) > limit } ?: (age(process.startedAt) > limit))
     }
 
     /**

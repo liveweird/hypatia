@@ -34,7 +34,7 @@ class TelemetryHistoryRoute
  * `GET /api/v1/telemetry/history?group=&range=`, ADMIN only (operational data: process sizes, container limits, pressure and
  * catalog figures), read-only, no audit event of their own (a denial is the generic `authz.denied`). `requireAdmin` runs before
  * the query is read, so a non-admin learns nothing about the parameters (403 outranks 400). The samples are written by the
- * sampler (`configureTelemetry`); this module only reads them, whether or not this process samples (`telemetry.enabled`).
+ * sampler (`configureTelemetry`); this module only reads them, whether the switch `TELEMETRY` is on or off.
  * Registered with the feature routes in `application.yaml`.
  */
 fun Application.configureTelemetryRoutes() {
@@ -57,7 +57,7 @@ fun Application.configureTelemetryRoutes() {
             poolMaxSize = poolMaxSize,
         )
     }
-    val current = TelemetryCurrentReport(reads, limits, config.sampleIntervalSeconds)
+    val current = TelemetryCurrentReport(reads, limits, config.sampleIntervalSeconds) { appSwitchGate().current(AppSwitch.TELEMETRY) }
     val history = TelemetryHistoryReport(reads, config.sampleIntervalSeconds)
     // Read per request: a test replaces the clock on `application {}` after this module has run (TelemetryOverridesKey).
     val clock: () -> Long = { attributes.getOrNull(TelemetryOverridesKey)?.clock?.invoke() ?: System.currentTimeMillis() }

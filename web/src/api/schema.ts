@@ -2346,7 +2346,11 @@ export interface paths {
          *     `.claude/docs/observability.md` "Telemetry".
          *     `processes` lists each sampling process (a JVM run) with its latest raw sample: every live process, every stale one seen
          *     within the last hour, and the newest older stale one (seen within the last day) when none is alive; at most 1000 are
-         *     returned, the most recently seen kept. With i the sample interval, `stale` means `lastSeenAt` or the newest sample is more than
+         *     returned, the most recently seen kept. `telemetryEnabled` is the switch `TELEMETRY`: while it is off nothing is collected,
+         *     and the processes are judged as of the moment it was turned off, so none turns stale because of the pause (one that stopped
+         *     before it is stale, and one that stops during it cannot be told); a process leaves the list a day after it was last seen
+         *     all the same. Once it is on again, nothing is older than that change for the stale rule: a process has three sample
+         *     intervals from it to report before it counts as stale. With i the sample interval, `stale` means `lastSeenAt` or the newest sample is more than
          *     3i away from now (an absolute age, so a timestamp in the future beyond that is stale too), or the process has no sample and
          *     started more than 3i ago; a sample is only read from the rows within 2i of `lastSeenAt`, so a process that ticks but stores
          *     nothing turns stale after about 2i. A figure the process could not measure is null (no container limit outside a cgroup, no `memory.peak` on an old
@@ -4977,6 +4981,8 @@ export interface components {
              * @description The cadence of the raw samples; also the `requests` window.
              */
             sampleIntervalSeconds: number;
+            /** @description Whether telemetry is switched on (the switch `TELEMETRY`). False: nothing is collected, and the figures are the ones collected earlier. */
+            telemetryEnabled: boolean;
             limits: components["schemas"]["TelemetryLimits"];
             processes: components["schemas"]["TelemetryProcess"][];
             /** @description The newest catalog measurement; null until the first one has been taken. */
@@ -5034,7 +5040,7 @@ export interface components {
              * @description The bucket of the sample the figures come from; null when none is retained.
              */
             sampledAt: number | null;
-            /** @description Nothing for more than three sample intervals: the last tick or the newest sample is that far from now (absolute age), or there is no sample for a process started that long ago. */
+            /** @description Nothing for more than three sample intervals: the last tick or the newest sample is that far from now (absolute age), or there is no sample for a process started that long ago. A pause of telemetry does not count: while it is off the age is taken at the moment it was turned off, afterwards no age is counted from before it was turned on. */
             stale: boolean;
             /** @description The image build version (null outside a stamped image). */
             version: string | null;

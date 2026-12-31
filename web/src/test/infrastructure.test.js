@@ -129,6 +129,11 @@ describe("deployment and verification safety defaults", () => {
     }
   });
 
+  it("leaves agent access and telemetry to the Settings page: no environment variable switches them", () => {
+    // With the server reading neither, the test above keeps them out of compose and the k8s Deployment too.
+    expect(applicationYamlSource).not.toMatch(/INTEGRATION_ENABLED|TELEMETRY_ENABLED/);
+  });
+
   it("commits no key: compose leaves both blank and keeps what the app generates in a volume the image prepares for the app user", () => {
     const compose = parse(composeSource);
     const environment = compose.services.app.environment;
@@ -136,7 +141,6 @@ describe("deployment and verification safety defaults", () => {
     expect(environment.DATA_ENCRYPTION_KEY).toBe("${DATA_ENCRYPTION_KEY:-}");
     expect(environment.JWT_SECRET).toBe("${JWT_SECRET:-}");
     expect(environment.KTOR_DEVELOPMENT).toBe("true");
-    expect(environment.INTEGRATION_ENABLED).toBe("true");
     // The keys directory is a named volume at the path the Dockerfile creates, owned by the non-root user and closed to others, so
     // that a new volume takes over exactly that and the app can write to it.
     expect(compose.services.app.volumes).toEqual([`app-keys:${environment.LOCAL_KEYS_DIR}`]);

@@ -94,14 +94,6 @@ spec:
               value: "true"
             - name: HTTP_PROXY_HOPS
               value: "1"
-            # The MCP endpoint (/integration/mcp) is opt-in. Missing ConfigMap/key preserves the
-            # server's false default; set INTEGRATION_ENABLED="true" in hypatia-config and restart to enable.
-            - name: INTEGRATION_ENABLED
-              valueFrom:
-                configMapKeyRef:
-                  name: hypatia-config
-                  key: INTEGRATION_ENABLED
-                  optional: true
             # Single sign-on (OIDC, Okta) is opt-in and ships off. Every key is optional: a missing
             # ConfigMap/key keeps SSO disabled (the server's default). To enable, set SSO_ENABLED="true"
             # plus SSO_ISSUER, SSO_CLIENT_ID and SSO_REDIRECT_URI in `hypatia-config` (SSO_SCOPES,
