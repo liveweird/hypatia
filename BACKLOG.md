@@ -20,6 +20,10 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   there and the other reference shows it. It deserves words of its own, and could come back as soon as the other one is removed.
 - [new] **"It is the same Toadie at a new address" in the connection's form**, instead of the SQL statement of
   `.claude/docs/persistence.md` "Toadie copy (V27)": a changed server address is held back as another source today.
+- [new] **An accepted reading of Toadie can still run into the 30 s limit** with thousands of references. On GitHub one publish of 10,000 took 32 s
+  and failed, the same commit 3.9 s beside it (`ToadieRefreshTest`, "whatever the statistics say", 2026-12-31). The last good copy
+  stays. Suspected, not proven: `writeToadieReferences` sets the references aside and asks which come back before `giveToadieIds`
+  runs its `ANALYZE`, so those statements are planned on statistics that mislead.
 - [parked] **GraphQL API** for other applications, as Toadie has.
 
 ## Importing
@@ -41,7 +45,7 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Finding things
 
-- [new] **Decisions whose source left the catalog with its database.** They can never apply again and no list shows them. Delete them with that
+- [next] **Decisions whose source left the catalog with its database.** They can never apply again and no list shows them. Delete them with that
   database (the decision would then share both databases, as a link does), or show them by path.
 - [new] **Clear several decisions that no longer apply at once**, as results are settled together.
 - [new] **Paths with something to check beyond the 500 listed.** The switch narrows the listed paths; a search that judges before it lists needs
@@ -73,10 +77,10 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Remove deleted databases for good** after a time. Their rows stay, and a catalog that lost many large ones gets slower.
 - [new] **A mail server with a certificate of a private authority**, trusted for mail alone, as a database connection can. Today the authority has
   to be put into the trust store of the JVM, for everything.
-- [new] **Mail settings changed in the database, not in the app.** The password is sealed to its server, but the sender and the public address
+- [next] **Mail settings changed in the database, not in the app.** The password is sealed to its server, but the sender and the public address
   are not: whoever can write to the database can change where the links in mail lead, without an audit event. Seal them too, or keep the
   limit that `.claude/docs/security.md` "Outbound email" states.
-- [new] **Restoring a backup as ready commands**, and whether the repository ships a scheduled backup for Kubernetes.
+- [next] **Restoring a backup as ready commands**, and whether the repository ships a scheduled backup for Kubernetes.
 - [new] **Known weaknesses in npm packages stop a build**, as for Gradle. It can turn a build red for reasons outside this repository.
 - [new] **Who sees that an import is scheduled, and by whom.** Everybody who is signed in does today.
 - [new] **The server tests on GitHub take 15 to 20 minutes**, and took up to 24 with two test processes. Four instead of two helped little
