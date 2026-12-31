@@ -17,6 +17,32 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.35.1",
+    date: "2026-12-31",
+    en: `- **Hypatia asks before you turn agent access on.** It says how many API keys start working at once, and how many of them write without approval. If a key should no longer work, you can revoke it first.
+- **The history keeps the note of a removed reference to Toadie**, in full, whoever removed it. It already did so for links.
+- **A blocked request of an agent ends sooner.** When the database is busy while Hypatia checks the agent's key, the request now ends after about 5 seconds and frees its database connection. Before, it could take 30 seconds.
+
+**Good to know**
+- What somebody writes in the note of a reference stays readable in the history after the reference is removed. Do not put passwords or other secrets in notes.
+- Notes of references that were removed before this update cannot be brought back.
+
+**Before you update**
+- Take a backup of the database first, as always. This update changes nothing in the database if you already have 0.35.0.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Hypatia pyta, zanim włączysz dostęp agentów.** Mówi, ile kluczy API zacznie od razu działać i ile z nich pozwala na zapis bez zatwierdzenia. Jeśli któryś klucz nie powinien już działać, możesz go najpierw unieważnić.
+- **Historia zachowuje notatkę usuniętego odniesienia do Toadie**, w całości i niezależnie od tego, kto je usunął. Przy powiązaniach działało to już wcześniej.
+- **Zablokowane zapytanie agenta kończy się szybciej.** Gdy baza danych jest zajęta, a Hypatia sprawdza klucz agenta, zapytanie kończy się teraz po około 5 sekundach i zwalnia połączenie z bazą. Wcześniej mogło to trwać 30 sekund.
+
+**Warto wiedzieć**
+- To, co ktoś wpisze w notatce odniesienia, można przeczytać w historii także po jego usunięciu. Nie wpisuj w notatkach haseł ani innych poufnych danych.
+- Notatek odniesień usuniętych przed tą aktualizacją nie da się odzyskać.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Jeśli masz już wersję 0.35.0, ta aktualizacja niczego w niej nie zmienia.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.35.0",
     date: "2026-12-31",
     en: `- **Agent access is a switch in the app.** An administrator turns the access of agents over MCP on and off on the page **Settings**. It counts at once, without a restart. The card shows the address that agents use. Before you turn it off, Hypatia says how many API keys stop working.
