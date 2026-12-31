@@ -73,8 +73,8 @@ The ports leave room for the sister apps and bind to 127.0.0.1 only: the demo pa
 Kubernetes (OrbStack, namespace `hypatia`): `.claude/skills/run-stack/SKILL.md`.
 
 Settings are environment variables read in `server/src/main/resources/application.yaml`, each with its default and reason. The ones a
-deployment must set: `POSTGRES_PASSWORD`, `JWT_SECRET`, `DATA_ENCRYPTION_KEY` (encrypts the passwords of catalogued databases, the key of Toadie and the password of the mail server; rotate it with
-`DATA_ENCRYPTION_KEY_PREVIOUS`), `ADMIN_INITIAL_PASSWORD`. Mail is not among them: an administrator sets it in the app (`.claude/docs/security.md` "Outbound email"). Production mode refuses to start on a blank or demo value of any of
+deployment must set: `POSTGRES_PASSWORD`, `JWT_SECRET`, `DATA_ENCRYPTION_KEY` (encrypts the passwords of catalogued databases, the key of Toadie, the password of the mail server and the client secrets of single sign-on; rotate it with
+`DATA_ENCRYPTION_KEY_PREVIOUS`), `ADMIN_INITIAL_PASSWORD`. Mail and single sign-on are not among them: an administrator sets them in the app (`.claude/docs/security.md` "Outbound email", "SSO login (OIDC)"). Production mode refuses to start on a blank or demo value of any of
 them. No key is committed: in development mode (compose, `:server:run`) a blank `DATA_ENCRYPTION_KEY` and `JWT_SECRET` are generated on the first
 start and kept in a volume or `.local/keys` (`.claude/docs/security.md` "Local keys"). Agent access (the MCP endpoint) and telemetry are not set here: an administrator switches them in the app, under Settings (agent access starts off, telemetry on). `SUGGESTION_MAIL_TICK_SECONDS` (default 300) is how often Hypatia looks whom to mail about waiting suggestions; `0` leaves that to another instance (`.claude/docs/catalog-model.md` "Suggestions"). `TELEMETRY_SAMPLE_INTERVAL_SECONDS` and `TELEMETRY_STORAGE_INTERVAL_SECONDS` set how often the figures of the administrator's telemetry panel are taken (`.claude/docs/observability.md` "Telemetry").
 
