@@ -26,16 +26,24 @@ export async function listIntegrationClients(page: number, pageSize: number): Pr
 
 const COUNTING_PAGE = 100;
 
+/** How many keys work while agent access is on, and how many of those write without approval. */
+export interface ActiveKeys {
+  active: number;
+  trusted: number;
+}
+
 /**
- * How many keys are active (not revoked). The list keeps the revoked ones and has no filter, so every page is read; a key that
- * two pages list is counted once.
+ * How many keys are active (not revoked), and how many of them are `trusted`. The list keeps the revoked ones and has no filter, so
+ * every page is read; a key that two pages list is counted once.
  */
-export async function countActiveIntegrationClients(): Promise<number> {
-  const active = new Set<number>();
+export async function countActiveIntegrationClients(): Promise<ActiveKeys> {
+  const active = new Map<number, IntegrationScope>();
   for (let page = 1; ; page += 1) {
     const result = await listIntegrationClients(page, COUNTING_PAGE);
-    for (const client of result.items) if (!client.revoked) active.add(client.id);
-    if (result.items.length === 0 || page * COUNTING_PAGE >= result.total) return active.size;
+    for (const client of result.items) if (!client.revoked) active.set(client.id, client.scope);
+    if (result.items.length === 0 || page * COUNTING_PAGE >= result.total) {
+      return { active: active.size, trusted: [...active.values()].filter((scope) => scope === "trusted").length };
+    }
   }
 }
 

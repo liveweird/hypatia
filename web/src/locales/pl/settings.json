@@ -149,6 +149,19 @@
       "copy": "Kopiuj adres",
       "copied": "Skopiowano adres",
       "clients": "Zarządzaj kluczami API na stronie Klienci integracyjni",
+      "confirmOn": {
+        "title": "Włączyć dostęp agentów?",
+        "starts_zero": "Żaden klucz API nie jest aktywny, więc na razie żaden agent się nie połączy.",
+        "starts_one": "{{count}} aktywny klucz API zacznie od razu działać.",
+        "starts_few": "{{count}} aktywne klucze API zaczną od razu działać.",
+        "starts_many": "{{count}} aktywnych kluczy API zacznie od razu działać.",
+        "starts_other": "{{count}} aktywnego klucza API zacznie od razu działać.",
+        "startsAll": "Wszystkie aktywne klucze API zaczną od razu działać, także te z zapisem bez zatwierdzenia.",
+        "trusted": "Klucze z zapisem bez zatwierdzenia: {{number}}. To, co wpiszą ich agenci, obowiązuje od razu.",
+        "revoke": "Jeśli któryś klucz nie powinien już działać, najpierw go unieważnij na stronie Klienci integracyjni.",
+        "action": "Włącz",
+        "failed": "Nie włączono dostępu agentów"
+      },
       "confirm": {
         "title": "Wyłączyć dostęp agentów?",
         "stops_zero": "Żaden klucz API nie jest aktywny, więc nic nie przestanie działać.",

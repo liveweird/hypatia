@@ -25,9 +25,10 @@ is); in CI they fail instead.
 4. They follow the card's link to **Integration clients**.
    - *Expected*: the notice "Agent access is off", also at phone width, where its link is on the screen and the page is no
      wider than it; the page passes an axe scan.
-5. They follow the notice's link, "Turn it on in Settings", and turn the switch on.
-   - *Expected*: they are on Settings; no question is asked; "Agent access turned on", and the same key works again with no
-     restart.
+5. They follow the notice's link, "Turn it on in Settings", turn the switch on at phone width and confirm with **Turn on**.
+   - *Expected*: they are on Settings; the question "Turn on agent access?" says that a number of active API keys, one or more,
+     work at once, its button is on the screen, the page is no wider than it, and the question passes an axe scan; then "Agent
+     access turned on", and the same key works again with no restart.
 6. They open Integration clients from the menu.
    - *Expected*: there is no notice.
 

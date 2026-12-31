@@ -3,7 +3,7 @@ import { IconCopy } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link as RouterLink } from "react-router-dom";
-import { countActiveIntegrationClients } from "../api/integrationClients";
+import { countActiveIntegrationClients, type ActiveKeys } from "../api/integrationClients";
 import SwitchCard from "./SwitchCard";
 
 /** The switch of agent access (MCP), with the address that agents use and the way to their keys. */
@@ -19,6 +19,13 @@ export default function AgentAccessCard() {
       switchLabel={t("settings.switches.agentAccess.switch")}
       turnedOn={t("settings.switches.agentAccess.turnedOn")}
       turnedOff={t("settings.switches.agentAccess.turnedOff")}
+      confirmOn={{
+        title: t("settings.switches.agentAccess.confirmOn.title"),
+        message: <WhatStarts />,
+        confirmLabel: t("settings.switches.agentAccess.confirmOn.action"),
+        failedTitle: t("settings.switches.agentAccess.confirmOn.failed"),
+        confirmColor: "hypatia",
+      }}
       confirmOff={{
         title: t("settings.switches.agentAccess.confirm.title"),
         message: <WhatStops />,
@@ -44,17 +51,39 @@ export default function AgentAccessCard() {
   );
 }
 
+/** The active keys, counted each time a question opens; null until the count is there and when it cannot be had. */
+function useActiveKeys(): ActiveKeys | null {
+  const keys = useQuery({ queryKey: ["integrationClients", "active"], queryFn: countActiveIntegrationClients, gcTime: 0 });
+  return keys.isError ? null : (keys.data ?? null);
+}
+
 /**
- * What turning it off does, with how many keys stop working, counted each time the dialog opens. Until the count is there, and when
- * it cannot be had, it says every active key and no number.
+ * What turning it on does: how many keys work at once, and how many of those write without approval, for a key made long ago is easily
+ * forgotten. Without the count it says every active key and no number.
  */
+function WhatStarts() {
+  const { t } = useTranslation();
+  const keys = useActiveKeys();
+  if (keys?.active === 0) return t("settings.switches.agentAccess.confirmOn.starts", { count: 0 });
+  return (
+    <>
+      {keys === null
+        ? t("settings.switches.agentAccess.confirmOn.startsAll")
+        : t("settings.switches.agentAccess.confirmOn.starts", { count: keys.active })}{" "}
+      {keys !== null && keys.trusted > 0 && <>{t("settings.switches.agentAccess.confirmOn.trusted", { number: keys.trusted })} </>}
+      {t("settings.switches.agentAccess.confirmOn.revoke")}
+    </>
+  );
+}
+
+/** What turning it off does, with how many keys stop working; without the count it says every active key and no number. */
 function WhatStops() {
   const { t } = useTranslation();
-  const active = useQuery({ queryKey: ["integrationClients", "active"], queryFn: countActiveIntegrationClients, gcTime: 0 });
+  const keys = useActiveKeys();
   const stops =
-    active.data === undefined || active.isError
+    keys === null
       ? t("settings.switches.agentAccess.confirm.stopsAll")
-      : t("settings.switches.agentAccess.confirm.stops", { count: active.data });
+      : t("settings.switches.agentAccess.confirm.stops", { count: keys.active });
   return (
     <>
       {stops} {t("settings.switches.agentAccess.confirm.kept")}

@@ -78,8 +78,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   limit that `.claude/docs/security.md` "Outbound email" states.
 - [next] **An agent's request before its call can hold a database connection for 30 s.** The switch and the key are read under a limit of 5 s, but
   PostgreSQL ends a statement that waits for a lock only after 30 s, and the answer waits with it. `withStatementBudget` would bound both.
-- [next] **A question before agent access is turned on**, as there is one before it is turned off: every key that was not revoked works at
-  once, `trusted` ones included. It would say how many.
 - [new] **Restoring a backup as ready commands**, and whether the repository ships a scheduled backup for Kubernetes.
 - [new] **Known weaknesses in npm packages stop a build**, as for Gradle. It can turn a build red for reasons outside this repository.
 - [new] **Who sees that an import is scheduled, and by whom.** Everybody who is signed in does today.

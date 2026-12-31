@@ -148,10 +148,18 @@ test("an administrator turns agent access off, which stops a key that works, and
     await expect(page).toHaveURL((url) => url.pathname === "/settings");
     await expect(toggle).not.toBeChecked();
 
-    // Turning it on asks nothing.
+    // Turning it on asks too, for every key that was not revoked works at once.
+    await page.setViewportSize(PHONE);
+    await toggle.click();
+    const start = await readyDialog(page, "Turn on agent access?");
+    await expect(start.getByText(/\b[1-9]\d* active API keys? works? at once\./)).toBeVisible();
+    await expect(start.getByRole("button", { name: "Turn on", exact: true })).toBeInViewport();
+    await expectNoSidewaysScrolling(page);
+    await expectNoAccessibilityViolations(page, { include: ["[role=dialog]"] });
+    await page.setViewportSize(DESKTOP);
     const [turnedOn] = await Promise.all([
       waitForApi(page, { method: "PUT", path: "/api/v1/switches/AGENT_ACCESS" }),
-      toggle.click(),
+      start.getByRole("button", { name: "Turn on", exact: true }).click(),
     ]);
     expect(turnedOn.status()).toBe(204);
     await expect(page.getByText("Agent access turned on", { exact: true })).toBeVisible();

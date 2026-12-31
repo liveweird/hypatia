@@ -23,7 +23,7 @@ afterEach(async () => {
 const toasts = () => vi.mocked(notifications.show).mock.calls.map(([toast]) => toast.message);
 
 /** A key as the list gives it, as far as the count reads it. */
-const key = (id: number, revoked = false) => ({ id, revoked });
+const key = (id: number, revoked = false, scope = "write") => ({ id, revoked, scope });
 
 interface Server {
   agents?: boolean;
@@ -138,20 +138,74 @@ describe("The switch cards", () => {
     expect(screen.getByRole("link", { name: "Manage API keys in Integration clients" })).toHaveAttribute("href", "/integration-clients");
   });
 
-  test("turn agent access on at once, without asking, and read the state again", async () => {
+  test("ask before agent access is turned on, saying how many active keys work at once; a cancel changes nothing", async () => {
+    const server = serve({ agents: false });
+    const user = userEvent.setup();
+    renderWithProviders(<AgentAccessCard />);
+    await user.click(await agentSwitch());
+    const dialog = await screen.findByRole("dialog", { name: "Turn on agent access?" });
+    expect(await within(dialog).findByText(/^2 active API keys work at once\. If a key should no longer work, revoke it/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/without approval/)).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await agentSwitch()).not.toBeChecked();
+    expect(server.requests("PUT", "/api/v1/switches/AGENT_ACCESS")).toHaveLength(0);
+  });
+
+  test("say how many of the keys that will work write without approval, a revoked one left out", async () => {
+    const items = [key(1, false, "trusted"), key(2), key(3, true, "trusted"), key(4, false, "read")];
+    serve({ agents: false, keys: () => jsonResponse(200, { items, page: 1, pageSize: 100, total: 4 }) });
+    const user = userEvent.setup();
+    renderWithProviders(<AgentAccessCard />);
+    await user.click(await agentSwitch());
+    const words = await screen.findByText(/^3 active API keys work at once\./);
+    expect(words).toHaveTextContent("Keys that write without approval: 1. What their agents enter applies at once.");
+  });
+
+  test("say that no agent can connect yet where no key is active", async () => {
+    serve({ agents: false, keys: () => jsonResponse(200, { items: [], page: 1, pageSize: 100, total: 0 }) });
+    const user = userEvent.setup();
+    renderWithProviders(<AgentAccessCard />);
+    await user.click(await agentSwitch());
+    expect(await screen.findByText("No API key is active, so no agent can connect yet.")).toBeInTheDocument();
+  });
+
+  test("warn of every key where they cannot be counted, and still let agent access be turned on", async () => {
+    serve({ agents: false, keys: () => jsonResponse(500, {}) });
+    const user = userEvent.setup();
+    renderWithProviders(<AgentAccessCard />);
+    await user.click(await agentSwitch());
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/^Every active API key works at once, also a key that writes without approval\./)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Turn on" }));
+    await waitFor(async () => expect(await agentSwitch()).toBeChecked());
+  });
+
+  test("keep the question open with the reason when turning on fails", async () => {
+    serve({ agents: false, save: () => jsonResponse(500, {}) });
+    const user = userEvent.setup();
+    renderWithProviders(<AgentAccessCard />);
+    await user.click(await agentSwitch());
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Turn on" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Agent access was not turned on");
+    expect(screen.getAllByRole("alert", { hidden: true })).toHaveLength(1);
+    expect(toasts()).toEqual([]);
+  });
+
+  test("turn agent access on once confirmed, and read the state again", async () => {
     const server = serve({ agents: false });
     const user = userEvent.setup();
     renderWithProviders(<AgentAccessCard />);
     expect(await agentSwitch()).not.toBeChecked();
     expect(screen.getByText("Off")).toBeInTheDocument();
     await user.click(await agentSwitch());
-    await waitFor(async () => expect(await agentSwitch()).toBeChecked());
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await agentSwitch()).toBeChecked();
     expect(server.requests("PUT", "/api/v1/switches/AGENT_ACCESS")[0][1]?.body).toBe('{"enabled":true}');
     expect(server.requests("GET", "/api/v1/switches")).toHaveLength(2);
     expect(toasts()).toEqual(["Agent access turned on"]);
-    // The keys are counted only for the question, which was not asked.
-    expect(server.requests("GET", "/api/v1/integration-clients")).toHaveLength(0);
   });
 
   test("ask before agent access is turned off, saying how many active keys stop working; a cancel changes nothing", async () => {
@@ -248,6 +302,7 @@ describe("The switch cards", () => {
     const user = userEvent.setup();
     renderWithProviders(<AgentAccessCard />);
     await user.click(await agentSwitch());
+    await user.click(await screen.findByRole("button", { name: "Turn on" }));
     await waitFor(() => expect(readsWhenSaid).toEqual([2]));
   });
 
@@ -351,5 +406,15 @@ describe("The switch cards", () => {
     const dialog = await screen.findByRole("dialog", { name: "Wyłączyć dostęp agentów?" });
     expect(await within(dialog).findByText(/^2 aktywne klucze API przestaną działać\./)).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Wyłącz" })).toBeInTheDocument();
+  });
+
+  test("ask in Polish before turning on, with the form of the number", async () => {
+    await i18n.changeLanguage("pl");
+    serve({ agents: false });
+    const user = userEvent.setup();
+    renderWithProviders(<AgentAccessCard />);
+    await user.click(await screen.findByRole("switch", { name: "Zezwalaj na dostęp agentów" }));
+    const dialog = await screen.findByRole("dialog", { name: "Włączyć dostęp agentów?" });
+    expect(await within(dialog).findByText(/^2 aktywne klucze API zaczną od razu działać\./)).toBeInTheDocument();
   });
 });

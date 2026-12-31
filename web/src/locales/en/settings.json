@@ -141,6 +141,17 @@
       "copy": "Copy address",
       "copied": "Address copied",
       "clients": "Manage API keys in Integration clients",
+      "confirmOn": {
+        "title": "Turn on agent access?",
+        "starts_zero": "No API key is active, so no agent can connect yet.",
+        "starts_one": "{{count}} active API key works at once.",
+        "starts_other": "{{count}} active API keys work at once.",
+        "startsAll": "Every active API key works at once, also a key that writes without approval.",
+        "trusted": "Keys that write without approval: {{number}}. What their agents enter applies at once.",
+        "revoke": "If a key should no longer work, revoke it first in Integration clients.",
+        "action": "Turn on",
+        "failed": "Agent access was not turned on"
+      },
       "confirm": {
         "title": "Turn off agent access?",
         "stops_zero": "No API key is active, so nothing stops working.",

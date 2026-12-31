@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Alert, Badge, Group, Paper, Stack, Switch, Text, Title } from "@mantine/core";
+import { Alert, Badge, Group, Paper, Stack, Switch, Text, Title, type MantineColor } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -12,6 +12,15 @@ import ConfirmActionModal from "./ConfirmActionModal";
 import LoadingBlock from "./LoadingBlock";
 import TimeAgo from "./TimeAgo";
 
+/** What is asked before a change is saved. */
+interface Question {
+  title: string;
+  message: ReactNode;
+  confirmLabel: string;
+  failedTitle: string;
+  confirmColor?: MantineColor;
+}
+
 interface Props {
   name: AppSwitchName;
   title: string;
@@ -19,8 +28,9 @@ interface Props {
   switchLabel: string;
   turnedOn: string;
   turnedOff: string;
-  /** Where turning it off asks first; turning it on never does. */
-  confirmOff?: { title: string; message: ReactNode; confirmLabel: string; failedTitle: string };
+  /** Where turning it on, or off, asks first; without a question it saves at once. */
+  confirmOn?: Question;
+  confirmOff?: Question;
   children?: ReactNode;
 }
 
@@ -28,12 +38,13 @@ interface Props {
  * One switch of the installation, for an administrator: whether it is on, what it does, who changed it last, and the switch. It
  * saves at once and shows only what the server said: while a save is under way, and after one that failed, the state that was read.
  */
-export default function SwitchCard({ name, title, description, switchLabel, turnedOn, turnedOff, confirmOff, children }: Props) {
+export default function SwitchCard({ name, title, description, switchLabel, turnedOn, turnedOff, confirmOn, confirmOff, children }: Props) {
   const { t } = useTranslation();
   const admin = isAdmin();
   const queryClient = useQueryClient();
   const state = useSwitch(name);
-  const [asking, setAsking] = useState(false);
+  // The state that is asked about.
+  const [asking, setAsking] = useState<boolean | null>(null);
   const save = useMutation({
     mutationFn: (enabled: boolean) => setSwitch(name, enabled),
     // Read again whatever the answer was, and stay pending until that is done: a success is said beside the state it speaks of.
@@ -51,9 +62,9 @@ export default function SwitchCard({ name, title, description, switchLabel, turn
 
   function change(enabled: boolean) {
     if (save.isPending) return;
-    if (!enabled && confirmOff) {
+    if (enabled ? confirmOn : confirmOff) {
       save.reset();
-      setAsking(true);
+      setAsking(enabled);
     } else {
       save.mutate(enabled);
     }
@@ -87,7 +98,7 @@ export default function SwitchCard({ name, title, description, switchLabel, turn
             onChange={(event) => change(event.currentTarget.checked)}
           />
         )}
-        {failure !== null && !asking && (
+        {failure !== null && asking === null && (
           <Alert color="red" variant="light">
             {failure}
           </Alert>
@@ -102,21 +113,27 @@ export default function SwitchCard({ name, title, description, switchLabel, turn
           </Text>
         )}
       </Stack>
-      {confirmOff && (
-        <ConfirmActionModal
-          opened={asking}
-          onClose={() => {
-            setAsking(false);
-            save.reset();
-          }}
-          title={confirmOff.title}
-          message={confirmOff.message}
-          cancelLabel={t("common.action.cancel")}
-          confirmLabel={confirmOff.confirmLabel}
-          onConfirm={() => save.mutate(false, { onSuccess: () => setAsking(false) })}
-          loading={save.isPending}
-          error={failure === null ? null : { title: confirmOff.failedTitle, message: failure }}
-        />
+      {/* One dialog for each, so that a question keeps its words while it closes. */}
+      {([[true, confirmOn], [false, confirmOff]] as const).map(
+        ([enabled, question]) =>
+          question && (
+            <ConfirmActionModal
+              key={String(enabled)}
+              opened={asking === enabled}
+              onClose={() => {
+                setAsking(null);
+                save.reset();
+              }}
+              title={question.title}
+              message={question.message}
+              cancelLabel={t("common.action.cancel")}
+              confirmLabel={question.confirmLabel}
+              confirmColor={question.confirmColor}
+              onConfirm={() => save.mutate(enabled, { onSuccess: () => setAsking(null) })}
+              loading={save.isPending}
+              error={failure === null ? null : { title: question.failedTitle, message: failure }}
+            />
+          ),
       )}
     </Paper>
   );
