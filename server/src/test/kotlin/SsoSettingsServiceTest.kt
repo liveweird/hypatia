@@ -832,6 +832,31 @@ class SsoSettingsServiceTest {
     }
 
     @Test
+    fun `an issuer written as an address is held to the address rule at the save`() = runBlocking<Unit> {
+        val refusedHosts = listOf(
+            "169.254.169.254", "0.0.0.0", "224.0.0.1", "100.100.100.200", "168.63.129.16",
+            "[fe80::1]", "[::]", "[fd00:ec2::254]", "[::ffff:169.254.169.254]", "[::ffff:a9fe:a9fe]", "[64:ff9b::a9fe:a9fe]",
+        )
+        // The same address as numbers of other forms.
+        val numbers = listOf("2852039166", "0xa9fea9fe", "0251.0376.0251.0376", "169.254.43518", "169.254.169.254.")
+        for (host in refusedHosts + numbers) {
+            refused("issuer", host) { development.saveSso(issuer = "https://$host/realms/a") }
+        }
+        assertEquals(0, revision(), "nothing was written")
+
+        // Private and loopback addresses pass, and a name is not looked up: idp.sso.test resolves nowhere.
+        for (host in listOf("127.0.0.1", "10.0.0.5", "192.168.1.2", "[::1]", "[fc00::1]", "idp.sso.test")) {
+            development.saveSso(issuer = "https://$host/realms/a")
+        }
+
+        // An issuer sent back as it is stored is not judged again, so that the row can still be saved.
+        val stored = "https://169.254.169.254/realms/a"
+        ScheduledCopyDatabase.sql("UPDATE sso_settings SET issuer = '$stored'")
+        development.saveSso(issuer = stored, label = "Kept")
+        assertEquals("Kept", development.state().label)
+    }
+
+    @Test
     fun `a refusal names the member and holds no value`() = runBlocking<Unit> {
         val long = "s".repeat(1_001)
         val cases: List<Triple<String, String?, suspend () -> Unit>> = listOf(

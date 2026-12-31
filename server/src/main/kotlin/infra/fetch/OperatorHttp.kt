@@ -3,6 +3,7 @@ package ch.nokillswit.infra.fetch
 import ch.nokillswit.infra.concurrency.awaitBounded
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.InetAddress
 import java.net.Proxy
 import java.net.URI
 import java.net.URISyntaxException
@@ -23,7 +24,6 @@ import okhttp3.Authenticator
 import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.CookieJar
-import okhttp3.Dns
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -78,6 +78,9 @@ enum class OperatorHttpFailure {
 
     /** The bounded worker pool and its queue were full. */
     BUSY,
+
+    /** The address rule refused the host (`JudgedAddress.kt`): nothing was connected to. */
+    HOST_NOT_ALLOWED,
 }
 
 /** Safe audit fields only ([scheme] and [host]; null when the URL did not parse); no URL path or query. */
@@ -99,14 +102,15 @@ class OperatorResponse(
 
 /**
  * An HTTP client for OPERATOR-CONFIGURED endpoints: the SSO issuer's discovery, JWKS and token
- * endpoints (`auth/sso/`), whose address is deployment configuration like the SMTP host or the
- * PostgreSQL URL, and Toadie (`toadie/`), whose address an administrator enters in the application.
- * Either may legitimately sit on a private network (the e2e stub IdP lives on a Docker network).
- * This class has no address rule, so it must NEVER be handed a URL taken from a request: only values
- * read from configuration, from the configured issuer's own discovery document, or of the connection
- * to Toadie, saved or being tested by an administrator, which `toadie/` judges before every use. The
- * constructor is confined to `auth/sso/` and [forToadie] to `toadie/` (`.claude/docs/security.md`
- * "Operator-configured outbound HTTP").
+ * endpoints (`auth/sso/`) and Toadie (`toadie/`), whose addresses whoever runs Hypatia names.
+ * Either may legitimately sit on a private network (the e2e stub IdP lives on a Docker network),
+ * so it must NEVER be handed a URL taken from a request: only values of the SSO settings or
+ * configuration, of the configured issuer's own discovery document, or of the connection to Toadie,
+ * saved or being tested by an administrator. The address rule (`JudgedAddress.kt`) comes with the
+ * factory: [forSso], confined to `auth/sso/`, holds every call to it by itself; [forToadie],
+ * confined to `toadie/`, judges names at the connection, and `toadie/` judges an address that is
+ * written out before every use. The constructor itself has no address rule and no caller outside
+ * this file (`.claude/docs/security.md` "Operator-configured outbound HTTP").
  *
  * The hardening: no redirects, no proxy (the physical socket is
  * direct too), no cookie jar, no retries, a fresh zero-idle connection pool per call, the
@@ -132,16 +136,38 @@ class OperatorHttp internal constructor(
     private val executor: Executor,
     private val customizeClient: (OkHttpClient.Builder) -> Unit = {},
 ) {
-    /** [allowHttp] is passed by the SSO wiring in development mode only; production is https-only. */
+    /** Without an address rule: production takes [forSso] or [forToadie]. */
     constructor(allowHttp: Boolean = false) : this(allowHttp, DEFAULT_OPERATOR_TIMEOUT, OPERATOR_HTTP_EXECUTOR, {})
 
     companion object {
         /**
-         * The client of reading Toadie: the same rules, on Toadie's own pool. [allowHttp] is for development mode only. [dns] resolves
-         * the host of each connection, so that the reader judges the very addresses that are connected to (`toadie/`).
+         * The client of single sign-on, under the address rule at every call: its resolver judges what [lookup] answers for a
+         * name, so that the addresses connected to are the addresses judged, and a host written as an address, which the client
+         * never asks a resolver about, is judged before the call. A refusal is [OperatorHttpFailure.HOST_NOT_ALLOWED]. No
+         * resolver can be handed in, so there is no wiring of it that does not judge. [allowHttp] is for development mode only.
          */
-        fun forToadie(allowHttp: Boolean, dns: Dns): OperatorHttp =
-            OperatorHttp(allowHttp, DEFAULT_OPERATOR_TIMEOUT, TOADIE_HTTP_EXECUTOR) { it.dns(dns) }
+        fun forSso(allowHttp: Boolean, lookup: (String) -> Array<InetAddress> = InetAddress::getAllByName): OperatorHttp =
+            forSso(allowHttp, lookup, DEFAULT_OPERATOR_TIMEOUT, OPERATOR_HTTP_EXECUTOR) {}
+
+        /** [forSso] with the test seams of the constructor. The rule is set last, so that [customizeClient] cannot undo it. */
+        internal fun forSso(
+            allowHttp: Boolean,
+            lookup: (String) -> Array<InetAddress>,
+            timeout: Duration,
+            executor: Executor,
+            customizeClient: (OkHttpClient.Builder) -> Unit,
+        ): OperatorHttp = OperatorHttp(allowHttp, timeout, executor) { builder ->
+            customizeClient(builder)
+            builder.dns(judgedDns(lookup)).addInterceptor(::refuseUncallableHost)
+        }
+
+        /**
+         * The client of reading Toadie: the same rules, on Toadie's own pool. Its resolver judges what [lookup] answers for a
+         * name, as [forSso]'s does; an address written out is judged by the reader (`toadie/`). [allowHttp] is for development
+         * mode only.
+         */
+        fun forToadie(allowHttp: Boolean, lookup: (String) -> Array<InetAddress> = InetAddress::getAllByName): OperatorHttp =
+            OperatorHttp(allowHttp, DEFAULT_OPERATOR_TIMEOUT, TOADIE_HTTP_EXECUTOR) { it.dns(judgedDns(lookup)) }
     }
 
     suspend fun getJson(url: String): OperatorResponse {
@@ -225,6 +251,8 @@ class OperatorHttp internal constructor(
             throw cause
         } catch (_: RejectedExecutionException) {
             throw failure(OperatorHttpFailure.BUSY)
+        } catch (_: RefusedHostException) {
+            throw failure(OperatorHttpFailure.HOST_NOT_ALLOWED)
         } catch (_: InterruptedIOException) {
             // SocketTimeoutException (connect/read) and OkHttp's call timeout are both this.
             throw failure(OperatorHttpFailure.TIMEOUT)
@@ -240,6 +268,12 @@ class OperatorHttp internal constructor(
         val operation = OperatorCall(target, request, timeout, customizeClient)
         return executor.awaitBounded(onCancel = operation::cancel) { operation.execute() }
     }
+}
+
+/** Refuses, before anything is connected, a host that the client would connect to without asking its resolver. */
+private fun refuseUncallableHost(chain: Interceptor.Chain): Response {
+    if (callableHostProblem(chain.request().url) != null) throw RefusedHostException()
+    return chain.proceed(chain.request())
 }
 
 /**

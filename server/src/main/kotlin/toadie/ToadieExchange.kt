@@ -81,6 +81,7 @@ internal class ToadieExchange(private val connection: ToadieConnection, private 
                 OperatorHttpFailure.INVALID_URL,
                 OperatorHttpFailure.UNAVAILABLE,
                 OperatorHttpFailure.BUSY,
+                OperatorHttpFailure.HOST_NOT_ALLOWED,
                 -> toadieFailure(ToadieProblem.UPSTREAM_UNAVAILABLE)
             }
         }

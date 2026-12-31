@@ -255,7 +255,7 @@ class SsoConfigTest {
     // ---- the construction-site pin -----------------------------------------------------------------------------------------
 
     @Test
-    fun `OperatorHttp is constructed only under auth sso, and Toadie's client is taken only under toadie`() {
+    fun `OperatorHttp is built only by its factories, single sign-on's under auth sso and Toadie's under toadie`() {
         val root = Path.of("src/main/kotlin")
         fun sitesOf(use: Regex): List<String> = Files.walk(root).use { stream ->
             stream.filter { it.name.endsWith(".kt") }
@@ -264,15 +264,17 @@ class SsoConfigTest {
                 .toList()
         }
 
-        val constructed = sitesOf(Regex("""\bOperatorHttp\s*\("""))
-        val stray = constructed.filterNot { it == "infra/fetch/OperatorHttp.kt" || it.startsWith("auth/sso/") }
-        assertEquals(emptyList(), stray, "OperatorHttp may be constructed only under auth/sso/ (security.md)")
-        assertTrue(constructed.any { it.startsWith("auth/sso/") }, "the SSO wiring itself constructs the client")
+        // The constructor has no address rule.
+        val factories = listOf("infra/fetch/OperatorHttp.kt")
+        assertEquals(factories, sitesOf(Regex("""\bOperatorHttp\s*\(""")), "OperatorHttp is built by its factories only (security.md)")
 
-        val forToadie = sitesOf(Regex("""\bforToadie\b"""))
-        val strayToadie = forToadie.filterNot { it == "infra/fetch/OperatorHttp.kt" || it.startsWith("toadie/") }
-        assertEquals(emptyList(), strayToadie, "OperatorHttp.forToadie may be taken only under toadie/ (security.md)")
-        assertTrue("infra/fetch/OperatorHttp.kt" in forToadie, "the pin looks for the name the factory has")
+        for ((factory, taker) in listOf("forSso" to "auth/sso/", "forToadie" to "toadie/")) {
+            val sites = sitesOf(Regex("""\b$factory\b"""))
+            val stray = sites.filterNot { it in factories || it.startsWith(taker) }
+            assertEquals(emptyList(), stray, "OperatorHttp.$factory may be taken only under $taker (security.md)")
+            assertTrue(factories.all { it in sites }, "the pin looks for the name the factory has")
+            assertTrue(sites.any { it.startsWith(taker) }, "the wiring under $taker takes $factory")
+        }
     }
 
     /** A KDoc or line comment line: prose that names the class is not a construction. */

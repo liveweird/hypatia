@@ -2,12 +2,10 @@ package ch.nokillswit.toadie
 
 import ch.nokillswit.catalog.ToadieAddressException
 import ch.nokillswit.catalog.toadieAddress
-import ch.nokillswit.connectors.ConnectorException
-import ch.nokillswit.connectors.requireConnectableHost
 import ch.nokillswit.infra.crypto.sha256Hex
+import ch.nokillswit.infra.fetch.callableAddressProblem
 import io.ktor.server.plugins.BadRequestException
 import java.net.URI
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /*
  * What a connection to Toadie is made of and what it is held to: the server address, the key, and the two forms of the address that
@@ -23,16 +21,6 @@ private const val MAX_API_KEY_LENGTH = 512
 
 /** Printable ASCII, no whitespace: a bearer value that can never split or smuggle a header. */
 private val API_KEY_SHAPE = Regex("[\\u0021-\\u007E]+")
-
-/**
- * A last label that makes a host read as a number, to Java, the resolver or a browser: digits, or `0x` and hex digits. No name of
- * a host ends in one.
- */
-private val NUMERIC_LABEL = Regex("""\d+|0[xX][0-9A-Fa-f]*""")
-
-/** The one spelling of an IPv4 address that is taken: four decimal numbers without leading zeros. */
-private const val OCTET = """(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"""
-private val DOTTED_QUAD = Regex("""($OCTET\.){3}$OCTET""")
 
 private const val BASE_URL = "baseUrl"
 private const val HTTP_PORT = 80
@@ -55,36 +43,15 @@ internal fun minToadieRefreshSeconds(developmentMode: Boolean): Int =
     if (developmentMode) MIN_REFRESH_SECONDS_DEVELOPMENT else MIN_REFRESH_SECONDS
 
 /**
- * Refuses an address that a request cannot be sent to: one that the client cannot parse, a host that is a number written another
- * way than [DOTTED_QUAD] (`2852039166` is `169.254.169.254` to Java, which the client would call without asking the resolver that
- * judges), or a host written as an address that the reading would refuse every time. A name is not looked up here: the reading
- * judges what it resolves to. An IPv6 address is known by its colons, which no name has.
- */
-private fun requireCallable(baseUrl: String) {
-    val host = baseUrl.toHttpUrlOrNull()?.host ?: throw ToadieAddressException("$BASE_URL must be an address that can be called")
-    if (':' !in host) {
-        if (!NUMERIC_LABEL.matches(host.removeSuffix(".").substringAfterLast('.'))) return
-        if (!DOTTED_QUAD.matches(host)) {
-            throw ToadieAddressException("$BASE_URL must write an IP address as four decimal numbers from 0 to 255")
-        }
-    }
-    try {
-        requireConnectableHost(host)
-    } catch (_: ConnectorException) {
-        throw ToadieAddressException("$BASE_URL must not be a link-local, unspecified, multicast or cloud metadata address")
-    }
-}
-
-/**
  * A server address as it may be stored and called, or null where [configured] is blank: the shape of [toadieAddress], `https`
- * (`http` in [developmentMode] only) and [requireCallable]. A refusal is a [ToadieAddressException] that never holds the value.
+ * (`http` in [developmentMode] only) and [callableAddressProblem]. A refusal is a [ToadieAddressException] that never holds the value.
  */
 internal fun toadieServerAddress(configured: String?, developmentMode: Boolean): String? {
     val address = toadieAddress(configured, BASE_URL) ?: return null
     if (!developmentMode && !address.startsWith("https://")) {
         throw ToadieAddressException("$BASE_URL must be an https address (http is allowed in development only)")
     }
-    requireCallable(address)
+    callableAddressProblem(address)?.let { throw ToadieAddressException("$BASE_URL $it") }
     return address
 }
 

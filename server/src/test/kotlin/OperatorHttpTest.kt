@@ -12,11 +12,13 @@ import com.sun.net.httpserver.HttpServer
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsServer
 import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.SocketAddress
 import java.net.URI
+import java.net.UnknownHostException
 import java.time.Duration
 import java.util.Base64
 import java.util.concurrent.ArrayBlockingQueue
@@ -39,15 +41,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import okhttp3.Dns
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 
 /**
- * The operator-endpoint client (`infra/fetch/OperatorHttp.kt`): an in-process TLS server on
- * 127.0.0.1 (deliberately a private address — this client has no address rule) whose
- * self-signed certificate is trusted through the `customizeClient` seam. Production wiring (the
- * public constructor) keeps the system trust store.
+ * The operator-endpoint client (`infra/fetch/OperatorHttp.kt`) and the address rule of its factories
+ * (`JudgedAddress.kt`): an in-process TLS server on 127.0.0.1 (deliberately a loopback address — the
+ * rule lets private and loopback ones pass) whose self-signed certificate is trusted through the
+ * `customizeClient` seam. Production wiring keeps the system trust store.
  */
 class OperatorHttpTest {
 
@@ -476,7 +477,7 @@ class OperatorHttpTest {
         try {
             for (status in listOf(301, 302, 303, 307, 308)) {
                 val url = "http://127.0.0.1:${origin.address.port}/moved-$status"
-                val response = runBlocking { OperatorHttp.forToadie(allowHttp = true, dns = Dns.SYSTEM).postJson(url, "{}", "key-123") }
+                val response = runBlocking { OperatorHttp.forToadie(allowHttp = true).postJson(url, "{}", "key-123") }
                 assertEquals(status, response.status)
             }
             assertEquals(0, hits.get())
@@ -520,13 +521,13 @@ class OperatorHttpTest {
                 assertEquals(401, answered.status)
                 val failures: List<Throwable> = listOf(
                     failureOf {
-                        OperatorHttp.forToadie(allowHttp = true, dns = Dns.SYSTEM)
+                        OperatorHttp.forToadie(allowHttp = true)
                             .postJson("http://127.0.0.1:1/path-segment-xyz", body, "bearer-secret-xyz")
                     },
                     // Untrusted certificate, then plain http where only https may be.
-                    failureOf { OperatorHttp.forToadie(allowHttp = false, dns = Dns.SYSTEM).postJson(url, body, "bearer-secret-xyz") },
+                    failureOf { OperatorHttp.forToadie(allowHttp = false).postJson(url, body, "bearer-secret-xyz") },
                     failureOf {
-                        OperatorHttp.forToadie(allowHttp = false, dns = Dns.SYSTEM)
+                        OperatorHttp.forToadie(allowHttp = false)
                             .postJson("http://127.0.0.1:1/path-segment-xyz", body, "bearer-secret-xyz")
                     },
                     // A value that could split a header is refused before anything is built with it.
@@ -565,7 +566,7 @@ class OperatorHttpTest {
         server.start()
         try {
             val base = "http://127.0.0.1:${server.address.port}"
-            val toadie = OperatorHttp.forToadie(allowHttp = true, dns = Dns.SYSTEM)
+            val toadie = OperatorHttp.forToadie(allowHttp = true)
             runBlocking {
                 // Undispatched: a call is in the pool when async returns. The worker takes the first before the others are asked for,
                 // since an idle worker picks a queued call up a moment later than it is queued.
@@ -622,6 +623,92 @@ class OperatorHttpTest {
                     "expected refusal (post): '$bad'",
                 )
             }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    // ---- the address rule of single sign-on -------------------------------------------------
+
+    /** The client of single sign-on, resolving with [lookup]; [asked] takes the names it was asked for. */
+    private fun ssoClient(asked: MutableList<String> = mutableListOf(), lookup: (String) -> String = { "127.0.0.1" }) =
+        OperatorHttp.forSso(allowHttp = true) { name ->
+            asked += name
+            lookup(name).split(',').map { InetAddress.getByName(it) }.toTypedArray()
+        }
+
+    @Test
+    fun `single sign-on calls no refused address that is written out, and asks no resolver about one`() {
+        val asked = mutableListOf<String>()
+        val client = ssoClient(asked)
+        val hosts = listOf(
+            "169.254.169.254", "169.254.170.2", "0.0.0.0", "224.0.0.1", "100.100.100.200", "168.63.129.16",
+            "[fe80::1]", "[::]", "[ff02::1]", "[fd00:ec2::254]", "[::ffff:169.254.169.254]", "[0:0:0:0:0:ffff:a9fe:a9fe]",
+            "[64:ff9b::a9fe:a9fe]",
+        )
+        for (host in hosts) {
+            val got = failureOf { client.getJson("https://$host/x") }
+            assertEquals(OperatorHttpFailure.HOST_NOT_ALLOWED, got.kind, host)
+            val posted = failureOf { client.postForm("https://$host/x", mapOf("code" to "x"), "id" to "secret") }
+            assertEquals(OperatorHttpFailure.HOST_NOT_ALLOWED, posted.kind, host)
+        }
+        assertTrue(asked.isEmpty(), "asked for $asked")
+    }
+
+    @Test
+    fun `single sign-on takes no number for the address that it means`() {
+        val asked = mutableListOf<String>()
+        val client = ssoClient(asked)
+        // The JDK takes a single number for a host. The client would call the all-digit one without asking the resolver; about the
+        // hexadecimal one it would ask. The rule for written addresses refuses both before that. The other forms are no host of a
+        // URL to the JDK.
+        for (host in listOf("2852039166", "0xa9fea9fe")) {
+            assertEquals(OperatorHttpFailure.HOST_NOT_ALLOWED, failureOf { client.getJson("https://$host/x") }.kind, host)
+        }
+        for (host in listOf("0251.0376.0251.0376", "169.254.43518", "169.254.169.254.")) {
+            assertEquals(OperatorHttpFailure.INVALID_URL, failureOf { client.getJson("https://$host/x") }.kind, host)
+        }
+        assertTrue(asked.isEmpty(), "asked for $asked")
+    }
+
+    @Test
+    fun `single sign-on refuses a name by what it resolves to, and says so apart from a name that does not resolve`() {
+        val answers = mapOf(
+            "metadata.sso.test" to "169.254.169.254",
+            "mapped.sso.test" to "::ffff:169.254.169.254",
+            // One refused address among several is enough: the client may try them all.
+            "both.sso.test" to "127.0.0.1,fd00:ec2::254",
+        )
+        for (name in answers.keys) {
+            val failure = failureOf { ssoClient { answers.getValue(it) }.getJson("https://$name/x") }
+            assertEquals(OperatorHttpFailure.HOST_NOT_ALLOWED, failure.kind, name)
+            assertEquals(name, failure.host)
+            assertNull(failure.cause)
+        }
+        val unknown = ssoClient { throw UnknownHostException(it) }
+        assertEquals(OperatorHttpFailure.UNAVAILABLE, failureOf { unknown.getJson("https://unknown.sso.test/x") }.kind)
+    }
+
+    @Test
+    fun `single sign-on connects to the very address that was judged, and follows no redirect from it`() {
+        val hits = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/moved") { exchange ->
+            hits.incrementAndGet()
+            exchange.responseHeaders.add("Location", "http://169.254.169.254/latest/meta-data")
+            exchange.sendResponseHeaders(302, -1)
+            exchange.close()
+        }
+        server.start()
+        try {
+            // No resolver knows the name: it is reached only through what the client's own resolver answered.
+            val url = "http://idp.sso.test:${server.address.port}/moved"
+            val answers = ArrayDeque(listOf("127.0.0.1", "169.254.169.254"))
+            val client = ssoClient { answers.removeFirst() }
+            assertEquals(302, runBlocking { client.getJson(url) }.status)
+            // The next call is judged anew.
+            assertEquals(OperatorHttpFailure.HOST_NOT_ALLOWED, failureOf { client.getJson(url) }.kind)
+            assertEquals(1, hits.get())
         } finally {
             server.stop(0)
         }

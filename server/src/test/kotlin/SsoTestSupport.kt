@@ -21,6 +21,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.setCookie
 import io.ktor.server.testing.ApplicationTestBuilder
+import java.net.InetAddress
 import java.time.Clock
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
@@ -59,8 +60,9 @@ internal fun ssoNow(
     allowedEmailDomains: Set<String> = emptySet(),
     autoProvision: Boolean = true,
     postLogoutRedirectUri: String? = null,
+    issuer: String = stub.issuer,
 ) = SsoNow(
-    SsoConnection(stub.issuer, clientId, clientSecret, scopes, redirectUri, postLogoutRedirectUri),
+    SsoConnection(issuer, clientId, clientSecret, scopes, redirectUri, postLogoutRedirectUri),
     label,
     allowedEmailDomains,
     autoProvision,
@@ -94,12 +96,14 @@ internal suspend fun ApplicationTestBuilder.ssoApp(
     gate: SsoGate = TestSsoGate(ssoNow(stub)),
     /** Further stubs the outbound client trusts, for a gate that moves to another issuer. */
     alsoTrusting: List<StubIdp> = emptyList(),
+    /** What the outbound client resolves names with. */
+    lookup: (String) -> Array<InetAddress> = InetAddress::getAllByName,
 ) {
     configureApp(*overrides)
     if (production) serverConfig { developmentMode = false }
     application {
         attributes.put(SsoGateOverrideKey, gate)
-        attributes.put(SsoHttpKey, stub.http(alsoTrusting = alsoTrusting))
+        attributes.put(SsoHttpKey, stub.http(alsoTrusting = alsoTrusting, lookup = lookup))
         if (clock != null) attributes.put(SsoClockKey, clock)
     }
     startApplication()

@@ -26,7 +26,6 @@ import ch.nokillswit.toadie.ToadieAttempt
 import ch.nokillswit.toadie.ToadieConnection
 import ch.nokillswit.toadie.ToadieGraphqlSource
 import ch.nokillswit.toadie.ToadieRefresh
-import ch.nokillswit.toadie.judgedDns
 import io.ktor.server.testing.runTestApplication
 import java.io.File
 import java.lang.management.ManagementFactory
@@ -187,7 +186,7 @@ object PostgresServiceHeapHarness {
     private fun toadieAt(database: R2dbcDatabase, argument: String?): ToadieRefresh? {
         val address = argument?.removePrefix(TOADIE) ?: return null
         val connection = ToadieConnection(address, "a-key-of-a-test")
-        val source = ToadieGraphqlSource(connection, OperatorHttp.forToadie(allowHttp = true, judgedDns()), pause = {})
+        val source = ToadieGraphqlSource(connection, OperatorHttp.forToadie(allowHttp = true), pause = {})
         return ToadieRefresh(database, source, address, TOADIE_REFRESH_SECONDS, connectionRevision = 0)
     }
 

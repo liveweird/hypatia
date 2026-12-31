@@ -6,6 +6,7 @@ import com.auth0.jwt.algorithms.Algorithm
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsServer
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.URLDecoder
@@ -72,7 +73,10 @@ class StubIdp(
     val clientId: String = "hypatia-test-client",
     val clientSecret: String = "s3cret/with:odd+chars %",
 ) : AutoCloseable {
-    private val certificate = HeldCertificate.Builder().commonName("127.0.0.1").addSubjectAlternativeName("127.0.0.1").build()
+    // Also for an address that single sign-on refuses and that reaches this stub all the same, written out and as a name
+    // (`SsoAddressRuleTest`): without the rule a call to it would succeed.
+    private val certificate = HeldCertificate.Builder().commonName("127.0.0.1").addSubjectAlternativeName("127.0.0.1")
+        .addSubjectAlternativeName(UNSPECIFIED).addSubjectAlternativeName(REFUSED_NAME).build()
     private val serverCertificates = HandshakeCertificates.Builder().heldCertificate(certificate).build()
     private val clientCertificates = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
     private val handlers = Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
@@ -131,8 +135,15 @@ class StubIdp(
     /** The configured issuer (`sso.issuer`): what a real tenant calls `https://<org>.okta.com/oauth2/default`. */
     val issuer = "$base$PATH"
 
-    /** The client for the `SsoHttpKey` seam: public constructor semantics, plus trust in this stub's certificate. */
-    fun http(timeout: Duration = Duration.ofSeconds(10), alsoTrusting: List<StubIdp> = emptyList()): OperatorHttp {
+    /** [issuer] with [host] in place of 127.0.0.1: the same stub, where [host] reaches this machine. */
+    fun issuerAt(host: String): String = issuer.replace("127.0.0.1", host)
+
+    /** The client for the `SsoHttpKey` seam: the client of production, address rule and all, plus trust in this stub's certificate. */
+    fun http(
+        timeout: Duration = Duration.ofSeconds(10),
+        alsoTrusting: List<StubIdp> = emptyList(),
+        lookup: (String) -> Array<InetAddress> = InetAddress::getAllByName,
+    ): OperatorHttp {
         val trusted = if (alsoTrusting.isEmpty()) {
             clientCertificates
         } else {
@@ -140,8 +151,9 @@ class StubIdp(
                 .apply { (alsoTrusting + this@StubIdp).forEach { addTrustedCertificate(it.certificate.certificate) } }
                 .build()
         }
-        return OperatorHttp(
+        return OperatorHttp.forSso(
             allowHttp = false,
+            lookup = lookup,
             timeout = timeout,
             executor = clientWorkers,
             customizeClient = { it.sslSocketFactory(trusted.sslSocketFactory(), trusted.trustManager) },
@@ -266,6 +278,12 @@ class StubIdp(
 
     companion object {
         const val PATH = "/oauth2/default"
+
+        /** An address of no server, which a connection to it takes for this machine. */
+        const val UNSPECIFIED = "0.0.0.0"
+
+        /** A name of the stub's certificate that no resolver knows: a test says what it resolves to. */
+        const val REFUSED_NAME = "refused.sso.test"
 
         /** The query parameters of an absolute URL or a `?`-led relative one. */
         fun queryOf(url: String): Map<String, String> = (URI(url).rawQuery ?: "").split('&').filter { it.isNotEmpty() }.associate {

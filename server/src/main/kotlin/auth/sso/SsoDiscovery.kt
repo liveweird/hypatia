@@ -11,10 +11,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
 /**
- * The shared outbound client of the SSO flow. Production wiring builds `OperatorHttp(allowHttp)` lazily
+ * The shared outbound client of the SSO flow. Production wiring builds [OperatorHttp.forSso] lazily
  * (`SsoRoutes.kt`); a test publishes a client that trusts its in-process TLS stub under this key AFTER the
- * application module loaded. Construction of [OperatorHttp] is confined to
- * `auth/sso/` (`.claude/docs/security.md` "Operator-configured outbound HTTP").
+ * application module loaded. [OperatorHttp.forSso] is taken only under `auth/sso/`
+ * (`.claude/docs/security.md` "Operator-configured outbound HTTP").
  */
 val SsoHttpKey = AttributeKey<OperatorHttp>("SsoHttp")
 

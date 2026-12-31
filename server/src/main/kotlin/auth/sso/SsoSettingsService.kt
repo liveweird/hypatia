@@ -9,6 +9,7 @@ import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.longOrNull
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
+import ch.nokillswit.infra.fetch.callableAddressProblem
 import ch.nokillswit.plugins.isLockNotAvailable
 import ch.nokillswit.users.UserRole
 import io.ktor.server.plugins.BadRequestException
@@ -305,7 +306,10 @@ class SsoSettingsService(
      */
     private fun judgeChanges(stored: Stored, wanted: Wanted) {
         if (wanted.label != stored.label) refuseIf("label", ssoLabelProblem(wanted.label))
-        if (wanted.issuer != stored.issuer) refuseIf("issuer", wanted.issuer?.let { ssoIssuerProblem(it, developmentMode) })
+        if (wanted.issuer != stored.issuer) {
+            // An issuer written as an address is also held to the address rule here; a name is judged when it is called.
+            refuseIf("issuer", wanted.issuer?.let { ssoIssuerProblem(it, developmentMode) ?: callableAddressProblem(it) })
+        }
         if (wanted.clientId != stored.clientId) {
             refuseIf("clientId", wanted.clientId?.let { textProblem(it, MAX_SSO_CLIENT_ID_LENGTH) })
         }

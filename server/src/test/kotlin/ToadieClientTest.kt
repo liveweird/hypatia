@@ -12,7 +12,6 @@ import ch.nokillswit.toadie.ToadieReadLimits
 import ch.nokillswit.toadie.ToadieReading
 import ch.nokillswit.toadie.ToadieRelationEnd
 import ch.nokillswit.toadie.ToadieSink
-import ch.nokillswit.toadie.judgedDns
 import ch.nokillswit.toadie.toadieSource
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -50,7 +49,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import okhttp3.Dns
 import org.slf4j.LoggerFactory
 
 private const val KEY = "toadie_SECRET-key-of-hypatia-0123456789"
@@ -214,7 +212,7 @@ class ToadieClientTest {
 
     private fun source(
         limits: ToadieReadLimits = ToadieReadLimits(),
-        http: OperatorHttp = OperatorHttp.forToadie(true, Dns.SYSTEM),
+        http: OperatorHttp = OperatorHttp.forToadie(true),
         base: String = toadie.base,
         lookup: (String) -> Array<InetAddress> = InetAddress::getAllByName,
     ) = ToadieGraphqlSource(ToadieConnection(base, KEY), http, limits, lookup, { clock.now }, { clock.pause(it) })
@@ -918,12 +916,12 @@ class ToadieClientTest {
     fun `the address that is connected to is the one that is judged`() {
         val good = arrayOf(InetAddress.getByName("127.0.0.1"))
         val base = "http://toadie.test:${toadie.port}"
-        val through = source(http = OperatorHttp.forToadie(true, judgedDns { good }), base = base, lookup = { good })
+        val through = source(http = OperatorHttp.forToadie(true) { good }, base = base, lookup = { good })
         assertEquals(7L, runBlocking { through.revision() })
 
         // The name passes the first look and answers a metadata address to the connection.
-        val rebound = judgedDns { arrayOf(InetAddress.getByName("169.254.169.254")) }
-        val caught = source(http = OperatorHttp.forToadie(true, rebound), base = base, lookup = { good })
+        val rebound = OperatorHttp.forToadie(true) { arrayOf(InetAddress.getByName("169.254.169.254")) }
+        val caught = source(http = rebound, base = base, lookup = { good })
         assertEquals(ToadieProblem.UPSTREAM_UNAVAILABLE, failure { caught.revision() }.problem)
         assertEquals(1, toadie.asked.size)
     }

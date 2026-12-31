@@ -96,7 +96,7 @@ fun Application.configureSso() {
 
     val clock = SeamClock(this)
     // Resolved on first use, after a test had its chance to publish a client that trusts its stub.
-    val http by lazy { attributes.getOrNull(SsoHttpKey) ?: OperatorHttp(allowHttp = developmentMode) }
+    val http by lazy { attributes.getOrNull(SsoHttpKey) ?: OperatorHttp.forSso(developmentMode) }
     val httpProvider: () -> OperatorHttp = { http }
     val users = attributes[UserServiceKey]
     val sessions = attributes[AuthSessionServiceKey]
@@ -161,7 +161,12 @@ fun Application.configureSso() {
                     call.setAttemptCookie(flow.seal(attempt))
                     call.respondRedirect(location)
                 } catch (failure: SsoFlowException) {
-                    audit("login.sso_failure", "reason" to failure.reason, "host" to failure.host)
+                    audit(
+                        "login.sso_failure",
+                        "reason" to failure.reason,
+                        "host" to failure.host,
+                        *listOfNotNull(failure.failure?.let { "failure" to it.name }).toTypedArray(),
+                    )
                     call.respondRedirect(ssoErrorLocation(failure.error))
                 }
             }
@@ -180,6 +185,7 @@ fun Application.configureSso() {
                         "sub" to failure.subject,
                         "host" to failure.host,
                         "userId" to failure.userId?.toLong(),
+                        *listOfNotNull(failure.failure?.let { "failure" to it.name }).toTypedArray(),
                     )
                     // A request that did not prove it owns the attempt (state mismatch, replay) leaves the cookie alone.
                     if (failure.clearCookie) call.clearAttemptCookie()

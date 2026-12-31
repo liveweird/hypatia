@@ -6,7 +6,6 @@ import ch.nokillswit.infra.StringPool
 import ch.nokillswit.infra.concurrency.awaitBounded
 import ch.nokillswit.infra.fetch.OperatorHttp
 import java.net.InetAddress
-import java.net.UnknownHostException
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
@@ -17,7 +16,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** What one reading may take. The defaults are production's; a test lowers them. */
@@ -59,23 +57,9 @@ private val HOST_CHECK_EXECUTOR = ThreadPoolExecutor(
     ThreadPoolExecutor.AbortPolicy(),
 )
 
-/**
- * Resolves a host for the client and judges what it resolved, so that the addresses connected to are the addresses judged: a name
- * that answers differently the second time gains nothing. A literal address is never looked up here; the reading judges it.
- */
-internal fun judgedDns(lookup: (String) -> Array<InetAddress> = InetAddress::getAllByName): Dns = Dns { hostname ->
-    var resolved = emptyArray<InetAddress>()
-    try {
-        requireConnectableHost(hostname) { host -> lookup(host).also { resolved = it } }
-    } catch (_: ConnectorException) {
-        throw UnknownHostException("The host of Toadie is refused")
-    }
-    resolved.toList()
-}
-
 /** The source over Toadie's GraphQL API, as production wires it. */
 fun toadieSource(connection: ToadieConnection, developmentMode: Boolean): ToadieSource =
-    ToadieGraphqlSource(connection, OperatorHttp.forToadie(developmentMode, judgedDns()))
+    ToadieGraphqlSource(connection, OperatorHttp.forToadie(developmentMode))
 
 /**
  * Reads Toadie's integration GraphQL API (`.claude/docs/security.md` "Reading Toadie"): a page of blueprints, then the entities of

@@ -5,6 +5,7 @@ import ch.nokillswit.auth.ProviderSignOutResult
 import ch.nokillswit.infra.catchingFailures
 import ch.nokillswit.infra.fetch.OperatorHttp
 import ch.nokillswit.infra.fetch.OperatorHttpException
+import ch.nokillswit.infra.fetch.OperatorHttpFailure
 import com.auth0.jwt.JWT
 import com.auth0.jwt.exceptions.JWTDecodeException
 import io.ktor.http.URLBuilder
@@ -35,8 +36,9 @@ internal fun ssoErrorLocation(error: String): String = "/login#sso_error=$error"
  * A sign-in attempt that ends at the error redirect. [reason] is the precise `login.sso_failure` audit reason; [error] is
  * the coarse, user-facing `sso_error` code. [email] and [subject] are set only once the ID token's signature verified.
  * [userId] is the soft-deleted account of an `account_deleted` refusal (the row an admin releases).
- * [host] is the unreachable issuer-side host of an `idp_unavailable` failure (never a URL). [clearCookie] is false when the
- * request did not prove it owns the attempt (a state mismatch or replay): such a request must leave the browser's valid
+ * [host] is the unreachable issuer-side host of an `idp_unavailable` failure (never a URL) and [failure] what became of the call
+ * to it, which tells a refused address from a provider that is down; only the audit trail is told either. [clearCookie] is false
+ * when the request did not prove it owns the attempt (a state mismatch or replay): such a request must leave the browser's valid
  * attempt cookie alone, or a forged cross-site callback would kill the victim's in-flight sign-in.
  */
 class SsoFlowException(
@@ -48,6 +50,7 @@ class SsoFlowException(
     val host: String? = null,
     val clearCookie: Boolean = true,
     val userId: UInt? = null,
+    val failure: OperatorHttpFailure? = null,
 ) : RuntimeException("SSO sign-in failed: $reason", cause)
 
 /**
@@ -246,7 +249,8 @@ class SsoFlow(
                 cause.email,
                 cause.subject,
             )
-            is OperatorHttpException -> SsoFlowException("idp_unavailable", SSO_ERROR_FAILED, host = cause.host)
+            is OperatorHttpException ->
+                SsoFlowException("idp_unavailable", SSO_ERROR_FAILED, host = cause.host, failure = cause.kind)
             is SsoUpstreamException -> SsoFlowException("idp_unavailable", SSO_ERROR_FAILED)
             is SsoHandoffs.CapacityExceededException -> SsoFlowException("handoff_capacity", SSO_ERROR_FAILED)
             else -> {
