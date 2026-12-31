@@ -3,6 +3,7 @@
 import { API_BASE, ApiError, ownsCurrentSession, safeJson, sessionBoundary, timeoutSignal } from "./http";
 import type { components, paths } from "./schema";
 import { internalReturnLocation } from "../auth";
+import { forgetSsoTest } from "../utils/ssoTest";
 import { clearSession, getRefreshToken, getToken, persistSession } from "./session";
 
 type LoginBody = paths["/api/v1/login"]["post"]["requestBody"]["content"]["application/json"];
@@ -83,7 +84,7 @@ export async function confirmPasswordReset(token: string, password: string): Pro
 }
 
 /** Only an http(s) URL may be navigated to; anything else (javascript:, data:, junk) reads as absent. */
-function httpUrlOrNull(value: unknown): string | null {
+export function httpUrlOrNull(value: unknown): string | null {
   if (typeof value !== "string") return null;
   try {
     const { protocol } = new URL(value);
@@ -185,6 +186,8 @@ export function startSsoLogin(from?: { pathname?: unknown; search?: unknown; has
   } catch {
     // Storage blocked: the sign-in still works, it just lands on the home page.
   }
+  // A failure of this sign-in is not the end of a test sign-in that was left unfinished.
+  forgetSsoTest();
   window.location.assign(`${API_BASE}/api/v1/login/sso/start`);
 }
 

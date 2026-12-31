@@ -14,11 +14,13 @@ import OwnerFormModal from "../components/OwnerFormModal";
 import ResultsDecisionModal from "../components/ResultsDecisionModal";
 import SavedQueryModal from "../components/SavedQueryModal";
 import SchemaDocumentModal from "../components/SchemaDocumentModal";
+import SsoSettingsModal from "../components/SsoSettingsModal";
 import { theme } from "../theme";
 import { classificationRef, database } from "./databaseFixtures";
 import { jsonResponse } from "./http";
 import { mailSettings } from "./mailFixtures";
 import { render, screen } from "./render";
+import { ssoSettings } from "./ssoFixtures";
 
 /*
  * A dialog that is opened again before it has faded out is about the thing it is opened for now (`useOpening`). With what was typed
@@ -62,6 +64,12 @@ const DIALOGS: { dialog: string; field: RegExp; starts: (name: string) => string
     field: /^Public address/,
     starts: (name) => name,
     draw: (opened, name) => <MailSettingsModal opened={opened} settings={mailSettings({ publicUrl: name })} onClose={nothing} />,
+  },
+  {
+    dialog: "single sign-on settings",
+    field: /^Name on the sign-in page/,
+    starts: (name) => name,
+    draw: (opened, name) => <SsoSettingsModal opened={opened} settings={ssoSettings({ label: name })} onClose={nothing} />,
   },
   {
     dialog: "saved query",

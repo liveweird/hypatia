@@ -30,6 +30,14 @@ export const MAIL_USERNAME_MAX = 320;
 export const MAIL_PASSWORD_MAX = 1000;
 export const MAIL_FROM_MAX = 254;
 export const MAIL_PUBLIC_URL_MAX = 2048;
+/** The single sign-on settings: `SsoSettingsRequest`. */
+export const SSO_LABEL_MAX = 50;
+export const SSO_ISSUER_MAX = 512;
+export const SSO_CLIENT_ID_MAX = 255;
+export const SSO_CLIENT_SECRET_MAX = 1000;
+export const SSO_SCOPES_MAX = 500;
+export const SSO_EMAIL_DOMAINS_MAX = 100;
+export const SSO_EMAIL_DOMAIN_MAX = 253;
 /** The name of a saved query: `SavedQueryRequest.name`. */
 export const SAVED_QUERY_NAME_MAX = 100;
 

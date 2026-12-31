@@ -2,7 +2,9 @@ import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { act, renderWithProviders, screen, waitFor } from "../test/render";
-import { useLocation } from "react-router-dom";
+import { Route, Routes, useLocation } from "react-router-dom";
+import { RedirectIfAuthed } from "../auth";
+import i18n from "../i18n";
 import { jsonResponse } from "../test/http";
 import Login from "./Login";
 
@@ -283,12 +285,93 @@ describe("Login", () => {
       ["cancelled", /sign-in was cancelled/i],
       ["expired", /took too long and expired/i],
       ["failed", /single sign-on failed/i],
-      ["not_allowed", /cannot sign in through single sign-on/i],
+      ["not_allowed", /cannot sign in through single sign-on\. If you have a password, use it/i],
       ["something_new", /single sign-on failed/i],
     ])("#sso_error=%s renders its alert and strips the fragment", async (code, message) => {
       renderWithProviders(<><Login /><LocationProbe /></>, { route: `/login#sso_error=${code}` });
       expect(await screen.findByText(message)).toBeInTheDocument();
       await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(/^\/login$/));
+    });
+
+    test("the refusal of an account reads for a person who has none, in Polish too", async () => {
+      await i18n.changeLanguage("pl");
+      try {
+        renderWithProviders(<Login />, { route: "/login#sso_error=not_allowed" });
+        expect(await screen.findByText(/^Nie możesz zalogować się przez SSO\. Jeśli masz hasło, użyj go/)).toBeInTheDocument();
+      } finally {
+        await i18n.changeLanguage("en");
+      }
+    });
+
+    describe("a test sign-in that ends here", () => {
+      const remember = (userId: number, at = Date.now()) =>
+        sessionStorage.setItem("hypatia.sso.test", JSON.stringify({ userId, at }));
+
+      function signedIn() {
+        localStorage.setItem("hypatia.auth.token", "access-1");
+        localStorage.setItem("hypatia.auth.userId", "7");
+      }
+
+      function arrive(route = "/login#sso_error=failed") {
+        renderWithProviders(
+          <>
+            <Routes>
+              <Route path="/login" element={<RedirectIfAuthed><Login /></RedirectIfAuthed>} />
+              <Route path="*" element={null} />
+            </Routes>
+            <LocationProbe />
+          </>,
+          { route },
+        );
+        return screen.getByTestId("location");
+      }
+
+      test.each(["failed", "expired"])(
+        "is reported on the Settings page to the administrator who started it (#sso_error=%s)",
+        async (code) => {
+          signedIn();
+          remember(7);
+          const location = arrive(`/login#sso_error=${code}`);
+          await waitFor(() => expect(location).toHaveTextContent(/^\/settings#sso_test=not_returned$/));
+          // The card that reports it forgets the memory, so this only reads.
+          expect(sessionStorage.getItem("hypatia.sso.test")).not.toBeNull();
+        },
+      );
+
+      test.each<[string, () => void]>([
+        ["nothing is remembered", () => {}],
+        ["another account started it", () => remember(8)],
+        ["it was started more than an hour ago", () => remember(7, Date.now() - 61 * 60 * 1000)],
+        ["what is remembered cannot be read", () => sessionStorage.setItem("hypatia.sso.test", "{")],
+      ])("goes home as before when %s", async (_what, arrange) => {
+        signedIn();
+        arrange();
+        const location = arrive();
+        await waitFor(() => expect(location).toHaveTextContent(/^\/$/));
+      });
+
+      test("goes home as before without a failure in the address", async () => {
+        signedIn();
+        remember(7);
+        const location = arrive("/login");
+        await waitFor(() => expect(location).toHaveTextContent(/^\/$/));
+      });
+
+      test("tells a browser that is signed out the failure of a sign-in, and nothing else", async () => {
+        remember(7);
+        const location = arrive();
+        expect(await screen.findByText(/single sign-on failed/i)).toBeInTheDocument();
+        await waitFor(() => expect(location).toHaveTextContent(/^\/login$/));
+      });
+
+      test("is forgotten when a sign-in is begun", async () => {
+        stubAssign();
+        remember(7);
+        optionsResponse = () => jsonResponse(200, { sso: { label: "Okta" } });
+        renderWithProviders(<Login />, { route: "/login" });
+        await userEvent.click(await screen.findByRole("button", { name: "Sign in with Okta" }));
+        expect(sessionStorage.getItem("hypatia.sso.test")).toBeNull();
+      });
     });
 
     test("stripping the error fragment keeps the protected-route origin for the next sign-in", async () => {

@@ -20,6 +20,9 @@ export type MailDraft = {
   publicUrl: string;
 };
 
+/** The button of the card "Outgoing mail": another card of the Settings page takes the keyboard there. */
+export const MAIL_SETTINGS_BUTTON_ID = "mail-settings-open";
+
 export const USUAL_PORTS: Record<MailEncryption, number> = { NONE: 25, STARTTLS: 587, TLS: 465 };
 
 export function draftOf(stored: MailSettings): MailDraft {

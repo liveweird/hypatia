@@ -9,6 +9,7 @@ import {
   TOKEN_KEY,
   USER_ID_KEY,
 } from "./api/session";
+import { lostSsoTestAddress } from "./utils/ssoTest";
 
 const listeners = new Set<() => void>();
 const lifecycleListeners = new Set<() => void>();
@@ -149,7 +150,8 @@ export function RedirectIfAuthed({ children }: { children: ReactElement }): Reac
   const { isAuthenticated } = useAuth();
   const location = useLocation();
   if (isAuthenticated) {
-    return <Navigate to={internalReturnLocation(location.state)} replace />;
+    // An administrator's test sign-in that did not come back to the Settings page is reported there.
+    return <Navigate to={lostSsoTestAddress(location.hash) ?? internalReturnLocation(location.state)} replace />;
   }
   return children;
 }

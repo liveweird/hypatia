@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { MAIL_SETTINGS_KEY, getMailSettings, type MailEncryption, type MailSettings } from "../api/mail";
 import { isAdmin } from "../api/session";
 import { useModalTarget } from "../hooks/useModalTarget";
-import { serverName } from "../utils/mailSettings";
+import { MAIL_SETTINGS_BUTTON_ID, serverName } from "../utils/mailSettings";
 import { loadErrorMessage } from "../utils/saveError";
 import LoadingBlock from "./LoadingBlock";
 import MailSettingsModal from "./MailSettingsModal";
@@ -35,6 +35,7 @@ export default function MailSettingsCard() {
           {/* One button in one place, whatever its words: the keyboard comes back to it after the first save too. */}
           {stored && (
             <Button
+              id={MAIL_SETTINGS_BUTTON_ID}
               size="xs"
               variant="default"
               leftSection={saved ? <IconPencil size={14} /> : <IconMail size={14} />}

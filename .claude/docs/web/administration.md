@@ -15,7 +15,7 @@ Part of the frontend guide, `web/CLAUDE.md`, which has the rules for every scree
 
 ## Settings (`pages/Settings.tsx`, ADMIN only)
 
-What an administrator sets for the whole installation, one card each: outgoing mail with its dialog, then the two switches. The server side of mail: `.claude/docs/security.md` "Outbound email".
+What an administrator sets for the whole installation, one card each: outgoing mail with its dialog, single sign-on with its dialog, test and switch, then the two switches. The server side: `.claude/docs/security.md` "Outbound email" and "SSO login (OIDC)".
 
 **The card "Outgoing mail"** (`components/MailSettingsCard.tsx`, `api/mail.ts`; only an administrator asks for `GET /api/v1/mail/settings`, cached under `MAIL_SETTINGS_KEY`) says in words where mail goes now: off, through which server (how, from which address, signed in as whom or not), or to the application log. It warns when the stored settings cannot be read (`passwordUnreadable`), when nothing can be sent for another reason (`unusable`) and when mail is on without a public address, and says who saved last. It has one button, "Set up mail" before the first save and "Edit mail settings" after it.
 
@@ -26,7 +26,31 @@ What an administrator sets for the whole installation, one card each: outgoing m
 - **The password is required** as soon as a username is set and the host (without case), port, encryption or username differ from the stored ones, or there is no stored password that can be read. A username without encryption is refused outside development, and "None" says that codes and reset links cross the network readable.
 - **A test counts only for what it tried**: a change of any tested field (`TESTED_FIELDS`) takes its outcome away. The server ends a test before the request is given up on; a request that times out all the same says that nobody knows whether the mail went.
 - **A save asks first** when it switches mail off, or brings a mail server, a sign-in or a sender that was not tested successfully in this dialog as it is now; where mail goes on leaving as it did (only the public address changed), it asks nothing. The question stands above the buttons (`role="alertdialog"`, the focus on "Go back"), says how many people, and how many administrators among them, sign in with a mailed code (`codeByMail`), is shorter when nobody does, and never blocks.
-- A save reads the public options again (`LOGIN_OPTIONS_KEY`: whether mail is sent at all).
+- A save reads the public options again (`LOGIN_OPTIONS_KEY`: whether mail is sent at all) and the single sign-on settings (`SSO_SETTINGS_KEY`: the redirect address is made from the public address).
+
+**The card "Single sign-on"** (`components/SsoSettingsCard.tsx`, `api/sso.ts`; only an administrator asks for `GET /api/v1/sso/settings`, cached under `SSO_SETTINGS_KEY`) says off, on, or on but not in effect, in a badge and a sentence; then the name on the sign-in page, the host of the provider with who tested it and when (of the settings **in use**; before a test, the one entered) and who saved last. The form and what people sign in with are two copies, and the warnings keep them apart:
+
+- the client secret cannot be read (the entered one, or only the tested one, each with its own words);
+- the tested settings cannot be used here: switched on, not `inEffect`, and the secret of `inUse` opens (an `http` issuer outside development, or a value changed outside);
+- changes wait for a test (`inUse` and not `tested`), with the new redirect address where the public address moved; not said where nobody can sign in with the tested settings anyway;
+- no public address, with a button that takes the keyboard to the button of the mail card (`MAIL_SETTINGS_BUTTON_ID`);
+- no administrator with a password, with the way to Users.
+
+One button, "Set up single sign-on" before the first save and "Edit single sign-on" after it.
+
+**The dialog "Single sign-on settings"** (`components/SsoSettingsModal.tsx`; `utils/ssoSettings.ts`) is built as the mail one: a write-only client secret, `gcTime: 0` and never a mutation's variable, a `400` at its field, a `409` `sso-settings-changed` that keeps what was typed and offers **Load the latest version** (`rebaseSso`; a typed secret is cleared where the issuer or client ID it was typed beside changed). The secret belongs to an issuer and a client ID: without both the field is disabled and nothing is sent, and another one of either requires it where one is stored. Scopes and admitted domains are judged while typed, by the server's expressions; the domains are one text, split at spaces, commas and semicolons. A warning with the number of linked accounts stands under the issuer while it is not the one in use. The redirect and sign-out addresses are read-only, each with a copy button. The form never switches: it sends `enabled` as stored.
+
+**The test sign-in** (`components/SsoTestSignIn.tsx`, `hooks/useSsoTest.ts`, `utils/ssoTest.ts`):
+
+- The button is there once issuer, client ID and a readable secret are saved and there is a public address. It sends the `revision` of the values on screen, never a freshly read one.
+- A test can only be finished at the origin of the redirect address (the attempt cookie and the session are per origin): the card warns before the start when the app is open elsewhere.
+- A start that fails says its `problem` in words; a `409` or `429` is said too, and the settings are read again. `authorizationUrl` is followed with `window.location.assign`, as the sign-in button does, and only an `http(s)` one.
+- `/settings#sso_test=<code>` is read once, removed from the address, and the settings and the public options are read again, whatever the code. **Success is said only from what the settings say** (`tested`), for anybody can link to `#sso_test=ok`. `expired`, `failed` and `not_returned` do not prove that nothing was recorded, so on tested settings they read as "no clear result". An unknown code is a general failure.
+- A started test is remembered in `sessionStorage` (`hypatia.sso.test`: who, when, kept an hour). A callback the server cannot tell from a sign-in's (expired cookie, throttled) ends at `/login#sso_error=`; `RedirectIfAuthed` then leads a signed-in browser with that memory to `/settings#sso_test=not_returned` (the SPA's own code). The card forgets the memory when it reads a code, and `startSsoLogin` forgets it too.
+
+**The switch** (`components/SsoSwitch.tsx`) always asks first: on says how many administrators have a password (and that the tested settings are the ones used, where changes wait), off how many accounts have none and cannot sign in until it is on again. It saves everything as stored without a secret. It is disabled, with the reason, while nothing was tested or no administrator has a password. After a refusal that another try would not change, the dialog's confirm button is disabled. Its description is a text beside it, not the Switch's `description`, which Mantine reads as part of the name.
+
+A save, the switch and a return from a test invalidate `LOGIN_OPTIONS_KEY`.
 
 **The cards "Agent access (MCP)" and "Telemetry"** (`components/SwitchCard.tsx`, shared; `AgentAccessCard.tsx`, `TelemetryCard.tsx`; `api/switches.ts`, one read of both under `SWITCHES_KEY`, `hooks/useSwitch.ts`) say whether the switch is on, what it does and who changed it last (nothing where it never was), and save at once. The switch shows only what was read: the old state while a save is under way and after one that failed, none after a read that failed; the switches are read again after every save. A `409` `database-busy` is said as somebody else changing the switch. Turning agent access off or on asks first (`ConfirmActionModal`, which keeps a failure) and says how many active keys stop working, or work at once and how many of those are `trusted`: the list of integration clients has no filter and keeps the revoked ones, so every page is read when the dialog opens (`countActiveIntegrationClients`), and until the count is there, or where it cannot be had, the question names no number. The telemetry switch asks nothing. The agent card gives the address agents use (this page's origin and `/integration/mcp`, with a copy button) and leads to Integration clients.
 

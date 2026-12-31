@@ -19,6 +19,7 @@ import {
   type MailTest,
   type MailTransport,
 } from "../api/mail";
+import { SSO_SETTINGS_KEY } from "../api/sso";
 import { focusIsLost, useFocusAfterFailure } from "../hooks/useFocusAfterRemoval";
 import { useOpening } from "../hooks/useOpening";
 import {
@@ -188,6 +189,8 @@ function SettingsForm({
       await queryClient.cancelQueries({ queryKey: MAIL_SETTINGS_KEY });
       queryClient.setQueryData(MAIL_SETTINGS_KEY, saved);
       onClose();
+      // The redirect address of single sign-on is made from the public address, on the same page.
+      void queryClient.invalidateQueries({ queryKey: SSO_SETTINGS_KEY });
       // Whether mail is sent at all is part of the public options.
       await queryClient.invalidateQueries({ queryKey: LOGIN_OPTIONS_KEY });
     },
