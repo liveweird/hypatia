@@ -11,6 +11,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -156,6 +157,22 @@ class UserSuggestionMailTest {
         assertFalse(jsonClient().get("/api/v1/login/options").body<LoginOptionsResponse>().mailEnabled)
         assertEquals(HttpStatusCode.ServiceUnavailable, me.putJson(path(id), UserSuggestionMailRequest(true)).status)
         assertFalse(me.get("/api/v1/users/$id").body<UserResponse>().suggestionMail)
+        assertEquals(HttpStatusCode.NoContent, me.putJson(path(id), UserSuggestionMailRequest(false)).status)
+    }
+
+    @Test
+    fun `mail settings that cannot be read are mail that cannot be sent, and it can still be turned off`() = testApplication {
+        configureApp()
+        mailGate { error("the settings cannot be read") }
+        startApplication()
+        val email = uniqueEmail("mail-unread")
+        val id = TestUsers.seed(email, "pw")
+        val me = authedClient(email, "pw")
+
+        val refused = me.putJson(path(id), UserSuggestionMailRequest(true))
+
+        assertEquals(HttpStatusCode.ServiceUnavailable, refused.status, refused.bodyAsText())
+        assertFalse("settings cannot be read" in refused.bodyAsText())
         assertEquals(HttpStatusCode.NoContent, me.putJson(path(id), UserSuggestionMailRequest(false)).status)
     }
 

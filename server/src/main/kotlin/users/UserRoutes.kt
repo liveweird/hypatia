@@ -13,6 +13,7 @@ import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.authz.requireAdmin
 import ch.nokillswit.authz.requireSelf
 import ch.nokillswit.authz.requireSelfOrAdmin
+import ch.nokillswit.infra.catchingFailures
 import ch.nokillswit.infra.mail.mail
 import ch.nokillswit.infra.mail.respondMailUnavailable
 import ch.nokillswit.infra.db.orVanished
@@ -329,12 +330,12 @@ fun Application.configureUserRoutes() {
             }
             // The mail about suggestions that wait: the person themselves ONLY, an administrator included (nobody may sign somebody else
             // up for mail). Guard before receive, so 403 wins over 400; idempotent; a deployment that cannot send mail does not take it
-            // ON (503, the answer of every feature that needs mail), but always takes it OFF.
+            // ON (503, the answer of every feature that needs mail, also while the mail settings cannot be read), but always takes it OFF.
             put<Users.Id.SuggestionMail> { route ->
                 val caller = call.caller()
                 requireSelf(caller, route.parent.id)
                 val req = call.receive<UserSuggestionMailRequest>()
-                if (req.enabled && call.application.mail().now() == null) {
+                if (req.enabled && !call.application.canSendMail()) {
                     return@put call.respondMailUnavailable("the mail about suggestions")
                 }
                 val existing = userService.setSuggestionMail(route.parent.id, req.enabled).orNotFound("User")
@@ -351,4 +352,10 @@ fun Application.configureUserRoutes() {
             }
         }
     }
+}
+
+/** Settings that cannot be read are mail that cannot be sent, as for a sign-in code and a password reset. */
+private suspend fun Application.canSendMail(): Boolean = catchingFailures({ mail().now() != null }) { failure ->
+    log.error("The mail settings could not be read for the mail about suggestions ({})", failure.javaClass.simpleName)
+    false
 }

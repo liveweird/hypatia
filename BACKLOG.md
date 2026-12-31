@@ -79,8 +79,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Mail settings changed in the database, not in the app.** The password is sealed to its server, but the sender and the public address
   are not: whoever can write to the database can change where the links in mail lead, without an audit event. Seal them too, or keep the
   limit that `.claude/docs/security.md` "Outbound email" states.
-- [new] **Signing up for the mail about suggestions while the mail settings cannot be read** answers `500`; sign-in and password reset answer
-  `503` (`users/UserRoutes.kt`).
 - [new] **An agent's request before its call can hold a database connection for 30 s.** The switch and the key are read under a limit of 5 s, but
   PostgreSQL ends a statement that waits for a lock only after 30 s, and the answer waits with it. `withStatementBudget` would bound both.
 - [new] **Server tests that fail only because the computer is busy.** Five hit their time limit (one minute, in one case 20 s) in a full local
