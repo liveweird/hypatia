@@ -24,7 +24,7 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 val SsoSettingsServiceKey = AttributeKey<SsoSettingsService>("SsoSettingsService")
 
-/** How long a write waits for the row of the settings, and for the row of whoever started a test. */
+/** How long a write waits for the row of the settings, and for the rows of whoever started a test and of their session. */
 private const val WRITE_WAIT_MILLIS = 5_000L
 
 private const val STORED_COLUMNS = "enabled, label, auto_provision, allowed_email_domains, issuer, client_id, client_secret_enc, " +
@@ -258,6 +258,35 @@ class SsoSettingsService(
         return SsoNow(connection, stored.label, stored.admittedDomains, stored.autoProvision)
     }
 
+    /**
+     * The settings as entered, for a test sign-in: with the client secret, the redirect address of now, and judged again, for the
+     * row may have been written outside, or in another mode.
+     */
+    suspend fun entered(): SsoEntered = transaction { asEntered(stored(), redirectUriNow()) }
+
+    private fun asEntered(stored: Stored, redirectUri: String?): SsoEntered {
+        val issuer = stored.issuer
+        val clientId = stored.clientId
+        val secret = openOrNull(stored.secretEnc, stored.seal)
+        val problem = when {
+            issuer == null || clientId == null || stored.secretEnc == null -> SsoTestProblem.INCOMPLETE
+            ssoIssuerProblem(issuer, developmentMode) != null || callableAddressProblem(issuer) != null -> SsoTestProblem.HOST_NOT_ALLOWED
+            clientId.isBlank() || ssoScopesProblem(ssoScopeTokens(stored.scopes)) != null -> SsoTestProblem.INCOMPLETE
+            redirectUri == null -> SsoTestProblem.NO_PUBLIC_ADDRESS
+            secret == null -> SsoTestProblem.SECRET_UNREADABLE
+            else -> null
+        }
+        if (problem != null) return SsoEntered.Unusable(stored.revision, problem, issuer)
+        val connection = SsoConnection(
+            checkNotNull(issuer),
+            checkNotNull(clientId),
+            checkNotNull(secret),
+            stored.scopes,
+            checkNotNull(redirectUri),
+        )
+        return SsoEntered.Ready(stored.revision, connection, stored.admittedDomains)
+    }
+
     /** The copy in use as a connection, judged again at every use: the row may have been written outside, or in another mode. */
     private fun usable(inUse: StoredInUse): SsoConnection? {
         val valuesOk = ssoIssuerProblem(inUse.issuer, developmentMode) == null &&
@@ -371,11 +400,13 @@ class SsoSettingsService(
 
     /**
      * Writes the values a passed test sign-in ran with as the copy in use, and one more revision. Under the lock of the row: only
-     * while the revision is the one the test read, whoever started it is still the same active administrator and the public address
-     * still makes the redirect address the test ran with. What is written is [tested], never anything read from the row.
+     * while the revision is the one the test read, whoever started it is still the same active administrator in the same session and
+     * the public address still makes the redirect address the test ran with. What is written is [tested], never anything read from
+     * the row.
      *
-     * Locks: the settings, then the public address, then the account. Not the account before the address: a mail save holds the
-     * address and shares the account it writes as `updated_by`, which a demotion may hold while it waits for this one.
+     * Locks: the settings, then the public address, then the account, then the session (an account is locked before its session
+     * everywhere). Not the account before the address: a mail save holds the address and shares the account it writes as
+     * `updated_by`, which a demotion may hold while it waits for this one.
      */
     suspend fun recordTest(tested: SsoTested): SsoTestRecord = writing {
         val stored = stored(forUpdate = true)
@@ -383,6 +414,7 @@ class SsoSettingsService(
         when {
             stored.revision != tested.revision -> SsoTestRecord.SettingsChanged
             !holdsAdministrator(tested.adminId, tested.adminAuthVersion) -> SsoTestRecord.NotAdministrator
+            !holdsSession(tested) -> SsoTestRecord.NotAdministrator
             redirectUri != tested.connection.redirectUri -> SsoTestRecord.AddressChanged
             else -> writeInUse(stored, tested)
         }
@@ -394,6 +426,15 @@ class SsoSettingsService(
             .sql(" AND \"role\" = ").bind(UserRole.ADMIN.name)
             .sql(" AND auth_version = ").bind(authVersion)
             .sql(" AND NOT marked_as_deleted AND NOT service_account FOR SHARE")
+            .rows { true }.isNotEmpty()
+
+    /** Whether that session is still there, its row shared so that no sign-out ends it before the commit. */
+    private suspend fun holdsSession(tested: SsoTested): Boolean =
+        SqlText("SELECT id FROM auth_sessions WHERE id = ").bind(tested.sessionId)
+            .sql(" AND user_id = ").bind(tested.adminId)
+            .sql(" AND auth_version = ").bind(tested.adminAuthVersion)
+            .sql(" AND expires_at > ").bind(System.currentTimeMillis())
+            .sql(" FOR SHARE")
             .rows { true }.isNotEmpty()
 
     private suspend fun writeInUse(stored: Stored, tested: SsoTested): SsoTestRecord.Recorded {

@@ -268,7 +268,7 @@ class SsoConfigTest {
         val factories = listOf("infra/fetch/OperatorHttp.kt")
         assertEquals(factories, sitesOf(Regex("""\bOperatorHttp\s*\(""")), "OperatorHttp is built by its factories only (security.md)")
 
-        for ((factory, taker) in listOf("forSso" to "auth/sso/", "forToadie" to "toadie/")) {
+        for ((factory, taker) in listOf("forSso" to "auth/sso/", "forSsoTest" to "auth/sso/", "forToadie" to "toadie/")) {
             val sites = sitesOf(Regex("""\b$factory\b"""))
             val stray = sites.filterNot { it in factories || it.startsWith(taker) }
             assertEquals(emptyList(), stray, "OperatorHttp.$factory may be taken only under $taker (security.md)")

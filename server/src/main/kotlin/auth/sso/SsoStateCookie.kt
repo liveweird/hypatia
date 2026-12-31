@@ -24,6 +24,23 @@ private const val STATE_TTL_MILLIS = 10 * 60 * 1000L
 private const val MAX_COOKIE_LENGTH = 2048
 private const val RANDOM_BYTES = 32
 
+/**
+ * What makes an attempt a test of the settings as entered (`SsoSettingsTest`): who started it, and what the row said then. The
+ * signature covers it, so a browser can neither add nor take away that an attempt is a test.
+ */
+@Serializable
+class SsoAttemptTest(
+    val adminId: UInt,
+    /** The starter's session: once it has ended, so has the test. A refresh of its tokens keeps it. */
+    val sessionId: String,
+    /** The credential epoch of that session. */
+    val adminAuthVersion: Long,
+    /** The revision of the settings that the test runs. */
+    val revision: Long,
+    /** The redirect address that the public address made at the start. */
+    val redirectUri: String,
+)
+
 /** What one sign-in attempt carries across the IdP round trip; lives only in the signed cookie. */
 @Serializable
 class SsoAttempt(
@@ -39,6 +56,8 @@ class SsoAttempt(
     val conn: String,
     /** Epoch millis after which the attempt is dead. */
     val exp: Long,
+    /** Set for a test of the settings, which signs nobody in; absent from the cookie of a sign-in. */
+    val test: SsoAttemptTest? = null,
 )
 
 /**
@@ -51,14 +70,18 @@ class SsoAttempt(
 class SsoStateCookie(jwtSecret: String, private val clock: Clock = Clock.systemUTC()) {
     private val key = SecretKeySpec(hmac(jwtSecret.toByteArray(Charsets.UTF_8), STATE_KEY_LABEL.toByteArray(Charsets.UTF_8)), "HmacSHA256")
 
-    /** A fresh attempt: random state, nonce, PKCE verifier and bind, valid for ten minutes, under the settings marked [conn]. */
-    fun newAttempt(conn: String): SsoAttempt = SsoAttempt(
+    /**
+     * A fresh attempt: random state, nonce, PKCE verifier and bind, valid for ten minutes, under the settings marked [conn]; with
+     * [test] a test of them.
+     */
+    fun newAttempt(conn: String, test: SsoAttemptTest? = null): SsoAttempt = SsoAttempt(
         state = randomToken(),
         nonce = randomToken(),
         verifier = randomToken(),
         bind = randomToken(),
         conn = conn,
         exp = clock.millis() + STATE_TTL_MILLIS,
+        test = test,
     )
 
     fun seal(attempt: SsoAttempt): String {

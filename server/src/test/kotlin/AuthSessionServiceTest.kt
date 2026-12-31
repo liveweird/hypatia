@@ -57,6 +57,7 @@ class AuthSessionServiceTest {
         TestUsers.service.updateGuarded(userId, "Renamed", user.email, UserRole.ADMIN)
         TestUsers.service.updateGuarded(userId, "Renamed", user.email, UserRole.ADMIN)
         assertTrue(sessions.isActive(id, userId), "cosmetic/no-op edits preserve sessions")
+        assertEquals(0L, sessions.activeEpoch(id, userId))
         val results = coroutineScope {
             (1..2).map { async { TestUsers.service.updatePassword(userId, hashPassword("new-password", cost = 4), 0) } }
                 .awaitAll()
@@ -64,6 +65,7 @@ class AuthSessionServiceTest {
         assertEquals(listOf(0, 1), results.sorted())
         assertEquals(1L, TestUsers.service.read(userId)!!.authVersion)
         assertFalse(sessions.isActive(id, userId))
+        assertNull(sessions.activeEpoch(id, userId), "a session of an earlier epoch has none, not the account's new one")
         assertFalse(sessions.renew(id, userId, 0, now + 60_000))
         assertFalse(sessions.renew(id, userId, 1, now + 60_000))
         assertFalse(sessions.create(UUID.randomUUID().toString(), userId, 0, now + 60_000))

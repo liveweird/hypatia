@@ -6,6 +6,8 @@ import ch.nokillswit.infra.fetch.OperatorHttpException
 import ch.nokillswit.infra.fetch.OperatorHttpFailure
 import ch.nokillswit.infra.fetch.OperatorResponse
 import ch.nokillswit.infra.fetch.TOADIE_QUEUE_CAPACITY
+import ch.nokillswit.infra.fetch.SSO_TEST_QUEUE_CAPACITY
+import ch.nokillswit.infra.fetch.SSO_TEST_WORKERS
 import ch.nokillswit.infra.fetch.TOADIE_WORKERS
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -549,6 +551,23 @@ class OperatorHttpTest {
 
     @Test
     fun `a stalled Toadie fills a pool of its own and the sign-in calls still answer`() {
+        val toadie = OperatorHttp.forToadie(allowHttp = true)
+        assertAPoolOfItsOwn(TOADIE_WORKERS, TOADIE_QUEUE_CAPACITY, OperatorHttp(allowHttp = true)) {
+            toadie.postJson("$it/held", "{}", "key-123")
+        }
+    }
+
+    @Test
+    fun `a stalled provider under test fills a pool of its own and people still sign in`() {
+        val testing = OperatorHttp.forSsoTest(allowHttp = true)
+        // The client that the sign-in is wired with.
+        assertAPoolOfItsOwn(SSO_TEST_WORKERS, SSO_TEST_QUEUE_CAPACITY, OperatorHttp.forSso(allowHttp = true)) {
+            testing.getJson("$it/held")
+        }
+    }
+
+    /** Fills the pool that [held] calls through, to one call more than it takes, and asks [other] meanwhile. */
+    private fun assertAPoolOfItsOwn(workers: Int, queueCapacity: Int, other: OperatorHttp, held: suspend (base: String) -> Unit) {
         val arrived = AtomicInteger()
         val release = CountDownLatch(1)
         val handlers = Executors.newCachedThreadPool()
@@ -566,23 +585,22 @@ class OperatorHttpTest {
         server.start()
         try {
             val base = "http://127.0.0.1:${server.address.port}"
-            val toadie = OperatorHttp.forToadie(allowHttp = true)
             runBlocking {
                 // Undispatched: a call is in the pool when async returns. The worker takes the first before the others are asked for,
                 // since an idle worker picks a queued call up a moment later than it is queued.
-                fun held() = async(start = CoroutineStart.UNDISPATCHED) { toadie.postJson("$base/held", "{}", "key-123") }
-                val calls = MutableList(TOADIE_WORKERS) { held() }
+                fun call() = async(start = CoroutineStart.UNDISPATCHED) { held(base) }
+                val calls = MutableList(workers) { call() }
                 withContext(Dispatchers.IO) {
                     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                    while (arrived.get() < TOADIE_WORKERS && System.nanoTime() < deadline) Thread.onSpinWait()
-                    assertEquals(TOADIE_WORKERS, arrived.get())
+                    while (arrived.get() < workers && System.nanoTime() < deadline) Thread.onSpinWait()
+                    assertEquals(workers, arrived.get())
                 }
-                // Two wait; the next is turned away.
-                repeat(TOADIE_QUEUE_CAPACITY) { calls += held() }
-                val rejected = assertFailsWith<OperatorHttpException> { toadie.postJson("$base/held", "{}", "key-123") }
+                // The queued ones wait; the next is turned away.
+                repeat(queueCapacity) { calls += call() }
+                val rejected = assertFailsWith<OperatorHttpException> { held(base) }
                 assertEquals(OperatorHttpFailure.BUSY, rejected.kind)
-                assertEquals("ok", OperatorHttp(allowHttp = true).getJson("$base/issuer").body)
-                assertEquals(TOADIE_WORKERS, arrived.get(), "Toadie has one worker, so one call is out")
+                assertEquals("ok", other.getJson("$base/issuer").body)
+                assertEquals(workers, arrived.get(), "no more calls are out than the pool has workers")
                 calls.reversed().forEach { it.cancelAndJoin() }
             }
         } finally {
@@ -629,6 +647,29 @@ class OperatorHttpTest {
     }
 
     // ---- the address rule of single sign-on -------------------------------------------------
+
+    @Test
+    fun `a host is judged without a call as a call would judge it`() {
+        val asked = mutableListOf<String>()
+        val client = OperatorHttp.forSso(allowHttp = false) { name ->
+            asked += name
+            when (name) {
+                "metadata.sso.test" -> arrayOf(InetAddress.getByName("169.254.169.254"))
+                "unknown.sso.test" -> throw UnknownHostException(name)
+                else -> arrayOf(InetAddress.getByName("127.0.0.1"))
+            }
+        }
+        // Nothing listens on the reserved port 1: what passes was not called.
+        runBlocking { client.judgeHost("https://internal.sso.test:1/token") }
+        runBlocking { client.judgeHost("https://127.0.0.1:1/token") }
+        val refused = listOf("https://169.254.169.254/token", "https://2852039166/token", "https://metadata.sso.test/token")
+        for (url in refused) {
+            assertEquals(OperatorHttpFailure.HOST_NOT_ALLOWED, failureOf { client.judgeHost(url) }.kind, url)
+        }
+        assertEquals(OperatorHttpFailure.UNAVAILABLE, failureOf { client.judgeHost("https://unknown.sso.test/token") }.kind)
+        assertEquals(OperatorHttpFailure.INVALID_URL, failureOf { client.judgeHost("http://internal.sso.test/token") }.kind)
+        assertTrue("169.254.169.254" !in asked, "no resolver is asked about a refused address that is written out")
+    }
 
     /** The client of single sign-on, resolving with [lookup]; [asked] takes the names it was asked for. */
     private fun ssoClient(asked: MutableList<String> = mutableListOf(), lookup: (String) -> String = { "127.0.0.1" }) =

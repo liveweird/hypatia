@@ -105,19 +105,9 @@ class SsoFlow(
     /** True when [attempt] began with the settings that [connection] is of ([ssoConnectionMark]). */
     fun beganWith(attempt: SsoAttempt, connection: SsoConnection): Boolean = attempt.conn == ssoConnectionMark(connection)
 
-    /** The IdP location for [attempt]: code flow, query response mode, PKCE S256, the scopes of [connection]. */
+    /** The IdP location for [attempt] ([ssoAuthorizationUrl]). */
     suspend fun authorizationUrl(attempt: SsoAttempt, connection: SsoConnection): String = failuresAsSso {
-        URLBuilder(discovery.endpoints(connection.issuer).authorizationEndpoint).apply {
-            parameters.append("response_type", "code")
-            parameters.append("response_mode", "query")
-            parameters.append("client_id", connection.clientId)
-            parameters.append("redirect_uri", connection.redirectUri)
-            parameters.append("scope", connection.scopes)
-            parameters.append("state", attempt.state)
-            parameters.append("nonce", attempt.nonce)
-            parameters.append("code_challenge", pkceChallenge(attempt.verifier))
-            parameters.append("code_challenge_method", "S256")
-        }.buildString()
+        ssoAuthorizationUrl(discovery.endpoints(connection.issuer).authorizationEndpoint, attempt, connection)
     }
 
     /** Completes one callback. [cookie] is the raw attempt-cookie value; [code]/[state]/[error] are the three query parameters. */
@@ -213,21 +203,10 @@ class SsoFlow(
     private fun describe(cause: Exception): String =
         (cause as? OperatorHttpException)?.let { "${it.javaClass.simpleName}/${it.kind}" } ?: cause.javaClass.simpleName
 
-    /** The token endpoint exchange (`client_secret_basic` + the PKCE verifier); returns the raw `id_token`. */
-    private suspend fun exchangeCode(code: String, attempt: SsoAttempt, connection: SsoConnection): String {
-        val response = http().postForm(
-            discovery.endpoints(connection.issuer).tokenEndpoint,
-            mapOf(
-                "grant_type" to "authorization_code",
-                "code" to code,
-                "redirect_uri" to connection.redirectUri,
-                "code_verifier" to attempt.verifier,
-            ),
-            basicAuth = connection.clientId to connection.clientSecret,
-        )
-        val idToken = if (response.status == 200) parseObject(response.body)?.string("id_token") else null
-        return idToken ?: throw SsoFlowException("token_exchange_failed", SSO_ERROR_FAILED)
-    }
+    /** The raw `id_token` for [code] ([exchangeSsoCode]). */
+    private suspend fun exchangeCode(code: String, attempt: SsoAttempt, connection: SsoConnection): String =
+        http().exchangeSsoCode(discovery.endpoints(connection.issuer).tokenEndpoint, code, attempt, connection)
+            ?: throw SsoFlowException("token_exchange_failed", SSO_ERROR_FAILED)
 
     private fun auditAccount(resolved: SsoResolved, token: VerifiedIdToken, issuer: String) {
         // A just-created account has no acting admin: byUserId is omitted, `via=sso` names the origin (observability.md).

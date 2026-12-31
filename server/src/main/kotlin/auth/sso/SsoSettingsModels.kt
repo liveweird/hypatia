@@ -38,7 +38,57 @@ class SsoTested(
     val adminId: UInt,
     /** The starter's credential epoch at the start: a change of it since ends the test. */
     val adminAuthVersion: Long,
+    /** The session the test was started in: its end ends the test. */
+    val sessionId: String,
 )
+
+/** The settings as entered, as a test sign-in would run them now. */
+sealed interface SsoEntered {
+    /** The revision the row was read at. */
+    val revision: Long
+
+    class Ready(
+        override val revision: Long,
+        val connection: SsoConnection,
+        /** Empty: any domain. */
+        val allowedEmailDomains: Set<String>,
+    ) : SsoEntered
+
+    /** Nothing may be called with them; [issuer] is as stored, for the audit trail's host. */
+    class Unusable(override val revision: Long, val problem: SsoTestProblem, val issuer: String?) : SsoEntered
+}
+
+/** Why a test sign-in did not start: a fixed vocabulary, never a word of the provider's. */
+@Serializable
+enum class SsoTestProblem {
+    /** No issuer, client ID or client secret is stored, or what is stored of them or of the scopes cannot be used. */
+    INCOMPLETE,
+
+    /** There is no public address to make the redirect address from. */
+    NO_PUBLIC_ADDRESS,
+
+    /** The stored client secret cannot be read. */
+    SECRET_UNREADABLE,
+
+    /** The issuer, or an endpoint its discovery names, is an address that may not be called. */
+    HOST_NOT_ALLOWED,
+
+    /** The provider could not be reached, or answered more than is read. */
+    UNREACHABLE,
+    TIMEOUT,
+
+    /** What the issuer answered is no discovery document of it. */
+    DISCOVERY_INVALID,
+    INTERNAL_FAILURE,
+}
+
+/** The start of a test sign-in: the settings are those saved, so only the revision the caller saw is sent. */
+@Serializable
+class SsoTestRequest(val revision: Long)
+
+/** Where the browser goes to sign in at the provider, or why it does not: exactly one of the two is there. */
+@Serializable
+class SsoTestResponse(val authorizationUrl: String?, val problem: SsoTestProblem?)
 
 /** What became of a test sign-in that passed. Only [Recorded] wrote anything. */
 sealed interface SsoTestRecord {
@@ -51,7 +101,7 @@ sealed interface SsoTestRecord {
     /** The public address is another one now than the test ran with. */
     data object AddressChanged : SsoTestRecord
 
-    /** Whoever started the test is no longer the same active administrator. */
+    /** Whoever started the test is no longer the same active administrator, or has signed out of that session. */
     data object NotAdministrator : SsoTestRecord
 }
 

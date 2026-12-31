@@ -23,6 +23,7 @@ import ch.nokillswit.users.UserRole
 import ch.nokillswit.users.UserService
 import io.ktor.server.plugins.BadRequestException
 import java.sql.SQLException
+import java.util.UUID
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -153,9 +154,19 @@ class SsoSettingsServiceTest {
         redirectUri: String = REDIRECT,
     ) = SsoConnection(issuer, clientId, secret, scopes, redirectUri)
 
+    private fun inAnHour() = System.currentTimeMillis() + 3_600_000
+
+    /** A session of [admin], as a sign-in leaves it, and its id. */
+    private fun session(admin: UInt): String = UUID.randomUUID().toString().also {
+        ScheduledCopyDatabase.sql(
+            "INSERT INTO auth_sessions (id, user_id, auth_version, expires_at) " +
+                "VALUES ('$it', $admin, ${authVersion(admin)}, ${inAnHour()})",
+        )
+    }
+
     /** A test sign-in that [admin] started on the row as it is now. */
     private fun testBy(admin: UInt, connection: SsoConnection = connection()) =
-        SsoTested(revision(), connection, admin, authVersion(admin))
+        SsoTested(revision(), connection, admin, authVersion(admin), session(admin))
 
     /** A saved form and a passed test of it, by a new administrator. */
     private suspend fun SsoSettingsService.savedAndTested(connection: SsoConnection = connection()): UInt {
@@ -682,6 +693,33 @@ class SsoSettingsServiceTest {
     }
 
     @Test
+    fun `a test is recorded only while the session it was started in is there`() = runBlocking<Unit> {
+        val admin = account()
+        development.saveSso()
+        val tested = testBy(admin)
+        val session = "id = '${tested.sessionId}'"
+        ScheduledCopyDatabase.sql("UPDATE auth_sessions SET expires_at = 0 WHERE $session")
+        assertEquals(SsoTestRecord.NotAdministrator, development.recordTest(tested), "an expired session")
+        ScheduledCopyDatabase.sql("UPDATE auth_sessions SET expires_at = ${inAnHour()} WHERE $session")
+        val another = SsoTested(tested.revision, tested.connection, admin, tested.adminAuthVersion, session(account()))
+        assertEquals(SsoTestRecord.NotAdministrator, development.recordTest(another), "the session of another account")
+
+        // A sign-out that is under way: the test waits for it and is then refused.
+        val holder = holdLocks("DELETE FROM auth_sessions WHERE $session", url = ScheduledCopyDatabase.jdbcUrl)
+        try {
+            coroutineScope {
+                val record = async { development.recordTest(tested) }
+                awaitBlockedBy(holder.pid)
+                holder.connection.commit()
+                assertEquals(SsoTestRecord.NotAdministrator, withTimeout(EVENT_LIMIT) { record.await() })
+            }
+        } finally {
+            holder.release()
+        }
+        assertEquals(NOTHING_IN_USE, inUse())
+    }
+
+    @Test
     fun `two saves at once are taken one after the other and the second is told`() = runBlocking<Unit> {
         development.saveSso()
         val holder = holdLocks("SELECT 1 FROM sso_settings FOR UPDATE", url = ScheduledCopyDatabase.jdbcUrl)
@@ -824,7 +862,7 @@ class SsoSettingsServiceTest {
         development.saveSso(clientSecret = null, enabled = true)
         val request = SsoSettingsRequest("Acme", ISSUER, CLIENT_ID, SECRET, SCOPES, emptyList(), false, false, 0)
         val now = assertNotNull(development.current())
-        val tested = SsoTested(1, connection(), 1u, 0)
+        val tested = SsoTested(1, connection(), 1u, 0, "a-session")
         for (shown in listOf(
             request.toString(), now.connection.toString(), now.toString(), tested.toString(), development.state().toString(),
         )) {

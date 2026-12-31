@@ -19,6 +19,12 @@ import kotlinx.serialization.json.jsonObject
 val SsoHttpKey = AttributeKey<OperatorHttp>("SsoHttp")
 
 /**
+ * The same for the client of the test sign-in alone, which production builds with [OperatorHttp.forSsoTest]: its pool is not the
+ * one that people sign in through.
+ */
+val SsoTestHttpKey = AttributeKey<OperatorHttp>("SsoTestHttp")
+
+/**
  * A failure talking to the configured issuer (transport error, non-200 discovery/JWKS, a malformed or
  * mismatching document). Maps to the audit reason `idp_unavailable` and the `failed` redirect; the message
  * never carries a URL, a body or a credential.

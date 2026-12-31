@@ -128,9 +128,10 @@ class SsoSettingsRoutesTest {
     /** As a test sign-in that [admin] started on the settings as saved would record it, when it passed. */
     private suspend fun ApplicationTestBuilder.passedTest(admin: UInt, revision: Long) {
         val authVersion = ssoRows("SELECT auth_version FROM users WHERE id = $admin").single().toLong()
+        val session = ssoRows("SELECT id FROM auth_sessions WHERE user_id = $admin").single()
         val connection = SsoConnection(ISSUER, CLIENT_ID, SECRET, SCOPES, REDIRECT)
         assertIs<SsoTestRecord.Recorded>(
-            application.attributes[SsoSettingsServiceKey].recordTest(SsoTested(revision, connection, admin, authVersion)),
+            application.attributes[SsoSettingsServiceKey].recordTest(SsoTested(revision, connection, admin, authVersion, session)),
         )
     }
 

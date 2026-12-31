@@ -159,7 +159,8 @@ the counts. `SearchIndexTest` pins that the planner uses V21's indexes for the n
   `SsoClockKey`. The browser is a client with `followRedirects = false` that carries the attempt cookie by hand (`hypatia_sso`;
   `__Host-hypatia_sso` in a production-mode case), so a test can tamper with, drop or swap it. The shared helpers (`ssoApp`,
   `browser`, `signIn`, `assertRefused`, ...) are in `SsoTestSupport.kt`. Tests: `SsoLoginTest`, `SsoUnlinkTest`, `SsoSignOutTest`, `SsoConfigTest`, `SsoStoresTest`,
-  `SsoGateTest`, `SsoProvidersTest`, `IdTokenVerifierTest`, `PasswordlessAccountTest`.
+  `SsoGateTest`, `SsoProvidersTest`, `IdTokenVerifierTest`, `PasswordlessAccountTest`. The test sign-in is `SsoSettingsTestFlowTest`; it
+  calls through a client of its own (`SsoTestHttpKey`) and counts its limit by a time of its own (`SsoTestTimeKey`).
 - **Bounded stores.** `BoundedTtlStoreTest` is the pure suite of `infra/concurrency/BoundedTtlStore.kt` (injected clock): admit and
   duplicate, refuse versus evict-oldest at capacity, a sweep that drops an expired entry queued behind a live one, atomic `update`,
   single-use `remove`; latch-synchronized contenders pin the ceiling, single use and no lost increment.

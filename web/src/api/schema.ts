@@ -747,6 +747,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sso/settings-test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a test sign-in with the settings as saved
+         * @description Administrators only. Starts a whole sign-in through the provider with the settings as entered, whether single sign-on is on
+         *     or off. The request holds only the `revision` the caller saw; nothing else is taken from it. The answer is where to send the
+         *     browser (`authorizationUrl`) and sets the attempt cookie (`__Host-hypatia_sso` in production, `hypatia_sso` in
+         *     development), which the callback reads; it replaces the cookie of a sign-in that was under way in that browser. The test
+         *     ends at `GET /api/v1/login/sso/callback`, which redirects to `/settings#sso_test=<code>`. A test that passes makes exactly
+         *     the values it ran with the ones in use (`inUse`) and adds one to `revision`; anything else changes nothing. A test creates
+         *     no account, links none and signs nobody in.
+         *
+         *     A test that cannot start is a `200` with a `problem` and no `authorizationUrl`, never a word of the provider's, and sets no
+         *     cookie. `409` `urn:hypatia:sso-settings-changed` when `revision` is not the stored one. In an instance one start calls a
+         *     provider at a time, and at most 10 do in a minute: another is `429` with `Retry-After`. A start that is refused `409` or
+         *     `429`, or that ends with `INCOMPLETE`, `NO_PUBLIC_ADDRESS`, `SECRET_UNREADABLE` or a `HOST_NOT_ALLOWED` of a stored
+         *     issuer that is refused as written (`http` outside development, or an address that may not be called written as one),
+         *     calls nobody and is not counted; a name is looked up only when it is called, and such a start is counted. The test
+         *     belongs to the session it was started in: a sign-out ends it, a refresh of the tokens does not. Never cached
+         *     (`Cache-Control: no-store`).
+         */
+        post: operations["testSsoSettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/switches": {
         parameters: {
             query?: never;
@@ -1952,9 +1987,23 @@ export interface paths {
          *     neither server logs nor a Referer), and every failure redirects to
          *     `/login#sso_error=<cancelled|expired|failed|not_allowed>`; the precise reason goes to
          *     the audit trail only. The attempt cookie is kept on success (the exchange needs it) and
-         *     cleared on failure. While single sign-on is off every callback ends at `failed`. An attempt that
+         *     cleared on failure. While single sign-on is off every callback of a sign-in ends at `failed`. An attempt that
          *     began with another issuer, client ID, scopes or redirect address than those in use now ends at
          *     `expired`; a new client secret disturbs no attempt.
+         *
+         *     The callback of a test sign-in (`POST /api/v1/sso/settings-test`), which the attempt cookie tells, works while single sign-on
+         *     is off. It redirects only to `/settings#sso_test=<ok|cancelled|expired|provider_error|token_refused|token_invalid|email_unverified|domain_not_admitted|unavailable|not_administrator|failed>`,
+         *     never with a sign-in code. `expired`: the settings or the public address changed since the test started, and the code was
+         *     sent nowhere or its result was not recorded. `not_administrator`: whoever started it is no longer the same active
+         *     administrator, or has signed out of the session it was started in. `failed`: the request is not this attempt's or repeats
+         *     one that was redeemed, the settings were held by another write for too long, or Hypatia failed; it does not prove that
+         *     nothing was written, so a client reads the settings again. The cookie is kept after a `state` that is not the attempt's,
+         *     a right `state` without a `code`, and a repeat of a `code` that did not pass (all `failed`), and cleared after every other
+         *     end; a repeat after a pass is `expired` and clears it.
+         *
+         *     The server knows a test by its cookie only: a callback whose test cookie is missing or past its ten minutes, or that is
+         *     throttled, ends as a failed sign-in does, at `/login#sso_error=failed`, or `expired` while single sign-on is on and the
+         *     callback is not throttled.
          */
         get: operations["completeSsoLogin"];
         put?: never;
@@ -1985,7 +2034,7 @@ export interface paths {
          *     and revocation then work as for a password session; email MFA is not applied, the
          *     identity provider owns the second factor). Every failure (unknown, expired, replayed,
          *     wrong browser, account changed or deleted since the callback, single sign-on switched off,
-         *     another issuer, client ID, scopes or redirect address than the attempt began with) is the
+         *     another issuer, client ID, scopes or redirect address than the attempt began with, the cookie of a test sign-in) is the
          *     uniform `401`; a code longer than any issued one (43 characters) is a plain `400` that never reaches the
          *     hand-off. Never cached; rate-limited per client IP with the SSO bucket.
          */
@@ -3826,6 +3875,34 @@ export interface components {
             /** @description The client secret of this copy cannot be read; single sign-on is not in effect. */
             unreadable: boolean;
         };
+        SsoTestRequest: {
+            /**
+             * Format: int64
+             * @description `revision` of the settings as the caller saw them.
+             */
+            revision: number;
+        };
+        /**
+         * @description Why a test sign-in did not start. `INCOMPLETE`: no issuer, client ID or client secret is stored, or what is stored of them
+         *     or of the scopes cannot be used. `NO_PUBLIC_ADDRESS`: there is no public address to make the redirect address from.
+         *     `SECRET_UNREADABLE`: the stored client secret cannot be read. `HOST_NOT_ALLOWED`: the issuer, or an endpoint that its
+         *     discovery names, is an address that may not be called (an `http` issuer outside development included). `UNREACHABLE`: the
+         *     provider could not be reached, or answered more than is read. `TIMEOUT`: it did not answer in time. `DISCOVERY_INVALID`:
+         *     what it answered is no discovery document of that issuer. `INTERNAL_FAILURE`: Hypatia itself failed.
+         * @enum {string}
+         */
+        SsoTestProblem: "INCOMPLETE" | "NO_PUBLIC_ADDRESS" | "SECRET_UNREADABLE" | "HOST_NOT_ALLOWED" | "UNREACHABLE" | "TIMEOUT" | "DISCOVERY_INVALID" | "INTERNAL_FAILURE";
+        /**
+         * @description `SsoTestProblem`, or null. In OpenAPI 3.0 an enumeration admits null only where it lists it.
+         * @enum {string|null}
+         */
+        SsoTestProblemOrNull: "INCOMPLETE" | "NO_PUBLIC_ADDRESS" | "SECRET_UNREADABLE" | "HOST_NOT_ALLOWED" | "UNREACHABLE" | "TIMEOUT" | "DISCOVERY_INVALID" | "INTERNAL_FAILURE" | null;
+        /** @description Where the browser goes to sign in at the provider, or why it does not; one of the two is null. */
+        SsoTestResponse: {
+            /** @description The provider's authorization address for this test. */
+            authorizationUrl: string | null;
+            problem: components["schemas"]["SsoTestProblemOrNull"];
+        };
         /** @description The single sign-on settings. No client secret is part of it. */
         SsoSettingsState: {
             /** @description Single sign-on is switched on. */
@@ -5568,7 +5645,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
             };
         };
-        /** @description Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on /login), or too many imports, catalog queries, path searches, reads of the results to check or pictures of the lineage are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted, or a reading of Toadie was asked for a moment ago, or a connection test of Toadie is running or ten were run within a minute, and likewise for a test of the mail settings. */
+        /** @description Throttled: the per-IP rate limit is exhausted, the account is locked out after failed sign-ins (on /login), or too many imports, catalog queries, path searches, reads of the results to check or pictures of the lineage are already running, or, on a telemetry read (`/api/v1/telemetry/**`), the per-USER telemetry bucket is exhausted, or a reading of Toadie was asked for a moment ago, or a connection test of Toadie is running or ten were run within a minute, and likewise for a test of the mail settings and for the start of a test sign-in. */
         TooManyRequests: {
             headers: {
                 [name: string]: unknown;
@@ -6740,6 +6817,46 @@ export interface operations {
                     "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
                 };
             };
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    testSsoSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SsoTestRequest"];
+            };
+        };
+        responses: {
+            /** @description Where to sign in, or why the test cannot start */
+            200: {
+                headers: {
+                    /** @description The attempt cookie, only with an `authorizationUrl` */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoTestResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description `urn:hypatia:sso-settings-changed` (`revision` is not the stored one). Nothing was started. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalServerError"];
         };
     };
@@ -8452,7 +8569,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Redirect to `/login/sso#code=...` on success, or to `/login#sso_error=...` */
+            /** @description Redirect to `/login/sso#code=...` on success, to `/login#sso_error=...`, or for a test sign-in to `/settings#sso_test=...` */
             302: {
                 headers: {
                     /** @description A relative login-page location */

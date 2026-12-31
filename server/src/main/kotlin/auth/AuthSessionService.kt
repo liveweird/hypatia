@@ -76,13 +76,23 @@ class AuthSessionService(
         }
 
     suspend fun isActive(id: String, userId: UInt): Boolean = suspendTransaction(database) {
-        (Sessions innerJoin Users).select(Sessions.id).where {
-            (Sessions.id eq id) and (Sessions.userId eq userId) and
-                (Sessions.authVersion eq Users.authVersion) and
-                (Users.markedAsDeleted eq false) and (Users.serviceAccount eq false) and
-                (Sessions.expiresAt greater clock())
-        }.count() == 1L
+        (Sessions innerJoin Users).select(Sessions.id).where { active(id, userId) }.count() == 1L
     }
+
+    /**
+     * The credential epoch of the session [id] while it is active, else null: the one it was minted under, which a credential write
+     * made since does not change.
+     */
+    suspend fun activeEpoch(id: String, userId: UInt): Long? = suspendTransaction(database) {
+        (Sessions innerJoin Users).select(Sessions.authVersion).where { active(id, userId) }
+            .toList().singleOrNull()?.get(Sessions.authVersion)
+    }
+
+    private fun active(id: String, userId: UInt): Op<Boolean> =
+        (Sessions.id eq id) and (Sessions.userId eq userId) and
+            (Sessions.authVersion eq Users.authVersion) and
+            (Users.markedAsDeleted eq false) and (Users.serviceAccount eq false) and
+            (Sessions.expiresAt greater clock())
 
     /**
      * Deletes the caller's own session row and returns the ID token it held (null when it held none or was already gone). One

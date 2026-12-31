@@ -41,6 +41,8 @@ internal const val OPERATOR_WORKERS = 2
 internal const val OPERATOR_QUEUE_CAPACITY = 8
 internal const val TOADIE_WORKERS = 1
 internal const val TOADIE_QUEUE_CAPACITY = 2
+internal const val SSO_TEST_WORKERS = 1
+internal const val SSO_TEST_QUEUE_CAPACITY = 2
 private val DEFAULT_OPERATOR_TIMEOUT = Duration.ofSeconds(OPERATOR_TIMEOUT_SECONDS)
 
 private val JSON_MEDIA_TYPE = "application/json".toMediaType()
@@ -61,6 +63,9 @@ private val OPERATOR_HTTP_EXECUTOR = daemonPool("operator-http", OPERATOR_WORKER
 
 /** Toadie's own, so that a Toadie that stalls never delays a sign-in. */
 private val TOADIE_HTTP_EXECUTOR = daemonPool("toadie-http", TOADIE_WORKERS, TOADIE_QUEUE_CAPACITY)
+
+/** The test sign-in's own, so that a provider under test that stalls never delays anybody's sign-in. */
+private val SSO_TEST_HTTP_EXECUTOR = daemonPool("sso-test-http", SSO_TEST_WORKERS, SSO_TEST_QUEUE_CAPACITY)
 
 /** Why an operator call produced no [OperatorResponse]. */
 enum class OperatorHttpFailure {
@@ -107,7 +112,7 @@ class OperatorResponse(
  * so it must NEVER be handed a URL taken from a request: only values of the SSO settings or
  * configuration, of the configured issuer's own discovery document, or of the connection to Toadie,
  * saved or being tested by an administrator. The address rule (`JudgedAddress.kt`) comes with the
- * factory: [forSso], confined to `auth/sso/`, holds every call to it by itself; [forToadie],
+ * factory: [forSso] and [forSsoTest], confined to `auth/sso/`, hold every call to it by themselves; [forToadie],
  * confined to `toadie/`, judges names at the connection, and `toadie/` judges an address that is
  * written out before every use. The constructor itself has no address rule and no caller outside
  * this file (`.claude/docs/security.md` "Operator-configured outbound HTTP").
@@ -115,8 +120,9 @@ class OperatorResponse(
  * The hardening: no redirects, no proxy (the physical socket is
  * direct too), no cookie jar, no retries, a fresh zero-idle connection pool per call, the
  * [MAX_FETCH_BYTES] cap on the declared and the streamed body, one 10-second deadline over the
- * whole exchange, and bounded daemon pools, one for the SSO calls (2 workers, 8 queued) and one
- * for Toadie's (1 worker, 2 queued), so that a stalled server starves only its own callers.
+ * whole exchange, and bounded daemon pools, one for the sign-in calls (2 workers, 8 queued), one
+ * for the test sign-in's and one for Toadie's (1 worker, 2 queued each), so that a stalled server
+ * starves only its own callers.
  * Caller cancellation propagates unchanged.
  *
  * "No retries" takes more than OkHttp's switch for it, which does stop a repeat after `408` but not after `503` with
@@ -134,10 +140,13 @@ class OperatorHttp internal constructor(
     private val allowHttp: Boolean,
     private val timeout: Duration,
     private val executor: Executor,
+    /** What [judgeHost] resolves a name with: the same lookup as that of the client's own resolver. */
+    private val lookup: (String) -> Array<InetAddress> = InetAddress::getAllByName,
     private val customizeClient: (OkHttpClient.Builder) -> Unit = {},
 ) {
     /** Without an address rule: production takes [forSso] or [forToadie]. */
-    constructor(allowHttp: Boolean = false) : this(allowHttp, DEFAULT_OPERATOR_TIMEOUT, OPERATOR_HTTP_EXECUTOR, {})
+    constructor(allowHttp: Boolean = false) :
+        this(allowHttp, DEFAULT_OPERATOR_TIMEOUT, OPERATOR_HTTP_EXECUTOR, customizeClient = {})
 
     companion object {
         /**
@@ -156,10 +165,14 @@ class OperatorHttp internal constructor(
             timeout: Duration,
             executor: Executor,
             customizeClient: (OkHttpClient.Builder) -> Unit,
-        ): OperatorHttp = OperatorHttp(allowHttp, timeout, executor) { builder ->
+        ): OperatorHttp = OperatorHttp(allowHttp, timeout, executor, lookup) { builder ->
             customizeClient(builder)
             builder.dns(judgedDns(lookup)).addInterceptor(::refuseUncallableHost)
         }
+
+        /** [forSso], the same rule included, on the pool of the test sign-in. */
+        fun forSsoTest(allowHttp: Boolean, lookup: (String) -> Array<InetAddress> = InetAddress::getAllByName): OperatorHttp =
+            forSso(allowHttp, lookup, DEFAULT_OPERATOR_TIMEOUT, SSO_TEST_HTTP_EXECUTOR) {}
 
         /**
          * The client of reading Toadie: the same rules, on Toadie's own pool. Its resolver judges what [lookup] answers for a
@@ -167,7 +180,7 @@ class OperatorHttp internal constructor(
          * mode only.
          */
         fun forToadie(allowHttp: Boolean, lookup: (String) -> Array<InetAddress> = InetAddress::getAllByName): OperatorHttp =
-            OperatorHttp(allowHttp, DEFAULT_OPERATOR_TIMEOUT, TOADIE_HTTP_EXECUTOR) { it.dns(judgedDns(lookup)) }
+            OperatorHttp(allowHttp, DEFAULT_OPERATOR_TIMEOUT, TOADIE_HTTP_EXECUTOR, lookup) { it.dns(judgedDns(lookup)) }
     }
 
     suspend fun getJson(url: String): OperatorResponse {
@@ -209,6 +222,21 @@ class OperatorHttp internal constructor(
         return execute(target, request)
     }
 
+    /**
+     * The address rule on the host of [url] without a call to it, for a caller that has to say at once that an address it was told of
+     * may not be called: a host written as an address, or what [lookup] answers for a name. A refusal is
+     * [OperatorHttpFailure.HOST_NOT_ALLOWED], a name that does not resolve [OperatorHttpFailure.UNAVAILABLE]. A call judges for itself.
+     */
+    suspend fun judgeHost(url: String) {
+        val target = parseTarget(url)
+        underDeadline(target) {
+            executor.awaitBounded {
+                if (callableHostProblem(target) != null) throw RefusedHostException()
+                judgedDns(lookup).lookup(target.host)
+            }
+        }
+    }
+
     private fun parseTarget(raw: String): HttpUrl {
         val trimmed = raw.trim()
         // Two parsers on purpose (as `resolveFetchTarget`): java.net.URI is strict about the authority
@@ -240,10 +268,14 @@ class OperatorHttp internal constructor(
 
     private fun formEncode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8)
 
-    private suspend fun execute(target: HttpUrl, request: Request): OperatorResponse {
+    private suspend fun execute(target: HttpUrl, request: Request): OperatorResponse =
+        underDeadline(target) { executeBounded(target, request) }
+
+    /** Runs [block] under the one deadline; every way it can fail is one [OperatorHttpException] about [target]. */
+    private suspend fun <T : Any> underDeadline(target: HttpUrl, block: suspend () -> T): T {
         fun failure(kind: OperatorHttpFailure) = OperatorHttpException(kind, target.scheme, target.host)
         try {
-            return withTimeoutOrNull(timeout.toMillis()) { executeBounded(target, request) }
+            return withTimeoutOrNull(timeout.toMillis()) { block() }
                 ?: throw failure(OperatorHttpFailure.TIMEOUT)
         } catch (cause: CancellationException) {
             throw cause

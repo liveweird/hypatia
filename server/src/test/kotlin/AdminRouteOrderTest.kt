@@ -46,6 +46,7 @@ class AdminRouteOrderTest {
         HttpMethod.Put to "/api/v1/mail/settings",
         HttpMethod.Post to "/api/v1/mail/settings-test",
         HttpMethod.Put to "/api/v1/sso/settings",
+        HttpMethod.Post to "/api/v1/sso/settings-test",
         HttpMethod.Put to "/api/v1/switches/AGENT_ACCESS",
         HttpMethod.Put to "/api/v1/switches/999999999",
     )
