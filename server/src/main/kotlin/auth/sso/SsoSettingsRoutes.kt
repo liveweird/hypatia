@@ -71,6 +71,8 @@ fun Application.configureSsoSettingsRoutes() {
                     "byUserId" to caller.userId.toLong(),
                     "enabled" to saved.enabled,
                     "autoProvision" to saved.autoProvision,
+                    // With accounts created, whoever the provider authenticates gets one.
+                    "anyDomain" to saved.anyDomain,
                     // Which changed, never what any of them is.
                     "enabledChanged" to saved.enabledChanged,
                     "autoProvisionChanged" to saved.autoProvisionChanged,

@@ -226,14 +226,19 @@ describe("The dialog of single sign-on", () => {
     expect(form.inside.queryByText(LINKED)).not.toBeInTheDocument();
   });
 
-  test.each<[string, Partial<SsoSettings>]>([
-    ["no account is linked", { linkedAccounts: 0 }],
-    ["no issuer is in use", { enabled: false, inEffect: false, tested: false, inUse: null }],
-  ])("does not warn about another issuer where %s", async (_what, overrides) => {
-    const { user } = setup(overrides);
+  test("does not warn about another issuer where no account is linked", async () => {
+    const { user } = setup({ linkedAccounts: 0 });
     const form = await open(user);
     await retype(user, form.issuer(), "https://other.example.test");
     expect(form.inside.queryByText(LINKED)).not.toBeInTheDocument();
+  });
+
+  test("warns where no issuer is in use yet: after the update from the variables accounts are linked already", async () => {
+    const { user } = setup({ issuer: null, enabled: false, inEffect: false, tested: false, inUse: null, linkedAccounts: 4 });
+    const form = await open(user);
+    expect(form.inside.queryByText(LINKED)).not.toBeInTheDocument();
+    await user.type(form.issuer(), "https://id.example.test");
+    expect(form.inside.getByRole("note", { name: LINKED })).toHaveTextContent("4 accounts are linked");
   });
 
   test("warns about another issuer that was saved and not tested yet", async () => {

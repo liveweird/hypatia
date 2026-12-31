@@ -141,6 +141,11 @@ export function refusedSsoField(error: unknown): RefusedSsoField | null {
   return MEMBERS.find((member) => detail.startsWith(`${member} `)) ?? null;
 }
 
+/** Whether whoever the provider authenticates gets an account: accounts are created at a first sign-in and no domain is named. */
+export function admitsEveryone({ autoProvision, allowedEmailDomains }: SsoSettings): boolean {
+  return autoProvision && allowedEmailDomains.length === 0;
+}
+
 /** The host of an issuer, with its port; a text that is no URL is shown as it is. */
 export function issuerHost(issuer: string): string {
   try {

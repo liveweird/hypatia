@@ -130,7 +130,7 @@ PostgreSQL image at the captured major version, run `pg_restore --exit-on-error 
 --no-acl` into an empty `hypatia` database, then start the matching Hypatia release so Flyway can
 apply only migrations newer than the backup. If building an index stops with `temporary file size exceeds "temp_file_limit"`, restore as a superuser with
 `PGOPTIONS='-c temp_file_limit=-1'`. Verify sign-in, a catalogued database's connection test
-(proves the key), assets, history, the switches on the Settings page (a backup brings back whether agents had access when it was made), and row counts before measuring the achieved restore time. Destroy only the
+(proves the key), assets, history, the switches on the Settings page (a backup brings back whether agents had access when it was made), single sign-on there (a backup brings back whether it was on, its provider, the admitted domains and whether accounts are created at a first sign-in, as they were when it was made), and row counts before measuring the achieved restore time. Destroy only the
 rehearsal namespace after recording the result.
 
 Do not run `pg_restore --clean` against a live database. A recovery replaces service state: stop

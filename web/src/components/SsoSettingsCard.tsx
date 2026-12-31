@@ -9,7 +9,7 @@ import { useModalTarget } from "../hooks/useModalTarget";
 import { useSsoTest } from "../hooks/useSsoTest";
 import { MAIL_SETTINGS_BUTTON_ID } from "../utils/mailSettings";
 import { loadErrorMessage } from "../utils/saveError";
-import { inUseForbidden, issuerApartFrom, issuerHost } from "../utils/ssoSettings";
+import { admitsEveryone, inUseForbidden, issuerApartFrom, issuerHost } from "../utils/ssoSettings";
 import LoadingBlock from "./LoadingBlock";
 import SsoSettingsModal from "./SsoSettingsModal";
 import SsoSwitch from "./SsoSwitch";
@@ -92,7 +92,7 @@ function StateBadge({ settings }: { settings: SsoSettings }) {
   );
 }
 
-/** What stands in the way of signing in with what is saved, the hard things first. */
+/** What stands in the way of signing in with what is saved, the hard things first, and whether it lets everybody in. */
 function Warnings({ settings }: { settings: SsoSettings }) {
   const { t } = useTranslation();
   const { enabled, inEffect, inUse, clientSecretUnreadable, redirectUri } = settings;
@@ -143,6 +143,11 @@ function Warnings({ settings }: { settings: SsoSettings }) {
               {t("settings.sso.warning.toUsers")}
             </Anchor>
           </Stack>
+        </Alert>
+      )}
+      {admitsEveryone(settings) && (
+        <Alert color="orange" variant="light" title={t("settings.sso.warning.everyoneTitle")}>
+          {t("settings.sso.warning.everyone")}
         </Alert>
       )}
     </>

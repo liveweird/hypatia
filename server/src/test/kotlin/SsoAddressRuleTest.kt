@@ -155,7 +155,8 @@ class SsoAddressRuleTest {
     @Test
     fun `the client that the application builds applies the rule`() {
         val hits = AtomicInteger()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        // Every address: a JDK makes a connect to 0.0.0.0 one to what the host's name resolves to, which need not be 127.0.0.1.
+        val server = HttpServer.create(InetSocketAddress(0), 0)
         server.createContext("/") { exchange ->
             hits.incrementAndGet()
             exchange.sendResponseHeaders(404, -1)

@@ -257,6 +257,30 @@ describe("The card of single sign-on", () => {
     expect(screen.getByText(polishAccounts)).toBeInTheDocument();
   });
 
+  const EVERYONE = "whoever the provider authenticates gets an account";
+  const EVERYONE_POLISH = "konto dostanie każdy, kogo uwierzytelni dostawca";
+
+  test.each<[string, Partial<SsoSettings>, boolean]>([
+    ["new accounts and every domain", { allowedEmailDomains: [], autoProvision: true }, true],
+    ["new accounts for named domains", { autoProvision: true }, false],
+    ["every domain without new accounts", { allowedEmailDomains: [] }, false],
+  ])("warns on the card and in the question where anybody gets an account: %s", async (_what, overrides, warned) => {
+    const { user } = setup({ enabled: false, inEffect: false, ...overrides });
+    await user.click(await theSwitch());
+    const dialog = await screen.findByRole("dialog", { name: "Switch single sign-on on?" });
+    expect(dialog.textContent.includes(EVERYONE)).toBe(warned);
+    await i18n.changeLanguage("pl");
+    await waitFor(() => expect(dialog).toHaveTextContent("Strona logowania zaoferuje"));
+    expect(dialog.textContent.includes(EVERYONE_POLISH)).toBe(warned);
+    await user.click(within(dialog).getByRole("button", { name: "Anuluj" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const onCard = alertTitled("Dostęp jest otwarty dla wszystkich");
+    expect(onCard !== null).toBe(warned);
+    await i18n.changeLanguage("en");
+    await waitFor(() => expect(alertTitled("Admission is open to everybody") !== null).toBe(warned));
+    if (warned) expect(alertTitled("Admission is open to everybody")).toHaveTextContent(EVERYONE);
+  });
+
   const HTTPS_CALLBACK = "https://hypatia.example.test/api/v1/login/sso/callback";
 
   test.each<[string, Partial<SsoSettings>]>([
@@ -543,7 +567,8 @@ describe("The return of a test sign-in", () => {
     },
   );
 
-  test.each<[string, () => void]>([
+  /** Where no test of this person is known to have been started here. */
+  const UNKNOWN_HERE: [string, () => void][] = [
     ["nothing is remembered", () => {}],
     ["another account started one", () => rememberTest(8)],
     [
@@ -555,12 +580,41 @@ describe("The return of a test sign-in", () => {
         vi.stubGlobal("sessionStorage", { getItem: blocked, setItem: blocked, removeItem: blocked, clear: () => {} });
       },
     ],
-  ])("only reports a failure of a link, and loses none, where %s", async (_what, arrange) => {
+  ];
+  const REPORT = "No test sign-in is known to have been started in this tab, so this may come from an old link. The report: ";
+
+  test.each(UNKNOWN_HERE)("only reports a pass, and loses none, where %s", async (_what, arrange) => {
+    arrange();
+    setup({}, { route: "/settings#sso_test=ok" });
+    const note = await screen.findByRole("note", { name: "A report of a test sign-in" });
+    expect(note).toHaveTextContent(
+      `${REPORT}The test sign-in passed. The settings as saved are the tested ones. The card shows what counts.`,
+    );
+    expect(screen.queryByText("The test sign-in passed")).not.toBeInTheDocument();
+    await i18n.changeLanguage("pl");
+    expect(await screen.findByRole("note", { name: "Informacja o teście logowania" })).toHaveTextContent(
+      "Test logowania się udał. Zapisane ustawienia są tymi przetestowanymi.",
+    );
+  });
+
+  test("reports a pass of a link beside what the settings say now", async () => {
+    setup({ tested: false }, { route: "/settings#sso_test=ok" });
+    const note = await screen.findByRole("note", { name: "A report of a test sign-in" });
+    expect(note).toHaveTextContent(
+      `${REPORT}The test sign-in passed. The settings as they are saved now have not passed a test sign-in.`,
+    );
+    await i18n.changeLanguage("pl");
+    expect(await screen.findByRole("note", { name: "Informacja o teście logowania" })).toHaveTextContent(
+      "Ustawienia zapisane teraz nie przeszły testu logowania.",
+    );
+  });
+
+  test.each(UNKNOWN_HERE)("only reports a failure of a link, and loses none, where %s", async (_what, arrange) => {
     arrange();
     setup({ tested: false }, { route: "/settings#sso_test=token_refused" });
     const note = await screen.findByRole("note", { name: "A report of a test sign-in" });
     expect(note).toHaveTextContent(
-      "No test sign-in is known to have been started in this tab, so this may come from an old link. The report: " +
+      REPORT +
         "The provider refused to exchange the sign-in for a token. Check the client ID and the client secret. " +
         "The card shows what counts.",
     );
@@ -618,6 +672,7 @@ describe("The return of a test sign-in", () => {
   });
 
   test("shows success only where the settings say that they are tested", async () => {
+    rememberTest();
     setup({}, { route: "/settings#sso_test=ok" });
     expect(await screen.findByText("The test sign-in passed")).toBeInTheDocument();
     expect(screen.getByText("The settings as saved are the tested ones.")).toBeInTheDocument();
@@ -628,6 +683,7 @@ describe("The return of a test sign-in", () => {
   });
 
   test("does not take the word of the address for a success", async () => {
+    rememberTest();
     setup({ tested: false }, { route: "/settings#sso_test=ok" });
     expect(await screen.findByText("No passed test of these settings")).toBeInTheDocument();
     expect(screen.queryByText("The test sign-in passed")).not.toBeInTheDocument();

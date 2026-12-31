@@ -57,12 +57,14 @@ sealed interface SsoStanding {
     class NotInEffect(val secretUnreadable: Boolean) : SsoStanding
 }
 
-/** What a save changed, for the audit trail: which, never what to. */
+/** What a save left and changed, for the audit trail: which, never what to. */
 class SsoSettingsSaved(
     /** The revision the save wrote. */
     val revision: Long,
     val enabled: Boolean,
     val autoProvision: Boolean,
+    /** No domain is named, so every one is admitted. */
+    val anyDomain: Boolean,
     val enabledChanged: Boolean,
     val autoProvisionChanged: Boolean,
     /** Issuer, client ID or scopes as entered, or a stored secret that did not open for them was replaced. */
@@ -407,6 +409,7 @@ class SsoSettingsService(
             revision = revision,
             enabled = wanted.enabled,
             autoProvision = wanted.autoProvision,
+            anyDomain = wanted.domains.isEmpty(),
             enabledChanged = wanted.enabled != stored.enabled,
             autoProvisionChanged = wanted.autoProvision != stored.autoProvision,
             connectionChanged = connectionChanged,

@@ -21,7 +21,8 @@ const PROBLEM_LABELS: Record<SsoTestProblem, ParseKeys> = {
   INTERNAL_FAILURE: "settings.sso.problem.INTERNAL_FAILURE",
 };
 
-const CODE_LABELS: Record<Exclude<SsoTestCode, "ok">, ParseKeys> = {
+const CODE_LABELS: Record<SsoTestCode, ParseKeys> = {
+  ok: "settings.sso.result.codes.ok",
   cancelled: "settings.sso.result.codes.cancelled",
   expired: "settings.sso.result.codes.expired",
   provider_error: "settings.sso.result.codes.provider_error",
@@ -122,11 +123,19 @@ function startErrorMessage(error: unknown, t: TFunction): string {
 }
 
 /**
- * How the test ended, in words; that it passed is said only where the settings say so. A failure that no test of this tab is
- * known to stand behind is only reported: anybody can link to one, and a real one must not be lost where storage is blocked.
+ * How the test ended, in words; that it passed is said only where the settings say so. A return that no test of this tab is
+ * known to stand behind, a pass too, is only reported: anybody can link to one, and a real one must not be lost where storage is
+ * blocked.
  */
 function Returned({ code, started, settings }: { code: SsoTestCode; started: boolean; settings: SsoSettings }) {
   const { t } = useTranslation();
+  if (!started) {
+    return (
+      <Outcome color="gray" title={t("settings.sso.result.unknownTitle")}>
+        {t("settings.sso.result.unknown")} {reportOf(code, settings, t)} {t("settings.sso.result.cardCounts")}
+      </Outcome>
+    );
+  }
   if (code === "ok") {
     return settings.tested ? (
       <Outcome color="teal" title={t("settings.sso.result.passedTitle")}>
@@ -135,13 +144,6 @@ function Returned({ code, started, settings }: { code: SsoTestCode; started: boo
     ) : (
       <Outcome color="orange" title={t("settings.sso.result.unconfirmedTitle")}>
         {t("settings.sso.result.unconfirmed")}
-      </Outcome>
-    );
-  }
-  if (!started) {
-    return (
-      <Outcome color="gray" title={t("settings.sso.result.unknownTitle")}>
-        {t("settings.sso.result.unknown")} {t(CODE_LABELS[code])} {t("settings.sso.result.cardCounts")}
       </Outcome>
     );
   }
@@ -157,6 +159,13 @@ function Returned({ code, started, settings }: { code: SsoTestCode; started: boo
       {t(CODE_LABELS[code])} {t("settings.sso.result.again")}
     </Outcome>
   );
+}
+
+/** What a return reports that nothing here stands behind. A reported pass comes with what the settings say now. */
+function reportOf(code: SsoTestCode, settings: SsoSettings, t: TFunction): string {
+  if (code !== "ok") return t(CODE_LABELS[code]);
+  const now = settings.tested ? "settings.sso.result.passed" : "settings.sso.result.notTested";
+  return `${t(CODE_LABELS[code])} ${t(now)}`;
 }
 
 function Outcome({ color, title, children }: { color: string; title: string; children: React.ReactNode }) {

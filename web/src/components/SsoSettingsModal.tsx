@@ -223,7 +223,7 @@ function secretDescription(stored: SsoSettings, judged: Judged): ParseKeys {
  */
 function strandedBy(issuer: string, stored: SsoSettings): { count: number } | null {
   const typed = issuer.trim();
-  if (stored.inUse === null || typed === "" || typed === stored.inUse.issuer || stored.linkedAccounts === 0) return null;
+  if (typed === "" || typed === stored.inUse?.issuer || stored.linkedAccounts === 0) return null;
   return { count: stored.linkedAccounts };
 }
 
@@ -262,23 +262,26 @@ function ProviderFields({
         data-autofocus
         error={refused === "label" && t("settings.sso.refused.label", { max: SSO_LABEL_MAX })}
       />
-      <TextInput
-        label={t("settings.sso.form.issuer")}
-        description={t(stored.httpAllowed ? "settings.sso.form.issuerHintHttp" : "settings.sso.form.issuerHint")}
-        value={draft.issuer}
-        onChange={(event) => onChange({ issuer: event.currentTarget.value })}
-        maxLength={SSO_ISSUER_MAX}
-        autoComplete="off"
-        spellCheck={false}
-        error={refused === "issuer" && t(stored.httpAllowed ? "settings.sso.refused.issuerHttp" : "settings.sso.refused.issuer")}
-      />
-      {/* There before it has anything to say, so that the warning is announced as the issuer is typed. */}
-      <div role="status">
-        {stranded && (
-          <Alert color="orange" variant="light" role="note" title={t("settings.sso.form.linkedTitle")}>
-            {t("settings.sso.form.linked", stranded)}
-          </Alert>
-        )}
+      {/* One child of the form's stack: the region, empty most of the time, takes no space of its own. */}
+      <div>
+        <TextInput
+          label={t("settings.sso.form.issuer")}
+          description={t(stored.httpAllowed ? "settings.sso.form.issuerHintHttp" : "settings.sso.form.issuerHint")}
+          value={draft.issuer}
+          onChange={(event) => onChange({ issuer: event.currentTarget.value })}
+          maxLength={SSO_ISSUER_MAX}
+          autoComplete="off"
+          spellCheck={false}
+          error={refused === "issuer" && t(stored.httpAllowed ? "settings.sso.refused.issuerHttp" : "settings.sso.refused.issuer")}
+        />
+        {/* There before it has anything to say, so that the warning is announced as the issuer is typed. */}
+        <div role="status">
+          {stranded && (
+            <Alert mt="md" color="orange" variant="light" role="note" title={t("settings.sso.form.linkedTitle")}>
+              {t("settings.sso.form.linked", stranded)}
+            </Alert>
+          )}
+        </div>
       </div>
       <TextInput
         label={t("settings.sso.form.clientId")}

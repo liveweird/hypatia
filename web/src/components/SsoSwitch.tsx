@@ -14,7 +14,7 @@ import {
   type SsoSettings,
 } from "../api/sso";
 import { isDatabaseBusy, saveErrorMessage } from "../utils/saveError";
-import { inUseForbidden, ssoSwitchRequest } from "../utils/ssoSettings";
+import { admitsEveryone, inUseForbidden, ssoSwitchRequest } from "../utils/ssoSettings";
 import { showSuccessToast } from "../utils/toast";
 import ConfirmActionModal from "./ConfirmActionModal";
 
@@ -144,6 +144,11 @@ function WhatStarts({ shown, counts }: { shown: SsoSettings; counts: SsoSettings
       <Text component="span" display="block">
         {t("settings.sso.switch.confirmOn.message", { label: shown.label })}
       </Text>
+      {admitsEveryone(shown) && (
+        <Text component="span" display="block" fw={600}>
+          {t("settings.sso.switch.confirmOn.everyone")}
+        </Text>
+      )}
       <Text component="span" display="block">
         {t("settings.sso.switch.confirmOn.administrators", { count: counts.passwordAdministrators })}
       </Text>

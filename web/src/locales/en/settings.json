@@ -167,7 +167,9 @@
       "toMail": "Go to the mail settings",
       "noAdministratorTitle": "No administrator has a password",
       "noAdministrator": "Single sign-on can be switched on only while an administrator has a password, so that somebody can get in without it. Set one on the Users page.",
-      "toUsers": "Go to Users"
+      "toUsers": "Go to Users",
+      "everyoneTitle": "Admission is open to everybody",
+      "everyone": "Accounts are created at the first sign-in and every e-mail domain is admitted: whoever the provider authenticates gets an account. Where that is not meant, name the admitted domains in the settings."
     },
     "test": {
       "button": "Test sign-in",
@@ -204,9 +206,11 @@
       "mayFinish": "It may still be finishing on the server: the card shows what counts, and reads it again shortly. If nothing changes, test again.",
       "unknownTitle": "A report of a test sign-in",
       "unknown": "No test sign-in is known to have been started in this tab, so this may come from an old link. The report:",
+      "notTested": "The settings as they are saved now have not passed a test sign-in.",
       "cardCounts": "The card shows what counts.",
       "again": "What people sign in with did not change. Test again.",
       "codes": {
+        "ok": "The test sign-in passed.",
         "cancelled": "The sign-in at the provider was cancelled.",
         "expired": "The settings or the public address changed after the test started, or this return had been handled already.",
         "provider_error": "The provider answered with an error. Check there that the client ID and the redirect address are registered, and that your account may use this application.",
@@ -234,6 +238,7 @@
         "administrators_zero": "No administrator has a password.",
         "administrators_one": "{{count}} administrator has a password and can sign in without single sign-on.",
         "administrators_other": "{{count}} administrators have a password and can sign in without single sign-on.",
+        "everyone": "Accounts are created at the first sign-in and every e-mail domain is admitted: whoever the provider authenticates gets an account.",
         "tested": "People will sign in with the tested settings, not with the changes saved since.",
         "action": "Switch on",
         "failed": "Single sign-on was not switched on"

@@ -175,7 +175,9 @@
       "toMail": "Przejdź do ustawień poczty",
       "noAdministratorTitle": "Żadne konto administratora nie ma hasła",
       "noAdministrator": "Logowanie jednokrotne można włączyć tylko wtedy, gdy jakieś konto administratora ma hasło, aby dało się zalogować bez niego. Ustaw hasło na stronie Użytkownicy.",
-      "toUsers": "Przejdź do strony Użytkownicy"
+      "toUsers": "Przejdź do strony Użytkownicy",
+      "everyoneTitle": "Dostęp jest otwarty dla wszystkich",
+      "everyone": "Przy pierwszym logowaniu powstaje konto, a dopuszczona jest każda domena e-mail: konto dostanie każdy, kogo uwierzytelni dostawca. Jeśli tak nie ma być, wpisz dopuszczone domeny w ustawieniach."
     },
     "test": {
       "button": "Przetestuj logowanie",
@@ -214,9 +216,11 @@
       "mayFinish": "Serwer może go jeszcze kończyć: karta pokazuje, co obowiązuje, i za chwilę odczyta to ponownie. Jeśli nic się nie zmieni, przetestuj ponownie.",
       "unknownTitle": "Informacja o teście logowania",
       "unknown": "Nie wiadomo o teście logowania rozpoczętym w tej karcie przeglądarki, więc może to być stary odnośnik. Informacja z adresu:",
+      "notTested": "Ustawienia zapisane teraz nie przeszły testu logowania.",
       "cardCounts": "Obowiązuje to, co pokazuje karta.",
       "again": "To, z czym ludzie się logują, się nie zmieniło. Przetestuj ponownie.",
       "codes": {
+        "ok": "Test logowania się udał.",
         "cancelled": "Logowanie u dostawcy zostało anulowane.",
         "expired": "Po rozpoczęciu testu zmieniły się ustawienia lub adres publiczny albo ten powrót został już wcześniej obsłużony.",
         "provider_error": "Dostawca odpowiedział błędem. Sprawdź u niego, czy identyfikator klienta i adres przekierowania są zarejestrowane i czy Twoje konto może używać tej aplikacji.",
@@ -246,6 +250,7 @@
         "administrators_few": "{{count}} konta administratorów mają hasło i mogą się logować bez logowania jednokrotnego.",
         "administrators_many": "{{count}} kont administratorów ma hasło i może się logować bez logowania jednokrotnego.",
         "administrators_other": "{{count}} konta administratorów ma hasło i może się logować bez logowania jednokrotnego.",
+        "everyone": "Przy pierwszym logowaniu powstaje konto, a dopuszczona jest każda domena e-mail: konto dostanie każdy, kogo uwierzytelni dostawca.",
         "tested": "Ludzie będą się logować z przetestowanymi ustawieniami, a nie ze zmianami zapisanymi później.",
         "action": "Włącz",
         "failed": "Nie włączono logowania jednokrotnego"

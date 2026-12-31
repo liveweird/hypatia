@@ -206,9 +206,16 @@ class SsoSettingsRoutesTest {
                 val again = admin.save(unchanged(saved)).body<SsoSettingsState>()
                 assertEquals(saved.copy(revision = 2, updatedAt = again.updatedAt), again)
 
+                val open = admin.save(request(again.revision, secret = null, autoProvision = true)).body<SsoSettingsState>()
+                assertEquals(emptyList(), open.allowedEmailDomains)
+
                 val events = audit.events.filter { it.message.startsWith("sso.") }
-                assertEquals(listOf("sso.settings_updated", "sso.settings_updated"), events.map { it.message })
-                val (all, none) = events
+                assertEquals(List(3) { "sso.settings_updated" }, events.map { it.message })
+                val (all, none, everyDomain) = events
+                assertTrue(all.hasKeyValue("anyDomain", false))
+                assertTrue(none.hasKeyValue("anyDomain", false))
+                assertTrue(everyDomain.hasKeyValue("anyDomain", true))
+                assertTrue(everyDomain.hasKeyValue("domainsChanged", true))
                 assertTrue(all.hasKeyValue("byUserId", id.toLong()))
                 assertTrue(all.hasKeyValue("enabled", false))
                 assertTrue(all.hasKeyValue("autoProvision", true))
@@ -229,7 +236,7 @@ class SsoSettingsRoutesTest {
         admin.save(request(0))
         passedTest(id, 1)
         val unchangedFlags = CHANGE_FLAGS.associateWith { "false" } +
-            mapOf("byUserId" to "$id", "enabled" to "true", "autoProvision" to "false")
+            mapOf("byUserId" to "$id", "enabled" to "true", "autoProvision" to "false", "anyDomain" to "true")
 
         withAuditCapture { audit ->
             assertEquals(HttpStatusCode.OK, admin.save(request(2, secret = null, enabled = true)).status)
