@@ -23,7 +23,7 @@ internal val STORAGE_GROUPS: Map<String, List<String>> = linkedMapOf(
     "history" to listOf("asset_events", "sync_runs"),
     "accounts" to listOf(
         "users", "user_disabled_features", "auth_sessions", "revoked_tokens", "password_reset_tokens", "integration_clients",
-        "integration_client_databases", "mail_settings",
+        "integration_client_databases", "mail_settings", "app_switches",
     ),
     "telemetry" to listOf("telemetry_processes", "telemetry_samples"),
 )

@@ -59,6 +59,8 @@ import ch.nokillswit.query.SavedQueryService
 import ch.nokillswit.query.SavedQueryServiceKey
 import ch.nokillswit.suggestions.SuggestionService
 import ch.nokillswit.suggestions.SuggestionServiceKey
+import ch.nokillswit.switches.AppSwitchService
+import ch.nokillswit.switches.AppSwitchServiceKey
 import ch.nokillswit.sync.SyncService
 import ch.nokillswit.sync.SyncServiceKey
 import ch.nokillswit.sync.SyncTestPatienceKey
@@ -349,6 +351,7 @@ suspend fun Application.configureDatabase() {
             .also { require(it in 1..3600) { "Password reset TTL must be between 1 and 3600 seconds" } } * 1000,
     ))
     publishMail(database)
+    attributes.put(AppSwitchServiceKey, AppSwitchService(database))
     publishCatalog(database)
 }
 

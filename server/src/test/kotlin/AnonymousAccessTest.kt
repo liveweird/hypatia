@@ -116,7 +116,7 @@ class AnonymousAccessTest {
         )
         assertEquals(expectedPublic, publicOperations, "the spec's public surface drifted from the conscious allowlist")
 
-        val pathParamValues = mapOf("id" to "1", "runId" to "1")
+        val pathParamValues = mapOf("id" to "1", "runId" to "1", "name" to "AGENT_ACCESS")
         fun concretePath(template: String): String =
             Regex("""\{([a-zA-Z]+)}""").replace(template) { match ->
                 pathParamValues[match.groupValues[1]]

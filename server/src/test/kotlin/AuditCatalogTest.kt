@@ -47,6 +47,7 @@ class AuditCatalogTest {
         "owner.",
         "toadie.",
         "mail.",
+        "settings.",
         "toadie_reference.",
         "lineage_exemption.",
         "saved_query.",

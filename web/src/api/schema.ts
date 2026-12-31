@@ -705,6 +705,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/switches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The switches of the application
+         * @description Administrators only. Every switch with whether it is on, and who changed it last and when. Unpaged: there is one item
+         *     for each name of `AppSwitchName`, in that order.
+         */
+        get: operations["listSwitches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/switches/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["schemas"]["AppSwitchName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn a switch on or off
+         * @description Administrators only. Sets the switch to `enabled`. A request for the state it has already changes nothing, neither who
+         *     changed it last nor when. The last request stands: there is no revision.
+         *     `409` `urn:hypatia:database-busy` (`databases` empty) when another change of it takes longer than about five seconds.
+         */
+        put: operations["updateSwitch"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/toadie/entities": {
         parameters: {
             query?: never;
@@ -3609,6 +3654,29 @@ export interface components {
              */
             administrators: number;
         };
+        /**
+         * @description `AGENT_ACCESS` is the access of agents (the MCP endpoint), off until an administrator turns it on. `TELEMETRY` is the collection of Hypatia's own figures, on until one turns it off.
+         * @enum {string}
+         */
+        AppSwitchName: "AGENT_ACCESS" | "TELEMETRY";
+        AppSwitchState: {
+            name: components["schemas"]["AppSwitchName"];
+            /** @description Whether it is on. */
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description When it was last changed, in epoch milliseconds; null where it never was.
+             */
+            updatedAt: number | null;
+            /** @description Who changed it last; null where nobody did. */
+            updatedByName: string | null;
+        };
+        AppSwitchList: {
+            items: components["schemas"]["AppSwitchState"][];
+        };
+        AppSwitchRequest: {
+            enabled: boolean;
+        };
         /** @description The mail settings. The password is never part of it. */
         MailSettingsState: {
             /** @description As it acts: what was never chosen reads `LOG` in development mode and `OFF` otherwise, and so does a stored `LOG` outside development. */
@@ -6457,6 +6525,67 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listSwitches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The switches */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppSwitchList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    updateSwitch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: components["schemas"]["AppSwitchName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppSwitchRequest"];
+            };
+        };
+        responses: {
+            /** @description The switch is as requested */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `urn:hypatia:database-busy` (the switch is being changed). Nothing was changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
+                };
+            };
             500: components["responses"]["InternalServerError"];
         };
     };

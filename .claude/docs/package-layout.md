@@ -15,6 +15,8 @@ auth/              login, refresh, logout, MFA by email, password reset, login/r
 auth/sso/          optional OIDC sign-in (SSO_ENABLED); its own bounded HTTP client lives in infra/fetch
 mail/              the mail settings an administrator sets (`MailSettings` and the seal, `MailSettingsModels`, `MailSettingsService`,
                    `MailSettingsGate`: the gate over the row, `MailCheck`: the test mail, `MailStart`: what a start does, `MailRoutes`)
+switches/          what an administrator turns on and off while the application runs (`AppSwitch` and its wire shapes in
+                   `AppSwitchModels`, `AppSwitchService`: the rows of `app_switches`, read at every use, `AppSwitchRoutes`)
 toadie/            reading the sister app Toadie: the connection an administrator sets (`ToadieConnection` and its seal,
                    `ToadieConnectionService`, `ToadieConnectionModels`, `ToadieConnectionCheck`: the test, `ToadieStart`: what a start
                    does for it) and the reader:

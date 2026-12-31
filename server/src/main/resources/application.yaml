@@ -62,6 +62,8 @@ ktor:
       - ch.nokillswit.toadie.ToadieRoutesKt.configureToadieRoutes
       # The mail settings that an administrator sets, and their test mail (mail/MailRoutes.kt).
       - ch.nokillswit.mail.MailRoutesKt.configureMailRoutes
+      # What an administrator turns on and off (switches/AppSwitchRoutes.kt).
+      - ch.nokillswit.switches.AppSwitchRoutesKt.configureAppSwitchRoutes
       - ch.nokillswit.catalog.ClassificationRoutesKt.configureClassificationRoutes
       - ch.nokillswit.catalog.OwnerRoutesKt.configureOwnerRoutes
       - ch.nokillswit.catalog.GraphRoutesKt.configureGraphRoutes

@@ -37,6 +37,8 @@ tags:
     description: What people say ties a database, schema or table to an entity of Toadie.
   - name: mail
     description: The outgoing mail that an administrator sets.
+  - name: switches
+    description: What an administrator turns on and off while the application runs.
   - name: classifications
     description: The administrator-curated vocabulary for categorising data.
   - name: owners
@@ -959,6 +961,57 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/switches:
+    get:
+      tags: [switches]
+      operationId: listSwitches
+      summary: The switches of the application
+      description: |
+        Administrators only. Every switch with whether it is on, and who changed it last and when. Unpaged: there is one item
+        for each name of `AppSwitchName`, in that order.
+      responses:
+        '200':
+          description: The switches
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppSwitchList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/switches/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/AppSwitchName' }
+    put:
+      tags: [switches]
+      operationId: updateSwitch
+      summary: Turn a switch on or off
+      description: |
+        Administrators only. Sets the switch to `enabled`. A request for the state it has already changes nothing, neither who
+        changed it last nor when. The last request stands: there is no revision.
+        `409` `urn:hypatia:database-busy` (`databases` empty) when another change of it takes longer than about five seconds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppSwitchRequest' }
+      responses:
+        '204':
+          description: The switch is as requested
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`urn:hypatia:database-busy` (the switch is being changed). Nothing was changed."
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/DatabaseBusyProblem' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/toadie/entities:
@@ -4828,6 +4881,33 @@ components:
       properties:
         people: { type: integer, format: int32, minimum: 0, description: 'All of them, administrators included.' }
         administrators: { type: integer, format: int32, minimum: 0, description: The administrators among them. }
+    AppSwitchName:
+      type: string
+      enum: [AGENT_ACCESS, TELEMETRY]
+      description: >-
+        `AGENT_ACCESS` is the access of agents (the MCP endpoint), off until an administrator turns it on. `TELEMETRY` is the
+        collection of Hypatia's own figures, on until one turns it off.
+    AppSwitchState:
+      type: object
+      required: [name, enabled, updatedAt, updatedByName]
+      properties:
+        name: { $ref: '#/components/schemas/AppSwitchName' }
+        enabled: { type: boolean, description: Whether it is on. }
+        updatedAt: { type: integer, format: int64, nullable: true, description: 'When it was last changed, in epoch milliseconds; null where it never was.' }
+        updatedByName: { type: string, nullable: true, description: Who changed it last; null where nobody did. }
+    AppSwitchList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AppSwitchState' }
+    AppSwitchRequest:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
     MailSettingsState:
       type: object
       description: The mail settings. The password is never part of it.
