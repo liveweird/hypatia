@@ -35,6 +35,8 @@ class SsoAttempt(
     val verifier: String,
     /** Secret that never leaves the cookie; the handoff stores its SHA-256 and the exchange must present it again. */
     val bind: String,
+    /** The mark of the settings the attempt began with ([ssoConnectionMark]). */
+    val conn: String,
     /** Epoch millis after which the attempt is dead. */
     val exp: Long,
 )
@@ -49,12 +51,13 @@ class SsoAttempt(
 class SsoStateCookie(jwtSecret: String, private val clock: Clock = Clock.systemUTC()) {
     private val key = SecretKeySpec(hmac(jwtSecret.toByteArray(Charsets.UTF_8), STATE_KEY_LABEL.toByteArray(Charsets.UTF_8)), "HmacSHA256")
 
-    /** A fresh attempt: random state, nonce, PKCE verifier and bind, valid for ten minutes. */
-    fun newAttempt(): SsoAttempt = SsoAttempt(
+    /** A fresh attempt: random state, nonce, PKCE verifier and bind, valid for ten minutes, under the settings marked [conn]. */
+    fun newAttempt(conn: String): SsoAttempt = SsoAttempt(
         state = randomToken(),
         nonce = randomToken(),
         verifier = randomToken(),
         bind = randomToken(),
+        conn = conn,
         exp = clock.millis() + STATE_TTL_MILLIS,
     )
 

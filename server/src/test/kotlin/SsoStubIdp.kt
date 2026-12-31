@@ -132,12 +132,21 @@ class StubIdp(
     val issuer = "$base$PATH"
 
     /** The client for the `SsoHttpKey` seam: public constructor semantics, plus trust in this stub's certificate. */
-    fun http(timeout: Duration = Duration.ofSeconds(10)) = OperatorHttp(
-        allowHttp = false,
-        timeout = timeout,
-        executor = clientWorkers,
-        customizeClient = { it.sslSocketFactory(clientCertificates.sslSocketFactory(), clientCertificates.trustManager) },
-    )
+    fun http(timeout: Duration = Duration.ofSeconds(10), alsoTrusting: List<StubIdp> = emptyList()): OperatorHttp {
+        val trusted = if (alsoTrusting.isEmpty()) {
+            clientCertificates
+        } else {
+            HandshakeCertificates.Builder()
+                .apply { (alsoTrusting + this@StubIdp).forEach { addTrustedCertificate(it.certificate.certificate) } }
+                .build()
+        }
+        return OperatorHttp(
+            allowHttp = false,
+            timeout = timeout,
+            executor = clientWorkers,
+            customizeClient = { it.sslSocketFactory(trusted.sslSocketFactory(), trusted.trustManager) },
+        )
+    }
 
     /**
      * The provider's authorization step for the attempt in [authorizeLocation] (the start redirect): mints an ID token with the

@@ -33,14 +33,14 @@ class SsoStoresTest {
     fun `a sealed attempt opens until it expires, and carries random secrets`() {
         val clock = MovableClock()
         val cookie = SsoStateCookie("a-secret", clock)
-        val attempt = cookie.newAttempt()
+        val attempt = cookie.newAttempt("a-mark")
         val opened = assertNotNull(cookie.open(cookie.seal(attempt)))
         assertEquals(attempt.state, opened.state)
         assertEquals(attempt.nonce, opened.nonce)
         assertEquals(attempt.verifier, opened.verifier)
         assertEquals(attempt.bind, opened.bind)
         assertEquals(setOf(attempt.state, attempt.nonce, attempt.verifier, attempt.bind).size, 4)
-        assertNotEquals(attempt.state, cookie.newAttempt().state)
+        assertNotEquals(attempt.state, cookie.newAttempt("a-mark").state)
         clock.advanceSeconds(599)
         assertNotNull(cookie.open(cookie.seal(attempt)))
         clock.advanceSeconds(2)
@@ -50,10 +50,11 @@ class SsoStoresTest {
     @Test
     fun `a cookie only opens under the secret that sealed it and every malformed value opens as null`() {
         val cookie = SsoStateCookie("a-secret")
-        val sealed = cookie.seal(cookie.newAttempt())
+        val sealed = cookie.seal(cookie.newAttempt("a-mark"))
         assertNull(SsoStateCookie("another-secret").open(sealed))
         assertNull(SsoStateCookie("").open(sealed))
-        assertNotNull(SsoStateCookie("").run { open(seal(newAttempt())) }, "an empty secret still works (development) without throwing")
+        val unsigned = SsoStateCookie("").run { open(seal(newAttempt("a-mark"))) }
+        assertNotNull(unsigned, "an empty secret still works (development) without throwing")
         listOf(null, "", "x", "a.b.c", ".", "a.", ".b", "!!!.@@@", sealed + "x", sealed.substringBefore('.') + ".", "x".repeat(5000))
             .forEach { assertNull(cookie.open(it), "value: ${it?.take(20)}") }
         // A validly SIGNED payload that is not an attempt (the key derivation is internal, so forge by re-signing is impossible):

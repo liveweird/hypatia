@@ -6,6 +6,7 @@ import ch.nokillswit.auth.sso.SsoConfigException
 import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.post
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.config.MapApplicationConfig
 import java.nio.file.Files
@@ -214,15 +215,17 @@ class SsoConfigTest {
     // ---- the flag off ------------------------------------------------------------------------------------------------------
 
     @Test
-    fun `with the flag off the three flow routes do not exist and options answers sso null`() = testApplication {
+    fun `with the flag off the three flow routes refuse and options answers sso null`() = testApplication {
         usePostgresTestcontainer()
         val options = jsonClient().get("/api/v1/login/options")
         assertEquals(HttpStatusCode.OK, options.status)
         assertNull(options.body<LoginOptionsResponse>().sso)
-        // Plain client: the spec declares these operations, so the conformance client would rightly flag the 404.
-        assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/login/sso/start").status)
-        assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/login/sso/callback?state=x").status)
-        assertEquals(HttpStatusCode.NotFound, client.post("/api/v1/login/sso/exchange").status)
+        val browser = browser()
+        assertEquals(HttpStatusCode.NotFound, browser.get("/api/v1/login/sso/start").status)
+        val callback = browser.get("/api/v1/login/sso/callback?state=x")
+        assertEquals(HttpStatusCode.Found, callback.status)
+        assertEquals("/login#sso_error=failed", callback.headers[HttpHeaders.Location])
+        assertEquals(HttpStatusCode.Unauthorized, browser.post("/api/v1/login/sso/exchange").status)
     }
 
     @Test

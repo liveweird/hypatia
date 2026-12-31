@@ -41,32 +41,33 @@ private const val DISCOVERY_SUFFIX = ".well-known/openid-configuration"
 private const val DISCOVERY_TTL_MILLIS = 60 * 60 * 1000L
 
 /**
- * Lazy, cached OIDC discovery (`<issuer>/.well-known/openid-configuration`, one hour; a failure is never cached as good).
- * The document's `issuer` must equal the configured one exactly, and — outside development — every endpoint must be
- * https. The fetch happens outside any lock and overlapping first logins share one (single flight); when a refresh after
- * the hour fails, the last good document keeps being served for up to 24 more hours, retried at most once a minute
- * ([StaleServingCache]).
+ * Lazy, cached OIDC discovery (`<issuer>/.well-known/openid-configuration`, one hour; a failure is never cached as good), a
+ * document to an issuer ([SsoProviders]). The document's `issuer` must equal the one asked for exactly, and — outside
+ * development — every endpoint must be https. The fetch happens outside any lock and overlapping first logins share one (single
+ * flight); when a refresh after the hour fails, the last good document keeps being served for up to 24 more hours, retried at
+ * most once a minute ([StaleServingCache]).
  */
 class SsoDiscovery(
-    private val config: SsoConfig,
+    /** Development mode only: lets a discovered endpoint be plain http. */
+    private val allowHttp: Boolean,
     private val http: () -> OperatorHttp,
     /** One line per discovery fetch whose optional `end_session_endpoint` was unusable; the message names the field only. */
     private val onWarn: (String) -> Unit = {},
     clock: () -> Long = System::currentTimeMillis,
 ) {
-    private val cache = StaleServingCache(DISCOVERY_TTL_MILLIS, clock = clock) { fetch() }
+    private val caches = SsoProviders { issuer -> StaleServingCache(DISCOVERY_TTL_MILLIS, clock = clock) { fetch(issuer) } }
 
-    suspend fun endpoints(): SsoEndpoints = cache.get()
+    suspend fun endpoints(issuer: String): SsoEndpoints = caches.of(issuer).get()
 
     /** The last good document while it is still servable (TTL plus the staleness bound), without any network call. */
-    fun cachedEndpoints(): SsoEndpoints? = cache.peekUsable()
+    fun cachedEndpoints(issuer: String): SsoEndpoints? = caches.find(issuer)?.peekUsable()
 
-    private suspend fun fetch(): SsoEndpoints {
-        val url = config.issuer.let { if (it.endsWith("/")) it else "$it/" } + DISCOVERY_SUFFIX
+    private suspend fun fetch(issuer: String): SsoEndpoints {
+        val url = issuer.let { if (it.endsWith("/")) it else "$it/" } + DISCOVERY_SUFFIX
         val response = http().getJson(url)
         if (response.status != 200) throw SsoUpstreamException("Discovery answered status ${response.status}")
         val document = parseObject(response.body) ?: throw SsoUpstreamException("Discovery document is not a JSON object")
-        if (document.string("issuer") != config.issuer) throw SsoUpstreamException("Discovery issuer does not match the configured issuer")
+        if (document.string("issuer") != issuer) throw SsoUpstreamException("Discovery issuer does not match the configured issuer")
         return SsoEndpoints(
             authorizationEndpoint = endpoint(document, "authorization_endpoint"),
             tokenEndpoint = endpoint(document, "token_endpoint"),
@@ -97,7 +98,7 @@ class SsoDiscovery(
         } catch (_: URISyntaxException) {
             throw SsoUpstreamException("Discovery $name is not a URL")
         }
-        val schemeOk = uri.scheme == "https" || (config.allowHttp && uri.scheme == "http")
+        val schemeOk = uri.scheme == "https" || (allowHttp && uri.scheme == "http")
         if (!schemeOk || uri.host.isNullOrBlank() || uri.rawUserInfo != null || uri.rawFragment != null) {
             throw SsoUpstreamException("Discovery $name is not an acceptable URL")
         }

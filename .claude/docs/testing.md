@@ -153,12 +153,13 @@ the counts. `SearchIndexTest` pins that the planner uses V21's indexes for the n
   `/api/v1`.
 - **SSO.** The harness is `SsoStubIdp.kt`: an in-process `HttpsServer` on 127.0.0.1 (a test CA from okhttp-tls, a java-jwt RS256
   minter) serving discovery, the JWKS and a token endpoint that checks `client_secret_basic`, the redirect URI, single-use codes and
-  the S256 verifier, so a request mistake fails the exchange rather than a mock. It reaches the app through the `SsoHttpKey` attribute
-  (`OperatorHttp` trusting the stub's certificate; production never sets it) and a movable clock through `SsoClockKey`. The browser
-  is a client with `followRedirects = false` that carries the attempt cookie by hand (`hypatia_sso`; `__Host-hypatia_sso` in a
-  production-mode case), so a test can tamper with, drop or swap it. The shared helpers (`ssoApp`, `browser`, `signIn`, `assertRefused`, ...)
-  are in `SsoTestSupport.kt`. Tests: `SsoLoginTest`, `SsoUnlinkTest`, `SsoSignOutTest`, `SsoConfigTest`, `SsoStoresTest`,
-  `IdTokenVerifierTest`, `PasswordlessAccountTest`.
+  the S256 verifier, so a request mistake fails the exchange rather than a mock. `ssoApp` publishes the settings in effect as a
+  `TestSsoGate` under `SsoGateOverrideKey`, which a test may change between two requests. The stub reaches the app through the
+  `SsoHttpKey` attribute (`OperatorHttp` trusting the stub's certificate; production never sets it) and a movable clock through
+  `SsoClockKey`. The browser is a client with `followRedirects = false` that carries the attempt cookie by hand (`hypatia_sso`;
+  `__Host-hypatia_sso` in a production-mode case), so a test can tamper with, drop or swap it. The shared helpers (`ssoApp`,
+  `browser`, `signIn`, `assertRefused`, ...) are in `SsoTestSupport.kt`. Tests: `SsoLoginTest`, `SsoUnlinkTest`, `SsoSignOutTest`, `SsoConfigTest`, `SsoStoresTest`,
+  `SsoGateTest`, `SsoProvidersTest`, `IdTokenVerifierTest`, `PasswordlessAccountTest`.
 - **Bounded stores.** `BoundedTtlStoreTest` is the pure suite of `infra/concurrency/BoundedTtlStore.kt` (injected clock): admit and
   duplicate, refuse versus evict-oldest at capacity, a sweep that drops an expired entry queued behind a live one, atomic `update`,
   single-use `remove`; latch-synchronized contenders pin the ceiling, single use and no lost increment.

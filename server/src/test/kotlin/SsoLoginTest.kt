@@ -3,6 +3,7 @@ package ch.nokillswit
 import ch.nokillswit.auth.LoginResponse
 import ch.nokillswit.auth.sso.LoginOptionsResponse
 import ch.nokillswit.auth.sso.SsoStateCookie
+import ch.nokillswit.auth.sso.ssoEmailDomains
 import ch.nokillswit.plugins.ProblemDetail
 import ch.nokillswit.users.UserResponse
 import ch.nokillswit.users.UserRole
@@ -233,7 +234,8 @@ class SsoLoginTest {
     @Test
     fun `allowed email domains gate creation and linking`() = testApplication {
         StubIdp().use { stub ->
-            ssoApp(stub, "sso.allowedEmailDomains" to " @Allowed.test , second.test")
+            val domains = ssoEmailDomains(listOf(" @Allowed.test ", " second.test"))
+            ssoApp(stub, gate = TestSsoGate(ssoNow(stub, allowedEmailDomains = domains)))
             val browser = browser()
             withAuditCapture { audit ->
                 browser.assertRefused(browser.signIn(stub, mapOf("email" to "someone@other.test")), "not_allowed")
@@ -543,10 +545,10 @@ class SsoLoginTest {
                 browser.assertRefused(SignIn(attempt, browser.callback("garbage", query)), "expired")
 
                 // A cookie sealed with another secret (a forgery) and one that expired are both unusable.
-                val foreign = SsoStateCookie("another-secret").run { seal(newAttempt()) }
+                val foreign = SsoStateCookie("another-secret").run { seal(newAttempt("a-mark")) }
                 browser.assertRefused(SignIn(attempt, browser.callback(foreign, query)), "expired")
                 val past = SsoStateCookie(secret, Clock.fixed(Instant.now().minusSeconds(3600), ZoneOffset.UTC))
-                val expired = past.seal(past.newAttempt())
+                val expired = past.seal(past.newAttempt("a-mark"))
                 browser.assertRefused(SignIn(attempt, browser.callback(expired, query)), "expired")
 
                 // The state of ANOTHER attempt does not complete this one.
@@ -664,12 +666,12 @@ class SsoLoginTest {
                 withSeedRestored {
                     ssoApp(
                         stub,
-                        "sso.redirectUri" to "https://hypatia.example.com/api/v1/login/sso/callback",
                         "http.behindProxy" to "true",
                         "bootstrap.adminInitialPassword" to "rotated-${UUID.randomUUID()}",
                         "jwt.secret" to "strong-${UUID.randomUUID()}",
                         "security.encryption.key" to strongEncryptionKey(),
                         production = true,
+                        gate = TestSsoGate(ssoNow(stub, redirectUri = "https://hypatia.example.com/api/v1/login/sso/callback")),
                     )
                     val browser = browser()
                     // The proxy contract: X-Forwarded-Proto marks the request as already over TLS (no HTTPS redirect).
@@ -703,7 +705,7 @@ class SsoLoginTest {
     @Test
     fun `options names the provider label when SSO is on`() = testApplication {
         StubIdp().use { stub ->
-            ssoApp(stub, "sso.label" to "Acme ID")
+            ssoApp(stub, gate = TestSsoGate(ssoNow(stub, label = "Acme ID")))
             val options = browser().get("/api/v1/login/options").body<LoginOptionsResponse>()
             assertEquals("Acme ID", options.sso?.label)
         }

@@ -5,6 +5,7 @@ import ch.nokillswit.auth.LogoutResponse
 import ch.nokillswit.auth.RefreshRequest
 import ch.nokillswit.auth.sso.SsoSignOutDeadlineKey
 import com.auth0.jwt.JWT
+import com.auth0.jwt.algorithms.Algorithm
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.header
@@ -126,7 +127,7 @@ class SsoSignOutTest {
     fun `the post-logout redirect URI is configurable`() = testApplication {
         StubIdp().use { stub ->
             advertise(stub)
-            ssoApp(stub, "sso.postLogoutRedirectUri" to "http://localhost:8092/signed-out")
+            ssoApp(stub, gate = TestSsoGate(ssoNow(stub, postLogoutRedirectUri = "http://localhost:8092/signed-out")))
             val session = browser().signInAndExchange(stub)
             val url = jsonClient().logout(session).body<LogoutResponse>().endSessionUrl
             assertEquals("http://localhost:8092/signed-out", StubIdp.queryOf(url)["post_logout_redirect_uri"])
@@ -231,6 +232,33 @@ class SsoSignOutTest {
             }
             assertEquals(0, sessionRows(id))
         }
+
+    @Test
+    fun `a stored token that cannot be read, or names no issuer, signs out locally as unsupported, with no warning`() = testApplication {
+        StubIdp().use { stub ->
+            advertise(stub)
+            ssoApp(stub)
+            val appLog = LogCapture(application.log.name)
+            try {
+                val tokens = listOf("not-a-token", "left.over.token", JWT.create().withSubject("s").sign(Algorithm.none()))
+                tokens.forEach { token ->
+                    val session = browser().signInAndExchange(stub)
+                    exec("UPDATE auth_sessions SET id_token = ? WHERE user_id = ?") {
+                        setString(1, token)
+                        setLong(2, session.userId.toLong())
+                    }
+                    withAuditCapture { audit ->
+                        assertEquals(HttpStatusCode.NoContent, jsonClient().logout(session).status, token)
+                        assertTrue(logoutEventOf(audit, session.userId).hasKeyValue("sso", "unsupported"), token)
+                    }
+                    assertEquals(0, sessionRows(session.userId))
+                }
+                assertTrue(appLog.events.none { "sign-out" in it.formattedMessage }, "nothing went wrong, so nothing is warned about")
+            } finally {
+                appLog.detach()
+            }
+        }
+    }
 
     @Test
     fun `the session is revoked before discovery is read, and a stale discovery still serves the redirect`() = testApplication {

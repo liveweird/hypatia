@@ -42,27 +42,32 @@ private const val MAX_ID_TOKEN_LENGTH = 16 * 1024
 private const val MAX_NAME_CLAIM = 200
 
 /**
- * Validates OIDC ID tokens from the configured issuer (`.claude/docs/security.md` "SSO login (OIDC)").
+ * Validates OIDC ID tokens of the issuer each call names (`.claude/docs/security.md` "SSO login (OIDC)").
  *
  * The header is decoded FIRST and must name `RS256` and a `kid`; the JWK is picked by `kid`, must be an RSA key of at
  * least 2048 bits, is built with the JDK `KeyFactory` and handed to java-jwt's `Algorithm.RSA256` (which also refuses a
- * header whose `alg` differs). The JWKS is cached for an hour; an unknown `kid` triggers at most one refetch per
- * minute, so rotation is picked up without letting a token stream turn into a JWKS stream; the fetch runs outside any
- * lock and, when it fails, the last good key set is served for up to 24 more hours ([StaleServingCache]). Then `iss`,
- * `aud`, `azp`, `exp`/`iat`/`nbf` (60 seconds of leeway), `nonce`, `sub`, `email`, `email_verified == true` and the
- * allowed domain.
+ * header whose `alg` differs). The JWKS is cached for an hour, a key set to an issuer ([SsoProviders]); an unknown `kid`
+ * triggers at most one refetch per minute, so rotation is picked up without letting a token stream turn into a JWKS
+ * stream; the fetch runs outside any lock and, when it fails, the last good key set is served for up to 24 more hours
+ * ([StaleServingCache]). Then `iss`, `aud`, `azp`, `exp`/`iat`/`nbf` (60 seconds of leeway), `nonce`, `sub`, `email`,
+ * `email_verified == true` and the allowed domain.
  */
 class IdTokenVerifier(
-    private val config: SsoConfig,
     private val discovery: SsoDiscovery,
     private val http: () -> OperatorHttp,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private class Jwks(val keys: Map<String, RSAPublicKey?>)
 
-    private val jwks = StaleServingCache(JWKS_TTL_MILLIS, clock = clock::millis) { fetchJwks() }
+    private val keySets = SsoProviders { issuer -> StaleServingCache(JWKS_TTL_MILLIS, clock = clock::millis) { fetchJwks(issuer) } }
 
-    suspend fun verify(idToken: String, expectedNonce: String): VerifiedIdToken {
+    suspend fun verify(
+        idToken: String,
+        expectedNonce: String,
+        connection: SsoConnection,
+        /** Empty: any domain. */
+        allowedEmailDomains: Set<String>,
+    ): VerifiedIdToken {
         if (idToken.length > MAX_ID_TOKEN_LENGTH) throw invalid()
         val decoded = try {
             JWT.decode(idToken)
@@ -71,11 +76,11 @@ class IdTokenVerifier(
         }
         val kid = decoded.keyId
         if (decoded.algorithm != "RS256" || kid.isNullOrEmpty()) throw invalid()
-        val key = keyFor(kid) ?: throw invalid()
+        val key = keyFor(connection.issuer, kid) ?: throw invalid()
         val verified = try {
             val verification = JWT.require(Algorithm.RSA256(key, null))
-                .withIssuer(config.issuer)
-                .withAudience(config.clientId)
+                .withIssuer(connection.issuer)
+                .withAudience(connection.clientId)
                 .withClaimPresence("sub")
                 .withClaimPresence("exp")
                 .withClaimPresence("iat")
@@ -85,12 +90,12 @@ class IdTokenVerifier(
         } catch (_: JWTVerificationException) {
             throw invalid()
         }
-        return claimsOf(verified, expectedNonce)
+        return claimsOf(verified, expectedNonce, connection.clientId, allowedEmailDomains)
     }
 
-    private fun claimsOf(token: DecodedJWT, expectedNonce: String): VerifiedIdToken {
+    private fun claimsOf(token: DecodedJWT, expectedNonce: String, clientId: String, allowedEmailDomains: Set<String>): VerifiedIdToken {
         val azp = token.getClaim("azp")
-        if (!azp.isMissing && !azp.isNull && azp.asString() != config.clientId) throw invalid()
+        if (!azp.isMissing && !azp.isNull && azp.asString() != clientId) throw invalid()
         val nonce = token.getClaim("nonce").asString()
         if (nonce == null || !MessageDigest.isEqual(nonce.toByteArray(), expectedNonce.toByteArray())) throw invalid()
         val subject = token.subject?.takeIf { it.isNotEmpty() && it.length <= MAX_SUBJECT_LENGTH } ?: throw invalid()
@@ -103,7 +108,7 @@ class IdTokenVerifier(
         }
         // Strictly the boolean true: a string "true", a missing claim or false is unverified.
         if (token.getClaim("email_verified").asBoolean() != true) throw IdTokenRejectedException("email_unverified", email, subject)
-        if (!config.isEmailAllowed(email)) throw IdTokenRejectedException("domain_not_allowed", email, subject)
+        if (!ssoEmailAllowed(email, allowedEmailDomains)) throw IdTokenRejectedException("domain_not_allowed", email, subject)
         val name = token.getClaim("name").asString()?.take(MAX_NAME_CLAIM)
         return VerifiedIdToken(subject, email, name)
     }
@@ -115,10 +120,10 @@ class IdTokenVerifier(
      * unknown, so rotation is picked up. A failed refresh serves the last good key set (bounded staleness). Null =
      * unusable/unknown.
      */
-    private suspend fun keyFor(kid: String): RSAPublicKey? = jwks.get { kid !in it.keys }.keys[kid]
+    private suspend fun keyFor(issuer: String, kid: String): RSAPublicKey? = keySets.of(issuer).get { kid !in it.keys }.keys[kid]
 
-    private suspend fun fetchJwks(): Jwks {
-        val response = http().getJson(discovery.endpoints().jwksUri)
+    private suspend fun fetchJwks(issuer: String): Jwks {
+        val response = http().getJson(discovery.endpoints(issuer).jwksUri)
         if (response.status != 200) throw SsoUpstreamException("JWKS answered status ${response.status}")
         val document = parseObject(response.body) ?: throw SsoUpstreamException("JWKS is not a JSON object")
         val keys = LinkedHashMap<String, RSAPublicKey?>()

@@ -44,7 +44,7 @@ ktor:
       - ch.nokillswit.auth.AuthRoutesKt.configureAuthRoutes
       - ch.nokillswit.auth.PasswordResetRoutesKt.configurePasswordResetRoutes
       # OIDC sign-in (`.claude/docs/security.md` "SSO login (OIDC)"): after configureAuthRoutes, which installs the RateLimit plugin and
-      # registers the `sso` bucket these routes mount. GET /login/options is always registered; the three flow routes only when sso.enabled.
+      # registers the `sso` bucket these routes mount. All its routes are always registered; while SSO is off the flow routes refuse.
       - ch.nokillswit.auth.sso.SsoRoutesKt.configureSso
       # The ADMIN telemetry reads (`.claude/docs/observability.md` "Telemetry"): after configureAuthRoutes, which installs the
       # RateLimit plugin and registers the per-user `telemetry` bucket the routes mount; the import and integration seams are read per request.
@@ -284,7 +284,7 @@ telemetry:
   storageIntervalSeconds: "$TELEMETRY_STORAGE_INTERVAL_SECONDS:3600"
 
 # OIDC single sign-on (auth/sso/, `.claude/docs/security.md` "SSO login (OIDC)"): authorization code + PKCE S256, confidential client.
-# OFF by default — the flow routes are not registered and GET /api/v1/login/options answers {"sso":null}. When enabled the app REFUSES to
+# OFF by default — the flow routes refuse and GET /api/v1/login/options answers {"sso":null}. When enabled the app REFUSES to
 # start without an issuer, client id, client secret and a redirect URI; in production the issuer
 # and redirect URI must be https. The client secret is never logged.
 sso:

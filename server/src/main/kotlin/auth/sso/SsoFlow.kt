@@ -5,6 +5,8 @@ import ch.nokillswit.auth.ProviderSignOutResult
 import ch.nokillswit.infra.catchingFailures
 import ch.nokillswit.infra.fetch.OperatorHttp
 import ch.nokillswit.infra.fetch.OperatorHttpException
+import com.auth0.jwt.JWT
+import com.auth0.jwt.exceptions.JWTDecodeException
 import io.ktor.http.URLBuilder
 import java.net.URI
 import java.security.MessageDigest
@@ -19,6 +21,12 @@ internal const val SSO_ERROR_CANCELLED = "cancelled"
 internal const val SSO_ERROR_EXPIRED = "expired"
 internal const val SSO_ERROR_FAILED = "failed"
 internal const val SSO_ERROR_NOT_ALLOWED = "not_allowed"
+
+/** The audit reason of a callback or an exchange that came while single sign-on is off. */
+internal const val SSO_REASON_OFF = "sso_off"
+
+/** The audit reason of an attempt that began with other settings than those in use, at its callback or its exchange. */
+internal const val SSO_REASON_SETTINGS_CHANGED = "settings_changed"
 
 /** The relative login location every failed callback ends at; the reason travels in the fragment, never a query. */
 internal fun ssoErrorLocation(error: String): String = "/login#sso_error=$error"
@@ -54,10 +62,11 @@ class SsoCallbackResult(val code: String)
 /**
  * The OIDC authorization-code flow, minus HTTP plumbing (`SsoRoutes.kt` owns cookies, redirects and the response audit):
  * start builds the authorization URL, callback validates state, exchanges the code, verifies the ID token, resolves the
- * account and stores the hand-off. Everything the callback can fail with surfaces as one [SsoFlowException].
+ * account and stores the hand-off. Everything the callback can fail with surfaces as one [SsoFlowException]. The settings are
+ * asked of the [gate] once a request ([inUse]); nothing of them is kept.
  */
 class SsoFlow(
-    private val config: SsoConfig,
+    private val gate: SsoGate,
     private val http: () -> OperatorHttp,
     private val discovery: SsoDiscovery,
     private val verifier: IdTokenVerifier,
@@ -75,20 +84,32 @@ class SsoFlow(
      */
     private val onSignOutProblem: (cause: String, servedFromCache: Boolean) -> Unit = { _, _ -> },
 ) {
-    fun newAttempt(): SsoAttempt = cookies.newAttempt()
+    /**
+     * Single sign-on for this request: null while it is off. A gate that cannot answer is a failure of the request, which proves
+     * nothing about an attempt and so leaves its cookie alone.
+     */
+    suspend fun inUse(): SsoNow? = catchingFailures({ gate.now() }) { cause ->
+        onFailureLog(cause)
+        throw SsoFlowException("internal_error", SSO_ERROR_FAILED, cause = cause, clearCookie = false)
+    }
+
+    fun newAttempt(connection: SsoConnection): SsoAttempt = cookies.newAttempt(ssoConnectionMark(connection))
 
     fun seal(attempt: SsoAttempt): String = cookies.seal(attempt)
 
     fun open(cookie: String?): SsoAttempt? = cookies.open(cookie)
 
-    /** The IdP location for [attempt]: code flow, query response mode, PKCE S256, the configured scopes. */
-    suspend fun authorizationUrl(attempt: SsoAttempt): String = failuresAsSso {
-        URLBuilder(discovery.endpoints().authorizationEndpoint).apply {
+    /** True when [attempt] began with the settings that [connection] is of ([ssoConnectionMark]). */
+    fun beganWith(attempt: SsoAttempt, connection: SsoConnection): Boolean = attempt.conn == ssoConnectionMark(connection)
+
+    /** The IdP location for [attempt]: code flow, query response mode, PKCE S256, the scopes of [connection]. */
+    suspend fun authorizationUrl(attempt: SsoAttempt, connection: SsoConnection): String = failuresAsSso {
+        URLBuilder(discovery.endpoints(connection.issuer).authorizationEndpoint).apply {
             parameters.append("response_type", "code")
             parameters.append("response_mode", "query")
-            parameters.append("client_id", config.clientId)
-            parameters.append("redirect_uri", config.redirectUri)
-            parameters.append("scope", config.scopes)
+            parameters.append("client_id", connection.clientId)
+            parameters.append("redirect_uri", connection.redirectUri)
+            parameters.append("scope", connection.scopes)
             parameters.append("state", attempt.state)
             parameters.append("nonce", attempt.nonce)
             parameters.append("code_challenge", pkceChallenge(attempt.verifier))
@@ -98,12 +119,17 @@ class SsoFlow(
 
     /** Completes one callback. [cookie] is the raw attempt-cookie value; [code]/[state]/[error] are the three query parameters. */
     suspend fun callback(cookie: String?, code: String?, state: String?, error: String?): SsoCallbackResult = failuresAsSso {
+        // Asked first: while single sign-on is off there is no sign-in to complete, whatever the request carries.
+        val now = inUse() ?: throw SsoFlowException(SSO_REASON_OFF, SSO_ERROR_FAILED, clearCookie = false)
+        val connection = now.connection
         val attempt = cookies.open(cookie) ?: throw SsoFlowException("state_invalid", SSO_ERROR_EXPIRED)
         // The state comes BEFORE the IdP's error: a forged cross-site `?error=...&state=x` proves nothing about this attempt
         // and must neither end it nor clear its cookie.
         if (state == null || !MessageDigest.isEqual(state.toByteArray(), attempt.state.toByteArray())) {
             throw SsoFlowException("state_invalid", SSO_ERROR_FAILED, clearCookie = false)
         }
+        // After the state, so that only the browser's own attempt ends here: it began with other settings than those in use.
+        if (!beganWith(attempt, connection)) throw SsoFlowException(SSO_REASON_SETTINGS_CHANGED, SSO_ERROR_EXPIRED)
         if (error != null) {
             throw SsoFlowException("idp_error", if (error == "access_denied") SSO_ERROR_CANCELLED else SSO_ERROR_FAILED)
         }
@@ -112,14 +138,14 @@ class SsoFlow(
         if (!seenStates.firstUse(attempt.state, attempt.exp)) {
             throw SsoFlowException("state_invalid", SSO_ERROR_FAILED, clearCookie = false)
         }
-        val rawIdToken = exchangeCode(code, attempt)
-        val token = verifier.verify(rawIdToken, attempt.nonce)
+        val rawIdToken = exchangeCode(code, attempt, connection)
+        val token = verifier.verify(rawIdToken, attempt.nonce, connection, now.allowedEmailDomains)
         val resolved = try {
-            accounts.resolve(config.issuer, token)
+            accounts.resolve(connection.issuer, token)
         } catch (refusal: SsoAccountRefusedException) {
             throw SsoFlowException(refusal.reason, SSO_ERROR_NOT_ALLOWED, token.email, token.subject, refusal, userId = refusal.userId)
         }
-        auditAccount(resolved, token)
+        auditAccount(resolved, token, connection.issuer)
         // The version comes from the resolving transaction itself: a second read could see a later unlink's bump
         // and hand a session to an unlinked row.
         SsoCallbackResult(
@@ -129,33 +155,48 @@ class SsoFlow(
 
     /**
      * The provider's end-session location for [idToken] (OIDC RP-initiated logout): `id_token_hint` plus our
-     * `post_logout_redirect_uri`, no `state`. Never throws for a provider problem — an unreadable or too slow discovery
-     * is [ProviderSignOutResult.Unavailable] — and never logs the token or the URL. It runs under [NonCancellable] and
-     * a [signOutDeadline]: the session is already revoked, so a client that hung up must not skip the caller's `logout`
-     * audit, and a hung IdP must not hold the logout. A hung refresh behaves like a refused one: while the last good
-     * discovery document is still servable its end-session endpoint is used ([onSignOutProblem] logs that).
+     * `post_logout_redirect_uri`, no `state`. Only while single sign-on is on and the token is of the issuer in use: a token of
+     * another provider is sent nowhere ([ProviderSignOutResult.Unsupported]). Never throws for a provider problem —
+     * settings or a discovery that are unreadable or too slow are [ProviderSignOutResult.Unavailable] — and never logs the
+     * token or the URL. It runs under [NonCancellable] and a [signOutDeadline]: the session is already revoked, so a client
+     * that hung up must not skip the caller's `logout` audit, and a hung IdP must not hold the logout. A hung refresh behaves
+     * like a refused one: while the last good discovery document is still servable its end-session endpoint is used
+     * ([onSignOutProblem] logs that).
      */
     suspend fun endSessionUrl(idToken: String): ProviderSignOutResult = withContext(NonCancellable) {
+        // Set once the token is known to be of the provider in use: only then may the deadline fall back to its cached document.
+        var provider: SsoConnection? = null
         withTimeoutOrNull(signOutDeadline()) {
             catchingFailures(
-                { providerSignOut(discovery.endpoints(), idToken) },
+                {
+                    provider = gate.now()?.connection?.takeIf { issuedBy(idToken, it.issuer) }
+                    provider?.let { providerSignOut(discovery.endpoints(it.issuer), it, idToken) } ?: ProviderSignOutResult.Unsupported
+                },
                 { cause -> unavailable(describe(cause)) },
             )
-        } ?: deadlineFallback(idToken)
+        } ?: deadlineFallback(provider, idToken)
     }
 
-    private fun deadlineFallback(idToken: String): ProviderSignOutResult {
-        val cached = discovery.cachedEndpoints() ?: return unavailable("deadline")
+    /** Read without verifying: a session row holds only a token that this server verified at its sign-in. */
+    private fun issuedBy(idToken: String, issuer: String): Boolean = try {
+        JWT.decode(idToken).issuer == issuer
+    } catch (_: JWTDecodeException) {
+        false
+    }
+
+    private fun deadlineFallback(connection: SsoConnection?, idToken: String): ProviderSignOutResult {
+        if (connection == null) return unavailable("deadline")
+        val cached = discovery.cachedEndpoints(connection.issuer) ?: return unavailable("deadline")
         onSignOutProblem("deadline", true)
-        return providerSignOut(cached, idToken)
+        return providerSignOut(cached, connection, idToken)
     }
 
-    private fun providerSignOut(endpoints: SsoEndpoints, idToken: String): ProviderSignOutResult {
+    private fun providerSignOut(endpoints: SsoEndpoints, connection: SsoConnection, idToken: String): ProviderSignOutResult {
         val endpoint = endpoints.endSessionEndpoint ?: return ProviderSignOutResult.Unsupported
         return ProviderSignOutResult.Redirect(
             URLBuilder(endpoint).apply {
                 parameters.append("id_token_hint", idToken)
-                parameters.append("post_logout_redirect_uri", config.postLogoutRedirectUri)
+                parameters.append("post_logout_redirect_uri", connection.postLogoutRedirectUri)
             }.buildString(),
         )
     }
@@ -170,28 +211,28 @@ class SsoFlow(
         (cause as? OperatorHttpException)?.let { "${it.javaClass.simpleName}/${it.kind}" } ?: cause.javaClass.simpleName
 
     /** The token endpoint exchange (`client_secret_basic` + the PKCE verifier); returns the raw `id_token`. */
-    private suspend fun exchangeCode(code: String, attempt: SsoAttempt): String {
+    private suspend fun exchangeCode(code: String, attempt: SsoAttempt, connection: SsoConnection): String {
         val response = http().postForm(
-            discovery.endpoints().tokenEndpoint,
+            discovery.endpoints(connection.issuer).tokenEndpoint,
             mapOf(
                 "grant_type" to "authorization_code",
                 "code" to code,
-                "redirect_uri" to config.redirectUri,
+                "redirect_uri" to connection.redirectUri,
                 "code_verifier" to attempt.verifier,
             ),
-            basicAuth = config.clientId to config.clientSecret,
+            basicAuth = connection.clientId to connection.clientSecret,
         )
         val idToken = if (response.status == 200) parseObject(response.body)?.string("id_token") else null
         return idToken ?: throw SsoFlowException("token_exchange_failed", SSO_ERROR_FAILED)
     }
 
-    private fun auditAccount(resolved: SsoResolved, token: VerifiedIdToken) {
+    private fun auditAccount(resolved: SsoResolved, token: VerifiedIdToken, issuer: String) {
         // A just-created account has no acting admin: byUserId is omitted, `via=sso` names the origin (observability.md).
         if (resolved.outcome == SsoOutcome.CREATED) {
             audit("user.created", "newUserId" to resolved.userId.toLong(), "email" to token.email, "via" to "sso")
         }
         if (resolved.outcome == SsoOutcome.LINKED) {
-            audit("user.sso_linked", "userId" to resolved.userId.toLong(), "issuerHost" to URI(config.issuer).host)
+            audit("user.sso_linked", "userId" to resolved.userId.toLong(), "issuerHost" to URI(issuer).host)
         }
     }
 

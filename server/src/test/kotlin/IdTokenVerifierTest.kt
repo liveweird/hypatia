@@ -2,8 +2,9 @@ package ch.nokillswit
 
 import ch.nokillswit.auth.sso.IdTokenRejectedException
 import ch.nokillswit.auth.sso.IdTokenVerifier
-import ch.nokillswit.auth.sso.SsoConfig
+import ch.nokillswit.auth.sso.SsoConnection
 import ch.nokillswit.auth.sso.SsoDiscovery
+import ch.nokillswit.auth.sso.SsoEndpoints
 import ch.nokillswit.auth.sso.SsoUpstreamException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -19,24 +20,32 @@ import kotlinx.coroutines.runBlocking
  */
 class IdTokenVerifierTest {
 
-    private fun config(stub: StubIdp, allowHttp: Boolean = false, domains: Set<String> = emptySet()) = SsoConfig(
-        label = "Okta",
+    private fun connection(stub: StubIdp) = SsoConnection(
         issuer = stub.issuer,
         clientId = stub.clientId,
         clientSecret = stub.clientSecret,
-        redirectUri = "https://hypatia.example.com/api/v1/login/sso/callback",
-        postLogoutRedirectUri = "https://hypatia.example.com/login",
         scopes = "openid email profile",
-        allowedEmailDomains = domains,
-        allowHttp = allowHttp,
+        redirectUri = "https://hypatia.example.com/api/v1/login/sso/callback",
     )
 
-    private class Rig(val stub: StubIdp, val clock: MovableClock, val verifier: IdTokenVerifier, val discovery: SsoDiscovery)
+    private class Rig(
+        val stub: StubIdp,
+        val clock: MovableClock,
+        private val verifier: IdTokenVerifier,
+        private val discovery: SsoDiscovery,
+        private val connection: SsoConnection,
+        private val domains: Set<String>,
+    ) {
+        suspend fun verify(idToken: String, nonce: String) = verifier.verify(idToken, nonce, connection, domains)
 
-    private fun rig(stub: StubIdp, config: SsoConfig = config(stub), clock: MovableClock = MovableClock()): Rig {
+        suspend fun endpoints() = discovery.endpoints(connection.issuer)
+    }
+
+    private fun rig(stub: StubIdp, allowHttp: Boolean = false, domains: Set<String> = emptySet()): Rig {
+        val clock = MovableClock()
         val http = stub.http()
-        val discovery = SsoDiscovery(config, { http }) { clock.millis() }
-        return Rig(stub, clock, IdTokenVerifier(config, discovery, { http }, clock), discovery)
+        val discovery = SsoDiscovery(allowHttp, { http }) { clock.millis() }
+        return Rig(stub, clock, IdTokenVerifier(discovery, { http }, clock), discovery, connection(stub), domains)
     }
 
     private fun Rig.token(claims: Map<String, Any?> = emptyMap(), key: StubKey = stub.published.first()): String =
@@ -56,34 +65,34 @@ class IdTokenVerifierTest {
     fun `a valid token yields the canonical email and subject, the name is bounded, azp and an audience list are accepted`() = runBlocking {
         StubIdp().use { stub ->
             val rig = rig(stub)
-            val verified = rig.verifier.verify(
+            val verified = rig.verify(
                 rig.token(mapOf("azp" to stub.clientId, "aud" to listOf("other", stub.clientId), "name" to "N".repeat(500))),
                 "n-1",
             )
             assertEquals("ada@example.test", verified.email)
             assertEquals("s-1", verified.subject)
             assertEquals(200, verified.name?.length)
-            assertNull(rig.verifier.verify(rig.token(), "n-1").name)
+            assertNull(rig.verify(rig.token(), "n-1").name)
         }
     }
 
     @Test
     fun `the rejection reasons are the audited vocabulary and carry the email only after the signature verified`() = runBlocking<Unit> {
         StubIdp().use { stub ->
-            val rig = rig(stub, config(stub, domains = setOf("example.test")))
-            val unverified = rejection { rig.verifier.verify(rig.token(mapOf("email_verified" to false)), "n-1") }
+            val rig = rig(stub, domains = setOf("example.test"))
+            val unverified = rejection { rig.verify(rig.token(mapOf("email_verified" to false)), "n-1") }
             assertEquals("email_unverified", unverified.reason)
             assertEquals("ada@example.test", unverified.email)
             assertEquals("s-1", unverified.subject)
-            val domain = rejection { rig.verifier.verify(rig.token(mapOf("email" to "x@other.test")), "n-1") }
+            val domain = rejection { rig.verify(rig.token(mapOf("email" to "x@other.test")), "n-1") }
             assertEquals("domain_not_allowed", domain.reason)
-            val invalid = rejection { rig.verifier.verify(rig.token(), "another-nonce") }
+            val invalid = rejection { rig.verify(rig.token(), "another-nonce") }
             assertEquals("id_token_invalid", invalid.reason)
             assertNull(invalid.email)
-            assertEquals("id_token_invalid", rejection { rig.verifier.verify("x".repeat(20_000), "n-1") }.reason)
-            assertEquals("id_token_invalid", rejection { rig.verifier.verify(rig.token(mapOf("email" to "no-at-sign")), "n-1") }.reason)
-            assertEquals("id_token_invalid", rejection { rig.verifier.verify(rig.token(mapOf("sub" to "s".repeat(256))), "n-1") }.reason)
-            assertEquals("id_token_invalid", rejection { rig.verifier.verify(rig.token(mapOf("azp" to "other")), "n-1") }.reason)
+            assertEquals("id_token_invalid", rejection { rig.verify("x".repeat(20_000), "n-1") }.reason)
+            assertEquals("id_token_invalid", rejection { rig.verify(rig.token(mapOf("email" to "no-at-sign")), "n-1") }.reason)
+            assertEquals("id_token_invalid", rejection { rig.verify(rig.token(mapOf("sub" to "s".repeat(256))), "n-1") }.reason)
+            assertEquals("id_token_invalid", rejection { rig.verify(rig.token(mapOf("azp" to "other")), "n-1") }.reason)
         }
     }
 
@@ -91,21 +100,21 @@ class IdTokenVerifierTest {
     fun `the JWKS is fetched once, expires after an hour, and an unknown kid refetches at most once a minute`() = runBlocking<Unit> {
         StubIdp().use { stub ->
             val rig = rig(stub)
-            repeat(3) { rig.verifier.verify(rig.token(), "n-1") }
+            repeat(3) { rig.verify(rig.token(), "n-1") }
             assertEquals(1, stub.jwksFetches.get())
 
             val unknown = StubKey.rsa2048("kid-x", 1)
-            rejection { rig.verifier.verify(rig.token(key = unknown), "n-1") }
+            rejection { rig.verify(rig.token(key = unknown), "n-1") }
             // The first unknown kid is the first refetch since the cache was filled a moment ago: inside the minute, none.
             assertEquals(1, stub.jwksFetches.get())
             rig.clock.advanceSeconds(61)
-            rejection { rig.verifier.verify(rig.token(key = unknown), "n-1") }
+            rejection { rig.verify(rig.token(key = unknown), "n-1") }
             assertEquals(2, stub.jwksFetches.get())
-            rejection { rig.verifier.verify(rig.token(key = unknown), "n-1") }
+            rejection { rig.verify(rig.token(key = unknown), "n-1") }
             assertEquals(2, stub.jwksFetches.get(), "a second unknown kid inside the minute is not another fetch")
 
             rig.clock.advanceSeconds(3600)
-            rig.verifier.verify(rig.token(), "n-1")
+            rig.verify(rig.token(), "n-1")
             assertEquals(3, stub.jwksFetches.get(), "an hour-old cache is refreshed even for a known kid")
         }
     }
@@ -117,30 +126,30 @@ class IdTokenVerifierTest {
                 val rig = rig(stub)
                 // The tokens must outlive the hand-moved clock.
                 val far = mapOf<String, Any?>("exp" to System.currentTimeMillis() / 1000 + 5 * 86400)
-                rig.verifier.verify(rig.token(far), "n-1")
+                rig.verify(rig.token(far), "n-1")
                 assertEquals(1, stub.jwksFetches.get())
 
                 stub.jwksStatus = 503
                 rig.clock.advanceSeconds(3601)
-                rig.verifier.verify(rig.token(far), "n-1")
+                rig.verify(rig.token(far), "n-1")
                 assertEquals(2, stub.jwksFetches.get(), "the refresh was attempted and failed; the stale key set verified")
-                rig.verifier.verify(rig.token(far), "n-1")
+                rig.verify(rig.token(far), "n-1")
                 assertEquals(2, stub.jwksFetches.get(), "no second attempt inside the minute")
                 rig.clock.advanceSeconds(61)
-                rig.verifier.verify(rig.token(far), "n-1")
+                rig.verify(rig.token(far), "n-1")
                 assertEquals(3, stub.jwksFetches.get())
 
                 // An unknown kid during the outage is a plain rejection, not an outage error.
                 rig.clock.advanceSeconds(61)
                 val unknown = rig.token(far, StubKey.rsa2048("kid-x", 1))
-                assertEquals("id_token_invalid", rejection { rig.verifier.verify(unknown, "n-1") }.reason)
+                assertEquals("id_token_invalid", rejection { rig.verify(unknown, "n-1") }.reason)
 
                 // Past the staleness bound there is no key set: the outage surfaces (the caller maps it to idp_unavailable).
                 rig.clock.advanceSeconds(25 * 3600)
-                assertFailsWith<SsoUpstreamException> { rig.verifier.verify(rig.token(far), "n-1") }
+                assertFailsWith<SsoUpstreamException> { rig.verify(rig.token(far), "n-1") }
                 // And a failure is never cached as good: the recovery is picked up on the very next call.
                 stub.jwksStatus = 200
-                rig.verifier.verify(rig.token(far), "n-1")
+                rig.verify(rig.token(far), "n-1")
             }
         }
 
@@ -151,8 +160,8 @@ class IdTokenVerifierTest {
             val good = StubKey.rsa2048("kid-1")
             // Publish a poisoned duplicate AFTER the real key: the first entry must keep the kid.
             stub.published = listOf(good, StubKey("kid-1", StubKey.rsa2048("x", 1).pair))
-            rig.verifier.verify(rig.token(key = good), "n-1")
-            assertEquals("id_token_invalid", rejection { rig.verifier.verify(rig.token(key = StubKey.rsa2048("kid-1", 1)), "n-1") }.reason)
+            rig.verify(rig.token(key = good), "n-1")
+            assertEquals("id_token_invalid", rejection { rig.verify(rig.token(key = StubKey.rsa2048("kid-1", 1)), "n-1") }.reason)
         }
     }
 
@@ -162,7 +171,7 @@ class IdTokenVerifierTest {
             // jwks_uri pointed at the token endpoint, which answers a non-200: the JWKS fetch fails upstream.
             val rig = rig(stub)
             stub.discoveryOverrides = mapOf("jwks_uri" to "${stub.issuer}/v1/token")
-            assertFailsWith<SsoUpstreamException> { runBlocking { rig.verifier.verify(rig.token(), "n-1") } }
+            assertFailsWith<SsoUpstreamException> { runBlocking { rig.verify(rig.token(), "n-1") } }
         }
     }
 
@@ -170,17 +179,17 @@ class IdTokenVerifierTest {
     fun `discovery requires the exact issuer, https endpoints outside development, and is cached an hour`() = runBlocking<Unit> {
         StubIdp().use { stub ->
             val rig = rig(stub)
-            val endpoints = rig.discovery.endpoints()
-            rig.discovery.endpoints()
+            val endpoints = rig.endpoints()
+            rig.endpoints()
             assertEquals(1, stub.discoveryFetches.get())
             assertEquals("${stub.issuer}/v1/token", endpoints.tokenEndpoint)
             rig.clock.advanceSeconds(3601)
-            rig.discovery.endpoints()
+            rig.endpoints()
             assertEquals(2, stub.discoveryFetches.get())
         }
         StubIdp().use { stub ->
             stub.discoveryIssuer = stub.issuer + "/"
-            assertFailsWith<SsoUpstreamException> { runBlocking { rig(stub).discovery.endpoints() } }
+            assertFailsWith<SsoUpstreamException> { runBlocking { rig(stub).endpoints() } }
         }
         listOf(
             mapOf("token_endpoint" to "http://idp.example.com/token"),
@@ -192,13 +201,13 @@ class IdTokenVerifierTest {
         ).forEach { overrides ->
             StubIdp().use { stub ->
                 stub.discoveryOverrides = overrides
-                assertFailsWith<SsoUpstreamException>(overrides.toString()) { runBlocking { rig(stub).discovery.endpoints() } }
+                assertFailsWith<SsoUpstreamException>(overrides.toString()) { runBlocking { rig(stub).endpoints() } }
             }
         }
         // Development accepts an http endpoint.
         StubIdp().use { stub ->
             stub.discoveryOverrides = mapOf("authorization_endpoint" to "http://localhost:9000/authorize")
-            val endpoints = rig(stub, config(stub, allowHttp = true)).discovery.endpoints()
+            val endpoints = rig(stub, allowHttp = true).endpoints()
             assertEquals("http://localhost:9000/authorize", endpoints.authorizationEndpoint)
         }
     }
@@ -206,20 +215,20 @@ class IdTokenVerifierTest {
     @Test
     fun `the end-session endpoint is optional - absent is null, an unusable one is null with one warning that names only the field`() =
         runBlocking<Unit> {
-            fun discoveryOf(stub: StubIdp, warnings: MutableList<String>, config: SsoConfig = config(stub)): SsoDiscovery {
+            suspend fun discoveryOf(stub: StubIdp, warnings: MutableList<String>, allowHttp: Boolean = false): SsoEndpoints {
                 val http = stub.http()
-                return SsoDiscovery(config, { http }, onWarn = { warnings += it })
+                return SsoDiscovery(allowHttp, { http }, onWarn = { warnings += it }).endpoints(stub.issuer)
             }
             StubIdp().use { stub ->
                 val warnings = mutableListOf<String>()
-                val endpoints = discoveryOf(stub, warnings).endpoints()
+                val endpoints = discoveryOf(stub, warnings)
                 assertNull(endpoints.endSessionEndpoint)
                 assertTrue(warnings.isEmpty(), "an absent optional member is not worth a log line")
             }
             StubIdp().use { stub ->
                 stub.discoveryOverrides = mapOf("end_session_endpoint" to "${stub.issuer}/v1/logout")
                 val warnings = mutableListOf<String>()
-                assertEquals("${stub.issuer}/v1/logout", discoveryOf(stub, warnings).endpoints().endSessionEndpoint)
+                assertEquals("${stub.issuer}/v1/logout", discoveryOf(stub, warnings).endSessionEndpoint)
                 assertTrue(warnings.isEmpty())
             }
             // Unusable values never fail discovery (login keeps working): null plus exactly one warning, never the value.
@@ -232,7 +241,7 @@ class IdTokenVerifierTest {
                 StubIdp().use { stub ->
                     stub.discoveryOverrides = mapOf("end_session_endpoint" to bad)
                     val warnings = mutableListOf<String>()
-                    val endpoints = discoveryOf(stub, warnings).endpoints()
+                    val endpoints = discoveryOf(stub, warnings)
                     assertNull(endpoints.endSessionEndpoint, bad)
                     assertEquals(1, warnings.size, bad)
                     assertTrue("end_session_endpoint" in warnings.single())
@@ -243,7 +252,7 @@ class IdTokenVerifierTest {
             // Development accepts an http end-session endpoint like the others.
             StubIdp().use { stub ->
                 stub.discoveryOverrides = mapOf("end_session_endpoint" to "http://localhost:9000/logout")
-                val endpoints = discoveryOf(stub, mutableListOf(), config(stub, allowHttp = true)).endpoints()
+                val endpoints = discoveryOf(stub, mutableListOf(), allowHttp = true)
                 assertEquals("http://localhost:9000/logout", endpoints.endSessionEndpoint)
             }
         }

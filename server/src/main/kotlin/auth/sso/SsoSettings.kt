@@ -3,6 +3,8 @@ package ch.nokillswit.auth.sso
 import ch.nokillswit.auth.resetAppUrl
 import java.net.URI
 import java.net.URISyntaxException
+import java.security.MessageDigest
+import java.util.Base64
 
 /*
  * What the single sign-on settings are made of and what they are held to, whether they are configuration (`SsoConfig`) or the row of
@@ -34,6 +36,7 @@ private val EMAIL_DOMAIN = Regex("""[a-z0-9]([a-z0-9.-]*[a-z0-9])?""")
 
 private const val SECRET_SEAL_VERSION = "sso-v1"
 private const val IN_USE_SEAL_VERSION = "sso-used-v1"
+private const val CONNECTION_MARK_VERSION = "sso-conn-v1"
 
 internal fun ssoLabelProblem(label: String): String? =
     if (label.length > MAX_SSO_LABEL_LENGTH || label.any { it.isISOControl() }) {
@@ -89,6 +92,10 @@ internal fun ssoEmailDomains(entries: List<String>): Set<String> =
 
 internal fun isSsoEmailDomain(domain: String): Boolean = EMAIL_DOMAIN.matches(domain)
 
+/** True when the canonical (lower-cased) [email] belongs to one of the admitted [domains]; none = any. */
+internal fun ssoEmailAllowed(email: String, domains: Set<String>): Boolean =
+    domains.isEmpty() || email.substringAfterLast('@', "") in domains
+
 /** [parts] behind their lengths, so that no two lists of values give one text, whatever characters they hold. */
 private fun seal(version: String, vararg parts: String): String =
     parts.joinToString(separator = "", prefix = version) { "\n${it.length}:$it" }
@@ -106,3 +113,13 @@ internal fun ssoSecretSeal(issuer: String, clientId: String): String = seal(SECR
  */
 internal fun ssoInUseSeal(issuer: String, clientId: String, scopes: String, redirectUri: String): String =
     seal(IN_USE_SEAL_VERSION, issuer, clientId, scopes, redirectUri)
+
+/**
+ * What an attempt cookie remembers of the settings it began with: a callback that finds others in use ends. The client secret is left
+ * out, so that a new secret of the same client disturbs nobody.
+ */
+internal fun ssoConnectionMark(connection: SsoConnection): String {
+    val told = seal(CONNECTION_MARK_VERSION, connection.issuer, connection.clientId, connection.scopes, connection.redirectUri)
+    val digest = MessageDigest.getInstance("SHA-256").digest(told.toByteArray(Charsets.UTF_8))
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+}

@@ -1877,7 +1877,7 @@ export interface paths {
         };
         /**
          * Begin an OIDC sign-in (browser navigation)
-         * @description Registered only when `SSO_ENABLED=true` (otherwise `404`). A top-level browser
+         * @description `404` while single sign-on is off (`SSO_ENABLED=false`, the default). A top-level browser
          *     navigation, not an XHR: it sets the signed, HttpOnly, `SameSite=Lax` attempt cookie
          *     (`__Host-hypatia_sso`, `Secure`, `Path=/`, no `Domain` in production; `hypatia_sso` over
          *     plain http in development; ten minutes) and answers `302` to the identity
@@ -1904,13 +1904,15 @@ export interface paths {
         };
         /**
          * The identity provider's redirect target (browser navigation)
-         * @description Registered only when `SSO_ENABLED=true` (otherwise `404`). The registered redirect URI.
+         * @description The registered redirect URI.
          *     EVERY outcome is a `302`, including a throttled request: success redirects to
          *     `/login/sso#code=<one-time code>` (the code travels in the fragment, so it reaches
          *     neither server logs nor a Referer), and every failure redirects to
          *     `/login#sso_error=<cancelled|expired|failed|not_allowed>`; the precise reason goes to
          *     the audit trail only. The attempt cookie is kept on success (the exchange needs it) and
-         *     cleared on failure.
+         *     cleared on failure. While single sign-on is off every callback ends at `failed`. An attempt that
+         *     began with another issuer, client ID, scopes or redirect address than those in use now ends at
+         *     `expired`; a new client secret disturbs no attempt.
          */
         get: operations["completeSsoLogin"];
         put?: never;
@@ -1932,7 +1934,7 @@ export interface paths {
         put?: never;
         /**
          * Exchange the one-time sign-in code for a JWT pair
-         * @description Registered only when `SSO_ENABLED=true` (otherwise `404`). The second step of an SSO
+         * @description The second step of an SSO
          *     sign-in: the SPA posts the code it read from the redirect fragment. The code is
          *     single-use, expires after 60 seconds and is bound to the browser that started the
          *     attempt: the request must carry that attempt's cookie (`__Host-hypatia_sso` in
@@ -1940,8 +1942,9 @@ export interface paths {
          *     into another browser is useless. Answers the ordinary `LoginResponse` (refresh, logout
          *     and revocation then work as for a password session; email MFA is not applied, the
          *     identity provider owns the second factor). Every failure (unknown, expired, replayed,
-         *     wrong browser, account changed or deleted since the callback) is the uniform `401`; a
-         *     code longer than any issued one (43 characters) is a plain `400` that never reaches the
+         *     wrong browser, account changed or deleted since the callback, single sign-on switched off,
+         *     another issuer, client ID, scopes or redirect address than the attempt began with) is the
+         *     uniform `401`; a code longer than any issued one (43 characters) is a plain `400` that never reaches the
          *     hand-off. Never cached; rate-limited per client IP with the SSO bucket.
          */
         post: operations["exchangeSsoCode"];
@@ -2003,7 +2006,8 @@ export interface paths {
          *     (`Cache-Control: no-store`; the URL carries the ID token as `id_token_hint`, so it is
          *     never logged or cached). Every other logout — a password session, a provider without
          *     an end-session endpoint, a discovery document that cannot be read right now, an ID token
-         *     that was not retained — answers `204`, exactly as before.
+         *     that was not retained, single sign-on switched off, an ID token of another issuer than the
+         *     one in use (it is sent nowhere) — answers `204`, exactly as before.
          */
         post: operations["logout"];
         delete?: never;
@@ -8229,6 +8233,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalServerError"];
         };

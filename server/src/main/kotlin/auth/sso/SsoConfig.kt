@@ -34,8 +34,7 @@ class SsoConfig internal constructor(
     val allowHttp: Boolean,
 ) {
     /** True when the canonical (lower-cased) [email] belongs to an admitted domain; blank list = any. */
-    fun isEmailAllowed(email: String): Boolean =
-        allowedEmailDomains.isEmpty() || email.substringAfterLast('@', "") in allowedEmailDomains
+    fun isEmailAllowed(email: String): Boolean = ssoEmailAllowed(email, allowedEmailDomains)
 
     /** Boot-time WARN lines [configureSso] logs; empty when nothing needs the operator's attention. */
     fun bootWarnings(): List<String> = buildList {

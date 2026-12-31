@@ -2,8 +2,12 @@ package ch.nokillswit
 
 import ch.nokillswit.auth.LoginResponse
 import ch.nokillswit.auth.sso.SsoClockKey
+import ch.nokillswit.auth.sso.SsoConnection
 import ch.nokillswit.auth.sso.SsoExchangeRequest
+import ch.nokillswit.auth.sso.SsoGate
+import ch.nokillswit.auth.sso.SsoGateOverrideKey
 import ch.nokillswit.auth.sso.SsoHttpKey
+import ch.nokillswit.auth.sso.SsoNow
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
@@ -18,12 +22,15 @@ import io.ktor.http.contentType
 import io.ktor.http.setCookie
 import io.ktor.server.testing.ApplicationTestBuilder
 import java.time.Clock
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlinx.coroutines.awaitCancellation
 
-// The SSO login harness shared by `SsoLoginTest` and `SsoUnlinkTest`: boot the real app against an in-process [StubIdp] and play
-// the browser (no redirect following, the attempt cookie carried by hand). Rules: `.claude/docs/security.md` "SSO login (OIDC)".
+// The SSO login harness shared by `SsoLoginTest`, `SsoSignOutTest`, `SsoUnlinkTest` and `SsoGateTest`: boot the real app against
+// an in-process [StubIdp] and play the browser (no redirect following, the attempt cookie carried by hand). Rules:
+// `.claude/docs/security.md` "SSO login (OIDC)".
 
 internal const val START = "/api/v1/login/sso/start"
 internal const val CALLBACK = "/api/v1/login/sso/callback"
@@ -41,23 +48,58 @@ internal class SignIn(val attempt: Attempt, val callback: HttpResponse) {
     val error: String? get() = location.substringAfter("#sso_error=", "").ifEmpty { null }
 }
 
+/** The settings in effect for [stub], with what a test changes about them. */
+internal fun ssoNow(
+    stub: StubIdp,
+    clientId: String = stub.clientId,
+    clientSecret: String = stub.clientSecret,
+    scopes: String = "openid email profile",
+    redirectUri: String = REDIRECT_URI,
+    label: String = "Okta",
+    allowedEmailDomains: Set<String> = emptySet(),
+    autoProvision: Boolean = true,
+    postLogoutRedirectUri: String? = null,
+) = SsoNow(
+    SsoConnection(stub.issuer, clientId, clientSecret, scopes, redirectUri, postLogoutRedirectUri),
+    label,
+    allowedEmailDomains,
+    autoProvision,
+)
+
+/** A gate the test sets: what is in effect from the next request on, or a gate that cannot answer. */
+internal class TestSsoGate(@Volatile var value: SsoNow?) : SsoGate {
+    @Volatile
+    var failure: Exception? = null
+
+    /** A gate that never answers. */
+    @Volatile
+    var hangs = false
+
+    val asked = AtomicInteger()
+
+    override suspend fun now(): SsoNow? {
+        asked.incrementAndGet()
+        if (hangs) awaitCancellation()
+        failure?.let { throw it }
+        return value
+    }
+}
+
+/** Boots the app with single sign-on in effect as [gate] tells it, by default fixed to [stub]; the configuration says nothing. */
 internal suspend fun ApplicationTestBuilder.ssoApp(
     stub: StubIdp,
     vararg overrides: Pair<String, String>,
     clock: Clock? = null,
     production: Boolean = false,
+    gate: SsoGate = TestSsoGate(ssoNow(stub)),
+    /** Further stubs the outbound client trusts, for a gate that moves to another issuer. */
+    alsoTrusting: List<StubIdp> = emptyList(),
 ) {
-    configureApp(
-        "sso.enabled" to "true",
-        "sso.issuer" to stub.issuer,
-        "sso.clientId" to stub.clientId,
-        "sso.clientSecret" to stub.clientSecret,
-        "sso.redirectUri" to "$TEST_PUBLIC_URL/api/v1/login/sso/callback",
-        *overrides,
-    )
+    configureApp(*overrides)
     if (production) serverConfig { developmentMode = false }
     application {
-        attributes.put(SsoHttpKey, stub.http())
+        attributes.put(SsoGateOverrideKey, gate)
+        attributes.put(SsoHttpKey, stub.http(alsoTrusting = alsoTrusting))
         if (clock != null) attributes.put(SsoClockKey, clock)
     }
     startApplication()

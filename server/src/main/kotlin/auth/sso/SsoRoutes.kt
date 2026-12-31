@@ -6,7 +6,9 @@ import ch.nokillswit.auth.ProviderSignOut
 import ch.nokillswit.auth.ProviderSignOutKey
 import ch.nokillswit.auth.SSO_RATE_LIMIT
 import ch.nokillswit.auth.authResponse
+import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.UnauthorizedException
+import ch.nokillswit.infra.catchingFailures
 import ch.nokillswit.infra.fetch.OperatorHttp
 import ch.nokillswit.infra.mail.MailEnabledHintKey
 import ch.nokillswit.infra.mail.mail
@@ -56,32 +58,41 @@ private class SeamClock(private val application: Application) : Clock() {
 
 /**
  * OIDC sign-in (`.claude/docs/security.md` "SSO login (OIDC)"), registered after `configureAuthRoutes` (which owns the
- * `sso` rate-limit bucket). `GET /api/v1/login/options` is ALWAYS registered — the sign-in page asks it whether to show
- * the SSO button, so a flag-off deployment must answer `{"sso":null}` rather than 404. The three flow routes exist only
- * with `sso.enabled=true`; with it, a missing or unsafe configuration refuses to start (a [SsoConfigException]).
+ * `sso` rate-limit bucket). All four routes are ALWAYS registered and ask the gate ([sso]) at each use: while single sign-on is off,
+ * `GET /api/v1/login/options` answers `{"sso":null}`, start is `404`, the callback redirects with `failed` and the exchange is the
+ * uniform `401`. The gate answers from the `sso` configuration: with `sso.enabled=true`, a missing or unsafe one refuses to start
+ * (a [SsoConfigException]).
  */
 fun Application.configureSso() {
     val config = SsoConfig.fromConfig(environment.config, developmentMode)
+    attributes.put(SsoGateKey, configurationSsoGate(config))
+    if (config == null) {
+        log.info("SSO login disabled (sso.enabled=false)")
+    } else {
+        log.info("SSO login enabled ({})", config)
+        config.bootWarnings().forEach { log.warn(it) }
+    }
     val mailHint = attributes[MailEnabledHintKey]
     // Setup also covers a rate-limit rejection before any handler runs (the password-reset idiom): none of these
     // responses may ever be cached — they carry codes, redirects and the sign-in options.
     intercept(ApplicationCallPipeline.Setup) {
         if (call.request.normalizedPath() in NO_STORE_PATHS) call.response.header("Cache-Control", "no-store")
     }
-    val sso = config?.let { SsoOption(it.label) }
     // Outside the `sso` bucket on purpose: a cheap answer (whether mail is sent is read at most once in 5 s, `MailEnabledHint`), and
     // many people signing in behind one NAT must never lose the SSO button to a 429 (the `/healthz` posture).
     routing {
         get(LOGIN_OPTIONS_PATH) {
-            call.respond(HttpStatusCode.OK, LoginOptionsResponse(sso, mailHint.enabled(call.application.mail())))
+            // The sign-in page never fails over this: settings that cannot be read offer no button.
+            val offered = catchingFailures({ call.application.sso().now()?.let { SsoOption(it.label) } }) { cause ->
+                call.application.log.warn(
+                    "The single sign-on settings could not be read for the sign-in page ({})",
+                    cause.javaClass.simpleName,
+                )
+                null
+            }
+            call.respond(HttpStatusCode.OK, LoginOptionsResponse(offered, mailHint.enabled(call.application.mail())))
         }
     }
-    if (config == null) {
-        log.info("SSO login disabled (sso.enabled=false)")
-        return
-    }
-    log.info("SSO login enabled ({})", config)
-    config.bootWarnings().forEach { log.warn(it) }
 
     val clock = SeamClock(this)
     // Resolved on first use, after a test had its chance to publish a client that trusts its stub.
@@ -90,19 +101,19 @@ fun Application.configureSso() {
     val users = attributes[UserServiceKey]
     val sessions = attributes[AuthSessionServiceKey]
     val jwtConfig = attributes[JwtConfigKey]
-    val discovery = SsoDiscovery(config, httpProvider, onWarn = { log.warn(it) }) { clock.millis() }
+    val discovery = SsoDiscovery(developmentMode, httpProvider, onWarn = { log.warn(it) }) { clock.millis() }
     val handoffs = SsoHandoffs(clock = { clock.millis() })
     val flow = SsoFlow(
-        config = config,
+        gate = { sso().now() },
         http = httpProvider,
         discovery = discovery,
-        verifier = IdTokenVerifier(config, discovery, httpProvider, clock),
+        verifier = IdTokenVerifier(discovery, httpProvider, clock),
         cookies = SsoStateCookie(jwtConfig.secret, clock),
         seenStates = SsoSeenStates(clock = { clock.millis() }),
         handoffs = handoffs,
         accounts = SsoAccounts(users),
         // The class name only (the observability.md rule): a database or driver message can quote data.
-        onFailureLog = { cause -> log.warn("SSO callback failed unexpectedly ({})", cause.javaClass.name) },
+        onFailureLog = { cause -> log.warn("SSO sign-in failed unexpectedly ({})", cause.javaClass.name) },
         signOutDeadline = { attributes.getOrNull(SsoSignOutDeadlineKey) ?: SIGN_OUT_DEADLINE },
         // The cause description only (class name and failure kind): the end-session URL embeds the ID token.
         onSignOutProblem = { cause, servedFromCache ->
@@ -143,9 +154,10 @@ fun Application.configureSso() {
     routing {
         rateLimit(RateLimitName(SSO_RATE_LIMIT)) {
             get(SSO_START_PATH) {
-                val attempt = flow.newAttempt()
                 try {
-                    val location = flow.authorizationUrl(attempt)
+                    val connection = flow.inUse()?.connection ?: throw NotFoundException("Single sign-on is off")
+                    val attempt = flow.newAttempt(connection)
+                    val location = flow.authorizationUrl(attempt, connection)
                     call.setAttemptCookie(flow.seal(attempt))
                     call.respondRedirect(location)
                 } catch (failure: SsoFlowException) {
@@ -175,17 +187,26 @@ fun Application.configureSso() {
                 }
             }
             post(SSO_EXCHANGE_PATH) {
+                fun reject(reason: String = "handoff_invalid"): Nothing {
+                    audit("login.sso_failure", "reason" to reason)
+                    // Uniform for every cause: off, unknown, expired, replayed, wrong browser, account changed.
+                    throw UnauthorizedException("Invalid or expired sign-in code")
+                }
+                // Before the body: while single sign-on is off, or cannot be told, no code is redeemed, nor used up.
+                val now = try {
+                    flow.inUse()
+                } catch (failure: SsoFlowException) {
+                    reject(failure.reason)
+                }
+                if (now == null) reject(SSO_REASON_OFF)
                 val req = call.receive<SsoExchangeRequest>()
                 // Every issued code is exactly this long: a longer one is a plain 400 before it reaches the hand-off store's lock.
                 if (req.code.length > MAX_SSO_HANDOFF_CODE_LENGTH) {
                     throw BadRequestException("code must be at most $MAX_SSO_HANDOFF_CODE_LENGTH characters")
                 }
-                fun reject(): Nothing {
-                    audit("login.sso_failure", "reason" to "handoff_invalid")
-                    // Uniform for every cause: unknown, expired, replayed, wrong browser, account changed.
-                    throw UnauthorizedException("Invalid or expired sign-in code")
-                }
                 val attempt = flow.open(call.readAttemptCookie()) ?: reject()
+                // Before the code is consumed: it was issued under other settings than those in use.
+                if (!flow.beganWith(attempt, now.connection)) reject(SSO_REASON_SETTINGS_CHANGED)
                 val handoff = handoffs.consume(req.code) ?: reject()
                 if (!MessageDigest.isEqual(handoff.bindHash, bindHash(attempt.bind))) reject()
                 call.clearAttemptCookie()
