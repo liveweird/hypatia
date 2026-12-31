@@ -4,6 +4,7 @@ import ch.nokillswit.catalog.AssetEventType
 import ch.nokillswit.catalog.AssetKind
 import ch.nokillswit.catalog.AssetResponse
 import ch.nokillswit.catalog.AssetState
+import ch.nokillswit.catalog.MAX_NOTE_LENGTH
 import ch.nokillswit.catalog.MAX_TOADIE_REFERENCES_PER_ASSET
 import ch.nokillswit.catalog.ToadieReferenceKind
 import ch.nokillswit.catalog.ToadieReferenceList
@@ -114,7 +115,7 @@ class ToadieReferenceTest {
         for (path in listOf(db.name, "${db.name}.public", "${db.name}.public.customers")) {
             val asset = admin.assetAt(db.id, path)
             val one = admin.addReference(asset.id, "resource", "orders-db", same)
-            val two = admin.addReference(asset.id, "service", "checkout", usedBy)
+            val two = admin.addReference(asset.id, "service", "checkout", usedBy, "Reads it at night.\nAsk the shop team.")
             assertEquals(listOf(one.id, two.id), admin.referencesOf(asset.id).filter { !it.inherited }.map { it.id }.sorted(), path)
         }
         val table = admin.assetAt(db.id, "${db.name}.public.customers")
@@ -133,7 +134,26 @@ class ToadieReferenceTest {
         assertEquals(HttpStatusCode.NotFound, admin.delete("/api/v1/toadie-references/${gone.id}").status)
         val event = admin.assetEvents(table.id).first()
         assertEquals(AssetEventType.REFERENCE_REMOVED, event.type)
-        assertEquals(mapOf("kind" to "USED_BY", "blueprint" to "service", "identifier" to "checkout"), event.params)
+        val said = mapOf("kind" to "USED_BY", "blueprint" to "service", "identifier" to "checkout")
+        assertEquals(said + ("note" to "Reads it at night.\nAsk the shop team."), event.params, "the note is kept whole")
+
+        val bare = admin.referencesOf(table.id).single { !it.inherited }
+        assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/toadie-references/${bare.id}").status)
+        assertFalse("note" in admin.assetEvents(table.id).first().params, "a reference without a note says nothing of one")
+    }
+
+    @Test
+    fun `the longest note of a removed reference is in the history uncut`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val db = admin.shopDatabase()
+        val table = admin.assetAt(db.id, "${db.name}.public.customers")
+        val note = "n".repeat(MAX_NOTE_LENGTH)
+        val reference = admin.addReference(table.id, note = note)
+
+        assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/toadie-references/${reference.id}").status)
+
+        assertEquals(note, admin.assetEvents(table.id).first().params["note"])
     }
 
     @Test

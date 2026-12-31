@@ -119,6 +119,7 @@ test("a table is said to be the same as an entity of Toadie and used by another,
     await expect(page.getByText("Reference removed", { exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "Open resource / customers-db in Toadie (Same as)" })).toHaveCount(0);
     await expect(cardOf(page, "History")).toContainText("Toadie reference removed: the same as resource / customers-db");
+    await expect(cardOf(page, "History")).toContainText("Its note:The store of the customers");
   } finally {
     await shop.cleanup();
   }

@@ -148,8 +148,8 @@ internal suspend fun removeEditableLink(
 }
 
 /**
- * What the history of a removed link keeps of its note: the whole of it, as [linkChanges] does of a replaced one and for the same
- * reason; nothing where there was none.
+ * What the history of a removed link, or of a removed reference to Toadie, keeps of its note: the whole of it, as [linkChanges] does
+ * of a replaced one and for the same reason; nothing where there was none.
  */
 internal fun removedNoteParams(note: String?): Map<String, String> = if (note == null) emptyMap() else mapOf("note" to note)
 

@@ -18,8 +18,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   or pasted names could wait for the next reading.
 - [new] **Two references of one asset that turn out to mean one entity.** The later one reads "No longer in Toadie", though the entity is
   there and the other reference shows it. It deserves words of its own, and could come back as soon as the other one is removed.
-- [new] **The note of a removed reference to Toadie.** The suggestions show it before the removal, but "Toadie reference removed" in the
-  history does not carry it, as "Link removed" does since 0.33.3.
 - [new] **"It is the same Toadie at a new address" in the connection's form**, instead of the SQL statement of
   `.claude/docs/persistence.md` "Toadie copy (V27)": a changed server address is held back as another source today.
 - [parked] **GraphQL API** for other applications, as Toadie has.
@@ -62,7 +60,7 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Operations
 
-- [new] **Single sign-on set in the app**, by an administrator, as mail is. A wrong value can keep people from signing in; its redirect
+- [next] **Single sign-on set in the app**, by an administrator, as mail is. A wrong value can keep people from signing in; its redirect
   address can then start with the public address of the mail settings. The database's own access, `DATA_ENCRYPTION_KEY`, `JWT_SECRET` and
   what the process needs to start stay outside the database.
 - [new] **The list of results to check with millions of them.** One classification that reaches 2 million results takes 8 to 12 s to a page and is
@@ -78,9 +76,9 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Mail settings changed in the database, not in the app.** The password is sealed to its server, but the sender and the public address
   are not: whoever can write to the database can change where the links in mail lead, without an audit event. Seal them too, or keep the
   limit that `.claude/docs/security.md` "Outbound email" states.
-- [new] **An agent's request before its call can hold a database connection for 30 s.** The switch and the key are read under a limit of 5 s, but
+- [next] **An agent's request before its call can hold a database connection for 30 s.** The switch and the key are read under a limit of 5 s, but
   PostgreSQL ends a statement that waits for a lock only after 30 s, and the answer waits with it. `withStatementBudget` would bound both.
-- [new] **A question before agent access is turned on**, as there is one before it is turned off: every key that was not revoked works at
+- [next] **A question before agent access is turned on**, as there is one before it is turned off: every key that was not revoked works at
   once, `trusted` ones included. It would say how many.
 - [new] **Restoring a backup as ready commands**, and whether the repository ships a scheduled backup for Kubernetes.
 - [new] **Known weaknesses in npm packages stop a build**, as for Gradle. It can turn a build red for reasons outside this repository.

@@ -30,7 +30,7 @@
 8. They open the menu of the first reference, choose **Delete**, and cancel.
    - *Expected*: the dialog says the asset will no longer be said to be the same as the entity; the reference is still there.
 9. They delete it again and confirm.
-   - *Expected*: `204`, "Reference removed"; the link is gone and the History says "Toadie reference removed: the same as resource / customers-db".
+   - *Expected*: `204`, "Reference removed"; the link is gone and the History says "Toadie reference removed: the same as resource / customers-db", with the note that went with it.
 
 ## Scenario: tables are filtered by what is said about Toadie, a reference on a schema counts for its tables, and the choice is in the address
 

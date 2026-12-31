@@ -4384,7 +4384,8 @@ components:
             `note` are the whole text (at most 2000 characters each), never cut and never named only. An entry written before
             these keys existed has no `changed`. A `LINK_REMOVED` also has `note`, the whole note that went with the link, if it had
             one; an entry written before that key existed says nothing of a note. `REFERENCE_*`: `kind` (a `ToadieReferenceKind`), `blueprint` and `identifier` of the
-            entity of Toadie. `EXEMPTION_*` (on the result column): `classification` (its key), `other` and `otherId` (path
+            entity of Toadie. A `REFERENCE_REMOVED` also has `note`, the whole note that went with the reference, as a
+            `LINK_REMOVED` has. `EXEMPTION_*` (on the result column): `classification` (its key), `other` and `otherId` (path
             and id of the source column); never the decision's note. `OWNER_KEPT`: `owner` (the key of the hand-set owner that was
             kept) and `toadieOwner` (the key of the one Toadie gave). A `METADATA_CHANGED` that took the hand-set owner away to
             follow Toadie (`followToadieOwner`) also has `followedToadie`, the key of the owner Toadie gave. `REMOVED` and

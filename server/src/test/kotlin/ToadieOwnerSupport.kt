@@ -121,8 +121,9 @@ internal class ToadieOwnerFixture {
         asset: UInt,
         entity: ToadieEntity,
         kind: ToadieReferenceKind = ToadieReferenceKind.SAME,
+        note: String? = null,
     ): ToadieReferenceResponse {
-        val request = ToadieReferenceRequest(kind, entity.blueprint, entity.identifier)
+        val request = ToadieReferenceRequest(kind, entity.blueprint, entity.identifier, note)
         val response = postJson("/api/v1/assets/$asset/toadie-references", request)
         assertEquals(HttpStatusCode.Created, response.status, response.bodyAsText())
         return response.body()

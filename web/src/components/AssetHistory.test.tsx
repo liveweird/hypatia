@@ -75,6 +75,18 @@ describe("AssetHistory lines", () => {
     expect(screen.getByText("Toadie reference removed: used by service / checkout")).toBeInTheDocument();
   });
 
+  test("a removed Toadie reference says the note that went with it, hidden characters marked, and nothing where there was none", async () => {
+    const params = { kind: "USED_BY", blueprint: "service", identifier: "checkout" };
+    renderHistory([
+      event({ id: 1, type: "REFERENCE_REMOVED", params: { ...params, note: "Reads it at night.\u200b" } }),
+      event({ id: 2, type: "REFERENCE_REMOVED", params }),
+    ]);
+    const note = (await screen.findByText("Its note:")).parentElement!;
+    expect(note).toHaveTextContent("Reads it at night.");
+    expect(within(note).getByRole("img", { name: /U\+200B/ })).toBeInTheDocument();
+    expect(screen.getAllByText("Its note:")).toHaveLength(1);
+  });
+
   test("a Toadie reference added from a suggestion says whose it was, and that the approver changed it", async () => {
     const params = { kind: "SAME", blueprint: "resource", identifier: "orders-db", suggestedBy: "docs agent", suggestionEdited: "true" };
     renderHistory([event({ id: 1, type: "REFERENCE_ADDED", params })]);

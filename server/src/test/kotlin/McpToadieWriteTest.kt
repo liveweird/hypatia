@@ -180,7 +180,8 @@ class McpToadieWriteTest {
             assertEquals("applied", removed.text("mode"))
             assertEquals("true", removed.text("removed"))
             assertEquals(emptyList(), references(orders.id))
-            assertEquals(1, admin.assetEvents(orders.id).count { it.type == AssetEventType.REFERENCE_REMOVED })
+            val gone = admin.assetEvents(orders.id).single { it.type == AssetEventType.REFERENCE_REMOVED }
+            assertEquals("The first", gone.params["note"])
             agent.remove(said.id).assertFailed("NOT_FOUND", "Reference not found")
         }
     }

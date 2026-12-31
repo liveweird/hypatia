@@ -118,7 +118,7 @@ class SuggestionReferenceApprovalTest {
             toadieSays(store, other)
             val orders = asset("orders")
             val agent = key()
-            val first = admin.say(orders.id, store)
+            val first = admin.say(orders.id, store, note = "Said by a person")
             val second = admin.say(orders.id, other)
             val revision = admin.revision(orders.id)
             agent.suggest(SuggestedReferenceRemoval(first.id))
@@ -129,6 +129,7 @@ class SuggestionReferenceApprovalTest {
             val line = admin.lastEvent(orders.id)
             assertEquals(AssetEventType.REFERENCE_REMOVED.name, line.type.toString())
             assertEquals(listOf(store.identifier, agent.name), listOf(line.params["identifier"], line.params["suggestedBy"]))
+            assertEquals("Said by a person", line.params["note"])
 
             agent.suggest(SuggestedReferenceRemoval(second.id))
             assertEquals(HttpStatusCode.NoContent, approveOne(only().id).status)

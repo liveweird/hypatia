@@ -8,6 +8,7 @@ import ch.nokillswit.infra.db.bool
 import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.text
+import ch.nokillswit.infra.db.textOrNull
 import ch.nokillswit.toadie.isTeamOrUserBlueprint
 import ch.nokillswit.toadie.lockToadieReferencesToAdd
 import ch.nokillswit.toadie.shareToadieStatusOrGiveUp
@@ -130,9 +131,9 @@ internal suspend fun lockToadieReferences(ids: Collection<UInt>) {
 
 /**
  * Removes a reference (also one on an asset that an import found gone) and leaves its history line, with [eventParams] added as in
- * [ToadieReferenceToAdd]. `404` when there is none, and in the same words what [referenceToRemove] says is not there for this [entry]
- * and [reach]; `403` when [reach] may not change its asset. Both are judged before the lock on the database, for which a key that does
- * not see it never waits, and again under the locks.
+ * [ToadieReferenceToAdd] and the note that goes with the reference ([removedNoteParams]). `404` when there is none, and in the same
+ * words what [referenceToRemove] says is not there for this [entry] and [reach]; `403` when [reach] may not change its asset. Both are
+ * judged before the lock on the database, for which a key that does not see it never waits, and again under the locks.
  *
  * Locks: the database `FOR SHARE`, then the references' table, then the row. While a publish writes references this waits for it,
  * and is a `409` when that takes too long. Returns the id of the asset.
@@ -152,8 +153,11 @@ internal suspend fun removeToadieReference(
     lockToadieReferencesToAdd()
     if (judged) referenceToRemove(id, reach, entry)
     // Looked for again under the lock: a database that was being deleted has taken its references with it.
-    val gone = SqlText("DELETE FROM asset_toadie_references WHERE id = ").bind(id).sql(" RETURNING kind, blueprint, identifier")
-        .rows { referenceParams(ToadieReferenceKind.valueOf(it.text("kind")), it.text("blueprint"), it.text("identifier")) }
+    val gone = SqlText("DELETE FROM asset_toadie_references WHERE id = ").bind(id).sql(" RETURNING kind, blueprint, identifier, note")
+        .rows {
+            referenceParams(ToadieReferenceKind.valueOf(it.text("kind")), it.text("blueprint"), it.text("identifier")) +
+                removedNoteParams(it.textOrNull("note"))
+        }
         .singleOrNull() ?: throw NotFoundException(REFERENCE_NOT_FOUND)
     events.createInTransaction(assetId, actingUserId, AssetEventType.REFERENCE_REMOVED.name, eventParams + gone)
     return assetId

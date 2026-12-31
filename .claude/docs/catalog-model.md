@@ -849,7 +849,8 @@ entity ("A reference follows its entity" below); the row and the history keep th
 - **At most 50 of its own** per asset (`409` for the 51st; those shown from above do not count), exact under concurrent writers
   (`.claude/docs/persistence.md` "Locks and cooperating writers"). An asset that an import found gone (REMOVED) cannot be given one (`400`, as for a
   link) and can lose one; it keeps what it had. A database that leaves the catalog takes its references with it.
-- **History:** `REFERENCE_ADDED` and `REFERENCE_REMOVED` on the asset, with `kind`, `blueprint` and `identifier` as a person typed them, in the transaction of the change. A
+- **History:** `REFERENCE_ADDED` and `REFERENCE_REMOVED` on the asset, with `kind`, `blueprint` and `identifier` as a person typed them, in the transaction of the change; a
+  `REFERENCE_REMOVED` keeps the note that went with it (`.claude/docs/persistence.md`, the exception for notes). A
   reference is not metadata: it does not move the asset's revision. An import never touches one.
 - **The address:** the connection's `browserUrl`, optional and set by an administrator (`catalog/ToadieBrowserUrl.kt` is its shape), is where
   links into Toadie start; `GET /api/v1/toadie` hands it to the SPA (null when unset), beside `reading`, the state of the copy. References are read and written whether or not it is set; only the

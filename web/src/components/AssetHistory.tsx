@@ -157,10 +157,10 @@ function NoteChange({ params }: { params: Record<string, string> }) {
   );
 }
 
-/** The note that went with a removed link, whole and shown as [NoteChange] shows one; a link without a note says nothing of it. */
+/** The note that went with a removed link or reference to Toadie, whole and shown as [NoteChange] shows one; without a note, nothing. */
 function RemovedNote({ event }: { event: AssetEvent }) {
   const { t } = useTranslation();
-  if (event.type !== "LINK_REMOVED" || !event.params.note) return null;
+  if ((event.type !== "LINK_REMOVED" && event.type !== "REFERENCE_REMOVED") || !event.params.note) return null;
   return (
     <LabelledText label={t("assets.history.noteRemoved")}>
       <LinkNoteValue note={event.params.note} size="sm" />
