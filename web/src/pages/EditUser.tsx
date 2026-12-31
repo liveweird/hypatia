@@ -11,7 +11,7 @@ import i18n, { asSupportedLanguage } from "../i18n";
 import EditPageLoadState from "../components/EditPageLoadState";
 import UserFormFields from "../components/UserFormFields";
 import { EMPTY_USER_FORM, rolesOf, userFormValidation, type UserFormValues } from "../utils/userForm";
-import { isLastAdminConflict, loadErrorMessage, saveErrorMessage } from "../utils/saveError";
+import { isLastAdminConflict, isLastPasswordAdminConflict, loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import { showSuccessToast } from "../utils/toast";
 import PageHeader from "../components/PageHeader";
 import { FORM_MAX_WIDTH } from "../utils/layout";
@@ -74,16 +74,21 @@ export default function EditUser() {
       showSuccessToast(t("users.toast.saved"));
       navigate("/users", { replace: true });
     } catch (err) {
-      setError(
-        isLastAdminConflict(err)
-          ? t("users.lastAdminError")
-          : saveErrorMessage(err, t, {
-              notFound: "users.userGone",
-              conflict: "users.emailAlreadyInUse",
-              failedStatus: "common.error.saveFailedStatus",
-              failed: "common.error.saveFailedNetwork",
-            }),
-      );
+      // The type is asked first: the words of the password refusal name an administrator too.
+      if (isLastPasswordAdminConflict(err)) {
+        setError(t("users.lastPasswordAdminDemoteError"));
+      } else if (isLastAdminConflict(err)) {
+        setError(t("users.lastAdminError"));
+      } else {
+        setError(
+          saveErrorMessage(err, t, {
+            notFound: "users.userGone",
+            conflict: "users.emailAlreadyInUse",
+            failedStatus: "common.error.saveFailedStatus",
+            failed: "common.error.saveFailedNetwork",
+          }),
+        );
+      }
     } finally {
       setSubmitting(false);
     }

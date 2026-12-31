@@ -27,8 +27,8 @@ Layered RBAC in `server/src/main/kotlin/authz/` (`Guards.kt`, `Principal.kt`, `E
     mutation; someone else's PUBLIC query, which everybody lists anyway, is an honest `403` on mutation. The verdict is decided
     before the body is read (`requireChangeable`) and again inside the mutation's transaction, before the payload is sanitized or
     validated (`requireCreator`), so `403`/`404` win over `400`; the `PUT` route therefore does not sanitize or validate itself.
-  - `403` means the caller may not act (self-delete); `409` means the state forbids it (the last administrator, a link the
-    database owns). Do not mix them.
+  - `403` means the caller may not act (self-delete); `409` means the state forbids it (the last administrator, the last one
+    with a password ([security.md](security.md) "Accounts are admin-managed"), a link the database owns). Do not mix them.
 
 #### Routes
 
@@ -83,7 +83,8 @@ of their own and read the stored password there, so changing the host, port or u
 #### Users and sessions
 
 - **Last administrator.** Deleting or demoting the last active ADMIN is `409` (decided in the same transaction as the write, so
-  two concurrent requests cannot both pass). Deleting your own account is `403`, checked before any read: it is a
+  two concurrent requests cannot both pass). So is the last one with a password
+  ([security.md](security.md) "Accounts are admin-managed"). Deleting your own account is `403`, checked before any read: it is a
   lockout, not management. `DELETE /users/{id}/sso` on yourself is `403` for the same reason.
 - **Passwords.** At least 10 characters (`MIN_PASSWORD_LENGTH`) and at most 71 UTF-8 bytes (`MAX_PASSWORD_BYTES`, the bcrypt
   ceiling), else `400`. A self-change, an admin's included, requires a correct `currentPassword` (else `403`, audited

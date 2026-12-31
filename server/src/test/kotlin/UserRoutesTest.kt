@@ -277,6 +277,8 @@ class UserRoutesTest {
                 UserUpdateRequest(name = solo.name, email = soloEmail, roles = emptyList()),
             )
             assertEquals(HttpStatusCode.Conflict, demote.status)
+            // The last administrator is also the last one with a password here: the plain answer wins.
+            assertEquals("about:blank", demote.body<ProblemDetail>().type)
             assertEquals(HttpStatusCode.Forbidden, soloClient.delete("/api/v1/users/${solo.id}").status)
             assertEquals(
                 ch.nokillswit.users.UserService.GuardedMutation.LAST_ADMIN,
@@ -297,6 +299,75 @@ class UserRoutesTest {
             )
             assertEquals(HttpStatusCode.NoContent, demoteNow.status)
             assertEquals(HttpStatusCode.NoContent, restoredClient.delete("/api/v1/users/${solo.id}").status)
+        }
+    }
+
+    @Test
+    fun `the last administrator with a password can be neither deleted nor demoted, and the refusal is audited`() = testApplication {
+        usePostgresTestcontainer()
+        // The actor signs in first and then loses the password, which leaves an administrator who only SSO would let in.
+        val (client, actorId) = adminClient()
+        TestUsers.clearPassword(actorId)
+        val soloEmail = uniqueEmail("solopwd")
+        val solo = TestUsers.seed(soloEmail, "pw-123456789")
+
+        try {
+            TestUsers.withSoloAdmins(setOf(actorId, solo)) {
+                withAuditCapture { capture ->
+                    val refusals = mapOf(
+                        "delete" to client.delete("/api/v1/users/$solo"),
+                        "demote" to client.putJson("/api/v1/users/$solo", UserUpdateRequest("Test", soloEmail, emptyList())),
+                    )
+                    for ((action, response) in refusals) {
+                        assertEquals(HttpStatusCode.Conflict, response.status, action)
+                        assertEquals("urn:hypatia:last-password-administrator", response.body<ProblemDetail>().type, action)
+                        assertNotNull(
+                            capture.awaitEvent {
+                                it.message == "user.last_password_administrator_refused" &&
+                                    it.hasKeyValue("byUserId", actorId.toLong()) &&
+                                    it.hasKeyValue("targetUserId", solo.toLong()) &&
+                                    it.hasKeyValue("action", action)
+                            },
+                            "the refused $action is audited",
+                        )
+                    }
+                }
+                assertEquals(UserRole.ADMIN, TestUsers.service.read(solo)?.role)
+
+                // A write that keeps the role is none of the guard's business.
+                val rename = client.putJson("/api/v1/users/$solo", UserUpdateRequest("Renamed", soloEmail, listOf(UserRole.ADMIN)))
+                assertEquals(HttpStatusCode.NoContent, rename.status)
+            }
+        } finally {
+            TestUsers.softDelete(solo)
+            TestUsers.softDelete(actorId)
+        }
+    }
+
+    @Test
+    fun `an administrator without a password is demoted and deleted while another administrator stays`() = testApplication {
+        usePostgresTestcontainer()
+        val (client, actorId) = adminClient()
+        val demotedEmail = uniqueEmail("pwl-demoted")
+        val demoted = TestUsers.seedPasswordless(demotedEmail, role = UserRole.ADMIN)
+        val deleted = TestUsers.seedPasswordless(uniqueEmail("pwl-deleted"), role = UserRole.ADMIN)
+        val last = TestUsers.seedPasswordless(uniqueEmail("pwl-last"), role = UserRole.ADMIN)
+
+        try {
+            TestUsers.withSoloAdmins(setOf(actorId, demoted, deleted, last)) {
+                val demote = client.putJson("/api/v1/users/$demoted", UserUpdateRequest("Test", demotedEmail, emptyList()))
+                assertEquals(HttpStatusCode.NoContent, demote.status)
+                assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/users/$deleted").status)
+
+                // Nobody left has a password: the one who goes takes none away.
+                TestUsers.clearPassword(actorId)
+                assertEquals(HttpStatusCode.NoContent, client.delete("/api/v1/users/$last").status)
+            }
+        } finally {
+            TestUsers.softDelete(demoted)
+            TestUsers.softDelete(deleted)
+            TestUsers.softDelete(last)
+            TestUsers.softDelete(actorId)
         }
     }
 

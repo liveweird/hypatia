@@ -8,6 +8,7 @@ import ch.nokillswit.authz.ConflictException
 import ch.nokillswit.authz.ForbiddenException
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.PasswordNotSetException
+import ch.nokillswit.authz.TypedConflictException
 import ch.nokillswit.authz.caller
 import ch.nokillswit.authz.orNotFound
 import ch.nokillswit.authz.requireAdmin
@@ -64,6 +65,19 @@ private fun auditUserUpdated(byUserId: UInt, targetUserId: UInt, existing: User,
         fields += "emailTo" to email
     }
     audit("user.updated", *fields.toTypedArray())
+}
+
+private const val LAST_PASSWORD_ADMINISTRATOR = "urn:hypatia:last-password-administrator"
+
+/** The audited `409` that keeps one administrator who can sign in with a password; [action] is `delete` or `demote`. */
+private fun refuseLastPasswordAdmin(byUserId: UInt, targetUserId: UInt, action: String): Nothing {
+    audit(
+        "user.last_password_administrator_refused",
+        "byUserId" to byUserId.toLong(),
+        "targetUserId" to targetUserId.toLong(),
+        "action" to action,
+    )
+    throw TypedConflictException("The last administrator with a password cannot be ${action}d", LAST_PASSWORD_ADMINISTRATOR)
 }
 
 @Serializable
@@ -182,6 +196,8 @@ fun Application.configureUserRoutes() {
                     UserService.GuardedUpdate.NotFound -> throw NotFoundException("User not found")
                     UserService.GuardedUpdate.LastAdmin ->
                         throw ConflictException("The last administrator cannot be demoted")
+                    UserService.GuardedUpdate.LastPasswordAdmin ->
+                        refuseLastPasswordAdmin(caller.userId, route.id, action = "demote")
                     is UserService.GuardedUpdate.Updated -> result.previous
                 }
                 auditUserUpdated(caller.userId, route.id, existing, name = name, email = email)
@@ -211,6 +227,8 @@ fun Application.configureUserRoutes() {
                     UserService.GuardedMutation.NOT_FOUND -> throw NotFoundException("User not found")
                     UserService.GuardedMutation.LAST_ADMIN ->
                         throw ConflictException("The last administrator cannot be deleted")
+                    UserService.GuardedMutation.LAST_PASSWORD_ADMIN ->
+                        refuseLastPasswordAdmin(caller.userId, route.id, action = "delete")
                     UserService.GuardedMutation.DONE -> Unit
                 }
                 audit(

@@ -23,6 +23,8 @@
   "deleteUndone": "They will no longer be able to sign in.",
   "deleteFailed": "Failed to delete user",
   "lastAdminError": "The last administrator cannot be removed.",
+  "lastPasswordAdminDeleteError": "This is the last administrator with a password and cannot be deleted. First set a password for another administrator, or add an administrator with a password.",
+  "lastPasswordAdminDemoteError": "This is the last administrator with a password and must stay an administrator. First set a password for another administrator, or add an administrator with a password.",
   "unlinkSso": "Unlink SSO identity",
   "unlinkSsoAria": "Unlink SSO identity for {{name}}",
   "unlinkTitle": "Unlink SSO identity?",

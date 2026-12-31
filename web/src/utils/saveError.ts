@@ -63,6 +63,13 @@ export function saveErrorMessage(err: unknown, t: TFunction, keys: SaveErrorKeys
   return t(keys.failed);
 }
 
+const LAST_PASSWORD_ADMIN_TYPE = "urn:hypatia:last-password-administrator";
+
+/** The `409` that keeps the last administrator who has a password, told by its type; its words name an administrator too. */
+export function isLastPasswordAdminConflict(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409 && err.type === LAST_PASSWORD_ADMIN_TYPE;
+}
+
 /** The user-save 409 disambiguator: last-admin demotion vs an email already in use. */
 export function isLastAdminConflict(err: unknown): boolean {
   return err instanceof ApiError && err.status === 409 &&

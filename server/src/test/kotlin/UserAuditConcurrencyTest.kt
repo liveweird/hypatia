@@ -12,6 +12,7 @@ import java.sql.DriverManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -158,6 +159,66 @@ class UserAuditConcurrencyTest {
         } finally {
             TestUsers.softDelete(target)
             TestUsers.softDelete(actor)
+        }
+    }
+
+    @Test
+    fun `two demotions at once leave one administrator with a password`() = testApplication {
+        usePostgresTestcontainer()
+        val firstEmail = uniqueEmail("pwd-first")
+        val first = TestUsers.seed(firstEmail, "pw-123456789")
+        val secondEmail = uniqueEmail("pwd-second")
+        val second = TestUsers.seed(secondEmail, "pw-123456789")
+        // A third administrator without a password: the plain last-administrator guard has nothing to refuse here.
+        val actorEmail = uniqueEmail("pwd-actor")
+        val actor = TestUsers.seed(actorEmail, "pw-123456789")
+        val client = authedClient(actorEmail, "pw-123456789")
+        TestUsers.clearPassword(actor)
+        try {
+            TestUsers.withSoloAdmins(setOf(first, second, actor)) {
+                val holder = withContext(NonCancellable + Dispatchers.IO) { connect().apply { autoCommit = false } }
+                try {
+                    // The lowest id of the three: both demotions lock it first, so both queue behind the holder.
+                    withContext(Dispatchers.IO) {
+                        holder.createStatement().use { it.execute("SELECT id FROM users WHERE id = $first FOR UPDATE") }
+                    }
+                    coroutineScope {
+                        val demotions = listOf(first to firstEmail, second to secondEmail).map { (id, email) ->
+                            async { client.putJson("/api/v1/users/$id", UserUpdateRequest("Test", email, emptyList())) }
+                        }
+                        try {
+                            awaitLockWaiters(2)
+                            withContext(Dispatchers.IO) { holder.commit() }
+                            assertEquals(
+                                listOf(HttpStatusCode.NoContent, HttpStatusCode.Conflict),
+                                demotions.awaitAll().map { it.status }.sortedBy { it.value },
+                            )
+                        } finally {
+                            withContext(NonCancellable + Dispatchers.IO) { holder.rollback() }
+                        }
+                    }
+                } finally {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        try { holder.rollback() } finally { holder.close() }
+                    }
+                }
+                val kept = listOf(first, second).filter { TestUsers.service.read(it)?.role == UserRole.ADMIN }
+                assertEquals(1, kept.size, "one of the two stays an administrator, and each has a password")
+            }
+        } finally {
+            listOf(first, second, actor).forEach { TestUsers.softDelete(it) }
+        }
+    }
+
+    private suspend fun awaitLockWaiters(count: Int) = withContext(Dispatchers.IO) {
+        connect().use { observer ->
+            withTimeout(15_000) {
+                observer.prepareStatement(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                ).use { query ->
+                    while (query.executeQuery().use { it.next(); it.getInt(1) } < count) delay(25)
+                }
+            }
         }
     }
 

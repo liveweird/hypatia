@@ -23,6 +23,8 @@
   "deleteUndone": "Ta osoba nie będzie już mogła się zalogować.",
   "deleteFailed": "Nie udało się usunąć konta",
   "lastAdminError": "Nie można usunąć ostatniego konta administracyjnego.",
+  "lastPasswordAdminDeleteError": "To ostatnie konto administracyjne z hasłem i nie można go usunąć. Najpierw ustaw hasło innemu kontu administracyjnemu albo dodaj konto administracyjne z hasłem.",
+  "lastPasswordAdminDemoteError": "To ostatnie konto administracyjne z hasłem i musi zachować uprawnienia administratora. Najpierw ustaw hasło innemu kontu administracyjnemu albo dodaj konto administracyjne z hasłem.",
   "unlinkSso": "Odłącz tożsamość SSO",
   "unlinkSsoAria": "Odłącz tożsamość SSO dla {{name}}",
   "unlinkTitle": "Odłączyć tożsamość SSO?",

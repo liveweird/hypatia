@@ -263,6 +263,28 @@ describe("Users page", () => {
     expect(await screen.findByText(/last administrator cannot be removed/i)).toBeInTheDocument();
   });
 
+  test("a 409 on deleting the last administrator with a password says so, in words of its own", async () => {
+    mockFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "DELETE") {
+        return Promise.resolve(
+          jsonResponse(409, { type: "urn:hypatia:last-password-administrator", title: "Conflict", status: 409 }),
+        );
+      }
+      if (url.startsWith("/api/v1/users?")) return Promise.resolve(usersPage(SEED_USERS));
+      return Promise.resolve(jsonResponse(404, {}));
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Operations for Bob Basic" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete Bob Basic" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: /^delete$/i }));
+
+    expect(await screen.findByText(/last administrator with a password and cannot be deleted/i)).toBeInTheDocument();
+    expect(screen.queryByText(/last administrator cannot be removed/i)).not.toBeInTheDocument();
+  });
+
   test("resetting a password confirms, PUTs a generated one, and reveals it once", async () => {
     mockFetch.mockImplementation((url: string, init?: RequestInit) => {
       if ((init?.method ?? "GET") === "PUT" && url === "/api/v1/users/2/password") {

@@ -23,7 +23,7 @@ import { useLastPageFallback, usePagedSort } from "../hooks/usePagedSort";
 import { useResetPassword } from "../hooks/useResetPassword";
 import { useUnlinkSso } from "../hooks/useUnlinkSso";
 import { isString, useStoredState } from "../hooks/useStoredState";
-import { loadErrorMessage, saveErrorMessage } from "../utils/saveError";
+import { isLastPasswordAdminConflict, loadErrorMessage, saveErrorMessage } from "../utils/saveError";
 import PageHeader from "../components/PageHeader";
 
 const SORT_FIELDS = ["name", "email"] as const;
@@ -275,7 +275,7 @@ export default function Users() {
         errorTitle={t("users.deleteFailed")}
         errorMessage={(err) =>
           saveErrorMessage(err, t, {
-            conflict: "users.lastAdminError",
+            conflict: isLastPasswordAdminConflict(err) ? "users.lastPasswordAdminDeleteError" : "users.lastAdminError",
             failedStatus: "common.error.actionFailedStatus",
             failed: "common.error.actionFailed",
           })

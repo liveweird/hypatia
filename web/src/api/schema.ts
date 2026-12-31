@@ -2137,7 +2137,10 @@ export interface paths {
          * Update a user's name, email, and roles
          * @description ADMIN only. The password is deliberately not writable here (it has its own endpoint).
          *     Demoting the LAST active administrator is a `409` — the management surface must stay
-         *     reachable. An email already used by another active account is also a `409`.
+         *     reachable. Demoting the last active administrator who has a password is a `409` of type
+         *     `urn:hypatia:last-password-administrator`, so that one administrator can always sign in with a
+         *     password; where both apply, the first is the answer. An email already used by another active
+         *     account is also a `409`.
          *     An email or role change invalidates all of the target user's existing sessions,
          *     including access tokens, so removed privileges cannot survive until token expiry.
          *     Name-only edits and unchanged replacements preserve sessions.
@@ -2149,7 +2152,10 @@ export interface paths {
          * @description ADMIN only, soft delete: the account can no longer sign in, outstanding access and
          *     refresh tokens are rejected, the email is freed for reuse, and the user's annotations
          *     stay with a deleted-creator marker. Deleting YOURSELF is a `403`; deleting the LAST
-         *     active administrator is a `409`.
+         *     active administrator is a `409`. Deleting the last active administrator who has a password
+         *     is a `409` of type `urn:hypatia:last-password-administrator`; where both apply, the first is
+         *     the answer. An administrator without a password can be deleted while another administrator
+         *     stays.
          */
         delete: operations["deleteUser"];
         options?: never;

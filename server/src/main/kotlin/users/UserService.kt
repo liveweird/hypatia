@@ -352,14 +352,18 @@ class UserService(private val database: R2dbcDatabase) {
     }
 
     /** Outcome of a last-admin-guarded deletion (see [deleteGuarded]). */
-    enum class GuardedMutation { DONE, NOT_FOUND, LAST_ADMIN }
+    enum class GuardedMutation { DONE, NOT_FOUND, LAST_ADMIN, LAST_PASSWORD_ADMIN }
 
     /** Identity updates return the actual predecessor from the same locked transaction. */
     sealed interface GuardedUpdate {
         data class Updated(val previous: User) : GuardedUpdate
         data object NotFound : GuardedUpdate
         data object LastAdmin : GuardedUpdate
+        data object LastPasswordAdmin : GuardedUpdate
     }
+
+    /** The active administrators other than the target, as the lock of [lockedOtherAdmins] read them. */
+    private data class OtherAdmins(val exist: Boolean, val withPassword: Boolean)
 
     /**
      * Lock administrators in ID order BEFORE the target when a write can remove an admin.
@@ -369,10 +373,12 @@ class UserService(private val database: R2dbcDatabase) {
     suspend fun updateGuarded(id: UInt, name: String, email: String, role: UserRole): GuardedUpdate =
         suspendTransaction(database) {
             validateNameAndEmail(name, email)
-            val otherAdminExists = role == UserRole.ADMIN || lockedOtherAdminExists(id)
+            val others = if (role == UserRole.ADMIN) null else lockedOtherAdmins(id)
             val previous = lockedUser(id) ?: return@suspendTransaction GuardedUpdate.NotFound
-            if (previous.role == UserRole.ADMIN && !otherAdminExists) {
-                return@suspendTransaction GuardedUpdate.LastAdmin
+            when (others?.let { adminRemovalRefusal(previous, it) }) {
+                GuardedMutation.LAST_ADMIN -> return@suspendTransaction GuardedUpdate.LastAdmin
+                GuardedMutation.LAST_PASSWORD_ADMIN -> return@suspendTransaction GuardedUpdate.LastPasswordAdmin
+                else -> Unit
             }
             Users.update({ (Users.id eq id) and human() }) {
                 it[Users.name] = name
@@ -389,11 +395,9 @@ class UserService(private val database: R2dbcDatabase) {
 
     /** Soft delete uses the same admin-before-target lock order as a demotion. */
     suspend fun deleteGuarded(id: UInt): GuardedMutation = suspendTransaction(database) {
-        val otherAdminExists = lockedOtherAdminExists(id)
+        val others = lockedOtherAdmins(id)
         val previous = lockedUser(id) ?: return@suspendTransaction GuardedMutation.NOT_FOUND
-        if (previous.role == UserRole.ADMIN && !otherAdminExists) {
-            return@suspendTransaction GuardedMutation.LAST_ADMIN
-        }
+        adminRemovalRefusal(previous, others)?.let { return@suspendTransaction it }
         Users.update({ (Users.id eq id) and human() }) {
             it[markedAsDeleted] = true
         }
@@ -408,19 +412,33 @@ class UserService(private val database: R2dbcDatabase) {
             .singleOrNull()
             ?.let { it.toUser(featuresOf(id)) }
 
+    /**
+     * Why [target] (its own locked row) may not stop being an administrator, or null when it may. The last one stays
+     * ([GuardedMutation.LAST_ADMIN], which wins), and so does the last one with a password: an administrator without one
+     * signs in through SSO only (`.claude/docs/security.md` "Accounts are admin-managed").
+     */
+    private fun adminRemovalRefusal(target: User, others: OtherAdmins): GuardedMutation? = when {
+        target.role != UserRole.ADMIN -> null
+        !others.exist -> GuardedMutation.LAST_ADMIN
+        target.passwordHash != null && !others.withPassword -> GuardedMutation.LAST_PASSWORD_ADMIN
+        else -> null
+    }
+
     // FOR UPDATE on the active-admin rows serializes concurrent admin mutations: the second
     // transaction blocks on the first's locks and re-evaluates the predicate after its commit.
     // Record a surviving OTHER admin, not a count that assumes the target was in this snapshot:
     // a concurrent promotion can turn a formerly excluded target into an admin before we lock it.
     // A service account can never be ADMIN (the CHECK constraint), so human() vs active()
     // is moot here — kept for consistency with every other management-read predicate.
-    private suspend fun lockedOtherAdminExists(targetId: UInt): Boolean =
-        Users.selectAll()
+    private suspend fun lockedOtherAdmins(targetId: UInt): OtherAdmins {
+        val others = Users.selectAll()
             .where { (Users.role eq UserRole.ADMIN.name) and human() }
             .orderBy(Users.id)
             .forUpdate()
             .toList()
-            .any { it[Users.id].value != targetId }
+            .filter { it[Users.id].value != targetId }
+        return OtherAdmins(exist = others.isNotEmpty(), withPassword = others.any { it[Users.passwordHash] != null })
+    }
 
     private fun buildPredicate(filter: UserListFilter): Op<Boolean> {
         var op: Op<Boolean> = Op.TRUE
